@@ -506,4 +506,16 @@ describe("sizes", () => {
 
     expect((await to.closed).code).toBe(1009)
   })
+
+  it("closes a socket with 4408 when over 1 MiB still waits for a phone that does not take it", async () => {
+    const boxes = Array.from({ length: 4 }, () => randomId())
+    const to = phone()
+    await hello(to, boxes)
+
+    to.socket.pause()
+    for (let i = 0; i < 240; i++) await send(boxes[i % boxes.length], "card", sealed(LIMITS.dataBytes.card))
+    to.socket.resume()
+
+    expect((await to.closed).code).toBe(4408)
+  })
 })
