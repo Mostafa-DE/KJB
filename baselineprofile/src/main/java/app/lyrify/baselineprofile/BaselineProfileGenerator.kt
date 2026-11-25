@@ -9,7 +9,8 @@ import org.junit.runner.RunWith
 /**
  * Records KJB's Baseline Profile on the phone: `./gradlew :app:generateBaselineProfile` runs it on app.lyrify.bench
  * and saves the rules in app/src/release/generated/baselineProfiles/. [startup] also makes the Startup Profile, so it
- * holds the start only; [journeys] walks the screens people use most, for smooth scrolling and moves from the first run.
+ * holds the start only; [journeys] walks the screens people use most, for smooth scrolling and moves from the first run:
+ * Library's Songs, Albums and Playlists, Search, the player's Next and Previous, Insights and Huddle.
  */
 @RunWith(AndroidJUnit4::class)
 class BaselineProfileGenerator {
@@ -28,6 +29,8 @@ class BaselineProfileGenerator {
         openAnAlbum()
         openPlaylists()
         search()
-        openAndCloseThePlayer()
+        playNextAndPrevious()
+        openInsights()
+        openHuddle()
     }
 }
