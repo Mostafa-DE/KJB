@@ -1,5 +1,6 @@
 const KIB = 1024
 const MIB = 1024 * KIB
+const GIB = 1024 * MIB
 const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
@@ -55,11 +56,31 @@ export const LIMITS = {
     socketOpens: { limit: 120, windowMs: 10 * MINUTE_MS },
     socketFrames: { limit: 3000, windowMs: 10 * MINUTE_MS },
     socketClocks: { limit: 120, windowMs: 10 * MINUTE_MS },
+    // Song files: calls per address, and the song bytes sent per day into one mailbox (one direction, A to B: the server
+    // knows no person) and from one address. A file sent to 3 friends counts once in each of their mailboxes and once
+    // for the address. File bytes go to the bucket, never through the API's byte windows above.
+    fileCreate: { limit: 120, windowMs: HOUR_MS },
+    fileDownload: { limit: 600, windowMs: HOUR_MS },
+    mailboxFileBytes: { limit: 2 * GIB, windowMs: DAY_MS },
+    ipFileBytes: { limit: 10 * GIB, windowMs: DAY_MS },
   },
   rateKeys: 50_000,
   storeMbDefault: 1024,
   storeCheckMs: 5 * MINUTE_MS,
-  cleanupEveryMs: DAY_MS,
+  // Expired rows and ended song files; often enough that a file is gone from the bucket minutes after its end.
+  cleanupEveryMs: 10 * MINUTE_MS,
+  // Song files (API.md, "Song files"): a song of 150 MiB at most, sealed on the phone in records of 64 KiB (each 16
+  // bytes longer sealed), 16 records to a part, so a part holds 1 MiB of the song. Sent to 9 friends at most, kept 3
+  // days at most, each link the server signs works an hour. The bucket guard (`HUDDLE_MAX_BUCKET_MB`) counts songs'
+  // bytes.
+  fileBytes: 150 * MIB,
+  fileRecordBytes: 64 * KIB,
+  fileSealBytes: 16,
+  fileRecordsPerPart: 16,
+  fileRecipients: 9,
+  fileKeepMs: 3 * DAY_MS,
+  fileLinkMs: HOUR_MS,
+  bucketMbDefault: 20_480,
   // A socket's hello comes within this, the server pings it this often, and a ping's pong comes within this.
   socketHelloWaitMs: 10_000,
   socketPingMs: 25_000,

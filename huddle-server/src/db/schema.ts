@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm"
-import { bigserial, check, index, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core"
+import { bigserial, check, index, integer, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core"
 
 export const messageKinds = ["card", "play", "profile", "now", "camp", "signal"] as const
 
@@ -40,4 +40,42 @@ export const invites = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   },
   (table) => [index("invites_expires_idx").on(table.expiresAt)],
+)
+
+/**
+ * Song files friends send each other (API.md, "Song files"), sealed on the phones and kept in the bucket as parts
+ * `f/<id>/<0000>`. `id` is 16 random bytes the server made (base64url), `owner_hash` the SHA-256 of the sending phone's
+ * owner id, `size` the song's bytes before sealing. A file ends at `expires_at`: 3 days after it was made, or when
+ * every recipient has it, or its owner deletes it. Its row stays an hour more, while the upload links it handed out
+ * still work, so the cleanup also deletes what one of them puts late.
+ */
+export const files = pgTable(
+  "files",
+  {
+    id: text("id").primaryKey(),
+    ownerHash: text("owner_hash").notNull().unique(),
+    size: integer("size").notNull(),
+    parts: integer("parts").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [index("files_expires_idx").on(table.expiresAt)],
+)
+
+/**
+ * Who may read a file: the SHA-256 of each recipient's token (their right to read and acknowledge it) and of the
+ * mailbox it was sent into, so a mailbox granted the file again is not counted again.
+ */
+export const fileRecipients = pgTable(
+  "file_recipients",
+  {
+    fileId: text("file_id")
+      .notNull()
+      .references(() => files.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    mailboxHash: text("mailbox_hash").notNull(),
+    ackedAt: timestamp("acked_at", { withTimezone: true }),
+  },
+  (table) => [primaryKey({ columns: [table.fileId, table.tokenHash] })],
 )

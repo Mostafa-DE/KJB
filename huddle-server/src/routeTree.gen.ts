@@ -15,6 +15,12 @@ import { Route as IRouteImport } from './routes/i'
 import { Route as DotwellKnownAssetlinksDotjsonRouteImport } from './routes/[.]well-known/assetlinks[.]json'
 import { Route as ApiSplatRouteImport } from './routes/api/$'
 import { Route as ApiV1ClockRouteImport } from './routes/api/v1/clock'
+import { Route as ApiV1FilesAckRouteImport } from './routes/api/v1/files/ack'
+import { Route as ApiV1FilesCreateRouteImport } from './routes/api/v1/files/create'
+import { Route as ApiV1FilesDeleteRouteImport } from './routes/api/v1/files/delete'
+import { Route as ApiV1FilesDoneRouteImport } from './routes/api/v1/files/done'
+import { Route as ApiV1FilesDownloadRouteImport } from './routes/api/v1/files/download'
+import { Route as ApiV1FilesGrantRouteImport } from './routes/api/v1/files/grant'
 import { Route as ApiV1InvitesAcceptRouteImport } from './routes/api/v1/invites/accept'
 import { Route as ApiV1InvitesCreateRouteImport } from './routes/api/v1/invites/create'
 import { Route as ApiV1InvitesDeleteRouteImport } from './routes/api/v1/invites/delete'
@@ -54,6 +60,36 @@ const ApiSplatRoute = ApiSplatRouteImport.update({
 const ApiV1ClockRoute = ApiV1ClockRouteImport.update({
   id: '/api/v1/clock',
   path: '/api/v1/clock',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiV1FilesAckRoute = ApiV1FilesAckRouteImport.update({
+  id: '/api/v1/files/ack',
+  path: '/api/v1/files/ack',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiV1FilesCreateRoute = ApiV1FilesCreateRouteImport.update({
+  id: '/api/v1/files/create',
+  path: '/api/v1/files/create',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiV1FilesDeleteRoute = ApiV1FilesDeleteRouteImport.update({
+  id: '/api/v1/files/delete',
+  path: '/api/v1/files/delete',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiV1FilesDoneRoute = ApiV1FilesDoneRouteImport.update({
+  id: '/api/v1/files/done',
+  path: '/api/v1/files/done',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiV1FilesDownloadRoute = ApiV1FilesDownloadRouteImport.update({
+  id: '/api/v1/files/download',
+  path: '/api/v1/files/download',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiV1FilesGrantRoute = ApiV1FilesGrantRouteImport.update({
+  id: '/api/v1/files/grant',
+  path: '/api/v1/files/grant',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiV1InvitesAcceptRoute = ApiV1InvitesAcceptRouteImport.update({
@@ -109,6 +145,12 @@ export interface FileRoutesByFullPath {
   '/.well-known/assetlinks.json': typeof DotwellKnownAssetlinksDotjsonRoute
   '/api/$': typeof ApiSplatRoute
   '/api/v1/clock': typeof ApiV1ClockRoute
+  '/api/v1/files/ack': typeof ApiV1FilesAckRoute
+  '/api/v1/files/create': typeof ApiV1FilesCreateRoute
+  '/api/v1/files/delete': typeof ApiV1FilesDeleteRoute
+  '/api/v1/files/done': typeof ApiV1FilesDoneRoute
+  '/api/v1/files/download': typeof ApiV1FilesDownloadRoute
+  '/api/v1/files/grant': typeof ApiV1FilesGrantRoute
   '/api/v1/invites/accept': typeof ApiV1InvitesAcceptRoute
   '/api/v1/invites/create': typeof ApiV1InvitesCreateRoute
   '/api/v1/invites/delete': typeof ApiV1InvitesDeleteRoute
@@ -126,6 +168,12 @@ export interface FileRoutesByTo {
   '/.well-known/assetlinks.json': typeof DotwellKnownAssetlinksDotjsonRoute
   '/api/$': typeof ApiSplatRoute
   '/api/v1/clock': typeof ApiV1ClockRoute
+  '/api/v1/files/ack': typeof ApiV1FilesAckRoute
+  '/api/v1/files/create': typeof ApiV1FilesCreateRoute
+  '/api/v1/files/delete': typeof ApiV1FilesDeleteRoute
+  '/api/v1/files/done': typeof ApiV1FilesDoneRoute
+  '/api/v1/files/download': typeof ApiV1FilesDownloadRoute
+  '/api/v1/files/grant': typeof ApiV1FilesGrantRoute
   '/api/v1/invites/accept': typeof ApiV1InvitesAcceptRoute
   '/api/v1/invites/create': typeof ApiV1InvitesCreateRoute
   '/api/v1/invites/delete': typeof ApiV1InvitesDeleteRoute
@@ -144,6 +192,12 @@ export interface FileRoutesById {
   '/.well-known/assetlinks.json': typeof DotwellKnownAssetlinksDotjsonRoute
   '/api/$': typeof ApiSplatRoute
   '/api/v1/clock': typeof ApiV1ClockRoute
+  '/api/v1/files/ack': typeof ApiV1FilesAckRoute
+  '/api/v1/files/create': typeof ApiV1FilesCreateRoute
+  '/api/v1/files/delete': typeof ApiV1FilesDeleteRoute
+  '/api/v1/files/done': typeof ApiV1FilesDoneRoute
+  '/api/v1/files/download': typeof ApiV1FilesDownloadRoute
+  '/api/v1/files/grant': typeof ApiV1FilesGrantRoute
   '/api/v1/invites/accept': typeof ApiV1InvitesAcceptRoute
   '/api/v1/invites/create': typeof ApiV1InvitesCreateRoute
   '/api/v1/invites/delete': typeof ApiV1InvitesDeleteRoute
@@ -163,6 +217,12 @@ export interface FileRouteTypes {
     | '/.well-known/assetlinks.json'
     | '/api/$'
     | '/api/v1/clock'
+    | '/api/v1/files/ack'
+    | '/api/v1/files/create'
+    | '/api/v1/files/delete'
+    | '/api/v1/files/done'
+    | '/api/v1/files/download'
+    | '/api/v1/files/grant'
     | '/api/v1/invites/accept'
     | '/api/v1/invites/create'
     | '/api/v1/invites/delete'
@@ -180,6 +240,12 @@ export interface FileRouteTypes {
     | '/.well-known/assetlinks.json'
     | '/api/$'
     | '/api/v1/clock'
+    | '/api/v1/files/ack'
+    | '/api/v1/files/create'
+    | '/api/v1/files/delete'
+    | '/api/v1/files/done'
+    | '/api/v1/files/download'
+    | '/api/v1/files/grant'
     | '/api/v1/invites/accept'
     | '/api/v1/invites/create'
     | '/api/v1/invites/delete'
@@ -197,6 +263,12 @@ export interface FileRouteTypes {
     | '/.well-known/assetlinks.json'
     | '/api/$'
     | '/api/v1/clock'
+    | '/api/v1/files/ack'
+    | '/api/v1/files/create'
+    | '/api/v1/files/delete'
+    | '/api/v1/files/done'
+    | '/api/v1/files/download'
+    | '/api/v1/files/grant'
     | '/api/v1/invites/accept'
     | '/api/v1/invites/create'
     | '/api/v1/invites/delete'
@@ -215,6 +287,12 @@ export interface RootRouteChildren {
   DotwellKnownAssetlinksDotjsonRoute: typeof DotwellKnownAssetlinksDotjsonRoute
   ApiSplatRoute: typeof ApiSplatRoute
   ApiV1ClockRoute: typeof ApiV1ClockRoute
+  ApiV1FilesAckRoute: typeof ApiV1FilesAckRoute
+  ApiV1FilesCreateRoute: typeof ApiV1FilesCreateRoute
+  ApiV1FilesDeleteRoute: typeof ApiV1FilesDeleteRoute
+  ApiV1FilesDoneRoute: typeof ApiV1FilesDoneRoute
+  ApiV1FilesDownloadRoute: typeof ApiV1FilesDownloadRoute
+  ApiV1FilesGrantRoute: typeof ApiV1FilesGrantRoute
   ApiV1InvitesAcceptRoute: typeof ApiV1InvitesAcceptRoute
   ApiV1InvitesCreateRoute: typeof ApiV1InvitesCreateRoute
   ApiV1InvitesDeleteRoute: typeof ApiV1InvitesDeleteRoute
@@ -268,6 +346,48 @@ declare module '@tanstack/react-router' {
       path: '/api/v1/clock'
       fullPath: '/api/v1/clock'
       preLoaderRoute: typeof ApiV1ClockRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/files/ack': {
+      id: '/api/v1/files/ack'
+      path: '/api/v1/files/ack'
+      fullPath: '/api/v1/files/ack'
+      preLoaderRoute: typeof ApiV1FilesAckRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/files/create': {
+      id: '/api/v1/files/create'
+      path: '/api/v1/files/create'
+      fullPath: '/api/v1/files/create'
+      preLoaderRoute: typeof ApiV1FilesCreateRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/files/delete': {
+      id: '/api/v1/files/delete'
+      path: '/api/v1/files/delete'
+      fullPath: '/api/v1/files/delete'
+      preLoaderRoute: typeof ApiV1FilesDeleteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/files/done': {
+      id: '/api/v1/files/done'
+      path: '/api/v1/files/done'
+      fullPath: '/api/v1/files/done'
+      preLoaderRoute: typeof ApiV1FilesDoneRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/files/download': {
+      id: '/api/v1/files/download'
+      path: '/api/v1/files/download'
+      fullPath: '/api/v1/files/download'
+      preLoaderRoute: typeof ApiV1FilesDownloadRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/files/grant': {
+      id: '/api/v1/files/grant'
+      path: '/api/v1/files/grant'
+      fullPath: '/api/v1/files/grant'
+      preLoaderRoute: typeof ApiV1FilesGrantRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/v1/invites/accept': {
@@ -343,6 +463,12 @@ const rootRouteChildren: RootRouteChildren = {
   DotwellKnownAssetlinksDotjsonRoute: DotwellKnownAssetlinksDotjsonRoute,
   ApiSplatRoute: ApiSplatRoute,
   ApiV1ClockRoute: ApiV1ClockRoute,
+  ApiV1FilesAckRoute: ApiV1FilesAckRoute,
+  ApiV1FilesCreateRoute: ApiV1FilesCreateRoute,
+  ApiV1FilesDeleteRoute: ApiV1FilesDeleteRoute,
+  ApiV1FilesDoneRoute: ApiV1FilesDoneRoute,
+  ApiV1FilesDownloadRoute: ApiV1FilesDownloadRoute,
+  ApiV1FilesGrantRoute: ApiV1FilesGrantRoute,
   ApiV1InvitesAcceptRoute: ApiV1InvitesAcceptRoute,
   ApiV1InvitesCreateRoute: ApiV1InvitesCreateRoute,
   ApiV1InvitesDeleteRoute: ApiV1InvitesDeleteRoute,

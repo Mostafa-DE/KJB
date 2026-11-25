@@ -15,5 +15,8 @@ export default defineConfig({
     fileParallelism: false,
     // Some tests send hundreds of messages one by one; on a busy machine that takes longer than the default 5 s.
     testTimeout: 30_000,
+    // The fake bucket (src/tests/bucket.ts) sets the bucket's variables and stands in for fetch, for one test each.
+    unstubEnvs: true,
+    unstubGlobals: true,
   },
 })

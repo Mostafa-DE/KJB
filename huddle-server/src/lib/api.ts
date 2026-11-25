@@ -22,6 +22,9 @@ const BASE64URL = /^[A-Za-z0-9_-]+$/
 /** A secret id: 32 bytes as base64url without padding. The server hashes it and never decodes it. */
 export const idSchema = z.string().length(43).regex(BASE64URL)
 
+/** A song file's id: 16 random bytes the server made, as base64url without padding. */
+export const fileIdSchema = z.string().length(22).regex(BASE64URL)
+
 /** Ciphertext as base64url without padding (a length of 1 mod 4 cannot come from whole bytes). */
 export const dataSchema = z
   .string()
@@ -72,6 +75,17 @@ export function enforceRate(key: string, rule: { limit: number; windowMs: number
   }
   if (rateWindows.size >= LIMITS.rateKeys) makeRoomForRateWindows(now)
   rateWindows.set(key, { used: current.used + cost, endsAt: current.endsAt })
+}
+
+/** `enforceRate` for several windows at once: counts `cost` in all of them, or in none when one is over. */
+export function enforceRates(windows: Array<{ key: string; rule: { limit: number; windowMs: number }; cost: number }>) {
+  const now = Date.now()
+  for (const { key, rule, cost } of windows) {
+    const window = rateWindows.get(key)
+    // The one over throws with its own Retry-After.
+    if ((window && window.endsAt > now ? window.used : 0) + cost > rule.limit) enforceRate(key, rule, cost)
+  }
+  for (const { key, rule, cost } of windows) enforceRate(key, rule, cost)
 }
 
 /**

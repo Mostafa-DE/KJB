@@ -22,13 +22,14 @@ const UNLIMITED_PATHS = new Set(["/health", "/.well-known/assetlinks.json"])
 async function cleanUp() {
   try {
     const deleted = await deleteExpiredRows(new Date())
-    console.info(`huddle: cleanup removed ${deleted.messages} messages and ${deleted.invites} invites`)
+    console.info(`huddle: cleanup removed ${deleted.messages} messages, ${deleted.invites} invites and ${deleted.files} song files`)
   } catch (error) {
     console.error("huddle: cleanup failed:", describeError(error))
   }
 }
 
-// Expired rows are never served; this only frees their space: once at start, then daily.
+// Expired rows are never served; this frees their space, and deletes ended song files from the bucket: once at start,
+// then every 10 minutes.
 void cleanUp()
 setInterval(cleanUp, LIMITS.cleanupEveryMs).unref()
 
