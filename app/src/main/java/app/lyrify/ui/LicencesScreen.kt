@@ -100,6 +100,12 @@ val THIRD_PARTY: List<Shipped> = listOf(
     Shipped("JSpecify", "org.jspecify: jspecify 1.0.0", APACHE, "The JSpecify Authors", listOf(APACHE_TEXT)),
     Shipped("Coil", "io.coil-kt.coil3 3.6.3: coil, coil-compose, coil-core", APACHE, "Coil Contributors", listOf(APACHE_TEXT)),
     Shipped("Okio", "com.squareup.okio: okio 3.18.1", APACHE, "Square, Inc.", listOf(APACHE_TEXT)),
+    Shipped("OkHttp", "com.squareup.okhttp3: okhttp 5.5.1 (okhttp-android), Huddle's live link to its server", APACHE, "Square, Inc.", listOf(APACHE_TEXT)),
+    Shipped(
+        "Public Suffix List",
+        "Mozilla's list of domain suffixes, compiled by OkHttp into its assets/PublicSuffixDatabase.list",
+        "MPL 2.0", "The Public Suffix List contributors", listOf("mpl-2.0.txt"),
+    ),
     Shipped("Guava", "com.google.guava: guava 33.3.1-android, failureaccess 1.0.2, brought in by Media3", APACHE, "The Guava Authors", listOf(APACHE_TEXT)),
     Shipped("Accompanist", "com.google.accompanist: accompanist-drawablepainter 0.37.3, brought in by Coil", APACHE, AOSP, listOf(APACHE_TEXT)),
     Shipped(
