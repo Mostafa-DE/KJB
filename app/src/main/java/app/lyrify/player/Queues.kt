@@ -322,10 +322,15 @@ data class QueueBook(
         return copy(recent = recent - queueId, saved = listOf(queueId) + (saved - queueId), pinned = pinned + queueId)
     }
 
-    /** "Unpin": back to Recent, as the newest there, no longer kept. */
+    /**
+     * "Unpin": back to Recent, no longer kept, at its place there by when it last played or was left. Unpin never takes
+     * another queue: with Recent full, it holds one past [MAX_RECENT] until the next queue joining it ages the oldest
+     * out, as Undo of a Delete does.
+     */
     fun unpin(queueId: String): QueueBook {
-        if (queueId !in pinned || queueId == currentId) return this
-        return copy(pinned = pinned - queueId, saved = saved - queueId, recent = listOf(queueId) + recent)
+        val queue = queue(queueId)?.takeIf { queueId in pinned && queueId != currentId } ?: return this
+        val at = recent.indexOfFirst { (queue(it)?.updatedAt ?: 0) < queue.updatedAt }.takeIf { it >= 0 } ?: recent.size
+        return copy(pinned = pinned - queueId, saved = saved - queueId, recent = recent.toMutableList().apply { add(at, queueId) })
     }
 
     /** What "Clear all" deletes: every queue listed under the one playing ([others]) but the pinned ones. */

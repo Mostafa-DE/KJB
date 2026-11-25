@@ -571,7 +571,7 @@ class QueuesTest {
     }
 
     @Test
-    fun `Pin keeps a queue as Saved does and marks it, Unpin puts it back first in Recent, and the queue playing is never pinned`() {
+    fun `Pin keeps a queue as Saved does and marks it, Unpin puts it back in Recent by when it last played, and the queue playing is never pinned`() {
         val book = withOthers()
         val rips = book.others.last().id
         val pinned = book.pin(rips)
@@ -583,12 +583,27 @@ class QueuesTest {
         assertEquals(pinned, pinned.pin(rips))
         assertEquals(book, book.pin(book.currentId!!))
         assertEquals(book, book.pin("q999"))
-        // Unpinned, it is back in Recent, the newest, and no longer kept.
+        // Unpinned, it is back in Recent, no longer kept, at its place by when it last played: the oldest, so the last.
         val unpinned = pinned.unpin(rips)
         assertTrue(unpinned.pinned.isEmpty())
         assertFalse(rips in unpinned.saved)
-        assertEquals(rips, unpinned.recent.first())
+        assertEquals(book.recent, unpinned.recent)
         assertEquals(unpinned, unpinned.unpin(rips))
+    }
+
+    @Test
+    fun `Unpin with Recent full takes no other queue, and the next queue joining ages the unpinned one out first`() {
+        var book = withOthers()
+        val rips = book.others.last().id
+        book = book.pin(rips)
+        (1..QueueBook.MAX_RECENT).forEach { n -> book = book.play(listOf(song("Late $n")), 0, QueueSource(SourceKind.SEARCH, "search:late$n", "late $n"), now = 20L + n).book }
+        assertEquals(QueueBook.MAX_RECENT, book.recent.size)
+        val unpinned = book.unpin(rips)
+        // One past the cap, as Undo of a Delete holds it, never a queue gone unasked.
+        assertEquals(book.recent + rips, unpinned.recent)
+        val next = unpinned.play(listOf(song("Later")), 0, QueueSource(SourceKind.SEARCH, "search:later", "later"), now = 100).book
+        assertEquals(QueueBook.MAX_RECENT, next.recent.size)
+        assertNull(next.queue(rips))
     }
 
     @Test
