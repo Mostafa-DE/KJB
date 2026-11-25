@@ -250,22 +250,48 @@ class CardsTest {
     }
 
     @Test
-    fun `a Camp's state fills 4 KiB, a signal and a song's file card 1 KiB, their long tags cut to fit`() {
-        assertEquals(4 * 1024, Messages.encode(camp).size)
-        assertEquals(4 * 1024, Messages.encode(camp.copy(song = null, hash = null, next = emptyList(), members = emptyList())).size)
+    fun `a Camp's state fills 8,000 bytes, a signal and a song's file card 1 KiB, their long tags cut to fit`() {
+        assertEquals(8_000, Messages.encode(camp).size)
+        assertEquals(8_000, Messages.encode(camp.copy(song = null, hash = null, next = emptyList(), members = emptyList())).size)
         assertEquals(1024, Messages.encode(Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.JOIN)).size)
         assertEquals(1024, Messages.encode(Message.Share("m1", 1, Card(CardKind.SONG, listOf(lantern), file = file))).size)
         val long = "ن".repeat(Messages.TEXT_MAX)
         val tagged = CardSong(long, long, long, 200_000)
-        val state = Messages.decode(Messages.encode(camp.copy(song = tagged, next = List(3) { CampSong(tagged, "h$it") }))) as Message.CampState
+        val state = Messages.decode(Messages.encode(camp.copy(song = tagged, next = List(20) { CampSong(tagged, "h$it") }))) as Message.CampState
         assertTrue(long.startsWith(state.song!!.title))
-        assertEquals(3, state.next.size)
+        assertEquals(20, state.next.size)
         assertEquals(state.members, camp.members)
         val invite = Messages.decode(Messages.encode(Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.INVITE, song = tagged, startedAt = 5))) as Message.CampSignal
         assertTrue(long.startsWith(invite.song!!.title))
         val sent = Messages.encode(Message.Share("m1", 1, Card(CardKind.SONG, listOf(tagged), file = file)))
         assertEquals(1024, sent.size)
         assertEquals(file, (Messages.decode(sent) as Message.Share).card.file)
+    }
+
+    @Test
+    fun `a Camp's state carries the song playing and the next 20, over an hour, and at its longest fits the server's 8 KiB sealed`() {
+        val hash = "audio:flac:" + "c3".repeat(32)
+        // Ordinary tags: the next 20 of a longer queue, whole, so the Camp plays on an hour without its host.
+        val queue = List(25) { CardSong("Lantern Song $it", "Ida Moss and the Harbour Choir", "Harbour Glass (Deluxe Edition)", 200_000) }
+        val members = List(9) { CampMember("Friend number $it", CampMemberState.LISTENING, self = "AAECAwQFBgcICQoLDA0ODw") }
+        val read = Messages.decode(Messages.encode(camp.copy(next = queue.map { CampSong(it, hash) }, members = members))) as Message.CampState
+        assertEquals(lantern, read.song)
+        assertEquals(queue.take(20).map { CampSong(it, hash) }, read.next)
+        assertEquals(members, read.members)
+        // Every tag, hash and name at its longest, in a script of 4 bytes a character.
+        val long = "\uD834\uDD1E".repeat(Messages.TEXT_MAX / 2)
+        val longest = CardSong(long, long, long, Long.MAX_VALUE)
+        val full = camp.copy(
+            song = longest, hash = "x".repeat(128), fileId = "Zm9vYmFyYmF6cXV4MTIzNA",
+            next = List(20) { CampSong(longest, "x".repeat(128)) },
+            members = List(9) { CampMember("\uD834\uDD1E".repeat(Invites.NAME_MAX / 2), CampMemberState.STEPPED_OUT, self = "AAECAwQFBgcICQoLDA0ODw") },
+        )
+        val plain = Messages.encode(full)
+        assertEquals(8_000, plain.size)
+        assertTrue(Messages.decode(plain) is Message.CampState)
+        // huddle-server keeps a camp message of 8 KiB at most (limits.ts dataBytes.camp), counted sealed.
+        val sealed = HuddleCrypto.seal(ByteArray(32), plain, "b".repeat(43).encodeToByteArray(), SecureRandom())
+        assertTrue("${sealed.size}", sealed.size <= 8 * 1024)
     }
 
     @Test

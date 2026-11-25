@@ -224,6 +224,20 @@ class HuddleSocketTest {
     }
 
     @Test
+    fun `a box added after the hello went, before the server said ready, is told to the server`() = runBlocking {
+        val peer = peer()
+        val socket = socket()
+        socket.open()
+        scope.launch { socket.inbox(listOf(box), emptyMap(), 3_000) }
+        assertEquals(JsonArray(listOf(mailbox(box))), peer.next()["boxes"])
+        // A new friend while the server has not answered the hello yet.
+        scope.launch { socket.inbox(listOf(box, other), emptyMap(), 3_000) }
+        val told = peer.next()
+        assertEquals("boxes", told.text("t"))
+        assertEquals(JsonArray(listOf(mailbox(box), mailbox(other))), told["boxes"])
+    }
+
+    @Test
     fun `a socket not open leaves every call to HTTP, and asks nothing`() = runBlocking {
         val socket = socket()
         assertNull(socket.inbox(listOf(box), emptyMap(), 100))

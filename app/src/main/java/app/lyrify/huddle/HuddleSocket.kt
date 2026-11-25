@@ -90,7 +90,8 @@ class HuddleSocket(
     /** The socket open or opening; null between sockets. */
     private var socket: WebSocket? = null
 
-    /** The server said `ready` to this socket's `hello`, and `synced` once its replay was through. */
+    /** This socket's `hello` went; the server said `ready` to it, and `synced` once its replay was through. */
+    private var greeted = false
     private var ready = false
     private var synced = false
 
@@ -283,7 +284,7 @@ class HuddleSocket(
         val open = socket
         if (open == null) {
             connect()
-        } else if (changed && ready) {
+        } else if (changed && greeted) {
             open.send(JsonObject(mapOf(TYPE to JsonPrimitive(BOXES), BOXES to named())).toString())
         }
     }
@@ -293,9 +294,12 @@ class HuddleSocket(
         boxes.map { box -> JsonObject(listOfNotNull(MAILBOX to JsonPrimitive(box), cursor[box]?.let { AFTER to JsonPrimitive(it.toString()) }).toMap()) },
     )
 
-    /** Under [lock]: reads [box] on after this link's cursor (more waits there, a wake, or Huddle did not keep it). */
+    /**
+     * Under [lock]: reads [box] on after this link's cursor (more waits there, a wake, or Huddle did not keep it); before
+     * the hello, the hello asks it so.
+     */
     private fun read(box: String) {
-        val open = socket?.takeIf { ready } ?: return
+        val open = socket?.takeIf { greeted } ?: return
         reading += box
         open.send(JsonObject(listOfNotNull(TYPE to JsonPrimitive(READ), MAILBOX to JsonPrimitive(box), cursor[box]?.let { AFTER to JsonPrimitive(it.toString()) }).toMap()).toString())
     }
@@ -310,6 +314,7 @@ class HuddleSocket(
     /** Under [lock]: the socket is gone (closed or dropped): what waited for it is answered and told. */
     private fun gone() {
         socket = null
+        greeted = false
         ready = false
         synced = false
         reading.clear()
@@ -367,6 +372,7 @@ class HuddleSocket(
         override fun onOpen(webSocket: WebSocket, response: Response) {
             synchronized(lock) {
                 if (webSocket !== socket) return
+                greeted = true
                 webSocket.send(JsonObject(mapOf(TYPE to JsonPrimitive(HELLO), VERSION to JsonPrimitive(1), BOXES to named(), APP to JsonPrimitive(userAgent.take(APP_MAX)))).toString())
                 // A server that opens but never says ready is a failed open.
                 readyWait = scope.launch {

@@ -122,10 +122,12 @@ sealed interface Message {
 
     /**
      * A Camp's state, from its host to each member (spec 2.3, server kind `camp`, newest only, never acknowledged): the
-     * Camp [campId] at its [seq]th change, [positionMs] in [song] (its audio's [hash], and the [fileId] of the copy the
-     * host sent, if any) at [serverMs] on the server's clock, [playing] or not; none of a song while the host plays a book
-     * or a podcast. The next [next] songs, who controls, whether members add songs ([membersAdd]) and the host sends songs
-     * members lack ([autoSend]), its [members], and [ended] once it is over.
+     * Camp [campId] at its [seq]th change, [positionMs] in the [song] playing (its audio's [hash], and the [fileId] of the
+     * copy the host sent, if any) at [serverMs] on the server's clock, [playing] or paused for everyone; none of a song
+     * while the host plays a book or a podcast. The [next] songs, up to [Messages.CAMP_NEXT_MAX] (over an hour), each with
+     * its length and hash: every phone works out from them when each starts, so the Camp plays on without its host, and a
+     * new host has the queue (spec Amendments 1 and 2). Who controls, whether members add songs ([membersAdd]) and the host
+     * sends songs members lack ([autoSend]), its [members], and [ended] once it is over.
      */
     data class CampState(
         override val id: String,
@@ -216,6 +218,9 @@ object Messages {
     /** The largest song file sent, in bytes before sealing (spec 3.1): a card telling of a larger one reads without it. */
     const val FILE_MAX_BYTES: Long = 150L * 1024 * 1024
 
+    /** The songs after the one playing that a Camp's state carries, at most: over an hour (spec Amendment 2). */
+    const val CAMP_NEXT_MAX: Int = 20
+
     /** A now's cover is cut square to this many pixels a side: a friend's face on the friends row. */
     const val COVER_PX: Int = 96
 
@@ -232,7 +237,8 @@ object Messages {
     /**
      * [message] padded to its size; a share too long for the largest keeps its first songs, as many as fit. A play, a now,
      * a Camp's signal and a song's file card have the smallest size only, a now with a cover [COVER_SIZE], a Camp's state
-     * [CAMP_SIZE] (the server keeps a play of 2 KB at most, a now of 12, a signal of 4 and a state of 8): long tags in a
+     * [CAMP_SIZE] with its first [CAMP_NEXT_MAX] next songs and [CAMP_MEMBERS_MAX] members (the server keeps a play of 2 KB
+     * at most, a now of 12, a signal of 4 and a state of 8): long tags in a
      * script of several bytes a character are cut, each half as long again, until they fit, beside the cover. A file
      * card whose note alone does not fit the smallest size keeps its tags and takes the next.
      */
@@ -266,8 +272,8 @@ object Messages {
         require(plain.size <= MAX_PLAIN) { "a message of ${plain.size} bytes" }
         val size = when {
             cover != null -> COVER_SIZE
-            // Past it only with more members or longer names than a Camp has: the server then says too large.
-            message is Message.CampState -> SIZES.first { it > plain.size }.coerceAtLeast(CAMP_SIZE)
+            // Always within it: tags cut to one character leave the 20 songs' hashes and the members' names a few KB.
+            message is Message.CampState -> CAMP_SIZE.also { require(plain.size < it) { "a Camp's state of ${plain.size} bytes" } }
             else -> SIZES.first { it > plain.size }
         }
         return plain + END + ByteArray(size - plain.size - 1)
@@ -466,7 +472,7 @@ object Messages {
                                 message.song?.let { put(SONG_KEY, songJson(it)) }
                                 message.hash?.let { put(HASH_KEY, JsonPrimitive(it)) }
                                 message.fileId?.let { put(FILE_ID_KEY, JsonPrimitive(it)) }
-                                if (message.next.isNotEmpty()) put(NEXT_KEY, JsonArray(message.next.map { JsonObject(mapOf(SONG_KEY to songJson(it.song), HASH_KEY to JsonPrimitive(it.hash))) }))
+                                if (message.next.isNotEmpty()) put(NEXT_KEY, JsonArray(message.next.take(CAMP_NEXT_MAX).map { JsonObject(mapOf(SONG_KEY to songJson(it.song), HASH_KEY to JsonPrimitive(it.hash))) }))
                                 put(CONTROL_KEY, JsonPrimitive(message.control.name.lowercase()))
                                 if (message.membersAdd) put(MEMBERS_ADD_KEY, JsonPrimitive(true))
                                 if (!message.autoSend) put(AUTO_SEND_KEY, JsonPrimitive(false))
@@ -474,7 +480,7 @@ object Messages {
                                     put(
                                         MEMBERS_KEY,
                                         JsonArray(
-                                            message.members.map { member ->
+                                            message.members.take(CAMP_MEMBERS_MAX).map { member ->
                                                 JsonObject(listOfNotNull(NAME_KEY to JsonPrimitive(member.name), STATE_KEY to JsonPrimitive(member.state.name.lowercase()), member.self?.let { SELF_KEY to JsonPrimitive(it) }).toMap())
                                             },
                                         ),
@@ -551,11 +557,13 @@ object Messages {
     /** The one size of a now with a cover: the smallest size for its tags, and the largest cover in base64url beside them. */
     private const val COVER_SIZE: Int = 10 * 1024
 
-    /** The one size of a Camp's state (spec 2.3): its song, the next ones and its members, whatever they are. */
-    private const val CAMP_SIZE: Int = 4 * 1024
+    /**
+     * The one size of a Camp's state: its song, the next ones and its members, whatever they are. Sealed it is 29 bytes
+     * more, within the 8 KiB huddle-server keeps of a `camp` message.
+     */
+    private const val CAMP_SIZE: Int = 8_000
 
-    /** The next songs a Camp's state tells, and its members besides the host, at most (spec 2.1, 2.3). */
-    private const val CAMP_NEXT_MAX: Int = 3
+    /** A Camp's members besides the host, at most (spec 2.1). */
     private const val CAMP_MEMBERS_MAX: Int = 9
 
     /** A Camp's or a song file's id: 16 random bytes, base64url. */
