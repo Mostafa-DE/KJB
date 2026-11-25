@@ -800,7 +800,14 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                 val song = songOf(step.song) ?: return@SheetFlow Gone(sheets)
                 LyricsSheet(entry = ui.ledger.entries[song.path], song = song, onPickLyrics = { sheets.close(); nav.open(Page.Check(song.path)) }, onDismiss = sheets::close)
             }
-            is OpenSheet.Info -> SongInfoSheet(songOf(step.song) ?: return@SheetFlow Gone(sheets), ui, onDismiss = sheets::close)
+            is OpenSheet.Info -> {
+                val song = songOf(step.song) ?: return@SheetFlow Gone(sheets)
+                // The tag editor over where Song info was opened (the player too); Back comes back there.
+                SongInfoSheet(song, ui, onEditTags = {
+                    sheets.close()
+                    nav.show(FullScreen.EditTags(listOf(song.ref)))
+                }, onDismiss = sheets::close)
+            }
             is OpenSheet.More -> {
                 val songs = step.songs.mapNotNull(::songOf)
                 SelectionMoreSheet(
@@ -907,11 +914,14 @@ private fun addToTitle(songs: List<SongRef>, ui: LibraryUi, library: Library): S
 
 // Selection
 
-/** A page's top bar while it selects: Leave selection, "3 selected", and the All checkbox. */
+/** A page's top bar while it selects songs: Leave selection, "3 selected", and the All checkbox. */
 @Composable
-fun SelectionTopBar(selection: SongSelection, list: List<Song>, under: Boolean, backdrop: GlassBackdrop?, onChange: (SongSelection) -> Unit) {
-    val count = selection.picked(list).size
-    val all = selection.allOf(list)
+fun SelectionTopBar(selection: SongSelection, list: List<Song>, under: Boolean, backdrop: GlassBackdrop?, onChange: (SongSelection) -> Unit) =
+    SelectionTopBar(selection.picked(list).size, selection.allOf(list), under, backdrop, onLeave = { onChange(SongSelection()) }) { onChange(selection.all(list)) }
+
+/** A page's top bar while it selects (songs, or queues on Queues): Leave selection, "[count] selected", and the All checkbox, ticked when [all]. */
+@Composable
+fun SelectionTopBar(count: Int, all: Boolean, under: Boolean, backdrop: GlassBackdrop?, onLeave: () -> Unit, onAll: () -> Unit) {
     LyrifyTopBar(
         title = {
             Text(
@@ -923,14 +933,14 @@ fun SelectionTopBar(selection: SongSelection, list: List<Song>, under: Boolean, 
         },
         under = under,
         backdrop = backdrop,
-        navigation = { ChromeIconButton(R.drawable.ic_close, stringResource(R.string.lib_leave_selection), { onChange(SongSelection()) }) },
+        navigation = { ChromeIconButton(R.drawable.ic_close, stringResource(R.string.lib_leave_selection), onLeave) },
         actions = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .clip(CircleShape)
-                    .toggleable(all, role = Role.Checkbox) { onChange(selection.all(list)) }
+                    .toggleable(all, role = Role.Checkbox) { onAll() }
                     .heightIn(min = 48.dp)
                     .padding(horizontal = 8.dp),
             ) {

@@ -730,7 +730,7 @@ private fun PeekSheet(friend: Friend, state: HuddleState, onPlayer: () -> Unit, 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp)) {
             if (play != null && song != null) {
                 if (playing) {
-                    PeekTile(R.drawable.ic_headphones, stringResource(R.string.huddle_play_along), color) {
+                    PeekTile(R.drawable.ic_headphones, stringResource(R.string.huddle_play_along), hot = color) {
                         close()
                         playAlong(context, song, play, name, onPlayer)
                     }
@@ -770,9 +770,12 @@ private fun PeekSheet(friend: Friend, state: HuddleState, onPlayer: () -> Unit, 
     }
 }
 
-/** One of a friend's song's tiles, a third of the row: an icon over its words, 80 dp tall; [hot] in the friend's colour (Play along). */
+/**
+ * One of a friend's song's tiles, a third of the row: an icon over its words, 80 dp tall; [hot] in the friend's colour
+ * (Play along). The player's "⋯" has three on top (Add to, Share, Send); one in a box of its own (Share's) fills it ([modifier]).
+ */
 @Composable
-private fun RowScope.PeekTile(@DrawableRes icon: Int, text: String, hot: Color? = null, onClick: () -> Unit) {
+internal fun RowScope.PeekTile(@DrawableRes icon: Int, text: String, modifier: Modifier = Modifier, hot: Color? = null, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val ground = hot?.let { lerp(it, BrandBlack, 0.16f) } ?: colors.surfaceContainerHigh
     val ink = if (hot != null) BrandLilac else colors.onSurface
@@ -781,6 +784,7 @@ private fun RowScope.PeekTile(@DrawableRes icon: Int, text: String, hot: Color? 
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
         modifier = Modifier
             .weight(1f)
+            .then(modifier)
             .heightIn(min = 80.dp)
             .clip(RoundedCornerShape(22.dp))
             .background(ground)

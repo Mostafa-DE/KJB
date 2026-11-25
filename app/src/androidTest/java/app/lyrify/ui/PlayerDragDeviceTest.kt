@@ -47,6 +47,7 @@ import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
+import app.lyrify.settings.LibrarySettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -286,6 +287,91 @@ class PlayerDragDeviceTest {
         dismiss.performSemanticsAction(SemanticsActions.Dismiss)
         compose.runOnIdle { assertEquals(1, closed) }
     }
+
+    // The queue's swipe up from the bottom of the player (PQ1, user feedback 2026-11-25 items 87, 120 and 121). The
+    // phone's own navigation (gestures or 3 buttons) is whatever it is set to; where Android's bottom area starts, and
+    // that a finger landing there is never the queue's, is told apart in PlayerDragTest for both.
+
+    private var queues = 0
+
+    /** The player's frame around its bottom part ([QueueSwipe]): the controls row, then the Next strip, at the bottom. */
+    private fun bottom() {
+        val ui = ui()
+        compose.setContent {
+            LyrifyTheme {
+                CompositionLocalProvider(LocalToasts provides remember { ToastState() }) {
+                    PlayerFrame(onClose = { closed++ }) {
+                        Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), verticalArrangement = Arrangement.Bottom) {
+                            Text(TITLE, Modifier.fillMaxWidth().weight(1f).padding(vertical = 16.dp))
+                            QueueSwipe(ui, LibrarySettings(), onQueue = { queues++ }) {
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                    SeekJump(R.drawable.ic_replay_10, BACK) { jumps++ }
+                                    RoundButton(R.drawable.ic_skip_previous_fill, PREVIOUS, size = 56.dp) { taps++ }
+                                    RoundButton(R.drawable.ic_skip_next_fill, NEXT, size = 56.dp) { taps++ }
+                                    SeekJump(R.drawable.ic_forward_10, FORWARD) { jumps++ }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun aSwipeUpFromAButtonOfTheControlsOpensTheQueueAndNeverPressesItNorClosesThePlayer() {
+        bottom()
+        compose.onNodeWithContentDescription(PREVIOUS).performTouchInput { drag(center, center - Offset(0f, lift())) }
+        compose.runOnIdle {
+            assertEquals(1, queues)
+            assertEquals(0, taps)
+            assertEquals(0, closed)
+        }
+    }
+
+    @Test
+    fun aSwipeUpFromTheNextStripOpensTheQueueAndATapOnItToo() {
+        bottom()
+        val strip = compose.onNodeWithContentDescription("Next: Harbour Glass", substring = true)
+        strip.performTouchInput { drag(center, center - Offset(0f, lift())) }
+        compose.runOnIdle { assertEquals(1, queues) }
+        strip.performClick()
+        compose.runOnIdle { assertEquals(2, queues) }
+    }
+
+    @Test
+    fun aShortSwipeUpSettlesBackAndADragDownFromTheControlsStillClosesThePlayer() {
+        bottom()
+        compose.onNodeWithContentDescription(NEXT).performTouchInput {
+            down(center)
+            steps(center, center - Offset(0f, lift() / 4))
+            // Held still a moment before the lift: no fling.
+            advanceEventTime(300)
+            up()
+        }
+        compose.runOnIdle { assertEquals(0, queues) }
+        val pull = pull()
+        compose.onNodeWithContentDescription(NEXT).performTouchInput { drag(center, center + Offset(0f, pull)) }
+        compose.runOnIdle {
+            assertEquals(1, closed)
+            assertEquals(0, queues)
+            assertEquals(0, taps)
+        }
+    }
+
+    @Test
+    fun aSeekButtonSwipedUpNeverJumps() {
+        bottom()
+        compose.onNodeWithContentDescription(FORWARD).performTouchInput { drag(center, center - Offset(0f, lift())) }
+        compose.runOnIdle {
+            assertEquals(1, queues)
+            assertEquals(0, jumps)
+        }
+    }
+
+    /** Past the queue's own opening pull (72 dp), with room to spare. */
+    private fun lift(): Float = with(compose.density) { 96.dp.toPx() }
 
     /** A pull past a quarter of the player's height, at a fling's pace: either alone closes it. */
     private fun pull(): Float = compose.onRoot().fetchSemanticsNode().size.height * 0.32f
