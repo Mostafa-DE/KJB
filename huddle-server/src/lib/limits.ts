@@ -9,7 +9,7 @@ export const LIMITS = {
   bodyBytes: 96 * KIB,
   // A now with its song's cover (a now of its own, once the song played 5 s) is 10 KiB padded, 10,269 bytes sealed; any
   // other 1 KiB.
-  // A Camp state is padded to 4 KiB and a Camp signal to 1 KiB before sealing.
+  // A Camp state is padded to 8,000 bytes (8,029 sealed) and a Camp signal to 1 KiB before sealing.
   dataBytes: { card: 64 * KIB, profile: 4 * KIB, play: 2 * KIB, now: 12 * KIB, camp: 8 * KIB, signal: 4 * KIB },
   acceptBytes: 4 * KIB,
   keepMs: { card: 30 * DAY_MS, profile: 30 * DAY_MS, play: DAY_MS, now: 10 * MINUTE_MS, camp: 10 * MINUTE_MS, signal: 12 * HOUR_MS },
