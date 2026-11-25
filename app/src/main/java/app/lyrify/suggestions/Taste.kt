@@ -12,6 +12,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -21,7 +22,8 @@ import kotlin.math.sqrt
 // The taste model: what each play says about its song, each song's score with its recency fading like a power law
 // (ACT-R's base level: the sum over its plays of (time since)^-d, never zero), the artists, albums and genres rolled up
 // from the songs, and the next-song table learned from the user's own sessions. Pure: built from the play log, the
-// library and Favourites; time of day plays no part (user, 2026-11-22).
+// library and Favourites. Time of day is a soft hint learned from the user's own plays (each song's plays by part of the
+// day, [SongTaste.byPart]; item 131, 2026-11-26, in place of 2026-11-22's "no part"): Keep this mood reads it.
 
 /**
  * The starting weights (plan Q2.2, user 2026-11-22), in one place so the replay test can tune them: a song picked by hand
@@ -102,8 +104,11 @@ fun heardToEnd(play: LoggedPlay, durationMs: Long, weights: Weights = Weights())
 }
 
 /** The day [at] (wall-clock millis) fell on where the play was ([offsetMinutes] from UTC), else in [zone]. */
-fun dayOf(at: Long, offsetMinutes: Int?, zone: ZoneId): LocalDate =
-    Instant.ofEpochMilli(at).atZone(offsetMinutes?.let { ZoneOffset.ofTotalSeconds(it * SECONDS_PER_MINUTE) } ?: zone).toLocalDate()
+fun dayOf(at: Long, offsetMinutes: Int?, zone: ZoneId): LocalDate = timeOf(at, offsetMinutes, zone).toLocalDate()
+
+/** The time [at] (wall-clock millis) was where the play was ([offsetMinutes] from UTC), else in [zone]. */
+private fun timeOf(at: Long, offsetMinutes: Int?, zone: ZoneId): ZonedDateTime =
+    Instant.ofEpochMilli(at).atZone(offsetMinutes?.let { ZoneOffset.ofTotalSeconds(it * SECONDS_PER_MINUTE) } ?: zone)
 
 private const val SECONDS_PER_MINUTE = 60
 
@@ -118,6 +123,7 @@ private const val SECONDS_PER_MINUTE = 60
  * - [picksByMonth]: its picks per month of the phone's calendar, for "You picked this 9 times in October"; [playsByMonth]
  *   its plays that counted, the same way.
  * - [favouriteAt]: when it became a favourite (0 when the date is unknown); null when it is none.
+ * - [byPart]: its plays that counted by part of the day where each was played ([partOfDay], [PARTS_OF_DAY] parts).
  */
 class SongTaste(
     val path: String,
@@ -137,6 +143,7 @@ class SongTaste(
     val playsByMonth: Map<YearMonth, Int>,
     val lastSkipAt: Long?,
     val favouriteAt: Long?,
+    val byPart: IntArray = IntArray(PARTS_OF_DAY),
 ) {
     val favourite: Boolean get() = favouriteAt != null
 
@@ -329,6 +336,7 @@ private fun songTastes(
         var love = 0.0
         val byMonth = HashMap<YearMonth, Int>()
         val playedByMonth = HashMap<YearMonth, Int>()
+        val byPart = IntArray(PARTS_OF_DAY)
         var day: LocalDate? = null
         var playsThatDay = 0
     }
@@ -359,6 +367,7 @@ private fun songTastes(
             b.counted++
             b.lastCounted = play.startedAt
             b.playedByMonth.merge(YearMonth.from(day), 1, Int::plus)
+            b.byPart[partOfDay(timeOf(play.startedAt, play.zoneOffsetMinutes, zone).hour)]++
         }
         if (b.first == null) b.first = play.startedAt
         b.last = play.startedAt
@@ -385,7 +394,7 @@ private fun songTastes(
     builders.values.forEach { b ->
         out[b.path] = SongTaste(
             b.path, b.times.toLongArray(), b.values.toDoubleArray(), b.counted, b.picks, b.heardFully, b.earlySkips, b.suggested, b.ended, b.first, b.last, b.lastCounted,
-            b.love, b.byMonth, b.playedByMonth, b.lastSkip, favourites[b.path],
+            b.love, b.byMonth, b.playedByMonth, b.lastSkip, favourites[b.path], b.byPart,
         )
     }
     favourites.forEach { (path, at) ->

@@ -106,7 +106,7 @@ class Pools(val familiar: List<Scored>, val rediscover: List<Scored>, val discov
 /** A song skipped early this often, and liked less than not at all, is skipped a lot: never suggested, whoever loves it. */
 private const val SKIPPED_A_LOT = 2
 
-private fun skippedALot(taste: SongTaste?): Boolean = taste != null && taste.earlySkips >= SKIPPED_A_LOT && taste.love < 0
+internal fun skippedALot(taste: SongTaste?): Boolean = taste != null && taste.earlySkips >= SKIPPED_A_LOT && taste.love < 0
 
 /** A quiet song is a rediscovery when it was liked at least this much (or is a favourite). */
 private const val REDISCOVER_LOVE = 3.0
@@ -322,7 +322,7 @@ private const val TRIES = 8
  * goes in among a queue's songs): no artist of it within [ARTIST_GAP] either side ([sameArtist]), and no more than
  * [ALBUM_RUN] songs of its album in a row with it, unless the user started that album.
  */
-private fun fits(song: Song, before: List<Song>, startedAlbum: String?, library: Library, after: List<Song> = emptyList()): Boolean {
+internal fun fits(song: Song, before: List<Song>, startedAlbum: String?, library: Library, after: List<Song> = emptyList()): Boolean {
     if ((before.takeLast(ARTIST_GAP) + after.take(ARTIST_GAP)).any { sameArtist(it, song, library) }) return false
     val album = albumKey(song) ?: return true
     return album == startedAlbum || before.takeLastWhile { albumKey(it) == album }.size + 1 + after.takeWhile { albumKey(it) == album }.size <= ALBUM_RUN
