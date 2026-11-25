@@ -561,6 +561,94 @@ class QueuesTest {
         assertEquals(refilled.currentId, undone.currentId)
     }
 
+    // Pin, Clear all and Select on the Queues page (PQ1, user feedback 2026-11-25 items 88 and 89)
+
+    /** The album playing, with three queues left before it in Recent: Rips, then two searches, the newest first. */
+    private fun withOthers(): QueueBook {
+        var book = QueueBook().play(folder, 0, folderSource, now = 1).book
+        (1..2).forEach { n -> book = book.play(listOf(song("Loose $n")), 0, QueueSource(SourceKind.SEARCH, "search:$n", "$n"), now = 1L + n).book }
+        return book.play(album, 0, albumSource, now = 10).book
+    }
+
+    @Test
+    fun `Pin keeps a queue as Saved does and marks it, Unpin puts it back first in Recent, and the queue playing is never pinned`() {
+        val book = withOthers()
+        val rips = book.others.last().id
+        val pinned = book.pin(rips)
+        assertEquals(listOf(rips), pinned.pinned)
+        assertTrue(rips in pinned.saved)
+        assertFalse(rips in pinned.recent)
+        assertEquals(book.others.map { it.id }.toSet(), pinned.others.map { it.id }.toSet())
+        // Pinned again, or the queue playing, or one that is gone: nothing changes.
+        assertEquals(pinned, pinned.pin(rips))
+        assertEquals(book, book.pin(book.currentId!!))
+        assertEquals(book, book.pin("q999"))
+        // Unpinned, it is back in Recent, the newest, and no longer kept.
+        val unpinned = pinned.unpin(rips)
+        assertTrue(unpinned.pinned.isEmpty())
+        assertFalse(rips in unpinned.saved)
+        assertEquals(rips, unpinned.recent.first())
+        assertEquals(unpinned, unpinned.unpin(rips))
+    }
+
+    @Test
+    fun `a pinned queue never drops off Recent's end, plays and comes back pinned, and goes with Delete`() {
+        var book = withOthers()
+        val rips = book.others.last().id
+        book = book.pin(rips)
+        (1..QueueBook.MAX_RECENT + 2).forEach { n -> book = book.play(listOf(song("Late $n")), 0, QueueSource(SourceKind.SEARCH, "search:late$n", "late $n"), now = 20L + n).book }
+        assertEquals(listOf(rips), book.pinned)
+        assertTrue(book.queue(rips) != null)
+        // Played, it shows as the queue playing; left again, it is still pinned.
+        book = book.resume(rips, now = 60).book.play(album, 1, albumSource, now = 61).book
+        assertEquals(listOf(rips), book.pinned)
+        assertFalse(rips in book.recent)
+        val deleted = book.deleted(rips)!!
+        assertTrue(deleted.book.pinned.isEmpty())
+        assertEquals(book, deleted.book.undelete(deleted))
+    }
+
+    @Test
+    fun `Clear all deletes every other queue but the pinned ones and the one playing, and Undo puts each back where it was`() {
+        val book = withOthers()
+        val (rips, older, newer) = book.others.map { it.id }.reversed()
+        val pinned = book.pin(older)
+        assertEquals(listOf(newer, rips), pinned.clearable)
+        val cleared = pinned.deletedAll(pinned.clearable)!!
+        assertEquals(listOf(pinned.currentId, older), cleared.book.listed.map { it.id })
+        assertEquals(listOf(older), cleared.book.pinned)
+        assertEquals(2, cleared.gone.size)
+        assertEquals(pinned, cleared.book.undeleteAll(cleared))
+        // Nothing to clear: nothing happens.
+        assertTrue(cleared.book.clearable.isEmpty())
+        assertNull(cleared.book.deletedAll(cleared.book.clearable))
+    }
+
+    @Test
+    fun `Delete selected deletes the queues picked, never the one playing, and Undo brings them all back`() {
+        val book = withOthers().let { it.pin(it.others.last().id) }
+        val picked = listOf(book.others.first().id, book.pinned.single(), book.currentId!!)
+        val gone = book.deletedAll(picked)!!
+        assertEquals(2, gone.gone.size)
+        assertEquals(book.currentId, gone.book.currentId)
+        assertEquals(book.others.map { it.id } - picked.toSet(), gone.book.others.map { it.id })
+        assertTrue(gone.book.pinned.isEmpty())
+        assertEquals(book, gone.book.undeleteAll(gone))
+        assertNull(book.deletedAll(listOf(book.currentId!!)))
+    }
+
+    @Test
+    fun `Keep selected deletes every other queue, pinned ones too, but the ones picked and the one playing`() {
+        val book = withOthers().let { it.pin(it.others.first().id) }
+        val kept = book.others.last().id
+        assertEquals(book.others.map { it.id } - kept, book.keepOnly(setOf(kept)))
+        val left = book.deletedAll(book.keepOnly(setOf(kept)))!!.book
+        assertEquals(listOf(book.currentId, kept), left.listed.map { it.id })
+        assertTrue(left.pinned.isEmpty())
+        // Every queue picked: nothing goes.
+        assertTrue(book.keepOnly(book.others.map { it.id }.toSet()).isEmpty())
+    }
+
     // The lists the screens show (QF3): the queue playing first, then the others, with no Saved part
 
     @Test
