@@ -34,6 +34,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -243,6 +245,74 @@ class QueuesListDeviceTest {
         compose.onNodeWithContentDescription(context.getString(R.string.queue_resume)).performClick()
         compose.onNodeWithContentDescription(context.getString(R.string.queue_from_start)).performClick()
         assertEquals(listOf("resume", "start"), taps)
+    }
+
+    // 4.1.1 (PQ1, user feedback 2026-11-25 items 88 and 89): swipe, Pin, Clear all and Select
+
+    @Test
+    fun aQueueSwipedToTheStartShowsMoreAndDeleteAndTheQueuePlayingALockInstead() {
+        val more = mutableListOf<String>()
+        val deleted = mutableListOf<String>()
+        val book = book()
+        show(width = 360.dp) {
+            QueuesList(book, ui = null, library = null, names = LibrarySettings(), padding = PaddingValues(0.dp), onMore = { more += it.id }, onDelete = { deleted += it.id }) { opened += it }
+        }
+        val delete = context.getString(R.string.queue_delete)
+        val moreWord = context.getString(R.string.lib_more)
+        compose.onAllNodesWithText(delete).assertCountEquals(0)
+        compose.onNodeWithText("Rips", substring = true).performTouchInput { swipeLeft() }
+        compose.onNodeWithText(delete).performClick()
+        val rips = book.others.first().id
+        assertEquals(listOf(rips), deleted)
+        // The queue playing: More, and a lock where Delete would be.
+        compose.onNodeWithText("3 of 4", useUnmergedTree = true).performTouchInput { swipeLeft() }
+        compose.onNodeWithText(context.getString(R.string.queue_locked)).assertExists()
+        compose.onAllNodesWithText(delete).assertCountEquals(0)
+        compose.onNodeWithText(moreWord).performClick()
+        assertEquals(listOf(book.currentId), more)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test
+    fun clearAllStandsNextToRecentAndPinnedQueuesHaveTheirOwnPartAboveIt() {
+        var cleared = 0
+        val book = book().let { it.pin(it.others.last().id) }
+        show(width = 360.dp, fontScale = 2f) {
+            QueuesList(book, ui = null, library = null, names = LibrarySettings(), padding = PaddingValues(0.dp), onClearAll = { cleared++ }) { opened += it }
+        }
+        val pinnedTitle = compose.onNodeWithText(context.getString(R.string.queues_pinned)).getUnclippedBoundsInRoot()
+        val sunday = compose.onNodeWithText("Sunday chores", substring = true).getUnclippedBoundsInRoot()
+        val recentTitle = compose.onNodeWithText(recent).getUnclippedBoundsInRoot()
+        assertTrue("Pinned, its queue, then Recent", pinnedTitle.bottom <= sunday.top && sunday.bottom <= recentTitle.top)
+        compose.onNodeWithText(context.getString(R.string.queues_clear_all)).performClick()
+        assertEquals(1, cleared)
+    }
+
+    @Test
+    fun inSelectATapTicksAQueueAndTheQueuePlayingHasALockAndALineSayingWhy() {
+        val book = book()
+        val picked = mutableStateOf<Set<String>?>(emptySet())
+        show(width = 360.dp) {
+            QueuesList(book, ui = null, library = null, names = LibrarySettings(), padding = PaddingValues(0.dp), picked = picked.value, onPick = { picked.value = it }) { opened += it }
+        }
+        compose.onNodeWithText(context.getString(R.string.queue_playing_kept)).assertExists()
+        // No Clear all while selecting.
+        compose.onAllNodesWithText(context.getString(R.string.queues_clear_all)).assertCountEquals(0)
+        compose.onNodeWithText("Rips", substring = true).performClick()
+        assertEquals(setOf(book.others.first().id), picked.value)
+        // The queue playing is never ticked, and nothing opens.
+        compose.onNodeWithText("3 of 4", useUnmergedTree = true).performClick()
+        assertEquals(setOf(book.others.first().id), picked.value)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test
+    fun aQueueHeldStartsSelectWithItTicked() {
+        val book = book()
+        val picked = mutableStateOf<Set<String>?>(null)
+        show { QueuesList(book, ui = null, library = null, names = LibrarySettings(), padding = PaddingValues(0.dp), picked = picked.value, onPick = { picked.value = it }) { opened += it } }
+        compose.onNodeWithText("Sunday chores", substring = true).performTouchInput { longClick() }
+        assertEquals(setOf(book.others.last().id), picked.value)
     }
 
     /** The list alone, [width] wide (beyond the phone's own if need be), at [fontScale], light or [dark]. */
