@@ -66,15 +66,20 @@ Every error is `{"error": "<code>"}`. `bad_request` also names the first bad fie
 |---|---|---|
 | 400 | `bad_request` | Body is not JSON, or a field is missing, too long, or of the wrong shape. |
 | 404 | `not_found` | Invite unknown or expired, or an unknown `/api` path. (Never used for mailboxes: an unknown mailbox is just empty.) |
+| 404 | `gone` | A song file unknown, ended or expired, or not this owner's or this token's. |
 | 405 | `method_not_allowed` | Anything but `POST` on an `/api` path. The `Allow` header says `POST`. |
 | 409 | `invite_exists` | `invites/create` with an invite or owner id already in use. |
 | 409 | `already_accepted` | `invites/accept` on an invite someone already accepted with other data. |
 | 409 | `mailbox_full` | The friend's mailbox already holds 200 cards and profiles or 4 MiB of them. |
-| 413 | `too_large` | Body over 98,304 bytes, or `data` over the limit for its kind. |
+| 409 | `file_exists` | `files/create` with an owner id already in use. |
+| 409 | `incomplete` | `files/done` before every part is in the bucket; the answer also has `missing` and `urls`. |
+| 409 | `too_many_recipients` | `files/grant` on a file that already has 9 recipients. |
+| 413 | `too_large` | Body over 98,304 bytes, `data` over the limit for its kind, or a song file over 150 MiB. |
 | 415 | `unsupported_media_type` | `Content-Type` is not `application/json`. |
 | 429 | `rate_limited` | A rate limit was hit. The `Retry-After` header gives the seconds to wait. |
 | 500 | `server_error` | Unexpected failure. Retry later. |
-| 503 | `storage_full` | The server's storage guard is full. Writes are refused until expired rows are cleaned. |
+| 503 | `storage_full` | The server's storage guard is full (or the song files' bucket guard, for `files/create`). Writes are refused until expired rows are cleaned. |
+| 503 | `files_unavailable` | The server has no bucket for song files yet. |
 
 Railway itself can answer `502` or `503` without a JSON body during a deploy or a restart: retry once after a few
 seconds.
@@ -364,6 +369,117 @@ A socket that closes (or a frame that closes it) gets the answers of the frames 
 | Frame size in / out | 98,304 bytes / about 1 MiB of data per `msgs` |
 | `send` | The same mailbox and per-IP data windows as `messages/send` |
 
+## Song files
+
+A friend can get a song's own file, not only its card (from KJB 4.2). The sending phone seals the file with a key of
+its own and puts it in the server's bucket (Railway's S3-compatible storage) through links the server signs; the file's
+bytes never pass through this API or its data limits. The card (a `card` message, sealed as always) carries the key,
+the file's id and parts, and that friend's **token**: 32 random bytes made by the sending phone, one per recipient, the
+right to download and acknowledge the file. The server keeps only the SHA-256 of the owner id, of each token and of
+each mailbox.
+
+Format, made and checked on the phones: the song in records of 65,536 bytes, each sealed with AES-256-GCM (65,552
+bytes sealed; the last record shorter); 16 records to a **part**, so a part holds 1 MiB of the song (1,048,832 bytes
+sealed, the last part shorter). Part `n` (from 0) is the bucket object `f/<file>/<nnnn>` (4 digits).
+
+A file is kept 3 days at most. It ends sooner when every recipient has acknowledged it, or its owner deletes it. An
+ended file's parts are deleted at once, and by the cleanup (every 10 minutes) if the bucket failed then, again while
+a link it handed out still works.
+
+Links: each is a presigned S3 URL that works for 1 hour without any header of KJB's. Virtual-hosted
+(`https://<bucket>.<endpoint host>/f/<file>/0000?X-Amz-...`); treat it as opaque. An upload link is a `PUT` of the
+part's exact sealed length: the signature covers `Content-Length`, so the bucket refuses (`403`) a body of any other
+length. A download link is a `GET`, also with `Range: bytes=a-b` (`206`), so a phone reads a part record by record. A
+part not uploaded yet answers `404` from the bucket: try again in 2 s (downloads may start before the upload is done,
+for a Camp).
+
+### `POST /api/v1/files/create`
+
+```json
+{ "owner": "<id>", "size": 8812345, "recipients": [ { "mailbox": "<id>", "token": "<id>" } ] }
+```
+
+`owner` is a new random id the sending phone keeps (the right to finish, grant and delete the file). `size` is the
+song's bytes before sealing, 1 to 157,286,400 (150 MiB). `recipients`: 1 to 9, each the friend's incoming mailbox
+(the one you send them messages in) and that friend's token, each mailbox and each token once, no token the same as
+`owner`. `201`:
+
+```json
+{ "file": "<22 characters>", "parts": 9, "expiresAt": 1764079200000, "urls": ["<PUT link for part 0>", "..."] }
+```
+
+`file` is 16 random bytes the server made, base64url. `urls` has one link per part, in order. Errors: `400`, `409
+file_exists`, `413 too_large` (over 150 MiB), `429` (120 files per hour per IP; 2 GiB of songs per day into one
+mailbox; 10 GiB per day per IP), `503 storage_full` (the bucket guard), `503 files_unavailable`.
+
+The daily amounts count `size`. A file to 3 friends counts once in each of their 3 mailboxes, and once for the IP.
+A file refused for one mailbox counts in none. A mailbox is one direction, A to B: "2 GiB a day per friend" is what
+one phone sends one friend, as the server knows no person.
+
+### `POST /api/v1/files/done`
+
+After every part's upload answered `200`.
+
+```json
+{ "owner": "<id>", "file": "<file>" }
+```
+
+`200 {}`: every part is in the bucket at its length. Or `409`:
+
+```json
+{ "error": "incomplete", "missing": [2, 5], "urls": ["<new PUT link for part 2>", "<for part 5>"] }
+```
+
+Upload those (the first links may have expired) and call `done` again. Errors: `400`, `404 gone` (unknown, ended, or
+not this owner's).
+
+### `POST /api/v1/files/grant`
+
+A friend who should get the file later (a Camp member who joins and lacks the song, or asks for it again).
+
+```json
+{ "owner": "<id>", "file": "<file>", "mailbox": "<id>", "token": "<id>" }
+```
+
+`200 {"expiresAt": 1764079200000}`: the token may now download the file. The same token again is `200` too (a retry).
+The song counts against the mailbox's 2 GiB a day, unless the file already went into that mailbox. Errors: `400`
+(also a token the same as `owner`), `404 gone`, `409 too_many_recipients` (9 in all), `429`.
+
+### `POST /api/v1/files/download`
+
+```json
+{ "file": "<file>", "token": "<id>" }
+```
+
+`200`:
+
+```json
+{ "size": 8812345, "parts": 9, "expiresAt": 1764079200000, "complete": true, "urls": ["<GET link for part 0>", "..."] }
+```
+
+`complete` is false until the owner's `done` succeeded: a part may still be on its way. Ask again for new links when
+they expire. Errors: `400`, `404 gone` (unknown, ended, expired, or a token this file was not given), `429` (600 per
+hour per IP).
+
+### `POST /api/v1/files/ack`
+
+After the phone checked the whole file (its hash) and saved it.
+
+```json
+{ "file": "<file>", "token": "<id>" }
+```
+
+`200 {}`, always (safe to retry, also after the file ended). Once every recipient acknowledged, the file ends and its
+parts are deleted.
+
+### `POST /api/v1/files/delete`
+
+```json
+{ "owner": "<id>", "file": "<file>" }
+```
+
+`200 {"deleted": 1}`, or `{"deleted": 0}` when there was nothing live to delete. The file ends for every recipient.
+
 ## How the phones poll
 
 - While KJB is in front, on any page: a check when it comes to the front, and from then on one held read always open
@@ -435,10 +551,15 @@ hour and 369 MiB in a heavy day (8 hours of music). A song skipped within 5 s se
 | Sends into one mailbox | 240 per hour, and counted apart 1,200 nows, 1,200 Camp states and 600 signals per hour |
 | Sockets (`/ws`) | See "Socket limits" |
 | Storage guard (all messages and invites) | 1 GiB by default (`HUDDLE_MAX_STORE_MB`); writes get `503 storage_full` above it |
+| Song file | 150 MiB before sealing; 9 recipients; kept 3 days at most; links work 1 hour |
+| Song files, per IP | `files/create` 120 per hour, `files/download` 600 per hour, 10 GiB of songs per day |
+| Song files into one mailbox | 2 GiB per day |
+| Bucket guard (song files kept) | 20 GiB by default (`HUDDLE_MAX_BUCKET_MB`); `files/create` gets `503 storage_full` above it |
 
 Rate limits are counted in the server's memory (one Railway replica), in fixed windows, and reset on a redeploy.
 "Per IP" is the address Railway's edge reports; an IPv6 address counts by its /64 network.
-Expired rows are never returned, and a cleanup deletes them when the server starts and then once a day.
+Expired rows are never returned, and a cleanup deletes them, with ended song files, when the server starts and then
+every 10 minutes.
 
 ## What the server can see
 
@@ -452,6 +573,9 @@ Expired rows are never returned, and a cleanup deletes them when the server star
   `inbox` call (held or not), so the server could link one person's friendships while they poll. The same, for as long
   as a socket is open, for the mailboxes it watches. The waiting list of held reads and sockets is in memory only and
   holds mailbox hashes, never ids.
+- Song files: SHA-256 hashes of the owner id, the tokens and the mailboxes; each file's size, parts, times and how
+  many recipients have it. The bucket holds the sealed parts and sees their sizes and when they are read, and the IP
+  addresses that read them; never the key, so never the song.
 - Camp states and signals are sealed like every other message: the server sees that a Camp runs (their times and
   sizes), roughly how many take part and when it pauses, never who, what song or where in it.
 - The server's own logs hold one line per request (method, URL, status, time; no path or query ever carries an id),
