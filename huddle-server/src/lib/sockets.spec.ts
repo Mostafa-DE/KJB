@@ -368,6 +368,23 @@ describe("news on a socket", () => {
     expect(replay).toEqual([expect.objectContaining({ t: "msgs", mailbox: added, messages: [expect.objectContaining({ id: waiting.id })] }), { t: "synced" }])
     expect(to.frames).toEqual([])
   })
+
+  it("keeps reading from the oldest a watched mailbox that has handed nothing yet, whatever after boxes gives", async () => {
+    const full = randomId()
+    const friend = randomId()
+    for (let i = 0; i < LIMITS.inboxBytes / LIMITS.dataBytes.card; i++) await send(full, "card", sealed(LIMITS.dataBytes.card))
+    const now = await send(friend, "now")
+    const to = phone()
+    const { replay } = await hello(to, [full, friend])
+
+    to.send({ t: "boxes", boxes: [{ mailbox: full }, { mailbox: friend, after: now.id }] })
+    const frames = []
+    for (let frame = await to.next(); frame.t !== "synced"; frame = await to.next()) frames.push(frame)
+    to.socket.close()
+
+    expect(replay.at(-1)).toEqual({ t: "wake", mailboxes: [friend] })
+    expect(frames.flatMap((frame) => frame.messages ?? []).map((message) => message.id)).toEqual([now.id])
+  })
 })
 
 describe("frames", () => {

@@ -145,7 +145,8 @@ sockets.on("connection", (socket: WebSocket, request: IncomingMessage) => {
   async function sync(boxes: Array<{ mailbox: string; after?: string }>) {
     const known = new Map(cursors)
     cursors.clear()
-    for (const { mailbox, after } of boxes) cursors.set(mailbox, known.get(mailbox) ?? after)
+    // A watched mailbox that has handed nothing yet keeps reading from the oldest, so a now it never sent still comes.
+    for (const { mailbox, after } of boxes) cursors.set(mailbox, known.has(mailbox) ? known.get(mailbox) : after)
     for (const [mailbox, stop] of unwatch) {
       if (cursors.has(mailbox)) continue
       stop()

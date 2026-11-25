@@ -303,7 +303,7 @@ As for `inbox`, knowing a mailbox id is the right to read it. Ids travel only in
 | `t` | Fields | Answer |
 |---|---|---|
 | `hello` | `v: 1`, `boxes: [{mailbox, after?}]` (1 to 64, each once, as `inbox`'s `mailboxes`), `app` (the app's version name, up to 64 characters) | `ready`, then a `msgs` for each mailbox with news after its `after`, a `wake` for those that did not fit, then `synced` |
-| `boxes` | `boxes`, as in `hello` | The socket watches these in place of the ones before. A mailbox it already watched keeps the server's cursor (the given `after` is used only for a new one). Then the replay and `synced`, as for `hello` |
+| `boxes` | `boxes`, as in `hello` | The socket watches these in place of the ones before. A mailbox it already watched keeps the server's cursor, also one that has handed nothing yet (then it reads from the oldest); the given `after` is used only for a new one. Then the replay and `synced`, as for `hello` |
 | `read` | `mailbox`, `after?` | One `msgs`, also when empty: what `inbox` would answer for that mailbox |
 | `send` | `r`, `mailbox`, `kind`, `data`, as `messages/send` | `sent {r, id, sentAt, expiresAt}`, or `error {r, error, retryAfter?}` with `messages/send`'s codes and limits |
 | `ack` | `r`, `acks: [{mailbox, upTo}]`, as `messages/ack` | `acked {r, deleted}` |
