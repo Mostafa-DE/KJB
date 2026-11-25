@@ -211,8 +211,8 @@ android {
  * Fails when KJB's own Baseline Profile is recorded (src/release/generated/baselineProfiles/baseline-prof.txt, from
  * :baselineprofile) but the release APK does not carry it: the profile the phone compiles at install,
  * assets/dexopt/baseline.prof, must then hold rules for [START], KJB's start. The libraries' own profiles are in every APK,
- * so a profile alone proves nothing. Decoded with the SDK's profgen and R8's [mapping]; with nothing [recorded], [report]
- * says so and nothing is checked.
+ * so a profile alone proves nothing. Decoded with the SDK's [profgen] and R8's [mapping]; with nothing [recorded], [report]
+ * says so and nothing is checked, profgen or not.
  */
 abstract class CheckAppProfile @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     @get:InputDirectory
@@ -223,8 +223,8 @@ abstract class CheckAppProfile @Inject constructor(private val exec: ExecOperati
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val mapping: RegularFileProperty
 
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.NONE)
+    /** The SDK's command-line tools hold it, which a build without a recorded profile does not need. */
+    @get:Internal
     abstract val profgen: RegularFileProperty
 
     @get:InputFiles
@@ -242,6 +242,7 @@ abstract class CheckAppProfile @Inject constructor(private val exec: ExecOperati
         }
         val file = apk.get().asFile.listFiles { it: File -> it.extension == "apk" }?.singleOrNull()
             ?: throw GradleException("app profile: no single APK in ${apk.get().asFile}")
+        if (!profgen.get().asFile.isFile) throw GradleException("app profile: no ${profgen.get().asFile}: install the SDK's command-line tools (sdkmanager \"cmdline-tools;latest\")")
         val binary = temporaryDir.resolve("baseline.prof")
         ZipFile(file).use { zip ->
             val entry = zip.getEntry("assets/dexopt/baseline.prof") ?: throw GradleException("app profile: ${file.name} has no assets/dexopt/baseline.prof")

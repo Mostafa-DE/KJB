@@ -134,8 +134,6 @@ fun LibraryPage() {
     if (library == null) {
         PageFrame(topBar = topBar) { padding -> LibraryUnavailable(ui.state, Modifier.padding(padding)) }
     } else {
-        // The library is read: Android's "fully drawn" for this start, the startup benchmark's time to full display.
-        ReportDrawn()
         TabsFrame(pager, topBar) { shown ->
             when (shown) {
                 LibraryTab.SONGS -> SongsTab(ui, library, reselect, topBar)
@@ -304,6 +302,9 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
     }
     val songs = listed?.first.orEmpty()
     val sections = listed?.second.orEmpty()
+    // The songs are sorted and about to show: Android's "fully drawn" for a start on Songs, the tab Library opens on
+    // unless the user chose another, and the startup benchmark's time to full display.
+    if (listed != null) ReportDrawn()
     val state = rememberLazyListState()
     var sorting by rememberSaveable { mutableStateOf(false) }
     ReselectToTop(reselect) { state.animateScrollToItem(0) }

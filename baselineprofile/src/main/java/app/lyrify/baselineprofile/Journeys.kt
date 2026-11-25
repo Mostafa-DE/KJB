@@ -47,9 +47,8 @@ private const val SONGS = "Songs" // library_tab_songs
 private const val ALBUMS = "Albums" // library_tab_albums
 private const val PLAYLISTS = "Playlists" // library_tab_playlists
 private val LIBRARY_TABS = listOf(SONGS, PLAYLISTS, ALBUMS, "Artists", "Folders", "Books", "Genres")
-private const val INSIGHTS = "Insights" // stats_title, its row in Tools
-private const val HUDDLE = "Huddle" // huddle_title, its row in Tools
-private const val SETTINGS = "Settings" // settings_title, the last row in Tools
+const val INSIGHTS = "Insights" // stats_title, its row in Tools
+const val HUDDLE = "Huddle" // huddle_title, its row in Tools
 private const val PLAY = "Play" // lib_play, a list header's Play (nowbar_play, the Now bar's, is lower on screen)
 private const val PAUSE = "Pause" // player_pause
 private const val NEXT = "Next" // player_next
@@ -160,11 +159,23 @@ fun MacrobenchmarkScope.playNextAndPrevious() {
     }
 }
 
-/** Tools, Insights: its page opened and flung, and Back. A fresh install has no plays yet, so it shows Insights' start. */
-fun MacrobenchmarkScope.openInsights() = openTool(INSIGHTS)
-
-/** Tools, Huddle: its page opened, and Back. A fresh install has no name yet, so it shows the name page; nothing is saved. */
-fun MacrobenchmarkScope.openHuddle() = openTool(HUDDLE)
+/**
+ * Tools, then [tool]'s row ([INSIGHTS], [HUDDLE]), scrolled to when out of view: its page opened and flung, and Back.
+ * A fresh install has no plays and no Huddle name yet, so they show Insights' start and Huddle's name page; nothing is
+ * saved.
+ */
+fun MacrobenchmarkScope.openTool(tool: String) {
+    goTo(TOOLS)
+    val row = find(timeoutMs = 3_000) { label(tool) }
+        ?: mainList()?.scrollToElementOrNull(Direction.DOWN, timeoutMs = 3_000) { label(tool) }
+        ?: return skipped("no $tool in Tools")
+    row.click()
+    // Tools' own title goes with it; Back only once the page shows, or Back would leave KJB.
+    if (device.wait(Until.gone(By.text(TOOLS)), 5_000) != true) return skipped("$tool did not open")
+    mainList()?.fling(Direction.DOWN)
+    pressBack()
+    device.waitForIdle()
+}
 
 /**
  * All files access for the app under test, as the user gives it to KJB in Settings: the one grant the journeys make.
@@ -203,20 +214,6 @@ private fun MacrobenchmarkScope.passFirstRun() {
     find(timeoutMs = 10_000) { label(LIBRARY) }
 }
 
-/** Tools, then [tool]'s row (scrolled to when out of view): its page opened and flung, and Back. */
-private fun MacrobenchmarkScope.openTool(tool: String) {
-    goTo(TOOLS)
-    val row = find(timeoutMs = 3_000) { label(tool) }
-        ?: mainList()?.scrollToElementOrNull(Direction.DOWN, timeoutMs = 3_000) { label(tool) }
-        ?: return skipped("no $tool in Tools")
-    row.click()
-    // Tools' Settings row goes with Tools; Back only once the page shows, or Back would leave KJB.
-    if (device.wait(Until.gone(By.text(SETTINGS)), 5_000) != true) return skipped("$tool did not open")
-    mainList()?.fling(Direction.DOWN)
-    pressBack()
-    device.waitForIdle()
-}
-
 /**
  * Taps a dock item, closing the keyboard first so the tap lands on KJB. The item's description is its name, then any dot
  * it shows ("Tools, Something needs you", dockItemName in ui/Chrome.kt).
@@ -230,12 +227,14 @@ private fun MacrobenchmarkScope.goTo(dockItem: String) {
 
 /**
  * Shows a Library tab, scrolling the tabs row sideways when it is out of view; false when the tab is hidden. The row is
- * the short scrollable around a tab's name, so never the dock (Playlists may be on it too) nor a list.
+ * the nearest parent of a tab's name that holds another tab's name too, so never the dock (Playlists may be on it), and
+ * found whether or not it scrolls (all tabs fit on a wide screen).
  */
 private fun MacrobenchmarkScope.showTab(tab: String): Boolean {
     val isTab: AccessibilityNodeInfo.() -> Boolean = { label(tab) }
-    val row = onAppElements(timeoutMs = 3_000) { LIBRARY_TABS.any { label(it) } }
-        .firstNotNullOfOrNull { name -> name.scrollableParent()?.takeIf { it.visibleBounds.height() < device.displayHeight / 3 } }
+    val isAnyTab: AccessibilityNodeInfo.() -> Boolean = { LIBRARY_TABS.any { label(it) } }
+    val row = onAppElements(timeoutMs = 3_000, block = isAnyTab)
+        .firstNotNullOfOrNull { name -> generateSequence(name.parent) { it.parent }.firstOrNull { it.onElements(timeoutMs = 0, block = isAnyTab).size > 1 } }
         ?: return false.also { skipped("no Library tabs") }
     val button = row.onElementOrNull(timeoutMs = 0, block = isTab)
         ?: row.scrollToElementOrNull(Direction.RIGHT, timeoutMs = 2_000, block = isTab)
@@ -287,8 +286,6 @@ private fun MacrobenchmarkScope.onAppElements(timeoutMs: Long, block: Accessibil
 
 /** Whether this node shows [words] or TalkBack reads them: Compose puts a control's words in one or the other. */
 private fun AccessibilityNodeInfo.label(words: String): Boolean = textAsString() == words || contentDescription?.toString() == words
-
-private fun UiObject2.scrollableParent(): UiObject2? = generateSequence(parent) { it.parent }.firstOrNull { it.isScrollable }
 
 private fun skipped(why: String) {
     Log.i(TAG, "journey skipped: $why")

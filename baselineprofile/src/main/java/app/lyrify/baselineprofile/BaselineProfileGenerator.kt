@@ -30,7 +30,7 @@ class BaselineProfileGenerator {
         openPlaylists()
         search()
         playNextAndPrevious()
-        openInsights()
-        openHuddle()
+        openTool(INSIGHTS)
+        openTool(HUDDLE)
     }
 }
