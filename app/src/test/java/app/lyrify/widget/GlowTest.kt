@@ -1,11 +1,15 @@
 package app.lyrify.widget
 
+import androidx.compose.ui.graphics.toArgb
+import app.lyrify.ui.DarkColors
+import app.lyrify.ui.LightColors
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /**
  * The Glow widget's background, made from the song's cover: cut to the layout's shape, blurred, darkened under a
@@ -48,29 +52,30 @@ class GlowTest {
         for (layout in GlowLayout.entries) {
             val size = glowSize(layout)
             assertEquals(GLOW_WIDTH_PX, size.width)
-            val shape = GLOW_SHAPE_WIDTH_DP.toFloat() / layout.shapeHeightDp
+            val shape = layout.shapeWidthDp.toFloat() / layout.shapeHeightDp
             assertTrue("$layout ${size.width}x${size.height}", abs(size.width.toFloat() / size.height - shape) < 0.05f)
         }
-        assertTrue(glowSize(GlowLayout.SMALL).height < glowSize(GlowLayout.MEDIUM).height)
-        assertTrue(glowSize(GlowLayout.MEDIUM).height < glowSize(GlowLayout.LARGE).height)
+        // Simple is three cells wide, so a little taller for its width than Advanced; Large is the tallest.
+        assertTrue(glowSize(GlowLayout.ADVANCED).height < glowSize(GlowLayout.SIMPLE).height)
+        assertTrue(glowSize(GlowLayout.SIMPLE).height < glowSize(GlowLayout.LARGE).height)
     }
 
     @Test
-    fun `the sharp cover is read at the large slot's size on the phone's screen, at most MAX_COVER_PX`() {
-        assertEquals(128, coverPx(density = 1f))
-        assertEquals(256, coverPx(density = 2f))
-        assertEquals(MAX_COVER_PX, coverPx(density = 3.5f))
-        assertEquals(MAX_COVER_PX, coverPx(density = 4.5f))
+    fun `the sharp cover is read at Advanced's slot size on the phone's screen, at most MAX_COVER_PX`() {
+        assertEquals(80, coverPx(density = 1f))
+        assertEquals(160, coverPx(density = 2f))
+        assertEquals(360, coverPx(density = 4.5f))
+        assertEquals(MAX_COVER_PX, coverPx(density = 6f))
     }
 
     @Test
     fun `what one widget update carries stays under a megabyte on any phone`() {
         // The three layouts' backgrounds and the one sharp cover they share, ARGB_8888.
-        for (density in listOf(1f, 2f, 2.625f, 3f, 3.5f, 4f, 4.5f)) {
+        for (density in listOf(1f, 2f, 2.625f, 3f, 3.5f, 4f, 4.5f, 6f)) {
             val bytes = widgetBitmapBytes(density)
             assertTrue("$density: $bytes bytes", bytes <= 1_000_000)
         }
-        assertEquals(GlowLayout.entries.sumOf { glowSize(it).let { size -> size.width * size.height } } * 4L + 128L * 128 * 4, widgetBitmapBytes(density = 1f))
+        assertEquals(GlowLayout.entries.sumOf { glowSize(it).let { size -> size.width * size.height } } * 4L + 80L * 80 * 4, widgetBitmapBytes(density = 1f))
     }
 
     // The blur
@@ -154,6 +159,57 @@ class GlowTest {
             // Still a colour of its own, not black.
             assertTrue(luminance(glowColor(bright)) > 0.05)
         }
+    }
+
+    // The tint (Light, Dark and Match system: KJB's own colours, the cover's tint over them)
+
+    /** [top] at [alpha] over [base], as the home screen draws an image with an alpha over its background colour. */
+    private fun over(top: Int, base: Int, alpha: Float): Int {
+        fun mix(shift: Int) = (((top shr shift) and 0xFF) * alpha + ((base shr shift) and 0xFF) * (1 - alpha)).roundToInt()
+        return rgb(mix(16), mix(8), mix(0))
+    }
+
+    /** WCAG 2's contrast of [a] and [b]. */
+    private fun contrast(a: Int, b: Int): Double = (maxOf(luminance(a), luminance(b)) + 0.05) / (minOf(luminance(a), luminance(b)) + 0.05)
+
+    @Test
+    fun `KJB's light and dark words read on the cover's tint, whatever the cover`() {
+        val light = LightColors
+        val dark = DarkColors
+        for (r in 0..255 step 15) for (g in 0..255 step 15) for (b in 0..255 step 15) {
+            val tint = tintColor(rgb(r, g, b))
+            assertEquals(255, alpha(tint))
+            for (scheme in listOf(light, dark)) {
+                val under = over(tint, scheme.surfaceContainerLow.toArgb(), TINT_ALPHA)
+                assertTrue("($r, $g, $b) title ${contrast(scheme.onSurface.toArgb(), under)}", contrast(scheme.onSurface.toArgb(), under) >= 7.0)
+                assertTrue("($r, $g, $b) artist ${contrast(scheme.onSurfaceVariant.toArgb(), under)}", contrast(scheme.onSurfaceVariant.toArgb(), under) >= 4.5)
+            }
+        }
+    }
+
+    @Test
+    fun `the tint keeps the cover's colour, a little more vivid, and brings very dark and very bright covers to the middle`() {
+        val red = tintColor(rgb(150, 40, 30))
+        assertTrue(red(red) > green(red) && red(red) > blue(red))
+        assertTrue(luminance(tintColor(rgb(0, 0, 0))) >= TINT_MIN_LUMINANCE - 0.005)
+        assertTrue(luminance(tintColor(rgb(255, 255, 255))) <= TINT_MAX_LUMINANCE + 0.005)
+        // A mid colour is left at its own brightness.
+        val mid = rgb(120, 120, 120)
+        assertEquals(luminance(mid), luminance(tintColor(mid)), 0.01)
+    }
+
+    @Test
+    fun `the whole tint is blurred, and round only when asked`() {
+        val width = 24
+        val height = 12
+        val pixels = IntArray(width * height) { if (it % 2 == 0) rgb(250, 250, 250) else rgb(10, 10, 10) }
+        val flat = tintPixels(pixels, width, height, cornerPx = 0f)
+        assertTrue(flat.all { alpha(it) == 255 })
+        // Blurred: the stripes even out.
+        assertTrue(abs(red(flat[width / 2]) - red(flat[width / 2 + 1])) < 10)
+        val round = tintPixels(pixels, width, height, cornerPx = 5f)
+        assertEquals(0, alpha(round[0]))
+        assertEquals(flat[height / 2 * width + width / 2], round[height / 2 * width + width / 2])
     }
 
     // The corners (Android 11, where the widget's own corner radius is not drawn)
