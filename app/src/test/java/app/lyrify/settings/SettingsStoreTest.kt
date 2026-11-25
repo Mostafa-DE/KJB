@@ -123,7 +123,7 @@ class SettingsStoreTest {
             never = listOf(HeldSong(SongRef("/storage/emulated/0/Music/Odds/Glass Steps.mp3", 13), NOW - 86_400_000)),
             notNow = listOf(HeldSong(SongRef("/storage/emulated/0/Music/Singles/Copper Moon.mp3"), NOW + 30 * 86_400_000L)),
         ),
-        widget = WidgetSettings(theme = WidgetTheme.ART, transparency = 35, cover = false, controls = setOf(WidgetControl.SHUFFLE, WidgetControl.ADD)),
+        widget = WidgetSettings(theme = WidgetTheme.SYSTEM, transparency = 35, cover = false, controls = setOf(WidgetControl.SHUFFLE, WidgetControl.ADD)),
     )
 
     // Defaults
@@ -744,9 +744,9 @@ class SettingsStoreTest {
     // The widget (4.1.1)
 
     @Test
-    fun `the widget starts on the phone's theme, solid, with its cover, Love, Queue, Add to playlist and the jumps`() {
-        // The mockup's defaults (handoff/widget/preview-widget-v1.html, style A, user 2026-11-25).
-        assertEquals(WidgetSettings(WidgetTheme.SYSTEM, transparency = 0, cover = true), Settings().widget)
+    fun `the widget starts on From album art, solid, with its cover, Love, Queue, Add to playlist and the jumps`() {
+        // Style A, "Glow", the owner's choice (2026-11-25): the cover's glow, the look widgets have today.
+        assertEquals(WidgetSettings(WidgetTheme.ART, transparency = 0, cover = true), Settings().widget)
         assertEquals(
             setOf(WidgetControl.LOVE, WidgetControl.QUEUE, WidgetControl.ADD, WidgetControl.REWIND, WidgetControl.FORWARD),
             WidgetSettings().controls,
@@ -759,7 +759,7 @@ class SettingsStoreTest {
     fun `the widget's settings are stored, and a theme, a transparency or a button this version cannot use reads as its default`() {
         fun widget(json: String, base: Settings = Settings()) = SettingsJson.decode("""{"widget":$json}""", base)?.widget
         assertEquals(WidgetSettings(WidgetTheme.DARK, transparency = 80, cover = false, controls = setOf(WidgetControl.REPEAT)), widget("""{"theme":"DARK","transparency":80,"cover":false,"controls":["REPEAT"]}"""))
-        assertEquals(WidgetTheme.SYSTEM, widget("""{"theme":"NEON"}""")?.theme)
+        assertEquals(WidgetTheme.ART, widget("""{"theme":"NEON"}""")?.theme)
         assertEquals(0, widget("""{"transparency":101}""")?.transparency)
         assertEquals(0, widget("""{"transparency":-1}""")?.transparency)
         assertEquals(0, widget("""{"transparency":"half"}""")?.transparency)
@@ -770,9 +770,11 @@ class SettingsStoreTest {
         assertEquals(WidgetSettings().controls, widget("""{"controls":"all"}""")?.controls)
         // A file from before the widget's settings reads the defaults; a backup without them keeps the phone's.
         assertEquals(WidgetSettings(), SettingsJson.decode("""{"version":4,"display":{"theme":"DARK"}}""")?.widget)
+        // Widgets placed before 4.1.1 keep their look: the glow, whatever the app's own theme.
+        assertEquals(WidgetTheme.ART, SettingsJson.decode("""{"version":4,"display":{"theme":"LIGHT"}}""")?.widget?.theme)
         val phone = Settings(widget = WidgetSettings(WidgetTheme.LIGHT, transparency = 50))
         assertEquals(phone.widget, SettingsJson.decode("""{"display":{}}""", phone)?.widget)
         val encoded = SettingsJson.encode(changed)
-        assertTrue(""""widget":{"theme":"ART","transparency":35,"cover":false,"controls":["ADD","SHUFFLE"]}""" in encoded)
+        assertTrue(""""widget":{"theme":"SYSTEM","transparency":35,"cover":false,"controls":["ADD","SHUFFLE"]}""" in encoded)
     }
 }
