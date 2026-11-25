@@ -93,6 +93,63 @@ class PlayerDragTest {
         assertFalse(dragCloses(offset = 0f, velocity = 2500f, height = height, fling = fling))
     }
 
+    // The queue's swipe up from the bottom of the player (PQ1, user feedback 2026-11-25 items 87, 120 and 121)
+
+    @Test
+    fun `Android's bottom gesture area starts above the larger of the navigation bar and the system gestures, with gestures or 3 buttons`() {
+        // Gesture navigation: a thin bar, a taller gesture area.
+        assertEquals(2316f, systemBottomTop(height = 2400f, navigation = 63f, gestures = 84f), 0f)
+        // 3-button navigation: the buttons' bar, no gesture area of its own.
+        assertEquals(2274f, systemBottomTop(height = 2400f, navigation = 126f, gestures = 0f), 0f)
+        // Nothing at the bottom (a phone on its side with the bar at the side).
+        assertEquals(1080f, systemBottomTop(height = 1080f, navigation = 0f, gestures = 0f), 0f)
+    }
+
+    @Test
+    fun `a finger on the player's bottom part that goes up first past 12 dp drags the queue up`() {
+        val top = 2316f
+        assertEquals(SheetDrag.WAIT, queueSwipe(dx = 2f, dy = -11f, landedY = 2200f, systemTop = top))
+        assertEquals(SheetDrag.TAKE, queueSwipe(dx = 4f, dy = -13f, landedY = 2200f, systemTop = top))
+        assertEquals(SheetDrag.TAKE, queueSwipe(dx = -20f, dy = -21f, landedY = 2315f, systemTop = top))
+    }
+
+    @Test
+    fun `down or sideways the finger is the player's drag or a button's, never the queue's`() {
+        val top = 2316f
+        assertEquals(SheetDrag.LEAVE, queueSwipe(dx = 0f, dy = 13f, landedY = 2200f, systemTop = top))
+        assertEquals(SheetDrag.LEAVE, queueSwipe(dx = -14f, dy = -3f, landedY = 2200f, systemTop = top))
+        // The player's own drag down still takes it from there.
+        assertEquals(SheetDrag.TAKE, playerSwipe(dx = 0f, dy = 13f, inEdge = false))
+    }
+
+    @Test
+    fun `a finger landing in Android's bottom gesture area is Home or the system's buttons, never the queue's swipe`() {
+        val top = 2316f
+        assertEquals(SheetDrag.LEAVE, queueSwipe(dx = 0f, dy = -40f, landedY = top, systemTop = top))
+        assertEquals(SheetDrag.LEAVE, queueSwipe(dx = 0f, dy = -200f, landedY = 2390f, systemTop = top))
+        assertEquals(SheetDrag.LEAVE, queueSwipe(dx = 0f, dy = 0f, landedY = 2390f, systemTop = top))
+    }
+
+    @Test
+    fun `let go, the queue opens once pulled up far enough or flung up, else the strip settles back`() {
+        val open = 140f
+        val fling = 2400f
+        assertFalse(queueOpens(pulled = 139f, velocity = 0f, open = open, fling = fling))
+        assertTrue(queueOpens(pulled = 140f, velocity = 0f, open = open, fling = fling))
+        assertTrue(queueOpens(pulled = 40f, velocity = -2500f, open = open, fling = fling))
+        // Brought back down before the lift: a flick up from there leaves it shut, and so does a flick down.
+        assertFalse(queueOpens(pulled = 0f, velocity = -2500f, open = open, fling = fling))
+        assertFalse(queueOpens(pulled = 60f, velocity = 2500f, open = open, fling = fling))
+    }
+
+    @Test
+    fun `KJB never takes the bottom edge from Android, with no gesture exclusion, and the strip sits above both insets`() {
+        val player = java.io.File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
+        assertFalse(player.contains("systemGestureExclusion"))
+        assertTrue(player.contains("WindowInsets.mandatorySystemGestures"))
+        assertTrue(player.contains("WindowInsets.navigationBars"))
+    }
+
     // Review 2026-11-17: a drag down that starts on a seek button, the seek bar or an A-B handle is the player's
 
     @Test

@@ -388,9 +388,9 @@ fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? {
  * shares the song at once ([onSong]).
  */
 @Composable
-fun ShareChoice(lyrics: Boolean, onSong: () -> Unit, onLyrics: () -> Unit, content: @Composable (onClick: () -> Unit) -> Unit) {
+fun ShareChoice(lyrics: Boolean, onSong: () -> Unit, onLyrics: () -> Unit, modifier: Modifier = Modifier, content: @Composable (onClick: () -> Unit) -> Unit) {
     var choosing by remember { mutableStateOf(false) }
-    Box {
+    Box(modifier) {
         content { if (lyrics) choosing = true else onSong() }
         ShareMenu(choosing, onDismiss = { choosing = false }, onSong = onSong, onLyrics = onLyrics)
     }

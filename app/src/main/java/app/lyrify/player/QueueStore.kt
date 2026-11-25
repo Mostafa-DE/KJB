@@ -105,14 +105,16 @@ object QueuesJson {
     private fun open(members: Map<String, JsonElement>): ByteArray =
         json.encodeToString(JsonObject.serializer(), JsonObject(members)).dropLast(1).encodeToByteArray()
 
-    private fun top(book: QueueBook): Map<String, JsonElement> = mapOf(
-        SCHEMA_VERSION_KEY to JsonPrimitive(SCHEMA_VERSION),
-        CURRENT_KEY to JsonPrimitive(book.currentId),
-        RECENT_KEY to JsonArray(book.recent.map(::JsonPrimitive)),
-        SAVED_KEY to JsonArray(book.saved.map(::JsonPrimitive)),
-        NEXT_ID_KEY to JsonPrimitive(book.nextId),
-        NEXT_UID_KEY to JsonPrimitive(book.nextUid),
-    )
+    /** The book's own members; the pinned queues only when there are some, so a file without pins stays as it was. */
+    private fun top(book: QueueBook): Map<String, JsonElement> = buildMap {
+        put(SCHEMA_VERSION_KEY, JsonPrimitive(SCHEMA_VERSION))
+        put(CURRENT_KEY, JsonPrimitive(book.currentId))
+        put(RECENT_KEY, JsonArray(book.recent.map(::JsonPrimitive)))
+        put(SAVED_KEY, JsonArray(book.saved.map(::JsonPrimitive)))
+        if (book.pinned.isNotEmpty()) put(PINNED_KEY, JsonArray(book.pinned.map(::JsonPrimitive)))
+        put(NEXT_ID_KEY, JsonPrimitive(book.nextId))
+        put(NEXT_UID_KEY, JsonPrimitive(book.nextUid))
+    }
 
     /** The book in [text]; null when it is not a JSON object. [onDropped] hears how many queues and songs were left out. */
     fun decode(text: String, onDropped: (Int) -> Unit = {}): QueueBook? {
@@ -128,6 +130,8 @@ object QueuesJson {
         val ids = read.map { it.id }.toSet()
         val currentId = root[CURRENT_KEY]?.text()?.takeIf { it in ids }
         val saved = strings(root[SAVED_KEY]).filter { it in ids }.distinct()
+        // Pinned queues are stored in Saved too, so an older KJB keeps them; a pin naming no kept queue is dropped.
+        val pinned = strings(root[PINNED_KEY]).filter { it in saved }.distinct()
         val recent = recentKept(strings(root[RECENT_KEY]).filter { it in ids && it !in saved && it != currentId }.distinct()) { id -> read.first { it.id == id }.items.size }
         val listed = saved.toSet() + recent + listOfNotNull(currentId)
         val queues = read.filter { it.id in listed }
@@ -140,6 +144,7 @@ object QueuesJson {
             currentId = currentId,
             recent = recent,
             saved = saved,
+            pinned = pinned,
             nextId = maxOf(root.long(NEXT_ID_KEY) ?: 1, usedId + 1),
             nextUid = maxOf(root.long(NEXT_UID_KEY) ?: 1, usedUid + 1),
         )
@@ -262,6 +267,7 @@ object QueuesJson {
     private const val CURRENT_KEY: String = "current"
     private const val RECENT_KEY: String = "recent"
     private const val SAVED_KEY: String = "saved"
+    private const val PINNED_KEY: String = "pinned"
     private const val NEXT_ID_KEY: String = "nextId"
     private const val NEXT_UID_KEY: String = "nextUid"
     private const val QUEUES_KEY: String = "queues"

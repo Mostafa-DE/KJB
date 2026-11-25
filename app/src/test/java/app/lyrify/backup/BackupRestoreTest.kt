@@ -260,6 +260,27 @@ class BackupRestoreTest {
     }
 
     @Test
+    fun `a restore keeps the backup's pins on their queues, new ids and all, and drops a pin whose queue is not here`() {
+        val pinned = contents().let { it.copy(queues = it.queues!!.copy(pinned = listOf("q2"))) }
+        // An empty phone: the book as it was, pin and all.
+        val fresh = MemoryStores()
+        runBlocking { plan(contents = pinned).apply(setOf(Section.QUEUES), fresh, newId) }
+        assertEquals(listOf("q2"), fresh.queues.pinned)
+        // The pinned queue's only song is not on this phone: the queue stays out, and so does its pin.
+        val missing = MemoryStores()
+        runBlocking { plan(BackupFixtures.library - water, pinned).apply(setOf(Section.QUEUES), missing, newId) }
+        assertEquals(emptyList<String>(), missing.queues.pinned)
+        // A phone with a pinned queue of its own: the backup's comes in under a new id, pinned after it.
+        val other = song("Music/Salt Road/01 Salt Road.mp3", title = "Salt Road", id = 14)
+        val mine = Queue("q1", QueueSource(SourceKind.SONGS, "songs", "Songs"), listOf(QueueItem(1, other.ref)), name = "Mine", updatedAt = T0)
+        val stores = MemoryStores(queues = QueueBook(listOf(mine), saved = listOf("q1"), pinned = listOf("q1"), nextId = 2, nextUid = 2))
+        runBlocking { plan(BackupFixtures.library + other, pinned).apply(setOf(Section.QUEUES), stores, newId) }
+        val book = stores.queues
+        assertEquals(listOf("Mine", "Ferry songs"), book.pinned.map { book.queue(it)!!.name })
+        assertTrue(book.pinned.all { it in book.saved })
+    }
+
+    @Test
     fun `a restore adds the backup's recent queues only while Recent has room for their songs too`() {
         val source = QueueSource(SourceKind.SONGS, "songs", "Songs")
         fun shelf(id: String, name: String, from: Long) = Queue(id, source, (1..7_000).map { i -> QueueItem(from + i, SongRef(VOLUME_PHONE + "Music/$name $i.mp3")) }, updatedAt = T0)

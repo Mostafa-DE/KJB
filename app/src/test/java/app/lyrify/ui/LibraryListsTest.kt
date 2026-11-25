@@ -404,7 +404,7 @@ class LibraryListsTest {
         under(cardRow, "Text(line, style = MaterialTheme.typography.bodyLarge", "SongLength(song.durationMs)")
         assertTrue(cardRow.contains("listOfNotNull(line, lengthWords(song.durationMs).ifEmpty { null }, words)"))
         // A friend's song: after the artist; while they play, the bar under it ends with it instead.
-        assertTrue(body("HuddleSheets.kt", "private fun PeekSheet(", "private fun RowScope.PeekTile(").contains("if (!playing) SongLength(play.song.durationMs)"))
+        assertTrue(body("HuddleSheets.kt", "private fun PeekSheet(", "internal fun RowScope.PeekTile(").contains("if (!playing) SongLength(play.song.durationMs)"))
         // What <name> played: each play's line ends with it.
         val plays = body("HuddleHistory.kt", "private fun PlaysPage(")
         assertTrue(plays.contains("lengthMs = play.song.durationMs,"))
@@ -470,7 +470,7 @@ class LibraryListsTest {
     fun `the song sheet's head and Song info say the length in words to TalkBack, as the rows do (read from the source)`() {
         // Grok review: they showed "5:07" and TalkBack read the digits.
         val sheets = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()
-        val head = sheets.substringAfter("private fun SongSheetHeader(").substringBefore("\n}\n")
+        val head = sheets.substringAfter("internal fun SongSheetHeader(").substringBefore("\n}\n")
         assertTrue(head.contains("val words = lengthWords(song.durationMs)"))
         assertTrue(head.substringAfter("stringResource(R.string.lib_after_dot, length),").contains("modifier = Modifier.semantics { contentDescription = words },"))
         assertTrue(sheets.contains("rowLength(song.durationMs)?.let { InfoRow(R.drawable.ic_schedule, R.string.lib_info_length, it, words = lengthWords(song.durationMs)) }"))

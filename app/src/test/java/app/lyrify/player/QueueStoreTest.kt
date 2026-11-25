@@ -213,6 +213,18 @@ class QueueStoreTest {
     }
 
     @Test
+    fun `pinned queues read back pinned, and are stored as Saved too, so an older KJB keeps them`() {
+        val book = book().let { it.pin(it.others.first().id) }
+        val text = QueuesJson.encode(book)
+        assertEquals(book.copy(jumps = 0), QueuesJson.decode(text))
+        val pinned = book.pinned.single()
+        assertTrue(pinned in QueuesJson.decode(text.replace("\"pinned\"", "\"unknown\""))!!.saved)
+        // A pin naming a queue that is not kept reads as no pin.
+        val stray = text.replace("\"pinned\":[\"$pinned\"]", "\"pinned\":[\"q999\"]")
+        assertTrue(QueuesJson.decode(stray)!!.pinned.isEmpty())
+    }
+
+    @Test
     fun `Recent reads back at most its 25 queues, the newest`() {
         val queues = (1..30).map { n -> Queue("q$n", folderSource, listOf(QueueItem(n.toLong(), song("Rips $n"), sourceIndex = 0)), updatedAt = n.toLong()) }
         val text = QueuesJson.encode(QueueBook(queues, currentId = "q30", recent = (29 downTo 1).map { "q$it" }, nextId = 31, nextUid = 31))

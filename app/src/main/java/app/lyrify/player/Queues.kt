@@ -67,10 +67,14 @@ data class Added(val book: QueueBook, val queueId: String, val added: Int, val a
 data class Edited(val book: QueueBook, val queueId: String, val before: List<QueueItem>)
 
 /**
- * [queue] deleted from [book]: kept with its place in Saved ([saved]) or Recent ([at]), and among all queues ([order],
- * which names count by), for Undo ([QueueBook.undelete]).
+ * [queue] deleted from [book]: kept with its place in Saved ([saved]) or Recent ([at]), among all queues ([order],
+ * which names count by), and among the pinned ones ([pinnedAt], null when it was not pinned), for Undo
+ * ([QueueBook.undelete]).
  */
-data class Deleted(val book: QueueBook, val queue: Queue, val saved: Boolean, val at: Int, val order: Int)
+data class Deleted(val book: QueueBook, val queue: Queue, val saved: Boolean, val at: Int, val order: Int, val pinnedAt: Int? = null)
+
+/** Queues deleted together (Clear all, Delete or Keep selected), each with what its Undo needs, in the order they went. */
+data class Cleared(val book: QueueBook, val gone: List<Deleted>)
 
 /** [item] left queue [queueId] from [at]; [queueGone] when it was the last one and the queue went with it. */
 data class Removed(val book: QueueBook, val queueId: String, val item: QueueItem, val at: Int, val queueGone: Boolean)
@@ -82,7 +86,8 @@ data class Removed(val book: QueueBook, val queueId: String, val item: QueueItem
  * player/PlayerCore.kt keeps the latest. Queue ids and item uids come from counters kept with the book, so they never
  * repeat. [jumps] counts the user's moves inside or between queues (a tap, Resume, Play from start): on each new count
  * the player goes to the current queue's [Queue.index] and [Queue.positionMs]; a song changing by itself does not
- * count. The count is not stored.
+ * count. The count is not stored. [pinned] queues (4.1.1) are kept queues the Queues page shows on top, in a part of
+ * their own, and Clear all leaves; each is in [saved] too.
  */
 data class QueueBook(
     val queues: List<Queue> = emptyList(),
@@ -92,6 +97,7 @@ data class QueueBook(
     val nextId: Long = 1,
     val nextUid: Long = 1,
     val jumps: Long = 0,
+    val pinned: List<String> = emptyList(),
 ) {
     val current: Queue? get() = currentId?.let(::queue)
 
@@ -287,21 +293,58 @@ data class QueueBook(
     fun deleted(queueId: String): Deleted? {
         val queue = queue(queueId)?.takeIf { queueId != currentId } ?: return null
         val inSaved = queueId in saved
-        return Deleted(delete(queueId), queue, inSaved, (if (inSaved) saved else recent).indexOf(queueId), queues.indexOf(queue))
+        return Deleted(delete(queueId), queue, inSaved, (if (inSaved) saved else recent).indexOf(queueId), queues.indexOf(queue), pinned.indexOf(queueId).takeIf { it >= 0 })
     }
 
     /**
-     * Undo of [deleted]: exactly that queue back at its place in Saved or Recent, and among the queues; nothing when it
-     * is back already. Undo never takes another queue: when Recent filled again meanwhile, it holds one past
-     * [MAX_RECENT] until the next queue joining it ages the oldest out, as Recent always does.
+     * Undo of [deleted]: exactly that queue back at its place in Saved or Recent, among the pinned ones when it was
+     * pinned, and among the queues; nothing when it is back already. Undo never takes another queue: when Recent filled
+     * again meanwhile, it holds one past [MAX_RECENT] until the next queue joining it ages the oldest out, as Recent
+     * always does.
      */
     fun undelete(deleted: Deleted): QueueBook {
         val queue = deleted.queue
         if (queue(queue.id) != null) return this
-        val back = copy(queues = queues.toMutableList().apply { add(deleted.order.coerceIn(0, size), queue) })
+        val back = copy(
+            queues = queues.toMutableList().apply { add(deleted.order.coerceIn(0, size), queue) },
+            pinned = deleted.pinnedAt?.let { at -> pinned.toMutableList().apply { add(at.coerceIn(0, size), queue.id) } } ?: pinned,
+        )
         if (deleted.saved) return back.copy(saved = saved.toMutableList().apply { add(deleted.at.coerceIn(0, size), queue.id) })
         return back.copy(recent = recent.toMutableList().apply { add(deleted.at.coerceIn(0, size), queue.id) })
     }
+
+    /**
+     * "Pin" (a queue's More on the Queues page): kept as a Saved queue is, so it never drops off Recent's end, and
+     * [pinned], so it shows on top and Clear all leaves it. Never the queue playing, which has no Pin.
+     */
+    fun pin(queueId: String): QueueBook {
+        if (queue(queueId) == null || queueId == currentId || queueId in pinned) return this
+        return copy(recent = recent - queueId, saved = listOf(queueId) + (saved - queueId), pinned = pinned + queueId)
+    }
+
+    /**
+     * "Unpin": back to Recent, no longer kept, at its place there by when it last played or was left. Unpin never takes
+     * another queue: with Recent full, it holds one past [MAX_RECENT] until the next queue joining it ages the oldest
+     * out, as Undo of a Delete does.
+     */
+    fun unpin(queueId: String): QueueBook {
+        val queue = queue(queueId)?.takeIf { queueId in pinned && queueId != currentId } ?: return this
+        val at = recent.indexOfFirst { (queue(it)?.updatedAt ?: 0) < queue.updatedAt }.takeIf { it >= 0 } ?: recent.size
+        return copy(pinned = pinned - queueId, saved = saved - queueId, recent = recent.toMutableList().apply { add(at, queueId) })
+    }
+
+    /** What "Clear all" deletes: every queue listed under the one playing ([others]) but the pinned ones. */
+    val clearable: List<String> get() = others.map { it.id }.filterNot { it in pinned }
+
+    /** What "Keep selected" deletes: every queue listed under the one playing ([others]) but [ids], pinned ones too. */
+    fun keepOnly(ids: Set<String>): List<String> = others.map { it.id }.filterNot { it in ids }
+
+    /** [deleted] for each of [ids] in turn, the queue playing never; null when nothing goes. */
+    fun deletedAll(ids: Collection<String>): Cleared? =
+        ids.fold(Cleared(this, emptyList())) { done, id -> done.book.deleted(id)?.let { Cleared(it.book, done.gone + it) } ?: done }.takeIf { it.gone.isNotEmpty() }
+
+    /** Undo of [deletedAll]: each queue back where it was, the last deleted first, so every place is as it was. */
+    fun undeleteAll(cleared: Cleared): QueueBook = cleared.gone.asReversed().fold(this) { book, gone -> book.undelete(gone) }
 
     /** "Resume": switches to [queueId] at its saved song and position. */
     fun resume(queueId: String, now: Long): Switched {
@@ -545,6 +588,7 @@ data class QueueBook(
             currentId = currentId?.takeUnless { it in gone },
             recent = recent - gone,
             saved = saved - gone,
+            pinned = pinned - gone,
         )
     }
 

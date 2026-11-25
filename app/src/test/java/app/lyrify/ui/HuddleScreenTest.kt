@@ -476,7 +476,7 @@ class HuddleScreenTest {
     @Test
     fun `a friend's song and their menu open the history, and Sent to you has View all`() {
         val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
-        val peek = sheets.substringAfter("private fun PeekSheet(").substringBefore("private fun RowScope.PeekTile(")
+        val peek = sheets.substringAfter("private fun PeekSheet(").substringBefore("internal fun RowScope.PeekTile(")
         assertTrue(peek.contains("Page.HuddleThread(friend.id)"))
         assertTrue(peek.contains("Page.HuddlePlays(friend.id)"))
         val menu = sheets.substringAfter("private fun FriendMenuSheet(").substringBefore("private fun PrivatelySheet(")
@@ -502,7 +502,7 @@ class HuddleScreenTest {
         // After a turn of the phone as many rows as were read come back at once, so the list is where it was.
         assertTrue(history.contains("var reached by rememberSaveable { mutableIntStateOf(0) }"))
         assertTrue(history.contains("val asked = maxOf(PAGE, value?.size ?: reached)"))
-        val peek = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("private fun PeekSheet(").substringBefore("private fun RowScope.PeekTile(")
+        val peek = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("private fun PeekSheet(").substringBefore("internal fun RowScope.PeekTile(")
         assertTrue(peek.contains("playIt(context, "))
         // A paused friend's card on the Huddle page: Play it, the same way.
         assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("friend.paused -> playIt(context, song, play, friend.friend.shownName, player)"))
