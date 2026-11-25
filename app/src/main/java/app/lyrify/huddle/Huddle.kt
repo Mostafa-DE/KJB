@@ -3,12 +3,14 @@ package app.lyrify.huddle
 import app.lyrify.player.CoverFound
 import app.lyrify.suggestions.FriendsSource
 import app.lyrify.suggestions.FriendPlay as SuggestionsPlay
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -27,6 +29,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -159,9 +162,13 @@ sealed interface Accepted {
  *   and is asked for another through a [Message.Profile], the message that also carries each new name of yours.
  * - [sync] asks the server only when there is something to ask: invites waiting for a join, friends' mailboxes, the outbox,
  *   each whatever the others answered. Each message is read once ([Friend.seen]) and acknowledged so the server deletes it.
- * - [syncWhileInFront]: when KJB comes to the front, then one inbox read always held ([WAIT_MS]), the next asked as soon as
- *   one answers; after a sync without an answer, after each of [RETRY_MS]'s waits, then hourly. Nothing while KJB is not
- *   in front.
+ * - [syncWhileInFront]: when KJB comes to the front (or a Camp is live), then one inbox read always held ([WAIT_MS]), the
+ *   next asked as soon as one answers, through the live link ([HuddleSocket]) while it is open, else HTTP; after a sync
+ *   without an answer, after each of [RETRY_MS]'s waits, then hourly. Nothing while KJB is not in front.
+ * - From KJB 4.2: a Camp's states and signals go to a friend at once ([post]), and what friends send of them, with cards
+ *   that carry a song's file, goes to the parts plugged in ([plug], [HuddleFeatures]). A card, a Camp invite and a RESEND
+ *   wake the friend's phone ([Friend.push]); your profile tells friends your wake-up address ([setPush]) and what this
+ *   KJB speaks ([Messages.LEVEL]).
  * - The history stays on the phone (user 2026-11-23, the server keeps nothing once delivered): every card both ways, for
  *   good, and friends' plays of [PLAYS_KEPT_MS], in plays.db ([HuddleLog]); huddle.json keeps each friend's latest play.
  *   A friend who leaves (their goodbye, or removed) is a past friend ([HuddleState.past]): their keys and mailboxes go,
@@ -242,6 +249,17 @@ class Huddle(
     @Volatile
     private var holding: Job? = null
 
+    /** The parts of 4.2 plugged in ([plug]): each gets friends' Camp states and signals and song files' cards. */
+    private val plugged = CopyOnWriteArrayList<HuddleFeatures>()
+
+    /**
+     * How many hold reads open ([syncWhileInFront]: KJB in front, a live Camp), and the one loop they share, under
+     * [fronts]' own lock.
+     */
+    private val fronts = Any()
+    private var holders = 0
+    private var frontLoop: Job? = null
+
     /** The links of the invite tickets shown in this run ([ticketLink]), by the ticket's id. */
     private val tickets = ConcurrentHashMap<String, String>()
 
@@ -265,11 +283,7 @@ class Huddle(
             if (!changed) {
                 state
             } else {
-                state.copy(
-                    name = clean,
-                    friends = state.friends.map { it.copy(asksNewName = false) },
-                    outbox = state.outbox.filterNot { it.kind == Kind.PROFILE } + state.friends.mapNotNull { profile(it, clean, state.self, now) },
-                )
+                state.copy(name = clean, friends = state.friends.map { it.copy(asksNewName = false) }).toldEveryFriend(now)
             }
         }
         if (kept && changed) flush()
@@ -288,11 +302,12 @@ class Huddle(
         val inLink = card?.takeIf { Messages.cardJson(it).toString().encodeToByteArray().size <= LINK_CARD_MAX_BYTES }
         val pending = PendingInvite(HuddleCrypto.encode(pair.public), HuddleCrypto.encode(pair.private), HuddleCrypto.encode(token), newId(OWNER_ID_BYTES), clock(), card.takeIf { inLink == null }, inLink)
         if (!server.createInvite(Invites.joinId(token, pair.public), pending.owner)) return Invited.NoAnswer
-        if (!storage.change { it.copy(invites = (it.invites + pending).takeLast(INVITES_MAX)) }) {
+        // The link tells what this KJB speaks: with no friend yet, every friend knows it from their invite or join on.
+        if (!storage.change { it.copy(invites = (it.invites + pending).takeLast(INVITES_MAX), level = if (it.friends.isEmpty()) Messages.LEVEL else it.level) }) {
             server.deleteInvite(pending.owner)
             return Invited.NoAnswer
         }
-        return Invited.Link(Invites.link(host, Invite(pair.public, token, name, inLink, self), random))
+        return Invited.Link(Invites.link(host, Invite(pair.public, token, name, inLink, self, Messages.LEVEL), random))
     }
 
     /**
@@ -324,7 +339,7 @@ class Huddle(
             // A parsed invite's key is a point of the curve (Invites.parse), so this joins; one that is not cannot be joined by anyone.
             val joining = Invites.join(invite, name, self, random) ?: return Accepted.Taken
             val keys = joining.keys
-            val made = PendingJoin(joinId, HuddleCrypto.encode(joining.publicKey + joining.hello), keys.outBox, keys.inBox, HuddleCrypto.encode(keys.outKey), HuddleCrypto.encode(keys.inKey), invite.name, invite.card, invite.self)
+            val made = PendingJoin(joinId, HuddleCrypto.encode(joining.publicKey + joining.hello), keys.outBox, keys.inBox, HuddleCrypto.encode(keys.outKey), HuddleCrypto.encode(keys.inKey), invite.name, invite.card, invite.self, invite.level)
             if (!storage.change { it.copy(joins = (it.joins + made).takeLast(JOINS_MAX)) }) return Accepted.NoAnswer
             made
         }
@@ -341,7 +356,7 @@ class Huddle(
             JoinAnswer.JOINED -> Unit
         }
         val now = clock()
-        var friend = friendOf(join.name, join.outBox, join.inBox, join.outKey, join.inKey, joinId).copy(self = join.self)
+        var friend = friendOf(join.name, join.outBox, join.inBox, join.outKey, join.inKey, joinId).copy(self = join.self, level = join.level)
         val card = join.card?.let { Received(newId(MESSAGE_ID_BYTES), friend.id, now, it) }
         var asked = false
         // The same join answered twice (a second tap, the sheet again after a turn of the phone): one friend.
@@ -351,13 +366,15 @@ class Huddle(
             if (already != null) return@change state.copy(joins = state.joins.filterNot { it.joinId == joinId })
             // The inviter is the newcomer to this phone's list: a name taken here is asked for again, as on theirs.
             friend = newcomer(friend, state.friends)
-            val ask = friend.taken?.let { state.name?.let { name -> profile(friend, name, state.self, now) } }
+            val ask = friend.taken?.let { profile(friend, state, now) }
             asked = ask != null
             state.copy(
                 friends = state.friends + friend,
                 inbox = listOfNotNull(card) + state.inbox,
                 joins = state.joins.filterNot { it.joinId == joinId },
                 outbox = state.outbox + listOfNotNull(ask),
+                // The join told the inviter what this KJB speaks: with no other friend, every friend knows it.
+                level = if (state.friends.isEmpty()) Messages.LEVEL else state.level,
             )
         }
         already?.let { return if (kept) Accepted.Already(it) else Accepted.NoAnswer }
@@ -406,8 +423,11 @@ class Huddle(
      * ([HuddleServer.inbox]).
      */
     suspend fun sync(waitMs: Long = 0): Boolean {
-        // Friends from before KJB 4.1 learn who you are at the first sync.
+        // Friends from before KJB 4.1 learn who you are at the first sync, and friends from before 4.2 what this KJB speaks.
         if (now().let { it.self == null && it.friends.isNotEmpty() }) self()
+        if (now().let { it.level < Messages.LEVEL && it.friends.isNotEmpty() }) {
+            storage.change { state -> if (state.level >= Messages.LEVEL) state else state.copy(level = Messages.LEVEL).toldEveryFriend(clock()) }
+        }
         // `and`, not `&&`: a step without an answer never keeps the next from running.
         val asked = one.withLock { joins() and flushNow() }
         return fetch(waitMs) and asked
@@ -495,7 +515,7 @@ class Huddle(
                     // A newer one replaces it.
                     if (nows.get() != told) return@launch
                     val unreached = now().friends.filter { it.sharePlays && it.id !in reached }
-                    val answers = coroutineScope { unreached.map { friend -> async { outgoing(friend, message, Kind.NOW, notBefore = clock())?.let { server.send(it.box, Kind.NOW, it.data) } } }.awaitAll() }
+                    val answers = coroutineScope { unreached.map { friend -> async { outgoing(friend, message, Kind.NOW, notBefore = clock())?.let { sendTo(it.box, Kind.NOW, it.data, wake = null) } } }.awaitAll() }
                     unreached.zip(answers).forEach { (friend, answer) -> if (answer != PostAnswer.NO_ANSWER) reached += friend.id }
                     answers.count { it == PostAnswer.NO_ANSWER }.also {
                         // A cover every friend got: the song's next nows carry none. Until then they carry it.
@@ -572,6 +592,7 @@ class Huddle(
 
     /** Hands friends' Camp states and signals and song files' cards to [features] from now on ([HuddleFeatures]). */
     fun plug(features: HuddleFeatures) {
+        plugged += features
     }
 
     /**
@@ -579,16 +600,32 @@ class Huddle(
      * the live link when it is open, else HTTP; [wake] wakes their phone (a Camp invite or a RESEND, spec 4). Null for a
      * friend gone.
      */
-    suspend fun post(friendId: String, wake: Boolean = false, make: (id: String, at: Long) -> Message): PostAnswer? = null
+    suspend fun post(friendId: String, wake: Boolean = false, make: (id: String, at: Long) -> Message): PostAnswer? {
+        val friend = now().friends.firstOrNull { it.id == friendId } ?: return null
+        val message = make(newId(MESSAGE_ID_BYTES), clock())
+        require(message is Message.CampState || message is Message.CampSignal) { "a Camp's state or signal only" }
+        val kind = if (message is Message.CampState) Kind.CAMP else Kind.SIGNAL
+        val out = outgoing(friend, message, kind, notBefore = message.at) ?: return null
+        return sendTo(out.box, kind, out.data, friend.push?.takeIf { wake })
+    }
 
     /**
      * This phone's wake-up address (its Firebase token, lane A5), null for none: told to every friend in a profile when it
      * changes, so their KJB wakes this phone with a card ([Friend.push]); kept on this phone only, never in a backup.
+     * False when it could not be written.
      */
-    suspend fun setPush(token: String?): Boolean = false
+    suspend fun setPush(token: String?): Boolean {
+        var changed = false
+        val kept = storage.change { state ->
+            changed = token != state.push
+            if (changed) state.copy(push = token).toldEveryFriend(clock()) else state
+        }
+        if (kept && changed) flush()
+        return kept
+    }
 
     /** One reading of the server's clock for a Camp ([ClockSample]): through the live link when it is open, else HTTP. */
-    suspend fun serverClock(): ClockSample? = null
+    suspend fun serverClock(): ClockSample? = socket?.serverClock() ?: server.serverClock()
 
     /** Cancels your invite with [token] (base64url): it goes from the phone and the server, so the link no longer works. */
     suspend fun cancel(token: String): Boolean = one.withLock {
@@ -641,27 +678,46 @@ class Huddle(
     }
 
     /**
-     * KJB is in front, until the job returned is cancelled: syncs now, its inbox read held up to [WAIT_MS], and again as
-     * soon as one answers, so a friend's play or pause shows in a second (in Library, on the player and the Now bar too);
-     * without friends every [FAST_MS]. A sync without an answer is tried again after each of [RETRY_MS]'s waits from its
-     * end, then each hour until one answers. Each sync is a job of its own in [scope], so one under way runs on when KJB
-     * goes, and KJB back in front waits for its answer before asking again ([holding]).
+     * KJB is in front, or a Camp is live (lane A3), until the job returned is cancelled: syncs now, its inbox read held up
+     * to [WAIT_MS], and again as soon as one answers, so a friend's play or pause shows in a second (in Library, on the
+     * player and the Now bar too); without friends every [FAST_MS]. Both at once share one loop, which stops once both let
+     * go. While it runs the live link ([HuddleSocket]) is open, and reads go through it (news pushed the moment it lands),
+     * else the held HTTP read; it closes a minute after. A sync without an answer is tried again after each of [RETRY_MS]'s
+     * waits from its end, then each hour until one answers. Each sync is a job of its own in [scope], so one under way
+     * runs on when KJB goes, and KJB back in front waits for its answer before asking again ([holding]).
      */
     fun syncWhileInFront(): Job = scope.launch {
-        holding?.join()
-        // Syncs in a row without an answer (or that broke off): the next waits the step of RETRY_MS they reached.
-        var failed = 0
-        while (true) {
-            var answered = false
-            scope.launch { answered = sync(WAIT_MS) }.also { holding = it }.join()
-            failed = if (answered) 0 else failed + 1
-            val wait = when {
-                failed > 0 -> RETRY_MS.getOrNull(failed - 1) ?: HOUR_MS
-                now().friends.isEmpty() -> FAST_MS
-                else -> 0
+        synchronized(fronts) {
+            if (holders++ == 0) {
+                socket?.open()
+                frontLoop = scope.launch {
+                    holding?.join()
+                    // Syncs in a row without an answer (or that broke off): the next waits the step of RETRY_MS they reached.
+                    var failed = 0
+                    while (true) {
+                        var answered = false
+                        scope.launch { answered = sync(WAIT_MS) }.also { holding = it }.join()
+                        failed = if (answered) 0 else failed + 1
+                        val wait = when {
+                            failed > 0 -> RETRY_MS.getOrNull(failed - 1) ?: HOUR_MS
+                            now().friends.isEmpty() -> FAST_MS
+                            else -> 0
+                        }
+                        if (failed > 0) log("huddle: sync failed $failed in a row, next try in ${wait / 1_000} s")
+                        delay(wait)
+                    }
+                }
             }
-            if (failed > 0) log("huddle: sync failed $failed in a row, next try in ${wait / 1_000} s")
-            delay(wait)
+        }
+        try {
+            awaitCancellation()
+        } finally {
+            synchronized(fronts) {
+                if (--holders == 0) {
+                    frontLoop?.cancel()
+                    socket?.close()
+                }
+            }
         }
     }
 
@@ -750,9 +806,18 @@ class Huddle(
     private fun newcomer(friend: Friend, friends: List<Friend>): Friend =
         friend.copy(taken = if (friends.any { sameName(it.shownName, friend.name) }) standIn(friend.name, friends) else null)
 
-    /** Your [name] for [friend], whether theirs is taken in your list ([Friend.taken]), and who you are ([self]), sealed for their mailbox. */
-    private fun profile(friend: Friend, name: String, self: String?, now: Long): Outgoing? =
-        outgoing(friend, Message.Profile(newId(MESSAGE_ID_BYTES), now, name, taken = friend.taken != null, self = self), Kind.PROFILE, notBefore = now)
+    /**
+     * Your name in [state] for [friend], whether theirs is taken in your list ([Friend.taken]), who you are, your wake-up
+     * address and what this KJB speaks, sealed for their mailbox; null without a name.
+     */
+    private fun profile(friend: Friend, state: HuddleState, now: Long): Outgoing? = state.name?.let { name ->
+        val profile = Message.Profile(newId(MESSAGE_ID_BYTES), now, name, taken = friend.taken != null, self = state.self, push = state.push, level = Messages.LEVEL)
+        outgoing(friend, profile, Kind.PROFILE, notBefore = now)
+    }
+
+    /** This state with a new profile ([profile]) waiting for every friend, in place of any waiting before. */
+    private fun HuddleState.toldEveryFriend(now: Long): HuddleState =
+        copy(outbox = outbox.filterNot { it.kind == Kind.PROFILE } + friends.mapNotNull { profile(it, this, now) })
 
     /**
      * Who this phone is ([HuddleState.self]): made once and told to every friend with your name ([Message.Profile]), so
@@ -765,7 +830,7 @@ class Huddle(
             if (state.self != null) {
                 state
             } else {
-                state.copy(self = made, outbox = state.outbox.filterNot { it.kind == Kind.PROFILE } + state.name?.let { name -> state.friends.mapNotNull { profile(it, name, made, at) } }.orEmpty())
+                state.copy(self = made).toldEveryFriend(at)
             }
         }
         return now().self.takeIf { kept }
@@ -774,6 +839,20 @@ class Huddle(
     /** The join [joinId] answered for good (taken, or gone): nothing is left to send again. */
     private suspend fun endJoin(joinId: String) {
         storage.change { state -> state.copy(joins = state.joins.filterNot { it.joinId == joinId }) }
+    }
+
+    /**
+     * Posts [data] of [kind] in [box] through the live link when it is open, else HTTP; with [wake] (the friend's
+     * [Friend.push]) the server wakes their phone, and an address Firebase says is gone is forgotten until their next
+     * profile.
+     */
+    private suspend fun sendTo(box: String, kind: Kind, data: String, wake: String?): PostAnswer {
+        val answer = socket?.send(box, kind, data, wake) ?: server.send(box, kind, data, wake)
+        if (answer == PostAnswer.WAKE_GONE) {
+            log("huddle: a wake-up address is gone, forgotten")
+            storage.change { state -> state.copy(friends = state.friends.map { if (it.outBox == box && it.push == wake) it.copy(push = null) else it }) }
+        }
+        return answer
     }
 
     /** [message] sealed for [friend]'s mailbox, bound to it; null when the friend's key is not readable. */
@@ -815,7 +894,7 @@ class Huddle(
                     } else {
                         val joinId = Invites.joinId(HuddleCrypto.decode(invite.token) ?: continue, HuddleCrypto.decode(invite.publicKey) ?: continue)
                         val keys = joined.keys
-                        val friend = friendOf(joined.name, keys.outBox, keys.inBox, HuddleCrypto.encode(keys.outKey), HuddleCrypto.encode(keys.inKey), joinId).copy(self = joined.self)
+                        val friend = friendOf(joined.name, keys.outBox, keys.inBox, HuddleCrypto.encode(keys.outKey), HuddleCrypto.encode(keys.inKey), joinId).copy(self = joined.self, level = joined.level)
                         val card = invite.card?.let { outgoing(friend, Message.Share(newId(MESSAGE_ID_BYTES), now, it), Kind.CARD, notBefore = now) }
                         // The card the link carried reached them with it: kept first, so the invite goes only once it is (or
                         // at the next sync); a friend who could not be written takes it back.
@@ -823,7 +902,7 @@ class Huddle(
                         if (linked != null && !keep(listOf(linked))) continue
                         val kept = storage.change { state ->
                             val named = newcomer(friend, state.friends)
-                            val ask = named.taken?.let { state.name?.let { name -> profile(named, name, state.self, now) } }
+                            val ask = named.taken?.let { profile(named, state, now) }
                             state.copy(
                                 friends = state.friends + named,
                                 invites = state.invites.filterNot { it.token == invite.token },
@@ -867,7 +946,9 @@ class Huddle(
         var answered = true
         val posted = HashSet<String>()
         for (out in outbox.filter { it.id !in gone && it.notBefore <= now }) {
-            when (server.send(out.box, out.kind, out.data)) {
+            // A card wakes the friend's phone (spec 4); a play, a profile or a goodbye never does.
+            val wake = if (out.kind == Kind.CARD) state.friends.firstOrNull { it.outBox == out.box }?.push else null
+            when (sendTo(out.box, out.kind, out.data, wake)) {
                 PostAnswer.POSTED, PostAnswer.WAKE_GONE -> {
                     gone += out.id
                     posted += out.id
@@ -894,22 +975,26 @@ class Huddle(
     }
 
     /**
-     * Friends' mailboxes, the read held up to [waitMs]: each message opened with its friend's key, kept once, then
-     * acknowledged; a goodbye makes the friend a past friend, and what came after it is not read; a now goes to [live]
-     * only. One that does not open is read again at [NOT_OPENED_RETRIES] syncs, unacknowledged with what came after it,
-     * then acknowledged too. A play goes from the server once read and a now stays until a newer one: a box of only those
-     * asks no acknowledgement. Each box is read after where this run got to ([readTo]), once kept. False when the server
-     * did not answer, the acknowledgement included.
+     * Friends' mailboxes, the read held up to [waitMs] (through the live link when it is open, else HTTP): each message
+     * opened with its friend's key, kept once, then acknowledged; a goodbye makes the friend a past friend, and what came
+     * after it is not read; a now goes to [live] only. One that does not open is read again at [NOT_OPENED_RETRIES] syncs,
+     * unacknowledged with what came after it, then acknowledged too. A play goes from the server once read and a now or a
+     * Camp's state stays until a newer one: a box of only those asks no acknowledgement. Each box is read after where this
+     * run got to ([readTo]), once kept. Then, outside the lock, each Camp's state read and each new Camp signal and song
+     * file's card go to the parts plugged in ([plugged]), in the order read. False when the server did not answer, the
+     * acknowledgement included.
      */
     private suspend fun fetch(waitMs: Long): Boolean {
         val friends = now().friends
         if (friends.isEmpty()) return true
         // Held outside the lock: a card, a play or a now of yours goes meanwhile, and Undo answers at once.
-        val posted = server.inbox(friends.map { it.inBox }, readTo, waitMs) ?: run {
+        val posted = (socket?.inbox(friends.map { it.inBox }, readTo, waitMs) ?: server.inbox(friends.map { it.inBox }, readTo, waitMs)) ?: run {
             log("huddle: inbox not read (no_answer)")
             return false
         }
-        return one.withLock {
+        // What goes to the parts plugged in once the lock is let go, by friend.
+        val handOn = ArrayList<Pair<Friend, Message>>()
+        val answered = one.withLock {
             val now = clock()
             // Nothing new and no count of messages that did not open to start over: only plays past their time go.
             if (posted.isEmpty() && friends.none { it.notOpenedReads > 0 }) {
@@ -939,7 +1024,7 @@ class Huddle(
                     val message = key?.let { HuddleCrypto.decode(one.data)?.let { data -> HuddleCrypto.open(key, data, friend.inBox.encodeToByteArray()) } }?.let(Messages::decode)
                     // A now as of when the server got it: as old as the server says, whatever either phone's clock says.
                     if (message == null) closed += one.seq else read += friend.id to ((message as? Message.Now)?.copy(at = one.at) ?: message)
-                    if (message !is Message.Play && message !is Message.Now) acks = true
+                    if (message !is Message.Play && message !is Message.Now && message !is Message.CampState) acks = true
                     // Their last word: what came after it is never read, so a past friend's history takes nothing new.
                     if (message is Message.Bye) break
                 }
@@ -963,6 +1048,8 @@ class Huddle(
                 return false
             }
             val byes = read.filter { it.second is Message.Bye }.mapTo(HashSet()) { it.first }
+            // Seen before this read: a Camp signal or a song file's card the server sends again goes to no part twice.
+            val seen = now().friends.associate { it.id to it.seen.toSet() }
             // Whether what came asks for an answer (a name taken in your list, or free again): it goes in this sync.
             var answers = false
             // Friends who went as one you had already (twinless): neither a friend nor a past friend.
@@ -984,7 +1071,13 @@ class Huddle(
                 (held + read.mapNotNull { (id, message) -> (message as? Message.Now)?.let { id to it.copy(cover = it.cover ?: held[id]?.takeIf { old -> old.song == it.song }?.cover) } })
                     .filterKeys { it in here }
             }
-            val acknowledged = upTo.isEmpty() || server.ack(upTo)
+            val friendsAfter = now().friends.associateBy { it.id }
+            for ((friendId, message) in read) {
+                val friend = friendsAfter[friendId] ?: continue
+                val once = message is Message.CampSignal || (message as? Message.Share)?.card?.file != null
+                if (message is Message.CampState || (once && message.id !in seen[friendId].orEmpty() && handOn.none { it.second.id == message.id })) handOn += friend to message
+            }
+            val acknowledged = upTo.isEmpty() || (socket?.ack(upTo) ?: server.ack(upTo))
             if (!acknowledged) log("huddle: inbox not acknowledged (no_answer)")
             // Read on past what was kept, and acknowledged where it had to be: one whose acknowledgement got no answer is read again.
             through.filterKeys { acknowledged || it !in upTo }.forEach { (box, seq) -> readTo.merge(box, seq) { old, new -> maxOf(old, new) } }
@@ -996,8 +1089,21 @@ class Huddle(
                 server.dropBoxes(listOf(twin.inBox, twin.outBox))
             }
             if (answers) flushNow()
-            return acknowledged
+            acknowledged
         }
+        for ((friend, message) in handOn) {
+            for (part in plugged) {
+                // A part that fails fails its own work only, never the sync or the other parts.
+                try {
+                    part.received(friend, message)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log("huddle: a part failed on a message (${e.javaClass.simpleName})")
+                }
+            }
+        }
+        return answered
     }
 
     /**
@@ -1010,8 +1116,8 @@ class Huddle(
             val friend = state.friends.firstOrNull { it.id == friendId } ?: continue
             // A friend's clock may be ahead: nothing is kept as from later than now.
             val at = minOf(message.at, now)
-            // A now is live only ([live]), never kept.
-            if (message is Message.Now) continue
+            // A now is live only ([live]), never kept; a Camp's state goes to the Camp only ([plugged]), each one read.
+            if (message is Message.Now || message is Message.CampState) continue
             if (message is Message.Play) {
                 // Each friend's latest play only (every play is in the history, [fetch]); the one just read first, so it wins
                 // a tie (two cut to now from a clock ahead: read in order, the later is the newer). Plays are many: the ids
@@ -1062,10 +1168,11 @@ class Huddle(
             else -> standIn(profile.name, others)
         }
         // Who they are is set once, from their first word of it: a later profile never makes them someone else (another friend).
-        val updated = friend.copy(name = profile.name, taken = taken, asksNewName = profile.taken, self = friend.self ?: profile.self)
+        // Their wake-up address and level as their newest profile tells: none is none (no Firebase on their phone).
+        val updated = friend.copy(name = profile.name, taken = taken, asksNewName = profile.taken, self = friend.self ?: profile.self, push = profile.push, level = profile.level)
         // Told who they are for the first time: told who you are back, as an older KJB of theirs may have let yours go.
         val learned = friend.self == null && profile.self != null && self != null
-        val answer = name?.takeIf { learned || (profile.name != friend.name && taken != null) || (friend.taken != null && taken == null) }?.let { profile(updated, it, self, now) }
+        val answer = if (learned || (profile.name != friend.name && taken != null) || (friend.taken != null && taken == null)) profile(updated, this, now) else null
         return copy(
             friends = friends.map { if (it.id == friend.id) updated else it },
             outbox = if (answer == null) outbox else outbox.filterNot { it.kind == Kind.PROFILE && it.box == friend.outBox } + answer,

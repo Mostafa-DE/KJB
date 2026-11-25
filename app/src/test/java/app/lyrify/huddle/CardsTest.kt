@@ -298,6 +298,20 @@ class CardsTest {
     }
 
     @Test
+    fun `a Camp's members tell who each is, longest present first, and a host who leaves hands the Camp over with a signal`() {
+        val members = listOf(
+            CampMember("Juniper", CampMemberState.LISTENING, self = "AAECAwQFBgcICQoLDA0ODw"),
+            CampMember("Rook", CampMemberState.STEPPED_OUT, self = "EBESExQVFhcYGRobHB0eHw"),
+        )
+        assertEquals(members, (Messages.decode(Messages.encode(camp.copy(members = members))) as Message.CampState).members)
+        val handOver = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.HAND_OVER)
+        assertEquals(handOver, Messages.decode(Messages.encode(handOver)))
+        val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":"""
+        val odd = Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","o":3,"r":1000,"p":0,"b":true,"m":[{"n":"Rook","e":"listening","w":"short"}]}}""")) as Message.CampState
+        assertEquals("an id that is not one reads as none", listOf(CampMember("Rook", CampMemberState.LISTENING)), odd.members)
+    }
+
+    @Test
     fun `a 4_1 profile reads as a KJB before 4_2, a wake-up address not Firebase's reads as none, and a card's file a 4_1 KJB ignores`() {
         assertEquals(Message.Profile("m1", 1, "Juniper", self = "AAECAwQFBgcICQoLDA0ODw"), Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper","w":"AAECAwQFBgcICQoLDA0ODw"}""")))
         assertEquals(1, (Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper"}""")) as Message.Profile).level)

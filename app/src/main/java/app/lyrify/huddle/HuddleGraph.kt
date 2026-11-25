@@ -2,6 +2,8 @@ package app.lyrify.huddle
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
 import android.util.Log
 import androidx.core.graphics.scale
 import app.lyrify.BuildConfig
@@ -123,14 +125,21 @@ object HuddleGraph {
 
     /**
      * Huddle with `huddle.json`, its history in `plays.db` (the play log's helper) and the server at
-     * [BuildConfig.HUDDLE_HOST], where its new invite links point too.
+     * [BuildConfig.HUDDLE_HOST], where its new invite links point too, and its live link there ([HuddleSocket]), told of
+     * each new network the phone moves to.
      */
     @Synchronized
     fun huddle(context: Context): Huddle = huddle ?: run {
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
         val server = HuddleClient(BuildConfig.HUDDLE_HOST, USER_AGENT, log = log)
+        val socket = HuddleSocket("wss://${BuildConfig.HUDDLE_HOST}/ws", USER_AGENT, scope, log)
+        context.applicationContext.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = socket.networkChanged()
+            },
+        )
         val history = SqlHuddleLog(StatsGraph.db(context), log = log)
-        Huddle(HuddleFiles.of(context), server, BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, history, log)
+        Huddle(HuddleFiles.of(context), server, BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, history, log, socket)
     }.also { huddle = it }
 
     /** Friends' plays for Suggestions (handoff/sg1-interfaces.md, section 3): the integration wires it in SuggestionsGraph. */

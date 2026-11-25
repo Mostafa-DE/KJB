@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -25,8 +26,8 @@ import java.util.concurrent.ConcurrentHashMap
  * followed, at most [MAX_ANSWER_BYTES] read. A 502, or a 503 without the server's own error, is Railway restarting: tried
  * once more after [RETRY_MS]. A 5xx or no network is no answer, and the next sync tries again; a 429 is no answer, and
  * that endpoint is not asked again until its Retry-After is over ([MAX_WAIT_MS] at most), the others as before (a send
- * of a now apart from the other sends, as the server counts them apart). The log gets the call's name, its status and a
- * reason code only.
+ * of a now, a Camp's state or a signal apart from the other sends, as the server counts them apart). The log gets the
+ * call's name, its status and a reason code only.
  */
 class HuddleClient(
     private val host: String,
@@ -64,11 +65,20 @@ class HuddleClient(
     override suspend fun send(box: String, kind: Kind, data: String, wake: String?): PostAnswer {
         val answer = call(
             "messages/send",
-            body(MAILBOX to JsonPrimitive(box), KIND to JsonPrimitive(kind.name.lowercase()), DATA to JsonPrimitive(data)),
-            quiet = if (kind == Kind.NOW) "messages/send now" else "messages/send",
+            JsonObject(
+                buildMap {
+                    put(MAILBOX, JsonPrimitive(box))
+                    put(KIND, JsonPrimitive(kind.name.lowercase()))
+                    put(DATA, JsonPrimitive(data))
+                    wake?.let { put(WAKE, JsonPrimitive(it)) }
+                },
+            ).toString(),
+            quiet = if (kind in COUNTED_APART) "messages/send ${kind.name.lowercase()}" else "messages/send",
         )
         return when {
             answer == null -> PostAnswer.NO_ANSWER
+            // Firebase said the address is no phone's any more (spec 4): posted all the same.
+            answer.code == CREATED && answer.json?.text(WAKE) == GONE -> PostAnswer.WAKE_GONE
             answer.code == CREATED -> PostAnswer.POSTED
             // A full mailbox, a message too big, a request the server cannot take: the same send would fail again soon. A full
             // store is no answer for now: the server takes messages again once it has cleared old ones.
@@ -127,7 +137,12 @@ class HuddleClient(
         call("mailboxes/delete", body(MAILBOXES to JsonArray(chunk.map(::JsonPrimitive))))?.code == OK
     }
 
-    override suspend fun serverClock(): ClockSample? = null
+    override suspend fun serverClock(): ClockSample? {
+        val sent = ticks()
+        val answer = call("clock", body())?.takeIf { it.code == OK } ?: return null
+        val back = ticks()
+        return (answer.json?.get(NOW) as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull?.let { ClockSample(sent, it, back) }
+    }
 
     /** By endpoint, no call to it before this time (wall-clock millis): the server asked it to wait (429, Retry-After). */
     private val quietUntil = ConcurrentHashMap<String, Long>()
@@ -271,5 +286,10 @@ class HuddleClient(
         private const val NOW = "now"
         private const val SENT_AT = "sentAt"
         private const val ERROR = "error"
+        private const val WAKE = "wake"
+        private const val GONE = "gone"
+
+        /** The kinds the server counts apart from the other sends, each in its own window per mailbox. */
+        private val COUNTED_APART = setOf(Kind.NOW, Kind.CAMP, Kind.SIGNAL)
     }
 }

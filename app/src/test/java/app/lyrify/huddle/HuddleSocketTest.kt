@@ -131,7 +131,7 @@ class HuddleSocketTest {
         val peer = peer()
         val socket = socket()
         socket.open()
-        val read = async { socket.inbox(listOf(box, other, box), mapOf(box to 7L), 3_000) }
+        val read = scope.async { socket.inbox(listOf(box, other, box), mapOf(box to 7L), 3_000) }
         val hello = peer.next()
         val request = nextRequest()
         assertEquals("/ws", request.url.encodedPath)
@@ -154,7 +154,7 @@ class HuddleSocketTest {
         val peer = peer()
         val socket = socket()
         socket.open()
-        val held = async { socket.inbox(listOf(box, other), emptyMap(), 3_000) }
+        val held = scope.async { socket.inbox(listOf(box, other), emptyMap(), 3_000) }
         peer.next()
         peer.say(ready)
         delay(200)
@@ -179,7 +179,7 @@ class HuddleSocketTest {
         val peer = peer()
         val socket = socket()
         opened(socket, peer)
-        val posted = async { socket.send(box, Kind.CARD, "ZGF0YQ", wake = push) }
+        val posted = scope.async { socket.send(box, Kind.CARD, "ZGF0YQ", wake = push) }
         val send = peer.next()
         assertEquals("send", send.text("t"))
         assertEquals(box, send.text("mailbox"))
@@ -194,27 +194,27 @@ class HuddleSocketTest {
             """"t":"error","error":"rate_limited","retryAfter":30""" to PostAnswer.NO_ANSWER,
             """"t":"sent","id":"18","sentAt":1,"expiresAt":2,"wake":"gone"""" to PostAnswer.WAKE_GONE,
         )) {
-            val sending = async { socket.send(box, Kind.SIGNAL, "ZGF0YQ", wake = push) }
+            val sending = scope.async { socket.send(box, Kind.SIGNAL, "ZGF0YQ", wake = push) }
             peer.say("""{"r":${peer.next().long("r")},$answer}""")
             assertEquals(answer, expected, sending.await())
         }
         val began = System.nanoTime()
-        val unanswered = async { socket.send(box, Kind.NOW, "ZGF0YQ", wake = null) }
+        val unanswered = scope.async { socket.send(box, Kind.NOW, "ZGF0YQ", wake = null) }
         assertFalse("no wake field without an address", "wake" in peer.next())
         assertEquals(PostAnswer.NO_ANSWER, unanswered.await())
         assertTrue(elapsedMs(began) >= times.answerMs - 50)
 
-        val acking = async { socket.ack(mapOf(box to 9L)) }
+        val acking = scope.async { socket.ack(mapOf(box to 9L)) }
         val ack = peer.next()
         assertEquals("ack", ack.text("t"))
         assertEquals(JsonArray(listOf(JsonObject(mapOf("mailbox" to JsonPrimitive(box), "upTo" to JsonPrimitive("9"))))), ack["acks"])
         peer.say("""{"t":"acked","r":${ack.long("r")},"deleted":1}""")
         assertEquals(true, acking.await())
-        val refused = async { socket.ack(mapOf(box to 9L)) }
+        val refused = scope.async { socket.ack(mapOf(box to 9L)) }
         peer.say("""{"t":"error","r":${peer.next().long("r")},"error":"bad_request"}""")
         assertEquals(false, refused.await())
 
-        val reading = async { socket.serverClock() }
+        val reading = scope.async { socket.serverClock() }
         val clock = peer.next()
         assertEquals("clock", clock.text("t"))
         peer.say("""{"t":"clock","r":${clock.long("r")},"now":1700000000123.5}""")
@@ -239,7 +239,7 @@ class HuddleSocketTest {
         val second = peer()
         val socket = socket()
         socket.open()
-        val read = async { socket.inbox(listOf(box), mapOf(box to 7L), 3_000) }
+        val read = scope.async { socket.inbox(listOf(box), mapOf(box to 7L), 3_000) }
         first.next()
         first.say(ready)
         first.say(msgs(box, 8))
@@ -275,7 +275,7 @@ class HuddleSocketTest {
         val later = peer()
         val socket = socket(spaced)
         socket.open()
-        launch { socket.inbox(listOf(box), emptyMap(), 100) }
+        scope.launch { socket.inbox(listOf(box), emptyMap(), 100) }
         nextRequest()
         var at = System.nanoTime()
         for (wait in listOf(100L, 200L, 400L)) {
@@ -353,7 +353,7 @@ class HuddleSocketTest {
             }
             val socket = socket(times.copy(pingMs = 200), url = "ws://127.0.0.1:${raw.localPort}/ws")
             socket.open()
-            launch { socket.inbox(listOf(box), emptyMap(), 100) }
+            scope.launch { socket.inbox(listOf(box), emptyMap(), 100) }
             val first = checkNotNull(accepted.poll(5, TimeUnit.SECONDS))
             val at = System.nanoTime()
             val second = checkNotNull(accepted.poll(5, TimeUnit.SECONDS)) { "opened again once a ping went unanswered" }
@@ -385,7 +385,7 @@ class HuddleSocketTest {
         refuse(500)
         val peer = peer()
         socket.open()
-        launch { socket.inbox(listOf(box), emptyMap(), 100) }
+        scope.launch { socket.inbox(listOf(box), emptyMap(), 100) }
         nextRequest()
         delay(100)
         val at = System.nanoTime()

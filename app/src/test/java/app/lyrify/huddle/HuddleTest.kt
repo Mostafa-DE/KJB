@@ -2369,6 +2369,8 @@ class HuddleTest {
         val file = SongFile("audio-mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", host, 8_400_000, 9, now + 3 * 86_400_000L, key = "k".repeat(43), token = "t".repeat(43))
         val card = Card(CardKind.SONG, listOf(lantern), file = file)
         juniper.send(wrenOnJuniper.id, card)
+        // A moment later, so the history's newest first is the song's card (cards of one instant go by their random ids).
+        advanceTimeBy(1)
         juniper.send(wrenOnJuniper.id, song)
         advanceTimeBy(Huddle.UNDO_MS + 1)
         wren.sync()

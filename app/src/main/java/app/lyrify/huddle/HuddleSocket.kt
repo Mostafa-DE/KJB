@@ -1,10 +1,39 @@
 package app.lyrify.huddle
 
+import app.lyrify.backup.SectionJson.flag
+import app.lyrify.backup.SectionJson.jsonObject
+import app.lyrify.backup.SectionJson.long
+import app.lyrify.backup.SectionJson.text
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
-/** How long [HuddleSocket] waits for each thing (spec 1.4); shorter in tests. */
+/**
+ * How long [HuddleSocket] waits for each thing (KJB 4.2 spec 1.4), shorter in tests: OkHttp's ping ([pingMs], 0 for
+ * none), a reconnect's first step and its most ([stepMs], [maxStepMs]), how long a socket stays open before its steps
+ * start over ([steadyMs]), the window in which 3 failed opens fall back to the held read ([failWindowMs]) and how long
+ * that lasts ([fallbackMs]), how long the socket stays after KJB leaves ([lingerMs]), and how long a frame's answer and
+ * the server's `ready` are waited for ([answerMs], [readyMs]).
+ */
 data class SocketTimes(
     val pingMs: Long = 20_000,
     val stepMs: Long = 1_000,
@@ -17,35 +46,461 @@ data class SocketTimes(
     val readyMs: Long = 10_000,
 )
 
+/**
+ * Huddle's live link to its server (KJB 4.2 spec 1, huddle-server/API.md "Sockets"): one WebSocket at [url], subprotocol
+ * `kjb.huddle.v1`, JSON text frames, open while [open] holds it (KJB in front, a live Camp: Huddle.syncWhileInFront) and
+ * closed [SocketTimes.lingerMs] after [close].
+ *
+ * - The mailboxes go only in frames, never the address: the `hello` names the boxes [inbox] asks, each after where this
+ *   phone got to, and the server pushes each message the moment it lands. A `msgs` with more, or a `wake`, is read on at
+ *   once. What came waits here until [inbox] takes it; a box Huddle did not keep is read again from where Huddle is.
+ * - [send], [ack] and [serverClock] go as frames with a request number, their answers read as HTTP's; none within
+ *   [SocketTimes.answerMs] is no answer.
+ * - A socket dropped comes back by itself after `random(0.5, 1) * min(30 s, 1 s * 2^n)` ([backoffMs]), `n` the drops in
+ *   a row, started over once one stayed open a minute; at once on a network change ([networkChanged]); after a 4429 its
+ *   `retryAfter` at least. Its `hello` resumes after what it already got.
+ * - It falls back to the held HTTP read (every call answers null, so Huddle asks by HTTP) after 3 failed opens in 2
+ *   minutes, or at once when the server has no sockets (an upgrade answered 404, 403 or 426, or a close 4426), and is
+ *   tried again [SocketTimes.fallbackMs] later.
+ *
+ * Every call answers null while the socket is not open, so the caller goes by HTTP. The log gets frame names, close codes,
+ * statuses and counts only, never a mailbox or what a message holds.
+ */
 class HuddleSocket(
     private val url: String,
     private val userAgent: String,
     private val scope: CoroutineScope,
     private val log: (String) -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
+    /** The phone's monotonic clock in nanos: around a reading of the server's clock, and for the failed opens' window. */
     private val ticks: () -> Long = System::nanoTime,
     private val jitter: () -> Double = Math::random,
     private val times: SocketTimes = SocketTimes(),
     private val client: OkHttpClient = OkHttpClient.Builder().pingInterval(times.pingMs, TimeUnit.MILLISECONDS).build(),
 ) {
+    /** Everything below, from the coroutines and from OkHttp's threads. */
+    private val lock = Any()
+
+    /** Counted at each change a waiting [inbox] looks at: news, the socket gone or closed, a fallback. */
+    private val changes = MutableStateFlow(0L)
+
+    /** Held open: between [open] and [close]. */
+    private var wanted = false
+
+    /** The socket open or opening; null between sockets. */
+    private var socket: WebSocket? = null
+
+    /** The server said `ready` to this socket's `hello`, and `synced` once its replay was through. */
+    private var ready = false
+    private var synced = false
+
+    /** The boxes the hello named, in [inbox]'s order. */
+    private var boxes: List<String> = emptyList()
+
+    /** By box: the newest seq this link got, where its next read or hello starts. */
+    private val cursor = HashMap<String, Long>()
+
+    /** By box: the newest seq [inbox] handed to Huddle. */
+    private val handed = HashMap<String, Long>()
+
+    /** By box: what came and waits for [inbox]. */
+    private val news = HashMap<String, MutableList<Posted>>()
+
+    /** Boxes read with a `read` frame whose `msgs` has not come yet. */
+    private val reading = HashSet<String>()
+
+    /** Drops in a row since a socket stayed open [SocketTimes.steadyMs]: the next reconnect's step. */
+    private var drops = 0
+
+    /** When each recent open failed ([ticks]), within [SocketTimes.failWindowMs]. */
+    private val failedOpens = ArrayDeque<Long>()
+
+    /** Fallen back to the held HTTP read until the socket is tried again; [retrying] while that try is under way. */
+    private var fellBack = false
+    private var retrying = false
+    private var reconnect: Job? = null
+    private var steady: Job? = null
+    private var linger: Job? = null
+    private var readyWait: Job? = null
+
+    /** The frames waiting for their answer, by request number. */
+    private val answers = ConcurrentHashMap<Long, CompletableDeferred<JsonObject>>()
+    private val requests = AtomicLong()
+
+    /** KJB is in front, or a Camp is live: the socket opens (once it knows its boxes) and stays. */
     fun open() {
+        synchronized(lock) {
+            linger?.cancel()
+            wanted = true
+            connect()
+        }
     }
 
+    /** KJB left and no Camp is live: the socket closes [SocketTimes.lingerMs] later, unless [open] comes first. */
     fun close() {
+        synchronized(lock) {
+            wanted = false
+            linger?.cancel()
+            linger = scope.launch {
+                delay(times.lingerMs)
+                synchronized(lock) {
+                    if (wanted) return@launch
+                    reconnect?.cancel()
+                    val closing = socket ?: return@launch
+                    log("huddle: socket closed")
+                    gone()
+                    closing.close(NORMAL, null)
+                }
+            }
+        }
     }
 
+    /** The phone's network changed: a socket waiting to come back opens at once. */
     fun networkChanged() {
+        synchronized(lock) {
+            if (!wanted || socket != null || fellBack) return
+            reconnect?.cancel()
+            connect()
+        }
     }
 
-    suspend fun inbox(boxes: List<String>, after: Map<String, Long>, waitMs: Long): Map<String, List<Posted>>? = null
+    /**
+     * What waits in [boxes] after [after] (by box, the newest seq Huddle kept), held up to [waitMs] until something comes;
+     * empty when nothing did. Null when the socket is not open, has fallen back, or waits to come back (the caller reads by
+     * HTTP), and, for a read that does not wait, while its replay is not through.
+     */
+    suspend fun inbox(boxes: List<String>, after: Map<String, Long>, waitMs: Long): Map<String, List<Posted>>? {
+        val asked = boxes.distinct()
+        if (asked.isEmpty() || asked.size > BOXES_MAX) return null
+        synchronized(lock) {
+            if (!wanted || fellBack || (socket == null && reconnect?.isActive == true)) return null
+            // Not waiting: only a socket whose replay is through, with nothing of these boxes to read again.
+            val caughtUp = ready && synced && reading.isEmpty() && asked.toSet() == this.boxes.toSet() && asked.none { box -> handed[box]?.let { (after[box] ?: -1) < it } == true }
+            if (waitMs <= 0 && !caughtUp) return null
+            watch(asked, after)
+        }
+        if (waitMs > 0) {
+            withTimeoutOrNull(waitMs) {
+                changes.first { synchronized(lock) { fellBack || (!wanted && socket == null) || asked.any { !news[it].isNullOrEmpty() } } }
+            }
+        }
+        synchronized(lock) {
+            if (fellBack) return null
+            return asked.mapNotNull { box ->
+                val came = news.remove(box)?.sortedBy { it.seq }?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                handed[box] = came.last().seq
+                box to came
+            }.toMap()
+        }
+    }
 
-    suspend fun send(box: String, kind: Kind, data: String, wake: String?): PostAnswer? = null
+    /** Posts [data] of [kind] in [box], as `messages/send` (with [wake], the friend's phone is woken); null when not open. */
+    suspend fun send(box: String, kind: Kind, data: String, wake: String?): PostAnswer? {
+        val answer = ask(
+            buildMap {
+                put(TYPE, JsonPrimitive(SEND))
+                put(MAILBOX, JsonPrimitive(box))
+                put(KIND, JsonPrimitive(kind.name.lowercase()))
+                put(DATA, JsonPrimitive(data))
+                wake?.let { put(WAKE, JsonPrimitive(it)) }
+            },
+        ) ?: return null
+        return when (answer.text(TYPE)) {
+            SENT -> if (answer.text(WAKE) == GONE) PostAnswer.WAKE_GONE else PostAnswer.POSTED
+            // As HTTP's 400, 409, 413 and 415: the same send would fail again soon. A rate or a full store is no answer for now.
+            ERROR -> if (answer.text(ERROR) in REFUSALS) PostAnswer.REFUSED else PostAnswer.NO_ANSWER
+            else -> PostAnswer.NO_ANSWER
+        }
+    }
 
-    suspend fun ack(upTo: Map<String, Long>): Boolean? = null
+    /** Deletes each box's messages up to its seq, as `messages/ack`; false without the server's yes, null when not open. */
+    suspend fun ack(upTo: Map<String, Long>): Boolean? {
+        if (upTo.size > BOXES_MAX) return null
+        val acks = JsonArray(upTo.map { (box, last) -> JsonObject(mapOf(MAILBOX to JsonPrimitive(box), UP_TO to JsonPrimitive(last.toString()))) })
+        return ask(mapOf(TYPE to JsonPrimitive(ACK), ACKS to acks))?.let { it.text(TYPE) == ACKED }
+    }
 
-    suspend fun serverClock(): ClockSample? = null
+    /** One reading of the server's clock (a `clock` frame), this phone's monotonic clock around it; null when not open or not answered. */
+    suspend fun serverClock(): ClockSample? {
+        val sent = ticks()
+        val answer = ask(mapOf(TYPE to JsonPrimitive(CLOCK))) ?: return null
+        val back = ticks()
+        val now = (answer[NOW] as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull ?: return null
+        return ClockSample(sent, now, back).takeIf { answer.text(TYPE) == CLOCK }
+    }
+
+    /**
+     * Sends [fields] as a frame with a request number and waits for its answer: a frame of no type when none came within
+     * [SocketTimes.answerMs] or the socket went; null when the socket is not ready (the caller goes by HTTP).
+     */
+    private suspend fun ask(fields: Map<String, JsonElement>): JsonObject? {
+        val r = requests.getAndIncrement()
+        val answer = CompletableDeferred<JsonObject>()
+        synchronized(lock) {
+            val open = socket?.takeIf { ready } ?: return null
+            answers[r] = answer
+            if (!open.send(JsonObject(fields + (REQUEST to JsonPrimitive(r))).toString())) answer.complete(UNANSWERED)
+        }
+        return try {
+            withTimeoutOrNull(times.answerMs) { answer.await() } ?: UNANSWERED
+        } finally {
+            answers.remove(r)
+        }
+    }
+
+    /**
+     * Under [lock]: [asked] are the boxes now, each after Huddle's cursor in [after]. A box Huddle did not keep all it was
+     * handed of is read again from where Huddle is (as HTTP would); a socket not open yet opens, one open with other boxes
+     * is told the new ones.
+     */
+    private fun watch(asked: List<String>, after: Map<String, Long>) {
+        val changed = asked.toSet() != boxes.toSet()
+        for (box in boxes - asked.toSet()) {
+            cursor -= box
+            handed -= box
+            news -= box
+        }
+        boxes = asked
+        for (box in asked) {
+            val from = after[box]
+            val gave = handed[box]
+            if (gave != null && (from == null || from < gave)) {
+                news -= box
+                if (from == null) {
+                    cursor -= box
+                    handed -= box
+                } else {
+                    cursor[box] = from
+                    handed[box] = from
+                }
+                read(box)
+            } else if (from != null) {
+                handed[box] = from
+                if ((cursor[box] ?: -1) < from) cursor[box] = from
+                news[box]?.removeAll { it.seq <= from }
+            }
+        }
+        val open = socket
+        if (open == null) {
+            connect()
+        } else if (changed && ready) {
+            open.send(JsonObject(mapOf(TYPE to JsonPrimitive(BOXES), BOXES to named())).toString())
+        }
+    }
+
+    /** Under [lock]: the boxes as a hello or a `boxes` frame names them, each after this link's cursor. */
+    private fun named(): JsonArray = JsonArray(
+        boxes.map { box -> JsonObject(listOfNotNull(MAILBOX to JsonPrimitive(box), cursor[box]?.let { AFTER to JsonPrimitive(it.toString()) }).toMap()) },
+    )
+
+    /** Under [lock]: reads [box] on after this link's cursor (more waits there, a wake, or Huddle did not keep it). */
+    private fun read(box: String) {
+        val open = socket?.takeIf { ready } ?: return
+        reading += box
+        open.send(JsonObject(listOfNotNull(TYPE to JsonPrimitive(READ), MAILBOX to JsonPrimitive(box), cursor[box]?.let { AFTER to JsonPrimitive(it.toString()) }).toMap()).toString())
+    }
+
+    /** Under [lock]: opens a socket when one is wanted, knows its boxes, and is not waiting to come back or fallen back. */
+    private fun connect() {
+        if (!wanted || socket != null || fellBack || boxes.isEmpty() || reconnect?.isActive == true) return
+        val request = Request.Builder().url(url).header(USER_AGENT, userAgent).header(PROTOCOL_HEADER, PROTOCOL).build()
+        socket = client.newWebSocket(request, Listener())
+    }
+
+    /** Under [lock]: the socket is gone (closed or dropped): what waited for it is answered and told. */
+    private fun gone() {
+        socket = null
+        ready = false
+        synced = false
+        reading.clear()
+        readyWait?.cancel()
+        steady?.cancel()
+        answers.values.forEach { it.complete(UNANSWERED) }
+        changes.update { it + 1 }
+    }
+
+    /**
+     * [dropped] went (a close with [code], or a failure with the upgrade's [status]): reconnects after its step, or after
+     * [retryAfterMs] when the server asked for that; falls back when the server has no sockets, or after 3 failed opens.
+     */
+    private fun dropped(dropped: WebSocket, code: Int?, status: Int?, retryAfterMs: Long) {
+        synchronized(lock) {
+            if (dropped !== socket) return
+            val opened = ready
+            gone()
+            if (!wanted) return
+            val failedOpen = !opened && failedOpens.let { recent ->
+                val now = ticks()
+                recent.addLast(now)
+                while (now - recent.first() > times.failWindowMs * 1_000_000) recent.removeFirst()
+                recent.size >= FAILED_OPENS_MAX
+            }
+            if (code == UNKNOWN_VERSION || status in NO_SOCKETS || failedOpen || (!opened && retrying)) {
+                log("huddle: socket fell back to held reads (${status ?: code ?: "failed_opens"}), next try in ${times.fallbackMs / 1_000} s")
+                fellBack = true
+                retrying = false
+                failedOpens.clear()
+                scope.launch {
+                    delay(times.fallbackMs)
+                    synchronized(lock) {
+                        fellBack = false
+                        retrying = true
+                        connect()
+                    }
+                }
+                return
+            }
+            val wait = maxOf(backoffMs(drops++, jitter(), times), retryAfterMs)
+            log("huddle: socket dropped (${code ?: status ?: "no_answer"}), next try in ${wait / 1_000} s")
+            reconnect = scope.launch {
+                delay(wait)
+                synchronized(lock) {
+                    reconnect = null
+                    connect()
+                }
+            }
+        }
+    }
+
+    /** One socket's events, read only while it is the socket ([socket]). */
+    private inner class Listener : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            synchronized(lock) {
+                if (webSocket !== socket) return
+                webSocket.send(JsonObject(mapOf(TYPE to JsonPrimitive(HELLO), VERSION to JsonPrimitive(1), BOXES to named(), APP to JsonPrimitive(userAgent.take(APP_MAX)))).toString())
+                // A server that opens but never says ready is a failed open.
+                readyWait = scope.launch {
+                    delay(times.readyMs)
+                    webSocket.cancel()
+                    dropped(webSocket, null, null, 0)
+                }
+            }
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            // Not JSON: passed over, as a frame of a type this KJB does not know.
+            val frame = jsonObject(text) ?: return
+            synchronized(lock) {
+                if (webSocket !== socket) return
+                when (frame.text(TYPE)) {
+                    READY -> {
+                        ready = true
+                        retrying = false
+                        failedOpens.clear()
+                        readyWait?.cancel()
+                        steady = scope.launch {
+                            delay(times.steadyMs)
+                            synchronized(lock) { drops = 0 }
+                        }
+                    }
+                    MSGS -> {
+                        val box = frame.text(MAILBOX)?.takeIf { it in boxes } ?: return
+                        reading -= box
+                        val serverNow = frame.long(NOW)
+                        val came = news.getOrPut(box) { ArrayList() }
+                        for (message in (frame[MESSAGES] as? JsonArray).orEmpty()) {
+                            val one = message as? JsonObject ?: continue
+                            val seq = one.text(ID)?.toLongOrNull() ?: continue
+                            val data = one.text(DATA) ?: continue
+                            // Once each, and never what Huddle has: a box read again brings some twice.
+                            if (seq <= (handed[box] ?: -1) || came.any { it.seq == seq }) continue
+                            // Its age by the server's own clock, as HuddleClient dates it.
+                            val ageMs = serverNow?.let { now -> one.long(SENT_AT)?.let { now - it } }?.coerceAtLeast(0) ?: 0
+                            came += Posted(seq, data, clock() - ageMs)
+                            if ((cursor[box] ?: -1) < seq) cursor[box] = seq
+                        }
+                        if (frame.flag(MORE) == true) read(box)
+                    }
+                    WAKE -> (frame[MAILBOXES] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { box -> box.isString }?.content }.filter { it in boxes }.forEach { read(it) }
+                    SYNCED -> synced = true
+                    else -> frame.long(REQUEST)?.let { answers[it]?.complete(frame) }
+                }
+                changes.update { it + 1 }
+            }
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(NORMAL, null)
+            // A 4429's reason says how long to wait, in seconds.
+            val retryAfter = if (code == RATE_LIMITED) jsonObject(reason)?.long(RETRY_AFTER_KEY)?.coerceAtLeast(0) ?: 0 else 0
+            dropped(webSocket, code, null, retryAfter * 1_000)
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            val retryAfter = response?.header(RETRY_AFTER)?.trim()?.toLongOrNull()?.coerceAtLeast(0) ?: 0
+            dropped(webSocket, null, response?.code, retryAfter * 1_000)
+        }
+    }
+
+    private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
 
     companion object {
-        fun backoffMs(failures: Int, jitter: Double, times: SocketTimes = SocketTimes()): Long = 0
+        /**
+         * How long the reconnect after [failures] drops in a row waits: `random(0.5, 1) * min(30 s, 1 s * 2^failures)`
+         * (spec 1.4), [jitter] the random part from 0 to 1.
+         */
+        fun backoffMs(failures: Int, jitter: Double, times: SocketTimes = SocketTimes()): Long {
+            val step = if (failures >= MAX_DOUBLINGS) times.maxStepMs else minOf(times.maxStepMs, times.stepMs shl failures)
+            return ((0.5 + 0.5 * jitter) * step).toLong()
+        }
+
+        /** Past this many doublings the step is the most anyway, and a shift no longer doubles. */
+        private const val MAX_DOUBLINGS = 30
+
+        /** Boxes one hello or acknowledgement names, at most (the server's, as `inbox`'s). */
+        private const val BOXES_MAX = 64
+
+        /** Failed opens within [SocketTimes.failWindowMs] that fall back to the held read. */
+        private const val FAILED_OPENS_MAX = 3
+
+        /** The server keeps a hello's app name to this many characters. */
+        private const val APP_MAX = 64
+        private const val NORMAL = 1000
+        private const val RATE_LIMITED = 4429
+        private const val UNKNOWN_VERSION = 4426
+
+        /** An upgrade answered so is a server without sockets (or not KJB's): the held read for a while. */
+        private val NO_SOCKETS = setOf(403, 404, 426)
+
+        /** The server's codes for its no to this very send, as HTTP's 400, 409, 413 and 415 (HuddleClient's refusals). */
+        private val REFUSALS = setOf("bad_request", "mailbox_full", "too_large", "unsupported_media_type")
+
+        /** The answer of a frame none came for. */
+        private val UNANSWERED = JsonObject(emptyMap())
+        private const val PROTOCOL = "kjb.huddle.v1"
+        private const val PROTOCOL_HEADER = "Sec-WebSocket-Protocol"
+        private const val USER_AGENT = "User-Agent"
+        private const val RETRY_AFTER = "Retry-After"
+        private const val RETRY_AFTER_KEY = "retryAfter"
+        private const val TYPE = "t"
+        private const val REQUEST = "r"
+        private const val HELLO = "hello"
+        private const val VERSION = "v"
+        private const val APP = "app"
+        private const val BOXES = "boxes"
+        private const val READ = "read"
+        private const val SEND = "send"
+        private const val SENT = "sent"
+        private const val ACK = "ack"
+        private const val ACKED = "acked"
+        private const val CLOCK = "clock"
+        private const val READY = "ready"
+        private const val MSGS = "msgs"
+        private const val WAKE = "wake"
+        private const val SYNCED = "synced"
+        private const val ERROR = "error"
+        private const val GONE = "gone"
+        private const val MAILBOX = "mailbox"
+        private const val MAILBOXES = "mailboxes"
+        private const val AFTER = "after"
+        private const val KIND = "kind"
+        private const val DATA = "data"
+        private const val ACKS = "acks"
+        private const val UP_TO = "upTo"
+        private const val MESSAGES = "messages"
+        private const val ID = "id"
+        private const val SENT_AT = "sentAt"
+        private const val MORE = "more"
+        private const val NOW = "now"
     }
 }
