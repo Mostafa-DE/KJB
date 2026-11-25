@@ -80,7 +80,12 @@ export function enforceRate(key: string, rule: { limit: number; windowMs: number
  * IPv6 (::ffff:a.b.c.d, in either form) counts as the IPv4 address.
  */
 export function clientIp(request: Request) {
-  const ip = request.headers.get("x-real-ip")?.trim().toLowerCase() || "unknown"
+  return clientIpFrom(request.headers.get("x-real-ip") ?? undefined)
+}
+
+/** `clientIp` from the raw X-Real-IP value, as a socket's upgrade request carries it. */
+export function clientIpFrom(realIp: string | undefined) {
+  const ip = realIp?.trim().toLowerCase() || "unknown"
   if (!isIPv6(ip)) return ip
 
   // Eight 16-bit groups: a dotted IPv4 tail becomes the last two, and `::` the zeros it stands for.

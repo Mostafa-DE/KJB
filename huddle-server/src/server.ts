@@ -1,7 +1,9 @@
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry"
+import type { Server } from "srvx"
 import { deleteExpiredRows } from "@/data-access/store"
 import { clientIp, describeError, enforceRate, errorResponse, json } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
+import { attachSockets, closeSockets } from "@/lib/sockets"
 
 // The pages run TanStack's own inline hydration scripts, hence 'unsafe-inline'; nothing else may load or frame them.
 const SECURITY_HEADERS = {
@@ -30,27 +32,38 @@ async function cleanUp() {
 void cleanUp()
 setInterval(cleanUp, LIMITS.cleanupEveryMs).unref()
 
-export default createServerEntry({
-  async fetch(request, opts) {
-    const { pathname } = new URL(request.url)
-    const api = pathname.startsWith("/api/")
-    let response: Response
-    try {
-      // Every other request counts once against its address: API calls in one window, pages in another (srvx serves
-      // /assets before this).
-      if (!UNLIMITED_PATHS.has(pathname)) {
-        enforceRate(`${api ? "ip" : "page"}:${clientIp(request)}`, api ? LIMITS.rate.ip : LIMITS.rate.pages)
+export default {
+  ...createServerEntry({
+    async fetch(request, opts) {
+      const { pathname } = new URL(request.url)
+      const api = pathname.startsWith("/api/")
+      let response: Response
+      try {
+        // Every other request counts once against its address: API calls in one window, pages in another (srvx serves
+        // /assets before this).
+        if (!UNLIMITED_PATHS.has(pathname)) {
+          enforceRate(`${api ? "ip" : "page"}:${clientIp(request)}`, api ? LIMITS.rate.ip : LIMITS.rate.pages)
+        }
+        // Every API call is a POST (API.md): any other method, a browser's GET or a CORS preflight, gets a JSON refusal.
+        response =
+          api && request.method !== "POST"
+            ? json(405, { error: "method_not_allowed" }, { Allow: "POST" })
+            : await handler.fetch(request, opts)
+      } catch (error) {
+        response = errorResponse(error)
       }
-      // Every API call is a POST (API.md): any other method, a browser's GET or a CORS preflight, gets a JSON refusal.
-      response =
-        api && request.method !== "POST"
-          ? json(405, { error: "method_not_allowed" }, { Allow: "POST" })
-          : await handler.fetch(request, opts)
-    } catch (error) {
-      response = errorResponse(error)
-    }
-    const headers = new Headers(response.headers)
-    for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value)
-    return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
-  },
-})
+      const headers = new Headers(response.headers)
+      for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value)
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
+    },
+  }),
+  // srvx runs its plugins before it makes its node:http server, so the sockets attach a moment later. srvx closes the
+  // server on SIGTERM (a deploy) and SIGINT; the sockets close then too, or they would hold it open.
+  plugins: [
+    (server: Server) =>
+      queueMicrotask(() => {
+        if (server.node?.server) attachSockets(server.node.server)
+        for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, closeSockets)
+      }),
+  ],
+}

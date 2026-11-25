@@ -14,6 +14,7 @@ import { Route as HealthRouteImport } from './routes/health'
 import { Route as IRouteImport } from './routes/i'
 import { Route as DotwellKnownAssetlinksDotjsonRouteImport } from './routes/[.]well-known/assetlinks[.]json'
 import { Route as ApiSplatRouteImport } from './routes/api/$'
+import { Route as ApiV1ClockRouteImport } from './routes/api/v1/clock'
 import { Route as ApiV1InvitesAcceptRouteImport } from './routes/api/v1/invites/accept'
 import { Route as ApiV1InvitesCreateRouteImport } from './routes/api/v1/invites/create'
 import { Route as ApiV1InvitesDeleteRouteImport } from './routes/api/v1/invites/delete'
@@ -48,6 +49,11 @@ const DotwellKnownAssetlinksDotjsonRoute =
 const ApiSplatRoute = ApiSplatRouteImport.update({
   id: '/api/$',
   path: '/api/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiV1ClockRoute = ApiV1ClockRouteImport.update({
+  id: '/api/v1/clock',
+  path: '/api/v1/clock',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiV1InvitesAcceptRoute = ApiV1InvitesAcceptRouteImport.update({
@@ -102,6 +108,7 @@ export interface FileRoutesByFullPath {
   '/i': typeof IRoute
   '/.well-known/assetlinks.json': typeof DotwellKnownAssetlinksDotjsonRoute
   '/api/$': typeof ApiSplatRoute
+  '/api/v1/clock': typeof ApiV1ClockRoute
   '/api/v1/invites/accept': typeof ApiV1InvitesAcceptRoute
   '/api/v1/invites/create': typeof ApiV1InvitesCreateRoute
   '/api/v1/invites/delete': typeof ApiV1InvitesDeleteRoute
@@ -118,6 +125,7 @@ export interface FileRoutesByTo {
   '/i': typeof IRoute
   '/.well-known/assetlinks.json': typeof DotwellKnownAssetlinksDotjsonRoute
   '/api/$': typeof ApiSplatRoute
+  '/api/v1/clock': typeof ApiV1ClockRoute
   '/api/v1/invites/accept': typeof ApiV1InvitesAcceptRoute
   '/api/v1/invites/create': typeof ApiV1InvitesCreateRoute
   '/api/v1/invites/delete': typeof ApiV1InvitesDeleteRoute
@@ -135,6 +143,7 @@ export interface FileRoutesById {
   '/i': typeof IRoute
   '/.well-known/assetlinks.json': typeof DotwellKnownAssetlinksDotjsonRoute
   '/api/$': typeof ApiSplatRoute
+  '/api/v1/clock': typeof ApiV1ClockRoute
   '/api/v1/invites/accept': typeof ApiV1InvitesAcceptRoute
   '/api/v1/invites/create': typeof ApiV1InvitesCreateRoute
   '/api/v1/invites/delete': typeof ApiV1InvitesDeleteRoute
@@ -153,6 +162,7 @@ export interface FileRouteTypes {
     | '/i'
     | '/.well-known/assetlinks.json'
     | '/api/$'
+    | '/api/v1/clock'
     | '/api/v1/invites/accept'
     | '/api/v1/invites/create'
     | '/api/v1/invites/delete'
@@ -169,6 +179,7 @@ export interface FileRouteTypes {
     | '/i'
     | '/.well-known/assetlinks.json'
     | '/api/$'
+    | '/api/v1/clock'
     | '/api/v1/invites/accept'
     | '/api/v1/invites/create'
     | '/api/v1/invites/delete'
@@ -185,6 +196,7 @@ export interface FileRouteTypes {
     | '/i'
     | '/.well-known/assetlinks.json'
     | '/api/$'
+    | '/api/v1/clock'
     | '/api/v1/invites/accept'
     | '/api/v1/invites/create'
     | '/api/v1/invites/delete'
@@ -202,6 +214,7 @@ export interface RootRouteChildren {
   IRoute: typeof IRoute
   DotwellKnownAssetlinksDotjsonRoute: typeof DotwellKnownAssetlinksDotjsonRoute
   ApiSplatRoute: typeof ApiSplatRoute
+  ApiV1ClockRoute: typeof ApiV1ClockRoute
   ApiV1InvitesAcceptRoute: typeof ApiV1InvitesAcceptRoute
   ApiV1InvitesCreateRoute: typeof ApiV1InvitesCreateRoute
   ApiV1InvitesDeleteRoute: typeof ApiV1InvitesDeleteRoute
@@ -248,6 +261,13 @@ declare module '@tanstack/react-router' {
       path: '/api/$'
       fullPath: '/api/$'
       preLoaderRoute: typeof ApiSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/clock': {
+      id: '/api/v1/clock'
+      path: '/api/v1/clock'
+      fullPath: '/api/v1/clock'
+      preLoaderRoute: typeof ApiV1ClockRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/v1/invites/accept': {
@@ -322,6 +342,7 @@ const rootRouteChildren: RootRouteChildren = {
   IRoute: IRoute,
   DotwellKnownAssetlinksDotjsonRoute: DotwellKnownAssetlinksDotjsonRoute,
   ApiSplatRoute: ApiSplatRoute,
+  ApiV1ClockRoute: ApiV1ClockRoute,
   ApiV1InvitesAcceptRoute: ApiV1InvitesAcceptRoute,
   ApiV1InvitesCreateRoute: ApiV1InvitesCreateRoute,
   ApiV1InvitesDeleteRoute: ApiV1InvitesDeleteRoute,

@@ -156,10 +156,12 @@ Message kinds and how long the server keeps them:
 | `profile` | The sender's display name | 4,096 bytes | Until acknowledged; 30 days at most. A new profile replaces an unread older one in the same mailbox |
 | `play` | One live listening event | 2,048 bytes | Until the first `inbox` call returns it (then deleted at once); 24 hours at most. A mailbox keeps its newest 500 plays; older ones are dropped |
 | `now` | What the sender's player does now (playing, paused or stopped, where in the song), sent at each change and every minute while it plays; once a song with a cover has played 5 s, a now of its own also carries a small picture of it | 12,288 bytes | Until a new now replaces it in the same mailbox; 10 minutes at most. Every `inbox` call gets it, and neither a read nor `ack` deletes it |
+| `camp` | A Camp host's state (what plays and where), sent at each change and every 15 s while it plays | 8,192 bytes | Like a now: until a new Camp state replaces it in the same mailbox; 10 minutes at most. Every read gets it, and neither a read nor `ack` deletes it |
+| `signal` | A Camp signal (invite, join, leave, ask to skip, a song asked for again...) | 4,096 bytes | Until acknowledged; 12 hours at most |
 
 A mailbox holds at most 200 cards and profiles together, and at most 4 MiB of their data. A send above either limit
-gets `409 mailbox_full` (show "Your friend's inbox is full. They need to open KJB."). Plays and nows never fill a
-mailbox.
+gets `409 mailbox_full` (show "Your friend's inbox is full. They need to open KJB."). Plays, nows, Camp states and
+signals never fill a mailbox.
 
 Advice for KJB (not checked by the server): pad each kind to a few fixed sizes before sealing so sizes reveal
 little, put a random message id and the send time inside the sealed data and drop duplicates, and compress long
@@ -172,9 +174,9 @@ album or playlist lists before sealing.
 ```
 
 `201 {"id": "1734", "sentAt": 1763820000000, "expiresAt": 1766412000000}`. Keep `id` and `mailbox` for "Undo".
-Errors: `400`, `409 mailbox_full`, `413 too_large`, `429` (240 sends per hour into one mailbox, and 1,200 nows
-counted apart; 64 MiB of data per hour and 640 MiB per day per IP), `503 storage_full`. Each send wakes the reads
-held on that mailbox (see `wait` below).
+Errors: `400`, `409 mailbox_full`, `413 too_large`, `429` (240 sends per hour into one mailbox, and counted apart
+1,200 nows, 1,200 Camp states and 600 signals; 64 MiB of data per hour and 640 MiB per day per IP), `503
+storage_full`. Each send wakes the reads held on that mailbox (see `wait` below) and the sockets watching it.
 
 ### `POST /api/v1/messages/inbox`
 
@@ -221,8 +223,8 @@ when its wait ends gets nothing read, so no play is handed to a closed connectio
   with `after` set to the last id you got (or without `after` if that mailbox returned nothing this time). Once an
   answer is full, the mailboxes after it come back with no messages, and `more` says whether any wait.
 - Plays in the answer are deleted on the server as they are returned, and each goes to one call only: two calls at
-  the same moment never both get it. Cards and profiles stay until `ack`. A now stays the newest until a newer one
-  replaces it or its 10 minutes pass: a read without `after` finds what each friend does now (a phone just opened), and
+  the same moment never both get it (a socket counts as a call). Cards, profiles and signals stay until `ack`. A now
+  or a Camp state stays the newest until a newer one replaces it or its 10 minutes pass: a read without `after` finds what each friend does now (a phone just opened), and
   a read with `after` at the last id it got finds only a newer one, so a held read with it waits for the next change.
 - `now` is the server's clock, for showing "2 minutes ago" correctly on a phone whose clock is off.
 
@@ -235,7 +237,7 @@ After the phone has stored what it read.
 ```
 
 Up to 64 entries, each mailbox at most once. Deletes every message in that mailbox with an id up to and including
-`upTo`, except a now (it stays the newest until a newer one replaces it). `200 {"deleted": 3}` (the total over all
+`upTo`, except a now and a Camp state (each stays the newest until a newer one replaces it). `200 {"deleted": 3}` (the total over all
 entries; `0` is fine and safe to retry).
 
 ### `POST /api/v1/messages/delete`
@@ -257,6 +259,110 @@ entries; `0` is fine and safe to retry).
 ```
 
 1 to 64 ids. `200 {"deleted": 12}` (messages removed).
+
+### `POST /api/v1/clock`
+
+```json
+{}
+```
+
+`200 {"now": 1763820000123.456}`: the server's clock in milliseconds with a fraction, for a phone's clock samples
+(Camp) while it has no socket. A socket asks the same with a `clock` frame.
+
+## Sockets (`/ws`)
+
+While KJB is in front or a Camp is live, a phone keeps one WebSocket instead of a held read: news is pushed the
+moment it lands, and sends, acks and clock samples go on the same connection. The held read stays as the fallback, and
+every rule above (kinds, sizes, cursors, plays handed out once, acks) is the same on both.
+
+### Opening
+
+`wss://<host>/ws` (a `GET` with `Upgrade: websocket`), subprotocol `kjb.huddle.v1`, JSON text frames, no compression.
+The server checks, in this order:
+
+| Check | Refused with |
+|---|---|
+| The path is `/ws` | `404 not_found` |
+| No `Origin` header (KJB sends none; every browser does, so no web page can open one) | `403 forbidden` |
+| One call on the IP's API window (6,000 per 10 minutes), and one of 120 opens per IP per 10 minutes | `429 rate_limited` with `Retry-After` |
+| The client offered `kjb.huddle.v1` in `Sec-WebSocket-Protocol` | `426 upgrade_required` |
+| A free place: a socket takes one of the held reads' places (1,000 on the server, 20 per IP), until it closes | `503 busy` |
+
+Each refusal is a plain HTTP answer with the API's JSON error. A phone falls back to held reads on `404`, `403` or
+`426`, and after 3 failed opens in 2 minutes.
+
+### Mailbox ids stay in frames
+
+As for `inbox`, knowing a mailbox id is the right to read it. Ids travel only inside frames (`hello`, `boxes`,
+`read`, `send`, `ack`), never in the URL.
+
+### Frames from the phone
+
+`r` is a number the phone picks (a whole number from 0); the answer carries it back.
+
+| `t` | Fields | Answer |
+|---|---|---|
+| `hello` | `v: 1`, `boxes: [{mailbox, after?}]` (1 to 64, each once, as `inbox`'s `mailboxes`), `app` (the app's version name, up to 64 characters) | `ready`, then a `msgs` for each mailbox with news after its `after`, a `wake` for those that did not fit, then `synced` |
+| `boxes` | `boxes`, as in `hello` | The socket watches these in place of the ones before. A mailbox it already watched keeps the server's cursor (the given `after` is used only for a new one). Then the replay and `synced`, as for `hello` |
+| `read` | `mailbox`, `after?` | One `msgs`, also when empty: what `inbox` would answer for that mailbox |
+| `send` | `r`, `mailbox`, `kind`, `data`, as `messages/send` | `sent {r, id, sentAt, expiresAt}`, or `error {r, error, retryAfter?}` with `messages/send`'s codes and limits |
+| `ack` | `r`, `acks: [{mailbox, upTo}]`, as `messages/ack` | `acked {r, deleted}` |
+| `clock` | `r` | `clock {r, now}`: the server's clock in ms with a fraction |
+
+`hello` comes first and once. Frames of a type the server does not know are answered `error {error:
+"unknown_type"}` and the socket stays open (a newer phone on an older server).
+
+### Frames from the server
+
+| `t` | Fields |
+|---|---|
+| `ready` | `v: 1`, `now` (the server's clock, ms), `pingMs: 25000` |
+| `msgs` | `mailbox`, `messages: [{id, kind, data, sentAt}]`, `more`, `now`: one entry of an `inbox` answer. All the `msgs` of one replay or push hold about 1 MiB of data at most, as one `inbox` answer |
+| `wake` | `mailboxes`: news waits there that did not fit; the phone sends a `read` for each |
+| `synced` | The replay after `hello` or `boxes` is complete |
+| `error` | `r?`, `error` (the HTTP API's codes, or `unknown_type`), `retryAfter?` (seconds, with `rate_limited`) |
+
+The phone ignores a frame type it does not know.
+
+### News
+
+After `synced`, each message sent into a watched mailbox (by HTTP or by any socket) is pushed at once as a `msgs`
+read after the socket's cursor for that mailbox, and the cursor moves to its last message. So nothing comes twice on
+one socket, and a play goes to one reader only, socket or `inbox` call: once pushed, it is gone from the server. A now
+or a Camp state also comes in a `hello` without `after`. A `msgs` with `more: true` means the phone reads on with
+`read` after its last id. Answers come in the order of the frames.
+
+To resume after a reconnect, `hello` passes the phone's own cursor (the last id it kept from each mailbox) as `after`:
+what landed meanwhile comes in the replay, nothing kept comes again.
+
+### Liveness and closing
+
+The server pings every 25 s (WebSocket ping frames; any client answers with a pong on its own) and drops a socket
+whose pong does not come within 10 s. The phone pings too (OkHttp `pingInterval` 20 s). Close codes:
+
+| Code | Meaning |
+|---|---|
+| 1001 | The server is stopping (a deploy): reconnect at once |
+| 1009 | A frame over 98,304 bytes |
+| 1011 | The server failed on a frame without `r` (`hello`, `boxes`, `read`) or on news: reconnect and resume |
+| 4400 | A bad frame: not JSON text, no `t`, a field of the wrong shape (the reason names it), anything before `hello`, or a second `hello` |
+| 4401 | No `hello` within 10 s |
+| 4408 | Over 1 MiB still waiting to go to a phone that does not take it: reconnect |
+| 4426 | `hello` with a `v` this server does not speak |
+| 4429 | Rate limited; the reason is `{"retryAfter": <seconds>}` |
+
+A socket that closes (or a frame that closes it) gets the answers of the frames before it first.
+
+### Socket limits
+
+| Limit | Value |
+|---|---|
+| Sockets | Share the held reads' places: 1,000 on the server, 20 per IP |
+| Opens per IP | 120 per 10 minutes, and each counts once on the IP's API window |
+| Frames per socket | 3,000 per 10 minutes; each but `clock` also counts once on the IP's API window (6,000 per 10 minutes). Past either: closed with 4429 |
+| `clock` per socket | 120 per 10 minutes; past it, `error rate_limited` with `retryAfter` |
+| Frame size in / out | 98,304 bytes / about 1 MiB of data per `msgs` |
+| `send` | The same mailbox and per-IP data windows as `messages/send` |
 
 ## How the phones poll
 
@@ -313,8 +419,9 @@ hour and 369 MiB in a heavy day (8 hours of music). A song skipped within 5 s se
 | `invites/accept` data | 4,096 bytes |
 | Cards and profiles waiting in one mailbox | 200 messages and 4 MiB |
 | Plays waiting in one mailbox | 500 (oldest dropped) |
-| Nows waiting in one mailbox | 1 (the newest) |
-| Kept: card, profile / play / now / waiting invite / accepted invite | 30 days / 24 h / 10 min / 7 days / 7 days after accept |
+| `camp` / `signal` data | 8,192 / 4,096 bytes |
+| Nows waiting in one mailbox, Camp states | 1 (the newest), 1 (the newest) |
+| Kept: card, profile / play / now, Camp state / signal / waiting invite / accepted invite | 30 days / 24 h / 10 min / 12 h / 7 days / 7 days after accept |
 | Held `inbox` read (`wait`) | 25,000 ms at most; 1,000 held at once on the server, 20 from one IP |
 | `inbox` | 64 mailboxes, 100 messages each, about 1 MiB of data per answer |
 | `ack` / `mailboxes/delete` / `messages/delete` | 64 entries / 64 ids / 100 ids |
@@ -325,7 +432,8 @@ hour and 369 MiB in a heavy day (8 hours of music). A song skipped within 5 s se
 | `invites/create`, per IP | 60 per hour |
 | `invites/accept`, per IP | 60 per hour |
 | Data sent (`messages/send` plus `invites/accept`), per IP | 64 MiB per hour, and 640 MiB per day |
-| Sends into one mailbox | 240 per hour, and 1,200 nows per hour counted apart |
+| Sends into one mailbox | 240 per hour, and counted apart 1,200 nows, 1,200 Camp states and 600 signals per hour |
+| Sockets (`/ws`) | See "Socket limits" |
 | Storage guard (all messages and invites) | 1 GiB by default (`HUDDLE_MAX_STORE_MB`); writes get `503 storage_full` above it |
 
 Rate limits are counted in the server's memory (one Railway replica), in fixed windows, and reset on a redeploy.
@@ -341,7 +449,10 @@ Expired rows are never returned, and a cleanup deletes them when the server star
 - The times of `now` messages show when someone's music plays, pauses and stops (never what plays), as the times of
   `play` messages already showed when songs began.
 - While a request is live: the IP address (Railway sees it too), and which mailboxes one phone reads together in one
-  `inbox` call (held or not), so the server could link one person's friendships while they poll. The waiting list of
-  held reads is in memory only and holds mailbox hashes, never ids.
+  `inbox` call (held or not), so the server could link one person's friendships while they poll. The same, for as long
+  as a socket is open, for the mailboxes it watches. The waiting list of held reads and sockets is in memory only and
+  holds mailbox hashes, never ids.
+- Camp states and signals are sealed like every other message: the server sees that a Camp runs (their times and
+  sizes), roughly how many take part and when it pauses, never who, what song or where in it.
 - The server's own logs hold one line per request (method, URL, status, time; no path or query ever carries an id),
   and unexpected errors without request data. No ids, no data and no IPs.

@@ -9,9 +9,10 @@ export const LIMITS = {
   bodyBytes: 96 * KIB,
   // A now with its song's cover (a now of its own, once the song played 5 s) is 10 KiB padded, 10,269 bytes sealed; any
   // other 1 KiB.
-  dataBytes: { card: 64 * KIB, profile: 4 * KIB, play: 2 * KIB, now: 12 * KIB },
+  // A Camp state is padded to 4 KiB and a Camp signal to 1 KiB before sealing.
+  dataBytes: { card: 64 * KIB, profile: 4 * KIB, play: 2 * KIB, now: 12 * KIB, camp: 8 * KIB, signal: 4 * KIB },
   acceptBytes: 4 * KIB,
-  keepMs: { card: 30 * DAY_MS, profile: 30 * DAY_MS, play: DAY_MS, now: 10 * MINUTE_MS },
+  keepMs: { card: 30 * DAY_MS, profile: 30 * DAY_MS, play: DAY_MS, now: 10 * MINUTE_MS, camp: 10 * MINUTE_MS, signal: 12 * HOUR_MS },
   inviteKeepMs: 7 * DAY_MS,
   mailboxMessages: 200,
   mailboxBytes: 4 * MIB,
@@ -46,9 +47,23 @@ export const LIMITS = {
     mailboxSends: { limit: 240, windowMs: HOUR_MS },
     mailboxNows: { limit: 1200, windowMs: HOUR_MS },
     inboxWaits: { limit: 3000, windowMs: 10 * MINUTE_MS },
+    // A Camp's host sends its state at each change (150 ms apart at most) and every 15 s while playing.
+    mailboxCamps: { limit: 1200, windowMs: HOUR_MS },
+    mailboxSignals: { limit: 600, windowMs: HOUR_MS },
+    // Sockets (/ws): opens per address, each also one API call; frames per socket, each but `clock` also one API call;
+    // clock samples per socket (8 at a join, 3 every 30 s).
+    socketOpens: { limit: 120, windowMs: 10 * MINUTE_MS },
+    socketFrames: { limit: 3000, windowMs: 10 * MINUTE_MS },
+    socketClocks: { limit: 120, windowMs: 10 * MINUTE_MS },
   },
   rateKeys: 50_000,
   storeMbDefault: 1024,
   storeCheckMs: 5 * MINUTE_MS,
   cleanupEveryMs: DAY_MS,
+  // A socket's hello comes within this, the server pings it this often, and a ping's pong comes within this.
+  socketHelloWaitMs: 10_000,
+  socketPingMs: 25_000,
+  socketPongWaitMs: 10_000,
+  // Frames a socket may have waiting for their answer before the server stops reading it for a while.
+  socketFramesWaiting: 16,
 }

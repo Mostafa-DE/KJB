@@ -9,7 +9,9 @@ import { handleInbox } from "@/routes/api/v1/messages/inbox"
 import { handleSendMessage } from "@/routes/api/v1/messages/send"
 import { advanceClock, call, randomId, sealed } from "@/tests/api"
 
-const DAY_MS = 24 * 60 * 60 * 1000
+const MINUTE_MS = 60 * 1000
+const HOUR_MS = 60 * MINUTE_MS
+const DAY_MS = 24 * HOUR_MS
 const MIB = 1024 * 1024
 
 describe("deleteExpiredRows", () => {
@@ -28,6 +30,22 @@ describe("deleteExpiredRows", () => {
     expect(deleted).toEqual({ messages: 1, invites: 1 })
     expect(await db.select({ kind: messages.kind }).from(messages)).toEqual([{ kind: "card" }])
     expect(await db.$count(invites)).toBe(1)
+  })
+})
+
+describe("deleteExpiredRows for Camp", () => {
+  it("deletes a camp state after 10 minutes and a signal after 12 hours", async () => {
+    await call(handleSendMessage, { mailbox: randomId(), kind: "camp", data: sealed(20) })
+    await call(handleSendMessage, { mailbox: randomId(), kind: "signal", data: sealed(20) })
+
+    advanceClock(10 * MINUTE_MS)
+    const tenMinutes = await deleteExpiredRows(new Date())
+    advanceClock(12 * HOUR_MS)
+    const halfDay = await deleteExpiredRows(new Date())
+
+    expect(tenMinutes.messages).toBe(1)
+    expect(halfDay.messages).toBe(1)
+    expect(await db.$count(messages)).toBe(0)
   })
 })
 

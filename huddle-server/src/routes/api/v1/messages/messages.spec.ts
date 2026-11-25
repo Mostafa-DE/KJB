@@ -17,7 +17,7 @@ const MINUTE_MS = 60 * 1000
 const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
 
-type Kind = "card" | "play" | "profile" | "now"
+type Kind = "card" | "play" | "profile" | "now" | "camp" | "signal"
 
 async function send(mailbox: string, kind: Kind, data = sealed(200), ip?: string) {
   const sent = await call(handleSendMessage, { mailbox, kind, data }, { ip })
@@ -68,6 +68,8 @@ describe("POST /api/v1/messages/send", () => {
     ["profile", LIMITS.dataBytes.profile],
     ["play", LIMITS.dataBytes.play],
     ["now", LIMITS.dataBytes.now],
+    ["camp", 8 * KIB],
+    ["signal", 4 * KIB],
   ] as const)("takes a %s up to its size limit and refuses one byte more", async (kind, limit) => {
     const fits = await call(handleSendMessage, { mailbox: randomId(), kind, data: sealed(limit) })
     const tooBig = await call(handleSendMessage, { mailbox: randomId(), kind, data: sealed(limit + 1) })
@@ -222,6 +224,60 @@ describe("POST /api/v1/messages/send", () => {
     expect(now.status).toBe(201)
     expect(last.status).toBe(201)
     expect(over).toMatchObject({ status: 429, body: { error: "rate_limited" } })
+  })
+
+  it("keeps only the newest camp state in a mailbox, 10 minutes at most, and hands it to every read", async () => {
+    const mailbox = randomId()
+    const first = await call(handleSendMessage, { mailbox, kind: "camp", data: sealed(4_125) })
+    const newer = await send(mailbox, "camp")
+
+    expect(first.status).toBe(201)
+    expect(first.body.expiresAt).toBe(first.body.sentAt + 10 * MINUTE_MS)
+    expect(await db.$count(messages)).toBe(1)
+    expect((await inbox(mailbox)).mailboxes[0].messages.map((message) => message.id)).toEqual([newer.id])
+    expect((await inbox(mailbox)).mailboxes[0].messages.map((message) => message.id)).toEqual([newer.id])
+  })
+
+  it("keeps each signal 12 hours until acknowledged", async () => {
+    const mailbox = randomId()
+    const first = await call(handleSendMessage, { mailbox, kind: "signal", data: sealed(1_053) })
+    const second = await send(mailbox, "signal")
+
+    expect(first.body.expiresAt).toBe(first.body.sentAt + 12 * HOUR_MS)
+    expect((await inbox(mailbox)).mailboxes[0].messages.map((message) => message.id)).toEqual([first.body.id, second.id])
+    expect((await inbox(mailbox)).mailboxes[0].messages.map((message) => message.id)).toEqual([first.body.id, second.id])
+  })
+
+  it("never counts camp states or signals against a mailbox's room", async () => {
+    const mailbox = randomId()
+    for (let i = 0; i < LIMITS.mailboxMessages; i++) await send(mailbox, "card", sealed(20))
+
+    const full = await call(handleSendMessage, { mailbox, kind: "card", data: sealed(20) })
+    const camp = await call(handleSendMessage, { mailbox, kind: "camp", data: sealed(20) })
+    const signal = await call(handleSendMessage, { mailbox, kind: "signal", data: sealed(20) })
+
+    expect(full).toMatchObject({ status: 409, body: { error: "mailbox_full" } })
+    expect(camp.status).toBe(201)
+    expect(signal.status).toBe(201)
+  })
+
+  it("allows 1,200 camp states and 600 signals an hour into one mailbox, each in a window of its own", async () => {
+    const mailbox = randomId()
+    enforceRate(`sends:${storageKey(mailbox)}`, LIMITS.rate.mailboxSends, LIMITS.rate.mailboxSends.limit)
+    enforceRate(`nows:${storageKey(mailbox)}`, LIMITS.rate.mailboxNows, LIMITS.rate.mailboxNows.limit)
+    enforceRate(`camps:${storageKey(mailbox)}`, LIMITS.rate.mailboxCamps, 1_199)
+    enforceRate(`signals:${storageKey(mailbox)}`, LIMITS.rate.mailboxSignals, 599)
+    const camp = await call(handleSendMessage, { mailbox, kind: "camp", data: sealed(20) })
+    const signal = await call(handleSendMessage, { mailbox, kind: "signal", data: sealed(20) })
+    const campOver = await call(handleSendMessage, { mailbox, kind: "camp", data: sealed(20) })
+    const signalOver = await call(handleSendMessage, { mailbox, kind: "signal", data: sealed(20) })
+
+    expect(LIMITS.rate.mailboxCamps).toEqual({ limit: 1_200, windowMs: HOUR_MS })
+    expect(LIMITS.rate.mailboxSignals).toEqual({ limit: 600, windowMs: HOUR_MS })
+    expect(camp.status).toBe(201)
+    expect(signal.status).toBe(201)
+    expect(campOver).toMatchObject({ status: 429, body: { error: "rate_limited" } })
+    expect(signalOver).toMatchObject({ status: 429, body: { error: "rate_limited" } })
   })
 
   it("takes a busy hour and a heavy day from 10 phones on one address, each song's cover going to 9 friends in a now of its own", async () => {
@@ -402,6 +458,20 @@ describe("POST /api/v1/messages/inbox", () => {
 
     expect(nextDay.mailboxes[0].messages.map((message) => message.kind)).toEqual(["card"])
     expect(nextMonth.mailboxes[0].messages).toEqual([])
+  })
+
+  it("drops a camp state after 10 minutes and a signal after 12 hours", async () => {
+    const mailbox = randomId()
+    await send(mailbox, "camp")
+    await send(mailbox, "signal")
+
+    advanceClock(10 * MINUTE_MS + 1000)
+    const later = await inbox(mailbox)
+    advanceClock(12 * HOUR_MS)
+    const nextDay = await inbox(mailbox)
+
+    expect(later.mailboxes[0].messages.map((message) => message.kind)).toEqual(["signal"])
+    expect(nextDay.mailboxes[0].messages).toEqual([])
   })
 
   it("hands the newest now to every read, to a read after it only a newer one, and drops it after 10 minutes", async () => {
@@ -611,6 +681,18 @@ describe("POST /api/v1/messages/ack", () => {
 
     expect(acked.body).toEqual({ deleted: 1 })
     expect(answer.mailboxes[0].messages.map((message) => message.id)).toEqual([now.id])
+  })
+
+  it("never deletes a camp state, and deletes a signal like a card", async () => {
+    const mailbox = randomId()
+    const camp = await send(mailbox, "camp")
+    const signal = await send(mailbox, "signal")
+
+    const acked = await call(handleAck, { acks: [{ mailbox, upTo: signal.id }] })
+    const answer = await inbox(mailbox)
+
+    expect(acked.body).toEqual({ deleted: 1 })
+    expect(answer.mailboxes[0].messages.map((message) => message.id)).toEqual([camp.id])
   })
 
   it("deletes nothing through a wrong mailbox id", async () => {

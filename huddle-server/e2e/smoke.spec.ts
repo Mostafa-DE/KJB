@@ -2,6 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { request as httpRequest } from "node:http"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import WebSocket from "ws"
 import { LIMITS } from "../src/lib/limits"
 
 const PORT = 3000 + Math.floor(Math.random() * 2000)
@@ -136,6 +137,26 @@ describe("the built server", () => {
     expect(tookMs).toBeLessThan(3_000)
     expect(again.body.mailboxes[0].messages.map((message: { id: string }) => message.id)).toEqual([sent.body.id])
     expect(past.body.mailboxes[0].messages).toEqual([])
+  })
+
+  it("takes a phone's socket at /ws (the build keeps srvx's plugins) and pushes a message sent over HTTP", async () => {
+    const mailbox = randomId()
+    const socket = new WebSocket(`ws://127.0.0.1:${PORT}/ws`, ["kjb.huddle.v1"], { headers: { "X-Real-IP": "10.1.2.4" } })
+    const frames: Array<{ t: string; messages?: Array<{ id: string }> }> = []
+    socket.on("message", (data) => frames.push(JSON.parse(String(data))))
+    const opened = await new Promise<boolean>((resolve) => {
+      socket.once("open", () => resolve(true))
+      socket.once("error", () => resolve(false))
+    })
+    socket.send(JSON.stringify({ t: "hello", v: 1, app: "e2e", boxes: [{ mailbox }] }))
+    for (let tries = 0; tries < 50 && frames.at(-1)?.t !== "synced"; tries++) await new Promise((resolve) => setTimeout(resolve, 100))
+    const sent = await post("/api/v1/messages/send", { mailbox, kind: "card", data: "c29uZw" })
+    for (let tries = 0; tries < 50 && frames.length < 3; tries++) await new Promise((resolve) => setTimeout(resolve, 100))
+    socket.close()
+
+    expect(opened).toBe(true)
+    expect(frames.map((frame) => frame.t)).toEqual(["ready", "synced", "msgs"])
+    expect(frames[2].messages?.map((message) => message.id)).toEqual([sent.body.id])
   })
 
   it("answers API errors as JSON", async () => {
