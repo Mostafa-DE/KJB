@@ -1,9 +1,13 @@
 package app.lyrify.widget
 
+import android.app.Activity
+import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
@@ -11,9 +15,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
@@ -34,6 +40,8 @@ import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.components.CircleIconButton
 import androidx.glance.appwidget.cornerRadius
+import androidx.glance.appwidget.lazy.LazyColumn
+import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.updateAll
 import androidx.glance.background
@@ -72,14 +80,26 @@ import app.lyrify.logFailures
 import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.ServicePart
+import app.lyrify.settings.WidgetControl
+import app.lyrify.settings.WidgetSettings
+import app.lyrify.settings.WidgetTheme
 import app.lyrify.tags.CoverVersions
+import app.lyrify.ui.BrandInk
+import app.lyrify.ui.BrandLilac
+import app.lyrify.ui.DESTINATION_PLAYER
+import app.lyrify.ui.DESTINATION_WIDGET_SETTINGS
+import app.lyrify.ui.DarkBrandColors
 import app.lyrify.ui.DarkColors
 import app.lyrify.ui.EXTRA_DESTINATION
 import app.lyrify.ui.LauncherCoral
+import app.lyrify.ui.LightBrandColors
 import app.lyrify.ui.LightColors
 import app.lyrify.ui.MainActivity
+import app.lyrify.ui.WidgetAddActivity
+import app.lyrify.ui.clock
 import app.lyrify.ui.heartLabel
 import app.lyrify.ui.queueDestination
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -88,6 +108,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -101,22 +124,34 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 
 /**
- * What the widgets draw: [state], and its own cover read once: sharp for the cover's slot ([cover]) and its glow behind
- * each layout ([glow]), null without one (KJB's default cover is drawn, on its glow). [coverOf] is the cover it was read
- * for ([WidgetState.Loaded.coverKey]: its path, and its version once Covers & tags changed it), the key both are kept by:
+ * What the widgets draw: [state] in the [look] Settings give every widget, and its own cover read once: sharp for the
+ * cover's slot ([cover]) and its background behind each layout ([glow]: the glow, or the tint when [tint]), null without
+ * one (KJB's default cover is drawn, on its glow or on KJB's plain colour). [coverOf] is the cover it was read for
+ * ([WidgetState.Loaded.coverKey]: its path, and its version once Covers & tags changed it), the key both are kept by:
  * null while no widget is placed, or after a read that failed, so the next update reads it again. [noArtAt] is when a read
  * found no art for it (SystemClock.elapsedRealtime), until it is read once more ([NO_ART_RECHECK_MS]); else null.
  */
-internal class Shown(val state: WidgetState, val cover: Bitmap? = null, val glow: Map<GlowLayout, Bitmap>? = null, val coverOf: String? = null, val noArtAt: Long? = null)
+internal data class Shown(
+    val state: WidgetState,
+    val cover: Bitmap? = null,
+    val glow: Map<GlowLayout, Bitmap>? = null,
+    val coverOf: String? = null,
+    val noArtAt: Long? = null,
+    val tint: Boolean = false,
+    val look: WidgetSettings = WidgetSettings(),
+)
 
 /** A cover read for the widgets ([Widgets.withCover]): its own, or none; a read that failed gives null. */
 internal sealed interface CoverRead {
-    /** A song's embedded art, or the cover of a file another app opened: sharp for its slot, and its glow for each layout. */
+    /** A song's embedded art, or the cover of a file another app opened: sharp for its slot, and its background for each layout. */
     class Own(val cover: Bitmap, val glow: Map<GlowLayout, Bitmap>) : CoverRead
 
     /** None: MediaStore has no art for the song (or the song is gone), or the copy has no cover. The default is drawn. */
     data object NoArt : CoverRead
 }
+
+/** Whether [look]'s theme draws the cover's tint over KJB's colours (Light, Dark, Match system), not its glow. */
+private fun tinted(look: WidgetSettings): Boolean = look.theme != WidgetTheme.ART
 
 /**
  * The widgets' state in this process, and the updates pushed to them. In memory only: a fresh process (after a restart
@@ -133,14 +168,22 @@ internal object Widgets {
     var playerAlive: Boolean = false
         private set
 
-    fun started() {
+    /** The session's covers ([PlaybackService.sessionCover]), while the service runs. */
+    @Volatile
+    private var sessionCovers: ((Uri) -> ListenableFuture<Bitmap?>)? = null
+
+    fun started(covers: (Uri) -> ListenableFuture<Bitmap?>) {
+        sessionCovers = covers
         playerAlive = true
     }
 
-    /** [state] to every KJB widget on the home screen. While none is placed, nothing is drawn and no cover read. */
-    suspend fun show(context: Context, state: WidgetState) {
+    /** [state] in [look] to every KJB widget on the home screen. While none is placed, nothing is drawn and no cover read. */
+    suspend fun show(context: Context, state: WidgetState, look: WidgetSettings) {
         val placed = placed(context)
-        lock.withLock { current.value = if (placed) withCover(state, current.value, SystemClock.elapsedRealtime()) { thumbnails(context, it) } else Shown(state) }
+        lock.withLock {
+            val shown = if (placed) withCover(state, current.value, SystemClock.elapsedRealtime(), tinted(look)) { thumbnails(context, it, state, tinted(look)) } else Shown(state)
+            current.value = shown.copy(look = look)
+        }
         if (placed) update(context)
     }
 
@@ -150,79 +193,109 @@ internal object Widgets {
      */
     fun stopped(context: Context) {
         playerAlive = false
-        current.value = Shown(WidgetState.Empty)
+        sessionCovers = null
+        current.value = Shown(WidgetState.Empty, look = current.value.look)
         runBlocking(Dispatchers.Default) { withTimeoutOrNull(STOP_WAIT_MS) { if (placed(context)) update(context) } }
     }
 
     /**
-     * A widget is drawn: without a live player (the process was killed and started again since) the empty state, else
-     * the song with its cover, read now if it was not yet (the widget was placed after the song started).
+     * A widget is drawn: in the look Settings give now, without a live player (the process was killed and started again
+     * since) the empty state, else the song with its cover, read now if it was not yet (the widget was placed after the
+     * song started, or the theme changed between the glow and the tint).
      */
     suspend fun reconcile(context: Context) {
+        val look = Lyrify.settings(context).settings.first().widget
         lock.withLock {
-            current.value = reconciled(current.value, { playerAlive }, SystemClock.elapsedRealtime()) { thumbnails(context, it) }
+            val before = current.value
+            current.value = reconciled(before, { playerAlive }, SystemClock.elapsedRealtime(), tinted(look)) { thumbnails(context, it, before.state, tinted(look)) }.copy(look = look)
             // The service stopped as it was set ([stopped] sets the empty state outside the lock): the empty state stays.
-            if (!playerAlive) current.value = Shown(WidgetState.Empty)
+            if (!playerAlive) current.value = Shown(WidgetState.Empty, look = look)
         }
     }
 
-    /** The widgets drawn again, after a tap that no player answers (the heart on a widget left from before a kill). */
+    /** The widgets drawn again: after a tap that no player answers (the heart on a widget left from before a kill), or a new look. */
     suspend fun refresh(context: Context) {
         reconcile(context)
         if (placed(context)) update(context)
     }
 
     private suspend fun update(context: Context) {
+        SimpleWidget().updateAll(context)
         SmallWidget().updateAll(context)
         LargeWidget().updateAll(context)
     }
 
     private suspend fun placed(context: Context): Boolean {
         val manager = GlanceAppWidgetManager(context)
-        return manager.getGlanceIds(SmallWidget::class.java).isNotEmpty() || manager.getGlanceIds(LargeWidget::class.java).isNotEmpty()
+        return listOf(SimpleWidget::class.java, SmallWidget::class.java, LargeWidget::class.java).any { manager.getGlanceIds(it).isNotEmpty() }
     }
 
     /**
-     * [state] with its cover: [before]'s when it was read for the same cover (the song's, at the same version), else [read]
-     * now ([thumbnails]); a read that failed (null) records no cover, so the next update reads it again. No art is kept
-     * for the song with the time it was read ([now]), and read once more at the first update [NO_ART_RECHECK_MS] on; what
-     * that read finds stays.
+     * [state] with its cover: [before]'s when it was read for the same cover (the song's, at the same version) and the
+     * same kind of background ([tint]), else [read] now ([thumbnails]); a read that failed (null) records no cover, so the
+     * next update reads it again. No art is kept for the song with the time it was read ([now]), and read once more at the
+     * first update [NO_ART_RECHECK_MS] on; what that read finds stays.
      */
-    internal suspend fun withCover(state: WidgetState, before: Shown, now: Long, read: suspend (String) -> CoverRead?): Shown {
+    internal suspend fun withCover(state: WidgetState, before: Shown, now: Long, tint: Boolean, read: suspend (String) -> CoverRead?): Shown {
         val loaded = state as? WidgetState.Loaded
-        val path = loaded?.cover ?: return Shown(state)
+        val path = loaded?.cover ?: return Shown(state, tint = tint)
         val key = loaded.coverKey
-        if (coverToRead(state, before.coverOf, before.noArtAt, now) == null) return Shown(state, before.cover, before.glow, key, before.noArtAt)
+        if (before.tint == tint && coverToRead(state, before.coverOf, before.noArtAt, now) == null) return Shown(state, before.cover, before.glow, key, before.noArtAt, tint)
         return when (val cover = read(path)) {
-            null -> Shown(state)
-            is CoverRead.Own -> Shown(state, cover.cover, cover.glow, key)
-            // The same cover as before: this was the read once more, so no art stays for the song.
-            CoverRead.NoArt -> Shown(state, coverOf = key, noArtAt = now.takeIf { key != before.coverOf })
+            null -> Shown(state, tint = tint)
+            is CoverRead.Own -> Shown(state, cover.cover, cover.glow, key, tint = tint)
+            // The same cover as before: this was the read once more, so no art stays for the song; read again only for
+            // another background, the minute goes on.
+            CoverRead.NoArt -> Shown(
+                state,
+                coverOf = key,
+                noArtAt = when {
+                    key != before.coverOf -> now
+                    before.tint != tint -> before.noArtAt
+                    else -> null
+                },
+                tint = tint,
+            )
         }
     }
 
     /**
-     * The own cover at [path] (a song's, or a file another app opened), read once at the uri the session and the car
-     * have for it, in this process as the notification reads it ([CarCovers.read]), off the main thread: sharp at the
-     * cover's slot on this screen ([sharpCover]), and its glow for each layout ([glowBitmap]). [CoverRead.NoArt] when it
-     * has none, null when it could not be read now.
+     * The own cover at [path] for [state] (a song's, or a file another app opened), from the session's covers
+     * ([SessionCovers]: the song playing and those either side are read ahead and kept for the lock screen), at the uri
+     * the session has for it: sharp at the cover's slot on this screen ([sharpCover]), and its background for each
+     * layout ([glowBitmap]: the glow, or the tint with [tint]), off the main thread. [CoverRead.NoArt] when the session
+     * answers the default cover; null when it could not be read now, or no player runs.
      */
-    private suspend fun thumbnails(context: Context, path: String): CoverRead? = withContext(Dispatchers.IO) {
-        val px = coverPx(context.resources.displayMetrics.density)
-        CarCovers.read(context, CarCovers.uris(context).of(path), { own ->
-            CoverRead.Own(sharpCover(own, px), GlowLayout.entries.associateWith { glowBitmap(own, it) })
-        }) { CoverRead.NoArt }
+    private suspend fun thumbnails(context: Context, path: String, state: WidgetState, tint: Boolean): CoverRead? {
+        val covers = sessionCovers ?: return null
+        val future = covers(CarCovers.uris(context).of(path, (state as? WidgetState.Loaded)?.coverVersion ?: 0))
+        val own = suspendCancellableCoroutine<Result<Bitmap?>> { done ->
+            future.addListener({
+                if (!done.isActive) return@addListener
+                try {
+                    done.resume(Result.success(future.get()))
+                } catch (e: ExecutionException) {
+                    Log.w(LOG_TAG, "widget: no cover (${e.cause?.javaClass?.simpleName})")
+                    done.resume(Result.failure(e))
+                }
+            }, ContextCompat.getMainExecutor(context))
+            done.invokeOnCancellation { future.cancel(false) }
+        }.getOrElse { return null } ?: return CoverRead.NoArt
+        return withContext(Dispatchers.IO) {
+            val px = coverPx(context.resources.displayMetrics.density)
+            CoverRead.Own(sharpCover(own, px), GlowLayout.entries.associateWith { glowBitmap(own, it, tint) })
+        }
     }
 
     /**
      * What a widget drawn now shows ([reconcile]), from what it showed [before]: the empty state without a live player
-     * ([alive]), else the song with its cover ([withCover], at [now]). The service may stop while the cover is [read]:
-     * then the empty state, never the song it had.
+     * ([alive]), else the song with its cover ([withCover], at [now], its background the tint with [tint]). The service
+     * may stop while the cover is [read]: then the empty state, never the song it had.
      */
-    internal suspend fun reconciled(before: Shown, alive: () -> Boolean, now: Long, read: suspend (String) -> CoverRead?): Shown {
+    internal suspend fun reconciled(before: Shown, alive: () -> Boolean, now: Long, tint: Boolean, read: suspend (String) -> CoverRead?): Shown {
         val state = onScreen(before.state, alive())
         if (state == WidgetState.Empty) return Shown(state)
-        val shown = withCover(state, before, now, read)
+        val shown = withCover(state, before, now, tint, read)
         return if (alive()) shown else Shown(WidgetState.Empty)
     }
 
@@ -231,10 +304,11 @@ internal object Widgets {
 }
 
 /**
- * The widgets' part of the playback service: while the service runs, the widgets show the song the player holds,
- * pushed only when the song, the play state or the favourite changes ([widgetStates]); when it stops, the empty state.
- * Playing is what the notification shows: Pause while the player means to play, buffering included. An update that
- * fails is logged by its exception's name, and the next one goes on.
+ * The widgets' part of the playback service: while the service runs, the widgets show the song the player holds in the
+ * look Settings give them, pushed only when the song, the play state, the favourite, the queue, Shuffle, Repeat or that
+ * look changes ([widgetStates]); when it stops, the empty state. Playing is what the notification shows: Pause while the
+ * player means to play, buffering included. Covers come from the session's own ([PlaybackService.sessionCover]). An
+ * update that fails is logged by its exception's name, and the next one goes on.
  */
 @OptIn(UnstableApi::class)
 class WidgetPart : ServicePart {
@@ -250,20 +324,23 @@ class WidgetPart : ServicePart {
             }
         }
         player.addListener(listener)
-        Widgets.started()
+        Widgets.started(service::sessionCover)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
         scope.launch {
-            widgetStates(
+            val settings = Lyrify.settings(context).settings
+            val states = widgetStates(
                 book = PlayerGraph.core(context).book,
                 library = LibraryGraph.repository(context).state.map { (it as? LibraryState.Ready)?.library },
                 playing = playing,
                 favourites = LibraryGraph.favourites(context).songs,
-                settings = Lyrify.settings(context).settings.map { it.library },
+                settings = settings.map { it.library },
                 versions = CoverVersions.versions,
-                playback = Lyrify.settings(context).settings.map { it.playback },
-            ).collect { state ->
+                playback = settings.map { it.playback },
+                repeat = PlayerGraph.core(context).repeat,
+            )
+            combine(states, settings.map { it.widget }.distinctUntilChanged(), ::Pair).collect { (state, look) ->
                 try {
-                    Widgets.show(context, state)
+                    Widgets.show(context, state, look)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: RuntimeException) {
@@ -283,25 +360,38 @@ class WidgetPart : ServicePart {
 
 // The widgets
 
-/** "KJB", placed at 4×1: the Glow widget, its layout from its size ([GlowLayout]), as "KJB large"'s. */
-class SmallWidget : GlanceAppWidget() {
+/** "KJB simple", placed at 3×1: the Simple layout at any size. */
+class SimpleWidget : GlanceAppWidget() {
     // The state lives in memory ([Widgets]), not in a file per widget.
     override val stateDefinition: GlanceStateDefinition<*>? = null
 
-    // Drawn at each size the home screen gives it (portrait, landscape), so its layout and buttons follow the real width
-    // and height ([glowLayout], [widgetButtons]).
+    // Drawn at each size the home screen gives it (portrait, landscape), so its buttons follow the real width
+    // ([widgetControls]).
     override val sizeMode: SizeMode = SizeMode.Exact
 
-    override suspend fun provideGlance(context: Context, id: GlanceId) = provideGlow(context)
+    override suspend fun provideGlance(context: Context, id: GlanceId) = provideGlow(context, simple = true)
 }
 
-/** "KJB large", placed at 4×3: the same Glow widget; kept apart so widgets placed before 3.1 go on working. */
+/** "KJB", placed at 4×1: Advanced on one row, Large taller ([glowLayout]), as "KJB large"'s. */
+class SmallWidget : GlanceAppWidget() {
+    override val stateDefinition: GlanceStateDefinition<*>? = null
+
+    override val sizeMode: SizeMode = SizeMode.Exact
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) = provideGlow(context, simple = false)
+}
+
+/** "KJB large", placed at 4×3: the same widget; kept apart so widgets placed before 3.1 go on working. */
 class LargeWidget : GlanceAppWidget() {
     override val stateDefinition: GlanceStateDefinition<*>? = null
 
     override val sizeMode: SizeMode = SizeMode.Exact
 
-    override suspend fun provideGlance(context: Context, id: GlanceId) = provideGlow(context)
+    override suspend fun provideGlance(context: Context, id: GlanceId) = provideGlow(context, simple = false)
+}
+
+class SimpleWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = SimpleWidget()
 }
 
 class SmallWidgetReceiver : GlanceAppWidgetReceiver() {
@@ -314,121 +404,240 @@ class LargeWidgetReceiver : GlanceAppWidgetReceiver() {
 
 /**
  * The widget drawn from [Widgets.shown], and again whenever it changes while Glance keeps the widget's session, at each
- * of its sizes. A song without its own cover shows KJB's default cover on the default cover's glow, made off the main
- * thread here once per process ([defaultGlow], [defaultCover]).
+ * of its sizes: Simple for "KJB simple" ([simple]). A song without its own cover shows KJB's default cover: on the
+ * default cover's glow, made off the main thread here once per process ([defaultGlow], [defaultCover]), or on KJB's
+ * plain colour without a tint.
  */
-private suspend fun GlanceAppWidget.provideGlow(context: Context): Nothing {
+private suspend fun GlanceAppWidget.provideGlow(context: Context, simple: Boolean): Nothing {
     Widgets.reconcile(context)
     val fallback = withContext(Dispatchers.IO) { defaultGlow(context) }
     val fallbackCover = withContext(Dispatchers.IO) { defaultCover(context) }
     provideContent {
         val shown by Widgets.shown.collectAsState()
         val size = LocalSize.current
-        val layout = glowLayout(size.height.value)
+        val layout = glowLayout(simple, size.height.value)
+        val look = shown.look
+        val ink = inkOf(look)
         when (val state = shown.state) {
-            WidgetState.Empty -> Empty(layout, size.width.value)
-            is WidgetState.Loaded -> Playing(state, layout, size.width.value, (shown.glow ?: fallback)[layout], shown.cover ?: fallbackCover)
+            WidgetState.Empty -> Empty(layout, size.width.value, size.height.value, look, ink)
+            is WidgetState.Loaded -> Playing(
+                state, layout, size.width.value, size.height.value, look, ink,
+                glow = shown.glow?.get(layout) ?: fallback[layout].takeUnless { shown.tint },
+                cover = shown.cover ?: fallbackCover,
+            )
         }
     }
 }
 
-// Glow: white words and icons on the darkened cover, the same in light and dark mode ([GLOW_MAX_LUMINANCE]).
+// The looks (the mockup's style A, "Glow"): KJB's own colours with the cover's tint (Light, Dark, Match system), or the
+// cover's glow behind white words (From album art).
 
-private val OnGlow = ColorProvider(Color.White)
-private val OnGlowSoft = ColorProvider(Color.White.copy(alpha = 0.82f))
+/**
+ * A theme's colours on the widget: its background colour (under the glow or the tint), the words and the softer words,
+ * Play's fill and its icon, the heart while on (and the song playing in Large's list), and a button that is on (its fill
+ * and icon). Match system's change with the phone's light or dark mode as the home screen draws the widget.
+ */
+private class WidgetInk(
+    val base: ColorProvider,
+    val text: ColorProvider,
+    val soft: ColorProvider,
+    val play: ColorProvider,
+    val onPlay: ColorProvider,
+    val heart: ColorProvider,
+    val chip: ColorProvider,
+    val accent: ColorProvider,
+)
 
-/** The icon on the white Play or Pause button: the preview's deep ink. */
-private val OnPlay = ColorProvider(Color(0xFF1A1426))
+/** One theme's colours, light or dark, before [inkOf] picks them by the theme. */
+private class Palette(val base: Color, val text: Color, val soft: Color, val play: Color, val onPlay: Color, val heart: Color, val chip: Color, val accent: Color)
 
-/** The heart while the song is a favourite: the coral of the K's note. */
-private val HeartOn = ColorProvider(LauncherCoral)
+private val LightPalette = Palette(
+    LightColors.surfaceContainerLow, LightColors.onSurface, LightColors.onSurfaceVariant, BrandInk, BrandLilac,
+    LightBrandColors.highlight, BrandInk.copy(alpha = 0.1f), LightColors.primary,
+)
+private val DarkPalette = Palette(
+    DarkColors.surfaceContainerLow, DarkColors.onSurface, DarkColors.onSurfaceVariant, DarkColors.primaryFixed, DarkColors.onPrimaryFixed,
+    DarkBrandColors.highlight, Color.White.copy(alpha = 0.12f), DarkColors.primary,
+)
 
-/** Under the glow, seen only if it is missing (Android 12 and later, where the widget's corners clip it). */
-private val GlowBase = Color(0xFF1A1426)
+/** From album art: white words and icons on the darkened cover, the same in light and dark mode ([GLOW_MAX_LUMINANCE]). */
+private val GlowPalette = Palette(
+    Color(0xFF1A1426), Color.White, Color.White.copy(alpha = 0.82f), Color.White, Color(0xFF1A1426), LauncherCoral, Color.White.copy(alpha = 0.16f), Color.White,
+)
 
-/** The widget's frame: the whole cell, its corners the home screen's own on Android 12 and later (the glow draws them on 11). */
-private fun frame(): GlanceModifier {
-    val modifier = GlanceModifier.fillMaxSize().appWidgetBackground()
+/** [look]'s colours, its background faded by its transparency (the words and buttons stay). */
+private fun inkOf(look: WidgetSettings): WidgetInk {
+    val solid = 1f - look.transparency / 100f
+    fun pick(of: (Palette) -> Color): ColorProvider = when (look.theme) {
+        WidgetTheme.LIGHT -> ColorProvider(of(LightPalette))
+        WidgetTheme.DARK -> ColorProvider(of(DarkPalette))
+        WidgetTheme.SYSTEM -> ColorProvider(day = of(LightPalette), night = of(DarkPalette))
+        WidgetTheme.ART -> ColorProvider(of(GlowPalette))
+    }
+    return WidgetInk(
+        base = pick { it.base.copy(alpha = it.base.alpha * solid) },
+        text = pick { it.text },
+        soft = pick { it.soft },
+        play = pick { it.play },
+        onPlay = pick { it.onPlay },
+        heart = pick { it.heart },
+        chip = pick { it.chip },
+        accent = pick { it.accent },
+    )
+}
+
+/**
+ * The widget's frame: the whole cell, its corners the home screen's own on Android 12 and later; a tap anywhere opens
+ * KJB on the player (item 83), only the buttons do something else.
+ */
+private fun frame(context: Context): GlanceModifier {
+    val modifier = GlanceModifier.fillMaxSize().appWidgetBackground().clickable(actionStartActivity(opening(context, DESTINATION_PLAYER)))
     return if (homeRoundsCorners) modifier.cornerRadius(android.R.dimen.system_app_widget_background_radius) else modifier
 }
 
 /**
- * The song playing in [layout] on a widget [widthDp] wide: [glow] over the whole widget, the sharp [cover] on the left
- * (KJB's default cover's drawable when null), white words and buttons.
+ * The background colour under the picture: drawn by Glance from Android 12, which rounds it with the widget. Android 11
+ * draws no widget corners: a rounded shape tinted with it, or nothing under a glow, which is opaque and carries its own
+ * ([glowCorners]).
+ */
+private fun backdrop(ink: WidgetInk, glowCorners: Boolean): GlanceModifier = when {
+    homeRoundsCorners -> GlanceModifier.background(ink.base)
+    glowCorners -> GlanceModifier
+    else -> GlanceModifier.background(ImageProvider(R.drawable.widget_empty_light), colorFilter = ColorFilter.tint(ink.base))
+}
+
+/**
+ * The song playing in [layout] on a widget [widthDp] by [heightDp], in [look]: its background picture over the whole
+ * widget ([glow]: the glow, or the faint tint; none when there is none), faded by the transparency; the sharp [cover] on
+ * the left when the cover is on (KJB's default cover's drawable when null); the words and buttons as [widgetControls]
+ * fits them.
  */
 @Composable
-private fun Playing(state: WidgetState.Loaded, layout: GlowLayout, widthDp: Float, glow: Bitmap?, cover: Bitmap?) {
-    Box(modifier = if (homeRoundsCorners) frame().background(GlowBase) else frame()) {
-        if (glow != null) Image(ImageProvider(glow), contentDescription = null, modifier = GlanceModifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+private fun Playing(state: WidgetState.Loaded, layout: GlowLayout, widthDp: Float, heightDp: Float, look: WidgetSettings, ink: WidgetInk, glow: Bitmap?, cover: Bitmap?) {
+    val context = LocalContext.current
+    val controls = widgetControls(state, layout, widthDp, look)
+    val solid = 1f - look.transparency / 100f
+    Box(modifier = frame(context).then(backdrop(ink, glowCorners = glow != null && !tinted(look)))) {
+        if (glow != null) {
+            Image(ImageProvider(glow), contentDescription = null, alpha = solid * if (tinted(look)) TINT_ALPHA else 1f, modifier = GlanceModifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+        }
+        val coverDp = glowCoverDp(layout, heightDp)
         when (layout) {
-            GlowLayout.SMALL -> Row(
-                modifier = GlanceModifier.fillMaxSize().padding(start = layout.paddingDp.dp, end = 10.dp),
+            GlowLayout.SIMPLE -> Row(
+                modifier = GlanceModifier.fillMaxSize().padding(start = layout.paddingDp.dp, end = ROW_END_DP.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SharpCover(state, cover, glowCoverDp(layout, widthDp), layout)
-                Words(state, album = false, GlanceModifier.defaultWeight().padding(horizontal = layout.gapDp.dp))
-                widgetButtons(state, layout, widthDp).forEachIndexed { i, button ->
-                    if (i > 0) Spacer(GlanceModifier.width(2.dp))
-                    Transport(button)
+                if (look.cover) SharpCover(cover, coverDp, layout)
+                Words(state, ink, GlanceModifier.defaultWeight().padding(horizontal = layout.gapDp.dp))
+                controls.row.forEachIndexed { i, control ->
+                    if (i > 0) Spacer(GlanceModifier.width(CONTROL_GAP_DP.dp))
+                    Control(control, state, layout, ink)
                 }
             }
-            GlowLayout.MEDIUM -> Column(modifier = GlanceModifier.fillMaxSize().padding(layout.paddingDp.dp)) {
-                Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    SharpCover(state, cover, glowCoverDp(layout, widthDp), layout)
-                    Words(state, album = false, GlanceModifier.defaultWeight().padding(start = layout.gapDp.dp))
-                    Box(modifier = GlanceModifier.height(layout.coverDp.dp), contentAlignment = Alignment.TopEnd) {
-                        Row { Heart(state); Queue(state) }
-                    }
+            GlowLayout.ADVANCED -> Row(
+                modifier = GlanceModifier.fillMaxSize().padding(start = layout.paddingDp.dp, top = ROW_MARGIN_DP.dp, end = ROW_END_DP.dp, bottom = ROW_MARGIN_DP.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (look.cover) {
+                    SharpCover(cover, coverDp, layout)
+                    Spacer(GlanceModifier.width(layout.gapDp.dp))
                 }
-                Spacer(GlanceModifier.defaultWeight())
-                Controls(state, layout, widthDp)
+                Column(modifier = GlanceModifier.defaultWeight().height(maxOf(coverDp, MIN_COVER_DP).dp)) {
+                    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Words(state, ink, GlanceModifier.defaultWeight())
+                        controls.top.forEach { Control(it, state, layout, ink) }
+                    }
+                    Spacer(GlanceModifier.defaultWeight())
+                    Spread(controls.row, state, layout, ink)
+                }
             }
             GlowLayout.LARGE -> Column(modifier = GlanceModifier.fillMaxSize().padding(layout.paddingDp.dp)) {
-                Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                    SharpCover(state, cover, glowCoverDp(layout, widthDp), layout)
-                    Column(modifier = GlanceModifier.defaultWeight().padding(start = layout.gapDp.dp)) {
-                        Row(modifier = GlanceModifier.fillMaxWidth(), horizontalAlignment = Alignment.End) { Heart(state); Queue(state) }
-                        Spacer(GlanceModifier.height(8.dp))
-                        Words(state, album = true, GlanceModifier.fillMaxWidth())
+                Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (look.cover) {
+                        SharpCover(cover, coverDp, layout)
+                        Spacer(GlanceModifier.width(layout.gapDp.dp))
+                    }
+                    Column(modifier = GlanceModifier.defaultWeight()) {
+                        Words(state, ink, GlanceModifier.fillMaxWidth())
+                        Spread(controls.row, state, layout, ink)
                     }
                 }
-                Spacer(GlanceModifier.defaultWeight())
-                Controls(state, layout, widthDp)
+                Spacer(GlanceModifier.height(layout.gapDp.dp))
+                CurrentQueue(state, ink, GlanceModifier.defaultWeight())
             }
         }
     }
 }
 
-/** The title, then the artist and (with [album]) the album softer, one line each; a song without them shows its title only. */
+/** The title, then the artist softer, one line each; a song without an artist shows its title only. */
 @Composable
-private fun Words(state: WidgetState.Loaded, album: Boolean, modifier: GlanceModifier) {
+private fun Words(state: WidgetState.Loaded, ink: WidgetInk, modifier: GlanceModifier) {
     Column(modifier = modifier) {
-        Text(state.title, style = TextStyle(color = OnGlow, fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 1)
-        val soft = TextStyle(color = OnGlowSoft, fontSize = 13.sp)
-        state.artist?.let { Text(it, style = soft, maxLines = 1) }
-        if (album) state.album?.let { Text(it, style = soft, maxLines = 1) }
+        Text(state.title, style = TextStyle(color = ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+        state.artist?.let { Text(it, style = TextStyle(color = ink.soft, fontSize = 13.sp), maxLines = 1) }
     }
 }
 
-/** The medium and large layouts' buttons, across the widget's width with even room between them. */
+/** A row of buttons across the room it has, with even room between them. */
 @Composable
-private fun Controls(state: WidgetState.Loaded, layout: GlowLayout, widthDp: Float) {
+private fun Spread(controls: List<WidgetControl>, state: WidgetState.Loaded, layout: GlowLayout, ink: WidgetInk) {
     Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        widgetButtons(state, layout, widthDp).forEachIndexed { i, button ->
+        controls.forEachIndexed { i, control ->
             if (i > 0) Spacer(GlanceModifier.defaultWeight())
-            Transport(button)
+            Control(control, state, layout, ink)
         }
     }
 }
 
-/** The song's [cover], sharp, [sizeDp] square, or KJB's default cover's drawable without one; a tap opens the player. */
+/**
+ * Large's current queue in its own panel, the rest of the widget's height ([modifier]): "Current queue (n/m)", then the
+ * songs ([WidgetState.Loaded.rows]) numbered, each with its artist and length, the one playing marked in the coral with
+ * a Play icon in place of its number. It scrolls; a tap on a row plays it ([WidgetRow]).
+ */
 @Composable
-private fun SharpCover(state: WidgetState, cover: Bitmap?, sizeDp: Int, layout: GlowLayout) {
+private fun CurrentQueue(state: WidgetState.Loaded, ink: WidgetInk, modifier: GlanceModifier) {
     val context = LocalContext.current
+    val queue = state.queue ?: return
+    Column(modifier = modifier.fillMaxWidth().cornerRadius(QUEUE_CORNER_DP.dp).background(ink.chip)) {
+        Text(
+            context.getString(R.string.widget_queue_header, state.queueAt, state.queueSize),
+            style = TextStyle(color = ink.text, fontSize = 13.sp, fontWeight = FontWeight.Medium),
+            maxLines = 1,
+            modifier = GlanceModifier.padding(start = 12.dp, top = 9.dp, end = 12.dp, bottom = 5.dp),
+        )
+        LazyColumn(modifier = GlanceModifier.defaultWeight().fillMaxWidth().padding(horizontal = 4.dp)) {
+            items(state.rows, itemId = { it.uid }) { row ->
+                val playing = if (row.playing) context.getString(R.string.widget_row_playing, row.number, row.title) else null
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth().height(QUEUE_ROW_DP.dp).padding(end = 8.dp)
+                        .clickable(actionRunCallback<WidgetRow>(actionParametersOf(QUEUE_ID to queue, ROW_UID to row.uid))),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = GlanceModifier.width(28.dp), contentAlignment = Alignment.Center) {
+                        if (row.playing) {
+                            Image(ImageProvider(R.drawable.ic_play_arrow_fill), contentDescription = playing, colorFilter = ColorFilter.tint(ink.heart), modifier = GlanceModifier.size(16.dp))
+                        } else {
+                            Text(row.number.toString(), style = TextStyle(color = ink.soft, fontSize = 12.sp), maxLines = 1)
+                        }
+                    }
+                    Column(modifier = GlanceModifier.defaultWeight()) {
+                        Text(row.title, style = TextStyle(color = if (row.playing) ink.heart else ink.text, fontSize = 13.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+                        row.artist?.let { Text(it, style = TextStyle(color = ink.soft, fontSize = 12.sp), maxLines = 1) }
+                    }
+                    if (row.durationMs > 0) Text(clock(row.durationMs), style = TextStyle(color = ink.soft, fontSize = 12.sp), maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/** The song's [cover], sharp, [sizeDp] square, or KJB's default cover's drawable without one. */
+@Composable
+private fun SharpCover(cover: Bitmap?, sizeDp: Int, layout: GlowLayout) {
     Image(
         provider = cover?.let { ImageProvider(it) } ?: ImageProvider(R.drawable.kjb_default_cover),
-        contentDescription = context.getString(R.string.widget_open_player),
-        modifier = GlanceModifier.size(sizeDp.dp).cornerRadius(layout.coverCornerDp.dp).clickable(actionStartActivity(opening(context, coverDestination(state)))),
+        contentDescription = null,
+        modifier = GlanceModifier.size(sizeDp.dp).cornerRadius(layout.coverCornerDp.dp),
         contentScale = ContentScale.Crop,
     )
 }
@@ -439,94 +648,118 @@ private fun opening(context: Context, destination: String): Intent = Intent(cont
     .putExtra(EXTRA_DESTINATION, destination)
 
 /**
- * A transport button: Play or Pause filled ([background] behind [content]), white on the glow by default, the others
- * white with no fill. TalkBack reads its label, the seek jumps' with their seconds.
+ * One of the widget's buttons, [controlDp] on [layout]: the session's ([Transport]), the heart, Queue (KJB opened on the
+ * page of the queue playing), or Add to playlist (KJB's small window over the home screen, [WidgetAddActivity]).
  */
 @Composable
-private fun Transport(button: WidgetButton, background: ColorProvider = OnGlow, content: ColorProvider = OnPlay) {
+private fun Control(control: WidgetControl, state: WidgetState.Loaded, layout: GlowLayout, ink: WidgetInk) {
+    val context = LocalContext.current
+    val size = controlDp(control, layout).dp
+    when (control) {
+        WidgetControl.LOVE -> Heart(state, size, ink)
+        WidgetControl.QUEUE -> state.queue?.let { queue ->
+            CircleIconButton(
+                imageProvider = ImageProvider(R.drawable.ic_queues),
+                contentDescription = context.getString(R.string.widget_open_queue),
+                onClick = actionStartActivity(opening(context, queueDestination(queue))),
+                modifier = GlanceModifier.size(size),
+                backgroundColor = null,
+                contentColor = ink.text,
+            )
+        }
+        WidgetControl.ADD -> {
+            val add = Intent(context, WidgetAddActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                .putExtra(WidgetAddActivity.EXTRA_PATH, state.song.path)
+            state.song.mediaStoreId?.let { add.putExtra(WidgetAddActivity.EXTRA_ID, it) }
+            CircleIconButton(
+                imageProvider = ImageProvider(R.drawable.ic_playlist_add),
+                contentDescription = context.getString(R.string.widget_add),
+                onClick = actionStartActivity(add),
+                modifier = GlanceModifier.size(size),
+                backgroundColor = null,
+                contentColor = ink.text,
+            )
+        }
+        else -> widgetButton(control, state)?.let { Transport(it, size, ink) }
+    }
+}
+
+/**
+ * A button of the session's: Play or Pause filled, the others with no fill, Shuffle and Repeat on a soft fill while on.
+ * TalkBack reads its label, the jumps' with their seconds.
+ */
+@Composable
+private fun Transport(button: WidgetButton, size: Dp, ink: WidgetInk) {
     val resources = LocalContext.current.resources
     val main = button.command == WidgetCommand.PLAY || button.command == WidgetCommand.PAUSE
     CircleIconButton(
         imageProvider = ImageProvider(button.icon),
         contentDescription = button.seconds?.let { resources.getQuantityString(button.label, it, it) } ?: resources.getString(button.label),
         onClick = actionRunCallback<WidgetTransport>(actionParametersOf(COMMAND to button.command.name)),
-        modifier = GlanceModifier.size(if (main) GLOW_PLAY_DP.dp else GLOW_BUTTON_DP.dp),
-        backgroundColor = if (main) background else null,
-        contentColor = if (main) content else OnGlow,
+        modifier = GlanceModifier.size(size),
+        backgroundColor = when {
+            main -> ink.play
+            button.on -> ink.chip
+            else -> null
+        },
+        contentColor = when {
+            main -> ink.onPlay
+            button.on -> ink.accent
+            else -> ink.text
+        },
     )
 }
 
 /** The heart: the song into Favourites, or out of them; coral while it is in. */
 @Composable
-private fun Heart(state: WidgetState.Loaded) {
+private fun Heart(state: WidgetState.Loaded, size: Dp, ink: WidgetInk) {
     val parameters = mutableActionParametersOf(SONG_PATH to state.song.path, FAVOURITE to state.favourite)
     state.song.mediaStoreId?.let { parameters[SONG_ID] = it }
     CircleIconButton(
         imageProvider = ImageProvider(if (state.favourite) R.drawable.ic_favorite_fill else R.drawable.ic_favorite),
         contentDescription = LocalContext.current.getString(heartLabel(state.favourite)),
         onClick = actionRunCallback<WidgetHeart>(parameters),
-        modifier = GlanceModifier.size(GLOW_BUTTON_DP.dp),
+        modifier = GlanceModifier.size(size),
         backgroundColor = null,
-        contentColor = if (state.favourite) HeartOn else OnGlow,
+        contentColor = if (state.favourite) ink.heart else ink.text,
     )
 }
 
-/** Queue: KJB opened on the page of the queue playing ([queueDestination]). */
-@Composable
-private fun Queue(state: WidgetState.Loaded) {
-    val queue = state.queue ?: return
-    val context = LocalContext.current
-    CircleIconButton(
-        imageProvider = ImageProvider(R.drawable.ic_queues),
-        contentDescription = context.getString(R.string.widget_open_queue),
-        onClick = actionStartActivity(opening(context, queueDestination(queue))),
-        modifier = GlanceModifier.size(GLOW_BUTTON_DP.dp),
-        backgroundColor = null,
-        contentColor = OnGlow,
-    )
-}
-
-// Nothing playing: KJB's own colours ([LightColors], [DarkColors]), as the phone's light or dark mode has them.
-
-private val EmptySurface = ColorProvider(day = LightColors.surfaceContainer, night = DarkColors.surfaceContainer)
-private val EmptyText = ColorProvider(day = LightColors.onSurface, night = DarkColors.onSurface)
-private val EmptyTextSoft = ColorProvider(day = LightColors.onSurfaceVariant, night = DarkColors.onSurfaceVariant)
-private val EmptyPlay = ColorProvider(day = LightColors.primary, night = DarkColors.primary)
-private val EmptyOnPlay = ColorProvider(day = LightColors.onPrimary, night = DarkColors.onPrimary)
+// Nothing playing: the K on its black tile, as before, in the look's colours.
 
 /**
- * Nothing loaded (the player is not running, or it was ended): the K on its black tile, "KJB" and "Nothing playing", and
- * Play, which resumes the last queue; the tile opens the player. From Android 12 the home screen picks the light or dark
- * colours as it draws the widget, the words' and the surface's alike. Android 11 takes them when the widget is made, the
- * words' as KJB's process has the phone's mode, so the surface (its corners drawn in) is picked the same way.
+ * Nothing loaded (the player is not running, or it was ended): the K on its black tile (when the cover is on), "KJB" and
+ * "Nothing playing", and Play, which resumes the last queue; a tap anywhere else opens the player. In [look]'s colours
+ * with its transparency; From album art, with no cover to glow, on the glow's dark base. From Android 12 the home screen
+ * picks Match system's light or dark colours as it draws the widget; Android 11 takes them when the widget is made.
  */
 @Composable
-private fun Empty(layout: GlowLayout, widthDp: Float) {
+private fun Empty(layout: GlowLayout, widthDp: Float, heightDp: Float, look: WidgetSettings, ink: WidgetInk) {
     val context = LocalContext.current
-    val surface = when {
-        homeRoundsCorners -> GlanceModifier.background(EmptySurface)
-        context.resources.configuration.isNightModeActive -> GlanceModifier.background(ImageProvider(R.drawable.widget_empty_dark))
-        else -> GlanceModifier.background(ImageProvider(R.drawable.widget_empty_light))
-    }
     Row(
-        modifier = frame().then(surface).padding(horizontal = layout.paddingDp.dp),
+        modifier = frame(context).then(backdrop(ink, glowCorners = false)).padding(horizontal = layout.paddingDp.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val size = glowCoverDp(layout, widthDp).dp
-        Box(
-            modifier = GlanceModifier.size(size).cornerRadius(layout.coverCornerDp.dp).background(ImageProvider(R.drawable.widget_k_tile))
-                .clickable(actionStartActivity(opening(context, coverDestination(WidgetState.Empty)))),
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(ImageProvider(R.drawable.ic_brand_k), context.getString(R.string.widget_open_player), GlanceModifier.size(size / 2))
+        if (look.cover) {
+            val size = glowCoverDp(if (layout == GlowLayout.LARGE) GlowLayout.ADVANCED else layout, heightDp).dp
+            Box(modifier = GlanceModifier.size(size).cornerRadius(layout.coverCornerDp.dp).background(ImageProvider(R.drawable.widget_k_tile)), contentAlignment = Alignment.Center) {
+                Image(ImageProvider(R.drawable.ic_brand_k), context.getString(R.string.widget_open_player), GlanceModifier.size(size / 2))
+            }
         }
         Column(modifier = GlanceModifier.defaultWeight().padding(horizontal = layout.gapDp.dp)) {
-            Text(context.getString(R.string.app_name), style = TextStyle(color = EmptyText, fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 1)
-            Text(context.getString(R.string.playing_idle), style = TextStyle(color = EmptyTextSoft, fontSize = 13.sp), maxLines = 1)
+            Text(context.getString(R.string.app_name), style = TextStyle(color = ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+            Text(context.getString(R.string.playing_idle), style = TextStyle(color = ink.soft, fontSize = 13.sp), maxLines = 1)
         }
-        widgetButtons(WidgetState.Empty, layout, widthDp).forEach { Transport(it, background = EmptyPlay, content = EmptyOnPlay) }
+        widgetControls(WidgetState.Empty, layout, widthDp, look).row.forEach { control ->
+            widgetButton(control, WidgetState.Empty)?.let { Transport(it, controlDp(control, layout).dp, ink) }
+        }
     }
 }
+
+/** Large's queue panel's corners, and the height of one of its rows. */
+private const val QUEUE_CORNER_DP: Int = 18
+private const val QUEUE_ROW_DP: Int = 42
 
 // The buttons' actions
 
@@ -534,12 +767,14 @@ private val COMMAND = ActionParameters.Key<String>("command")
 private val SONG_PATH = ActionParameters.Key<String>("path")
 private val SONG_ID = ActionParameters.Key<Long>("id")
 private val FAVOURITE = ActionParameters.Key<Boolean>("favourite")
+private val QUEUE_ID = ActionParameters.Key<String>("queue")
+private val ROW_UID = ActionParameters.Key<Long>("uid")
 
 /**
- * A transport button: its command to the session through a MediaController, which starts the playback service when it
- * does not run (a tap on a widget may start a foreground service). The controller is let go only once the player
- * shows it took the command, or after a short wait: Play keeps it until the player plays, so on a cold start the
- * service is in the foreground before it is unbound (and on nothing loaded, Play resumes the last queue).
+ * A button of the session's: its command through a MediaController, which starts the playback service when it does not
+ * run (a tap on a widget may start a foreground service). The controller is let go only once the player shows it took
+ * the command, or after a short wait: Play keeps it until the player plays, so on a cold start the service is in the
+ * foreground before it is unbound (and on nothing loaded, Play resumes the last queue).
  */
 class WidgetTransport : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
@@ -596,7 +831,7 @@ class WidgetTransport : ActionCallback {
         /** Long enough for a cold start: the queues and the library read before the last queue resumes. */
         const val START_MS: Long = 5_000
 
-        /** Pause, Next and Previous: the session answers within this, or there was nothing to do (Pause while paused). */
+        /** Pause, Next, Previous, the jumps, Shuffle and Repeat: the session answers within this, or there was nothing to do. */
         const val DELIVERED_MS: Long = 1_000
 
         /** Media3 puts the service in the foreground just after the player starts, on the main thread: a moment to let it. */
@@ -613,5 +848,36 @@ class WidgetHeart : ActionCallback {
         if (!stored) Log.w(LOG_TAG, "widget: the heart could not be stored")
         // A widget left from before a kill: no player pushes, so it is drawn again (the empty state).
         if (!Widgets.playerAlive) Widgets.refresh(context.applicationContext)
+    }
+}
+
+/**
+ * A tap on a row of Large's current queue (item 118): that song plays, found by its id where it is in the queue now
+ * ([rowIndex]), as a tap on it in KJB's queue page plays it; nothing when it left the queue since.
+ */
+class WidgetRow : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val queue = parameters[QUEUE_ID] ?: return
+        val uid = parameters[ROW_UID] ?: return
+        withContext(Dispatchers.Main) {
+            val app = context.applicationContext
+            val index = rowIndex(PlayerGraph.core(app).book.value, queue, uid) ?: return@withContext
+            PlayerGraph.connection(app).jump(queue, index)
+        }
+    }
+}
+
+/**
+ * The widget's "Reconfigure" on the home screen (a long press, Android 12 and later; on Android 11 the home screen opens
+ * it as the widget is placed): KJB opens on Settings > Widget, whose look every KJB widget takes, and the widget is kept
+ * as it is.
+ */
+class WidgetSettingsActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val id = intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID) ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+        startActivity(opening(this, DESTINATION_WIDGET_SETTINGS))
+        finish()
     }
 }

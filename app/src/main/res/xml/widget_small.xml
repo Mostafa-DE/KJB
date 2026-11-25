@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- "KJB", the Glow widget placed at 4 by 1 (widget/Widgets.kt): the song on its own blurred cover. Resized taller it
-     draws the medium and large layouts, as "KJB large" does. Drawn by Glance and updated only when the playback service
-     pushes a change, never on a timer (updatePeriodMillis 0). -->
+<!-- "KJB", the Glow widget placed at 4 by 1 (widget/Widgets.kt): Advanced, the song with Love, Queue, Add to playlist
+     and its controls. Resized taller it draws Large, as "KJB large" does. Drawn by Glance and updated only when the
+     playback service pushes a change, never on a timer (updatePeriodMillis 0). Its Reconfigure (Android 12 and later)
+     opens Settings > Widget; on Android 11 the home screen opens it as the widget is placed. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
+    android:configure="app.lyrify.widget.WidgetSettingsActivity"
     android:description="@string/widget_small_description"
     android:initialLayout="@layout/glance_default_loading_layout"
     android:minWidth="250dp"
@@ -15,4 +17,5 @@
     android:targetCellHeight="1"
     android:updatePeriodMillis="0"
     android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable|configuration_optional"
     tools:targetApi="31" />

@@ -210,6 +210,10 @@ sealed interface Page {
     @Serializable @SerialName("bottomBar")
     data object BottomBar : Page
 
+    /** Settings > Display > Widget: the look of every KJB widget (WidgetSettingsScreen.kt, 4.1.1). */
+    @Serializable @SerialName("widgetSettings")
+    data object WidgetSettings : Page
+
     /** Settings > About > Licences (LicencesScreen.kt, R1). */
     @Serializable @SerialName("licences")
     data object Licences : Page
@@ -503,15 +507,19 @@ private const val DESTINATION_QUEUE: String = "queue/"
 /** Where the widget's Queue button opens KJB: the page of queue [id] (widget/, 3.1). */
 fun queueDestination(id: String): String = DESTINATION_QUEUE + id
 
+/** The widget's Reconfigure on the home screen opens Settings > Widget (widget/Widgets.kt, 4.1.1). */
+const val DESTINATION_WIDGET_SETTINGS: String = "widget-settings"
+
 /** The page [destination] names; null for none, or one this version does not know. */
 fun destinationPage(destination: String?): Page? = when (destination) {
     DESTINATION_AI -> Page.Ai
+    DESTINATION_WIDGET_SETTINGS -> Page.WidgetSettings
     DESTINATION_DOWNLOADS -> Page.Downloads
     DESTINATION_COVERS_TAGS -> Page.CoversTags
     else -> destination?.removePrefix(DESTINATION_QUEUE)?.takeIf { it != destination && it.isNotEmpty() }?.let { Page.Queue(it) }
 }
 
-/** The home-screen widget's cover opens the player (widget/, A3). */
+/** A tap on the home-screen widget opens the player (widget/, A3; anywhere on it from 4.1.1). */
 const val DESTINATION_PLAYER: String = "player"
 
 /** The full-screen view [destination] names; null for none. */
@@ -557,7 +565,7 @@ fun homeOf(page: Page, from: DockTab, viewOpen: Boolean, docked: List<DockTab> =
         // Huddle's history: inside Library when its friends row opened it, else a Tools page, as Huddle is.
         is Page.HuddlePages -> own ?: here?.takeIf { it == DockTab.LIBRARY } ?: DockTab.TOOLS
         is Page.Check, Page.Duplicates, Page.Trash, Page.Tones, Page.Bookmarks, Page.Ai, Page.Downloads, Page.CoversTags, Page.TagHistory, is Page.Settings, Page.LibraryTabs, Page.FoldersToSkip, Page.HiddenSongs, Page.SplitArtists,
-        Page.Licences, is Page.Licence, Page.BottomBar, Page.NeverSuggest, Page.SuggestionsHealth, Page.Huddle -> DockTab.TOOLS
+        Page.Licences, is Page.Licence, Page.BottomBar, Page.WidgetSettings, Page.NeverSuggest, Page.SuggestionsHealth, Page.Huddle -> DockTab.TOOLS
     }
     return if (home == DockTab.PLAYLISTS && DockTab.PLAYLISTS !in docked) here?.takeUnless { it == DockTab.TOOLS } ?: DockTab.LIBRARY else home
 }

@@ -37,7 +37,7 @@ class GlowDeviceTest {
     fun eachLayoutsGlowHasItsSizeAndKeepsWhiteWordsReadable() {
         val white = cover(512, 512, Color.WHITE)
         for (layout in GlowLayout.entries) {
-            val glow = glowBitmap(white, layout)
+            val glow = glowBitmap(white, layout, tint = false)
             val size = glowSize(layout)
             assertEquals(size.width, glow.width)
             assertEquals(size.height, glow.height)
@@ -82,7 +82,7 @@ class GlowDeviceTest {
     @Test
     fun aCoversPicturesStayForTheSongUntilItsCoverChanges() = runBlocking<Unit> {
         val art = cover(300, 300, Color.rgb(200, 60, 40))
-        val own = CoverRead.Own(sharpCover(art, 128), GlowLayout.entries.associateWith { glowBitmap(art, it) })
+        val own = CoverRead.Own(sharpCover(art, 128), GlowLayout.entries.associateWith { glowBitmap(art, it, tint = false) })
         val song = WidgetState.Loaded(
             song = SongRef("/storage/emulated/0/Music/Harbour Glass/Paper Lantern.flac", mediaStoreId = 41),
             title = "Paper Lantern",
@@ -93,15 +93,15 @@ class GlowDeviceTest {
         )
         var reads = 0
         val read: suspend (String) -> CoverRead? = { reads++; own }
-        val shown = Widgets.withCover(song, Shown(WidgetState.Empty), now = 1_000, read)
+        val shown = Widgets.withCover(song, Shown(WidgetState.Empty), now = 1_000, tint = false, read)
         assertSame(own.cover, shown.cover)
         assertSame(own.glow, shown.glow)
         // Pause: the same pictures, nothing read.
-        val paused = Widgets.withCover(song.copy(playing = false), shown, now = 2_000, read)
+        val paused = Widgets.withCover(song.copy(playing = false), shown, now = 2_000, tint = false, read)
         assertSame(own.glow, paused.glow)
         assertEquals(1, reads)
         // Covers & tags changed the cover: read again.
-        Widgets.withCover(song.copy(coverVersion = 1), paused, now = 3_000, read)
+        Widgets.withCover(song.copy(coverVersion = 1), paused, now = 3_000, tint = false, read)
         assertEquals(2, reads)
     }
 }
