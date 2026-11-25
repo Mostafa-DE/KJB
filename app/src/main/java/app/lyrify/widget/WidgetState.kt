@@ -19,8 +19,10 @@ import app.lyrify.settings.WidgetControl
 import app.lyrify.settings.WidgetSettings
 import app.lyrify.ui.seekIcon
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlin.math.floor
 import kotlin.math.min
@@ -225,28 +227,30 @@ data class WidgetControls(val top: List<WidgetControl>, val row: List<WidgetCont
 
 /**
  * The buttons [layout] shows for [state] on a widget [widthDp] wide with [settings] (the mockup's "what fits on any
- * phone"). Simple: Play and Next, and Previous from [SIMPLE_ROOMY_DP]. Advanced: Love, Queue and Add to playlist beside
- * the title as turned on; under it Previous, the jump back, Play, the jump forward and Next, with Shuffle and Repeat at
- * the ends; without room, Shuffle and Repeat step aside first (up beside the title while it keeps [TITLE_MIN_DP]), then
- * the jumps. Large: one row of Love, Shuffle, Previous, the jumps either side of Play, Next, Repeat, Add to playlist and
- * Queue; without room Repeat steps aside first, then Shuffle, then the jumps together. The cover turned off gives its
- * room to the buttons. In a book the jumps stand where Previous and Next are, as on the notification (a book's session
- * takes neither), and it never shuffles or repeats; on a narrow Simple the jump back stays. Queue needs a queue. Only
- * Play when nothing is loaded.
+ * phone"), [heightDp] tall (a short row's cover is smaller, [glowCoverDp]). Simple: Play and Next, and Previous from
+ * [SIMPLE_ROOMY_DP]. Advanced: Love, Queue and Add to playlist beside the title as turned on; under it Previous, the
+ * jump back, Play, the jump forward and Next, with Shuffle and Repeat at the ends; without room, Shuffle and Repeat
+ * step aside first (up beside the title while it keeps [TITLE_MIN_DP]), then the jumps. Large: one row of Love,
+ * Shuffle, Previous, the jumps either side of Play, Next, Repeat, Add to playlist and Queue; without room Repeat steps
+ * aside first, then Shuffle, then the jumps together, then (narrower than four cells) Add to playlist, Queue and Love.
+ * The cover turned off gives its room to the buttons. In a book the jumps stand where Previous and Next are, as on the
+ * notification (a book's session takes neither), and it never shuffles or repeats; on a narrow Simple the jump back
+ * stays. Queue needs a queue. Only Play when nothing is loaded.
  */
-fun widgetControls(state: WidgetState, layout: GlowLayout, widthDp: Float, settings: WidgetSettings): WidgetControls {
+fun widgetControls(state: WidgetState, layout: GlowLayout, widthDp: Float, heightDp: Float, settings: WidgetSettings): WidgetControls {
     val loaded = state as? WidgetState.Loaded ?: return WidgetControls(emptyList(), listOf(WidgetControl.PLAY), emptySet())
-    return fitted(layout, widthDp, settings, book = loaded.book, queue = loaded.queue != null)
+    return fitted(layout, widthDp, heightDp, settings, book = loaded.book, queue = loaded.queue != null)
 }
 
 /**
  * The buttons turned on in [settings] that have no room on [layout] [widthDp] wide while a song plays (not a book), as
  * [widgetControls] lets them step aside: Settings says so beside each.
  */
-fun stepsAside(layout: GlowLayout, widthDp: Float, settings: WidgetSettings): Set<WidgetControl> = fitted(layout, widthDp, settings, book = false, queue = true).aside
+fun stepsAside(layout: GlowLayout, widthDp: Float, settings: WidgetSettings): Set<WidgetControl> =
+    fitted(layout, widthDp, layout.shapeHeightDp.toFloat(), settings, book = false, queue = true).aside
 
 /** [widgetControls] for a song playing, in a [book] or not, with a [queue] to open or not. */
-private fun fitted(layout: GlowLayout, widthDp: Float, settings: WidgetSettings, book: Boolean, queue: Boolean): WidgetControls {
+private fun fitted(layout: GlowLayout, widthDp: Float, heightDp: Float, settings: WidgetSettings, book: Boolean, queue: Boolean): WidgetControls {
     val main = if (book) listOf(WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD) else listOf(WidgetControl.PREVIOUS, WidgetControl.PLAY, WidgetControl.NEXT)
     if (layout == GlowLayout.SIMPLE) {
         val row = when {
@@ -261,7 +265,7 @@ private fun fitted(layout: GlowLayout, widthDp: Float, settings: WidgetSettings,
     fun on(control: WidgetControl) = control.optional && control in settings.controls && control !in main &&
         (control != WidgetControl.QUEUE || queue) && !(book && (control == WidgetControl.SHUFFLE || control == WidgetControl.REPEAT))
     fun width(controls: List<WidgetControl>) = controls.sumOf { controlDp(it, layout) } + CONTROL_GAP_DP * (controls.size - 1).coerceAtLeast(0)
-    val cover = if (settings.cover) layout.coverDp + layout.gapDp else 0
+    val cover = if (settings.cover) glowCoverDp(layout, heightDp) + layout.gapDp else 0
     val ends = listOf(WidgetControl.SHUFFLE, WidgetControl.REPEAT).filter(::on)
     val aside = mutableSetOf<WidgetControl>()
     if (layout == GlowLayout.ADVANCED) {
@@ -303,8 +307,14 @@ private val LARGE_ROW = listOf(
     WidgetControl.FORWARD, WidgetControl.NEXT, WidgetControl.REPEAT, WidgetControl.ADD, WidgetControl.QUEUE,
 )
 
-/** What steps aside from Large's row while it has no room, in turn: Repeat, then Shuffle, then the jumps together. */
-private val LARGE_STEP_ASIDE = listOf(listOf(WidgetControl.REPEAT), listOf(WidgetControl.SHUFFLE), listOf(WidgetControl.REWIND, WidgetControl.FORWARD))
+/**
+ * What steps aside from Large's row while it has no room, in turn: Repeat, then Shuffle, then the jumps together (the
+ * mockup's), then on a widget narrower than four cells Add to playlist, Queue and Love.
+ */
+private val LARGE_STEP_ASIDE = listOf(
+    listOf(WidgetControl.REPEAT), listOf(WidgetControl.SHUFFLE), listOf(WidgetControl.REWIND, WidgetControl.FORWARD),
+    listOf(WidgetControl.ADD), listOf(WidgetControl.QUEUE), listOf(WidgetControl.LOVE),
+)
 
 /** What a widget button asks of the session, sent through a MediaController (never a broadcast). */
 enum class WidgetCommand {
@@ -397,10 +407,14 @@ fun widgetButton(control: WidgetControl, state: WidgetState): WidgetButton? {
 }
 
 /**
- * The index in queue [queueId] of the song a row of Large's list was drawn for ([QueueRow.uid]), found where it is now:
- * null when that queue or song is gone since.
+ * The index in queue [queueId] of the song a row of Large's list was drawn for ([QueueRow.uid]), found where it is now in
+ * the [book] once the queues are [ready] (the home screen keeps the list after KJB was killed, and the tap starts KJB,
+ * whose queues are read in the background): null when that queue or song is gone since.
  */
-fun rowIndex(book: QueueBook, queueId: String, uid: Long): Int? = book.queue(queueId)?.items?.indexOfFirst { it.uid == uid }?.takeIf { it >= 0 }
+suspend fun rowIndex(ready: Flow<Boolean>, book: StateFlow<QueueBook>, queueId: String, uid: Long): Int? {
+    ready.first { it }
+    return book.value.queue(queueId)?.items?.indexOfFirst { it.uid == uid }?.takeIf { it >= 0 }
+}
 
 /**
  * How long the widgets keep "no art" for a song before they read its cover once more ([coverToRead]). MediaStore says

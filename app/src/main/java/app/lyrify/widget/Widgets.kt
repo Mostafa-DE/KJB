@@ -515,7 +515,7 @@ private fun backdrop(ink: WidgetInk, glowCorners: Boolean): GlanceModifier = whe
 @Composable
 private fun Playing(state: WidgetState.Loaded, layout: GlowLayout, widthDp: Float, heightDp: Float, look: WidgetSettings, ink: WidgetInk, glow: Bitmap?, cover: Bitmap?) {
     val context = LocalContext.current
-    val controls = widgetControls(state, layout, widthDp, look)
+    val controls = widgetControls(state, layout, widthDp, heightDp, look)
     val solid = 1f - look.transparency / 100f
     Box(modifier = frame(context).then(backdrop(ink, glowCorners = glow != null && !tinted(look)))) {
         if (glow != null) {
@@ -751,7 +751,7 @@ private fun Empty(layout: GlowLayout, widthDp: Float, heightDp: Float, look: Wid
             Text(context.getString(R.string.app_name), style = TextStyle(color = ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 1)
             Text(context.getString(R.string.playing_idle), style = TextStyle(color = ink.soft, fontSize = 13.sp), maxLines = 1)
         }
-        widgetControls(WidgetState.Empty, layout, widthDp, look).row.forEach { control ->
+        widgetControls(WidgetState.Empty, layout, widthDp, heightDp, look).row.forEach { control ->
             widgetButton(control, WidgetState.Empty)?.let { Transport(it, controlDp(control, layout).dp, ink) }
         }
     }
@@ -861,7 +861,8 @@ class WidgetRow : ActionCallback {
         val uid = parameters[ROW_UID] ?: return
         withContext(Dispatchers.Main) {
             val app = context.applicationContext
-            val index = rowIndex(PlayerGraph.core(app).book.value, queue, uid) ?: return@withContext
+            val core = PlayerGraph.core(app)
+            val index = rowIndex(core.ready, core.book, queue, uid) ?: return@withContext
             PlayerGraph.connection(app).jump(queue, index)
         }
     }

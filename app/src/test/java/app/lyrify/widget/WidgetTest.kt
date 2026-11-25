@@ -29,11 +29,13 @@ import app.lyrify.ui.destinationPage
 import app.lyrify.ui.destinationView
 import app.lyrify.ui.queueDestination
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -129,15 +131,16 @@ class WidgetTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun `the widgets are updated only when the song, the play state or the favourite changes`() = runTest(UnconfinedTestDispatcher()) {
+    fun `the widgets are updated only when the song, the play state, the favourite, the jumps, the queue, Shuffle or Repeat change`() = runTest(UnconfinedTestDispatcher()) {
         val book = MutableStateFlow(QueueBook())
         val songs = MutableStateFlow<Library?>(null)
         val playing = MutableStateFlow(false)
         val favourites = MutableStateFlow<List<SongRef>>(emptyList())
         val librarySettings = MutableStateFlow(settings)
         val playback = MutableStateFlow(PlaybackSettings())
+        val repeat = MutableStateFlow(Repeat.OFF)
         val pushed = mutableListOf<WidgetState>()
-        val job = launch { widgetStates(book, songs, playing, favourites, librarySettings, playback = playback).collect { pushed += it } }
+        val job = launch { widgetStates(book, songs, playing, favourites, librarySettings, playback = playback, repeat = repeat).collect { pushed += it } }
 
         assertEquals(listOf<WidgetState>(WidgetState.Empty), pushed)
         songs.value = library
@@ -171,6 +174,14 @@ class WidgetTest {
         book.value = book.value.at(next, now = 2)
         playing.value = false
         assertEquals(listOf(loaded(2, playing = true, favourite = true), loaded(2, playing = false, favourite = true)), pushed)
+        pushed.clear()
+
+        // Shuffle and Repeat are drawn at once (their buttons, 4.1.1).
+        repeat.value = Repeat.ALL
+        assertEquals(listOf(Repeat.ALL), pushed.map { (it as WidgetState.Loaded).repeat })
+        pushed.clear()
+        book.value = book.value.toggleShuffle(kotlin.random.Random(5))
+        assertEquals(listOf(true), pushed.map { (it as WidgetState.Loaded).shuffled })
         pushed.clear()
 
         // A song added to the queue playing is drawn at once: Large lists the queue (4.1.1).
@@ -210,9 +221,9 @@ class WidgetTest {
     @Test
     fun `Simple shows Play and Next, and Previous once it is 280 dp wide, never other buttons`() {
         val playing = loaded(1, playing = true)
-        assertEquals(WidgetControls(emptyList(), listOf(WidgetControl.PLAY, WidgetControl.NEXT), emptySet()), widgetControls(playing, GlowLayout.SIMPLE, 279f, all))
-        assertEquals(listOf(WidgetControl.PREVIOUS, WidgetControl.PLAY, WidgetControl.NEXT), widgetControls(playing, GlowLayout.SIMPLE, 280f, all).row)
-        assertEquals(emptyList<WidgetControl>(), widgetControls(playing, GlowLayout.SIMPLE, 400f, all).top)
+        assertEquals(WidgetControls(emptyList(), listOf(WidgetControl.PLAY, WidgetControl.NEXT), emptySet()), widgetControls(playing, GlowLayout.SIMPLE, 279f, 100f, all))
+        assertEquals(listOf(WidgetControl.PREVIOUS, WidgetControl.PLAY, WidgetControl.NEXT), widgetControls(playing, GlowLayout.SIMPLE, 280f, 100f, all).row)
+        assertEquals(emptyList<WidgetControl>(), widgetControls(playing, GlowLayout.SIMPLE, 400f, 100f, all).top)
     }
 
     @Test
@@ -225,12 +236,12 @@ class WidgetTest {
                 row = listOf(WidgetControl.PREVIOUS, WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD, WidgetControl.NEXT),
                 aside = emptySet(),
             ),
-            widgetControls(playing, GlowLayout.ADVANCED, 366f, WidgetSettings()),
+            widgetControls(playing, GlowLayout.ADVANCED, 366f, 100f, WidgetSettings()),
         )
         // Everything turned off: Previous, Play and Next stay.
-        assertEquals(WidgetControls(emptyList(), listOf(WidgetControl.PREVIOUS, WidgetControl.PLAY, WidgetControl.NEXT), emptySet()), widgetControls(playing, GlowLayout.ADVANCED, 366f, WidgetSettings(controls = emptySet())))
+        assertEquals(WidgetControls(emptyList(), listOf(WidgetControl.PREVIOUS, WidgetControl.PLAY, WidgetControl.NEXT), emptySet()), widgetControls(playing, GlowLayout.ADVANCED, 366f, 100f, WidgetSettings(controls = emptySet())))
         // No queue to open: no Queue button.
-        assertEquals(listOf(WidgetControl.LOVE, WidgetControl.ADD), widgetControls(playing.copy(queue = null), GlowLayout.ADVANCED, 366f, WidgetSettings()).top)
+        assertEquals(listOf(WidgetControl.LOVE, WidgetControl.ADD), widgetControls(playing.copy(queue = null), GlowLayout.ADVANCED, 366f, 100f, WidgetSettings()).top)
     }
 
     @Test
@@ -243,7 +254,7 @@ class WidgetTest {
                 row = listOf(WidgetControl.PREVIOUS, WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD, WidgetControl.NEXT),
                 aside = setOf(WidgetControl.REPEAT),
             ),
-            widgetControls(playing, GlowLayout.ADVANCED, 336f, all),
+            widgetControls(playing, GlowLayout.ADVANCED, 336f, 100f, all),
         )
         assertEquals(
             WidgetControls(
@@ -251,10 +262,16 @@ class WidgetTest {
                 row = listOf(WidgetControl.SHUFFLE, WidgetControl.PREVIOUS, WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD, WidgetControl.NEXT, WidgetControl.REPEAT),
                 aside = emptySet(),
             ),
-            widgetControls(playing, GlowLayout.ADVANCED, 336f, all.copy(cover = false)),
+            widgetControls(playing, GlowLayout.ADVANCED, 336f, 100f, all.copy(cover = false)),
+        )
+        // A short row shrinks the cover, and its room goes to the buttons.
+        assertEquals(setOf(WidgetControl.REPEAT), widgetControls(playing, GlowLayout.ADVANCED, 356f, 100f, all).aside)
+        assertEquals(
+            listOf(WidgetControl.SHUFFLE, WidgetControl.PREVIOUS, WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD, WidgetControl.NEXT, WidgetControl.REPEAT),
+            widgetControls(playing, GlowLayout.ADVANCED, 356f, 80f, all).row,
         )
         // Narrower still: the jumps step aside too, after Shuffle and Repeat.
-        val tight = widgetControls(playing, GlowLayout.ADVANCED, 250f, all)
+        val tight = widgetControls(playing, GlowLayout.ADVANCED, 250f, 100f, all)
         assertEquals(listOf(WidgetControl.PREVIOUS, WidgetControl.PLAY, WidgetControl.NEXT), tight.row)
         assertTrue(setOf(WidgetControl.REWIND, WidgetControl.FORWARD, WidgetControl.REPEAT).all { it in tight.aside })
     }
@@ -264,14 +281,14 @@ class WidgetTest {
         val playing = loaded(1, playing = true)
         assertEquals(
             WidgetControls(emptyList(), listOf(WidgetControl.LOVE, WidgetControl.PREVIOUS, WidgetControl.PLAY, WidgetControl.NEXT, WidgetControl.ADD, WidgetControl.QUEUE), setOf(WidgetControl.REWIND, WidgetControl.FORWARD)),
-            widgetControls(playing, GlowLayout.LARGE, 366f, WidgetSettings()),
+            widgetControls(playing, GlowLayout.LARGE, 366f, 316f, WidgetSettings()),
         )
         // 4 cells on a 412 dp phone: they fit; with Shuffle and Repeat on, those two step aside unless the cover is off.
         assertEquals(
             listOf(WidgetControl.LOVE, WidgetControl.PREVIOUS, WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD, WidgetControl.NEXT, WidgetControl.ADD, WidgetControl.QUEUE),
-            widgetControls(playing, GlowLayout.LARGE, 388f, WidgetSettings()).row,
+            widgetControls(playing, GlowLayout.LARGE, 388f, 316f, WidgetSettings()).row,
         )
-        assertEquals(setOf(WidgetControl.REPEAT, WidgetControl.SHUFFLE), widgetControls(playing, GlowLayout.LARGE, 388f, all).aside)
+        assertEquals(setOf(WidgetControl.REPEAT, WidgetControl.SHUFFLE), widgetControls(playing, GlowLayout.LARGE, 388f, 316f, all).aside)
         assertEquals(
             WidgetControls(
                 emptyList(),
@@ -281,10 +298,15 @@ class WidgetTest {
                 ),
                 emptySet(),
             ),
-            widgetControls(playing, GlowLayout.LARGE, 388f, all.copy(cover = false)),
+            widgetControls(playing, GlowLayout.LARGE, 388f, 316f, all.copy(cover = false)),
+        )
+        // Narrower than four cells (resized to the provider's least width): Add to playlist, then Queue, then Love step aside too.
+        assertEquals(
+            WidgetControls(emptyList(), listOf(WidgetControl.LOVE, WidgetControl.PREVIOUS, WidgetControl.PLAY, WidgetControl.NEXT), setOf(WidgetControl.REWIND, WidgetControl.FORWARD, WidgetControl.ADD, WidgetControl.QUEUE)),
+            widgetControls(playing, GlowLayout.LARGE, 250f, 316f, WidgetSettings()),
         )
         // With the cover off on a 390 dp phone, the jumps fit again.
-        assertEquals(emptySet<WidgetControl>(), widgetControls(playing, GlowLayout.LARGE, 366f, WidgetSettings(cover = false)).aside)
+        assertEquals(emptySet<WidgetControl>(), widgetControls(playing, GlowLayout.LARGE, 366f, 316f, WidgetSettings(cover = false)).aside)
     }
 
     @Test
@@ -298,7 +320,7 @@ class WidgetTest {
 
     @Test
     fun `nothing playing shows Play only, at every size`() {
-        for (layout in GlowLayout.entries) assertEquals(WidgetControls(emptyList(), listOf(WidgetControl.PLAY), emptySet()), widgetControls(WidgetState.Empty, layout, 400f, all))
+        for (layout in GlowLayout.entries) assertEquals(WidgetControls(emptyList(), listOf(WidgetControl.PLAY), emptySet()), widgetControls(WidgetState.Empty, layout, 400f, layout.shapeHeightDp.toFloat(), all))
     }
 
     @Test
@@ -308,13 +330,13 @@ class WidgetTest {
         val inBook = widgetState(book, library, playing = true, favourites = emptyList(), settings) as WidgetState.Loaded
         assertTrue(inBook.book)
         val jumps = listOf(WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD)
-        assertEquals(jumps, widgetControls(inBook, GlowLayout.SIMPLE, 280f, all).row)
+        assertEquals(jumps, widgetControls(inBook, GlowLayout.SIMPLE, 280f, 100f, all).row)
         // Going back to hear a part again is what a book's listener needs most.
-        assertEquals(listOf(WidgetControl.REWIND, WidgetControl.PLAY), widgetControls(inBook, GlowLayout.SIMPLE, 279f, all).row)
-        assertEquals(WidgetControls(listOf(WidgetControl.LOVE, WidgetControl.QUEUE, WidgetControl.ADD), jumps, emptySet()), widgetControls(inBook, GlowLayout.ADVANCED, 336f, all))
+        assertEquals(listOf(WidgetControl.REWIND, WidgetControl.PLAY), widgetControls(inBook, GlowLayout.SIMPLE, 279f, 100f, all).row)
+        assertEquals(WidgetControls(listOf(WidgetControl.LOVE, WidgetControl.QUEUE, WidgetControl.ADD), jumps, emptySet()), widgetControls(inBook, GlowLayout.ADVANCED, 336f, 100f, all))
         // The jumps stay even when turned off: they are the book's Previous and Next.
-        assertEquals(jumps, widgetControls(inBook, GlowLayout.ADVANCED, 336f, WidgetSettings(controls = emptySet())).row)
-        assertEquals(listOf(WidgetControl.LOVE) + jumps + listOf(WidgetControl.ADD, WidgetControl.QUEUE), widgetControls(inBook, GlowLayout.LARGE, 366f, all).row)
+        assertEquals(jumps, widgetControls(inBook, GlowLayout.ADVANCED, 336f, 100f, WidgetSettings(controls = emptySet())).row)
+        assertEquals(listOf(WidgetControl.LOVE) + jumps + listOf(WidgetControl.ADD, WidgetControl.QUEUE), widgetControls(inBook, GlowLayout.LARGE, 366f, 316f, all).row)
         assertEquals(
             listOf(R.drawable.ic_replay_30, R.drawable.ic_pause_fill, R.drawable.ic_forward_30),
             jumps.map { widgetButton(it, inBook)?.icon },
@@ -433,15 +455,30 @@ class WidgetTest {
     }
 
     @Test
-    fun `a tap on a row plays that song of the queue, found by its id, and a song gone since plays nothing`() {
+    fun `a tap on a row plays that song of the queue, found by its id, and a song gone since plays nothing`() = runTest {
         val items = playingSecond.current!!.items
         val queue = playingSecond.currentId!!
-        assertEquals(2, rowIndex(playingSecond, queue, items[2].uid))
-        assertEquals(0, rowIndex(playingSecond, queue, items[0].uid))
+        val ready = MutableStateFlow(true)
+        assertEquals(2, rowIndex(ready, MutableStateFlow(playingSecond), queue, items[2].uid))
+        assertEquals(0, rowIndex(ready, MutableStateFlow(playingSecond), queue, items[0].uid))
         // The queue changed since the widget was drawn: the song is found where it is now.
-        assertEquals(0, rowIndex(playingSecond.move(queue, 2, 0), queue, items[2].uid))
-        assertNull(rowIndex(playingSecond, queue, uid = 9_999))
-        assertNull(rowIndex(playingSecond, "q-gone", items[0].uid))
+        assertEquals(0, rowIndex(ready, MutableStateFlow(playingSecond.move(queue, 2, 0)), queue, items[2].uid))
+        assertNull(rowIndex(ready, MutableStateFlow(playingSecond), queue, uid = 9_999))
+        assertNull(rowIndex(ready, MutableStateFlow(playingSecond), "q-gone", items[0].uid))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a row tapped while KJB starts again waits for the queues to be read, then finds its song`() = runTest(UnconfinedTestDispatcher()) {
+        // The home screen keeps the last list after KJB was killed; the tap starts KJB, whose queues are read in the background.
+        val ready = MutableStateFlow(false)
+        val book = MutableStateFlow(QueueBook())
+        val items = playingSecond.current!!.items
+        val found = async { rowIndex(ready, book, playingSecond.currentId!!, items[2].uid) }
+        assertFalse(found.isCompleted)
+        book.value = playingSecond
+        ready.value = true
+        assertEquals(2, found.await())
     }
 
     @Test
@@ -458,7 +495,7 @@ class WidgetTest {
     // The cover
 
     @Test
-    fun `a tap anywhere on the widget opens the player, and Settings' widget page opens from the widget's Reconfigure`() {
+    fun `the widget's destinations are the player and, from its Reconfigure, Settings' widget page`() {
         assertEquals(Page.WidgetSettings, destinationPage(DESTINATION_WIDGET_SETTINGS))
         assertNull(destinationView(DESTINATION_WIDGET_SETTINGS))
         assertEquals(FullScreen.Player, destinationView(DESTINATION_PLAYER))
