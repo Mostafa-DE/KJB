@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import android.text.format.DateUtils
+import androidx.activity.compose.ReportDrawn
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -133,6 +134,8 @@ fun LibraryPage() {
     if (library == null) {
         PageFrame(topBar = topBar) { padding -> LibraryUnavailable(ui.state, Modifier.padding(padding)) }
     } else {
+        // The library is read: Android's "fully drawn" for this start, the startup benchmark's time to full display.
+        ReportDrawn()
         TabsFrame(pager, topBar) { shown ->
             when (shown) {
                 LibraryTab.SONGS -> SongsTab(ui, library, reselect, topBar)
