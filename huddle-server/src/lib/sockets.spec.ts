@@ -11,6 +11,7 @@ import { attachSockets, closeSockets } from "@/lib/sockets"
 import { handleInbox } from "@/routes/api/v1/messages/inbox"
 import { handleSendMessage } from "@/routes/api/v1/messages/send"
 import { call, randomId, randomIp, sealed } from "@/tests/api"
+import { fakeFcm, pushToken } from "@/tests/fcm"
 
 const KIB = 1024
 
@@ -33,6 +34,7 @@ type Frame = {
   sentAt?: number
   expiresAt?: number
   deleted?: number
+  wake?: string
 }
 
 type PhoneOptions = { ip?: string; path?: string; protocol?: string | null; origin?: string; autoPong?: boolean }
@@ -409,6 +411,34 @@ describe("frames", () => {
     expect(tooLarge).toEqual({ t: "error", r: 2, error: "too_large" })
     expect(limited).toMatchObject({ t: "error", r: 3, error: "rate_limited" })
     expect(limited.retryAfter).toBeGreaterThan(0)
+  })
+
+  it("sends with a wake-up, answering what came of it, and skips the wake-up while a socket watches the friend's mailbox", async () => {
+    const fcm = await fakeFcm()
+    const mailbox = randomId()
+    const token = pushToken()
+    const sender = phone()
+    const friend = phone()
+    await hello(sender, [randomId()])
+    await hello(friend, [mailbox])
+
+    sender.send({ t: "send", r: 1, mailbox, kind: "card", data: sealed(300), wake: token })
+    const watched = await sender.next()
+    const overHttp = await call(handleSendMessage, { mailbox, kind: "signal", data: sealed(300), wake: token })
+    const skippedSends = fcm.sends.length
+    friend.socket.close()
+    await friend.closed
+    await sleep(100)
+    sender.send({ t: "send", r: 2, mailbox, kind: "card", data: sealed(300), wake: token })
+    const away = await sender.next()
+    sender.socket.close()
+    await fcm.close()
+
+    expect(watched).toEqual({ t: "sent", r: 1, id: expect.any(String), sentAt: expect.any(Number), expiresAt: expect.any(Number), wake: "skipped" })
+    expect(overHttp).toMatchObject({ status: 201, body: { wake: "skipped" } })
+    expect(skippedSends).toBe(0)
+    expect(away).toMatchObject({ t: "sent", r: 2, wake: "sent" })
+    expect(fcm.sends).toHaveLength(1)
   })
 
   it("acks up to a cursor, never deleting a now or a camp state", async () => {
