@@ -34,6 +34,7 @@ data class Settings(
     val nav: NavSettings = NavSettings(),
     val display: DisplaySettings = DisplaySettings(),
     val suggestions: SuggestionSettings = SuggestionSettings(),
+    val widget: WidgetSettings = WidgetSettings(),
 )
 
 /** Settings > Playback. */
@@ -392,6 +393,34 @@ data class HeldSong(val song: SongRef, val at: Long)
 enum class Adventure { FAMILIAR, MIX, DISCOVER }
 
 /**
+ * Settings > Display > Widget (4.1.1, items 93, 116 and 119; the mockup the user chose, handoff/widget/preview-widget-v1.html,
+ * style A): one look for every KJB widget on the home screen.
+ */
+data class WidgetSettings(
+    /** "Theme": as the phone is (the default), always light or dark, or from the cover playing. */
+    val theme: WidgetTheme = WidgetTheme.SYSTEM,
+    /** "Transparency" of the background, in percent: 0 is solid, 100 words and buttons only. */
+    val transparency: Int = 0,
+    /** "Show the cover": off gives the title more room. */
+    val cover: Boolean = true,
+    /** "Buttons": the optional ones shown on Advanced and Large ([WidgetControl.optional]); Simple keeps to its own. */
+    val controls: Set<WidgetControl> = DEFAULT_CONTROLS,
+) {
+    companion object {
+        val DEFAULT_CONTROLS: Set<WidgetControl> = setOf(WidgetControl.LOVE, WidgetControl.QUEUE, WidgetControl.ADD, WidgetControl.REWIND, WidgetControl.FORWARD)
+    }
+}
+
+/** The widget's theme: Light and Dark are KJB's own colours with the cover's tint, From album art its glow behind white words. */
+enum class WidgetTheme { LIGHT, DARK, SYSTEM, ART }
+
+/**
+ * The widget's buttons. Previous, Play (or Pause) and Next always show; the [optional] ones show when the user turns
+ * them on ([WidgetSettings.controls]). Rewind and Forward jump by "Skip amounts".
+ */
+enum class WidgetControl(val optional: Boolean = true) { LOVE, QUEUE, ADD, SHUFFLE, REPEAT, REWIND, FORWARD, PREVIOUS(false), PLAY(false), NEXT(false) }
+
+/**
  * The stored form of [Settings]: a JSON object with a version and one object per section, enums by name. Read leniently,
  * field by field: a key this version does not know is ignored, and a field missing, of another type, out of range or
  * naming an unknown choice reads as its default while the fields around it are read as stored. A section that is
@@ -498,6 +527,14 @@ object SettingsJson {
                         "dock" to JsonArray(it.dock.map { item -> obj("tab" to item.tab.name, "shown" to item.shown) }),
                         "dockStyle" to it.dockStyle.name,
                         "hideDockOnScroll" to it.hideDockOnScroll,
+                    )
+                },
+                "widget" to settings.widget.let {
+                    obj(
+                        "theme" to it.theme.name,
+                        "transparency" to it.transparency,
+                        "cover" to it.cover,
+                        "controls" to JsonArray(WidgetControl.entries.filter { control -> control in it.controls }.map { control -> JsonPrimitive(control.name) }),
                     )
                 },
                 "suggestions" to settings.suggestions.let {
@@ -627,8 +664,20 @@ object SettingsJson {
                     notNow = (it["notNow"] as? JsonArray)?.let(::heldSongs) ?: d.suggestions.notNow,
                 )
             } ?: d.suggestions,
+            widget = root.section("widget")?.let {
+                WidgetSettings(
+                    theme = it.choice("theme", d.widget.theme),
+                    transparency = it.number("transparency", d.widget.transparency) { percent -> percent in 0..100 },
+                    cover = it.flag("cover", d.widget.cover),
+                    controls = (it["controls"] as? JsonArray)?.let(::controls) ?: d.widget.controls,
+                )
+            } ?: d.widget,
         )
     }
+
+    /** The widget's buttons as stored: the optional ones this version knows, each once; the others are left out. */
+    private fun controls(stored: JsonArray): Set<WidgetControl> =
+        stored.mapNotNull { name -> WidgetControl.entries.firstOrNull { it.optional && it.name == name.text() } }.toSet()
 
     /**
      * The song pages' orders as stored, each page once: a page this version does not know, a key it does not know, an own
