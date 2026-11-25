@@ -253,7 +253,7 @@ private fun QueuesPage(root: Boolean) {
     val library by connection.library.collectAsStateWithLifecycle()
     val toasts = LocalToasts.current
     val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     val names = rememberNames()
     val list = rememberLazyListState()
     // Select: null while not selecting, else the queues ticked (those still listed count).
@@ -262,9 +262,10 @@ private fun QueuesPage(root: Boolean) {
     val ticked = picked.orEmpty().filter { it in others }
     var more by remember { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<QueuesDialog?>(null) }
-    // Messages in the page's scope, so they and their Undo outlive the sheet, the dialog or the bar that asked for them.
+    // Messages in the activity's scope, as a queue page's Delete, so they and their Undo outlive the sheet, the dialog or
+    // the bar that asked for them, and this page too when it was opened from the queue sheet and goes back.
     val say: (String, Int, Undo?) -> Unit = { text, icon, undo ->
-        scope.launch { if (toasts.show(Toast(text, icon, action = undo?.let { resources.getString(R.string.player_undo) }))) undo?.undo() }
+        lifecycle.launch { if (toasts.show(Toast(text, icon, action = undo?.let { resources.getString(R.string.player_undo) }))) undo?.undo() }
     }
     if (root) ReselectToTop(nav.state.reselectsOf(DockTab.QUEUES)) { list.animateScrollToItem(0) }
     BackHandler(enabled = picked != null) { picked = null }
@@ -369,7 +370,7 @@ private val PickedQueues = Saver<Set<String>?, ArrayList<String>>(save = { it?.l
 /**
  * A queue's More on the Queues page (its row swiped to the start): Rename, Pin to the top (Unpin when pinned) and Play
  * next, which puts its songs next in the queue playing, as Play next does for a song or an album. The queue playing has
- * Rename only, and says it is never deleted. What it did is said in the page's scope ([say]), as the sheet goes.
+ * Rename only, and says it is never deleted. What it did is said in the activity's scope ([say]), as the sheet goes.
  */
 @Composable
 private fun QueueMoreSheet(queue: Queue, book: QueueBook, connection: PlayerConnection, say: (String, Int, Undo?) -> Unit, onDismiss: () -> Unit) {
@@ -451,8 +452,8 @@ internal fun QueuesList(
         if (playing != null) {
             item(key = "playing title") { SectionTitle(stringResource(R.string.queues_playing), Modifier.padding(vertical = 8.dp)) }
             item(key = "playing") {
-                SwipeRow(playing.id, open, { open = it }, enabled = picked == null, onMore = { onMore(playing) }, onDelete = null) {
-                    PlayingCard(playing, book, ui, library, names, selecting = picked != null) { tap(playing) }
+                SwipeRow(playing.id, open, { open = it }, enabled = picked == null, onMore = { onMore(playing) }, onDelete = null) { actions ->
+                    PlayingCard(playing, book, ui, library, names, selecting = picked != null, actions) { tap(playing) }
                 }
             }
             if (picked != null) item(key = "playing kept") { Fact(R.drawable.ic_lock, stringResource(R.string.queue_playing_kept), Modifier.padding(top = 8.dp)) }
@@ -477,8 +478,8 @@ internal fun QueuesList(
                         placementSpec = if (reduced) null else spring(dampingRatio = 1f, stiffness = 300f, visibilityThreshold = IntOffset.VisibilityThreshold),
                         fadeOutSpec = tween(if (reduced) Motion.REDUCED_MS else Motion.FADE_OUT_MS),
                     ),
-                ) {
-                    QueueLine(queue, book, picked?.contains(queue.id), onHold = { onPick(setOf(queue.id)) }.takeIf { picked == null }) { tap(queue) }
+                ) { actions ->
+                    QueueLine(queue, book, picked?.contains(queue.id), actions, onHold = { onPick(setOf(queue.id)) }.takeIf { picked == null }) { tap(queue) }
                 }
             }
         }
@@ -489,8 +490,9 @@ internal fun QueuesList(
  * A queue's row that a swipe to the start opens (user feedback 2026-11-25, item 88): More, then Delete ([onDelete]) come
  * out from under it, or a lock saying "Playing" for the queue playing, which is never deleted. One row is open at a time
  * ([open], set through [onOpen] by the queue's [id]): another opening, or Select ([enabled] off), shuts it. TalkBack has
- * More and Delete as the row's own actions. KJB's first row that swipes open to actions rather than away
- * ([SwipeToDismissBox] only goes all the way), so it settles on two anchors of its own ([AnchoredDraggableState]).
+ * More and Delete as actions of the row [content] draws, the stop it reads. KJB's first row that swipes open to actions
+ * rather than away ([SwipeToDismissBox] only goes all the way), so it settles on two anchors of its own
+ * ([AnchoredDraggableState]); in a right-to-left language the drag and the offset both mirror on their own.
  */
 @Composable
 private fun SwipeRow(
@@ -501,7 +503,7 @@ private fun SwipeRow(
     onMore: () -> Unit,
     onDelete: (() -> Unit)?,
     modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
+    content: @Composable (List<CustomAccessibilityAction>) -> Unit,
 ) {
     val resources = LocalResources.current
     val width = with(LocalDensity.current) { SWIPE_ACTIONS.toPx() }
@@ -534,16 +536,18 @@ private fun SwipeRow(
             Modifier
                 .offset { IntOffset(state.requireOffset().roundToInt(), 0) }
                 .anchoredDraggable(state, Orientation.Horizontal, enabled = enabled)
-                .background(MaterialTheme.colorScheme.background)
-                .semantics {
-                    customActions = listOfNotNull(
-                        CustomAccessibilityAction(resources.getString(R.string.lib_more)) { onMore(); true },
-                        onDelete?.let { CustomAccessibilityAction(resources.getString(R.string.queue_delete)) { it(); true } },
-                    )
-                },
-        ) { content() }
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            content(
+                listOfNotNull(
+                    CustomAccessibilityAction(resources.getString(R.string.lib_more)) { onMore(); true },
+                    onDelete?.let { CustomAccessibilityAction(resources.getString(R.string.queue_delete)) { it(); true } },
+                ),
+            )
+        }
     }
 }
+
 /** One of a swiped row's actions, half of what the swipe opens: its icon over its word on its own [ground]; none to tap for the lock. */
 @Composable
 private fun SwipeAction(@DrawableRes icon: Int, label: String, ground: Color, ink: Color, onClick: (() -> Unit)?) {
@@ -565,10 +569,10 @@ private fun SwipeAction(@DrawableRes icon: Int, label: String, ground: Color, in
  * The queue playing, first on the Queues page, on the fill its song has in a queue's list: that song's cover, the
  * queue's name, the song, and where it is ("12 of 48"), live while it plays. One TalkBack stop, which says "Playing now"
  * while the song plays (the equalizer; paused, the chevron); a tap opens the queue's page at the song. While the page
- * [selecting], a lock stands where the others' boxes are: it is never deleted.
+ * [selecting], a lock stands where the others' boxes are: it is never deleted. [actions] are its swipe's, for TalkBack.
  */
 @Composable
-private fun PlayingCard(queue: Queue, book: QueueBook, ui: PlayerUi?, library: Library?, names: LibrarySettings, selecting: Boolean, onOpen: () -> Unit) {
+private fun PlayingCard(queue: Queue, book: QueueBook, ui: PlayerUi?, library: Library?, names: LibrarySettings, selecting: Boolean, actions: List<CustomAccessibilityAction>, onOpen: () -> Unit) {
     val context = LocalContext.current
     val brand = LocalBrandColors.current
     val live = ui?.takeIf { it.queue.id == queue.id }
@@ -587,7 +591,10 @@ private fun PlayingCard(queue: Queue, book: QueueBook, ui: PlayerUi?, library: L
             .clip(RoundedCornerShape(20.dp))
             .background(fill)
             .clickable(role = Role.Button, onClick = onOpen)
-            .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(name, title, at, playingNow.takeIf { on }).joinToString(", ") }
+            .semantics(mergeDescendants = true) {
+                contentDescription = listOfNotNull(name, title, at, playingNow.takeIf { on }).joinToString(", ")
+                customActions = actions
+            }
             .heightIn(min = 80.dp)
             .padding(12.dp),
     ) {
@@ -621,10 +628,11 @@ internal fun playingTitle(item: QueueItem?, live: PlayerUi?, library: Library?, 
 /**
  * A queue's row: its current song's cover, its name, its size and place, and the chevron. While the page selects
  * ([ticked] not null) a tap ticks it, its box at the end where the chevron was, the two fading through each other as a
- * song row's "⋯" and box do; held ([onHold]), it starts Select with itself ticked.
+ * song row's "⋯" and box do; held ([onHold]), it starts Select with itself ticked. [actions] are its swipe's, for
+ * TalkBack.
  */
 @Composable
-private fun QueueLine(queue: Queue, book: QueueBook, ticked: Boolean?, onHold: (() -> Unit)?, onOpen: () -> Unit) {
+private fun QueueLine(queue: Queue, book: QueueBook, ticked: Boolean?, actions: List<CustomAccessibilityAction>, onHold: (() -> Unit)?, onOpen: () -> Unit) {
     val context = LocalContext.current
     val name = queueLabel(context, book, queue)
     val size = pluralStringResource(R.plurals.queue_songs, queue.items.size, queue.items.size)
@@ -640,6 +648,7 @@ private fun QueueLine(queue: Queue, book: QueueBook, ticked: Boolean?, onHold: (
             .semantics(mergeDescendants = true) {
                 contentDescription = "$name, $line"
                 if (ticked != null) selected = ticked
+                customActions = actions
             }
             .heightIn(min = 72.dp)
             .padding(8.dp),
@@ -846,8 +855,8 @@ private enum class QueueDialog { RENAME, DELETE, SAVE_AS_PLAYLIST }
 
 /**
  * Rename, Delete (asks first, removes only the queue) and Save as playlist. Delete leaves the page, [onDeleting] the
- * queue it keeps drawing as it goes; its toast runs in the activity's scope, so it and its Undo outlive the dialog and
- * the page.
+ * queue it keeps drawing as it goes. The toasts run in the activity's scope, so they and Delete's Undo outlive the
+ * dialog, the page, and the More sheet Rename is opened from on the Queues page.
  */
 @Composable
 private fun QueueDialogs(dialog: QueueDialog?, queue: Queue?, book: QueueBook, connection: PlayerConnection, onDone: () -> Unit, onDeleting: (Queue) -> Unit) {
@@ -856,12 +865,11 @@ private fun QueueDialogs(dialog: QueueDialog?, queue: Queue?, book: QueueBook, c
     val nav = LocalNavigator.current
     val toasts = LocalToasts.current
     val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     when (dialog) {
         QueueDialog.RENAME -> NameDialog(stringResource(R.string.queue_rename_title), stringResource(R.string.queue_name_field), queueLabel(context, book, queue), stringResource(R.string.queue_rename), R.drawable.ic_edit, onDone) { name ->
             connection.rename(queue.id, name)
-            scope.launch { toasts.show(Toast(resources.getString(R.string.queue_renamed), R.drawable.ic_edit)) }
+            lifecycle.launch { toasts.show(Toast(resources.getString(R.string.queue_renamed), R.drawable.ic_edit)) }
         }
         QueueDialog.SAVE_AS_PLAYLIST -> SaveAsPlaylistDialog(queue, connection, onDone)
         QueueDialog.DELETE -> ConfirmDialog(

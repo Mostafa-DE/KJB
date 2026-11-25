@@ -22,6 +22,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -35,6 +36,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -271,6 +275,40 @@ class QueuesListDeviceTest {
         compose.onNodeWithText(moreWord).performClick()
         assertEquals(listOf(book.currentId), more)
         assertTrue(opened.isEmpty())
+    }
+
+    /** Grok review asked: in a right-to-left language the start is on the right, so a swipe to the right opens the row. */
+    @Test
+    fun rightToLeftAQueueSwipedToTheStartShowsMoreAndDelete() {
+        val deleted = mutableListOf<String>()
+        val book = book()
+        show(width = 360.dp) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                QueuesList(book, ui = null, library = null, names = LibrarySettings(), padding = PaddingValues(0.dp), onDelete = { deleted += it.id }) { opened += it }
+            }
+        }
+        compose.onNodeWithText("Rips", substring = true).performTouchInput { swipeRight() }
+        compose.onNodeWithText(context.getString(R.string.queue_delete)).performClick()
+        assertEquals(listOf(book.others.first().id), deleted)
+        assertTrue(opened.isEmpty())
+    }
+
+    /** Grok review: More and Delete are actions of the row TalkBack stops on, the one that says the queue's name. */
+    @Test
+    fun talkBackFindsMoreAndDeleteOnTheRowItStopsOn() {
+        val more = mutableListOf<String>()
+        val book = book()
+        show(width = 360.dp) {
+            QueuesList(book, ui = null, library = null, names = LibrarySettings(), padding = PaddingValues(0.dp), onMore = { more += it.id }) { opened += it }
+        }
+        val moreWord = context.getString(R.string.lib_more)
+        fun actions(words: String) = compose.onNodeWithText(words, substring = true).fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).orEmpty()
+        assertEquals(listOf(moreWord, context.getString(R.string.queue_delete)), actions("Rips").map { it.label })
+        // The queue playing: More only.
+        val playing = actions("3 of 4")
+        assertEquals(listOf(moreWord), playing.map { it.label })
+        compose.runOnIdle { playing.single().action() }
+        assertEquals(listOf(book.currentId), more)
     }
 
     @Test
