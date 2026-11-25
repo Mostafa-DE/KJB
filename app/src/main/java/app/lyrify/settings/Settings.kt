@@ -397,10 +397,7 @@ enum class Adventure { FAMILIAR, MIX, DISCOVER }
  * style A): one look for every KJB widget on the home screen.
  */
 data class WidgetSettings(
-    /**
-     * "Theme": from the cover playing (the default: style A, "Glow", the owner's choice, the look widgets placed before
-     * 4.1.1 have), as the phone is, or always light or dark.
-     */
+    /** "Theme": the cover's glow behind white words (the default, the owner's style A), as the phone is, or always light or dark. */
     val theme: WidgetTheme = WidgetTheme.ART,
     /** "Transparency" of the background, in percent: 0 is solid, 100 words and buttons only. */
     val transparency: Int = 0,

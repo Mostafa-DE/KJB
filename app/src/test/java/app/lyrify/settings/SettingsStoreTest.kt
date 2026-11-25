@@ -770,8 +770,10 @@ class SettingsStoreTest {
         assertEquals(WidgetSettings().controls, widget("""{"controls":"all"}""")?.controls)
         // A file from before the widget's settings reads the defaults; a backup without them keeps the phone's.
         assertEquals(WidgetSettings(), SettingsJson.decode("""{"version":4,"display":{"theme":"DARK"}}""")?.widget)
-        // Widgets placed before 4.1.1 keep their look: the glow, whatever the app's own theme.
-        assertEquals(WidgetTheme.ART, SettingsJson.decode("""{"version":4,"display":{"theme":"LIGHT"}}""")?.widget?.theme)
+        // Widgets placed before 4.1.1 keep their look, the glow, whatever the app's own theme.
+        for (app in listOf("SYSTEM", "LIGHT", "DARK")) {
+            assertEquals(app, WidgetSettings(WidgetTheme.ART), SettingsJson.decode("""{"version":4,"display":{"theme":"$app"}}""")?.widget)
+        }
         val phone = Settings(widget = WidgetSettings(WidgetTheme.LIGHT, transparency = 50))
         assertEquals(phone.widget, SettingsJson.decode("""{"display":{}}""", phone)?.widget)
         val encoded = SettingsJson.encode(changed)
