@@ -42,6 +42,11 @@ export function watch(mailbox: string, wake: () => void) {
   }
 }
 
+/** True while a socket or a held read watches `mailbox`: its phone has KJB open and gets each message at once. */
+export function isWatched(mailbox: string) {
+  return listeners.has(storageKey(mailbox))
+}
+
 /**
  * Puts one message in a mailbox and wakes the reads held on it. Cards and profiles count against the mailbox's room (a
  * new profile replaces the unread one); plays, nows, Camp states and signals never fill it, only the newest 500 plays

@@ -22,7 +22,9 @@ pnpm db:generate   # after a change to src/db/schema.ts: writes the next migrati
 `pnpm dev` needs `DATABASE_URL` pointing at a Postgres you run yourself.
 
 Settings (Railway variables): `DATABASE_URL` (set by the IaC file) and, optionally, `HUDDLE_MAX_STORE_MB`, the
-storage guard (1024 by default). `PORT` comes from Railway.
+storage guard (1024 by default), and `FCM_SERVICE_ACCOUNT`, the Firebase service account's key file, base64'd
+(`base64 -w0 key.json`), for wake-ups (API.md, "Wake-ups"); without it every wake-up answers `skipped`. Set it in the
+Railway dashboard, never in a file. `PORT` comes from Railway. `FCM_BASE_URL` is for the tests only.
 
 ## Deploy on Railway
 

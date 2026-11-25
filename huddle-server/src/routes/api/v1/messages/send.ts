@@ -6,11 +6,19 @@ import { storageKey } from "@/db"
 import { messageKinds } from "@/db/schema"
 import { ApiError, apiRoute, dataSchema, dataSize, enforceRate, idSchema, json } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
+import { pushTokenSchema, wakePhone } from "@/lib/push"
 
-export const sendSchema = z.object({ mailbox: idSchema, kind: z.enum(messageKinds), data: dataSchema })
+export const sendSchema = z
+  .object({ mailbox: idSchema, kind: z.enum(messageKinds), data: dataSchema, wake: pushTokenSchema.optional() })
+  // Only what a phone shows (a card, a Camp invite, a song asked for again) wakes it: Firebase ranks down the high
+  // priority of an app whose wake-ups show nothing.
+  .refine(({ kind, wake }) => wake === undefined || kind === "card" || kind === "signal", { path: ["wake"] })
 
-/** A send from the HTTP API or a socket's `send` frame (src/lib/sockets.ts): every check, then the send. */
-export async function checkedSend({ mailbox, kind, data }: z.output<typeof sendSchema>, ip: string) {
+/**
+ * A send from the HTTP API or a socket's `send` frame (src/lib/sockets.ts): every check, then the send, then with
+ * `wake` the friend's phone is woken (src/lib/push.ts).
+ */
+export async function checkedSend({ mailbox, kind, data, wake }: z.output<typeof sendSchema>, ip: string) {
   const size = dataSize(data)
   if (size > LIMITS.dataBytes[kind]) throw new ApiError(413, "too_large")
   // Keyed by the hash, so the rate counters never hold a mailbox id either. Nows (a heartbeat a minute, and each
@@ -26,12 +34,12 @@ export async function checkedSend({ mailbox, kind, data }: z.output<typeof sendS
 
   const sent = await sendMessage(mailbox, kind, data, size)
   if (sent.outcome === "mailbox_full") throw new ApiError(409, "mailbox_full")
-  return sent
+  return { ...sent, wake: wake && (kind === "card" || kind === "signal") ? await wakePhone(wake, kind, mailbox, ip) : undefined }
 }
 
 export const handleSendMessage = apiRoute(sendSchema, async (input, ip) => {
   const sent = await checkedSend(input, ip)
-  return json(201, { id: String(sent.id), sentAt: sent.sentAt.getTime(), expiresAt: sent.expiresAt.getTime() })
+  return json(201, { id: String(sent.id), sentAt: sent.sentAt.getTime(), expiresAt: sent.expiresAt.getTime(), wake: sent.wake })
 })
 
 export const Route = createFileRoute("/api/v1/messages/send")({
