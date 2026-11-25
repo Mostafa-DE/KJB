@@ -10,6 +10,8 @@ import app.lyrify.stats.codeOf
 import app.lyrify.stats.interactionOf
 import app.lyrify.stats.playEndedOf
 import app.lyrify.stats.playStartOf
+import app.lyrify.stats.seeksOf
+import app.lyrify.stats.seeksText
 import app.lyrify.stats.zoneOffsetOf
 import app.lyrify.tags.CoversTagsMemory
 import app.lyrify.tags.NameKind
@@ -147,6 +149,7 @@ internal object SectionJson {
                 start.songKey?.let { put(SONG_KEY_KEY, JsonPrimitive(it)) }
                 start.output?.let { put(OUTPUT_KEY, JsonPrimitive(codeOf(it))) }
                 start.playlistId?.let { put(PLAYLIST_ID_KEY, JsonPrimitive(it)) }
+                start.suggested?.let { put(SUGGESTED_KEY, JsonPrimitive(codeOf(it))) }
             }
             play.zoneOffsetMinutes?.let { put(ZONE_KEY, JsonPrimitive(it)) }
             play.end?.let { end ->
@@ -154,6 +157,8 @@ internal object SectionJson {
                 put(ENDED_AT_KEY, JsonPrimitive(end.atMs))
             }
             play.clockMs?.let { put(CLOCK_KEY, JsonPrimitive(it)) }
+            seeksText(play.seeks)?.let { put(SEEKS_KEY, JsonPrimitive(it)) }
+            if (play.replay) put(REPLAY_KEY, JsonPrimitive(true))
         },
     )
 
@@ -198,11 +203,16 @@ internal object SectionJson {
             startedAt = play.long(STARTED_AT_KEY)?.takeIf { it > 0 } ?: return null,
             heardMs = heardMs,
             counted = counted,
-            start = playStartOf(play.text(STARTED_BY_KEY), play.text(SOURCE_KEY), play.flag(SHUFFLED_KEY), play.text(SONG_KEY_KEY), play.text(OUTPUT_KEY), play.text(PLAYLIST_ID_KEY)),
+            start = playStartOf(
+                play.text(STARTED_BY_KEY), play.text(SOURCE_KEY), play.flag(SHUFFLED_KEY), play.text(SONG_KEY_KEY), play.text(OUTPUT_KEY), play.text(PLAYLIST_ID_KEY),
+                play.text(SUGGESTED_KEY),
+            ),
             zoneOffsetMinutes = zoneOffsetOf(play.long(ZONE_KEY)),
             end = playEndedOf(play.text(ENDED_KEY), play.long(ENDED_AT_KEY)),
             imported = counted && heardMs == 0L,
             clockMs = play.long(CLOCK_KEY)?.coerceAtLeast(0),
+            seeks = seeksOf(play.text(SEEKS_KEY)),
+            replay = play.flag(REPLAY_KEY) ?: false,
         )
     }
 
@@ -450,6 +460,9 @@ internal object SectionJson {
     private const val CLOCK_KEY: String = "clockMs"
     private const val OUTPUT_KEY: String = "output"
     private const val PLAYLIST_ID_KEY: String = "playlistId"
+    private const val SUGGESTED_KEY: String = "suggested"
+    private const val SEEKS_KEY: String = "seeks"
+    private const val REPLAY_KEY: String = "replay"
     private const val INTERACTIONS_KEY: String = "interactions"
 
     /** Room in a part for its keys and brackets around the lists: `{"plays":[],"skips":[],"interactions":[]}`. */

@@ -10,6 +10,7 @@ import app.lyrify.audio.OutputKind
 import app.lyrify.library.SongRef
 import app.lyrify.player.QueuesJson
 import app.lyrify.player.SourceKind
+import app.lyrify.player.Suggested
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -71,7 +72,35 @@ interface PlayLogStore {
 
     /** Forgets the words of the searches made at [times], the searches kept, all in one go or none. */
     suspend fun forget(times: List<Long>): Boolean
+
+    /**
+     * Notes [offer], a song Keep this mood offered (KJB 4.2): one of the same session, time and song is the same offer,
+     * which keeps what it was first noted with and takes the outcome when one comes.
+     */
+    suspend fun offer(offer: MoodOffer): Boolean
+
+    /** The offers made from [from] (inclusive) until [until] (exclusive), either end open, the oldest first; null when the log cannot be read. */
+    suspend fun offers(from: Long? = null, until: Long? = null): List<MoodOffer>?
 }
+
+/**
+ * A song Keep this mood offered (KJB 4.2), for its impression log: in the session that began at [session], at [at],
+ * [song] by its path, as the [slot]th song of the session, drawn with the [chance] it had, as an exploration or not
+ * ([explore]), for its [reason] (a code: "kept", "started", "explore", "changed"). Its [outcome] once known, at
+ * [outcomeAt]: how it was heard (Heard's codes), "not_now", "never", or "replaced" when it was picked again before it
+ * played; none for one never played.
+ */
+data class MoodOffer(
+    val session: Long,
+    val at: Long,
+    val song: String,
+    val slot: Int,
+    val chance: Double,
+    val explore: Boolean,
+    val reason: String?,
+    val outcome: String? = null,
+    val outcomeAt: Long? = null,
+)
 
 /** Where a play still going stands: the song's length, its position, and the parts of it heard. */
 data class OpenState(val durationMs: Long, val positionMs: Long, val spans: List<HeardSpan>)
@@ -81,6 +110,17 @@ data class StoredPlay(val play: LoggedPlay, val state: OpenState)
 
 /** [spans] as `plays.db` keeps them: "0-5000,8000-12000". */
 fun spansText(spans: List<HeardSpan>): String = spans.joinToString(",") { "${it.startMs}-${it.endMs}" }
+
+/** [seeks] as `plays.db` and backups keep them: "30000>10000@31000,..." (from, to, after the play began); none as null. */
+fun seeksText(seeks: List<PlaySeek>): String? = seeks.takeIf { it.isNotEmpty() }?.joinToString(",") { "${it.fromMs}>${it.toMs}@${it.afterMs}" }
+
+/** The seeks [text] holds; a damaged one (not three numbers from 0 up) is dropped. */
+fun seeksOf(text: String?): List<PlaySeek> = text.orEmpty().split(',').mapNotNull { part ->
+    val (from, to, after) = SEEK.matchEntire(part.trim())?.destructured ?: return@mapNotNull null
+    PlaySeek(from.toLongOrNull() ?: return@mapNotNull null, to.toLongOrNull() ?: return@mapNotNull null, after.toLongOrNull() ?: return@mapNotNull null)
+}
+
+private val SEEK = Regex("""^(\d+)>(\d+)@(\d+)$""")
 
 /** The parts heard that [text] holds; a damaged part (not two numbers from 0 up, the second past the first) is dropped. */
 fun spansOf(text: String?): List<HeardSpan> = text.orEmpty().split(',').mapNotNull { part ->
@@ -120,20 +160,25 @@ fun loggedPlayOf(row: PlayRow): LoggedPlay? {
     val play = storedPlayOf(row.text("path"), row.number("started_at"), row.number("media_id"), row.number("heard_ms"), row.number("counted"), null, null, null, row.number("clock_ms"))?.play
         ?: return null
     return play.copy(
-        start = playStartOf(row.text("started_by"), row.text("source"), row.number("shuffled")?.let { it != 0L }, row.text("song_key"), row.text("output"), row.text("playlist_id")),
+        start = playStartOf(
+            row.text("started_by"), row.text("source"), row.number("shuffled")?.let { it != 0L }, row.text("song_key"), row.text("output"), row.text("playlist_id"),
+            row.text("suggested"),
+        ),
         zoneOffsetMinutes = zoneOffsetOf(row.number("zone_offset_min")),
         end = playEndedOf(row.text("ended_how"), row.number("ended_at_ms")),
         imported = (row.number("imported") ?: 0) != 0L,
+        seeks = seeksOf(row.text("seeks")),
+        replay = (row.number("replay") ?: 0) != 0L,
     )
 }
 
 /**
  * How a play began as `plays.db` or a backup keeps it, read leniently: none without how ([by]); a code this version
- * does not know is [StartedBy.UNKNOWN], a kind of list or an output it does not know none, Shuffle unknown off; a
- * playlist's id only as [playlistIdOf] gives it.
+ * does not know is [StartedBy.UNKNOWN], a kind of list, an output or a suggestion it does not know none, Shuffle unknown
+ * off; a playlist's id only as [playlistIdOf] gives it.
  */
 @Suppress("LongParameterList")
-fun playStartOf(by: String?, source: String?, shuffled: Boolean?, songKey: String?, output: String? = null, playlistId: String? = null): PlayStart? = by?.let {
+fun playStartOf(by: String?, source: String?, shuffled: Boolean?, songKey: String?, output: String? = null, playlistId: String? = null, suggested: String? = null): PlayStart? = by?.let {
     val kind = enumOf<SourceKind>(source)
     PlayStart(
         enumOf<StartedBy>(it) ?: StartedBy.UNKNOWN,
@@ -142,6 +187,7 @@ fun playStartOf(by: String?, source: String?, shuffled: Boolean?, songKey: Strin
         songKey,
         enumOf<OutputKind>(output),
         playlistIdOf(kind, playlistId),
+        enumOf<Suggested>(suggested),
     )
 }
 
@@ -162,6 +208,19 @@ fun playEndedOf(how: String?, atMs: Long?): PlayEnded? =
 fun zoneOffsetOf(minutes: Long?): Int? = minutes?.takeIf { it in -MAX_ZONE_OFFSET_MINUTES..MAX_ZONE_OFFSET_MINUTES }?.toInt()
 
 private const val MAX_ZONE_OFFSET_MINUTES: Long = 18 * 60
+
+/** An offer as a row of [PlaysSchema.OFFERS] has it, read leniently: one without a session, time, song or chance is dropped. */
+fun moodOfferOf(row: PlayRow): MoodOffer? = MoodOffer(
+    session = row.number("session") ?: return null,
+    at = row.number("at") ?: return null,
+    song = row.text("path")?.takeIf(String::isNotBlank) ?: return null,
+    slot = (row.number("slot") ?: 0).toInt(),
+    chance = row.text("chance")?.toDoubleOrNull() ?: return null,
+    explore = (row.number("explore") ?: 0) != 0L,
+    reason = row.text("reason"),
+    outcome = row.text("outcome"),
+    outcomeAt = row.number("outcome_at"),
+)
 
 /**
  * A song's totals as a row of [PlaysSchema.TOTALS] has them, read leniently, because the file may come from an older
@@ -203,6 +262,9 @@ object PlaysSchema {
      * Version 7: where each play was heard ([PlayStart.output], a kind of output by its code, never a device) and the
      * playlist it came from ([PlayStart.playlistId]), kept from KJB v4 on for Insights' Where you listen and Top
      * playlists (their cards since KJB v4.1); the plays from before keep NULL there.
+     * Version 8: Keep this mood's signals (KJB 4.2): each play's seeks ([seeksText]), whether it was a replay, and the
+     * suggestion that put its song in the queue ([PlayStart.suggested], by its code); the plays from before keep NULL
+     * there. And `mood_offers`, the songs Keep this mood offered ([MoodOffer]), one row per session, time and song.
      */
     val STEPS: List<List<String>> = listOf(
         listOf(
@@ -241,6 +303,13 @@ object PlaysSchema {
             "CREATE INDEX IF NOT EXISTS friend_plays_by_time ON friend_plays (at)",
         ),
         listOf("ALTER TABLE plays ADD COLUMN output TEXT", "ALTER TABLE plays ADD COLUMN playlist_id TEXT"),
+        listOf(
+            "ALTER TABLE plays ADD COLUMN seeks TEXT",
+            "ALTER TABLE plays ADD COLUMN replay INTEGER",
+            "ALTER TABLE plays ADD COLUMN suggested TEXT",
+            "CREATE TABLE IF NOT EXISTS mood_offers (session INTEGER NOT NULL, at INTEGER NOT NULL, path TEXT NOT NULL, slot INTEGER NOT NULL, " +
+                "chance REAL NOT NULL, explore INTEGER NOT NULL DEFAULT 0, reason TEXT, outcome TEXT, outcome_at INTEGER, PRIMARY KEY (session, at, path)) WITHOUT ROWID",
+        ),
     )
 
     val VERSION: Int = STEPS.size
@@ -286,6 +355,9 @@ object PlaysSchema {
         play.clockMs,
         play.start?.output?.let(::codeOf),
         play.start?.playlistId,
+        seeksText(play.seeks),
+        flag(play.replay),
+        play.start?.suggested?.let(::codeOf),
     )
 
     private fun flag(on: Boolean): Long = if (on) 1L else 0L
@@ -296,10 +368,11 @@ object PlaysSchema {
      * write lacked, such as the song's key before the library was read, filled in by a later one; where it was heard and
      * its playlist too), how it ended as last
      * written, its import mark once marked, and the most real minutes written (none until a write has them: NULL is no
-     * value to SQLite's max()). Its values: [putArgs].
+     * value to SQLite's max()); its seeks as last written with any (a restore that kept none takes none away), a replay
+     * once marked, and the suggestion behind it as first written. Its values: [putArgs].
      */
     const val PUT: String = "INSERT INTO plays (path, started_at, media_id, heard_ms, counted, started_by, source, shuffled, zone_offset_min, song_key, " +
-        "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (path, started_at) DO UPDATE SET media_id = coalesce(excluded.media_id, media_id), " +
         "heard_ms = max(heard_ms, excluded.heard_ms), counted = max(counted, excluded.counted), " +
         "started_by = coalesce(started_by, excluded.started_by), source = coalesce(source, excluded.source), " +
@@ -307,15 +380,16 @@ object PlaysSchema {
         "song_key = coalesce(song_key, excluded.song_key), ended_how = coalesce(excluded.ended_how, ended_how), " +
         "ended_at_ms = coalesce(excluded.ended_at_ms, ended_at_ms), imported = max(imported, excluded.imported), " +
         "clock_ms = coalesce(max(clock_ms, excluded.clock_ms), clock_ms, excluded.clock_ms), " +
-        "output = coalesce(output, excluded.output), playlist_id = coalesce(playlist_id, excluded.playlist_id)"
+        "output = coalesce(output, excluded.output), playlist_id = coalesce(playlist_id, excluded.playlist_id), " +
+        "seeks = coalesce(excluded.seeks, seeks), replay = max(coalesce(replay, 0), coalesce(excluded.replay, 0)), suggested = coalesce(suggested, excluded.suggested)"
 
     /** Every play, the short ones too, the oldest first, with all it keeps (a backup; [loggedPlayOf] reads them). */
     const val ALL: String = "SELECT path, started_at, media_id, heard_ms, counted, started_by, source, shuffled, zone_offset_min, song_key, " +
-        "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id FROM plays ORDER BY started_at, path"
+        "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested FROM plays ORDER BY started_at, path"
 
     /** [ALL] from a start on (inclusive), by plays_by_start: suggestions read only the plays since they last read. */
     const val SINCE: String = "SELECT path, started_at, media_id, heard_ms, counted, started_by, source, shuffled, zone_offset_min, song_key, " +
-        "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id FROM plays WHERE started_at >= CAST(? AS INTEGER) ORDER BY started_at, path"
+        "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested FROM plays WHERE started_at >= CAST(? AS INTEGER) ORDER BY started_at, path"
 
     const val KEEP_OPEN: String = "INSERT OR REPLACE INTO open_plays (path, started_at, duration_ms, position_ms, spans) VALUES (?, ?, ?, ?, ?)"
 
@@ -343,6 +417,18 @@ object PlaysSchema {
     /** The interactions between two bounds, the oldest first ([interactionOf] reads them). */
     const val INTERACTIONS: String = "SELECT at, kind, zone_offset_min, words, target, target_key FROM interactions " +
         "WHERE at >= CAST(? AS INTEGER) AND at < CAST(? AS INTEGER) ORDER BY at, kind"
+
+    /** [offer]'s values in [OFFER]'s order. */
+    fun offerArgs(offer: MoodOffer): Array<Any?> =
+        arrayOf(offer.session, offer.at, offer.song, offer.slot.toLong(), offer.chance, flag(offer.explore), offer.reason, offer.outcome, offer.outcomeAt)
+
+    /** An offer, kept as first noted, its outcome taken when one comes and never taken away. Its values: [offerArgs]. */
+    const val OFFER: String = "INSERT INTO mood_offers (session, at, path, slot, chance, explore, reason, outcome, outcome_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT (session, at, path) DO UPDATE SET outcome = coalesce(excluded.outcome, outcome), outcome_at = coalesce(excluded.outcome_at, outcome_at)"
+
+    /** The offers between two bounds, the oldest first ([moodOfferOf] reads them). */
+    const val OFFERS: String = "SELECT session, at, path, slot, chance, explore, reason, outcome, outcome_at FROM mood_offers " +
+        "WHERE at >= CAST(? AS INTEGER) AND at < CAST(? AS INTEGER) ORDER BY at, path"
 
     /** A search's words forgotten (Recent searches' "×"), the search kept. */
     const val FORGET: String = "UPDATE interactions SET words = NULL WHERE at = ? AND kind = 'search'"
@@ -603,6 +689,31 @@ class SqlPlayLog(private val db: SQLiteOpenHelper, private val io: CoroutineDisp
             }
         } catch (e: Exception) {
             log("interactions: not read (${e.javaClass.simpleName})")
+            null
+        }
+    }
+
+    override suspend fun offer(offer: MoodOffer): Boolean = withContext(io) {
+        try {
+            db.writableDatabase.execSQL(PlaysSchema.OFFER, PlaysSchema.offerArgs(offer))
+            true
+        } catch (e: Exception) {
+            log("mood offers: not written (${e.javaClass.simpleName})")
+            false
+        }
+    }
+
+    override suspend fun offers(from: Long?, until: Long?): List<MoodOffer>? = withContext(io) {
+        try {
+            val bounds = arrayOf((from ?: Long.MIN_VALUE).toString(), (until ?: Long.MAX_VALUE).toString())
+            db.readableDatabase.rawQuery(PlaysSchema.OFFERS, bounds).use { rows ->
+                val row = CursorRow(rows)
+                buildList {
+                    while (rows.moveToNext()) moodOfferOf(row)?.let(::add)
+                }
+            }
+        } catch (e: Exception) {
+            log("mood offers: not read (${e.javaClass.simpleName})")
             null
         }
     }

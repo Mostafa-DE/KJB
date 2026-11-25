@@ -5,6 +5,7 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.lyrics.TrackNames
 import app.lyrify.player.SourceKind
+import app.lyrify.player.Suggested
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -110,7 +111,9 @@ enum class StartedBy {
  * queue), whether that queue was shuffled, and the song's [songKey]. Since KJB v4, for Insights' Where you listen and Top
  * playlists (their cards since KJB v4.1), also the kind of [output] the sound came out of (the car while one is
  * connected), never a device's name or address, and the playlist's id when the queue came from one ([playlistId]; never
- * another list's key, which can hold a name or a path); none for a play from before.
+ * another list's key, which can hold a name or a path); none for a play from before. Since KJB 4.2, the suggestion that
+ * put the song in its queue ([suggested]: Autoplay, Smart shuffle or Keep this mood), so what a suggestion offered can
+ * be told from what the user picked.
  */
 data class PlayStart(
     val by: StartedBy,
@@ -119,6 +122,7 @@ data class PlayStart(
     val songKey: String?,
     val output: OutputKind? = null,
     val playlistId: String? = null,
+    val suggested: Suggested? = null,
 )
 
 /** [value]'s name as `plays.db` and backups keep it: lower case. */

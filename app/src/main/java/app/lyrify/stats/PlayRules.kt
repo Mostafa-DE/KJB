@@ -3,9 +3,13 @@ package app.lyrify.stats
 import app.lyrify.library.SongRef
 import app.lyrify.settings.PlaybackSettings
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -131,6 +135,13 @@ class HeardTime(val durationMs: Long, heardMs: Long = 0, spans: List<HeardSpan> 
     }
 }
 
+/**
+ * A seek in a play: from [fromMs] to [toMs] in the song, [afterMs] after the play began (wall-clock): back (to before
+ * where it was) or forward, and when. Kept since KJB 4.2, so Keep this mood can tell a chorus heard again from an intro
+ * skipped.
+ */
+data class PlaySeek(val fromMs: Long, val toMs: Long, val afterMs: Long)
+
 /** How a play ended ([how]), and where in the song it was left ([atMs]). */
 data class PlayEnded(val how: PlayEnd, val atMs: Long)
 
@@ -140,6 +151,9 @@ data class PlayEnded(val how: PlayEnd, val atMs: Long)
  * ([start]), how far the phone's clock was ahead of UTC then ([zoneOffsetMinutes]), and how it ended ([end]; none while it
  * goes on). [imported]: a play an import made (backup/ImportPlan.kt), a count from another app with nothing heard.
  * [clockMs]: its real minutes ([HeardTime.clockMs], KJB 3.2); none for a play from before, whose [heardMs] stands in.
+ * Since KJB 4.2: its [seeks], at most [PlayCounter.MAX_SEEKS], and whether it was a [replay], the user playing the song
+ * again on purpose (picked again or sent back by Previous right after a play of it, or sent back to its start from half
+ * a minute in); none for a play from before.
  */
 data class LoggedPlay(
     val song: SongRef,
@@ -151,6 +165,8 @@ data class LoggedPlay(
     val end: PlayEnded? = null,
     val imported: Boolean = false,
     val clockMs: Long? = null,
+    val seeks: List<PlaySeek> = emptyList(),
+    val replay: Boolean = false,
 ) {
     /**
      * Heard under [PlayCounter.MIN_LOGGED_MS] and not counted: a skip, which the log keeps only since it keeps how plays
@@ -177,6 +193,9 @@ data class LoggedPlay(
  * - A skip, a play that sounded but was heard under [MIN_LOGGED_MS] and never counted ([LoggedPlay.isShort]), is
  *   written once, as it closes, and never kept while it goes on; one that never sounded (a song loaded paused, then
  *   left) leaves nothing.
+ * - Each play keeps its seeks ([PlaySeek], the first [MAX_SEEKS]) and whether it was a replay ([LoggedPlay.replay]):
+ *   picked again or sent back by Previous within [REPLAY_GAP_MS] of the last play closed, of the same song, or sent
+ *   back to its first [REPLAY_START_MS] from [REPLAY_FROM_MS] on. Each play closed and written is told on [closed].
  *
  * Events are handled in [scope], one at a time and in order, so the player never waits; [written] counts the writes
  * that landed, so pages showing plays can read them again. The log gets counts and exception names only.
@@ -188,9 +207,13 @@ class PlayCounter(
     private val log: (String) -> Unit = {},
     private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) : PlayEvents {
-    private class Live(val song: SongRef, var startedAt: Long, var heard: HeardTime, var resumable: StoredPlay?, val start: PlayStart?, val zoneOffsetMinutes: Int) {
+    private class Live(val song: SongRef, var startedAt: Long, var heard: HeardTime, var resumable: StoredPlay?, val start: PlayStart?, val zoneOffsetMinutes: Int, val again: Boolean) {
         var counted: Boolean = false
         var keptAt: Long = startedAt
+        val seeks = ArrayList<PlaySeek>()
+
+        /** Played again on purpose: started again right after a play of its song ([again]), or sent back to its start. */
+        val replay: Boolean get() = again || seeks.any { it.toMs <= REPLAY_START_MS && it.fromMs >= REPLAY_FROM_MS }
 
         /** Whether sound came out at some point: a play that never did is no play, not even a skip. */
         var sounded: Boolean = false
@@ -200,9 +223,17 @@ class PlayCounter(
     private val events = Channel<PlayEvent>(Channel.UNLIMITED)
     private val live = LinkedHashMap<Long, Live>()
     private var kept: List<StoredPlay> = emptyList()
+
+    /** The song of the last play closed, and when: a play of it picked again right after is a replay. */
+    private var last: Pair<String, Long>? = null
     private val _written = MutableStateFlow(0)
 
     val written: StateFlow<Int> = _written.asStateFlow()
+
+    private val _closed = MutableSharedFlow<LoggedPlay>(extraBufferCapacity = CLOSED_BUFFER, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Each play as it closes and is written (Keep this mood learns from them as they come); none missed while one listens. */
+    val closed: SharedFlow<LoggedPlay> = _closed.asSharedFlow()
 
     init {
         scope.launch {
@@ -223,7 +254,10 @@ class PlayCounter(
         val wasPlaying = play.heard.playing
         when (event) {
             is PlayEvent.Position -> play.heard.position(event.positionMs, event.playing, event.at)
-            is PlayEvent.Seeked -> play.heard.seeked(event.fromMs, event.toMs, event.at)
+            is PlayEvent.Seeked -> {
+                play.heard.seeked(event.fromMs, event.toMs, event.at)
+                if (play.seeks.size < MAX_SEEKS) play.seeks += PlaySeek(event.fromMs, event.toMs, (event.at - play.startedAt).coerceAtLeast(0))
+            }
             is PlayEvent.Ended -> {
                 play.heard.ended(event.positionMs, event.at)
                 play.end = PlayEnded(event.how, event.leftAtMs)
@@ -253,7 +287,9 @@ class PlayCounter(
         val resumable = kept.firstOrNull { it.play.song.path == event.song.path }
         kept.filter { it !== resumable }.forEach { stop(it) }
         kept = emptyList()
-        live[event.playId] = Live(event.song, event.at, HeardTime(event.durationMs), resumable, event.start, zoneOffsetMinutes(zone(), event.at))
+        val by = event.start?.by
+        val again = last?.let { (path, at) -> path == event.song.path && event.at - at <= REPLAY_GAP_MS } == true && (by == StartedBy.PICKED || by == StartedBy.BACK)
+        live[event.playId] = Live(event.song, event.at, HeardTime(event.durationMs), resumable, event.start, zoneOffsetMinutes(zone(), event.at), again)
     }
 
     /** A play kept before the app stopped that no play goes on with: it stopped with the app, where it was kept. */
@@ -280,8 +316,10 @@ class PlayCounter(
     /** Logged while it goes on: counted, or heard [MIN_LOGGED_MS] or more. A skip is written only as it closes. */
     private fun logged(play: Live): Boolean = play.counted || play.heard.heardMs >= MIN_LOGGED_MS
 
-    private fun row(play: Live, end: PlayEnded? = null): LoggedPlay =
-        LoggedPlay(play.song, play.startedAt, play.heard.heardMs, play.counted, play.start, play.zoneOffsetMinutes, end, clockMs = play.heard.clockMs)
+    private fun row(play: Live, end: PlayEnded? = null): LoggedPlay = LoggedPlay(
+        play.song, play.startedAt, play.heard.heardMs, play.counted, play.start, play.zoneOffsetMinutes, end, clockMs = play.heard.clockMs, seeks = play.seeks.toList(),
+        replay = play.replay,
+    )
 
     private suspend fun keep(play: Live, at: Long) {
         if (!logged(play)) return
@@ -291,19 +329,37 @@ class PlayCounter(
 
     private suspend fun close(play: Live) {
         play.resumable?.let { stop(it) }
+        last = play.song.path to clock(play)
         if (!logged(play) && !play.sounded) return
-        write(row(play, play.end ?: PlayEnded(PlayEnd.UNKNOWN, play.heard.positionMs ?: 0)), open = null)
+        val row = row(play, play.end ?: PlayEnded(PlayEnd.UNKNOWN, play.heard.positionMs ?: 0))
+        write(row, open = null)
+        _closed.tryEmit(row)
     }
+
+    /** About when [play] stopped: its start and the time it played. */
+    private fun clock(play: Live): Long = play.startedAt + play.heard.clockMs
 
     private suspend fun write(play: LoggedPlay, open: OpenState?) {
         if (store.put(play, open)) _written.update { it + 1 } else log("plays: a play was not written")
     }
 
     companion object {
+        /** A play keeps at most this many seeks, the first ones. */
+        const val MAX_SEEKS: Int = 20
+
+        /** A seek to here or before, from [REPLAY_FROM_MS] or later, sends the song back to its start: a replay. */
+        private const val REPLAY_START_MS: Long = 3_000
+        private const val REPLAY_FROM_MS: Long = 30_000
+
+        /** The song picked again within this long of its last play is a replay. */
+        private const val REPLAY_GAP_MS: Long = 30 * 60_000L
+
         /** A play heard less than this, and not counted, is a skip: written only as it closes ([LoggedPlay.isShort]). */
         const val MIN_LOGGED_MS: Long = 1_000
 
         const val MAX_OPEN: Int = 2
+
+        private const val CLOSED_BUFFER: Int = 16
 
         /** How often a play going on is kept while it plays. */
         const val KEEP_EVERY_MS: Long = 15_000
