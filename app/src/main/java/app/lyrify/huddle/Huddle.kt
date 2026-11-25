@@ -50,8 +50,29 @@ sealed interface InviteStatus {
 /** How accepting an invite on the server went: [TAKEN] someone accepted first, [GONE] it expired. */
 enum class JoinAnswer { JOINED, TAKEN, GONE, NO_ANSWER }
 
-/** How a send went: [REFUSED] is the server's no (the friend's mailbox is full, or the message too big), not a missing answer. */
-enum class PostAnswer { POSTED, REFUSED, NO_ANSWER }
+/**
+ * How a send went: [REFUSED] is the server's no (the friend's mailbox is full, or the message too big), not a missing
+ * answer. [WAKE_GONE]: posted, but the wake-up address sent with it is no phone's any more (Firebase's UNREGISTERED,
+ * spec 4): KJB forgets it until the friend's next profile.
+ */
+enum class PostAnswer { POSTED, REFUSED, NO_ANSWER, WAKE_GONE }
+
+/**
+ * One reading of the server's clock (spec 2.4, a Camp's clock samples): asked at [sentNanos], the server's [serverMs]
+ * (its epoch millis, a fraction of one too), back at [backNanos]; both nanos on this phone's monotonic clock. Its round
+ * trip is `backNanos - sentNanos`, the server's clock `serverMs - (sentNanos + backNanos) / 2` ahead of the phone's.
+ */
+data class ClockSample(val sentNanos: Long, val serverMs: Double, val backNanos: Long)
+
+/**
+ * Where 4.2's parts plug into Huddle (spec 7, lane A1): a friend's Camp state ([Message.CampState], each one read) and
+ * signal ([Message.CampSignal], once), and a card with a song's file ([Card.file], once, after it is in the history),
+ * are handed to every part plugged in ([Huddle.plug]): the Camp (lane A3) and song files (lane A2). Called after the
+ * sync step that read them, in the order read, outside Huddle's lock.
+ */
+fun interface HuddleFeatures {
+    suspend fun received(friend: Friend, message: Message)
+}
 
 /**
  * Huddle's server as KJB uses it (huddle-server/API.md, lane hs1): invite slots and mailboxes of sealed messages, no
@@ -67,7 +88,8 @@ interface HuddleServer {
 
     suspend fun deleteInvite(owner: String): Boolean
 
-    suspend fun send(box: String, kind: Kind, data: String): PostAnswer
+    /** Posts [data] of [kind] in [box]; with [wake] (the friend's [Friend.push]) the server wakes their phone (spec 4). */
+    suspend fun send(box: String, kind: Kind, data: String, wake: String? = null): PostAnswer
 
     /**
      * The messages waiting in [boxes], by box (a box without any is left out), oldest first, each box's only [after] its
@@ -80,6 +102,9 @@ interface HuddleServer {
 
     /** Deletes [boxes] and what waits in them. */
     suspend fun dropBoxes(boxes: List<String>): Boolean
+
+    /** One reading of the server's clock (`clock`), for a Camp's clock samples; null without an answer. */
+    suspend fun serverClock(): ClockSample?
 }
 
 /** How making an invite went. */
@@ -158,6 +183,8 @@ class Huddle(
     /** Every card both ways and friends' plays of the last year, in plays.db: read through [moved]. */
     private val history: HuddleLog,
     private val log: (String) -> Unit = {},
+    /** The server's live link while KJB is in front ([syncWhileInFront]); none: HTTP only. */
+    private val socket: HuddleSocket? = null,
 ) {
     /** Friends' newest nows, by friend id: in memory only. */
     private val live = MutableStateFlow<Map<String, Message.Now>>(emptyMap())
@@ -543,6 +570,26 @@ class Huddle(
     suspend fun deleteHistory(friendId: String): Boolean =
         now().past.any { it.id == friendId } && forgetHistory(friendId) && storage.change { state -> state.copy(past = state.past.filterNot { it.id == friendId }) }
 
+    /** Hands friends' Camp states and signals and song files' cards to [features] from now on ([HuddleFeatures]). */
+    fun plug(features: HuddleFeatures) {
+    }
+
+    /**
+     * Sends a Camp's state or signal, [make] given its id and time, to the friend [friendId] at once, never stored: through
+     * the live link when it is open, else HTTP; [wake] wakes their phone (a Camp invite or a RESEND, spec 4). Null for a
+     * friend gone.
+     */
+    suspend fun post(friendId: String, wake: Boolean = false, make: (id: String, at: Long) -> Message): PostAnswer? = null
+
+    /**
+     * This phone's wake-up address (its Firebase token, lane A5), null for none: told to every friend in a profile when it
+     * changes, so their KJB wakes this phone with a card ([Friend.push]); kept on this phone only, never in a backup.
+     */
+    suspend fun setPush(token: String?): Boolean = false
+
+    /** One reading of the server's clock for a Camp ([ClockSample]): through the live link when it is open, else HTTP. */
+    suspend fun serverClock(): ClockSample? = null
+
     /** Cancels your invite with [token] (base64url): it goes from the phone and the server, so the link no longer works. */
     suspend fun cancel(token: String): Boolean = one.withLock {
         val invite = now().invites.firstOrNull { it.token == token } ?: return@withLock false
@@ -821,7 +868,7 @@ class Huddle(
         val posted = HashSet<String>()
         for (out in outbox.filter { it.id !in gone && it.notBefore <= now }) {
             when (server.send(out.box, out.kind, out.data)) {
-                PostAnswer.POSTED -> {
+                PostAnswer.POSTED, PostAnswer.WAKE_GONE -> {
                     gone += out.id
                     posted += out.id
                 }
@@ -981,6 +1028,7 @@ class Huddle(
                 is Message.Play, is Message.Now -> state
                 is Message.Profile -> state.profiled(seen, message, now)
                 is Message.Bye -> state.parted(seen, now)
+                is Message.CampState, is Message.CampSignal -> state
             }
         }
         return state.copy(plays = state.plays.filter { now - it.at <= PLAYS_KEPT_MS })
@@ -1049,7 +1097,7 @@ class Huddle(
 
     private fun keptMs(kind: Kind): Long = when (kind) {
         // A now never waits in the outbox ([listening]).
-        Kind.PLAY, Kind.NOW -> DAY_MS
+        Kind.PLAY, Kind.NOW, Kind.CAMP, Kind.SIGNAL -> DAY_MS
         Kind.CARD, Kind.PROFILE -> MONTH_MS
     }
 

@@ -1,0 +1,469 @@
+package app.lyrify.huddle
+
+import app.lyrify.backup.SectionJson.int
+import app.lyrify.backup.SectionJson.jsonObject
+import app.lyrify.backup.SectionJson.long
+import app.lyrify.backup.SectionJson.text
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.net.ServerSocket
+import java.net.Socket
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
+
+/**
+ * Huddle's live link (KJB 4.2 spec 1) against a stand-in for huddle-server's `/ws` (MockWebServer): the hello inside the
+ * socket, the frames both ways, resuming from the cursors, backing off, falling back to the held HTTP read, pings, and
+ * Huddle reading through it while in front. Real time, with short waits ([times]).
+ */
+class HuddleSocketTest {
+    private val server = MockWebServer().apply { start() }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val box = "b".repeat(43)
+    private val other = "c".repeat(43)
+    private val now = 1_700_000_000_000L
+    private val ticks = AtomicLong()
+    private val histories = ArrayList<JdbcHuddleLog>()
+    private val logged = CopyOnWriteArrayList<String>()
+    private val times = SocketTimes(pingMs = 0, stepMs = 50, maxStepMs = 400, steadyMs = 60_000, failWindowMs = 5_000, fallbackMs = 1_500, lingerMs = 300, answerMs = 1_000, readyMs = 2_000)
+    private val push = "cXk1:APA91b" + "Qx_7-z".repeat(25)
+    private val ready = """{"t":"ready","v":1,"now":$now,"pingMs":25000}"""
+
+    @After
+    fun close() {
+        scope.cancel()
+        server.close()
+        histories.forEach(JdbcHuddleLog::close)
+    }
+
+    private fun socket(times: SocketTimes = this.times, url: String = server.url("/ws").toString().replaceFirst("http", "ws")): HuddleSocket =
+        HuddleSocket(url, "KJB/test", scope, log = { logged += it }, clock = { now }, ticks = { ticks.addAndGet(1_000_000) }, jitter = { 1.0 }, times = times)
+
+    /** huddle-server's side of one socket: the frames the phone sent, in order, and what it says back. */
+    private class Peer : WebSocketListener() {
+        val frames = LinkedBlockingQueue<JsonObject>()
+        val closes = LinkedBlockingQueue<Int>()
+        private val opened = CountDownLatch(1)
+
+        @Volatile
+        lateinit var socket: WebSocket
+
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            socket = webSocket
+            opened.countDown()
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            frames += checkNotNull(jsonObject(text)) { "not JSON: $text" }
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            closes += code
+            webSocket.close(code, null)
+        }
+
+        fun next(): JsonObject = checkNotNull(frames.poll(5, TimeUnit.SECONDS)) { "no frame" }
+
+        fun say(text: String) {
+            check(opened.await(5, TimeUnit.SECONDS))
+            check(socket.send(text))
+        }
+    }
+
+    /** The next socket the server takes. */
+    private fun peer(): Peer = Peer().also { server.enqueue(MockResponse.Builder().webSocketUpgrade(it).build()) }
+
+    private fun refuse(code: Int) = server.enqueue(MockResponse.Builder().code(code).build())
+
+    /** The next request the server took, waited for a few seconds, so a phone that asks nothing fails the test rather than hangs it. */
+    private fun nextRequest(): RecordedRequest = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) { "no request" }
+
+    /** A `msgs` frame of [box]'s messages [seqs], each a card sent 500 ms before the server's now. */
+    private fun msgs(box: String, vararg seqs: Long, more: Boolean = false): String =
+        """{"t":"msgs","mailbox":"$box","messages":[${seqs.joinToString(",") { """{"id":"$it","kind":"card","data":"ZGF0YQ","sentAt":${now - 500}}""" }}],"more":$more,"now":$now}"""
+
+    /** The socket open and ready, through a first read of [box]. */
+    private suspend fun opened(socket: HuddleSocket, peer: Peer): JsonObject {
+        socket.open()
+        val read = scope.async { socket.inbox(listOf(box), emptyMap(), 200) }
+        val hello = peer.next()
+        peer.say(ready)
+        read.await()
+        return hello
+    }
+
+    private fun elapsedMs(since: Long): Long = (System.nanoTime() - since) / 1_000_000
+
+    private fun mailbox(box: String, after: String? = null) = JsonObject(listOfNotNull("mailbox" to JsonPrimitive(box), after?.let { "after" to JsonPrimitive(it) }).toMap())
+
+    @Test
+    fun `the hello goes inside the socket, never in its address, and asks each box after its cursor`() = runBlocking {
+        val peer = peer()
+        val socket = socket()
+        socket.open()
+        val read = async { socket.inbox(listOf(box, other, box), mapOf(box to 7L), 3_000) }
+        val hello = peer.next()
+        val request = nextRequest()
+        assertEquals("/ws", request.url.encodedPath)
+        assertNull("no id in the address", request.url.query)
+        assertEquals("kjb.huddle.v1", request.headers["Sec-WebSocket-Protocol"])
+        assertNull("a phone sends no Origin", request.headers["Origin"])
+        assertEquals("KJB/test", request.headers["User-Agent"])
+        assertEquals("hello", hello.text("t"))
+        assertEquals(1, hello.int("v"))
+        assertEquals("KJB/test", hello.text("app"))
+        assertEquals(JsonArray(listOf(mailbox(box, "7"), mailbox(other))), hello["boxes"])
+        peer.say(ready)
+        peer.say(msgs(box, 8))
+        peer.say("""{"t":"synced"}""")
+        assertEquals("dated by the server's clock", mapOf(box to listOf(Posted(8, "ZGF0YQ", now - 500))), read.await())
+    }
+
+    @Test
+    fun `a message pushed while a read is held answers it at once, and more or a wake asks with a read`() = runBlocking {
+        val peer = peer()
+        val socket = socket()
+        socket.open()
+        val held = async { socket.inbox(listOf(box, other), emptyMap(), 3_000) }
+        peer.next()
+        peer.say(ready)
+        delay(200)
+        assertFalse("nothing yet: held", held.isCompleted)
+        peer.say(msgs(box, 8, more = true))
+        assertEquals(listOf(8L), held.await()?.get(box)?.map { it.seq })
+        val more = peer.next()
+        assertEquals("read", more.text("t"))
+        assertEquals(box, more.text("mailbox"))
+        assertEquals("8", more.text("after"))
+        peer.say(msgs(box, 9))
+        peer.say("""{"t":"wake","mailboxes":["$other"]}""")
+        val woken = peer.next()
+        assertEquals("read", woken.text("t"))
+        assertEquals(other, woken.text("mailbox"))
+        assertNull("nothing of it read yet", woken.text("after"))
+        assertEquals("the next read starts after what Huddle kept", mapOf(box to listOf(9L)), socket.inbox(listOf(box, other), mapOf(box to 8L), 3_000)?.mapValues { (_, it) -> it.map(Posted::seq) })
+    }
+
+    @Test
+    fun `a send, an acknowledgement and a clock go as frames, and their answers read as HTTP's`() = runBlocking {
+        val peer = peer()
+        val socket = socket()
+        opened(socket, peer)
+        val posted = async { socket.send(box, Kind.CARD, "ZGF0YQ", wake = push) }
+        val send = peer.next()
+        assertEquals("send", send.text("t"))
+        assertEquals(box, send.text("mailbox"))
+        assertEquals("card", send.text("kind"))
+        assertEquals("ZGF0YQ", send.text("data"))
+        assertEquals(push, send.text("wake"))
+        peer.say("""{"t":"sent","r":${send.long("r")},"id":"17","sentAt":1,"expiresAt":2,"wake":"sent"}""")
+        assertEquals(PostAnswer.POSTED, posted.await())
+        for ((answer, expected) in listOf(
+            """"t":"error","error":"mailbox_full"""" to PostAnswer.REFUSED,
+            """"t":"error","error":"too_large"""" to PostAnswer.REFUSED,
+            """"t":"error","error":"rate_limited","retryAfter":30""" to PostAnswer.NO_ANSWER,
+            """"t":"sent","id":"18","sentAt":1,"expiresAt":2,"wake":"gone"""" to PostAnswer.WAKE_GONE,
+        )) {
+            val sending = async { socket.send(box, Kind.SIGNAL, "ZGF0YQ", wake = push) }
+            peer.say("""{"r":${peer.next().long("r")},$answer}""")
+            assertEquals(answer, expected, sending.await())
+        }
+        val began = System.nanoTime()
+        val unanswered = async { socket.send(box, Kind.NOW, "ZGF0YQ", wake = null) }
+        assertFalse("no wake field without an address", "wake" in peer.next())
+        assertEquals(PostAnswer.NO_ANSWER, unanswered.await())
+        assertTrue(elapsedMs(began) >= times.answerMs - 50)
+
+        val acking = async { socket.ack(mapOf(box to 9L)) }
+        val ack = peer.next()
+        assertEquals("ack", ack.text("t"))
+        assertEquals(JsonArray(listOf(JsonObject(mapOf("mailbox" to JsonPrimitive(box), "upTo" to JsonPrimitive("9"))))), ack["acks"])
+        peer.say("""{"t":"acked","r":${ack.long("r")},"deleted":1}""")
+        assertEquals(true, acking.await())
+        val refused = async { socket.ack(mapOf(box to 9L)) }
+        peer.say("""{"t":"error","r":${peer.next().long("r")},"error":"bad_request"}""")
+        assertEquals(false, refused.await())
+
+        val reading = async { socket.serverClock() }
+        val clock = peer.next()
+        assertEquals("clock", clock.text("t"))
+        peer.say("""{"t":"clock","r":${clock.long("r")},"now":1700000000123.5}""")
+        val sample = reading.await()!!
+        assertEquals(1_700_000_000_123.5, sample.serverMs, 0.0)
+        assertTrue("asked before, back after", sample.sentNanos < sample.backNanos)
+    }
+
+    @Test
+    fun `a socket not open leaves every call to HTTP, and asks nothing`() = runBlocking {
+        val socket = socket()
+        assertNull(socket.inbox(listOf(box), emptyMap(), 100))
+        assertNull(socket.send(box, Kind.CARD, "ZGF0YQ", wake = null))
+        assertNull(socket.ack(mapOf(box to 1L)))
+        assertNull(socket.serverClock())
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `a dropped socket comes back by itself, its hello resuming after what it already got`() = runBlocking {
+        val first = peer()
+        val second = peer()
+        val socket = socket()
+        socket.open()
+        val read = async { socket.inbox(listOf(box), mapOf(box to 7L), 3_000) }
+        first.next()
+        first.say(ready)
+        first.say(msgs(box, 8))
+        read.await()
+        // A deploy.
+        first.socket.close(1001, null)
+        val hello = second.next()
+        assertEquals(JsonArray(listOf(mailbox(box, "8"))), hello["boxes"])
+        second.say(ready)
+        second.say(msgs(box, 9))
+        assertEquals(listOf(9L), socket.inbox(listOf(box), mapOf(box to 8L), 3_000)?.get(box)?.map { it.seq })
+    }
+
+    @Test
+    fun `reconnects wait half to all of 1 s doubled per try, at most 30 s`() {
+        val times = SocketTimes()
+        assertEquals(500L, HuddleSocket.backoffMs(0, 0.0, times))
+        assertEquals(1_000L, HuddleSocket.backoffMs(0, 1.0, times))
+        assertEquals(1_000L, HuddleSocket.backoffMs(1, 0.0, times))
+        assertEquals(2_000L, HuddleSocket.backoffMs(1, 1.0, times))
+        assertEquals(12_000L, HuddleSocket.backoffMs(4, 0.5, times))
+        assertEquals(30_000L, HuddleSocket.backoffMs(5, 1.0, times))
+        assertEquals(15_000L, HuddleSocket.backoffMs(5, 0.0, times))
+        assertEquals("never past 30 s, however many tries", 30_000L, HuddleSocket.backoffMs(70, 1.0, times))
+    }
+
+    @Test
+    fun `tries in a row wait longer each time, and a socket open a minute starts again from the first wait`() = runBlocking {
+        // Failed opens far apart, so none falls back.
+        val spaced = times.copy(stepMs = 100, failWindowMs = 1, steadyMs = 300)
+        repeat(3) { refuse(500) }
+        val peer = peer()
+        val later = peer()
+        val socket = socket(spaced)
+        socket.open()
+        launch { socket.inbox(listOf(box), emptyMap(), 100) }
+        nextRequest()
+        var at = System.nanoTime()
+        for (wait in listOf(100L, 200L, 400L)) {
+            nextRequest()
+            assertTrue("$wait", elapsedMs(at) >= wait - 20)
+            at = System.nanoTime()
+        }
+        peer.next()
+        peer.say(ready)
+        delay(spaced.steadyMs + 100)
+        peer.socket.close(1001, null)
+        at = System.nanoTime()
+        later.next()
+        assertTrue("from the first wait (100 ms), not the fourth (800 ms): ${elapsedMs(at)}", elapsedMs(at) < 600)
+    }
+
+    @Test
+    fun `three failed opens in two minutes fall back to the held HTTP read, and the socket is tried again after five`() = runBlocking {
+        val quick = times.copy(stepMs = 20)
+        repeat(3) { refuse(500) }
+        val peer = peer()
+        val socket = socket(quick)
+        socket.open()
+        val began = System.nanoTime()
+        assertNull(socket.inbox(listOf(box), emptyMap(), 3_000))
+        assertTrue("at once, not after its wait: ${elapsedMs(began)}", elapsedMs(began) < quick.readyMs)
+        assertEquals(3, server.requestCount)
+        assertNull(socket.inbox(listOf(box), emptyMap(), 3_000))
+        val fellBack = System.nanoTime()
+        peer.next()
+        assertTrue(elapsedMs(fellBack) >= quick.fallbackMs - 300)
+        peer.say(ready)
+        assertNotNull("back on the socket", socket.inbox(listOf(box), emptyMap(), 100))
+    }
+
+    @Test
+    fun `an upgrade answered 404, 403 or 426 falls back at once`() = runBlocking {
+        refuse(404)
+        refuse(426)
+        refuse(403)
+        val peer = peer()
+        val socket = socket()
+        socket.open()
+        assertNull(socket.inbox(listOf(box), emptyMap(), 3_000))
+        assertEquals(1, server.requestCount)
+        nextRequest()
+        var at = System.nanoTime()
+        repeat(2) {
+            assertNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+            assertTrue(elapsedMs(at) >= times.fallbackMs - 300)
+            at = System.nanoTime()
+        }
+        peer.next()
+        assertTrue(elapsedMs(at) >= times.fallbackMs - 300)
+    }
+
+    @Test
+    fun `a close for too many asks waits its retryAfter before coming back`() = runBlocking {
+        val peer = peer()
+        val later = peer()
+        val socket = socket()
+        opened(socket, peer)
+        peer.socket.close(4429, """{"retryAfter":1}""")
+        val at = System.nanoTime()
+        later.next()
+        assertTrue("${elapsedMs(at)}", elapsedMs(at) >= 900)
+    }
+
+    @Test
+    fun `a socket whose pongs stop coming is dropped and opened again`() = runBlocking {
+        ServerSocket(0).use { raw ->
+            val accepted = LinkedBlockingQueue<Socket>()
+            thread(isDaemon = true) {
+                repeat(2) { accepted += upgraded(raw.accept()) }
+            }
+            val socket = socket(times.copy(pingMs = 200), url = "ws://127.0.0.1:${raw.localPort}/ws")
+            socket.open()
+            launch { socket.inbox(listOf(box), emptyMap(), 100) }
+            val first = checkNotNull(accepted.poll(5, TimeUnit.SECONDS))
+            val at = System.nanoTime()
+            val second = checkNotNull(accepted.poll(5, TimeUnit.SECONDS)) { "opened again once a ping went unanswered" }
+            assertTrue(elapsedMs(at) >= 200)
+            first.close()
+            second.close()
+        }
+    }
+
+    @Test
+    fun `KJB leaving keeps the socket a minute, back within it the same socket, then it closes`() = runBlocking {
+        val peer = peer()
+        val socket = socket()
+        opened(socket, peer)
+        socket.close()
+        delay(times.lingerMs / 2)
+        socket.open()
+        delay(times.lingerMs * 2)
+        assertTrue(peer.closes.isEmpty())
+        assertEquals(1, server.requestCount)
+        socket.close()
+        assertEquals(1000, peer.closes.poll(5, TimeUnit.SECONDS))
+        assertNull("closed: HTTP reads", socket.inbox(listOf(box), emptyMap(), 100))
+    }
+
+    @Test
+    fun `a network change while the socket waits to come back opens it at once`() = runBlocking {
+        val socket = socket(times.copy(stepMs = 5_000, failWindowMs = 1))
+        refuse(500)
+        val peer = peer()
+        socket.open()
+        launch { socket.inbox(listOf(box), emptyMap(), 100) }
+        nextRequest()
+        delay(100)
+        val at = System.nanoTime()
+        socket.networkChanged()
+        peer.next()
+        assertTrue(elapsedMs(at) < 1_500)
+    }
+
+    @Test
+    fun `a frame of a kind this KJB does not know, or no JSON, is passed over`() = runBlocking {
+        val peer = peer()
+        val socket = socket()
+        opened(socket, peer)
+        peer.say("""{"t":"later","x":1}""")
+        peer.say("not json")
+        peer.say(msgs(box, 4))
+        assertEquals(listOf(4L), socket.inbox(listOf(box), emptyMap(), 3_000)?.get(box)?.map { it.seq })
+    }
+
+    /** A phone of its own on [http], its live link [socket]. */
+    private fun huddle(http: FakeServer, name: String, socket: HuddleSocket?): Pair<Huddle, MemoryHuddle> {
+        val storage = MemoryHuddle(HuddleState(name = name))
+        val host = "kjb-huddle.up.railway.app"
+        return Huddle(storage, http, host, listOf(host), System::currentTimeMillis, SecureRandom(), scope, JdbcHuddleLog().also(histories::add), socket = socket) to storage
+    }
+
+    @Test
+    fun `in front, Huddle reads and acknowledges through the socket, never HTTP, and back on HTTP once it falls back`() = runBlocking {
+        val http = FakeServer()
+        val peer = peer()
+        val (wren, wrenState) = huddle(http, "Wren", socket())
+        val (juniper, _) = huddle(http, "Juniper", null)
+        val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
+        assertTrue(wren.sync())
+        val juniperOnWren = wrenState.now.friends.single()
+        val fetches = http.fetches
+        val front = wren.syncWhileInFront()
+        val hello = peer.next()
+        assertEquals(JsonArray(listOf(mailbox(juniperOnWren.inBox))), hello["boxes"])
+        peer.say(ready)
+        val card = Card(CardKind.SONG, listOf(lantern), note = "for the drive")
+        val sealed = HuddleCrypto.seal(HuddleCrypto.decode(joined.friend.outKey)!!, Messages.encode(Message.Share("m1", now, card)), joined.friend.outBox.encodeToByteArray(), SecureRandom())
+        peer.say("""{"t":"msgs","mailbox":"${juniperOnWren.inBox}","messages":[{"id":"5","kind":"card","data":"${HuddleCrypto.encode(sealed)}","sentAt":$now}],"more":false,"now":$now}""")
+        val ack = peer.next()
+        assertEquals("ack", ack.text("t"))
+        peer.say("""{"t":"acked","r":${ack.long("r")},"deleted":1}""")
+        withTimeout(5_000) {
+            while (wren.received(0, 10).isEmpty()) delay(20)
+        }
+        assertEquals(listOf(card), wren.received(0, 10).map { it.card })
+        assertEquals("no HTTP read while the socket is open", fetches, http.fetches)
+        front.cancel()
+    }
+
+    @Test
+    fun `in front with a socket refused, Huddle holds today's HTTP read`() = runBlocking {
+        val http = FakeServer()
+        refuse(404)
+        val (wren, _) = huddle(http, "Wren", socket())
+        val (juniper, _) = huddle(http, "Juniper", null)
+        juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text)))
+        assertTrue(wren.sync())
+        val fetches = http.fetches
+        val front = wren.syncWhileInFront()
+        withTimeout(5_000) {
+            while (http.fetches == fetches) delay(20)
+        }
+        front.cancel()
+    }
+
+    /** [socket] after a WebSocket upgrade answered by hand, a server that then reads nothing and answers no ping. */
+    private fun upgraded(socket: Socket): Socket {
+        val input = socket.getInputStream()
+        val head = StringBuilder()
+        while (!head.endsWith("\r\n\r\n")) head.append(input.read().toChar())
+        val key = head.lines().first { it.startsWith("Sec-WebSocket-Key:", ignoreCase = true) }.substringAfter(':').trim()
+        val accept = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()))
+        socket.getOutputStream().write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n".toByteArray())
+        return socket
+    }
+}

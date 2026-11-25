@@ -134,4 +134,14 @@ class InvitesTest {
         assertNull(Invites.cleanName(""))
         assertEquals("Wren Hale", Invites.cleanName("Wren\u0000Hale\u200E"))
     }
+
+    @Test
+    fun `the link and the join tell what each KJB speaks, so friends made on 4_2 can Camp at once`() {
+        val (own, made) = invite(name = "Wren")
+        val read = Invites.parse(Invites.link(railway, Invite(made.publicKey, made.token, made.name, made.card, level = Messages.LEVEL), random), hosts)!!
+        assertEquals(Messages.LEVEL, read.level)
+        val joining = Invites.join(read, "Juniper", null, random)!!
+        assertEquals(Messages.LEVEL, Invites.joined(own, made.token, joining.publicKey, joining.hello)!!.level)
+        assertEquals("a link from a KJB before 4.2", 1, Invites.parse(Invites.link(railway, made, random), hosts)!!.level)
+    }
 }

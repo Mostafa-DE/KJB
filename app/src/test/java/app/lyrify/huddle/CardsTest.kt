@@ -2,6 +2,8 @@ package app.lyrify.huddle
 
 import app.lyrify.backup.SongMatcher
 import app.lyrify.library.song
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -208,5 +210,106 @@ class CardsTest {
         // By someone else, or a friend's song without an artist: still missing, YouTube as before.
         assertEquals(Match.Missing, SongMatcher(listOf(song("Music/X/Paper Lantern.mp3", title = "Paper Lantern", artist = "Ida Moss", durationMs = 300_000))).match(lantern))
         assertEquals(Match.Missing, SongMatcher(listOf(longer)).match(lantern.copy(artist = null)))
+    }
+
+    /** A made-up wake-up address, as Firebase's look. */
+    private val push = "cXk1:APA91b" + "Qx_7-z".repeat(25)
+    private val file = SongFile("audio-mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 8_400_000, 9, 1_700_259_200_000, key = "k".repeat(43), token = "t".repeat(43), campId = "Y2FtcC1vbmUtMTIzNDU2Nw")
+    private val camp = Message.CampState(
+        "m1", 1_700_000_000_000, "Y2FtcC1vbmUtMTIzNDU2Nw", seq = 12, serverMs = 1_700_000_000_250, positionMs = 61_000, playing = true,
+        song = lantern, hash = "audio-mp3:" + "a1".repeat(32), fileId = "Zm9vYmFyYmF6cXV4MTIzNA",
+        next = listOf(CampSong(bell, "audio-flac:" + "b2".repeat(32))), control = CampControl.EVERYONE, membersAdd = true, autoSend = false,
+        members = listOf(CampMember("Juniper", CampMemberState.LISTENING), CampMember("Rook", CampMemberState.STEPPED_OUT)),
+    )
+
+    /** [json] as a message box holds it, as a friend's KJB of any version could send it. */
+    private fun boxed(json: String): ByteArray = json.toByteArray() + byteArrayOf(0x80.toByte())
+
+    @Test
+    fun `KJB 4_2's messages come back as they were sent`() {
+        val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
+        listOf(
+            Message.Profile("m1", 1, "Juniper", self = "AAECAwQFBgcICQoLDA0ODw", push = push, level = Messages.LEVEL),
+            Message.Share("m2", 2, Card(CardKind.SONG, listOf(lantern), note = "for the drive", file = file)),
+            Message.Share("m3", 3, Card(CardKind.SONG, listOf(lantern), file = file.copy(key = null, token = null, campId = null))),
+            camp,
+            camp.copy(id = "m4", song = null, hash = null, fileId = null, next = emptyList(), members = emptyList(), playing = false, ended = true),
+            Message.CampSignal("m5", 5, campId, CampSignalType.INVITE, song = lantern, startedAt = 1_699_999_000_000),
+            Message.CampSignal("m6", 6, campId, CampSignalType.JOIN),
+            Message.CampSignal("m7", 7, campId, CampSignalType.LEAVE),
+            Message.CampSignal("m8", 8, campId, CampSignalType.STEP_OUT),
+            Message.CampSignal("m9", 9, campId, CampSignalType.REJOIN),
+            Message.CampSignal("m10", 10, campId, CampSignalType.END),
+            Message.CampSignal("m11", 11, campId, CampSignalType.ASK_SKIP, seq = 12),
+            Message.CampSignal("m12", 12, campId, CampSignalType.ADD, song = bell, hash = "audio-flac:" + "b2".repeat(32)),
+            Message.CampSignal("m13", 13, campId, CampSignalType.NEED, hash = "audio-mp3:" + "a1".repeat(32)),
+            Message.CampSignal("m14", 14, campId, CampSignalType.CONTROL, action = CampAction.SEEK, positionMs = 90_000),
+            Message.CampSignal("m15", 15, campId, CampSignalType.CONTROL, action = CampAction.NEXT),
+            Message.CampSignal("m16", 16, null, CampSignalType.RESEND, song = lantern, hash = "audio-mp3:" + "a1".repeat(32), fileId = "Zm9vYmFyYmF6cXV4MTIzNA"),
+        ).forEach { message -> assertEquals(message, Messages.decode(Messages.encode(message))) }
+    }
+
+    @Test
+    fun `a Camp's state fills 4 KiB, a signal and a song's file card 1 KiB, their long tags cut to fit`() {
+        assertEquals(4 * 1024, Messages.encode(camp).size)
+        assertEquals(4 * 1024, Messages.encode(camp.copy(song = null, hash = null, next = emptyList(), members = emptyList())).size)
+        assertEquals(1024, Messages.encode(Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.JOIN)).size)
+        assertEquals(1024, Messages.encode(Message.Share("m1", 1, Card(CardKind.SONG, listOf(lantern), file = file))).size)
+        val long = "ن".repeat(Messages.TEXT_MAX)
+        val tagged = CardSong(long, long, long, 200_000)
+        val state = Messages.decode(Messages.encode(camp.copy(song = tagged, next = List(3) { CampSong(tagged, "h$it") }))) as Message.CampState
+        assertTrue(long.startsWith(state.song!!.title))
+        assertEquals(3, state.next.size)
+        assertEquals(state.members, camp.members)
+        val invite = Messages.decode(Messages.encode(Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.INVITE, song = tagged, startedAt = 5))) as Message.CampSignal
+        assertTrue(long.startsWith(invite.song!!.title))
+        val sent = Messages.encode(Message.Share("m1", 1, Card(CardKind.SONG, listOf(tagged), file = file)))
+        assertEquals(1024, sent.size)
+        assertEquals(file, (Messages.decode(sent) as Message.Share).card.file)
+    }
+
+    @Test
+    fun `a signal without what its type takes, or of a type a newer KJB tells, does not open`() {
+        val head = """{"v":1,"i":"m1","t":1,"k":"signal","q":"""
+        assertNull("an invite without its song", Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"invite","r":5}}""")))
+        assertNull("an ask to skip without the state it skips", Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"ask_skip"}}""")))
+        assertNull("a need without the song's hash", Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"need"}}""")))
+        assertNull("a control without its action", Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"control"}}""")))
+        assertNull("a join without its Camp", Messages.decode(boxed(head + """{"y":"join"}}""")))
+        assertNull("a resend without its file", Messages.decode(boxed(head + """{"y":"resend","s":{"t":"Paper Lantern","d":1},"h":"x"}}""")))
+        assertNull("a type of a newer KJB", Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"wave"}}""")))
+        assertNull("a control's action of a newer KJB", Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"control","a":"shuffle"}}""")))
+        assertEquals(
+            Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.JOIN),
+            Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"join","later":true}}""")),
+        )
+    }
+
+    @Test
+    fun `a Camp's state from a newer KJB reads what this one knows, and one without its Camp or place does not open`() {
+        val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":"""
+        val newer = Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","o":3,"r":1000,"p":0,"b":true,"y":"by_vote","m":[{"n":"Juniper","e":"dancing"},{"n":"Rook","e":"listening"}],"later":1}}""")) as Message.CampState
+        assertEquals("a control this KJB does not know: only the host", CampControl.HOST, newer.control)
+        assertEquals("a member in a state this KJB does not know is left out", listOf(CampMember("Rook", CampMemberState.LISTENING)), newer.members)
+        assertNull(newer.song)
+        assertNull("no Camp", Messages.decode(boxed(head + """{"o":3,"r":1000,"p":0,"b":true}}""")))
+        assertNull("no place", Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","o":3,"r":1000,"b":true}}""")))
+        assertNull("no camp at all", Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"camp"}""")))
+    }
+
+    @Test
+    fun `a 4_1 profile reads as a KJB before 4_2, a wake-up address not Firebase's reads as none, and a card's file a 4_1 KJB ignores`() {
+        assertEquals(Message.Profile("m1", 1, "Juniper", self = "AAECAwQFBgcICQoLDA0ODw"), Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper","w":"AAECAwQFBgcICQoLDA0ODw"}""")))
+        assertEquals(1, (Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper"}""")) as Message.Profile).level)
+        for (bad in listOf("short", "x".repeat(99), push + " ", push.replace(':', '/'))) {
+            assertNull(bad, (Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper","u":"$bad","g":2}""")) as Message.Profile).push)
+        }
+        // A file card is a song's card: its file beside the song, which a KJB before 4.2 (Messages.cardOf without it) skips.
+        val sent = Messages.cardJson(Card(CardKind.SONG, listOf(lantern), file = file))
+        assertEquals(Card(CardKind.SONG, listOf(lantern)), Messages.cardOf(JsonObject(sent - "f")))
+        // A file this KJB cannot read (a newer KJB's, or broken): the song's card without it.
+        val broken = JsonObject(sent + ("f" to JsonPrimitive("later")))
+        assertEquals(Card(CardKind.SONG, listOf(lantern)), Messages.cardOf(broken))
+        assertNull("a file on an album's card is no file", Messages.cardOf(Messages.cardJson(Card(CardKind.ALBUM, listOf(lantern, bell), name = "Harbour Glass", file = file)))?.file)
     }
 }

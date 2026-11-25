@@ -34,6 +34,8 @@ class HuddleClient(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val log: (String) -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
+    /** The phone's monotonic clock in nanos, around a reading of the server's ([clock]). */
+    private val ticks: () -> Long = System::nanoTime,
     private val open: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection },
 ) : HuddleServer {
     override suspend fun createInvite(invite: String, owner: String): Boolean =
@@ -59,7 +61,7 @@ class HuddleClient(
 
     override suspend fun deleteInvite(owner: String): Boolean = call("invites/delete", body(OWNER to JsonPrimitive(owner)))?.code == OK
 
-    override suspend fun send(box: String, kind: Kind, data: String): PostAnswer {
+    override suspend fun send(box: String, kind: Kind, data: String, wake: String?): PostAnswer {
         val answer = call(
             "messages/send",
             body(MAILBOX to JsonPrimitive(box), KIND to JsonPrimitive(kind.name.lowercase()), DATA to JsonPrimitive(data)),
@@ -124,6 +126,8 @@ class HuddleClient(
     override suspend fun dropBoxes(boxes: List<String>): Boolean = boxes.distinct().chunked(MAX_IDS).all { chunk ->
         call("mailboxes/delete", body(MAILBOXES to JsonArray(chunk.map(::JsonPrimitive))))?.code == OK
     }
+
+    override suspend fun serverClock(): ClockSample? = null
 
     /** By endpoint, no call to it before this time (wall-clock millis): the server asked it to wait (429, Retry-After). */
     private val quietUntil = ConcurrentHashMap<String, Long>()

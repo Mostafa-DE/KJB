@@ -84,6 +84,13 @@ data class Friend(
      * join from them is theirs, never a second friend (user 2026-11-25). Null from a KJB before 4.1.
      */
     val self: String? = null,
+    /**
+     * Their phone's wake-up address ([Message.Profile.push], spec 4): sent with a card so their phone hears of it at once;
+     * none without one, and dropped once Firebase says it is gone, until their next profile.
+     */
+    val push: String? = null,
+    /** What their KJB speaks ([Messages.LEVEL]), from their invite, join or profile: 1 for a KJB before 4.2. */
+    val level: Int = 1,
 ) {
     val shownName: String get() = rename ?: taken ?: name
 }
@@ -107,7 +114,8 @@ data class PendingInvite(val publicKey: String, val privateKey: String, val toke
 /**
  * An invite this phone is joining: its join mailbox [joinId], the exact accept [data] posted there (sent again as it is
  * when the answer was lost, so the server knows it), the friendship's keys from this side, and the inviter's [name],
- * first [card] and who they are ([self]). Kept before the accept goes, gone once it is answered.
+ * first [card], who they are ([self]) and what their KJB speaks ([level]). Kept before the accept goes, gone once it is
+ * answered.
  */
 @Serializable
 data class PendingJoin(
@@ -120,6 +128,7 @@ data class PendingJoin(
     val name: String,
     val card: Card? = null,
     val self: String? = null,
+    val level: Int = 1,
 )
 
 /**
@@ -156,10 +165,11 @@ data class FriendPlay(val friend: String, val at: Long, val song: CardSong, val 
 
 /**
  * A message's kind as the server knows it (huddle-server/API.md): it keeps a card and a profile 30 days until read (a new
- * profile in its place), a play a day, a now 10 minutes (the newest only).
+ * profile in its place), a play a day, a now 10 minutes (the newest only); from 4.2 a Camp's state 10 minutes (the newest
+ * only, never acknowledged) and its signal 12 hours until read (spec 1.5).
  */
 @Serializable
-enum class Kind { CARD, PLAY, PROFILE, NOW }
+enum class Kind { CARD, PLAY, PROFILE, NOW, CAMP, SIGNAL }
 
 /**
  * A sealed message ([data], base64url) of [kind] waiting to go to [box], made [at], going no earlier than [notBefore] (Undo);
@@ -204,6 +214,16 @@ data class HuddleState(
      * to every friend, so a new invite or join from you is known as yours, never by name. A backup takes it to a new phone.
      */
     val self: String? = null,
+    /**
+     * What friends were told this KJB speaks ([Messages.LEVEL]): below it, the first sync tells every friend in a profile
+     * ([Message.Profile.level]), as for [self].
+     */
+    val level: Int = 1,
+    /**
+     * This phone's own wake-up address (its Firebase token, spec 4), as told to friends: kept to tell them only when it
+     * changes, never in a backup.
+     */
+    val push: String? = null,
     /**
      * Each friend's newest now ([Message.Now], its time as received), by friend id: worth seconds, so kept in memory only
      * ([Huddle.state] adds it), never in huddle.json or a backup.

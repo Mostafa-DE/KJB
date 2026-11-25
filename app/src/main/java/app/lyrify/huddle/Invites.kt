@@ -9,10 +9,11 @@ import java.security.SecureRandom
 /**
  * An invite as its link carries it (hd-research-check.md S4 and U2): the inviter's one-off P-256 [publicKey] and random
  * [token], the [name] the inviter goes by, the first [card] when the invite was made from a song, and who the inviter is
- * ([self], their [HuddleState.self]; none from an older KJB), so a friend's new invite is known as theirs. Nothing of it
+ * ([self], their [HuddleState.self]; none from an older KJB), so a friend's new invite is known as theirs, and what their
+ * KJB speaks ([level], [Messages.LEVEL]; 1 from a KJB before 4.2). Nothing of it
  * reaches Huddle's server: it all travels after the link's `#`, which a browser never sends.
  */
-class Invite(val publicKey: ByteArray, val token: ByteArray, val name: String, val card: Card?, val self: String? = null)
+class Invite(val publicKey: ByteArray, val token: ByteArray, val name: String, val card: Card?, val self: String? = null, val level: Int = 1)
 
 /** The keys of one friendship, from this phone's side: a mailbox and a key each way, the same on both phones mirrored. */
 class PairKeys(val outBox: String, val inBox: String, val outKey: ByteArray, val inKey: ByteArray)
@@ -20,8 +21,11 @@ class PairKeys(val outBox: String, val inBox: String, val outKey: ByteArray, val
 /** What joining sends to the invite's join mailbox ([Invites.joinId]): this phone's [publicKey] and its sealed [hello]; and the friendship's [keys]. */
 class Joining(val publicKey: ByteArray, val hello: ByteArray, val keys: PairKeys)
 
-/** A friend who joined an invite: the [name] they gave, the friendship's [keys], and who they are ([self]; none from an older KJB). */
-class Joined(val name: String, val keys: PairKeys, val self: String?)
+/**
+ * A friend who joined an invite: the [name] they gave, the friendship's [keys], who they are ([self]; none from an older
+ * KJB) and what their KJB speaks ([level]; 1 from a KJB before 4.2).
+ */
+class Joined(val name: String, val keys: PairKeys, val self: String?, val level: Int = 1)
 
 /**
  * Invites and the friendships they make, with no account and no server call to invite (hd-research-check.md S4):

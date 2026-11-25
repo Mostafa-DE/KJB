@@ -2302,4 +2302,163 @@ class HuddleTest {
         assertTrue("left on this phone, they stay left", wrenState.now.friends.isEmpty())
         assertEquals(listOf(juniperOnWren.id), wrenState.now.past.map { it.id })
     }
+
+    /** A made-up wake-up address, as Firebase's look; [n] makes another. */
+    private fun push(n: Int = 1): String = "cXk$n:APA91b" + "Qx_7-z".repeat(25)
+
+    private val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
+
+    /** A Camp's state at its [seq]th change, playing [lantern]. */
+    private fun campState(id: String, at: Long, seq: Long = 1): Message =
+        Message.CampState(id, at, campId, seq, serverMs = at, positionMs = 1_000, playing = true, song = lantern, hash = "audio-mp3:" + "a1".repeat(32))
+
+    @Test
+    fun `a friend's Camp state is handed to every part plugged in, each one read, never kept nor acknowledged`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val handed = ArrayList<Pair<String, Message>>()
+        wren.plug { friend, message -> handed += friend.id to message }
+        wren.plug { friend, message -> handed += "second:${friend.id}" to message }
+        assertEquals(PostAnswer.POSTED, juniper.post(wrenOnJuniper.id) { id, at -> campState(id, at) })
+        assertEquals(Kind.CAMP, server.kinds.values.last())
+        val acks = server.requests.count { it == "ack" }
+        assertTrue(wren.sync())
+        assertEquals(listOf(juniperOnWren.id, "second:${juniperOnWren.id}"), handed.map { it.first })
+        assertEquals(1L, (handed.first().second as Message.CampState).seq)
+        assertEquals("a Camp's state asks no acknowledgement", acks, server.requests.count { it == "ack" })
+        assertTrue("nor goes to the cards", wren.cards().isEmpty())
+        // The newest state replaces the one waiting; read once in this run, the next read gets only a newer one.
+        juniper.post(wrenOnJuniper.id) { id, at -> campState(id, at, seq = 2) }
+        juniper.post(wrenOnJuniper.id) { id, at -> campState(id, at, seq = 3) }
+        assertEquals(1, server.waiting(juniperOnWren.inBox).size)
+        handed.clear()
+        wren.sync()
+        assertEquals(listOf(3L, 3L), handed.map { (it.second as Message.CampState).seq })
+        handed.clear()
+        wren.sync()
+        assertTrue(handed.isEmpty())
+    }
+
+    @Test
+    fun `a Camp signal is handed on once and acknowledged, and a copy the server sends again is dropped`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val handed = ArrayList<Message>()
+        wren.plug { _, message -> handed += message }
+        juniper.post(wrenOnJuniper.id) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.ASK_SKIP, seq = 4) }
+        assertEquals(Kind.SIGNAL, server.kinds.values.last())
+        val sealed = server.waiting(juniperOnWren.inBox).single().data
+        wren.sync()
+        assertEquals(CampSignalType.ASK_SKIP, (handed.single() as Message.CampSignal).type)
+        assertTrue("acknowledged, so the server lets it go", server.waiting(juniperOnWren.inBox).isEmpty())
+        server.replay(juniperOnWren.inBox, sealed)
+        wren.sync()
+        assertEquals(1, handed.size)
+        assertNull("a friend gone gets nothing", juniper.post("nobody") { id, at -> Message.CampSignal(id, at, campId, CampSignalType.JOIN) })
+    }
+
+    @Test
+    fun `a card with a song's file goes to the history like any card and is handed on once`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val handed = ArrayList<Pair<String, Message>>()
+        wren.plug { friend, message -> handed += friend.id to message }
+        val file = SongFile("audio-mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", host, 8_400_000, 9, now + 3 * 86_400_000L, key = "k".repeat(43), token = "t".repeat(43))
+        val card = Card(CardKind.SONG, listOf(lantern), file = file)
+        juniper.send(wrenOnJuniper.id, card)
+        juniper.send(wrenOnJuniper.id, song)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        wren.sync()
+        assertEquals(listOf(song, card), wren.cards().map { it.card })
+        assertEquals("only the file's card is handed on", listOf(juniperOnWren.id to card), handed.map { it.first to (it.second as Message.Share).card })
+        wren.sync()
+        assertEquals(1, handed.size)
+    }
+
+    @Test
+    fun `a friend's wake-up address and level come in their profile, a card wakes their phone with it, and one gone is forgotten until their next profile`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, juniperState) = phone("Juniper")
+        val (_, wrenOnJuniper) = friends(wren, juniper)
+        assertEquals("friends made on 4.2 know each other's level from the invite", Messages.LEVEL, wrenState.now.friends.single().level)
+        assertEquals(Messages.LEVEL, wrenOnJuniper.level)
+        assertTrue(wren.setPush(push()))
+        assertEquals(push(), wrenState.now.push)
+        juniper.sync()
+        assertEquals(push(), juniperState.now.friends.single().push)
+        val sends = server.requests.count { it == "send" }
+        assertTrue("the same address again tells nobody", wren.setPush(push()))
+        assertEquals(sends, server.requests.count { it == "send" })
+
+        juniper.send(wrenOnJuniper.id, song)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        assertEquals(listOf(push()), server.woken)
+        juniper.played(bell, now + testScheduler.currentTime)
+        juniper.listening(NowState.PLAYING, 0, now + testScheduler.currentTime) { bell to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        assertEquals("a play and a now wake nobody", listOf(push()), server.woken)
+        juniper.post(wrenOnJuniper.id, wake = true) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.INVITE, song = lantern, startedAt = at) }
+        assertEquals("a Camp invite wakes their phone", listOf(push(), push()), server.woken)
+
+        server.goneWakes = setOf(push())
+        juniper.send(wrenOnJuniper.id, song)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        assertNull("gone: forgotten", juniperState.now.friends.single().push)
+        assertTrue(juniperState.now.outbox.isEmpty())
+        assertTrue(wren.setPush(push(2)))
+        juniper.sync()
+        assertEquals("their next profile brings the new one", push(2), juniperState.now.friends.single().push)
+    }
+
+    @Test
+    fun `friends from before 4_2 learn this KJB's level at its first sync, once`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, juniperState) = phone("Juniper")
+        friends(wren, juniper)
+        // As a 4.1 phone left them: neither told its level.
+        wrenState.change { it.copy(level = 1, friends = it.friends.map { friend -> friend.copy(level = 1) }) }
+        juniperState.change { it.copy(friends = it.friends.map { friend -> friend.copy(level = 1) }) }
+        wren.sync()
+        assertEquals(Messages.LEVEL, wrenState.now.level)
+        juniper.sync()
+        assertEquals(Messages.LEVEL, juniperState.now.friends.single().level)
+        val sends = server.requests.count { it == "send" }
+        wren.sync()
+        assertEquals("told once", sends, server.requests.count { it == "send" })
+    }
+
+    @Test
+    fun `the server's clock is read for a Camp`() = runTest {
+        val (wren, _) = phone("Wren")
+        testScheduler.advanceTimeBy(5_000)
+        assertEquals((now + 5_000).toDouble(), wren.serverClock()!!.serverMs, 0.0)
+        server.online = false
+        assertNull(wren.serverClock())
+    }
+
+    @Test
+    fun `KJB in front and a live Camp hold one read between them, until both let go`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        friends(wren, juniper)
+        val before = server.fetches
+        val front = wren.syncWhileInFront()
+        val camp = wren.syncWhileInFront()
+        runCurrent()
+        assertEquals("one read held, not two", before + 1, server.fetches)
+        front.cancel()
+        juniper.listening(NowState.PLAYING, 0, now + testScheduler.currentTime) { bell to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS)
+        runCurrent()
+        assertEquals("the Camp still holds one", before + 2, server.fetches)
+        camp.cancel()
+        juniper.listening(NowState.PAUSED, 0, now + testScheduler.currentTime) { bell to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS)
+        runCurrent()
+        advanceTimeBy(Huddle.HOUR_MS)
+        assertEquals("the read still held answers, and none after it", before + 2, server.fetches)
+    }
 }

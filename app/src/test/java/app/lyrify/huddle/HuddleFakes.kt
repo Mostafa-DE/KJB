@@ -16,7 +16,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * request. A read asks each box after a seq; one with a wait is held until a message after it waits in one of its
  * boxes, or the wait is up. Each message is dated by [clock], the server's, as a phone with that clock reads it.
  * [online] false answers nothing, and the calls named in [silent] answer nothing (one route the server holds back);
- * [requests] names each call. An accept sent again with the same data answers as joined (huddle-server makes it safe
+ * [requests] names each call; [woken] each wake-up address a send came with, and one of [goneWakes] answers it is gone.
+ * A Camp's state replaces the one waiting, as a now does, and no acknowledgement deletes either. An accept sent again with the same data answers as joined (huddle-server makes it safe
  * to retry); [lostAccepts] accepts are stored but their answer is lost. The inbox answers after [slowMs], as a server
  * KJB waits on until its timeout.
  */
@@ -24,6 +25,8 @@ class FakeServer : HuddleServer {
     var online: Boolean = true
     var silent: Set<String> = emptySet()
     var lostAccepts: Int = 0
+    var goneWakes: Set<String> = emptySet()
+    val woken = ArrayList<String>()
 
     /** How long an accept's answer takes (virtual time): two joins of one link can run at once. */
     var acceptDelay: Long = 0
@@ -76,16 +79,17 @@ class FakeServer : HuddleServer {
         return online
     }
 
-    override suspend fun send(box: String, kind: Kind, data: String): PostAnswer {
+    override suspend fun send(box: String, kind: Kind, data: String, wake: String?): PostAnswer {
         requests += "send"
         if (!online || "send" in silent) return PostAnswer.NO_ANSWER
         val next = ++seq
         val posted = boxes.getOrPut(box) { ArrayList() }
-        if (kind == Kind.NOW) posted.removeAll { kinds[it.seq] == Kind.NOW }
+        if (kind == Kind.NOW || kind == Kind.CAMP) posted.removeAll { kinds[it.seq] == kind }
         posted += Posted(next, data, clock())
         kinds[next] = kind
         landed.value = next
-        return PostAnswer.POSTED
+        wake?.let { woken += it }
+        return if (wake != null && wake in goneWakes) PostAnswer.WAKE_GONE else PostAnswer.POSTED
     }
 
     override suspend fun inbox(boxes: List<String>, after: Map<String, Long>, waitMs: Long): Map<String, List<Posted>>? {
@@ -103,7 +107,7 @@ class FakeServer : HuddleServer {
     override suspend fun ack(upTo: Map<String, Long>): Boolean {
         requests += "ack"
         if (!online || "ack" in silent) return false
-        upTo.forEach { (box, last) -> boxes[box]?.removeAll { it.seq <= last && kinds[it.seq] != Kind.NOW } }
+        upTo.forEach { (box, last) -> boxes[box]?.removeAll { it.seq <= last && kinds[it.seq] != Kind.NOW && kinds[it.seq] != Kind.CAMP } }
         return true
     }
 
@@ -111,6 +115,11 @@ class FakeServer : HuddleServer {
         requests += "dropBoxes"
         if (online) boxes.forEach { this.boxes.remove(it) }
         return online
+    }
+
+    override suspend fun serverClock(): ClockSample? {
+        requests += "clock"
+        return if (online) ClockSample(0, clock().toDouble(), 0) else null
     }
 
     /** Puts [data] in [box] again as a card, as a server replaying an old message would. */

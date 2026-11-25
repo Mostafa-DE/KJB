@@ -68,12 +68,15 @@ class HuddleClientTest {
     /** The wall clock the client reads. */
     private var now = 1_700_000_000_000L
 
+    /** The phone's monotonic clock, in nanos: a millisecond on at each reading. */
+    private var ticks = 0L
+
     /** What the client logged. */
     private val logged = mutableListOf<String>()
 
     private fun TestScope.client(vararg answers: Answer): HuddleClient {
         val queue = answers.toMutableList()
-        return HuddleClient(host, "KJB/test", StandardTestDispatcher(testScheduler), log = { logged += it }, clock = { now }) { uri -> FakeConnection(uri, queue.removeAt(0)).also { opened += it } }
+        return HuddleClient(host, "KJB/test", StandardTestDispatcher(testScheduler), log = { logged += it }, clock = { now }, ticks = { ticks += 1_000_000; ticks }) { uri -> FakeConnection(uri, queue.removeAt(0)).also { opened += it } }
     }
 
     private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.content
@@ -284,5 +287,36 @@ class HuddleClientTest {
         val huge = """{"now":1,"mailboxes":[{"mailbox":"$box","messages":[{"id":"1","kind":"card","data":"${"A".repeat(3 * 1024 * 1024)}","sentAt":1}],"more":false}]}"""
         assertNull(client(Answer(200, huge)).inbox(listOf(box)))
         assertEquals(listOf("huddle: messages/inbox answer too long"), logged)
+    }
+
+    @Test
+    fun `a send with a friend's wake-up address names it, and the server's answer that it is gone reads so`() = runTest {
+        val push = "cXk1:APA91b" + "Qx_7-z".repeat(25)
+        val huddle = client(
+            Answer(201, """{"id":"17","sentAt":1,"expiresAt":2,"wake":"sent"}"""),
+            Answer(201, """{"id":"18","sentAt":1,"expiresAt":2,"wake":"gone"}"""),
+            Answer(201, """{"id":"19","sentAt":1,"expiresAt":2,"wake":"skipped"}"""),
+            Answer(201, """{"id":"20","sentAt":1,"expiresAt":2}"""),
+        )
+        assertEquals(PostAnswer.POSTED, huddle.send(box, Kind.CARD, "ZGF0YQ", wake = push))
+        assertEquals(push, opened[0].json().string("wake"))
+        assertEquals(PostAnswer.WAKE_GONE, huddle.send(box, Kind.SIGNAL, "ZGF0YQ", wake = push))
+        assertEquals("signal", opened[1].json().string("kind"))
+        assertEquals(PostAnswer.POSTED, huddle.send(box, Kind.CARD, "ZGF0YQ", wake = push))
+        assertEquals(PostAnswer.POSTED, huddle.send(box, Kind.CAMP, "ZGF0YQ"))
+        assertEquals("camp", opened[3].json().string("kind"))
+        assertFalse("no address, no wake field", "wake" in opened[3].json())
+    }
+
+    @Test
+    fun `the server's clock is read with the phone's monotonic clock around it, and no answer is none`() = runTest {
+        val huddle = client(Answer(200, """{"now":1700000000123.5}"""), Answer(500), Answer(200, """{"now":"soon"}"""))
+        val sample = huddle.serverClock()!!
+        assertEquals("https://$host/api/v1/clock", opened[0].url.toString())
+        assertEquals(JsonObject(emptyMap()), opened[0].json())
+        assertEquals(1_700_000_000_123.5, sample.serverMs, 0.0)
+        assertTrue("asked before, back after", sample.sentNanos < sample.backNanos)
+        assertNull(huddle.serverClock())
+        assertNull(huddle.serverClock())
     }
 }

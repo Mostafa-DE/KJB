@@ -25,9 +25,50 @@ data class CardSong(val title: String, val artist: String?, val album: String?, 
 @Serializable
 enum class CardKind { SONG, ALBUM, PLAYLIST }
 
-/** What a friend sends: one song, an album or a playlist ([songs] in order), the album's or playlist's [name], and a [note]. */
+/**
+ * What a friend sends: one song, an album or a playlist ([songs] in order), the album's or playlist's [name], and a [note].
+ * [file]: a song's own file sent with it (spec 3.1, from KJB 4.2); a KJB before reads the card as the song alone.
+ */
 @Serializable
-data class Card(val kind: CardKind, val songs: List<CardSong>, val name: String? = null, val note: String? = null)
+data class Card(val kind: CardKind, val songs: List<CardSong>, val name: String? = null, val note: String? = null, val file: SongFile? = null)
+
+/**
+ * A song's file sent with its card ([Card.file], spec 3.1): sealed on the sender's phone with [key] (32 random bytes,
+ * base64url), kept on KJB's storage at [host] as [fileId] in [parts] until [expiresAt], [size] bytes before sealing, its
+ * audio's [hash] (ContentHasher.full, dupes/DuplicateScan.kt) and extension [ext]. [token] is this friend's own right to
+ * read and acknowledge it; [campId] the Camp it was sent for. A backup keeps the card without [key] and [token] (spec 6).
+ */
+@Serializable
+data class SongFile(
+    val hash: String,
+    val ext: String,
+    val fileId: String,
+    val host: String,
+    val size: Long,
+    val parts: Int,
+    val expiresAt: Long,
+    val key: String? = null,
+    val token: String? = null,
+    val campId: String? = null,
+)
+
+/** Who controls a Camp's player (spec 2.2): only its host, or every member. */
+enum class CampControl { HOST, EVERYONE }
+
+/** Where a Camp's member is, as its host tells the others (spec 2.1): listening along, or stepped out for a while. */
+enum class CampMemberState { LISTENING, STEPPED_OUT }
+
+/** A Camp's member as its state lists them: the [name] the host knows them by, and where they are. */
+data class CampMember(val name: String, val state: CampMemberState)
+
+/** A song a Camp plays next ([Message.CampState.next]), with its audio's [hash]. */
+data class CampSong(val song: CardSong, val hash: String)
+
+/** What a Camp's signal says (spec 2.3): each type with its own extras ([Message.CampSignal]). */
+enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND }
+
+/** What a member's control asks the host's player to do, while everyone controls ([CampSignalType.CONTROL]). */
+enum class CampAction { PLAY, PAUSE, SEEK, NEXT, PREVIOUS }
 
 /** What a friend's player does now: plays, is paused, or stopped (KJB closed, or the queue emptied). */
 enum class NowState { PLAYING, PAUSED, STOPPED }
@@ -50,8 +91,18 @@ sealed interface Message {
      * The friend's [name], sent whenever they set it, and whether yours is the name of another of their friends
      * ([taken]: pick another, so they can tell you apart). The server keeps only the newest one waiting. [self]: who they
      * are ([HuddleState.self], from KJB 4.1; none from an older KJB), so a new invite or join from them is known as theirs.
+     * [push]: their phone's wake-up address (its Firebase token, spec 4), none without one; [level]: what their KJB
+     * speaks ([Messages.LEVEL]; 1 from a KJB before 4.2).
      */
-    data class Profile(override val id: String, override val at: Long, val name: String, val taken: Boolean = false, val self: String? = null) : Message
+    data class Profile(
+        override val id: String,
+        override val at: Long,
+        val name: String,
+        val taken: Boolean = false,
+        val self: String? = null,
+        val push: String? = null,
+        val level: Int = 1,
+    ) : Message
 
     /**
      * What the friend's player does now ([state]), at [positionMs] in [song], told [at]: at each play, pause, resume, skip,
@@ -61,6 +112,52 @@ sealed interface Message {
      * has for the same song.
      */
     data class Now(override val id: String, override val at: Long, val song: CardSong, val state: NowState, val positionMs: Long, val favourite: Boolean = false, val cover: NowCover? = null) : Message
+
+    /**
+     * A Camp's state, from its host to each member (spec 2.3, server kind `camp`, newest only, never acknowledged): the
+     * Camp [campId] at its [seq]th change, [positionMs] in [song] (its audio's [hash], and the [fileId] of the copy the
+     * host sent, if any) at [serverMs] on the server's clock, [playing] or not; none of a song while the host plays a book
+     * or a podcast. The next [next] songs, who controls, whether members add songs ([membersAdd]) and the host sends songs
+     * members lack ([autoSend]), its [members], and [ended] once it is over.
+     */
+    data class CampState(
+        override val id: String,
+        override val at: Long,
+        val campId: String,
+        val seq: Long,
+        val serverMs: Long,
+        val positionMs: Long,
+        val playing: Boolean,
+        val song: CardSong?,
+        val hash: String?,
+        val fileId: String? = null,
+        val next: List<CampSong> = emptyList(),
+        val control: CampControl = CampControl.HOST,
+        val membersAdd: Boolean = false,
+        val autoSend: Boolean = true,
+        val members: List<CampMember> = emptyList(),
+        val ended: Boolean = false,
+    ) : Message
+
+    /**
+     * A Camp's signal (spec 2.3, server kind `signal`, kept until acknowledged): its [type] in the Camp [campId] (none for
+     * a [CampSignalType.RESEND]), with the extras its type takes: an INVITE's [song] and [startedAt]; an ASK_SKIP's
+     * [seq]; an ADD's [song] and [hash]; a NEED's [hash]; a CONTROL's [action] and [positionMs]; a RESEND's [fileId],
+     * [song] and [hash]. One without the extras its type takes does not open.
+     */
+    data class CampSignal(
+        override val id: String,
+        override val at: Long,
+        val campId: String?,
+        val type: CampSignalType,
+        val song: CardSong? = null,
+        val hash: String? = null,
+        val startedAt: Long? = null,
+        val seq: Long? = null,
+        val action: CampAction? = null,
+        val positionMs: Long? = null,
+        val fileId: String? = null,
+    ) : Message
 }
 
 /**
@@ -96,6 +193,12 @@ object Messages {
 
     /** The longest note, in characters. */
     const val NOTE_MAX: Int = 500
+
+    /**
+     * What this KJB speaks, told in its profile, invite link and join ([Message.Profile.level]): 2 from KJB 4.2 (song
+     * files, Camp). Only a friend at 2 or more gets a song's file or a Camp invite.
+     */
+    const val LEVEL: Int = 2
 
     /** A now's cover is cut square to this many pixels a side: a friend's face on the friends row. */
     const val COVER_PX: Int = 96
@@ -223,6 +326,8 @@ object Messages {
                     if (message.favourite) put(FAVOURITE_KEY, JsonPrimitive(true))
                     message.cover?.let { put(COVER_KEY, JsonPrimitive(HuddleCrypto.encode(it.jpeg))) }
                 }
+                is Message.CampState -> put(KIND_KEY, JsonPrimitive(CAMP))
+                is Message.CampSignal -> put(KIND_KEY, JsonPrimitive(SIGNAL))
             }
         },
     ).toString().encodeToByteArray()
@@ -286,6 +391,8 @@ object Messages {
     private const val BYE = "bye"
     private const val PROFILE = "profile"
     private const val NOW = "now"
+    private const val CAMP = "camp"
+    private const val SIGNAL = "signal"
 }
 
 /** [text] trimmed and at most [max] characters, never cutting a character of two halves; null when blank. */

@@ -350,6 +350,8 @@ dependencies {
     implementation(project(":taglib"))
     implementation(libs.glance.appwidget)
     implementation(libs.androidx.profileinstaller)
+    // Huddle's live link to its server (huddle/HuddleSocket.kt).
+    implementation(libs.okhttp)
     // The rules that :baselineprofile records on the phone, saved in src/release/generated/baselineProfiles/.
     baselineProfile(project(":baselineprofile"))
 
@@ -357,6 +359,8 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     // plays.db's SQL on the laptop (stats/PlaysSqlTest.kt).
     testImplementation(libs.sqlite.jdbc)
+    // huddle-server's /ws on the laptop (huddle/HuddleSocketTest.kt).
+    testImplementation(libs.mockwebserver3)
 
     androidTestImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.runner)
