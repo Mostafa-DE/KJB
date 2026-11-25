@@ -171,11 +171,12 @@ internal suspend fun ToastState.hold(context: Context, suggestions: Suggestions,
 
 // Why this?
 
-/** "Autoplay", "Smart shuffle", or nothing: where a suggestion in a queue came from. */
+/** "Autoplay", "Smart shuffle", "Keep this mood", or nothing: where a suggestion in a queue came from. */
 @Composable
 private fun byWords(by: Suggested?): String? = when (by) {
     Suggested.AUTOPLAY -> stringResource(R.string.suggest_autoplay)
     Suggested.SMART_SHUFFLE -> stringResource(R.string.set_smart_shuffle)
+    Suggested.MOOD -> stringResource(R.string.suggest_keep_mood)
     null -> null
 }
 
@@ -295,6 +296,7 @@ internal fun SuggestedLine(ui: PlayerUi, showReasons: Boolean) {
         val mark = when (by) {
             Suggested.AUTOPLAY -> stringResource(R.string.suggest_by_autoplay)
             Suggested.SMART_SHUFFLE -> stringResource(R.string.suggest_by_smart)
+            Suggested.MOOD -> stringResource(R.string.suggest_by_mood)
             null -> stringResource(R.string.suggest_mark)
         }
         Box(contentAlignment = Alignment.Center, modifier = Modifier.heightIn(min = TOUCH).clip(CircleShape).clickable(role = Role.Button) { why = true }) {

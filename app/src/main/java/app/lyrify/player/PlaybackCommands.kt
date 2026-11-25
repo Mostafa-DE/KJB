@@ -23,6 +23,9 @@ data class QueueSource(val kind: SourceKind, val key: String, val name: String)
 /** The Songs tab, whatever its sort and filter: one place (a new order is a new list there). The car's Songs is its own. */
 val SongsTabSource: QueueSource = QueueSource(SourceKind.SONGS, "songs", "")
 
+/** Keep this mood started on a song of a list (KJB 4.2), [name] ("Keep this mood"): one place. */
+fun moodSource(name: String): QueueSource = QueueSource(SourceKind.PICKED, "mood", name)
+
 /** Songs picked by hand (a selection's Play, Play next or Add to queue without a queue), [name] ("3 songs"): one place. */
 fun pickedSource(name: String): QueueSource = QueueSource(SourceKind.PICKED, "picked", name)
 

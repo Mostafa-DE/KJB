@@ -173,6 +173,7 @@ object QueuesJson {
         put(UPDATED_AT_KEY, JsonPrimitive(queue.updatedAt))
         put(STARTED_AT_KEY, JsonPrimitive(queue.startedAt))
         if (queue.smart) put(SMART_KEY, JsonPrimitive(true))
+        queue.mood?.let { put(MOOD_KEY, JsonPrimitive(it)) }
     }
 
     private fun item(item: QueueItem): JsonElement = JsonObject(
@@ -218,6 +219,7 @@ object QueuesJson {
             startedAt = stored.long(STARTED_AT_KEY) ?: stored.long(UPDATED_AT_KEY) ?: 0,
             // Smart shuffle is Shuffle with suggestions: only a shuffled queue has it.
             smart = stored.containsKey(UNSHUFFLED_KEY) && (stored[SMART_KEY] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true,
+            mood = stored[MOOD_KEY]?.text()?.takeIf(String::isNotBlank),
         )
     }
 
@@ -283,6 +285,7 @@ object QueuesJson {
     private const val PLAY_NEXT_KEY: String = "playNext"
     private const val SUGGESTED_KEY: String = "suggested"
     private const val SMART_KEY: String = "smart"
+    private const val MOOD_KEY: String = "mood"
     private const val SUGGESTIONS_KEY: String = "suggestions"
     private const val HUDDLE_KEY: String = "huddle"
     private const val NOT_PLAYED_KEY: String = "notPlayed"
