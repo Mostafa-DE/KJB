@@ -49,6 +49,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -62,7 +63,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -691,60 +695,62 @@ fun PlayerView() {
         }
     }
 
-    PlayerFrame(onClose = close) {
-        Backdrop(ui.item.song.path, ui.song?.ref?.mediaStoreId)
-        Column(
-            Modifier
-                .fillMaxSize()
-                // The queue over it (QueuePanel): the player shrinks back a little as it comes up, and TalkBack stays in it.
-                .graphicsLayer {
-                    if (reduced) return@graphicsLayer
-                    val scale = 1f - QUEUE_BEHIND_SHRINK * queue.share
-                    scaleX = scale
-                    scaleY = scale
-                    transformOrigin = TransformOrigin(0.5f, 0f)
-                }
-                .then(if (queue.shown) Modifier.clearAndSetSemantics { } else Modifier)
-                .statusBarsPadding()
-                .navigationBarsPadding(),
-        ) {
-            PlayerTopBar(ui, shownTitle(ui, settings.library), lyricsShare, tone = makesTone(book), cut = cutsSong(ui.song, book), onClose = close, onRoute = route)
-            Column(Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 4.dp)) {
-                FlipArea(
-                    ui = ui,
-                    // The tour's Synced lyrics step turns the cover to the lyrics while it points at them; the side kept
-                    // stays as the user left it.
-                    showLyrics = showsLyrics(settings.playerUi, bookPart, touring = LocalTour.current?.state?.stop == TourStop.LYRICS),
-                    flips = !bookPart,
-                    onFlip = { lyrics ->
-                        if (lyrics) StatsGraph.interactions(context).lyrics(ui.item.song.path)
-                        scope.launch { store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) } }
-                    },
-                    onSeek = connection::seekTo,
-                    onPlay = connection::play,
-                    // In a book the swipe goes by chapter, as the buttons under it do.
-                    book = bookNow,
-                    onNext = { if (bookNow != null) chapterStep(connection, ui, bookNow, forward = true) else connection.next() },
-                    onPrevious = { if (bookNow != null) chapterStep(connection, ui, bookNow, forward = false) else connection.previous() },
-                    onRoute = route,
-                    modifier = Modifier.weight(1f),
-                )
-                TitleAndLinks(ui, settings.library, bookNow, lyricsShare, route) { chapterSheet = true }
-                // A friend playing this song, or its artist, now (Huddle).
-                ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
-                SuggestedLine(ui, settings.suggestions.showReasons)
-                PlayerChips(ui, extras)
-                Spacer(Modifier.height(LINKS_GAP))
-                PartHandles(ui, extras)
-                ProgressBar(ui, onSeek = connection::seekTo, marks = { BarMarks(ui); ChapterTicks(ui) })
-                QueueSwipe(ui, settings.library, queue) {
-                    MainRow(ui, settings, connection, bookNow)
-                    SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
+    Box(Modifier.fillMaxSize()) {
+        PlayerFrame(onClose = close) {
+            Backdrop(ui.item.song.path, ui.song?.ref?.mediaStoreId)
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    // The queue over it (QueuePanel): the player shrinks back a little as it comes up, and TalkBack stays in it.
+                    .graphicsLayer {
+                        if (reduced) return@graphicsLayer
+                        val scale = 1f - QUEUE_BEHIND_SHRINK * queue.share
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(0.5f, 0f)
+                    }
+                    .then(if (queue.shown) Modifier.clearAndSetSemantics { } else Modifier)
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+            ) {
+                PlayerTopBar(ui, shownTitle(ui, settings.library), lyricsShare, tone = makesTone(book), cut = cutsSong(ui.song, book), onClose = close, onRoute = route)
+                Column(Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 4.dp)) {
+                    FlipArea(
+                        ui = ui,
+                        // The tour's Synced lyrics step turns the cover to the lyrics while it points at them; the side kept
+                        // stays as the user left it.
+                        showLyrics = showsLyrics(settings.playerUi, bookPart, touring = LocalTour.current?.state?.stop == TourStop.LYRICS),
+                        flips = !bookPart,
+                        onFlip = { lyrics ->
+                            if (lyrics) StatsGraph.interactions(context).lyrics(ui.item.song.path)
+                            scope.launch { store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) } }
+                        },
+                        onSeek = connection::seekTo,
+                        onPlay = connection::play,
+                        // In a book the swipe goes by chapter, as the buttons under it do.
+                        book = bookNow,
+                        onNext = { if (bookNow != null) chapterStep(connection, ui, bookNow, forward = true) else connection.next() },
+                        onPrevious = { if (bookNow != null) chapterStep(connection, ui, bookNow, forward = false) else connection.previous() },
+                        onRoute = route,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TitleAndLinks(ui, settings.library, bookNow, lyricsShare, route) { chapterSheet = true }
+                    // A friend playing this song, or its artist, now (Huddle).
+                    ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
+                    SuggestedLine(ui, settings.suggestions.showReasons)
+                    PlayerChips(ui, extras)
+                    Spacer(Modifier.height(LINKS_GAP))
+                    PartHandles(ui, extras)
+                    ProgressBar(ui, onSeek = connection::seekTo, marks = { BarMarks(ui); ChapterTicks(ui) })
+                    QueueSwipe(ui, settings.library, queue) {
+                        MainRow(ui, settings, connection, bookNow)
+                        SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
+                    }
                 }
             }
+            // The message floats down from under the top bar, over the cover, as the prototype's does; the controls stay clear.
+            ToastSlot(Modifier.statusBarsPadding().padding(top = PLAYER_BAR + 6.dp).padding(horizontal = 12.dp), float = ToastFloat.DOWN)
         }
-        // The message floats down from under the top bar, over the cover, as the prototype's does; the controls stay clear.
-        ToastSlot(Modifier.statusBarsPadding().padding(top = PLAYER_BAR + 6.dp).padding(horizontal = 12.dp), float = ToastFloat.DOWN)
         QueuePanel(queue) { QueueSheet(onClose = queue::close) }
     }
     if (chapterSheet) ChapterSheet(ui) { chapterSheet = false }
@@ -767,15 +773,18 @@ internal fun QueueSwipe(ui: PlayerUi, names: LibrarySettings, queue: QueueDrag, 
     val window = LocalWindowInfo.current
     val navigation = WindowInsets.navigationBars
     val gestures = WindowInsets.mandatorySystemGestures
-    val origin = remember { Kept(Offset.Zero) }
+    val place = remember { Kept<LayoutCoordinates?>(null) }
     Column(
         Modifier
-            .onGloballyPositioned { origin.value = it.positionInWindow() }
+            .onGloballyPositioned { place.value = it }
             .pointerInput(queue) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val systemTop = systemBottomTop(window.containerSize.height.toFloat(), navigation.getBottom(this).toFloat(), gestures.getBottom(this).toFloat())
-                    val landedY = origin.value.y + down.position.y
+                    // The finger read in the window, where the panel is drawn: the player under it shrinks back as the
+                    // queue comes up, so a move read here would run ahead of the finger (review 2026-11-26).
+                    val landedY = place.value?.localToWindow(down.position)?.y ?: down.position.y
+                    var lastY = landedY
                     queue.land(down, inEdge = false)
                     var moved = Offset.Zero
                     var mine = SheetDrag.WAIT
@@ -783,6 +792,7 @@ internal fun QueueSwipe(ui: PlayerUi, names: LibrarySettings, queue: QueueDrag, 
                         val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                         queue.track(change)
                         if (!change.pressed) break
+                        val y = place.value?.localToWindow(change.position)?.y ?: change.position.y
                         if (mine == SheetDrag.WAIT) {
                             // Taken first by something under it (a seek button held): theirs to the lift.
                             if (change.isConsumed) {
@@ -791,11 +801,12 @@ internal fun QueueSwipe(ui: PlayerUi, names: LibrarySettings, queue: QueueDrag, 
                                 moved += change.positionChange()
                                 mine = queueSwipe(moved.x / density, moved.y / density, landedY, systemTop)
                                 // Taken: the queue comes up from where the finger is, the lock's 12 dp included.
-                                if (mine == SheetDrag.TAKE) queue.follow(moved.y)
+                                if (mine == SheetDrag.TAKE) queue.follow(y - landedY)
                             }
                         } else {
-                            queue.follow(change.positionChangeIgnoreConsumed().y)
+                            queue.follow(y - lastY)
                         }
+                        lastY = y
                         if (mine == SheetDrag.TAKE) change.consume()
                     }
                     if (mine == SheetDrag.TAKE) queue.lift(DRAG_FLING_DP.dp.toPx())
@@ -840,9 +851,11 @@ internal fun QueueSwipe(ui: PlayerUi, names: LibrarySettings, queue: QueueDrag, 
  * The queue over the player ([QueueDrag], user feedback 2026-11-26 item 134; mockup player/preview-player-queue-v1.html,
  * .qpanel): a panel from under the status bar to above the navigation bar, 8 dp in, that follows the finger up from the
  * player's bottom part ([QueueSwipe]) and down from its top or its list at its top, over the player dimmed behind it.
- * Shut, nothing of it is drawn or composed but the room it measures ([QueueDrag.anchor]); shown, it takes every touch
- * over the player, back and a tap above it shut it, and TalkBack finds a pane named Queue with a dismiss. [content]
- * fills it under its handle.
+ * Drawn beside the player's frame ([PlayerFrame]), never in it, so the player's own drag down and its lists never see a
+ * finger on the queue. Shut, nothing of it is drawn or composed but the room it measures ([QueueDrag.anchor]); shown, the
+ * dim takes every touch off the panel and a tap on it shuts it (.qdim), as back does; a finger landing in Android's
+ * bottom gesture area ([systemBottomTop]) never moves it (items 120 and 121), and TalkBack goes to its handle in a pane
+ * named Queue with a dismiss. [content] fills it under its handle.
  */
 @Composable
 internal fun QueuePanel(queue: QueueDrag, content: @Composable () -> Unit) {
@@ -853,42 +866,61 @@ internal fun QueuePanel(queue: QueueDrag, content: @Composable () -> Unit) {
     val chrome = LocalChromeColors.current
     val colors = MaterialTheme.colorScheme
     val pane = stringResource(R.string.queue_title)
-    Column(
+    val window = LocalWindowInfo.current
+    val navigation = WindowInsets.navigationBars
+    val gestures = WindowInsets.mandatorySystemGestures
+    val place = remember { Kept<LayoutCoordinates?>(null) }
+    // What TalkBack had on the player (the Next strip, the Queue button) leaves its tree as the queue shows.
+    val handle = remember { FocusRequester() }
+    LaunchedEffect(Unit) { handle.requestFocus() }
+    Box(
         Modifier
             .fillMaxSize()
             .drawBehind { drawRect(chrome.scrim, alpha = queue.share) }
+            .clickable(interactionSource = null, indication = null, onClickLabel = stringResource(R.string.queue_close), onClick = queue::close),
+    )
+    Column(
+        Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
+            .padding(top = QUEUE_GAP)
+            .padding(horizontal = QUEUE_GAP)
+            .navigationBarsPadding()
+            .padding(bottom = QUEUE_GAP)
+            .graphicsLayer { translationY = queue.state.offset.takeUnless { it.isNaN() } ?: size.height }
+            .onGloballyPositioned { place.value = it }
             .nestedScroll(queue.lists)
-            .pointerInput(queue) { dragsDown(queue, edge = { false }, letGo = { queue.lift(DRAG_FLING_DP.dp.toPx()) }) },
+            .pointerInput(queue) {
+                dragsDown(
+                    queue,
+                    edge = { at ->
+                        val y = place.value?.localToWindow(at)?.y ?: at.y
+                        y >= systemBottomTop(window.containerSize.height.toFloat(), navigation.getBottom(this).toFloat(), gestures.getBottom(this).toFloat())
+                    },
+                    letGo = { queue.lift(DRAG_FLING_DP.dp.toPx()) },
+                )
+            }
+            .shadow(16.dp, RoundedCornerShape(32.dp), ambientColor = chrome.shadow, spotColor = chrome.shadow)
+            .background(chrome.sheet, RoundedCornerShape(32.dp))
+            .semantics {
+                paneTitle = pane
+                dismiss {
+                    queue.close()
+                    true
+                }
+            },
     ) {
-        // Above it, a tap shuts it (.qdim).
         Box(
             Modifier
-                .fillMaxWidth()
-                .clickable(interactionSource = null, indication = null, onClickLabel = stringResource(R.string.queue_close), onClick = queue::close)
-                .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
-                .padding(top = QUEUE_GAP),
+                .align(Alignment.CenterHorizontally)
+                .focusRequester(handle)
+                .focusable()
+                .semantics { contentDescription = pane }
+                .padding(vertical = 12.dp)
+                .size(36.dp, 4.dp)
+                .background(colors.onSurfaceVariant.copy(alpha = 0.4f), CircleShape),
         )
-        Column(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = QUEUE_GAP)
-                .navigationBarsPadding()
-                .padding(bottom = QUEUE_GAP)
-                .graphicsLayer { translationY = queue.state.offset.takeUnless { it.isNaN() } ?: size.height }
-                .shadow(16.dp, RoundedCornerShape(32.dp), ambientColor = chrome.shadow, spotColor = chrome.shadow)
-                .background(chrome.sheet, RoundedCornerShape(32.dp))
-                .semantics {
-                    paneTitle = pane
-                    dismiss {
-                        queue.close()
-                        true
-                    }
-                },
-        ) {
-            Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 12.dp).size(36.dp, 4.dp).background(colors.onSurfaceVariant.copy(alpha = 0.4f), CircleShape))
-            CompositionLocalProvider(LocalContentColor provides colors.onSurface, content = content)
-        }
+        CompositionLocalProvider(LocalContentColor provides colors.onSurface, content = content)
     }
 }
 
@@ -1163,13 +1195,17 @@ internal class QueueDrag(private val scope: CoroutineScope) : DownDrag() {
     /** Opens it (the Next strip tapped, the Queue button). */
     fun open() = settle(open = true, velocity = 0f)
 
-    /** Shuts it (back, a tap above it, a song's page opened from it). */
+    /** Shuts it (back, a tap on the dim around it, a song's page opened from it). */
     fun close() = settle(open = false, velocity = 0f)
 
-    private fun settle(open: Boolean, velocity: Float) {
+    /**
+     * Settles open or shut from where it is, at [velocity] px/s (down positive), on [Motion.close]. Flung hard at an
+     * anchor the spring would run past it and back; the panel stops there instead, never above open nor below shut.
+     */
+    fun settle(open: Boolean, velocity: Float) {
         scope.launch {
             state.anchoredDrag(open) { anchors, target ->
-                animate(state.requireOffset(), anchors.positionOf(target), velocity, Motion.close()) { value, speed -> dragTo(value, speed) }
+                animate(state.requireOffset(), anchors.positionOf(target), velocity, Motion.close()) { value, speed -> dragTo(value.coerceIn(0f, most), speed) }
             }
         }
     }
@@ -1889,7 +1925,7 @@ private val PLAYER_BAR = 64.dp
 private val NEXT_STRIP = 26.dp
 
 /** How much the player shrinks back behind the queue open (.pbody, 6%). */
-private const val QUEUE_BEHIND_SHRINK = 0.06f
+internal const val QUEUE_BEHIND_SHRINK = 0.06f
 
 /** The queue's panel's room from the status bar, the screen's sides and the navigation bar (.qpanel, 8 px). */
 private val QUEUE_GAP = 8.dp

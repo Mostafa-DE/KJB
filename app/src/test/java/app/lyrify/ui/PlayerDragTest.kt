@@ -1,11 +1,13 @@
 package app.lyrify.ui
 
+import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -199,6 +201,42 @@ class PlayerDragTest {
         queue.follow(9000f)
         runCurrent()
         assertEquals(2000f, queue.state.offset, 0f)
+    }
+
+    @Test
+    fun `flung hard up from near open, the queue settles open on a spring that never runs past it`() = runTest {
+        // Review 2026-11-26: the spring took the finger's speed straight through dragTo, so a hard fling ran the panel
+        // past open (above where it shows whole) and back. Critically damped from 300 px at 12,500 px/s it would dip
+        // about 48 px past 0.
+        val seen = mutableListOf<Float>()
+        lateinit var queue: QueueDrag
+        val clock = object : MonotonicFrameClock {
+            var now = 0L
+
+            override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+                now += 16_000_000L
+                return onFrame(now).also { seen += queue.state.offset }
+            }
+        }
+        queue = QueueDrag(CoroutineScope(backgroundScope.coroutineContext + clock))
+        queue.anchor(2000f)
+        runCurrent()
+        queue.follow(-1700f)
+        runCurrent()
+        queue.settle(open = true, velocity = -12_500f)
+        runCurrent()
+        assertTrue(queue.state.currentValue)
+        assertEquals(0f, queue.state.offset, 0f)
+        assertTrue("ran past open: ${seen.min()}", seen.min() >= 0f)
+        // Flung hard down from near shut, it never goes below shut either.
+        seen.clear()
+        queue.follow(1700f)
+        runCurrent()
+        queue.settle(open = false, velocity = 12_500f)
+        runCurrent()
+        assertFalse(queue.state.currentValue)
+        assertEquals(2000f, queue.state.offset, 0f)
+        assertTrue("ran past shut: ${seen.max()}", seen.max() <= 2000f)
     }
 
     @Test

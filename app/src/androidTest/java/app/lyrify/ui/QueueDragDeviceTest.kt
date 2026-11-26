@@ -3,6 +3,7 @@ package app.lyrify.ui
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,12 +20,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.TouchInjectionScope
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -78,15 +85,30 @@ class QueueDragDeviceTest {
                 CompositionLocalProvider(LocalToasts provides remember { ToastState() }) {
                     val scope = rememberCoroutineScope()
                     val drag = remember(scope) { QueueDrag(scope).also { queue = it } }
-                    PlayerFrame(onClose = { closed++ }) {
-                        Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), verticalArrangement = Arrangement.Bottom) {
-                            Text(TITLE, Modifier.fillMaxWidth().weight(1f).padding(vertical = 16.dp))
-                            QueueSwipe(ui, LibrarySettings(), drag) {
-                                Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                                    SeekJump(R.drawable.ic_replay_10, BACK) { jumps++ }
-                                    RoundButton(R.drawable.ic_skip_previous_fill, PREVIOUS, size = 56.dp) { taps++ }
-                                    RoundButton(R.drawable.ic_skip_next_fill, NEXT, size = 56.dp) { taps++ }
-                                    SeekJump(R.drawable.ic_forward_10, FORWARD) { jumps++ }
+                    // As PlayerView draws them: the queue beside the player's frame, over it.
+                    Box(Modifier.fillMaxSize()) {
+                        PlayerFrame(onClose = { closed++ }) {
+                            Column(
+                                Modifier
+                                    .fillMaxSize()
+                                    // Shrinking back behind the queue as PlayerView's does: a finger on it is read where it is on the screen.
+                                    .graphicsLayer {
+                                        val scale = 1f - QUEUE_BEHIND_SHRINK * drag.share
+                                        scaleX = scale
+                                        scaleY = scale
+                                        transformOrigin = TransformOrigin(0.5f, 0f)
+                                    }
+                                    .padding(horizontal = 24.dp),
+                                verticalArrangement = Arrangement.Bottom,
+                            ) {
+                                Text(TITLE, Modifier.fillMaxWidth().weight(1f).padding(vertical = 16.dp))
+                                QueueSwipe(ui, LibrarySettings(), drag) {
+                                    Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                        SeekJump(R.drawable.ic_replay_10, BACK) { jumps++ }
+                                        RoundButton(R.drawable.ic_skip_previous_fill, PREVIOUS, size = 56.dp) { taps++ }
+                                        RoundButton(R.drawable.ic_skip_next_fill, NEXT, size = 56.dp) { taps++ }
+                                        SeekJump(R.drawable.ic_forward_10, FORWARD) { jumps++ }
+                                    }
                                 }
                             }
                         }
@@ -276,6 +298,36 @@ class QueueDragDeviceTest {
         }
     }
 
+    @Test
+    fun aTapOnTheDimBesideTheOpenQueueShutsIt() {
+        // Review 2026-11-26: only the strip above it shut it; .qdim shuts it on a tap anywhere off the panel.
+        player()
+        opened()
+        compose.onRoot().performTouchInput { click(Offset(2f, centerY)) }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertFalse(queue.state.currentValue)
+            assertEquals(0, closed)
+        }
+    }
+
+    @Test
+    fun aTapOnTheOpenQueuesHandleLeavesItOpen() {
+        player()
+        opened()
+        compose.onRoot().performTouchInput { click(handle()) }
+        compose.waitForIdle()
+        compose.runOnIdle { assertTrue(queue.state.currentValue) }
+    }
+
+    @Test
+    fun theQueueOpenedTakesTalkBacksFocusOnItsHandleNamedQueue() {
+        // Review 2026-11-26: the strip or Queue button focused left the tree and focus went nowhere.
+        player()
+        opened()
+        compose.onNode(isFocused()).assert(hasContentDescription(PANE))
+    }
+
     // Android's bottom area, the buttons and the player's own drag (PQ1, items 87, 120 and 121)
 
     @Test
@@ -296,6 +348,30 @@ class QueueDragDeviceTest {
             assertFalse(queue.state.currentValue)
             assertEquals(shut, queue.state.offset, 0.5f)
             assertFalse(queue.shown)
+            assertEquals(0, closed)
+        }
+    }
+
+    @Test
+    fun aFingerLandingInAndroidsBottomGestureAreaNeverMovesTheOpenQueue() {
+        // Review 2026-11-26: the open queue's drag took a finger there (rules 120 and 121).
+        compose.runOnUiThread { compose.activity.enableEdgeToEdge() }
+        player()
+        val insets = compose.runOnIdle { ViewCompat.getRootWindowInsets(compose.activity.window.decorView) }
+        val bottom = insets?.getInsets(WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.mandatorySystemGestures())?.bottom ?: 0
+        assumeTrue(bottom > 2)
+        opened()
+        val shut = shut()
+        compose.onRoot().performTouchInput {
+            down(Offset(centerX, height - 2f))
+            steps(Offset(centerX, height - 2f), Offset(centerX, height - 2f + shut * 0.6f))
+            advanceEventTime(300)
+            up()
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertTrue(queue.state.currentValue)
+            assertEquals(0f, queue.state.offset, 0.5f)
             assertEquals(0, closed)
         }
     }
