@@ -355,12 +355,12 @@ internal fun rememberNow(everyMs: Long = TICK_MS): State<Long> {
 internal fun rememberCardMatcher(): CardMatcher? {
     val context = LocalContext.current
     val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
-    val links by remember { Downloads.state.map { ui -> ui.items.filter { it.card != null && it.state is DownloadState.Done } to ui.answers }.distinctUntilChanged() }
+    val cardLinks by remember { Downloads.state.map { ui -> ui.items.filter { it.card != null && it.state is DownloadState.Done } to ui.answers }.distinctUntilChanged() }
         .collectAsStateWithLifecycle(emptyList<DownloadItem>() to emptyList())
     LaunchedEffect(Unit) { Downloads.load(context) }
-    return produceState<CardMatcher?>(null, library, links) {
+    return produceState<CardMatcher?>(null, library, cardLinks) {
         val songs = (library as? LibraryState.Ready)?.library?.songs ?: return@produceState
-        value = withContext(Dispatchers.Default) { CardMatcher(songs, links.first, links.second) }
+        value = withContext(Dispatchers.Default) { CardMatcher(songs, cardLinks.first, cardLinks.second) }
     }.value
 }
 

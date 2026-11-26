@@ -592,7 +592,7 @@ class HuddleScreenTest {
         assertTrue(downloads.contains("kind, height, quality, card = card)"))
         assertTrue(downloads.contains("kind, height, quality, playlist.title)"))
         // Friends' songs are matched again, off the main thread, when the library is read again or a download ends.
-        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("produceState<CardMatcher?>(null, library, links)"))
+        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("produceState<CardMatcher?>(null, library, cardLinks)"))
     }
 
     @Test
@@ -606,7 +606,11 @@ class HuddleScreenTest {
         assertTrue(sheets.contains("Downloads.answer(context, play.song, offer.song.path, true)"))
         assertTrue(history.contains("Downloads.answer(context, play.song, song.path, true)"))
         assertTrue(history.contains("Downloads.answer(context, play.song, song.path, false)"))
+        // Only the No button says No: back or a tap outside closes the question and asks again next time (Grok review).
+        assertTrue(File("src/main/java/app/lyrify/ui/Components.kt").readText().contains("LyrifyButton(dismiss, { exit.leave(onDismissButton) }"))
+        assertTrue(history.contains("onDismiss = { asking = null },\n            onDismissButton = {"))
+        assertTrue(sheets.contains("onDismiss = { asking = null },\n                onDismissButton = {"))
         // The cards look again once an answer is kept.
-        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("CardMatcher(songs, links.first, links.second)"))
+        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("CardMatcher(songs, cardLinks.first, cardLinks.second)"))
     }
 }

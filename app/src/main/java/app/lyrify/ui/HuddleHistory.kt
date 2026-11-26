@@ -371,7 +371,8 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                 Downloads.answer(context, play.song, song.path, true)
                 playIt(context, song, play, name, player)
             },
-            onDismiss = {
+            onDismiss = { asking = null },
+            onDismissButton = {
                 asking = null
                 Downloads.answer(context, play.song, song.path, false)
             },

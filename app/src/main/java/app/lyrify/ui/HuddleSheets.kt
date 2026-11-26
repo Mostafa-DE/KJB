@@ -415,7 +415,8 @@ private fun ReceivedSheet(
                     say(at, maybe.song, true)
                     asking = null
                 },
-                onDismiss = {
+                onDismiss = { asking = null },
+                onDismissButton = {
                     say(at, maybe.song, false)
                     asking = null
                 },

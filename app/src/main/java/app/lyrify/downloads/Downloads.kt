@@ -243,14 +243,20 @@ data class DownloadsMemory(val settings: DownloadSettings = DownloadSettings(), 
         return items.filter { it.key == key && it.active }.map { it.key }.toSet() + playlist?.rest(items).orEmpty()
     }
 
-    /** Every download under way, and the newest [HISTORY] of the rest (VidGrab kept 200 in its Finished list). */
+    /**
+     * Every download under way, and the newest [HISTORY] of the rest (VidGrab kept 200 in its Finished list); the newest
+     * [ANSWERS] answers.
+     */
     fun capped(): DownloadsMemory {
         val kept = items.filterNot { it.active }.sortedByDescending { it.addedAt }.take(HISTORY).toSet()
-        return copy(items = items.filter { it.active || it in kept })
+        return copy(items = items.filter { it.active || it in kept }, answers = answers.take(ANSWERS))
     }
 
     companion object {
         const val HISTORY: Int = 200
+
+        /** The answers to "Is this the song?" kept, the newest: one for each song friends sent, for years. */
+        const val ANSWERS: Int = 1000
     }
 }
 

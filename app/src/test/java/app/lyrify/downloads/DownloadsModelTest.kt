@@ -256,8 +256,10 @@ class DownloadsModelTest {
 
         assertEquals(listOf(CardAnswer(card, "Music/a.mp3", yes = true), CardAnswer(card, "Music/b.mp3", yes = true)), memory.answers)
         assertEquals(memory, DownloadsJson.decode(DownloadsJson.encode(memory)))
-        // The list's cap and Cancel leave them.
+        // The list's cap and Cancel leave them; their own keeps the newest.
         assertEquals(memory.answers, memory.capped().answers)
+        val many = (1..DownloadsMemory.ANSWERS + 5).fold(DownloadsMemory()) { kept, at -> kept.answered(card, "Music/$at.mp3", yes = false) }
+        assertEquals((DownloadsMemory.ANSWERS + 5 downTo 6).map { "Music/$it.mp3" }, many.capped().answers.map { it.path })
         // A downloads.json from before KJB 4.2 has none.
         assertEquals(emptyList<CardAnswer>(), DownloadsJson.decode("""{"version":1,"settings":{},"items":[]}""").answers)
     }

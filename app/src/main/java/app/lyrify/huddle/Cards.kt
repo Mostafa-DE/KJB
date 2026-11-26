@@ -338,8 +338,8 @@ class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList()
             answers.asReversed().filter { it.yes }.mapNotNull { answer -> files[answer.path]?.let { answer.song to it } }
     }
 
-    /** Each friend's song and the copy a No to "Is this the song?" said it is not: never offered for it again (item 142). */
-    private val notIt: Set<Pair<CardSong, String>> = answers.filterNot { it.yes }.mapTo(HashSet()) { it.song to it.path }
+    /** Each friend's song and the copies a No to "Is this the song?" said it is not: never offered for it again (item 142). */
+    private val notIt: Map<CardSong, Set<String>> = answers.filterNot { it.yes }.groupBy({ it.song }, { it.path }).mapValues { it.value.toSet() }
 
     /** Each song under the titles a video's title and tags may give it ([names]), with the artist that goes with each. */
     private val byName: Map<String, List<Pair<String?, Song>>> =
@@ -352,18 +352,20 @@ class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList()
      * but a remaster or an edition, or what a video adds ([videos], [same]); else a maybe without the album, then by its title and
      * artist at any length, the nearest of several ([SongMatcher.nearest]: your copy of it, user 2026-11-25), then as a
      * video saved from YouTube names it, then without the artist (hd-research-check.md U7), else missing (Search on
-     * YouTube). A maybe the user said No to ([notIt]) is missing.
+     * YouTube). A copy the user said No to ([notIt]) is never it, in any pass: the next one is asked about.
      */
     fun match(song: CardSong): Match {
         saved[song]?.let { return Match.Found(it) }
-        fun find(artist: String?, album: String?): Song? = listOf(kjb, matcher).firstNotNullOfOrNull { it.find(ImportSong(location = song.title, path = null, title = song.title, artist = artist, album = album, durationMs = song.durationMs)) }
+        val no = notIt[song].orEmpty()
+        fun find(artist: String?, album: String?): Song? =
+            listOf(kjb, matcher).firstNotNullOfOrNull { it.find(ImportSong(location = song.title, path = null, title = song.title, artist = artist, album = album, durationMs = song.durationMs))?.takeUnless { found -> found.path in no } }
         find(song.artist, song.album)?.let { return Match.Found(it) }
-        val videos = videos(song)
+        val videos = videos(song).filterNot { it.path in no }
         videos.filter { same(song, it) }.let { fits -> fits.singleOrNull() ?: fits.filter(::inKjb).singleOrNull() }?.let { return Match.Found(it) }
         return (
-            find(song.artist, null) ?: song.artist?.let { artist -> listOf(kjb, matcher).firstNotNullOfOrNull { it.nearest(song.title, artist, song.durationMs) } }
+            find(song.artist, null) ?: song.artist?.let { artist -> listOf(kjb, matcher).firstNotNullOfOrNull { it.nearest(song.title, artist, song.durationMs, no) } }
                 ?: videos.firstOrNull() ?: find(null, null)
-            )?.takeUnless { song to it.path in notIt }?.let { Match.Maybe(it) } ?: Match.Missing
+            )?.let { Match.Maybe(it) } ?: Match.Missing
     }
 
     /**

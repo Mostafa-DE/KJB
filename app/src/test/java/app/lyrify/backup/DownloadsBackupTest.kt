@@ -7,7 +7,9 @@ import app.lyrify.backup.BackupFixtures.download
 import app.lyrify.backup.BackupFixtures.downloads
 import app.lyrify.backup.BackupFixtures.entries
 import app.lyrify.backup.BackupFixtures.lantern
+import app.lyrify.backup.BackupFixtures.library
 import app.lyrify.backup.BackupFixtures.moved
+import app.lyrify.backup.BackupFixtures.newBell
 import app.lyrify.backup.BackupFixtures.newLantern
 import app.lyrify.backup.BackupFixtures.newLibrary
 import app.lyrify.backup.BackupFixtures.snapshot
@@ -129,6 +131,23 @@ class DownloadsBackupTest {
         val taken = MemoryStores()
         runBlocking { RestorePlan(contents(bytes), listOf(moved(bell, lantern.path, bell.durationMs))).apply(setOf(Section.DOWNLOADS), taken, newId) }
         assertEquals(listOf(no), taken.downloads.answers)
+    }
+
+    @Test
+    fun `an answer on any song of the library, saved from YouTube or not, comes back on its file, on this phone or a new one (Grok review)`() {
+        val yes = CardAnswer(CardSong("Tide Bell", "Kit Calloway", "Harbour Glass", 185_000), bell.path, yes = true)
+        // A backup of Downloads alone, so no other part names that song.
+        val bytes = zip(BackupSnapshot(downloads = DownloadsMemory(answers = listOf(yes))))
+        val same = MemoryStores()
+        val new = MemoryStores()
+
+        runBlocking {
+            RestorePlan(contents(bytes), library).apply(setOf(Section.DOWNLOADS), same, newId)
+            RestorePlan(contents(bytes), newLibrary).apply(setOf(Section.DOWNLOADS), new, newId)
+        }
+
+        assertEquals(listOf(yes), same.downloads.answers)
+        assertEquals(listOf(yes.copy(path = newBell.path)), new.downloads.answers)
     }
 
     @Test
