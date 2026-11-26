@@ -6,6 +6,8 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Test
 
 /**
@@ -130,16 +132,73 @@ class PlayerDragTest {
         assertEquals(SheetDrag.LEAVE, queueSwipe(dx = 0f, dy = 0f, landedY = 2390f, systemTop = top))
     }
 
+    // The queue follows the finger (PQ2, user feedback 2026-11-26 item 134): its panel rises with the finger pixel for
+    // pixel and settles open or shut on release, by where it is and how fast it was let go.
+
     @Test
-    fun `let go, the queue opens once pulled up far enough or flung up, else the strip settles back`() {
-        val open = 140f
+    fun `the queue's panel rests open at 0 and shut its own height down, its top at the window's foot`() {
+        val anchors = queueAnchors(closed = 2000f)
+        assertEquals(0f, anchors.positionOf(true), 0f)
+        assertEquals(2000f, anchors.positionOf(false), 0f)
+        assertEquals(true, anchors.closestAnchor(999f))
+        assertEquals(false, anchors.closestAnchor(1001f))
+    }
+
+    @Test
+    fun `how open the queue is goes with its panel, from shut to open, and is shut before it is laid out`() {
+        assertEquals(0f, queueShare(offset = 2000f, closed = 2000f), 0f)
+        assertEquals(1f, queueShare(offset = 0f, closed = 2000f), 0f)
+        assertEquals(0.25f, queueShare(offset = 1500f, closed = 2000f), 0.0001f)
+        assertEquals(0.5f, queueShare(offset = 1000f, closed = 2000f), 0.0001f)
+        // Nothing laid out yet (no anchors: the offset is NaN, or nothing to go): shut.
+        assertEquals(0f, queueShare(offset = Float.NaN, closed = 2000f), 0f)
+        assertEquals(0f, queueShare(offset = 0f, closed = 0f), 0f)
+        assertEquals(0f, queueShare(offset = Float.NaN, closed = Float.NaN), 0f)
+    }
+
+    @Test
+    fun `let go slowly, the queue settles open past half way up and shut short of it`() {
+        val closed = 2000f
         val fling = 2400f
-        assertFalse(queueOpens(pulled = 139f, velocity = 0f, open = open, fling = fling))
-        assertTrue(queueOpens(pulled = 140f, velocity = 0f, open = open, fling = fling))
-        assertTrue(queueOpens(pulled = 40f, velocity = -2500f, open = open, fling = fling))
-        // Brought back down before the lift: a flick up from there leaves it shut, and so does a flick down.
-        assertFalse(queueOpens(pulled = 0f, velocity = -2500f, open = open, fling = fling))
-        assertFalse(queueOpens(pulled = 60f, velocity = 2500f, open = open, fling = fling))
+        assertTrue(queueSettlesOpen(offset = 999f, closed = closed, velocity = 0f, fling = fling))
+        assertFalse(queueSettlesOpen(offset = 1001f, closed = closed, velocity = 0f, fling = fling))
+        // A slow drift either way still goes by where it is.
+        assertTrue(queueSettlesOpen(offset = 900f, closed = closed, velocity = 2000f, fling = fling))
+        assertFalse(queueSettlesOpen(offset = 1100f, closed = closed, velocity = -2000f, fling = fling))
+        assertTrue(queueSettlesOpen(offset = 0f, closed = closed, velocity = 0f, fling = fling))
+        assertFalse(queueSettlesOpen(offset = closed, closed = closed, velocity = 0f, fling = fling))
+    }
+
+    @Test
+    fun `flung up the queue opens from anywhere, flung down it shuts from anywhere`() {
+        val closed = 2000f
+        val fling = 2400f
+        assertTrue(queueSettlesOpen(offset = 1900f, closed = closed, velocity = -2500f, fling = fling))
+        assertFalse(queueSettlesOpen(offset = 100f, closed = closed, velocity = 2500f, fling = fling))
+    }
+
+    @Test
+    fun `the queue's panel follows the finger pixel for pixel, never past open nor below shut`() = runTest {
+        val queue = QueueDrag(backgroundScope)
+        queue.anchor(2000f)
+        runCurrent()
+        assertEquals(2000f, queue.state.offset, 0f)
+        // Up from the strip: the lock's 13 px, then each move as it comes.
+        queue.follow(-13f)
+        runCurrent()
+        assertEquals(1987f, queue.state.offset, 0f)
+        queue.follow(-400f)
+        runCurrent()
+        assertEquals(1587f, queue.state.offset, 0f)
+        queue.follow(150f)
+        runCurrent()
+        assertEquals(1737f, queue.state.offset, 0f)
+        queue.follow(-5000f)
+        runCurrent()
+        assertEquals(0f, queue.state.offset, 0f)
+        queue.follow(9000f)
+        runCurrent()
+        assertEquals(2000f, queue.state.offset, 0f)
     }
 
     @Test

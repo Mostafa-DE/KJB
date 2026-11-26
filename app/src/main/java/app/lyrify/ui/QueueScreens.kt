@@ -58,14 +58,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -75,14 +72,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -96,9 +90,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -932,15 +924,15 @@ private fun NameDialog(title: String, field: String, start: String, confirm: Str
 }
 
 /**
- * The Queue sheet, from the player: the queue's name and where it is ("12 of 48") with "All queues", then the list,
- * opening with the current song marked and in view; at the foot ([QueueSheetFoot]), pinned whatever the list's scroll,
- * "Save as playlist" and the other queues ([OtherQueues], as the Queues page lists them; each opens that queue's page,
- * and none shows without one). A lazy list in a sheet of its own, as LyrifySheet draws it: a queue may hold the whole
- * library. A window of its own, so it hosts its songs' double taps itself ([doubleTapHost]).
+ * The Queue sheet, in the player's queue panel ([QueuePanel], which follows the finger; PQ2): the queue's name and
+ * where it is ("12 of 48") with "All queues", then the list, opening with the current song marked and in view; at the
+ * foot ([QueueSheetFoot]), pinned whatever the list's scroll, "Save as playlist" and the other queues ([OtherQueues], as
+ * the Queues page lists them; each opens that queue's page, and none shows without one). A lazy list: a queue may hold
+ * the whole library. It hosts its songs' double taps itself ([doubleTapHost]).
+ * [onClose] shuts the panel.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun QueueSheet(onDismiss: () -> Unit) {
+fun QueueSheet(onClose: () -> Unit) {
     // The rows sit on the sheet colour (.qin).
     val sheetSurface = LocalChromeColors.current.sheet
     val nav = LocalNavigator.current
@@ -952,77 +944,51 @@ fun QueueSheet(onDismiss: () -> Unit) {
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val suggestions = rememberSuggestions()
-    val chrome = LocalChromeColors.current
     val colors = MaterialTheme.colorScheme
     var saving by remember { mutableStateOf(false) }
     val names = rememberNames()
     val reorder = remember { Reorder() }
     SettleReorder(book.current?.items, reorder)
     val doubleTaps = rememberDoubleTaps()
-    val top = WindowInsets.statusBars.getTop(LocalDensity.current)
     val footMax = with(LocalDensity.current) { queueSheetFootMax(LocalWindowInfo.current.containerSize.height.toDp()) }
     val open: (Page) -> Unit = { page ->
-        onDismiss()
+        onClose()
         nav.open(page)
     }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RectangleShape,
-        containerColor = Color.Transparent,
-        contentColor = colors.onSurface,
-        tonalElevation = 0.dp,
-        scrimColor = chrome.scrim,
-        dragHandle = null,
-        contentWindowInsets = { WindowInsets(0) },
-    ) {
-        SheetWindowExit()
-        Column(
-            Modifier
-                .padding(top = with(LocalDensity.current) { top.toDp() } + 8.dp)
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 8.dp)
-                .shadow(16.dp, RoundedCornerShape(32.dp), ambientColor = chrome.shadow, spotColor = chrome.shadow)
-                .background(chrome.sheet, RoundedCornerShape(32.dp))
-                .doubleTapHost(doubleTaps),
-        ) {
-            Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 12.dp).size(36.dp, 4.dp).background(colors.onSurfaceVariant.copy(alpha = 0.4f), CircleShape))
-            val queue = book.current
-            if (queue == null) {
-                EmptyState(EmptyArt.Icon(R.drawable.ic_queues), stringResource(R.string.queue_nothing))
-                return@Column
-            }
-            val others = book.others
-            val labels = remember(context, book) { queueLabels(context, book) }
-            // The sheet opens with the song playing in view, under the head.
-            val list = rememberLazyListState(firstShown(queue.index, head = 1))
-            LazyColumn(Modifier.weight(1f, fill = false), state = list) {
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 20.dp, end = 12.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.queue_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-                            Text(
-                                stringResource(R.string.queue_from, labels.getValue(queue.id), stringResource(R.string.queue_position, queue.index + 1, queue.items.size)),
-                                style = MaterialTheme.typography.bodyMedium.tabular(),
-                                color = colors.onSurfaceVariant,
-                            )
-                        }
-                        LyrifyButton(stringResource(R.string.queue_all), { open(Page.Queues) }, kind = ButtonKind.GHOST, compact = true)
-                    }
-                }
-                queueSongs(queue, playing = true, library, names, connection, reorder, sheetSurface, onOpen = open, onHold = { song, never, taken ->
-                    scope.launch { toasts.hold(context, suggestions, song, never, taken) }
-                }, onRemoved = { undo ->
-                    scope.launch { if (toasts.show(Toast(resources.getString(R.string.queue_removed), R.drawable.ic_playlist_remove, action = undo?.let { resources.getString(R.string.player_undo) }))) undo?.undo() }
-                })
-            }
-            ToastSlot(Modifier.padding(horizontal = 12.dp), padding = PaddingValues(bottom = 8.dp))
-            QueueSheetFoot(others, labels, footMax, onSave = { saving = true }) { open(Page.Queue(it)) }
-            if (saving) SaveAsPlaylistDialog(queue, connection) { saving = false }
-            HeartPops(doubleTaps)
+    Column(Modifier.fillMaxSize().doubleTapHost(doubleTaps)) {
+        val queue = book.current
+        if (queue == null) {
+            EmptyState(EmptyArt.Icon(R.drawable.ic_queues), stringResource(R.string.queue_nothing))
+            return@Column
         }
+        val others = book.others
+        val labels = remember(context, book) { queueLabels(context, book) }
+        // The sheet opens with the song playing in view, under the head.
+        val list = rememberLazyListState(firstShown(queue.index, head = 1))
+        LazyColumn(Modifier.weight(1f), state = list) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 20.dp, end = 12.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.queue_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+                        Text(
+                            stringResource(R.string.queue_from, labels.getValue(queue.id), stringResource(R.string.queue_position, queue.index + 1, queue.items.size)),
+                            style = MaterialTheme.typography.bodyMedium.tabular(),
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    LyrifyButton(stringResource(R.string.queue_all), { open(Page.Queues) }, kind = ButtonKind.GHOST, compact = true)
+                }
+            }
+            queueSongs(queue, playing = true, library, names, connection, reorder, sheetSurface, onOpen = open, onHold = { song, never, taken ->
+                scope.launch { toasts.hold(context, suggestions, song, never, taken) }
+            }, onRemoved = { undo ->
+                scope.launch { if (toasts.show(Toast(resources.getString(R.string.queue_removed), R.drawable.ic_playlist_remove, action = undo?.let { resources.getString(R.string.player_undo) }))) undo?.undo() }
+            })
+        }
+        ToastSlot(Modifier.padding(horizontal = 12.dp), padding = PaddingValues(bottom = 8.dp))
+        QueueSheetFoot(others, labels, footMax, onSave = { saving = true }) { open(Page.Queue(it)) }
+        if (saving) SaveAsPlaylistDialog(queue, connection) { saving = false }
+        HeartPops(doubleTaps)
     }
 }
 

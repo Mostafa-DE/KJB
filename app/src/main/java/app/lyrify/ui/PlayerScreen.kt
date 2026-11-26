@@ -1,5 +1,15 @@
 package app.lyrify.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.activity.compose.BackHandler
 import app.lyrify.stats.StatsGraph
 import kotlinx.coroutines.CoroutineScope
 import androidx.compose.runtime.Stable
@@ -279,10 +289,29 @@ fun queueSwipe(dx: Float, dy: Float, landedY: Float, systemTop: Float): SheetDra
 }
 
 /**
- * Whether letting go of the queue's swipe, [pulled] px up at [velocity] px/s (up negative), opens the queue: pulled up
- * [open] px or more, or flung up faster than [fling] px/s while still above where it started. Else the strip settles.
+ * Where the queue's panel rests ([QueueDrag]), px down from where it shows whole: open (true) at 0, shut [closed] px
+ * down, its top then at the window's foot.
  */
-fun queueOpens(pulled: Float, velocity: Float, open: Float, fling: Float): Boolean = pulled >= open || (pulled > 0f && velocity < -fling)
+fun queueAnchors(closed: Float): DraggableAnchors<Boolean> = DraggableAnchors {
+    true at 0f
+    false at closed
+}
+
+/**
+ * How open the queue is, from 0 shut to 1 open, its panel [offset] px down out of [closed]; shut while nothing is laid
+ * out (no anchors yet: NaN, or nothing to go).
+ */
+fun queueShare(offset: Float, closed: Float): Float = if (offset.isNaN() || closed.isNaN() || closed <= 0f) 0f else (1f - offset / closed).coerceIn(0f, 1f)
+
+/**
+ * Whether the queue, let go [offset] px down out of [closed] at [velocity] px/s (down positive), settles open: flung up
+ * faster than [fling] px/s it opens and flung down it shuts, from anywhere; else it opens past half way up.
+ */
+fun queueSettlesOpen(offset: Float, closed: Float, velocity: Float, fling: Float): Boolean = when {
+    velocity < -fling -> true
+    velocity > fling -> false
+    else -> offset < closed / 2f
+}
 
 /**
  * The song the Next strip names: the one after the song playing in [queue], or with [Repeat.ALL] the first again after
@@ -647,7 +676,8 @@ fun PlayerView() {
             else -> extras.route(route, ui, settings.library, lyricsShare)
         }
     }
-    var queueSheet by remember { mutableStateOf(false) }
+    val queue = remember(scope) { QueueDrag(scope) }
+    val reduced = LocalReducedMotion.current
     // Book mode (BooksScreen.kt): the chapter playing, and the chapter sheet.
     val bookNow = rememberBookNow(ui)
     var chapterSheet by remember { mutableStateOf(false) }
@@ -663,7 +693,21 @@ fun PlayerView() {
 
     PlayerFrame(onClose = close) {
         Backdrop(ui.item.song.path, ui.song?.ref?.mediaStoreId)
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                // The queue over it (QueuePanel): the player shrinks back a little as it comes up, and TalkBack stays in it.
+                .graphicsLayer {
+                    if (reduced) return@graphicsLayer
+                    val scale = 1f - QUEUE_BEHIND_SHRINK * queue.share
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = TransformOrigin(0.5f, 0f)
+                }
+                .then(if (queue.shown) Modifier.clearAndSetSemantics { } else Modifier)
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
             PlayerTopBar(ui, shownTitle(ui, settings.library), lyricsShare, tone = makesTone(book), cut = cutsSong(ui.song, book), onClose = close, onRoute = route)
             Column(Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 4.dp)) {
                 FlipArea(
@@ -693,16 +737,16 @@ fun PlayerView() {
                 Spacer(Modifier.height(LINKS_GAP))
                 PartHandles(ui, extras)
                 ProgressBar(ui, onSeek = connection::seekTo, marks = { BarMarks(ui); ChapterTicks(ui) })
-                QueueSwipe(ui, settings.library, onQueue = { queueSheet = true }) {
+                QueueSwipe(ui, settings.library, queue) {
                     MainRow(ui, settings, connection, bookNow)
-                    SecondaryRow(ui, connection, onQueue = { queueSheet = true }, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
+                    SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
                 }
             }
         }
         // The message floats down from under the top bar, over the cover, as the prototype's does; the controls stay clear.
         ToastSlot(Modifier.statusBarsPadding().padding(top = PLAYER_BAR + 6.dp).padding(horizontal = 12.dp), float = ToastFloat.DOWN)
+        QueuePanel(queue) { QueueSheet(onClose = queue::close) }
     }
-    if (queueSheet) QueueSheet(onDismiss = { queueSheet = false })
     if (chapterSheet) ChapterSheet(ui) { chapterSheet = false }
     lyricsRoute?.let { PlayerLyricsSheet(it, ui) { lyricsRoute = null } }
     PlayerExtrasHost(extras, ui)
@@ -710,38 +754,34 @@ fun PlayerView() {
 
 /**
  * The player's bottom part, from just above Previous and Play down to the slim Next strip under the second row (user
- * feedback 2026-11-25, items 87, 120 and 121): a finger landing on it that goes up first ([queueSwipe]) lifts the strip
- * with it, and let go far enough or flung ([queueOpens]) opens the queue ([onQueue]), as YouTube Music does; a tap on
- * the strip opens it too, and the Queue button stays its twin. Android's Home gesture is never KJB's: the strip sits
- * above both the navigation bar and the system gestures' bottom insets, nothing is excluded from Android's gestures, and
- * a finger landing in that area ([systemBottomTop]) is left alone, with gestures or 3 buttons alike. A drag down, or
- * sideways, stays the player's drag ([PlayerFrame]) and the buttons'.
+ * feedback 2026-11-25, items 87, 120 and 121): a finger landing on it that goes up first ([queueSwipe]) brings the queue
+ * up with it pixel for pixel ([QueueDrag.follow], user feedback 2026-11-26 item 134), and let go it settles open or shut
+ * ([QueueDrag.lift]), as YouTube Music's does; a tap on the strip opens it too, and the Queue button stays its twin.
+ * Android's Home gesture is never KJB's: the strip sits above both the navigation bar and the system gestures' bottom
+ * insets, nothing is excluded from Android's gestures, and a finger landing in that area ([systemBottomTop]) is left
+ * alone, with gestures or 3 buttons alike. A drag down, or sideways, stays the player's drag ([PlayerFrame]) and the
+ * buttons'.
  */
 @Composable
-internal fun QueueSwipe(ui: PlayerUi, names: LibrarySettings, onQueue: () -> Unit, controls: @Composable ColumnScope.() -> Unit) {
-    val scope = rememberCoroutineScope()
-    val open by rememberUpdatedState(onQueue)
+internal fun QueueSwipe(ui: PlayerUi, names: LibrarySettings, queue: QueueDrag, controls: @Composable ColumnScope.() -> Unit) {
     val window = LocalWindowInfo.current
     val navigation = WindowInsets.navigationBars
     val gestures = WindowInsets.mandatorySystemGestures
     val origin = remember { Kept(Offset.Zero) }
-    val pull = remember { Animatable(0f) }
-    val lift = with(LocalDensity.current) { QUEUE_OPEN_DP.dp.toPx() }
     Column(
         Modifier
             .onGloballyPositioned { origin.value = it.positionInWindow() }
-            .pointerInput(Unit) {
+            .pointerInput(queue) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val systemTop = systemBottomTop(window.containerSize.height.toFloat(), navigation.getBottom(this).toFloat(), gestures.getBottom(this).toFloat())
                     val landedY = origin.value.y + down.position.y
-                    val tracker = VelocityTracker().apply { addPointerInputChange(down) }
+                    queue.land(down, inEdge = false)
                     var moved = Offset.Zero
                     var mine = SheetDrag.WAIT
-                    var pulled = 0f
                     while (mine != SheetDrag.LEAVE) {
                         val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        tracker.addPointerInputChange(change)
+                        queue.track(change)
                         if (!change.pressed) break
                         if (mine == SheetDrag.WAIT) {
                             // Taken first by something under it (a seek button held): theirs to the lift.
@@ -750,21 +790,15 @@ internal fun QueueSwipe(ui: PlayerUi, names: LibrarySettings, onQueue: () -> Uni
                             } else {
                                 moved += change.positionChange()
                                 mine = queueSwipe(moved.x / density, moved.y / density, landedY, systemTop)
-                                // Taken: the strip follows from where the finger is, the lock's 12 dp included.
-                                pulled = -moved.y
+                                // Taken: the queue comes up from where the finger is, the lock's 12 dp included.
+                                if (mine == SheetDrag.TAKE) queue.follow(moved.y)
                             }
                         } else {
-                            pulled = (pulled - change.positionChangeIgnoreConsumed().y).coerceAtLeast(0f)
+                            queue.follow(change.positionChangeIgnoreConsumed().y)
                         }
-                        if (mine == SheetDrag.TAKE) {
-                            change.consume()
-                            val to = pulled
-                            scope.launch { pull.snapTo(to) }
-                        }
+                        if (mine == SheetDrag.TAKE) change.consume()
                     }
-                    if (mine != SheetDrag.TAKE) return@awaitEachGesture
-                    if (queueOpens(pulled, tracker.calculateVelocity().y, lift, DRAG_FLING_DP.dp.toPx())) open()
-                    scope.launch { pull.animateTo(0f, Motion.close()) }
+                    if (mine == SheetDrag.TAKE) queue.lift(DRAG_FLING_DP.dp.toPx())
                 }
             },
     ) {
@@ -781,9 +815,8 @@ internal fun QueueSwipe(ui: PlayerUi, names: LibrarySettings, onQueue: () -> Uni
                 // Above Android's gesture area where it is taller than the navigation bar the player already keeps clear of.
                 .windowInsetsPadding(WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Bottom))
                 .padding(bottom = 6.dp)
-                .graphicsLayer { translationY = -pull.value.coerceAtMost(lift) }
                 .clip(RoundedCornerShape(12.dp))
-                .clickable(role = Role.Button, onClick = onQueue)
+                .clickable(role = Role.Button, onClick = queue::open)
                 .semantics { contentDescription = label }
                 .height(NEXT_STRIP)
                 .padding(horizontal = 24.dp),
@@ -799,6 +832,62 @@ internal fun QueueSwipe(ui: PlayerUi, names: LibrarySettings, onQueue: () -> Uni
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+/**
+ * The queue over the player ([QueueDrag], user feedback 2026-11-26 item 134; mockup player/preview-player-queue-v1.html,
+ * .qpanel): a panel from under the status bar to above the navigation bar, 8 dp in, that follows the finger up from the
+ * player's bottom part ([QueueSwipe]) and down from its top or its list at its top, over the player dimmed behind it.
+ * Shut, nothing of it is drawn or composed but the room it measures ([QueueDrag.anchor]); shown, it takes every touch
+ * over the player, back and a tap above it shut it, and TalkBack finds a pane named Queue with a dismiss. [content]
+ * fills it under its handle.
+ */
+@Composable
+internal fun QueuePanel(queue: QueueDrag, content: @Composable () -> Unit) {
+    // Open, it shows whole from under the status bar: from there to the window's foot is the way it goes shut.
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top)).padding(top = QUEUE_GAP).onSizeChanged { queue.anchor(it.height.toFloat()) })
+    if (!queue.shown) return
+    BackHandler(onBack = queue::close)
+    val chrome = LocalChromeColors.current
+    val colors = MaterialTheme.colorScheme
+    val pane = stringResource(R.string.queue_title)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .drawBehind { drawRect(chrome.scrim, alpha = queue.share) }
+            .nestedScroll(queue.lists)
+            .pointerInput(queue) { dragsDown(queue, edge = { false }, letGo = { queue.lift(DRAG_FLING_DP.dp.toPx()) }) },
+    ) {
+        // Above it, a tap shuts it (.qdim).
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clickable(interactionSource = null, indication = null, onClickLabel = stringResource(R.string.queue_close), onClick = queue::close)
+                .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
+                .padding(top = QUEUE_GAP),
+        )
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = QUEUE_GAP)
+                .navigationBarsPadding()
+                .padding(bottom = QUEUE_GAP)
+                .graphicsLayer { translationY = queue.state.offset.takeUnless { it.isNaN() } ?: size.height }
+                .shadow(16.dp, RoundedCornerShape(32.dp), ambientColor = chrome.shadow, spotColor = chrome.shadow)
+                .background(chrome.sheet, RoundedCornerShape(32.dp))
+                .semantics {
+                    paneTitle = pane
+                    dismiss {
+                        queue.close()
+                        true
+                    }
+                },
+        ) {
+            Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 12.dp).size(36.dp, 4.dp).background(colors.onSurfaceVariant.copy(alpha = 0.4f), CircleShape))
+            CompositionLocalProvider(LocalContentColor provides colors.onSurface, content = content)
         }
     }
 }
@@ -871,11 +960,11 @@ internal fun PlayerFrame(onClose: () -> Unit, content: @Composable BoxScope.() -
 
 /**
  * Each finger on the player, seen after everything on it has had it (the Main pass, children first): one that nothing
- * took and that goes down first ([playerSwipe]) drags the player, every move of it the player's from then on; its lift,
- * or that of a finger whose list handed its pull over ([PlayerDrag.lists]), lets go ([letGo]). A finger landing in the
- * system's gesture [edge] is left alone.
+ * took and that goes down first ([playerSwipe]) drags [drag] (the player, or the queue over it), every move of it the
+ * drag's from then on; its lift, or that of a finger whose list handed its pull over ([DownDrag.lists]), lets go
+ * ([letGo]). A finger landing in the system's gesture [edge] is left alone.
  */
-private suspend fun PointerInputScope.dragsDown(drag: PlayerDrag, edge: (Offset) -> Boolean, letGo: () -> Unit) {
+private suspend fun PointerInputScope.dragsDown(drag: DownDrag, edge: (Offset) -> Boolean, letGo: () -> Unit) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val inEdge = edge(down.position)
@@ -887,7 +976,7 @@ private suspend fun PointerInputScope.dragsDown(drag: PlayerDrag, edge: (Offset)
             drag.track(change)
             if (!change.pressed) break
             if (mine == SheetDrag.WAIT) {
-                // Taken first by something on the player (the seek bar, the cover's skip, a list): it is theirs to the lift.
+                // Taken first by something on it (the seek bar, the cover's skip, a list): it is theirs to the lift.
                 if (change.isConsumed) {
                     mine = SheetDrag.LEAVE
                 } else {
@@ -905,29 +994,34 @@ private suspend fun PointerInputScope.dragsDown(drag: PlayerDrag, edge: (Offset)
 }
 
 /**
- * The player dragged down ([PlayerFrame]): by a finger nothing on it took ([follow]), or by a list at its top pulled
- * further down ([lists]). It follows the finger ([dragPeek]); let go, it closes past a quarter of its [height] or on a
- * fling down ([dragCloses]), else springs back on [Motion.close] at the finger's speed. Closing into the Now bar, it is
- * held where the finger left it and the container transform takes it on with the finger's speed ([Container.letGo]);
- * falling away, it leaves from where the finger left it ([dragLetGo]).
+ * Something a finger drags down on the player ([dragsDown]) or a list at its top pulls down ([lists]): the player itself
+ * ([PlayerDrag]) or the queue over it ([QueueDrag]). It follows the finger from where it is drawn ([drawn]), never above
+ * where it rests (0) nor below [most], and [letGo] tells the speed the finger left it at.
  */
 @Stable
-private class PlayerDrag(private val scope: CoroutineScope) {
-    val offset = Animatable(0f)
-    var height = 0f
+internal abstract class DownDrag {
     private val tracker = VelocityTracker()
 
-    // The finger on the player: whether it landed outside the gesture edges (only then may a list hand its pull over),
-    // whether the list under it has scrolled since, whether the player follows it and by a list's pull, and how far down
-    // it has taken it (ahead of the frame drawn).
+    // The finger on it: whether it landed outside the gesture edges (only then may a list hand its pull over), whether
+    // the list under it has scrolled since, whether it follows the finger and by a list's pull, and how far down it has
+    // taken it (ahead of the frame drawn).
     private var held = false
     private var scrolled = false
-    private var dragging = false
-    private var byList = false
-    private var at = 0f
+    protected var dragging = false
+    protected var byList = false
+    protected var at = 0f
 
-    // A list's pull let go at the lift: the list's fling, before the lift is seen here or after, is the player's ([listFling]).
+    // A list's pull let go at the lift: the list's fling, before the lift is seen here or after, is the drag's ([listFling]).
     private var flingTaken = false
+
+    /** Where it is drawn now, px down from where it rests. */
+    protected abstract val drawn: Float
+
+    /** The furthest down it goes, px. */
+    protected open val most: Float get() = Float.POSITIVE_INFINITY
+
+    /** Draws it [to] px down. */
+    protected abstract fun moveTo(to: Float)
 
     /** A finger lands, in the system's gesture edge ([inEdge]) or not: nothing is taken yet. */
     fun land(down: PointerInputChange, inEdge: Boolean) {
@@ -941,43 +1035,28 @@ private class PlayerDrag(private val scope: CoroutineScope) {
     /** Each move of that finger, whoever takes it: the speed it lets go at. */
     fun track(change: PointerInputChange) = tracker.addPointerInputChange(change)
 
-    /** How the frame draws the drag closing into the bar with [container] ([Container.held]), or as it is with none. */
-    fun peek(container: Container?): Peek = container?.held(offset.value, height) ?: dragPeek(offset.value, height)
-
-    /** The player [dy] px further down (up when negative), never above where it rests; returns how far it went. */
+    /** [dy] px further down (up when negative), between where it rests and [most]; returns how far it went. */
     fun follow(dy: Float): Float {
-        val from = if (dragging) at else offset.value
+        val from = if (dragging) at else drawn
         dragging = true
-        at = (from + dy).coerceAtLeast(0f)
-        val to = at
-        scope.launch { offset.snapTo(to) }
-        return to - from
+        at = (from + dy).coerceIn(0f, most)
+        moveTo(at)
+        return at - from
     }
 
-    /**
-     * The finger lifts: a drag, its own or a list's pull, lets go ([dragLetGo]), handing its speed to the [container]
-     * transform when it closes into the Now bar, at most [momentum] px/s.
-     */
-    fun lift(fling: Float, momentum: Float, container: Container?, reduced: Boolean, close: () -> Unit) {
+    /** The finger lifts: the speed (px/s, down positive) a drag, its own or a list's pull, let go at; null with none. */
+    protected fun letGo(): Float? {
         held = false
-        if (!dragging) return
+        if (!dragging) return null
         val velocity = tracker.calculateVelocity().y
         tracker.resetTracking()
-        val closes = dragCloses(at, velocity, height, fling)
         flingTaken = byList && at > 0f
         dragging = false
         byList = false
-        when (dragLetGo(closes, intoBar = container != null, reduced = reduced)) {
-            DragLetGo.BACK -> scope.launch { offset.animateTo(0f, Motion.close(), initialVelocity = velocity) }
-            DragLetGo.INTO_BAR -> {
-                container?.letGo(closeVelocity(velocity, momentum), scope)
-                close()
-            }
-            DragLetGo.AWAY -> close()
-        }
+        return velocity
     }
 
-    /** A list on the player: pulled down at its top, it moves the player ([listPull]); pushed back up, the player goes home first ([listPush]). */
+    /** A list on it: pulled down at its top, it moves the drag ([listPull]); pushed back up, the drag goes home first ([listPush]). */
     val lists = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
             val push = listPush(available.y, if (byList) at else 0f, byFinger = source == NestedScrollSource.UserInput)
@@ -998,12 +1077,101 @@ private class PlayerDrag(private val scope: CoroutineScope) {
             return available
         }
     }
+}
+
+/**
+ * The player dragged down ([PlayerFrame]): by a finger nothing on it took ([follow]), or by a list at its top pulled
+ * further down ([lists]). It follows the finger ([dragPeek]); let go, it closes past a quarter of its [height] or on a
+ * fling down ([dragCloses]), else springs back on [Motion.close] at the finger's speed. Closing into the Now bar, it is
+ * held where the finger left it and the container transform takes it on with the finger's speed ([Container.letGo]);
+ * falling away, it leaves from where the finger left it ([dragLetGo]).
+ */
+@Stable
+private class PlayerDrag(private val scope: CoroutineScope) : DownDrag() {
+    val offset = Animatable(0f)
+    var height = 0f
+
+    override val drawn: Float get() = offset.value
+
+    override fun moveTo(to: Float) {
+        scope.launch { offset.snapTo(to) }
+    }
+
+    /** How the frame draws the drag closing into the bar with [container] ([Container.held]), or as it is with none. */
+    fun peek(container: Container?): Peek = container?.held(offset.value, height) ?: dragPeek(offset.value, height)
+
+    /**
+     * The finger lifts: a drag, its own or a list's pull, lets go ([dragLetGo]), handing its speed to the [container]
+     * transform when it closes into the Now bar, at most [momentum] px/s.
+     */
+    fun lift(fling: Float, momentum: Float, container: Container?, reduced: Boolean, close: () -> Unit) {
+        val velocity = letGo() ?: return
+        when (dragLetGo(dragCloses(at, velocity, height, fling), intoBar = container != null, reduced = reduced)) {
+            DragLetGo.BACK -> scope.launch { offset.animateTo(0f, Motion.close(), initialVelocity = velocity) }
+            DragLetGo.INTO_BAR -> {
+                container?.letGo(closeVelocity(velocity, momentum), scope)
+                close()
+            }
+            DragLetGo.AWAY -> close()
+        }
+    }
 
     /** Back to where it rests, as the player shows again. */
     suspend fun reset() {
         dragging = false
         byList = false
         if (offset.value != 0f) offset.animateTo(0f, Motion.close())
+    }
+}
+
+/**
+ * The queue over the player (PQ2, user feedback 2026-11-26 item 134, as YouTube Music's): its panel ([QueuePanel]) rises
+ * with a finger swiping up from the player's bottom part ([QueueSwipe]) and goes down with one dragging it down, from
+ * its top or from its list at its top ([dragsDown], [lists]), pixel for pixel; let go, it settles open or shut by where
+ * it is and the finger's speed ([queueSettlesOpen]) on a spring that carries that speed on. Its [state] rests on two
+ * anchors ([queueAnchors]) set from where the panel shows ([anchor]).
+ */
+@Stable
+internal class QueueDrag(private val scope: CoroutineScope) : DownDrag() {
+    val state = AnchoredDraggableState(initialValue = false)
+
+    override val most: Float get() = state.anchors.positionOf(false).takeUnless { it.isNaN() } ?: 0f
+
+    override val drawn: Float get() = state.offset.takeUnless { it.isNaN() } ?: most
+
+    /** How open it is, 0 to 1 ([queueShare]); read where it is drawn, as it changes every frame of a drag. */
+    val share: Float get() = queueShare(state.offset, most)
+
+    /** Whether the panel shows: open, opening, or on its way, up or down; changes only as it starts and ends. */
+    val shown: Boolean by derivedStateOf { state.targetValue || share > 0f }
+
+    override fun moveTo(to: Float) {
+        // Before the panel is laid out there is nowhere to go.
+        if (state.anchors.size == 0) return
+        scope.launch { state.anchoredDrag { dragTo(to) } }
+    }
+
+    /** The panel's room, [closed] px from where it shows whole to the window's foot: the way it goes shut. */
+    fun anchor(closed: Float) = state.updateAnchors(queueAnchors(closed), state.targetValue)
+
+    /** The finger lifts: a drag lets go, open past half way or flung up, else shut ([queueSettlesOpen]); [fling] px/s. */
+    fun lift(fling: Float) {
+        val velocity = letGo() ?: return
+        settle(queueSettlesOpen(at, most, velocity, fling), velocity)
+    }
+
+    /** Opens it (the Next strip tapped, the Queue button). */
+    fun open() = settle(open = true, velocity = 0f)
+
+    /** Shuts it (back, a tap above it, a song's page opened from it). */
+    fun close() = settle(open = false, velocity = 0f)
+
+    private fun settle(open: Boolean, velocity: Float) {
+        scope.launch {
+            state.anchoredDrag(open) { anchors, target ->
+                animate(state.requireOffset(), anchors.positionOf(target), velocity, Motion.close()) { value, speed -> dragTo(value, speed) }
+            }
+        }
     }
 }
 
@@ -1720,8 +1888,11 @@ private val PLAYER_BAR = 64.dp
 /** The Next strip at the player's foot (.uphint): a slim hint, a handle over one small line. */
 private val NEXT_STRIP = 26.dp
 
-/** How far the queue's swipe goes up before letting go opens the queue, in dp; the strip follows the finger that far. */
-private const val QUEUE_OPEN_DP = 72f
+/** How much the player shrinks back behind the queue open (.pbody, 6%). */
+private const val QUEUE_BEHIND_SHRINK = 0.06f
+
+/** The queue's panel's room from the status bar, the screen's sides and the navigation bar (.qpanel, 8 px). */
+private val QUEUE_GAP = 8.dp
 
 /** The Next strip's line (.uphint .nx, 12/16, Medium). */
 private val NextStyle = body(12f, 16, 500)

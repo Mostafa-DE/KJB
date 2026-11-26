@@ -105,6 +105,7 @@
 
     <!-- Queues -->
     <string name="queue_title">Queue</string>
+    <string name="queue_close">Close the queue</string>
     <string name="queue_from">From %1$s · %2$s</string>
     <string name="queue_others">Other queues</string>
     <!-- Under "Other queues" in the player's Queue sheet: what the chips are (3.1; the user took them for lyrics). -->
