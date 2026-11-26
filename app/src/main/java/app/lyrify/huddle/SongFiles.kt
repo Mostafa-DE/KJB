@@ -220,8 +220,8 @@ interface FilePhone {
     /** Settings > Huddle > "Ask me before sending" (item 140). */
     suspend fun askFirst(): Boolean
 
-    /** The library's songs; none while it is read for the first time. */
-    suspend fun songs(): List<Song>
+    /** The library's songs, once it is read for the first time; null when it could not be read. */
+    suspend fun songs(): List<Song>?
 
     /** The library's song [ref] names. */
     suspend fun song(ref: SongRef): Song?
@@ -868,7 +868,7 @@ class SongFiles(
      * edition aside), the kjb folder's of several (item 139); never a loose match.
      */
     private suspend fun copyOf(song: CardSong): Song? {
-        val songs = phone.songs()
+        val songs = phone.songs().orEmpty()
         return withContext(Dispatchers.Default) { (CardMatcher(songs).match(song) as? Match.Found)?.song }
     }
 
@@ -1393,7 +1393,7 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
 
     override suspend fun askFirst(): Boolean = Lyrify.settings(context).settings.first().huddle.askFirst
 
-    override suspend fun songs(): List<Song> = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.songs.orEmpty()
+    override suspend fun songs(): List<Song>? = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.songs.orEmpty()
 
     override suspend fun song(ref: SongRef): Song? = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.resolver?.find(ref)
 

@@ -215,6 +215,10 @@ class HuddleScreenTest {
         // Asked again after a copy that expired: their phone again; then the copy that comes.
         assertEquals(CopyState.Asked, copyState(wren, lantern, listOf(Want("f1", lantern, 5)), listOf(expired)))
         assertEquals(CopyState.File(arriving), copyState(wren, lantern, listOf(Want("f1", lantern, 5)), listOf(expired, arriving)))
+        // Not now on their phone tells nothing, so an ask with no answer can be asked again (Grok review).
+        assertTrue(CopyState.Asked.offered)
+        assertFalse(CopyState.NotHere.offered)
+        assertFalse(CopyState.File(arriving).offered)
     }
 
     @Test
@@ -228,6 +232,11 @@ class HuddleScreenTest {
         // The card's own "⋯", and the friend's menu over their song.
         assertTrue(sheets.substringAfter("private fun SentBy(").substringBefore("internal fun youTubeQuery(").contains("R.string.huddle_find_youtube"))
         assertTrue(sheets.substringAfter("private fun FriendMenuSheet(").contains("R.string.huddle_find_youtube"))
+        // An album's row that opens YouTube says Find on YouTube, and a play's row tells TalkBack what a tap does (Grok review).
+        assertTrue(sheets.substringAfter("CardSongRow(").substringBefore("asking?.let").contains("R.string.huddle_find_youtube"))
+        val playRow = history.substringAfter("private fun PlaysPage(").substringAfter("NavRow(").substringBefore("lead = {")
+        assertTrue(playRow.contains("R.string.huddle_get_copy"))
+        assertTrue(playRow.contains("R.string.huddle_find_youtube"))
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
         assertTrue(strings.contains("""<string name="huddle_get_copy">Get %1${'$'}s\'s copy</string>"""))
         assertTrue(strings.contains("""<string name="huddle_find_youtube">Find on YouTube</string>"""))

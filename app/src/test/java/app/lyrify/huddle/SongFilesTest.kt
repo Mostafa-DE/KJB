@@ -480,6 +480,84 @@ class SongFilesTest {
     }
 
     @Test
+    fun `an ask from a friend this phone still takes for an older KJB gets the file, as only KJB 4_2 or later asks (Grok review)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        // Their profile with KJB 4.2's level has not come yet: their ask says it.
+        val older = wren.copy(level = 1)
+        val owner = Side("owner", server, listOf(older))
+        owner.phone.library += owner.song(Random(26).nextBytes(100_000))
+        val files = owner.files(backgroundScope)
+        files.received(older, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern))
+        assertEquals("a file, not the song's card alone", 1, server.files.size)
+        val fileId = server.files.keys.single()
+        assertEquals(FileStep.DONE, files.upload(fileId))
+        assertEquals(fileId, owner.friends.cards.single().second.file!!.fileId)
+
+        // Ask me before sending: Send is the same.
+        owner.phone.askFirst = true
+        files.received(older, Message.CampSignal("w2", 1_000, null, CampSignalType.WANT, song = bell))
+        assertTrue(files.sendAgain(files.asks.value.single()))
+        assertEquals(2, server.files.size)
+    }
+
+    @Test
+    fun `a library that could not be read keeps a friend's ask for the owner, never answers not here (Grok review)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val owner = Side("owner", server, listOf(wren))
+        owner.phone.library += owner.song(Random(27).nextBytes(100_000))
+        owner.phone.unreadable = true
+        val files = owner.files(backgroundScope)
+        files.received(wren, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern))
+        assertTrue("no not here", owner.friends.posts.isEmpty())
+        assertTrue(server.calls.isEmpty())
+        val ask = files.asks.value.single()
+        assertEquals(ResendAsk(wren.id, lantern, null, null, 1_000), ask)
+        // Read again: Send sends it.
+        owner.phone.unreadable = false
+        assertTrue(files.sendAgain(ask))
+        assertEquals(listOf("create"), server.calls)
+    }
+
+    @Test
+    fun `the same file granted again for a newer ask answers it, and one that found no room is fetched again (Grok review)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        var now = 1_000L
+        val asker = Side("asker", server, listOf(wren), clock = { now })
+        val (fileId, card) = sent(server, Random(28).nextBytes(90_000), backgroundScope)
+        val files = asker.files(backgroundScope)
+        assertTrue(files.getCopy(wren.id, lantern))
+        files.received(wren, Message.Share("m1", 1_000, card))
+        asker.phone.room = false
+        assertEquals(FileStep.FAILED, files.receive(fileId))
+        assertEquals(FileStage.NO_ROOM, files.incoming.value.getValue(fileId).stage)
+
+        // The same card again, not asked for: nothing changes.
+        now = 2_000
+        files.received(wren, Message.Share("m2", 2_000, card))
+        assertEquals(FileStage.NO_ROOM, files.incoming.value.getValue(fileId).stage)
+        assertEquals(1, asker.phone.receives.size)
+
+        // Asked again, their phone grants the same file: the ask is answered and the file fetched again.
+        now = 3_000
+        assertTrue(files.getCopy(wren.id, lantern))
+        files.received(wren, Message.Share("m3", 3_000, card))
+        assertTrue(files.wants.value.isEmpty())
+        assertEquals(FileStage.WAITING, files.incoming.value.getValue(fileId).stage)
+        assertEquals(listOf(fileId to false, fileId to false), asker.phone.receives)
+        asker.phone.room = true
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        assertEquals(FileStage.SAVED, files.incoming.value.getValue(fileId).stage)
+
+        // Asked again once saved: the ask is answered, the saved copy kept.
+        now = 4_000
+        assertTrue(files.getCopy(wren.id, lantern))
+        files.received(wren, Message.Share("m4", 4_000, card))
+        assertTrue(files.wants.value.isEmpty())
+        assertEquals(FileStage.SAVED, files.incoming.value.getValue(fileId).stage)
+        assertEquals(2, asker.phone.receives.size)
+    }
+
+    @Test
     fun `with Ask me before sending a friend's ask waits on the Huddle page, Send sends it and Not now lets it go`() = runTest {
         val server = FakeFiles { 1_000L }
         val owner = Side("owner", server, listOf(wren))
@@ -846,6 +924,7 @@ class SongFilesTest {
         var free = Long.MAX_VALUE
         var wifiOnly = false
         var askFirst = false
+        var unreadable = false
         val library = ArrayList<Song>()
         val saves = ArrayList<String>()
         val uploads = ArrayList<String>()
@@ -877,7 +956,7 @@ class SongFilesTest {
 
         override suspend fun askFirst(): Boolean = askFirst
 
-        override suspend fun songs(): List<Song> = library
+        override suspend fun songs(): List<Song>? = library.takeUnless { unreadable }
 
         override suspend fun song(ref: SongRef): Song? = library.firstOrNull { it.ref == ref }
     }
