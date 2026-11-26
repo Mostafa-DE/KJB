@@ -254,7 +254,7 @@ class PlayerConnection(
     fun plainShuffle() = core.change { it.plainShuffle() }
 
     /** Keep this mood on the song playing ([on]), or stop keeping it: its songs to come leave, the queue goes on with its own. */
-    fun keepMood(on: Boolean) = core.change { if (on) it.moodOn() else it.moodOff() }
+    fun keepMood(on: Boolean) = core.change { if (on) it.moodOn(CampPart.live.value) else it.moodOff() }
 
     // The lists' commands
 

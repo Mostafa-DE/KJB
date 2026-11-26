@@ -1089,6 +1089,16 @@ class QueuesTest {
     }
 
     @Test
+    fun `Keep this mood leaves a Camp's queue in the Camp's order while the Camp is live, and keeps it once the Camp is over`() {
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        val book = playing(2).playAlong(folder[0], 0, camp, now = 2).book.playAlong(folder[1], 0, camp, now = 3).book
+        assertEquals(book, book.moodOn(campLive = true))
+        assertEquals(folder[1].path, book.moodOn(campLive = false).current!!.mood)
+        // A queue of the user's own keeps its mood while a Camp is live: the host's queue is the Camp's next songs.
+        assertEquals(album[1].path, playing(1).moodOn(campLive = true).current!!.mood)
+    }
+
+    @Test
     fun `Keep this mood on the song playing keeps its queue and its place, Stop takes the mood's songs to come out`() {
         val on = playing(1).moodOn()
         val queue = on.current!!

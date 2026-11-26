@@ -450,9 +450,12 @@ data class QueueBook(
         return switched.copy(book = switched.book.edit(id) { it.copy(mood = song.path) })
     }
 
-    /** Keep this mood on the song playing: its queue keeps its songs and its place, and keeps the song's mood. */
-    fun moodOn(): QueueBook {
-        val queue = current ?: return this
+    /**
+     * Keep this mood on the song playing: its queue keeps its songs and its place, and keeps the song's mood. A Camp's
+     * queue keeps the Camp's order while a Camp is live ([campLive]), as with Shuffle ([toggleShuffle]).
+     */
+    fun moodOn(campLive: Boolean = false): QueueBook {
+        val queue = current?.takeUnless { campLive && it.source.kind == SourceKind.CAMP } ?: return this
         val path = queue.current?.song?.path ?: return this
         return edit(queue.id) { it.copy(mood = path) }
     }
