@@ -63,6 +63,9 @@ export const LIMITS = {
     fileDownload: { limit: 600, windowMs: HOUR_MS },
     mailboxFileBytes: { limit: 2 * GIB, windowMs: DAY_MS },
     ipFileBytes: { limit: 10 * GIB, windowMs: DAY_MS },
+    // Wake-ups (src/lib/push.ts): per phone, counted by its token's SHA-256, and per sending address.
+    tokenPushes: { limit: 120, windowMs: HOUR_MS },
+    ipPushes: { limit: 600, windowMs: HOUR_MS },
   },
   rateKeys: 50_000,
   storeMbDefault: 1024,
@@ -87,4 +90,10 @@ export const LIMITS = {
   socketPongWaitMs: 10_000,
   // Frames a socket may have waiting for their answer before the server stops reading it for a while.
   socketFramesWaiting: 16,
+  // How long Firebase keeps a wake-up for a phone that is off: a signal (a Camp invite, a song asked for again) is
+  // stale after 10 minutes, a card or song file still worth a wake-up for a day.
+  pushTtlMs: { card: DAY_MS, signal: 10 * MINUTE_MS },
+  // A wake-up's access token is fetched again this long before Google's expiry, and each call to Google waits this.
+  pushTokenMarginMs: 5 * MINUTE_MS,
+  pushWaitMs: 5_000,
 }

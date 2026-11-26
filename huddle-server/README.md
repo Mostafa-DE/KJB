@@ -21,11 +21,14 @@ pnpm db:generate   # after a change to src/db/schema.ts: writes the next migrati
 
 `pnpm dev` needs `DATABASE_URL` pointing at a Postgres you run yourself.
 
-Settings (Railway variables): `DATABASE_URL` (set by the IaC file) and, optionally, `HUDDLE_MAX_STORE_MB`, the
-storage guard (1024 by default). `PORT` comes from Railway. Song files need the bucket's five, which the IaC file maps
-from the `songs` bucket's own variables: `HUDDLE_BUCKET` (its S3 name), `HUDDLE_BUCKET_ENDPOINT`,
-`HUDDLE_BUCKET_REGION`, `HUDDLE_BUCKET_KEY_ID` and `HUDDLE_BUCKET_SECRET`; without them `files/create`, `files/done`
-and `files/download` answer `503 files_unavailable` (no file can be made, so the others find nothing to act on). `HUDDLE_MAX_BUCKET_MB`, optional, is the bucket guard (20,480 by default).
+Settings (Railway variables): `DATABASE_URL` (set by the IaC file) and, optionally, `HUDDLE_MAX_STORE_MB`, the storage
+guard (1024 by default), and `FCM_SERVICE_ACCOUNT`, the Firebase service account's key file, base64'd (`base64 -w0
+key.json`), for wake-ups (API.md, "Wake-ups"); without it every wake-up answers `skipped`. Set it in the Railway
+dashboard, never in a file. `PORT` comes from Railway. `FCM_BASE_URL` is for the tests only. Song files need the
+bucket's five, which the IaC file maps from the `songs` bucket's own variables: `HUDDLE_BUCKET` (its S3 name),
+`HUDDLE_BUCKET_ENDPOINT`, `HUDDLE_BUCKET_REGION`, `HUDDLE_BUCKET_KEY_ID` and `HUDDLE_BUCKET_SECRET`; without them
+`files/create`, `files/done` and `files/download` answer `503 files_unavailable` (no file can be made, so the others
+find nothing to act on). `HUDDLE_MAX_BUCKET_MB`, optional, is the bucket guard (20,480 by default).
 
 After the bucket is first made, check it does what the server counts on (presigned PUT with a signed length, GET by
 Range, list, delete), with the service's variables and without printing them:

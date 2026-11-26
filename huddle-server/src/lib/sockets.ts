@@ -231,7 +231,14 @@ sockets.on("connection", (socket: WebSocket, request: IncomingMessage) => {
             return await deliver([frame], true)
           case "send": {
             const sent = await checkedSend(frame, ip)
-            return send({ t: "sent", r: frame.r, id: String(sent.id), sentAt: sent.sentAt.getTime(), expiresAt: sent.expiresAt.getTime() })
+            return send({
+              t: "sent",
+              r: frame.r,
+              id: String(sent.id),
+              sentAt: sent.sentAt.getTime(),
+              expiresAt: sent.expiresAt.getTime(),
+              wake: sent.wake,
+            })
           }
           case "ack":
             return send({ t: "acked", r: frame.r, deleted: await ackMessages(frame.acks) })

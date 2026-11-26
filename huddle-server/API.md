@@ -175,13 +175,35 @@ album or playlist lists before sealing.
 ### `POST /api/v1/messages/send`
 
 ```json
-{ "mailbox": "<id>", "kind": "card", "data": "<base64url>" }
+{ "mailbox": "<id>", "kind": "card", "data": "<base64url>", "wake": "<the friend's Firebase token>" }
 ```
 
 `201 {"id": "1734", "sentAt": 1763820000000, "expiresAt": 1766412000000}`. Keep `id` and `mailbox` for "Undo".
 Errors: `400`, `409 mailbox_full`, `413 too_large`, `429` (240 sends per hour into one mailbox, and counted apart
 1,200 nows, 1,200 Camp states and 600 signals; 64 MiB of data per hour and 640 MiB per day per IP), `503
 storage_full`. Each send wakes the reads held on that mailbox (see `wait` below) and the sockets watching it.
+
+`wake` (optional) wakes the friend's phone through Firebase, once the message is stored: see "Wake-ups".
+
+### Wake-ups
+
+A friend's sealed profile carries their phone's Firebase token. A `card` or a `signal` (a Camp invite, a song asked
+for again) sent with that token as `wake` makes the server send their phone one Firebase message: high priority,
+data `{"w": "1"}` and nothing else, collapse key `kjb`, kept by Firebase 1 day for a card and 10 minutes for a
+signal. The phone syncs and shows what came itself. The server stores no token.
+
+- `wake` is 100 to 4,096 characters of `A-Z a-z 0-9 _ : -`; anything else, or a `wake` with a `play`, `now`, `camp`
+  or `profile`, gets `400 bad_request` with `field: "wake"` and nothing is sent.
+- The answer gains `wake`, what came of it. The message is stored whatever it says:
+
+  | `wake` | Meaning |
+  |---|---|
+  | `sent` | Firebase took it. |
+  | `skipped` | The friend's phone is reading that mailbox now (a socket, or a held `inbox` read), so it has the message already; or the server has no Firebase account set. |
+  | `gone` | Firebase says the token is no phone's any more (`UNREGISTERED`). Drop it until the friend's next profile. |
+  | `failed` | Past the wake-up limits (120 per hour per token, 600 per hour per IP), or Google failed. Nothing to do: the friend gets the message at their next sync. |
+
+- Without `wake` the answer has no `wake` field, as before.
 
 ### `POST /api/v1/messages/inbox`
 
@@ -310,7 +332,7 @@ As for `inbox`, knowing a mailbox id is the right to read it. Ids travel only in
 | `hello` | `v: 1`, `boxes: [{mailbox, after?}]` (1 to 64, each once, as `inbox`'s `mailboxes`), `app` (the app's version name, up to 64 characters) | `ready`, then a `msgs` for each mailbox with news after its `after`, a `wake` for those that did not fit, then `synced` |
 | `boxes` | `boxes`, as in `hello` | The socket watches these in place of the ones before. A mailbox it already watched keeps the server's cursor, also one that has handed nothing yet (then it reads from the oldest); the given `after` is used only for a new one. Then the replay and `synced`, as for `hello` |
 | `read` | `mailbox`, `after?` | One `msgs`, also when empty: what `inbox` would answer for that mailbox |
-| `send` | `r`, `mailbox`, `kind`, `data`, as `messages/send` | `sent {r, id, sentAt, expiresAt}`, or `error {r, error, retryAfter?}` with `messages/send`'s codes and limits |
+| `send` | `r`, `mailbox`, `kind`, `data`, `wake?`, as `messages/send` | `sent {r, id, sentAt, expiresAt, wake?}` (`wake` as in "Wake-ups"), or `error {r, error, retryAfter?}` with `messages/send`'s codes and limits |
 | `ack` | `r`, `acks: [{mailbox, upTo}]`, as `messages/ack` | `acked {r, deleted}` |
 | `clock` | `r` | `clock {r, now}`: the server's clock in ms with a fraction |
 
@@ -550,6 +572,7 @@ hour and 369 MiB in a heavy day (8 hours of music). A song skipped within 5 s se
 | Data sent (`messages/send` plus `invites/accept`), per IP | 64 MiB per hour, and 640 MiB per day |
 | Sends into one mailbox | 240 per hour, and counted apart 1,200 nows, 1,200 Camp states and 600 signals per hour |
 | Sockets (`/ws`) | See "Socket limits" |
+| Wake-ups (`wake`) | 120 per hour per token, 600 per hour per IP; past either, `wake: "failed"` and the message is still sent |
 | Storage guard (all messages and invites) | 1 GiB by default (`HUDDLE_MAX_STORE_MB`); writes get `503 storage_full` above it |
 | Song file | 150 MiB before sealing; 9 recipients; kept 3 days at most; links work 1 hour |
 | Song files, per IP | `files/create` 120 per hour, `files/download` 600 per hour, 10 GiB of songs per day |
@@ -576,6 +599,9 @@ every 10 minutes.
 - Song files: SHA-256 hashes of the owner id, the tokens and the mailboxes; each file's size, parts, times and how
   many recipients have it. The bucket holds the sealed parts and sees their sizes and when they are read, and the IP
   addresses that read them; never the key, so never the song.
+- A wake-up's Firebase token passes through memory on its way to Google and is never stored or logged; its rate
+  counter is keyed by the token's SHA-256. Google sees that a phone was woken, from KJB's Firebase project, and never
+  from whom or why: the message holds only `{"w": "1"}`.
 - Camp states and signals are sealed like every other message: the server sees that a Camp runs (their times and
   sizes), roughly how many take part and when it pauses, never who, what song or where in it.
 - The server's own logs hold one line per request (method, URL, status, time; no path or query ever carries an id),
