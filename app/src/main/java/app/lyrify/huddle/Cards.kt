@@ -218,6 +218,9 @@ object Messages {
     /** The largest song file sent, in bytes before sealing (spec 3.1): a card telling of a larger one reads without it. */
     const val FILE_MAX_BYTES: Long = 150L * 1024 * 1024
 
+    /** A song file's part, in bytes before sealing (spec 3.1): 16 records of 65,536 bytes, one storage object each. */
+    const val FILE_PART_BYTES: Long = 16 * 65_536L
+
     /** The songs after the one playing that a Camp's state carries, at most: over an hour (spec Amendment 2). */
     const val CAMP_NEXT_MAX: Int = 20
 
@@ -409,14 +412,16 @@ object Messages {
         val kind = CardKind.entries.firstOrNull { it.name.lowercase() == json.text(KIND_KEY) } ?: return null
         val songs = (json[SONG_KEY] as? JsonArray)?.map { (it as? JsonObject)?.let(::songOf) ?: return null }?.takeIf { it.isNotEmpty() } ?: return null
         val file = (json[FILE_KEY] as? JsonObject)?.takeIf { kind == CardKind.SONG && songs.size == 1 }?.let { file ->
+            val size = file.long(SIZE_KEY)?.takeIf { it in 1..FILE_MAX_BYTES } ?: return@let null
             SongFile(
                 hash = file.text(HASH_KEY)?.takeIf(HASH::matches) ?: return@let null,
                 // Part of the name the song is saved under: letters and digits only.
                 ext = file.text(EXT_KEY)?.takeIf(EXT::matches) ?: return@let null,
                 fileId = file.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return@let null,
                 host = file.text(HOST_KEY)?.takeIf(HOST::matches) ?: return@let null,
-                size = file.long(SIZE_KEY)?.takeIf { it in 1..FILE_MAX_BYTES } ?: return@let null,
-                parts = file.int(PARTS_KEY)?.takeIf { it >= 1 } ?: return@let null,
+                size = size,
+                // As many as its size takes (spec 3.1), never a count a friend's KJB made up.
+                parts = file.int(PARTS_KEY)?.takeIf { it.toLong() == (size + FILE_PART_BYTES - 1) / FILE_PART_BYTES } ?: return@let null,
                 expiresAt = file.long(EXPIRES_KEY) ?: return@let null,
                 key = file.text(SECRET_KEY)?.takeIf(SECRET::matches),
                 token = file.text(TOKEN_KEY)?.takeIf(SECRET::matches),

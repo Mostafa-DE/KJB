@@ -338,6 +338,16 @@ class CardsTest {
     }
 
     @Test
+    fun `a song file whose parts do not match its size reads as the song's card alone`() {
+        val sent = Messages.cardJson(Card(CardKind.SONG, listOf(lantern), file = file))
+        assertEquals("8,400,000 bytes: 9 parts of 16 records of 64 KiB", file, Messages.cardOf(sent)!!.file)
+        val fileJson = sent["f"] as JsonObject
+        for (parts in listOf(Int.MAX_VALUE, 8, 10)) {
+            assertNull("$parts", Messages.cardOf(JsonObject(sent + ("f" to JsonObject(fileJson + ("b" to JsonPrimitive(parts))))))!!.file)
+        }
+    }
+
+    @Test
     fun `a 4_1 profile reads as a KJB before 4_2, a wake-up address not Firebase's reads as none, and a card's file a 4_1 KJB ignores`() {
         assertEquals(Message.Profile("m1", 1, "Juniper", self = "AAECAwQFBgcICQoLDA0ODw"), Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper","w":"AAECAwQFBgcICQoLDA0ODw"}""")))
         assertEquals(1, (Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper"}""")) as Message.Profile).level)

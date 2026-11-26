@@ -191,8 +191,8 @@ class HuddleSocketTest {
         for ((answer, expected) in listOf(
             """"t":"error","error":"mailbox_full"""" to PostAnswer.REFUSED,
             """"t":"error","error":"too_large"""" to PostAnswer.REFUSED,
-            """"t":"error","error":"rate_limited","retryAfter":30""" to PostAnswer.NO_ANSWER,
             """"t":"sent","id":"18","sentAt":1,"expiresAt":2,"wake":"gone"""" to PostAnswer.WAKE_GONE,
+            """"t":"error","error":"rate_limited","retryAfter":30""" to PostAnswer.NO_ANSWER,
         )) {
             val sending = scope.async { socket.send(box, Kind.SIGNAL, "ZGF0YQ", wake = push) }
             peer.say("""{"r":${peer.next().long("r")},$answer}""")
@@ -235,6 +235,88 @@ class HuddleSocketTest {
         val told = peer.next()
         assertEquals("boxes", told.text("t"))
         assertEquals(JsonArray(listOf(mailbox(box), mailbox(other))), told["boxes"])
+    }
+
+    @Test
+    fun `a send the server rate limits is not asked again before its retryAfter, while other kinds still go`() = runBlocking {
+        val peer = peer()
+        val socket = socket()
+        opened(socket, peer)
+        val first = scope.async { socket.send(box, Kind.NOW, "ZGF0YQ", wake = null) }
+        peer.say("""{"t":"error","r":${peer.next().long("r")},"error":"rate_limited","retryAfter":30}""")
+        assertEquals(PostAnswer.NO_ANSWER, first.await())
+        val began = System.nanoTime()
+        assertEquals(PostAnswer.NO_ANSWER, socket.send(box, Kind.NOW, "ZGF0YQ", wake = null))
+        assertTrue("answered at once, nothing asked: ${elapsedMs(began)}", elapsedMs(began) < times.answerMs / 2)
+        val card = scope.async { socket.send(box, Kind.CARD, "ZGF0YQ", wake = null) }
+        val frame = peer.next()
+        assertEquals("card", frame.text("kind"))
+        peer.say("""{"t":"sent","r":${frame.long("r")},"id":"19","sentAt":1,"expiresAt":2}""")
+        assertEquals(PostAnswer.POSTED, card.await())
+    }
+
+    @Test
+    fun `a held read whose socket drops answers none at once, so Huddle reads by HTTP while it comes back`() = runBlocking {
+        val peer = peer()
+        val socket = socket()
+        opened(socket, peer)
+        val held = scope.async { socket.inbox(listOf(box), emptyMap(), 3_000) }
+        delay(100)
+        val at = System.nanoTime()
+        peer.socket.close(4429, """{"retryAfter":5}""")
+        assertNull(held.await())
+        assertTrue("${elapsedMs(at)}", elapsedMs(at) < 1_500)
+    }
+
+    @Test
+    fun `a network change moves an open socket to the new network at once`() = runBlocking {
+        val peer = peer()
+        val moved = peer()
+        val socket = socket(times.copy(stepMs = 5_000, maxStepMs = 30_000))
+        opened(socket, peer)
+        val at = System.nanoTime()
+        socket.networkChanged()
+        assertEquals("hello", moved.next().text("t"))
+        assertTrue("${elapsedMs(at)}", elapsedMs(at) < 1_000)
+    }
+
+    @Test
+    fun `a deploy's close comes back at once, every time, never waiting a step`() = runBlocking {
+        val first = peer()
+        val second = peer()
+        val third = peer()
+        val socket = socket(times.copy(stepMs = 2_000, maxStepMs = 30_000))
+        opened(socket, first)
+        first.socket.close(1001, null)
+        var at = System.nanoTime()
+        second.next()
+        assertTrue("${elapsedMs(at)}", elapsedMs(at) < 900)
+        second.say(ready)
+        delay(100)
+        second.socket.close(1001, null)
+        at = System.nanoTime()
+        third.next()
+        assertTrue("${elapsedMs(at)}", elapsedMs(at) < 900)
+    }
+
+    @Test
+    fun `a box let go while it is read on leaves nothing waiting, so a read that does not wait goes on the socket`() = runBlocking {
+        val peer = peer()
+        val socket = socket()
+        socket.open()
+        val first = scope.async { socket.inbox(listOf(box, other), emptyMap(), 200) }
+        peer.next()
+        peer.say(ready)
+        peer.say("""{"t":"synced"}""")
+        peer.say(msgs(box, 8, more = true))
+        first.await()
+        assertEquals("read", peer.next().text("t"))
+        // The friend is removed before the rest of their box comes.
+        socket.inbox(listOf(other), emptyMap(), 100)
+        assertEquals("boxes", peer.next().text("t"))
+        peer.say(msgs(box, 9))
+        delay(200)
+        assertNotNull(socket.inbox(listOf(other), emptyMap(), 0))
     }
 
     @Test
@@ -300,7 +382,8 @@ class HuddleSocketTest {
         peer.next()
         peer.say(ready)
         delay(spaced.steadyMs + 100)
-        peer.socket.close(1001, null)
+        // Not a deploy's close (1001), which comes back at once anyway: one too slow.
+        peer.socket.close(4408, null)
         at = System.nanoTime()
         later.next()
         assertTrue("from the first wait (100 ms), not the fourth (800 ms): ${elapsedMs(at)}", elapsedMs(at) < 600)

@@ -124,6 +124,12 @@ class HuddleSocket(
     private var linger: Job? = null
     private var readyWait: Job? = null
 
+    /**
+     * By frame and kind ("send now", "clock"...), no frame before this time (wall-clock millis): the server answered it
+     * rate_limited with a retryAfter, as HuddleClient keeps its endpoints quiet.
+     */
+    private val quietUntil = HashMap<String, Long>()
+
     /** The frames waiting for their answer, by request number. */
     private val answers = ConcurrentHashMap<Long, CompletableDeferred<JsonObject>>()
     private val requests = AtomicLong()
@@ -156,10 +162,18 @@ class HuddleSocket(
         }
     }
 
-    /** The phone's network changed: a socket waiting to come back opens at once. */
+    /**
+     * The phone's network changed: the socket opens again at once on the new one, an open socket left behind (its
+     * failure then is no drop), one waiting to come back no longer waiting.
+     */
     fun networkChanged() {
         synchronized(lock) {
-            if (!wanted || socket != null || fellBack) return
+            if (!wanted || fellBack) return
+            socket?.let { left ->
+                log("huddle: socket moved to a new network")
+                gone()
+                left.cancel()
+            }
             reconnect?.cancel()
             connect()
         }
@@ -173,20 +187,22 @@ class HuddleSocket(
     suspend fun inbox(boxes: List<String>, after: Map<String, Long>, waitMs: Long): Map<String, List<Posted>>? {
         val asked = boxes.distinct()
         if (asked.isEmpty() || asked.size > BOXES_MAX) return null
-        synchronized(lock) {
+        // The socket the read is held on, when ready: once it drops, the read answers none and Huddle asks by HTTP.
+        val held = synchronized(lock) {
             if (!wanted || fellBack || (socket == null && reconnect?.isActive == true)) return null
             // Not waiting: only a socket whose replay is through, with nothing of these boxes to read again.
             val caughtUp = ready && synced && reading.isEmpty() && asked.toSet() == this.boxes.toSet() && asked.none { box -> handed[box]?.let { (after[box] ?: -1) < it } == true }
             if (waitMs <= 0 && !caughtUp) return null
             watch(asked, after)
+            socket?.takeIf { ready }
         }
         if (waitMs > 0) {
             withTimeoutOrNull(waitMs) {
-                changes.first { synchronized(lock) { fellBack || (!wanted && socket == null) || asked.any { !news[it].isNullOrEmpty() } } }
+                changes.first { synchronized(lock) { fellBack || (!wanted && socket == null) || (held != null && socket !== held) || asked.any { !news[it].isNullOrEmpty() } } }
             }
         }
         synchronized(lock) {
-            if (fellBack) return null
+            if (fellBack || (held != null && socket !== held && asked.all { news[it].isNullOrEmpty() })) return null
             return asked.mapNotNull { box ->
                 val came = news.remove(box)?.sortedBy { it.seq }?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
                 handed[box] = came.last().seq
@@ -198,6 +214,7 @@ class HuddleSocket(
     /** Posts [data] of [kind] in [box], as `messages/send` (with [wake], the friend's phone is woken); null when not open. */
     suspend fun send(box: String, kind: Kind, data: String, wake: String?): PostAnswer? {
         val answer = ask(
+            "$SEND ${kind.name.lowercase()}",
             buildMap {
                 put(TYPE, JsonPrimitive(SEND))
                 put(MAILBOX, JsonPrimitive(box))
@@ -218,13 +235,13 @@ class HuddleSocket(
     suspend fun ack(upTo: Map<String, Long>): Boolean? {
         if (upTo.size > BOXES_MAX) return null
         val acks = JsonArray(upTo.map { (box, last) -> JsonObject(mapOf(MAILBOX to JsonPrimitive(box), UP_TO to JsonPrimitive(last.toString()))) })
-        return ask(mapOf(TYPE to JsonPrimitive(ACK), ACKS to acks))?.let { it.text(TYPE) == ACKED }
+        return ask(ACK, mapOf(TYPE to JsonPrimitive(ACK), ACKS to acks))?.let { it.text(TYPE) == ACKED }
     }
 
     /** One reading of the server's clock (a `clock` frame), this phone's monotonic clock around it; null when not open or not answered. */
     suspend fun serverClock(): ClockSample? {
         val sent = ticks()
-        val answer = ask(mapOf(TYPE to JsonPrimitive(CLOCK))) ?: return null
+        val answer = ask(CLOCK, mapOf(TYPE to JsonPrimitive(CLOCK))) ?: return null
         val back = ticks()
         val now = (answer[NOW] as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull ?: return null
         return ClockSample(sent, now, back).takeIf { answer.text(TYPE) == CLOCK }
@@ -232,21 +249,31 @@ class HuddleSocket(
 
     /**
      * Sends [fields] as a frame with a request number and waits for its answer: a frame of no type when none came within
-     * [SocketTimes.answerMs] or the socket went; null when the socket is not ready (the caller goes by HTTP).
+     * [SocketTimes.answerMs] or the socket went, or at once while the server keeps frames of its [quiet] name waiting
+     * ([quietUntil]); null when the socket is not ready (the caller goes by HTTP).
      */
-    private suspend fun ask(fields: Map<String, JsonElement>): JsonObject? {
+    private suspend fun ask(quiet: String, fields: Map<String, JsonElement>): JsonObject? {
         val r = requests.getAndIncrement()
         val answer = CompletableDeferred<JsonObject>()
         synchronized(lock) {
             val open = socket?.takeIf { ready } ?: return null
+            val left = (quietUntil[quiet] ?: 0L) - clock()
+            if (left > 0) {
+                log("huddle: socket $quiet not asked (retry_after, ${(left + 999) / 1_000} s left)")
+                return UNANSWERED
+            }
             answers[r] = answer
             if (!open.send(JsonObject(fields + (REQUEST to JsonPrimitive(r))).toString())) answer.complete(UNANSWERED)
         }
-        return try {
+        val answered = try {
             withTimeoutOrNull(times.answerMs) { answer.await() } ?: UNANSWERED
         } finally {
             answers.remove(r)
         }
+        answered.long(RETRY_AFTER_KEY)?.takeIf { it > 0 && answered.text(TYPE) == ERROR }?.let { seconds ->
+            synchronized(lock) { quietUntil[quiet] = clock() + minOf(seconds, MAX_QUIET_S) * 1_000 }
+        }
+        return answered
     }
 
     /**
@@ -260,6 +287,7 @@ class HuddleSocket(
             cursor -= box
             handed -= box
             news -= box
+            reading -= box
         }
         boxes = asked
         for (box in asked) {
@@ -355,7 +383,8 @@ class HuddleSocket(
                 }
                 return
             }
-            val wait = maxOf(backoffMs(drops++, jitter(), times), retryAfterMs)
+            // A deploy's close comes back at once: the new server is up, and it is no drop of this phone's.
+            val wait = if (code == GOING_AWAY) 0 else maxOf(backoffMs(drops++, jitter(), times), retryAfterMs)
             log("huddle: socket dropped (${code ?: status ?: "no_answer"}), next try in ${wait / 1_000} s")
             reconnect = scope.launch {
                 delay(wait)
@@ -377,8 +406,12 @@ class HuddleSocket(
                 // A server that opens but never says ready is a failed open.
                 readyWait = scope.launch {
                     delay(times.readyMs)
-                    webSocket.cancel()
-                    dropped(webSocket, null, null, 0)
+                    // Under the lock: a ready that came meanwhile keeps the socket.
+                    synchronized(lock) {
+                        if (webSocket !== socket || ready) return@launch
+                        webSocket.cancel()
+                        dropped(webSocket, null, null, 0)
+                    }
                 }
             }
         }
@@ -400,8 +433,10 @@ class HuddleSocket(
                         }
                     }
                     MSGS -> {
-                        val box = frame.text(MAILBOX)?.takeIf { it in boxes } ?: return
+                        val box = frame.text(MAILBOX) ?: return
+                        // Read on or not, a box let go meanwhile is not waited for.
                         reading -= box
+                        if (box !in boxes) return
                         val serverNow = frame.long(NOW)
                         val came = news.getOrPut(box) { ArrayList() }
                         for (message in (frame[MESSAGES] as? JsonArray).orEmpty()) {
@@ -462,6 +497,10 @@ class HuddleSocket(
         /** The server keeps a hello's app name to this many characters. */
         private const val APP_MAX = 64
         private const val NORMAL = 1000
+        private const val GOING_AWAY = 1001
+
+        /** The longest a retryAfter keeps a frame waiting: a day, as HuddleClient's. */
+        private const val MAX_QUIET_S = 24 * 60 * 60L
         private const val RATE_LIMITED = 4429
         private const val UNKNOWN_VERSION = 4426
 
