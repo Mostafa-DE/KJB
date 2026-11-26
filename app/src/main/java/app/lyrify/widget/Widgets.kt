@@ -517,7 +517,7 @@ private fun Playing(state: WidgetState.Loaded, layout: GlowLayout, widthDp: Floa
     val context = LocalContext.current
     val controls = widgetControls(state, layout, widthDp, heightDp, look)
     val fontScale = context.resources.configuration.fontScale
-    val most = rowButtonDp(layout, heightDp, fontScale)
+    val buttonDp = rowButtonDp(layout, heightDp, fontScale)
     val solid = 1f - look.transparency / 100f
     Box(modifier = frame(context).then(backdrop(ink, glowCorners = glow != null && !tinted(look)))) {
         if (glow != null) {
@@ -533,7 +533,7 @@ private fun Playing(state: WidgetState.Loaded, layout: GlowLayout, widthDp: Floa
                 Words(state, ink, GlanceModifier.defaultWeight().padding(horizontal = layout.gapDp.dp))
                 controls.row.forEachIndexed { i, control ->
                     if (i > 0) Spacer(GlanceModifier.width(CONTROL_GAP_DP.dp))
-                    Control(control, state, layout, ink, most)
+                    Control(control, state, layout, ink, buttonDp)
                 }
             }
             GlowLayout.ADVANCED -> Row(
@@ -549,10 +549,10 @@ private fun Playing(state: WidgetState.Loaded, layout: GlowLayout, widthDp: Floa
                     Box(modifier = GlanceModifier.defaultWeight().fillMaxWidth()) {
                         Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Words(state, ink, GlanceModifier.defaultWeight())
-                            controls.top.forEach { Control(it, state, layout, ink, most) }
+                            controls.top.forEach { Control(it, state, layout, ink, buttonDp) }
                         }
                     }
-                    Spread(controls.row, state, layout, ink, most)
+                    Spread(controls.row, state, layout, ink, buttonDp)
                 }
             }
             GlowLayout.LARGE -> Column(modifier = GlanceModifier.fillMaxSize().padding(layout.paddingDp.dp)) {
@@ -563,7 +563,7 @@ private fun Playing(state: WidgetState.Loaded, layout: GlowLayout, widthDp: Floa
                     }
                     Column(modifier = GlanceModifier.defaultWeight()) {
                         Words(state, ink, GlanceModifier.fillMaxWidth())
-                        Spread(controls.row, state, layout, ink, most)
+                        Spread(controls.row, state, layout, ink, buttonDp)
                     }
                 }
                 Spacer(GlanceModifier.height(layout.gapDp.dp))
