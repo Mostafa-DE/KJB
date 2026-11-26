@@ -507,9 +507,12 @@ data class SentFile(
     val done: Boolean = false,
 )
 
-/** A song file's card for [friendId], with its [note], for the Camp [campId] or none. */
+/**
+ * A song file's card for [friendId], with its [note], for the Camp [campId] or none, naming the [song] as this send named
+ * it (a friend's "Get <name>'s copy" names it as their card does, item 140); none from before: the file's own.
+ */
 @Serializable
-data class WaitingCard(val friendId: String, val note: String? = null, val campId: String? = null)
+data class WaitingCard(val friendId: String, val note: String? = null, val campId: String? = null, val song: CardSong? = null)
 
 /** What `huddle-files.json` holds: song files sent, song files received, and friends' asks to send one again. */
 @Serializable
@@ -647,7 +650,7 @@ class SongFiles(
         val ext = path.substringAfterLast('.', "").lowercase().takeIf { EXT.matches(it) }
         if (size <= 0 || ext == null) return SendAnswer.NOT_READ
         val hash = phone.hash(path, size) ?: return SendAnswer.NOT_READ
-        val cards = takers.map { WaitingCard(it.id, card.note, campId) }
+        val cards = takers.map { WaitingCard(it.id, card.note, campId, song) }
         // Sent before and still there for a while: granted to these friends too.
         val left = book().sent.firstOrNull { it.hash == hash && it.owner != null && it.expiresAt - clock() > REUSE_MS }?.let { grant(it, takers, cards) } ?: takers
         if (left.isEmpty()) return SendAnswer.SENT
@@ -697,7 +700,7 @@ class SongFiles(
 
     private fun cardOf(sent: SentFile, card: WaitingCard): Card = Card(
         CardKind.SONG,
-        listOf(sent.song),
+        listOf(card.song ?: sent.song),
         note = card.note,
         file = SongFile(sent.hash, sent.ext, sent.fileId, host, sent.size, sent.parts, sent.expiresAt, sent.key, sent.tokens[card.friendId], card.campId),
     )
