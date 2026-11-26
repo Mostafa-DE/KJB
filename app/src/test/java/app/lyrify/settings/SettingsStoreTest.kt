@@ -1,5 +1,6 @@
 package app.lyrify.settings
 
+import app.lyrify.huddle.CampControl
 import app.lyrify.library.SongRef
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -123,6 +124,7 @@ class SettingsStoreTest {
             never = listOf(HeldSong(SongRef("/storage/emulated/0/Music/Odds/Glass Steps.mp3", 13), NOW - 86_400_000)),
             notNow = listOf(HeldSong(SongRef("/storage/emulated/0/Music/Singles/Copper Moon.mp3"), NOW + 30 * 86_400_000L)),
         ),
+        camp = CampSettings(CampControl.EVERYONE, membersAdd = true, autoSend = false, lateMs = mapOf("bluetooth:Harbour Buds" to 180, "wired" to 20)),
     )
 
     // Defaults
@@ -169,6 +171,19 @@ class SettingsStoreTest {
         assertEquals(SuggestionSettings(true, Adventure.MIX, true, true, null, emptyList(), emptyList()), s.suggestions)
         assertEquals((10..100 step 10).toList(), PlaybackSettings.PLAY_SHARES)
         assertEquals(listOf(5, 10, 15, 30), PlaybackSettings.SKIP_SECONDS)
+        // A Camp (4.2, spec 2.2): only the host controls, members add nothing, songs members lack are sent; no speaker late.
+        assertEquals(CampSettings(CampControl.HOST, membersAdd = false, autoSend = true, lateMs = emptyMap()), s.camp)
+        assertEquals(51, CampSettings.LATE_MS.count())
+        assertEquals(listOf(0, 10, 500), listOf(CampSettings.LATE_MS.first, CampSettings.LATE_MS.elementAt(1), CampSettings.LATE_MS.last))
+    }
+
+    @Test
+    fun `a Camp's settings read leniently, a speaker late off the slider's steps or of no output left out`() {
+        val read = SettingsJson.decode(
+            """{"camp":{"control":"EVERYONE","membersAdd":"yes","lateMs":{"speaker":40,"wired":45,"usb":-10,"car":"20","bluetooth:Harbour Buds":500,"other":510,"radio":30}}}""",
+        )!!.camp
+        assertEquals(CampSettings(CampControl.EVERYONE, membersAdd = false, autoSend = true, lateMs = mapOf("speaker" to 40, "bluetooth:Harbour Buds" to 500)), read)
+        assertEquals(CampSettings(), SettingsJson.decode("""{"camp":{"control":"EVERYONE_ELSE"}}""")!!.camp)
     }
 
     @Test

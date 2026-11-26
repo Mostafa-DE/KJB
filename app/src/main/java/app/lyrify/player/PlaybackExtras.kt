@@ -448,6 +448,7 @@ class ExtrasDriver(
     private val songOf: (Long) -> Playing?,
     /** The speed of the book playing, null while music plays: a book plays at its own speed (books/BookPlayback.kt). */
     private val bookSpeed: Flow<Speed?> = flowOf(null),
+    private val campSpeed: Flow<Speed?> = flowOf(null),
     private val mode: () -> RememberPlace,
 ) {
     private var current: Playing? = null

@@ -113,6 +113,18 @@ class QueuesTest {
     }
 
     @Test
+    fun `a Camp's songs go into its one queue, each once, and another Camp has its own`() {
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        val first = playing(2).playAlong(folder[0], 61_000, camp, now = 2).book
+        val theirs = first.currentId!!
+        val next = first.playAlong(folder[1], 0, camp, now = 3).book.playAlong(folder[0], 0, camp, now = 4).book
+        assertEquals(theirs, next.currentId)
+        assertEquals(listOf("Rips 1", "Rips 2"), paths(next.current))
+        assertEquals("Rips 1", currentName(next))
+        assertNotEquals(theirs, next.playAlong(folder[1], 0, QueueSource(SourceKind.CAMP, "camp-2", "Wren"), now = 5).book.currentId)
+    }
+
+    @Test
     fun `a friend's queue from before, keyed by their play's time, is the one Play along takes up again`() {
         val old = playing(2).play(listOf(folder[0]), 0, QueueSource(SourceKind.HUDDLE, "wren:1700000000000", "Wren"), now = 2).book
         val before = old.currentId!!

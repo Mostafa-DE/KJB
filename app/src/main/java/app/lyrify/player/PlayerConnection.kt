@@ -142,6 +142,7 @@ fun sourceLabel(context: Context, source: QueueSource, songs: Int): String {
         SourceKind.SUGGESTIONS -> return source.name
         SourceKind.PICKED -> return context.getString(R.string.queue_source_picked, context.resources.getQuantityString(R.plurals.queue_songs, songs, songs))
         SourceKind.HUDDLE -> return context.getString(R.string.huddle_from, source.name)
+        SourceKind.CAMP -> return context.getString(R.string.camp_queue, source.name)
         SourceKind.ALBUM -> R.string.queue_source_album
         SourceKind.ARTIST -> R.string.queue_source_artist
         SourceKind.FOLDER -> R.string.queue_source_folder

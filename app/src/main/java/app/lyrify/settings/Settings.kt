@@ -1,5 +1,6 @@
 package app.lyrify.settings
 
+import app.lyrify.huddle.CampControl
 import app.lyrify.library.SongRef
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -34,6 +35,7 @@ data class Settings(
     val nav: NavSettings = NavSettings(),
     val display: DisplaySettings = DisplaySettings(),
     val suggestions: SuggestionSettings = SuggestionSettings(),
+    val camp: CampSettings = CampSettings(),
 )
 
 /** Settings > Playback. */
@@ -381,6 +383,23 @@ data class SuggestionSettings(
     /** "Not now": songs left out of suggestions until their [HeldSong.at]. */
     val notNow: List<HeldSong> = emptyList(),
 )
+
+/**
+ * A Camp's host defaults (spec 2.2), kept for the next Camp: who controls ([control]), whether members add songs
+ * ([membersAdd]), and "Send songs members don't have" ([autoSend]). [lateMs]: "My speaker is late" per output (spec 2.4,
+ * by [app.lyrify.audio.OutputKey.id]), in [LATE_MS]'s steps; an output not listed is 0.
+ */
+data class CampSettings(
+    val control: CampControl = CampControl.HOST,
+    val membersAdd: Boolean = false,
+    val autoSend: Boolean = true,
+    val lateMs: Map<String, Int> = emptyMap(),
+) {
+    companion object {
+        /** "My speaker is late": 0 to 500 ms in 10 ms steps. */
+        val LATE_MS: IntProgression = 0..500 step 10
+    }
+}
 
 /** A song held out of suggestions: [song] by its path with its id hint, and [at] (since when, or until when). */
 data class HeldSong(val song: SongRef, val at: Long)
