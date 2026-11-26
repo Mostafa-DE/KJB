@@ -125,11 +125,16 @@ class QueuesTest {
     }
 
     @Test
-    fun `Shuffle leaves a Camp's queue in the Camp's order`() {
+    fun `Shuffle leaves a Camp's queue in the Camp's order while the Camp is live, and shuffles it once the Camp is over`() {
         val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
         val book = playing(2).playAlong(folder[0], 0, camp, now = 2).book.playAlong(folder[1], 0, camp, now = 3).book
-        assertEquals(book, book.toggleShuffle(Random(7)))
-        assertEquals(book, book.cycleShuffle(Random(7)))
+        assertEquals(book, book.toggleShuffle(Random(7), campLive = true))
+        assertEquals(book, book.cycleShuffle(Random(7), campLive = true))
+        // The Camp over, its queue in Recent or played again is like any other (lead's ruling, 2026-11-26).
+        val shuffled = book.toggleShuffle(Random(7), campLive = false).current!!
+        assertTrue(shuffled.shuffled)
+        assertEquals(listOf("Rips 2", "Rips 1"), paths(shuffled))
+        assertEquals(ShuffleStep.SHUFFLE, book.cycleShuffle(Random(7), campLive = false).current!!.shuffleStep)
     }
 
     @Test

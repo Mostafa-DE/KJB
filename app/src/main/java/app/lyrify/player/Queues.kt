@@ -377,15 +377,15 @@ data class QueueBook(
      * before, the songs before it stayed above it); off, the order before comes back, with songs added meanwhile at the
      * end and Play next songs still waiting right after the current one. Off from Smart shuffle, its suggestions still to
      * come leave first; one playing stays, right after the song that played before it. A Camp's queue keeps the Camp's
-     * order (spec 2.7).
+     * order while a Camp is live ([campLive], spec 2.7); once it is over, that queue shuffles like any other.
      */
-    fun toggleShuffle(random: Random): QueueBook {
-        val queue = current?.takeIf { it.source.kind != SourceKind.CAMP } ?: return this
+    fun toggleShuffle(random: Random, campLive: Boolean = false): QueueBook {
+        val queue = current?.takeUnless { campLive && it.source.kind == SourceKind.CAMP } ?: return this
         val playing = queue.current ?: return this
         val currentUid = playing.uid
         val unshuffled = queue.unshuffled
         if (unshuffled != null && queue.items.drop(queue.index + 1).any { it.suggested == Suggested.SMART_SHUFFLE }) {
-            return unsuggest(queue.id, Suggested.SMART_SHUFFLE).toggleShuffle(random)
+            return unsuggest(queue.id, Suggested.SMART_SHUFFLE).toggleShuffle(random, campLive)
         }
         if (unshuffled == null) {
             val (waiting, rest) = queue.items.filterNot { it.uid == currentUid }.partition { it.playNext }
@@ -411,11 +411,11 @@ data class QueueBook(
     /**
      * The Shuffle button's next step on the queue playing: Off to Shuffle ([toggleShuffle]), Shuffle to Smart shuffle (the
      * order stays, suggestions come in as it plays), Smart shuffle to Off (the suggestions still to come leave, the order
-     * before comes back).
+     * before comes back). A Camp's queue keeps the Camp's order while a Camp is live ([campLive]).
      */
-    fun cycleShuffle(random: Random): QueueBook {
+    fun cycleShuffle(random: Random, campLive: Boolean = false): QueueBook {
         val queue = current ?: return this
-        return if (queue.shuffleStep == ShuffleStep.SHUFFLE) edit(queue.id) { it.copy(smart = true) } else toggleShuffle(random)
+        return if (queue.shuffleStep == ShuffleStep.SHUFFLE) edit(queue.id) { it.copy(smart = true) } else toggleShuffle(random, campLive)
     }
 
     /** Smart shuffle back to plain Shuffle on the queue playing (its Undo): its suggestions still to come leave, the order stays. */

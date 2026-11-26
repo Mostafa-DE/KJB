@@ -246,7 +246,7 @@ class PlayerConnection(
 
     /** The Shuffle button on the queue playing: Off, Shuffle, Smart shuffle, and round again; the step it is on now. */
     fun cycleShuffle(): ShuffleStep {
-        core.change { it.cycleShuffle(core.shuffleRandom()) }
+        core.change { it.cycleShuffle(core.shuffleRandom(), CampPart.live.value) }
         return core.book.value.current?.shuffleStep ?: ShuffleStep.OFF
     }
 
