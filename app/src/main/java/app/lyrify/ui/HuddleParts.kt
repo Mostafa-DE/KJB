@@ -87,13 +87,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lyrify.R
-import app.lyrify.backup.SongMatcher
 import app.lyrify.huddle.CardKind
+import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.KeptCard
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.Sent
-import app.lyrify.huddle.match
 import app.lyrify.library.Song
 import coil3.compose.AsyncImage
 
@@ -637,7 +636,7 @@ internal fun Postcard(
  * got there); New until a friend's is opened. The Huddle page's Sent to you, its View all and "You and <name>" show them.
  */
 @Composable
-internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: SongMatcher?, tilt: Float, onOpen: () -> Unit, onPlay: () -> Unit) {
+internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: CardMatcher?, tilt: Float, onOpen: () -> Unit, onPlay: () -> Unit) {
     val card = kept.card
     val matches = remember(matcher, card) { matcher?.let { found -> card.songs.map(found::match) } }
     Postcard(

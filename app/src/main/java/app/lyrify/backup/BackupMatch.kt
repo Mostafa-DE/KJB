@@ -112,11 +112,11 @@ class SongMatcher(phone: List<Song>, private val preferred: (Song) -> Boolean = 
 
     /**
      * A friend's song's last resort (Huddle, user 2026-11-25): of the songs with [title] and [artist], case, accents and
-     * punctuation aside, at any length, the one nearest [durationMs], or a [preferred] copy within [LENGTH_TOLERANCE_MS]
-     * of that one (item 105); null when none. One look-up in the title index.
+     * punctuation aside, at any length, the one nearest [durationMs], of those not at the paths [except], or a [preferred]
+     * copy within [LENGTH_TOLERANCE_MS] of that one (item 105); null when none. One look-up in the title index.
      */
-    fun nearest(title: String, artist: String, durationMs: Long): Song? {
-        val songs = byTitle[TrackNames.normalize(title).takeIf(String::isNotEmpty) ?: return null].orEmpty().filter { same(artist, it.artist) }
+    fun nearest(title: String, artist: String, durationMs: Long, except: Set<String> = emptySet()): Song? {
+        val songs = byTitle[TrackNames.normalize(title).takeIf(String::isNotEmpty) ?: return null].orEmpty().filter { same(artist, it.artist) && it.path !in except }
         val best = songs.minByOrNull { abs(it.durationMs - durationMs) } ?: return null
         return songs.filter { preferred(it) && abs(it.durationMs - best.durationMs) <= LENGTH_TOLERANCE_MS }.minByOrNull { abs(it.durationMs - durationMs) } ?: best
     }

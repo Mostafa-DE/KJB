@@ -10,6 +10,7 @@ import app.lyrify.dl.api.DlKind
 import app.lyrify.dl.api.DlMeta
 import app.lyrify.dl.api.DlSearchResult
 import app.lyrify.dupes.AudioFile
+import app.lyrify.huddle.CardSong
 import app.lyrify.library.Library
 import app.lyrify.library.song
 import app.lyrify.settings.Settings
@@ -233,6 +234,34 @@ class DownloadsModelTest {
         val one = memory.queue(songs.take(1), DlKind.AUDIO, null, null, null, 7) { "k1" }.items.single()
         assertNull(one.playlist)
         assertEquals("Paper Lantern" to "Paper Harbour", one.title to one.artist)
+    }
+
+    @Test
+    fun `a download started from a friend's song keeps that song, and reads back with it`() {
+        val card = CardSong("Paper Lantern", "Glass Rooms", "Harbour Glass", 201_000)
+
+        val one = DownloadsMemory().queue(songs.take(1), DlKind.AUDIO, null, null, null, 7, card) { "k1" }.items.single()
+
+        assertEquals(card, one.card)
+        assertEquals(listOf(one), DownloadsJson.decode(DownloadsJson.encode(DownloadsMemory(items = listOf(one)))).items)
+        // Any other download is for no friend's song (one stored before KJB 4.1.1 too: the test above).
+        assertNull(DownloadsMemory().queue(songs.take(1), DlKind.AUDIO, null, null, null, 7) { "k1" }.items.single().card)
+    }
+
+    @Test
+    fun `an answer to Is this the song is kept, the newest for a song and a copy, apart from the list, and reads back (item 142)`() {
+        val card = CardSong("Paper Lantern", "Glass Rooms", "Harbour Glass", 201_000)
+
+        val memory = DownloadsMemory().answered(card, "Music/a.mp3", yes = false).answered(card, "Music/b.mp3", yes = true).answered(card, "Music/a.mp3", yes = true)
+
+        assertEquals(listOf(CardAnswer(card, "Music/a.mp3", yes = true), CardAnswer(card, "Music/b.mp3", yes = true)), memory.answers)
+        assertEquals(memory, DownloadsJson.decode(DownloadsJson.encode(memory)))
+        // The list's cap and Cancel leave them; their own keeps the newest.
+        assertEquals(memory.answers, memory.capped().answers)
+        val many = (1..DownloadsMemory.ANSWERS + 5).fold(DownloadsMemory()) { kept, at -> kept.answered(card, "Music/$at.mp3", yes = false) }
+        assertEquals((DownloadsMemory.ANSWERS + 5 downTo 6).map { "Music/$it.mp3" }, many.capped().answers.map { it.path })
+        // A downloads.json from before KJB 4.2 has none.
+        assertEquals(emptyList<CardAnswer>(), DownloadsJson.decode("""{"version":1,"settings":{},"items":[]}""").answers)
     }
 
     @Test

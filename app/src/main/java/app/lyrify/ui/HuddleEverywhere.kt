@@ -63,13 +63,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
-import app.lyrify.backup.SongMatcher
 import app.lyrify.huddle.CardKind
+import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Received
-import app.lyrify.huddle.match
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.settings.LibraryTab
@@ -114,7 +113,7 @@ private fun HuddleFriends(tab: LibraryTab, modifier: Modifier, bleed: Dp = 0.dp)
     val read = settings ?: return
     if (!friendsRowShows(tab, libraryOpensOn(shownLibraryTabs(read.library, (library as? LibraryState.Ready)?.library), read.library.opensOn), state)) return
     val now by rememberNow()
-    val matcher = rememberSongMatcher()
+    val matcher = rememberCardMatcher()
     Column(modifier.fillMaxWidth()) {
         FriendsRow(
             state,
@@ -215,7 +214,7 @@ internal fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFri
  * it.
  */
 @Composable
-internal fun FromCard(received: Received, friend: Friend, now: Long, matcher: SongMatcher?, modifier: Modifier, onOpen: (Boolean) -> Unit, onSendBack: () -> Unit, onHide: () -> Unit) {
+internal fun FromCard(received: Received, friend: Friend, now: Long, matcher: CardMatcher?, modifier: Modifier, onOpen: (Boolean) -> Unit, onSendBack: () -> Unit, onHide: () -> Unit) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val card = received.card
