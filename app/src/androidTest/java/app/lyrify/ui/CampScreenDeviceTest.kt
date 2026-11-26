@@ -74,7 +74,7 @@ class CampScreenDeviceTest {
         val pill = context.getString(R.string.camp_sync_waiting, "Konstantina")
         compose.setContent {
             val now = shown
-            show(now.fontScale) {
+            Shell(now.fontScale) {
                 key(now) {
                     Box(Modifier.requiredWidth(now.width).testTag(BAND)) {
                         CampBand(title, who, CampSync.Waiting, "Konstantina", faces(now.people), onClose = {}, onSettings = {})
@@ -115,7 +115,7 @@ class CampScreenDeviceTest {
         var joined = 0
         var rejoined = 0
         compose.setContent {
-            show(2f) {
+            Shell(2f) {
                 Box(Modifier.requiredWidth(360.dp)) {
                     androidx.compose.foundation.layout.Column {
                         CampBandCard(context.getString(R.string.camp_kicker), card, song, Modifier.testTag(CARD)) {
@@ -144,7 +144,7 @@ class CampScreenDeviceTest {
         var started: Pair<Set<String>, CampSettings>? = null
         val able = names.drop(1).take(9).map { friend(it) }
         compose.setContent {
-            show(2f) {
+            Shell(2f) {
                 StartCampSheet(able, listOf(friend("Rook", level = 1)), "Paper Lantern", CampSettings(), onDismiss = {}) { ids, rules -> started = ids to rules }
             }
         }
@@ -167,7 +167,7 @@ class CampScreenDeviceTest {
 
     @Test
     fun startACampWithNothingPlayingAsksForASongFirst() {
-        compose.setContent { show(1f) { StartCampSheet(listOf(friend("Aya")), emptyList(), null, CampSettings(), onDismiss = {}) { _, _ -> } } }
+        compose.setContent { Shell(1f) { StartCampSheet(listOf(friend("Aya")), emptyList(), null, CampSettings(), onDismiss = {}) { _, _ -> } } }
         compose.onNodeWithText(context.getString(R.string.camp_start_nothing)).assertExists()
         compose.onNode(androidx.compose.ui.test.hasText(context.getString(R.string.camp_start)) and androidx.compose.ui.test.hasClickAction()).assertIsNotEnabled()
     }
@@ -178,7 +178,7 @@ class CampScreenDeviceTest {
         var paused: Boolean? = null
         var ended = 0
         compose.setContent {
-            show(2f) {
+            Shell(2f) {
                 CampSettingsSheet(
                     hosting = true,
                     controls = true,
@@ -210,7 +210,7 @@ class CampScreenDeviceTest {
     fun aMembersCampSettingsAreJustForTheirPhoneWithLeaveTheCamp() {
         var left = 0
         compose.setContent {
-            show(1f) {
+            Shell(1f) {
                 CampSettingsSheet(false, controls = false, playing = true, rules = CampSettings(), lateMs = 0, onRules = {}, onLate = {}, onPauseAll = {}, onLeave = { left++ }, onEnd = {}, onDismiss = {})
             }
         }
@@ -230,7 +230,7 @@ class CampScreenDeviceTest {
         )
         val done = mutableListOf<String>()
         compose.setContent {
-            show(1f) {
+            Shell(1f) {
                 CampQueueSheet(rows, context.getString(R.string.camp_queue_you), onAdd = { done += "add" }, onPlay = { done += "play $it" }, onUp = { done += "up $it" }, onOut = { done += "out $it" }, onDismiss = {})
             }
         }
@@ -248,7 +248,7 @@ class CampScreenDeviceTest {
     @Test
     fun aMembersNextOffersAskToSkipListenOnMyOwnAndCancel() {
         val done = mutableListOf<String>()
-        compose.setContent { show(2f) { MemberNextSheet("Konstantina", "Paper Lantern", onAsk = { done += "ask" }, onOwn = { done += "own" }, onDismiss = { done += "cancel" }) } }
+        compose.setContent { Shell(2f) { MemberNextSheet("Konstantina", "Paper Lantern", onAsk = { done += "ask" }, onOwn = { done += "own" }, onDismiss = { done += "cancel" }) } }
         assertWhole(context.getString(R.string.camp_controls_title, "Konstantina"), "the title")
         compose.onNodeWithText(context.getString(R.string.camp_ask_skip)).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_own)).performClick()
@@ -260,7 +260,7 @@ class CampScreenDeviceTest {
     fun leaveHandsTheCampToTheLongestPresentFriendByDefaultOrEndsItForEveryone() {
         var handed: Friend? = null
         var ended = 0
-        compose.setContent { show(2f) { LeaveCampSheet(listOf(friend("Aya"), friend("Omar")), onHand = { handed = it }, onEnd = { ended++ }, onDismiss = {}) } }
+        compose.setContent { Shell(2f) { LeaveCampSheet(listOf(friend("Aya"), friend("Omar")), onHand = { handed = it }, onEnd = { ended++ }, onDismiss = {}) } }
         assertWhole(context.getString(R.string.camp_hand_to), "Hand the Camp to:")
         compose.onNodeWithText(context.getString(R.string.camp_hand_over)).performClick()
         compose.runOnIdle { assertEquals("f-Aya", handed?.id) }
@@ -275,7 +275,7 @@ class CampScreenDeviceTest {
 
     @Test
     fun leaveWithNobodyInTheCampCanOnlyEnd() {
-        compose.setContent { show(1f) { LeaveCampSheet(emptyList(), onHand = {}, onEnd = {}, onDismiss = {}) } }
+        compose.setContent { Shell(1f) { LeaveCampSheet(emptyList(), onHand = {}, onEnd = {}, onDismiss = {}) } }
         compose.onNodeWithText(context.getString(R.string.camp_nobody)).assertExists()
         compose.onNodeWithText(context.getString(R.string.camp_hand_over)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.camp_end_all)).assertIsEnabled()
@@ -284,7 +284,7 @@ class CampScreenDeviceTest {
     @Test
     fun theHostAnswersAnAskToSkipWithKeepPlayingOrSkip() {
         val done = mutableListOf<String>()
-        compose.setContent { show(2f) { SkipAnswerSheet("Aya", "Paper Lantern", onKeep = { done += "keep" }, onSkip = { done += "skip" }) } }
+        compose.setContent { Shell(2f) { SkipAnswerSheet("Aya", "Paper Lantern", onKeep = { done += "keep" }, onSkip = { done += "skip" }) } }
         assertWhole(context.getString(R.string.camp_asks_skip, "Aya"), "the ask")
         compose.onNodeWithText(context.getString(R.string.camp_skip)).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_keep)).performClick()
@@ -296,7 +296,7 @@ class CampScreenDeviceTest {
         val picked = mutableListOf<CampPick>()
         var cancelled = 0
         var picks by mutableStateOf(listOf(CampPick.ADD, CampPick.JUST_ME))
-        compose.setContent { show(2f) { CampPickSheet("Harbour Bells", "Saltmarsh Choir", picks, "Konstantina", onPick = { picked += it }, onDismiss = { cancelled++ }) } }
+        compose.setContent { Shell(2f) { CampPickSheet("Harbour Bells", "Saltmarsh Choir", picks, "Konstantina", onPick = { picked += it }, onDismiss = { cancelled++ }) } }
         compose.onNodeWithText(context.getString(R.string.camp_add)).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_just_me)).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_no_adding, "Konstantina")).assertDoesNotExist()
@@ -313,7 +313,7 @@ class CampScreenDeviceTest {
     @Test
     fun anotherVersionAsksDeleteMineOrKeepBoth() {
         val done = mutableListOf<String>()
-        compose.setContent { show(2f) { CampCopiesSheet("Tidewater", "Konstantina", onDelete = { done += "delete" }, onKeep = { done += "keep" }, onDismiss = {}) } }
+        compose.setContent { Shell(2f) { CampCopiesSheet("Tidewater", "Konstantina", onDelete = { done += "delete" }, onKeep = { done += "keep" }, onDismiss = {}) } }
         compose.onNodeWithText(context.getString(R.string.camp_copies_text, "Konstantina")).assertExists()
         compose.onNodeWithText(context.getString(R.string.camp_delete_mine)).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_keep_both)).performClick()
@@ -322,7 +322,7 @@ class CampScreenDeviceTest {
 
     /** [content] at [fontScale] in KJB's theme, light. */
     @Composable
-    private fun show(fontScale: Float, content: @Composable () -> Unit) {
+    private fun Shell(fontScale: Float, content: @Composable () -> Unit) {
         val config = Configuration(LocalConfiguration.current).apply { uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_NO }
         CompositionLocalProvider(
             LocalConfiguration provides config,

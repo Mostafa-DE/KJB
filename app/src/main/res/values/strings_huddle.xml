@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Huddle (huddle/, ui/HuddleScreen.kt, ui/HuddleSheets.kt): friends send each other songs, albums and playlists;
          only song details travel, sealed on the phone. Labels are 3 words or fewer; sentences only in sheets and
          dialogs. Never the words key, encrypt or relay in the main flow. -->
@@ -322,7 +322,7 @@
     <string name="camp_join">Join</string>
     <string name="camp_not_now">Not now</string>
     <string name="camp_on">Your Camp is on</string>
-    <string name="camp_listening">%1$d listening</string>
+    <string name="camp_listening" tools:ignore="PluralsCandidate">%1$d listening</string>
     <string name="camp_open">Open</string>
     <string name="camp_open_camp">Open the Camp</string>
     <string name="camp_new">New in Huddle</string>
