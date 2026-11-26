@@ -2,6 +2,7 @@ package app.lyrify.huddle
 
 import android.app.NotificationManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -32,20 +33,31 @@ class HuddlePushTest {
     @After
     fun close() = histories.forEach(JdbcHuddleLog::close)
 
-    /** Firebase as a phone sees it: one address until it is deleted, then a new one. */
+    /**
+     * Firebase as a phone sees it: one address until it is deleted, then a new one. [slow]: an address takes a moment to
+     * come back once made, as Google's does; [failDeletes]: that many deletes fail first (no network).
+     */
     private class FakeTokens : PushTokens {
         var made = 0
         var deletes = 0
         var current: String? = null
+        var slow = false
+        var failDeletes = 0
         override var started = false
 
         override suspend fun token(): String {
             started = true
-            return current ?: address(++made).also { current = it }
+            val token = current ?: address(++made).also { current = it }
+            if (slow) delay(10)
+            return token
         }
 
         override suspend fun deleteToken(): Boolean {
             started = true
+            if (failDeletes > 0) {
+                failDeletes--
+                return false
+            }
             deletes++
             current = null
             return true
@@ -214,6 +226,63 @@ class HuddlePushTest {
         wren.push.inFront()
         runCurrent()
         assertEquals(address(3), wren.state.now.push)
+    }
+
+    @Test
+    fun `the address is made once when KJB starts and comes to the front together, never one already deleted`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        friends(wren, juniper)
+        wren.tokens.slow = true
+        // As a start of KJB with friends and no address (a restored backup): the graph's keeper and HuddleHost's hold at once.
+        backgroundScope.launch { wren.push.keepAddress() }
+        wren.push.inFront()
+        advanceTimeBy(1_000)
+        assertEquals("one address made", 1, wren.tokens.made)
+        assertEquals(1, wren.tokens.deletes)
+        assertEquals(address(1), wren.state.now.push)
+    }
+
+    @Test
+    fun `a delete that fails when a friend goes is tried again, so the friend gone never keeps a live address`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val robin = phone("Robin")
+        backgroundScope.launch { wren.push.keepAddress() }
+        val (juniperOnWren, _) = friends(wren, juniper)
+        friends(wren, robin)
+        runCurrent()
+        // KJB stays in front: its next hold would try again, but none comes.
+        wren.push.inFront()
+        runCurrent()
+        assertEquals(address(1), wren.state.now.push)
+
+        wren.tokens.failDeletes = 1
+        assertTrue(wren.huddle.remove(juniperOnWren.id))
+        runCurrent()
+        assertNull(wren.state.now.push)
+        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        assertEquals(address(2), wren.state.now.push)
+        robin.huddle.sync()
+        assertEquals(address(2), robin.state.now.friends.single().push)
+    }
+
+    @Test
+    fun `a friend asking for a song's file again shows on the songs channel while KJB is not in front`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val hash = "audio-mp3:" + "a1".repeat(32)
+        juniper.huddle.post(wrenOnJuniper.id, wake = true) { id, at -> Message.CampSignal(id, at, null, CampSignalType.RESEND, song = lantern, hash = hash, fileId = "Zm9vYmFyYmF6cXV4MTIzNA") }
+        wren.huddle.sync()
+        val asked = PushNotice.SongAsked(juniperOnWren.id, "Juniper", lantern)
+        assertEquals(listOf<PushNotice>(asked), wren.shown.notices)
+        assertEquals(HuddlePush.SONGS, asked.channel)
+
+        wren.push.inFront()
+        juniper.huddle.post(wrenOnJuniper.id, wake = true) { id, at -> Message.CampSignal(id, at, null, CampSignalType.RESEND, song = bell, hash = hash, fileId = "Zm9vYmFyYmF6cXV4MTIzNA") }
+        wren.huddle.sync()
+        assertEquals("in front, the Huddle page shows it", 1, wren.shown.notices.size)
     }
 
     @Test

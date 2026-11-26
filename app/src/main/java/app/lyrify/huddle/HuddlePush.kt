@@ -57,6 +57,11 @@ sealed interface PushNotice {
         override val channel: PushChannel get() = HuddlePush.CAMP
     }
 
+    /** Stub (red step). */
+    data class SongAsked(val friendId: String, val name: String, val song: CardSong) : PushNotice {
+        override val channel: PushChannel get() = HuddlePush.SONGS
+    }
+
     /** "<name> sent you a song" (an album, a playlist; item 92): the card [cardId] from the friend [friendId]. */
     data class CardSent(val friendId: String, val name: String, val cardId: String, val card: Card) : PushNotice {
         override val channel: PushChannel get() = HuddlePush.SONGS
@@ -161,6 +166,9 @@ class HuddlePush(
         val TRANSFERS = PushChannel("huddle_transfers", R.string.huddle_transfers_channel, NotificationManager.IMPORTANCE_LOW)
         val CHANNELS: List<PushChannel> = listOf(CAMP, SONGS, TRANSFERS)
 
+        /** Stub (red step). */
+        const val RETRY_MS: Long = 60_000
+
         /** huddle-server's wake-up, the whole of it (huddle-server/src/lib/push.ts): anything else is not KJB's. */
         private val WAKE = mapOf("w" to "1")
 
@@ -229,6 +237,7 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
         if (!notificationsAllowed(context)) return
         channels(context)
         when (notice) {
+            is PushNotice.SongAsked -> Unit
             is PushNotice.CampStarted -> manager.notify(
                 campId(notice.campId),
                 Notification.Builder(context, notice.channel.id)
