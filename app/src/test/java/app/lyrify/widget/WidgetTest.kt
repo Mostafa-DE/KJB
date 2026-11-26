@@ -10,6 +10,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.player.PlaybackPlace
 import app.lyrify.player.QueueBook
+import app.lyrify.player.Repeat
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.player.withPlace
@@ -17,19 +18,24 @@ import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SortSongs
+import app.lyrify.settings.WidgetControl
+import app.lyrify.settings.WidgetSettings
 import app.lyrify.ui.DESTINATION_AI
 import app.lyrify.ui.DESTINATION_PLAYER
+import app.lyrify.ui.DESTINATION_WIDGET_SETTINGS
 import app.lyrify.ui.FullScreen
 import app.lyrify.ui.Page
 import app.lyrify.ui.destinationPage
 import app.lyrify.ui.destinationView
 import app.lyrify.ui.queueDestination
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -64,6 +70,10 @@ class WidgetTest {
         queue = playingSecond.currentId,
         backSeconds = 30,
         forwardSeconds = 10,
+        // Large's list, from the song before the one playing.
+        rows = playingSecond.current!!.items.mapIndexed { i, item -> QueueRow(item.uid, i + 1, "Paper Lantern ${i + 1}", "Kit Calloway", 200_000, playing = i == index) }.drop((index - 1).coerceAtLeast(0)),
+        queueAt = index + 1,
+        queueSize = 3,
     )
 
     // The state from the player's
@@ -109,7 +119,10 @@ class WidgetTest {
         val gone = SongRef("/storage/emulated/0/Music/Gone/Lost Signal.mp3")
         val missing = QueueBook().play(listOf(gone), 0, playlist, now = 1).book
         assertEquals(
-            WidgetState.Loaded(gone, "Lost Signal.mp3", artist = null, cover = null, playing = false, favourite = false, album = null, queue = missing.currentId, backSeconds = 30, forwardSeconds = 10),
+            WidgetState.Loaded(
+                gone, "Lost Signal.mp3", artist = null, cover = null, playing = false, favourite = false, album = null, queue = missing.currentId, backSeconds = 30, forwardSeconds = 10,
+                rows = listOf(QueueRow(missing.current!!.items[0].uid, 1, "Lost Signal.mp3", artist = null, durationMs = 0, playing = true)), queueAt = 1, queueSize = 1,
+            ),
             widgetState(missing, library, playing = false, favourites = emptyList(), settings),
         )
     }
@@ -118,15 +131,16 @@ class WidgetTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun `the widgets are updated only when the song, the play state or the favourite changes`() = runTest(UnconfinedTestDispatcher()) {
+    fun `the widgets are updated only when the song, the play state, the favourite, the jumps, the queue, Shuffle or Repeat change`() = runTest(UnconfinedTestDispatcher()) {
         val book = MutableStateFlow(QueueBook())
         val songs = MutableStateFlow<Library?>(null)
         val playing = MutableStateFlow(false)
         val favourites = MutableStateFlow<List<SongRef>>(emptyList())
         val librarySettings = MutableStateFlow(settings)
         val playback = MutableStateFlow(PlaybackSettings())
+        val repeat = MutableStateFlow(Repeat.OFF)
         val pushed = mutableListOf<WidgetState>()
-        val job = launch { widgetStates(book, songs, playing, favourites, librarySettings, playback = playback).collect { pushed += it } }
+        val job = launch { widgetStates(book, songs, playing, favourites, librarySettings, playback = playback, repeat = repeat).collect { pushed += it } }
 
         assertEquals(listOf<WidgetState>(WidgetState.Empty), pushed)
         songs.value = library
@@ -138,9 +152,8 @@ class WidgetTest {
         assertEquals(listOf(loaded(1, playing = true)), pushed)
         pushed.clear()
 
-        // Not a trigger: the place moving, other queues, a library read again, another song's heart, other settings.
+        // Not a trigger: the place moving, a library read again, another song's heart, other settings.
         book.value = withPlace(book.value, PlaybackPlace(book.value.currentId, 1, 61_000))
-        book.value = book.value.addTo(book.value.currentId!!, listOf(SongRef("/storage/emulated/0/Music/Night Ferry/Loose Thread.mp3")))!!.book
         songs.value = Library.of(this@WidgetTest.songs, Settings())
         favourites.value = listOf(refs[2])
         librarySettings.value = settings.copy(songSort = SortSongs.entries.last())
@@ -163,95 +176,177 @@ class WidgetTest {
         assertEquals(listOf(loaded(2, playing = true, favourite = true), loaded(2, playing = false, favourite = true)), pushed)
         pushed.clear()
 
+        // Shuffle and Repeat are drawn at once (their buttons, 4.1.1).
+        repeat.value = Repeat.ALL
+        assertEquals(listOf(Repeat.ALL), pushed.map { (it as WidgetState.Loaded).repeat })
+        pushed.clear()
+        book.value = book.value.toggleShuffle(kotlin.random.Random(5))
+        assertEquals(listOf(true), pushed.map { (it as WidgetState.Loaded).shuffled })
+        pushed.clear()
+
+        // A song added to the queue playing is drawn at once: Large lists the queue (4.1.1).
+        book.value = book.value.addTo(book.value.currentId!!, listOf(SongRef("/storage/emulated/0/Music/Night Ferry/Loose Thread.mp3")))!!.book
+        assertEquals(listOf(4), pushed.map { (it as WidgetState.Loaded).queueSize })
+        pushed.clear()
+
         book.value = QueueBook()
         assertEquals(listOf<WidgetState>(WidgetState.Empty), pushed)
         job.cancel()
     }
 
-    // The layouts and their buttons
+    // The layouts and their buttons (handoff/widget/preview-widget-v1.html, style A: "Sizes, and what fits on any phone")
+
+    private val all = WidgetSettings(controls = WidgetControl.entries.filter { it.optional }.toSet())
 
     @Test
-    fun `the layout follows the widget's height, small 4x1, medium 4x2, large 4x3`() {
-        for (height in listOf(0f, 40f, 56f, 102f, 169.9f)) assertEquals("$height", GlowLayout.SMALL, glowLayout(height))
-        for (height in listOf(170f, 220f, 260f, 289.9f)) assertEquals("$height", GlowLayout.MEDIUM, glowLayout(height))
-        for (height in listOf(290f, 337f, 420f, 900f)) assertEquals("$height", GlowLayout.LARGE, glowLayout(height))
-        // Each layout is drawn from its least height on.
-        for (layout in GlowLayout.entries) assertEquals(layout, glowLayout(layout.fromHeightDp.toFloat()))
+    fun `KJB simple is always Simple, the others Advanced on one row and Large from 170 dp`() {
+        for (height in listOf(40f, 100f, 400f)) assertEquals(GlowLayout.SIMPLE, glowLayout(simple = true, height))
+        for (height in listOf(40f, 80f, 100f, 140f, 169.9f)) assertEquals("$height", GlowLayout.ADVANCED, glowLayout(simple = false, height))
+        // A widget placed at 4 by 2 before 4.1.1 draws Large: the bar and as much of the queue as fits.
+        for (height in listOf(170f, 220f, 316f, 900f)) assertEquals("$height", GlowLayout.LARGE, glowLayout(simple = false, height))
+        assertEquals(170, GlowLayout.LARGE.fromHeightDp)
     }
 
     @Test
-    fun `the medium and large layouts fit their least height, cover, controls and margins`() {
-        for (layout in listOf(GlowLayout.MEDIUM, GlowLayout.LARGE)) {
-            val needed = 2 * layout.paddingDp + layout.coverDp + GLOW_PLAY_DP
-            assertTrue("$layout needs $needed dp", needed <= layout.fromHeightDp)
-        }
-        // The small row: the cover and the Play button side by side, within the height of a small widget on most phones.
-        assertTrue(maxOf(GlowLayout.SMALL.coverDp, GLOW_PLAY_DP) + 2 * GlowLayout.SMALL.paddingDp <= 80)
+    fun `the cover keeps the mockup's size, and gives way on a short row`() {
+        assertEquals(64, glowCoverDp(GlowLayout.SIMPLE, 100f))
+        assertEquals(80, glowCoverDp(GlowLayout.ADVANCED, 100f))
+        assertEquals(70, glowCoverDp(GlowLayout.ADVANCED, 90f))
+        assertEquals(54, glowCoverDp(GlowLayout.SIMPLE, 74f))
+        assertEquals(40, glowCoverDp(GlowLayout.ADVANCED, 40f))
+        assertEquals(64, glowCoverDp(GlowLayout.LARGE, 170f))
+        assertEquals(64, glowCoverDp(GlowLayout.LARGE, 600f))
     }
 
     @Test
-    fun `small shows Previous, Play or Pause and Next, medium and large add the jumps back and forward, empty only Play`() {
+    fun `Simple shows Play and Next, and Previous once it is 280 dp wide, never other buttons`() {
         val playing = loaded(1, playing = true)
-        val paused = loaded(1, playing = false)
-        assertEquals(listOf(WidgetCommand.PREVIOUS, WidgetCommand.PAUSE, WidgetCommand.NEXT), widgetButtons(playing, GlowLayout.SMALL, WIDE).map { it.command })
-        assertEquals(listOf(WidgetCommand.PREVIOUS, WidgetCommand.PLAY, WidgetCommand.NEXT), widgetButtons(paused, GlowLayout.SMALL, WIDE).map { it.command })
-        for (layout in listOf(GlowLayout.MEDIUM, GlowLayout.LARGE)) {
-            assertEquals(
-                listOf(WidgetCommand.REWIND, WidgetCommand.PREVIOUS, WidgetCommand.PAUSE, WidgetCommand.NEXT, WidgetCommand.FORWARD),
-                widgetButtons(playing, layout, WIDE).map { it.command },
-            )
-            assertEquals(
-                listOf(WidgetCommand.REWIND, WidgetCommand.PREVIOUS, WidgetCommand.PLAY, WidgetCommand.NEXT, WidgetCommand.FORWARD),
-                widgetButtons(paused, layout, WIDE).map { it.command },
-            )
-        }
-        for (layout in GlowLayout.entries) assertEquals(listOf(WidgetCommand.PLAY), widgetButtons(WidgetState.Empty, layout, WIDE).map { it.command })
+        assertEquals(WidgetControls(emptyList(), listOf(WidgetControl.PLAY, WidgetControl.NEXT), emptySet()), widgetControls(playing, GlowLayout.SIMPLE, 279f, 100f, all))
+        assertEquals(listOf(WidgetControl.PREVIOUS, WidgetControl.PLAY, WidgetControl.NEXT), widgetControls(playing, GlowLayout.SIMPLE, 280f, 100f, all).row)
+        assertEquals(emptyList<WidgetControl>(), widgetControls(playing, GlowLayout.SIMPLE, 400f, 100f, all).top)
     }
 
     @Test
-    fun `in a book the widget jumps back and forward where Previous and Next are, as the notification does`() {
-        // A book's session takes no Previous or Next (LyrifyPlayer's NOT_IN_A_BOOK): its 30 s jumps stand in for them.
+    fun `Advanced has Love, Queue and Add to playlist beside the title, and the jumps either side of Play`() {
+        val playing = loaded(1, playing = true)
+        // 4 cells on a 390 dp phone.
+        assertEquals(
+            WidgetControls(
+                top = listOf(WidgetControl.LOVE, WidgetControl.QUEUE, WidgetControl.ADD),
+                row = listOf(WidgetControl.PREVIOUS, WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD, WidgetControl.NEXT),
+                aside = emptySet(),
+            ),
+            widgetControls(playing, GlowLayout.ADVANCED, 366f, 100f, WidgetSettings()),
+        )
+        // Everything turned off: Previous, Play and Next stay.
+        assertEquals(WidgetControls(emptyList(), listOf(WidgetControl.PREVIOUS, WidgetControl.PLAY, WidgetControl.NEXT), emptySet()), widgetControls(playing, GlowLayout.ADVANCED, 366f, 100f, WidgetSettings(controls = emptySet())))
+        // No queue to open: no Queue button.
+        assertEquals(listOf(WidgetControl.LOVE, WidgetControl.ADD), widgetControls(playing.copy(queue = null), GlowLayout.ADVANCED, 366f, 100f, WidgetSettings()).top)
+    }
+
+    @Test
+    fun `on a narrow Advanced, Shuffle moves up beside the title while there is room, and Repeat steps aside, until the cover is off`() {
+        val playing = loaded(1, playing = true)
+        // 4 cells on a 360 dp phone, every button on.
+        assertEquals(
+            WidgetControls(
+                top = listOf(WidgetControl.LOVE, WidgetControl.QUEUE, WidgetControl.ADD, WidgetControl.SHUFFLE),
+                row = listOf(WidgetControl.PREVIOUS, WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD, WidgetControl.NEXT),
+                aside = setOf(WidgetControl.REPEAT),
+            ),
+            widgetControls(playing, GlowLayout.ADVANCED, 336f, 100f, all),
+        )
+        assertEquals(
+            WidgetControls(
+                top = listOf(WidgetControl.LOVE, WidgetControl.QUEUE, WidgetControl.ADD),
+                row = listOf(WidgetControl.SHUFFLE, WidgetControl.PREVIOUS, WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD, WidgetControl.NEXT, WidgetControl.REPEAT),
+                aside = emptySet(),
+            ),
+            widgetControls(playing, GlowLayout.ADVANCED, 336f, 100f, all.copy(cover = false)),
+        )
+        // A short row shrinks the cover, and its room goes to the buttons.
+        assertEquals(setOf(WidgetControl.REPEAT), widgetControls(playing, GlowLayout.ADVANCED, 356f, 100f, all).aside)
+        assertEquals(
+            listOf(WidgetControl.SHUFFLE, WidgetControl.PREVIOUS, WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD, WidgetControl.NEXT, WidgetControl.REPEAT),
+            widgetControls(playing, GlowLayout.ADVANCED, 356f, 80f, all).row,
+        )
+        // Narrower still: the jumps step aside too, after Shuffle and Repeat.
+        val tight = widgetControls(playing, GlowLayout.ADVANCED, 250f, 100f, all)
+        assertEquals(listOf(WidgetControl.PREVIOUS, WidgetControl.PLAY, WidgetControl.NEXT), tight.row)
+        assertTrue(setOf(WidgetControl.REWIND, WidgetControl.FORWARD, WidgetControl.REPEAT).all { it in tight.aside })
+    }
+
+    @Test
+    fun `Large has one row of icons, the jumps stepping aside on 390 dp phones, Repeat then Shuffle first`() {
+        val playing = loaded(1, playing = true)
+        assertEquals(
+            WidgetControls(emptyList(), listOf(WidgetControl.LOVE, WidgetControl.PREVIOUS, WidgetControl.PLAY, WidgetControl.NEXT, WidgetControl.ADD, WidgetControl.QUEUE), setOf(WidgetControl.REWIND, WidgetControl.FORWARD)),
+            widgetControls(playing, GlowLayout.LARGE, 366f, 316f, WidgetSettings()),
+        )
+        // 4 cells on a 412 dp phone: they fit; with Shuffle and Repeat on, those two step aside unless the cover is off.
+        assertEquals(
+            listOf(WidgetControl.LOVE, WidgetControl.PREVIOUS, WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD, WidgetControl.NEXT, WidgetControl.ADD, WidgetControl.QUEUE),
+            widgetControls(playing, GlowLayout.LARGE, 388f, 316f, WidgetSettings()).row,
+        )
+        assertEquals(setOf(WidgetControl.REPEAT, WidgetControl.SHUFFLE), widgetControls(playing, GlowLayout.LARGE, 388f, 316f, all).aside)
+        assertEquals(
+            WidgetControls(
+                emptyList(),
+                listOf(
+                    WidgetControl.LOVE, WidgetControl.SHUFFLE, WidgetControl.PREVIOUS, WidgetControl.REWIND, WidgetControl.PLAY,
+                    WidgetControl.FORWARD, WidgetControl.NEXT, WidgetControl.REPEAT, WidgetControl.ADD, WidgetControl.QUEUE,
+                ),
+                emptySet(),
+            ),
+            widgetControls(playing, GlowLayout.LARGE, 388f, 316f, all.copy(cover = false)),
+        )
+        // Narrower than four cells (resized to the provider's least width): Add to playlist, then Queue, then Love step aside too.
+        assertEquals(
+            WidgetControls(emptyList(), listOf(WidgetControl.LOVE, WidgetControl.PREVIOUS, WidgetControl.PLAY, WidgetControl.NEXT), setOf(WidgetControl.REWIND, WidgetControl.FORWARD, WidgetControl.ADD, WidgetControl.QUEUE)),
+            widgetControls(playing, GlowLayout.LARGE, 250f, 316f, WidgetSettings()),
+        )
+        // With the cover off on a 390 dp phone, the jumps fit again.
+        assertEquals(emptySet<WidgetControl>(), widgetControls(playing, GlowLayout.LARGE, 366f, 316f, WidgetSettings(cover = false)).aside)
+    }
+
+    @Test
+    fun `Settings says which buttons step aside on this phone, whatever plays now`() {
+        assertEquals(setOf(WidgetControl.REPEAT), stepsAside(GlowLayout.ADVANCED, 336f, all))
+        assertEquals(setOf(WidgetControl.REWIND, WidgetControl.FORWARD), stepsAside(GlowLayout.LARGE, 366f, WidgetSettings()))
+        assertEquals(emptySet<WidgetControl>(), stepsAside(GlowLayout.LARGE, 366f, WidgetSettings(cover = false)))
+        // Only buttons turned on step aside.
+        assertEquals(emptySet<WidgetControl>(), stepsAside(GlowLayout.LARGE, 366f, WidgetSettings(controls = setOf(WidgetControl.LOVE))))
+    }
+
+    @Test
+    fun `nothing playing shows Play only, at every size`() {
+        for (layout in GlowLayout.entries) assertEquals(WidgetControls(emptyList(), listOf(WidgetControl.PLAY), emptySet()), widgetControls(WidgetState.Empty, layout, 400f, layout.shapeHeightDp.toFloat(), all))
+    }
+
+    @Test
+    fun `in a book the jumps stand where Previous and Next are, with no Shuffle or Repeat, as the notification does`() {
+        // A book's session takes no Previous or Next (LyrifyPlayer's NOT_IN_A_BOOK), and a book never shuffles or repeats.
         val book = QueueBook().play(refs, 0, QueueSource(SourceKind.BOOK, "book:harbour", "Harbour Glass"), now = 1).book
         val inBook = widgetState(book, library, playing = true, favourites = emptyList(), settings) as WidgetState.Loaded
         assertTrue(inBook.book)
-        for (layout in GlowLayout.entries) {
-            assertEquals(listOf(WidgetCommand.REWIND, WidgetCommand.PAUSE, WidgetCommand.FORWARD), widgetButtons(inBook, layout, WIDE).map { it.command })
-        }
+        val jumps = listOf(WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD)
+        assertEquals(jumps, widgetControls(inBook, GlowLayout.SIMPLE, 280f, 100f, all).row)
+        // Going back to hear a part again is what a book's listener needs most.
+        assertEquals(listOf(WidgetControl.REWIND, WidgetControl.PLAY), widgetControls(inBook, GlowLayout.SIMPLE, 279f, 100f, all).row)
+        assertEquals(WidgetControls(listOf(WidgetControl.LOVE, WidgetControl.QUEUE, WidgetControl.ADD), jumps, emptySet()), widgetControls(inBook, GlowLayout.ADVANCED, 336f, 100f, all))
+        // The jumps stay even when turned off: they are the book's Previous and Next.
+        assertEquals(jumps, widgetControls(inBook, GlowLayout.ADVANCED, 336f, 100f, WidgetSettings(controls = emptySet())).row)
+        assertEquals(listOf(WidgetControl.LOVE) + jumps + listOf(WidgetControl.ADD, WidgetControl.QUEUE), widgetControls(inBook, GlowLayout.LARGE, 366f, 316f, all).row)
         assertEquals(
             listOf(R.drawable.ic_replay_30, R.drawable.ic_pause_fill, R.drawable.ic_forward_30),
-            widgetButtons(inBook, GlowLayout.SMALL, WIDE).map { it.icon },
+            jumps.map { widgetButton(it, inBook)?.icon },
         )
         assertEquals(false, (widgetState(playingSecond, library, playing = true, favourites = emptyList(), settings) as WidgetState.Loaded).book)
     }
 
     @Test
-    fun `a narrow small widget leaves out its first button so the title keeps room, and the large cover gives way`() {
-        val playing = loaded(1, playing = true)
-        assertEquals(listOf(WidgetCommand.PAUSE, WidgetCommand.NEXT), widgetButtons(playing, GlowLayout.SMALL, GLOW_NARROW_DP - 1f).map { it.command })
-        assertEquals(listOf(WidgetCommand.PREVIOUS, WidgetCommand.PAUSE, WidgetCommand.NEXT), widgetButtons(playing, GlowLayout.SMALL, GLOW_NARROW_DP.toFloat()).map { it.command })
-        // Medium and large keep all five at any width.
-        for (layout in listOf(GlowLayout.MEDIUM, GlowLayout.LARGE)) assertEquals(5, widgetButtons(playing, layout, 250f).size)
-        // The large cover leaves room for the heart and Queue beside it on the narrowest widgets; the others never change.
-        assertEquals(128, glowCoverDp(GlowLayout.LARGE, WIDE))
-        assertEquals(124, glowCoverDp(GlowLayout.LARGE, 250f))
-        assertEquals(56, glowCoverDp(GlowLayout.SMALL, 250f))
-        assertEquals(76, glowCoverDp(GlowLayout.MEDIUM, 250f))
-    }
-
-    @Test
-    fun `a narrow small widget in a book keeps the jump back and leaves out the jump forward`() {
-        // Going back to hear a part again is what a book's listener needs most; the title keeps the same room as a song's.
-        val book = QueueBook().play(refs, 0, QueueSource(SourceKind.BOOK, "book:harbour", "Harbour Glass"), now = 1).book
-        val inBook = widgetState(book, library, playing = true, favourites = emptyList(), settings) as WidgetState.Loaded
-        assertEquals(listOf(WidgetCommand.REWIND, WidgetCommand.PAUSE), widgetButtons(inBook, GlowLayout.SMALL, GLOW_NARROW_DP - 1f).map { it.command })
-        assertEquals(listOf(WidgetCommand.REWIND, WidgetCommand.PAUSE, WidgetCommand.FORWARD), widgetButtons(inBook, GlowLayout.SMALL, GLOW_NARROW_DP.toFloat()).map { it.command })
-        for (layout in listOf(GlowLayout.MEDIUM, GlowLayout.LARGE)) {
-            assertEquals(listOf(WidgetCommand.REWIND, WidgetCommand.PAUSE, WidgetCommand.FORWARD), widgetButtons(inBook, layout, 250f).map { it.command })
-        }
-    }
-
-    @Test
-    fun `each button has its icon and its label, the jumps their seconds as the player shows them`() {
+    fun `each button has its icon and its label, the jumps their seconds in the icon as the player shows them`() {
+        val playing = loaded(0, playing = true)
         assertEquals(
             listOf(
                 WidgetButton(WidgetCommand.REWIND, R.drawable.ic_replay_30, R.plurals.player_back_seconds, seconds = 30),
@@ -259,31 +354,56 @@ class WidgetTest {
                 WidgetButton(WidgetCommand.PAUSE, R.drawable.ic_pause_fill, R.string.player_pause),
                 WidgetButton(WidgetCommand.NEXT, R.drawable.ic_skip_next_fill, R.string.player_next),
                 WidgetButton(WidgetCommand.FORWARD, R.drawable.ic_forward_10, R.plurals.player_forward_seconds, seconds = 10),
+                WidgetButton(WidgetCommand.SHUFFLE, R.drawable.ic_shuffle, R.string.player_shuffle_off),
+                WidgetButton(WidgetCommand.REPEAT, R.drawable.ic_repeat, R.string.player_repeat_off),
             ),
-            widgetButtons(loaded(0, playing = true), GlowLayout.MEDIUM, WIDE),
+            listOf(WidgetControl.REWIND, WidgetControl.PREVIOUS, WidgetControl.PLAY, WidgetControl.NEXT, WidgetControl.FORWARD, WidgetControl.SHUFFLE, WidgetControl.REPEAT).map { widgetButton(it, playing) },
         )
-        val chosen = loaded(0, playing = false).copy(backSeconds = 5, forwardSeconds = 15)
+        val chosen = loaded(0, playing = false).copy(backSeconds = 5, forwardSeconds = 15, shuffled = true, repeat = Repeat.ONE)
         assertEquals(
-            listOf(R.drawable.ic_replay_5, R.drawable.ic_skip_previous_fill, R.drawable.ic_play_arrow_fill, R.drawable.ic_skip_next_fill, R.drawable.ic_forward_15),
-            widgetButtons(chosen, GlowLayout.LARGE, WIDE).map { it.icon },
+            listOf(R.drawable.ic_replay_5, R.drawable.ic_play_arrow_fill, R.drawable.ic_forward_15, R.drawable.ic_shuffle, R.drawable.ic_repeat_one),
+            listOf(WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD, WidgetControl.SHUFFLE, WidgetControl.REPEAT).map { widgetButton(it, chosen)?.icon },
         )
-        assertEquals(listOf(WidgetButton(WidgetCommand.PLAY, R.drawable.ic_play_arrow_fill, R.string.player_play)), widgetButtons(WidgetState.Empty, GlowLayout.SMALL, WIDE))
+        assertEquals(WidgetButton(WidgetCommand.SHUFFLE, R.drawable.ic_shuffle, R.string.player_shuffle_on, on = true), widgetButton(WidgetControl.SHUFFLE, chosen))
+        assertEquals(WidgetButton(WidgetCommand.REPEAT, R.drawable.ic_repeat_one, R.string.player_repeat_one, on = true), widgetButton(WidgetControl.REPEAT, chosen))
+        assertEquals(R.string.player_repeat_all, widgetButton(WidgetControl.REPEAT, chosen.copy(repeat = Repeat.ALL))?.label)
+        // Love, Queue and Add to playlist are not the session's: they have their own actions.
+        for (own in listOf(WidgetControl.LOVE, WidgetControl.QUEUE, WidgetControl.ADD)) assertNull(widgetButton(own, playing))
+        assertEquals(WidgetButton(WidgetCommand.PLAY, R.drawable.ic_play_arrow_fill, R.string.player_play), widgetButton(WidgetControl.PLAY, WidgetState.Empty))
     }
 
     @Test
     fun `a button's command comes back from its action, and an unknown one sends nothing`() {
         for (command in WidgetCommand.entries) assertEquals(command, WidgetCommand.of(command.name))
         assertNull(WidgetCommand.of(null))
-        assertNull(WidgetCommand.of("SHUFFLE"))
+        assertNull(WidgetCommand.of("LYRICS"))
     }
 
     @Test
-    fun `each command is one call on the session's player`() {
+    fun `each command is one call on the session's player, Shuffle and Repeat each their next step`() {
         val sent = mutableListOf<String>()
-        val player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, _ -> sent += method.name; null } as Player
+        var shuffle = false
+        var repeat = Player.REPEAT_MODE_OFF
+        val player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, args ->
+            when (method.name) {
+                "getShuffleModeEnabled" -> shuffle
+                "getRepeatMode" -> repeat
+                else -> {
+                    sent += method.name + (args?.joinToString(prefix = " ").orEmpty())
+                    if (method.name == "setShuffleModeEnabled") shuffle = args!![0] as Boolean
+                    if (method.name == "setRepeatMode") repeat = args!![0] as Int
+                    null
+                }
+            }
+        } as Player
         for (command in WidgetCommand.entries) command.sendTo(player)
         // The jumps are the session's own seek back and forward: the player's "Skip amounts", a book's 30 s.
-        assertEquals(listOf("play", "pause", "seekToNext", "seekToPrevious", "seekBack", "seekForward"), sent)
+        assertEquals(listOf("play", "pause", "seekToNext", "seekToPrevious", "seekBack", "seekForward", "setShuffleModeEnabled true", "setRepeatMode ${Player.REPEAT_MODE_ALL}"), sent)
+        // Shuffle off again, and Repeat all, one, off, as the player's own buttons go round.
+        sent.clear()
+        WidgetCommand.SHUFFLE.sendTo(player)
+        repeat(3) { WidgetCommand.REPEAT.sendTo(player) }
+        assertEquals(listOf("setShuffleModeEnabled false", "setRepeatMode ${Player.REPEAT_MODE_ONE}", "setRepeatMode ${Player.REPEAT_MODE_OFF}", "setRepeatMode ${Player.REPEAT_MODE_ALL}"), sent)
     }
 
     @Test
@@ -302,14 +422,82 @@ class WidgetTest {
             assertEquals(true, jump.took(playing = false, happened = { it == Player.EVENT_POSITION_DISCONTINUITY }))
             assertEquals(false, jump.took(playing = true, happened = { it == Player.EVENT_PLAY_WHEN_READY_CHANGED }))
         }
+        assertEquals(true, WidgetCommand.SHUFFLE.took(playing = true, happened = { it == Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED }))
+        assertEquals(false, WidgetCommand.SHUFFLE.took(playing = true, happened = { it == Player.EVENT_REPEAT_MODE_CHANGED }))
+        assertEquals(true, WidgetCommand.REPEAT.took(playing = false, happened = { it == Player.EVENT_REPEAT_MODE_CHANGED }))
+        assertEquals(false, WidgetCommand.REPEAT.took(playing = false, happened = none))
+    }
+
+    // The current queue (Large)
+
+    @Test
+    fun `Large lists the current queue from the song before the one playing, numbered, the playing one marked, with lengths`() {
+        val many = (1..80).map { song("Music/Long Road/$it Mile $it.mp3", title = "Mile $it", album = "Long Road", artist = "Fen Lights", track = it, id = 100L + it, durationMs = 60_000L + it) }
+        val road = Library.of(many, Settings())
+        val atTenth = QueueBook().play(many.map { it.ref }, 9, playlist, now = 1).book
+        val state = widgetState(atTenth, road, playing = true, favourites = emptyList(), settings) as WidgetState.Loaded
+        assertEquals(10 to 80, state.queueAt to state.queueSize)
+        assertEquals(QUEUE_ROWS, state.rows.size)
+        assertEquals((9..9 + QUEUE_ROWS - 1).toList(), state.rows.map { it.number })
+        val items = atTenth.current!!.items
+        assertEquals(QueueRow(items[8].uid, 9, "Mile 9", "Fen Lights", 60_009, playing = false), state.rows[0])
+        assertEquals(QueueRow(items[9].uid, 10, "Mile 10", "Fen Lights", 60_010, playing = true), state.rows[1])
+        assertEquals(listOf(10), state.rows.filter { it.playing }.map { it.number })
+        // The first song: the list starts with it; a short queue lists every song.
+        val first = widgetState(QueueBook().play(many.map { it.ref }, 0, playlist, now = 1).book, road, playing = true, favourites = emptyList(), settings) as WidgetState.Loaded
+        assertEquals(1, first.rows.first().number)
+        assertEquals(listOf(1, 2, 3), (widgetState(playingSecond, library, playing = true, favourites = emptyList(), settings) as WidgetState.Loaded).rows.map { it.number })
+        // A song not on the phone shows its file's name, with no artist or length.
+        val gone = SongRef("/storage/emulated/0/Music/Gone/Lost Signal.mp3")
+        val missing = widgetState(QueueBook().play(listOf(gone), 0, playlist, now = 1).book, library, playing = false, favourites = emptyList(), settings) as WidgetState.Loaded
+        assertEquals(listOf("Lost Signal.mp3" to null), missing.rows.map { it.title to it.artist })
+        assertEquals(0L, missing.rows.single().durationMs)
+    }
+
+    @Test
+    fun `a tap on a row plays that song of the queue, found by its id, and a song gone since plays nothing`() = runTest {
+        val items = playingSecond.current!!.items
+        val queue = playingSecond.currentId!!
+        val ready = MutableStateFlow(true)
+        assertEquals(2, rowIndex(ready, MutableStateFlow(playingSecond), queue, items[2].uid))
+        assertEquals(0, rowIndex(ready, MutableStateFlow(playingSecond), queue, items[0].uid))
+        // The queue changed since the widget was drawn: the song is found where it is now.
+        assertEquals(0, rowIndex(ready, MutableStateFlow(playingSecond.move(queue, 2, 0)), queue, items[2].uid))
+        assertNull(rowIndex(ready, MutableStateFlow(playingSecond), queue, uid = 9_999))
+        assertNull(rowIndex(ready, MutableStateFlow(playingSecond), "q-gone", items[0].uid))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a row tapped while KJB starts again waits for the queues to be read, then finds its song`() = runTest(UnconfinedTestDispatcher()) {
+        // The home screen keeps the last list after KJB was killed; the tap starts KJB, whose queues are read in the background.
+        val ready = MutableStateFlow(false)
+        val book = MutableStateFlow(QueueBook())
+        val items = playingSecond.current!!.items
+        val found = async { rowIndex(ready, book, playingSecond.currentId!!, items[2].uid) }
+        assertFalse(found.isCompleted)
+        book.value = playingSecond
+        ready.value = true
+        assertEquals(2, found.await())
+    }
+
+    @Test
+    fun `Shuffle and Repeat show the queue's and the player's, and a book never shuffles or repeats`() {
+        val shuffled = playingSecond.toggleShuffle(kotlin.random.Random(3))
+        val state = widgetState(shuffled, library, playing = true, favourites = emptyList(), settings, repeat = Repeat.ALL) as WidgetState.Loaded
+        assertTrue(state.shuffled)
+        assertEquals(Repeat.ALL, state.repeat)
+        val book = QueueBook().play(refs, 0, QueueSource(SourceKind.BOOK, "book:harbour", "Harbour Glass"), now = 1).book
+        val inBook = widgetState(book, library, playing = true, favourites = emptyList(), settings, repeat = Repeat.ONE) as WidgetState.Loaded
+        assertEquals(false to Repeat.OFF, inBook.shuffled to inBook.repeat)
     }
 
     // The cover
 
     @Test
-    fun `the cover opens the player, in the empty state too`() {
-        assertEquals(DESTINATION_PLAYER, coverDestination(loaded(0, playing = true)))
-        assertEquals(DESTINATION_PLAYER, coverDestination(WidgetState.Empty))
+    fun `the widget's destinations are the player and, from its Reconfigure, Settings' widget page`() {
+        assertEquals(Page.WidgetSettings, destinationPage(DESTINATION_WIDGET_SETTINGS))
+        assertNull(destinationView(DESTINATION_WIDGET_SETTINGS))
         assertEquals(FullScreen.Player, destinationView(DESTINATION_PLAYER))
         assertNull(destinationView(DESTINATION_AI))
         assertNull(destinationView(null))
@@ -341,15 +529,29 @@ class WidgetTest {
     fun `a cover read that failed records no path, so the next update reads it again, and a cover read stays for the song`() = runTest {
         val reads = mutableListOf<String>()
         // The cover could not be read now (CarCovers.read gave none): the default cover is drawn, and no path kept.
-        val failed = Widgets.withCover(loaded(1, playing = true), Shown(WidgetState.Empty), now = 1_000) { reads += it; null }
+        val failed = Widgets.withCover(loaded(1, playing = true), Shown(WidgetState.Empty), now = 1_000, tint = false) { reads += it; null }
         assertNull(failed.coverOf)
         assertNull(failed.cover)
         // Pause, the next update a moment later: it reads again, without waiting for NO_ART_RECHECK_MS.
-        Widgets.withCover(loaded(1, playing = false), failed, now = 1_001) { reads += it; null }
+        Widgets.withCover(loaded(1, playing = false), failed, now = 1_001, tint = false) { reads += it; null }
         assertEquals(listOf("42", "42"), reads)
         // A cover read for the song is kept: no read until the song changes.
-        val kept = Widgets.withCover(loaded(1, playing = true), Shown(loaded(1, playing = false), coverOf = "42"), now = 1_002) { reads += it; null }
+        val kept = Widgets.withCover(loaded(1, playing = true), Shown(loaded(1, playing = false), coverOf = "42"), now = 1_002, tint = false) { reads += it; null }
         assertEquals("42", kept.coverOf)
+        assertEquals(listOf("42", "42"), reads)
+    }
+
+    @Test
+    fun `a theme between the cover's glow and its tint makes the song's pictures again, other theme changes do not`() = runTest {
+        val reads = mutableListOf<String>()
+        val read: suspend (String) -> CoverRead? = { reads += it; CoverRead.NoArt }
+        val glow = Widgets.withCover(loaded(1, playing = true), Shown(WidgetState.Empty), now = 1_000, tint = false, read)
+        assertEquals(false, glow.tint)
+        // Light, Dark or Match system after From album art: the tint is made, from the session's cover kept.
+        val tinted = Widgets.withCover(loaded(1, playing = true), glow, now = 1_001, tint = true, read)
+        assertEquals(true, tinted.tint)
+        // Dark after Light: the same tint.
+        Widgets.withCover(loaded(1, playing = false), tinted, now = 1_002, tint = true, read)
         assertEquals(listOf("42", "42"), reads)
     }
 
@@ -364,9 +566,9 @@ class WidgetTest {
         // The cover read before the change is read again, then kept as any cover read.
         val reads = mutableListOf<String>()
         val read: suspend (String) -> CoverRead? = { reads += it; CoverRead.NoArt }
-        val before = Widgets.withCover(loaded(1, playing = true), Shown(WidgetState.Empty), now = 1_000, read)
-        val after = Widgets.withCover(changed, before, now = 1_001, read)
-        Widgets.withCover(changed.copy(playing = false), after, now = 1_002, read)
+        val before = Widgets.withCover(loaded(1, playing = true), Shown(WidgetState.Empty), now = 1_000, tint = false, read)
+        val after = Widgets.withCover(changed, before, now = 1_001, tint = false, read)
+        Widgets.withCover(changed.copy(playing = false), after, now = 1_002, tint = false, read)
         assertEquals(listOf("42", "42"), reads)
 
         // The widgets are pushed the new state when the song playing's cover changes, not another song's.
@@ -387,38 +589,38 @@ class WidgetTest {
         val reads = mutableListOf<String>()
         val noArt: suspend (String) -> CoverRead? = { reads += it; CoverRead.NoArt }
         // MediaStore has no art for the song (FileNotFoundException, which it may also give for a moment's failure).
-        val first = Widgets.withCover(loaded(1, playing = true), Shown(WidgetState.Empty), now = 1_000, noArt)
+        val first = Widgets.withCover(loaded(1, playing = true), Shown(WidgetState.Empty), now = 1_000, tint = false, noArt)
         assertEquals("42", first.coverOf)
         assertNull(first.cover)
         assertNull(first.glow)
         // Updates before the bound draw the default cover again, and read nothing.
-        val paused = Widgets.withCover(loaded(1, playing = false), first, now = 1_000 + NO_ART_RECHECK_MS - 1, noArt)
+        val paused = Widgets.withCover(loaded(1, playing = false), first, now = 1_000 + NO_ART_RECHECK_MS - 1, tint = false, noArt)
         assertEquals("42", paused.coverOf)
         assertEquals(listOf("42"), reads)
         // The first update from the bound on reads it once more...
-        val again = Widgets.withCover(loaded(1, playing = true), paused, now = 1_000 + NO_ART_RECHECK_MS, noArt)
+        val again = Widgets.withCover(loaded(1, playing = true), paused, now = 1_000 + NO_ART_RECHECK_MS, tint = false, noArt)
         assertEquals("42", again.coverOf)
         assertEquals(listOf("42", "42"), reads)
         // ...and what it finds stays for the song: no art for good, until the song changes.
-        val later = Widgets.withCover(loaded(1, playing = false), again, now = 1_000 + 10 * NO_ART_RECHECK_MS, noArt)
+        val later = Widgets.withCover(loaded(1, playing = false), again, now = 1_000 + 10 * NO_ART_RECHECK_MS, tint = false, noArt)
         assertEquals("42", later.coverOf)
         assertEquals(listOf("42", "42"), reads)
         // Another song is read at once.
-        Widgets.withCover(loaded(2, playing = true), later, now = 1_000 + 10 * NO_ART_RECHECK_MS, noArt)
+        Widgets.withCover(loaded(2, playing = true), later, now = 1_000 + 10 * NO_ART_RECHECK_MS, tint = false, noArt)
         assertEquals(listOf("42", "42", "43"), reads)
 
         // Another song inside the minute is read at once; back to the first, it is read at once too, with a new minute.
         reads.clear()
-        val other = Widgets.withCover(loaded(2, playing = true), first, now = 1_001, noArt)
-        val back = Widgets.withCover(loaded(1, playing = true), other, now = 1_002, noArt)
-        Widgets.withCover(loaded(1, playing = false), back, now = 1_002 + NO_ART_RECHECK_MS - 1, noArt)
+        val other = Widgets.withCover(loaded(2, playing = true), first, now = 1_001, tint = false, noArt)
+        val back = Widgets.withCover(loaded(1, playing = true), other, now = 1_002, tint = false, noArt)
+        Widgets.withCover(loaded(1, playing = false), back, now = 1_002 + NO_ART_RECHECK_MS - 1, tint = false, noArt)
         assertEquals(listOf("43", "42"), reads)
 
         // A read again that fails keeps no path: the next update reads at once, as after any failed read.
         reads.clear()
-        val failedAgain = Widgets.withCover(loaded(1, playing = true), first, now = 1_000 + NO_ART_RECHECK_MS) { reads += it; null }
+        val failedAgain = Widgets.withCover(loaded(1, playing = true), first, now = 1_000 + NO_ART_RECHECK_MS, tint = false) { reads += it; null }
         assertNull(failedAgain.coverOf)
-        Widgets.withCover(loaded(1, playing = false), failedAgain, now = 1_000 + NO_ART_RECHECK_MS + 1, noArt)
+        Widgets.withCover(loaded(1, playing = false), failedAgain, now = 1_000 + NO_ART_RECHECK_MS + 1, tint = false, noArt)
         assertEquals(listOf("42", "42"), reads)
     }
 
@@ -437,7 +639,7 @@ class WidgetTest {
         fun own(path: String, cover: String?) =
             ownCover(uris.pathOf(listOf(path, uris.sign(path))).orEmpty(), { error("not a song") }, { key -> cover.takeIf { key == state.cover } }) { "default" }
         val reads = mutableListOf<String>()
-        val shown = Widgets.withCover(state, Shown(WidgetState.Empty), now = 1_000) { path -> reads += path; CoverRead.NoArt }
+        val shown = Widgets.withCover(state, Shown(WidgetState.Empty), now = 1_000, tint = false) { path -> reads += path; CoverRead.NoArt }
         assertEquals(listOf("opened-1763290000000-12"), reads)
         assertEquals("copy's cover", own(reads.single(), "copy's cover"))
         // A copy without a cover: the default cover, kept as for a song with no art.
@@ -451,16 +653,16 @@ class WidgetTest {
     @Test
     fun `the player stopping while a cover is read leaves the empty state, never the song it had`() = runTest {
         var alive = true
-        val stopped = Widgets.reconciled(Shown(loaded(1, playing = true)), { alive }, now = 1_000) { alive = false; CoverRead.NoArt }
+        val stopped = Widgets.reconciled(Shown(loaded(1, playing = true)), { alive }, now = 1_000, tint = false) { alive = false; CoverRead.NoArt }
         assertEquals(WidgetState.Empty, stopped.state)
         assertNull(stopped.coverOf)
         // Alive throughout: the song, its cover read.
-        val kept = Widgets.reconciled(Shown(loaded(1, playing = true)), { true }, now = 1_000) { CoverRead.NoArt }
+        val kept = Widgets.reconciled(Shown(loaded(1, playing = true)), { true }, now = 1_000, tint = false) { CoverRead.NoArt }
         assertEquals(loaded(1, playing = true), kept.state)
         assertEquals("42", kept.coverOf)
         // Gone from the start: the empty state, nothing read.
         var reads = 0
-        assertEquals(WidgetState.Empty, Widgets.reconciled(Shown(loaded(1, playing = true)), { false }, now = 1_000) { reads++; null }.state)
+        assertEquals(WidgetState.Empty, Widgets.reconciled(Shown(loaded(1, playing = true)), { false }, now = 1_000, tint = false) { reads++; null }.state)
         assertEquals(0, reads)
     }
 

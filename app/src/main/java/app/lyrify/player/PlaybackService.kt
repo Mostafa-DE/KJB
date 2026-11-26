@@ -79,6 +79,7 @@ import app.lyrify.widget.WidgetPart
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -321,6 +322,13 @@ class PlaybackService : MediaLibraryService() {
 
     /** The seek buttons' jumps: 30 s in a book, else "Skip amounts" (books/BookPlayback.kt). */
     private fun skips(): SkipAmounts = skipsFor(core.book.value.current, settings.value.playback)
+
+    /**
+     * The cover at [uri] for the home-screen widgets (widget/Widgets.kt), from the session's own covers ([SessionCovers]):
+     * the song playing and those either side are read ahead and kept for the lock screen, so the widget reads nothing
+     * again. Null when the song has none, or its read failed or took too long (the session answered the default cover).
+     */
+    internal fun sessionCover(uri: Uri): ListenableFuture<Bitmap?> = thumbnails.own(uri)
 
     /** The speed of the book playing; null while music plays. */
     private fun bookSpeed(): Speed? = playingBook(core.book.value.current, library.value)?.let { BooksGraph.store(this).state.value.speedOf(it.book) }
@@ -590,6 +598,9 @@ private class ThumbnailLoader(private val context: Context) : BitmapLoader {
     override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> = fallback.decodeBitmap(data)
 
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> = if (ours(uri)) covers.ask(uri) else fallback.loadBitmap(uri)
+
+    /** [uri]'s own cover from the covers kept or read now ([loadBitmap]); null where the default cover is answered. */
+    fun own(uri: Uri): ListenableFuture<Bitmap?> = Futures.transform(loadBitmap(uri), { it.takeUnless { cover -> cover === default } }, MoreExecutors.directExecutor())
 
     /** The covers at [artwork] read ahead: the songs either side of the one playing. */
     fun warm(artwork: List<Uri>) = covers.warm(artwork.filter(::ours))

@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- "KJB large", the Glow widget placed at 4 by 3 (widget/Widgets.kt); one placed at 4 by 2 before 3.1 draws the medium
-     layout, and it may be resized down to one row. Drawn by Glance and updated only when the playback service pushes a
-     change, never on a timer (updatePeriodMillis 0). minHeight is three rows where the home screen places by it
-     (Android 11). -->
+<!-- "KJB large", the Glow widget placed at 4 by 3 (widget/Widgets.kt): Large, a compact bar over the current queue; one
+     placed at 4 by 2 draws it too, with fewer rows of the queue, and it may be resized down to one row (Advanced). Drawn by
+     Glance and updated only when the playback service pushes a change, never on a timer (updatePeriodMillis 0).
+     minHeight is three rows where the home screen places by it (Android 11). Its Reconfigure (Android 12 and later) opens
+     Settings > Widget; on Android 11 the home screen opens it as the widget is placed. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
+    android:configure="app.lyrify.widget.WidgetSettingsActivity"
     android:description="@string/widget_large_description"
     android:initialLayout="@layout/glance_default_loading_layout"
     android:minWidth="250dp"
@@ -16,4 +18,5 @@
     android:targetCellHeight="3"
     android:updatePeriodMillis="0"
     android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable|configuration_optional"
     tools:targetApi="31" />

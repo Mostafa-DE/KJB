@@ -431,6 +431,7 @@ private fun PageContent(
         is Page.Settings -> SettingsScreen(settings, onSettings, grants, ai, aiActions, backup, versionName, onOpen = nav::open, section = page.section) { back() }
         Page.LibraryTabs -> LibraryTabsScreen(settings, onSettings) { back() }
         Page.BottomBar -> BottomBarScreen(settings, onSettings) { back() }
+        Page.WidgetSettings -> WidgetSettingsScreen(settings, onSettings, onOpen = nav::open) { back() }
         Page.Licences -> LicencesPage()
         is Page.Licence -> LicencePage(page)
     }

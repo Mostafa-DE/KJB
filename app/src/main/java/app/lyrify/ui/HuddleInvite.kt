@@ -85,7 +85,6 @@ import app.lyrify.huddle.Invited
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.friendBy
-import app.lyrify.huddle.match
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -288,7 +287,7 @@ internal fun AcceptInviteSheet(link: String, onDismiss: () -> Unit, onPlay: (Str
         HelpSheet(stringResource(R.string.huddle_title), stringResource(R.string.huddle_already, already.shownName), onDismiss = onDismiss)
         return
     }
-    val matcher = rememberSongMatcher()
+    val matcher = rememberCardMatcher()
     var typed by rememberSaveable { mutableStateOf("") }
     var answer by remember { mutableStateOf<Accepted?>(null) }
     var busy by remember { mutableStateOf(false) }

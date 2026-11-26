@@ -476,7 +476,7 @@ class HuddleScreenTest {
     @Test
     fun `a friend's song and their menu open the history, and Sent to you has View all`() {
         val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
-        val peek = sheets.substringAfter("private fun PeekSheet(").substringBefore("private fun RowScope.PeekTile(")
+        val peek = sheets.substringAfter("private fun PeekSheet(").substringBefore("internal fun RowScope.PeekTile(")
         assertTrue(peek.contains("Page.HuddleThread(friend.id)"))
         assertTrue(peek.contains("Page.HuddlePlays(friend.id)"))
         val menu = sheets.substringAfter("private fun FriendMenuSheet(").substringBefore("private fun PrivatelySheet(")
@@ -502,7 +502,7 @@ class HuddleScreenTest {
         // After a turn of the phone as many rows as were read come back at once, so the list is where it was.
         assertTrue(history.contains("var reached by rememberSaveable { mutableIntStateOf(0) }"))
         assertTrue(history.contains("val asked = maxOf(PAGE, value?.size ?: reached)"))
-        val peek = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("private fun PeekSheet(").substringBefore("private fun RowScope.PeekTile(")
+        val peek = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("private fun PeekSheet(").substringBefore("internal fun RowScope.PeekTile(")
         assertTrue(peek.contains("playIt(context, "))
         // A paused friend's card on the Huddle page: Play it, the same way.
         assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("friend.paused -> playIt(context, song, play, friend.friend.shownName, player)"))
@@ -576,5 +576,22 @@ class HuddleScreenTest {
         assertTrue(sent.contains("if (!cards.isNullOrEmpty()) LyrifyButton(stringResource(R.string.lib_view_all)"))
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
         assertTrue(strings.substringAfter("<string name=\"huddle_remove_text\">").substringBefore("</string>").contains("stays on this phone"))
+    }
+
+    @Test
+    fun `Search on YouTube on a friend's song tells its download which song it is for, and their cards look again once it is saved`() {
+        // Every search over a friend's song names it: a card's, a friend's play, a song in the history.
+        val searches = Regex("""YouTubeSearchSheet\([^\n]*""").findAll(File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText() + File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()).map { it.value }.toList()
+        assertEquals(3, searches.size)
+        assertTrue(searches.all { "card = song" in it })
+        // Back on the card, a song saved after "Not this one" is found: its chip says so, as its Play does.
+        assertTrue(File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().contains("HaveChip(if (match is Match.Maybe && said[0] == false) Match.Missing else match, "))
+        // The search's save sheet hands it to the one song it saves, never to a playlist's songs.
+        val downloads = File("src/main/java/app/lyrify/ui/DownloadsScreen.kt").readText()
+        assertTrue(downloads.contains("SaveSheet(it.url, card = card, "))
+        assertTrue(downloads.contains("kind, height, quality, card = card)"))
+        assertTrue(downloads.contains("kind, height, quality, playlist.title)"))
+        // Friends' songs are matched again, off the main thread, when the library is read again or a download ends.
+        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("produceState<CardMatcher?>(null, library, downloads)"))
     }
 }

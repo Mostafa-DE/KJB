@@ -179,7 +179,7 @@ internal fun CollectionMenuSheet(title: String, line: String, art: @Composable (
  * tag of several [artists] asks which one first ([ArtistLink]).
  */
 @Composable
-private fun SongSheetHeader(song: Song, title: String, artists: List<String>, onArtist: (String) -> Unit, onAlbum: (() -> Unit)?, modifier: Modifier = Modifier) {
+internal fun SongSheetHeader(song: Song, title: String, artists: List<String>, onArtist: (String) -> Unit, onAlbum: (() -> Unit)?, modifier: Modifier = Modifier) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = modifier) {
         SongCover(SongArt(song.path, song.ref.mediaStoreId), size = 72.dp, shape = MaterialTheme.shapes.medium)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -383,7 +383,7 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
 
 /** "Added", on a place that holds every song already. */
 @Composable
-private fun AddedTick() {
+internal fun AddedTick() {
     val brand = LocalBrandColors.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(end = 8.dp)) {
         Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = brand.highlight, modifier = Modifier.size(18.dp))
@@ -391,9 +391,13 @@ private fun AddedTick() {
     }
 }
 
-/** Song info: its tags, length, file, format, plays and last play (KJB's own player's, as Your listening says them), when it was added, and its lyrics. */
+/**
+ * Song info: its tags, length, file, format, plays and last play (KJB's own player's, as Your listening says them), when
+ * it was added, and its lyrics; Edit tags pinned at its foot ([onEditTags]), so the player's "Song info and tags" is one
+ * row (user feedback 2026-11-25, item 86).
+ */
 @Composable
-internal fun SongInfoSheet(song: Song, ui: LibraryUi, onDismiss: () -> Unit) {
+internal fun SongInfoSheet(song: Song, ui: LibraryUi, onEditTags: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val plays = songPlaysInfo(song.ref)
     val format = listOfNotNull(
@@ -401,7 +405,11 @@ internal fun SongInfoSheet(song: Song, ui: LibraryUi, onDismiss: () -> Unit) {
         song.durationMs.takeIf { it > 0 }?.let { stringResource(R.string.lib_kbps, song.sizeBytes * BITS_PER_BYTE / it) },
         Formatter.formatShortFileSize(context, song.sizeBytes),
     ).joinToString(" · ")
-    LyrifySheet(onDismiss = onDismiss, spacing = 0.dp) {
+    LyrifySheet(
+        onDismiss = onDismiss,
+        spacing = 0.dp,
+        footer = { LyrifyButton(stringResource(R.string.lib_edit_tags), onEditTags, Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_sell) },
+    ) {
         Text(stringResource(R.string.lib_song_info), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })
         InfoRow(R.drawable.ic_music_note, R.string.lib_info_title, song.title)
         InfoRow(R.drawable.ic_person, R.string.lib_info_artist, song.artist ?: stringResource(R.string.check_no_artist))

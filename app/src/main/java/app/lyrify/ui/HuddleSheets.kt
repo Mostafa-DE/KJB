@@ -83,7 +83,6 @@ import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SendAnswer
 import app.lyrify.huddle.Sent
-import app.lyrify.huddle.match
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
@@ -94,6 +93,7 @@ import java.util.Date
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -256,12 +256,12 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
  */
 @Composable
 internal fun ReceivedHost(id: String?, onPlayer: () -> Unit, onSendBack: (String) -> Unit, playNow: Boolean = false, onClose: () -> Unit) {
-    var youtube by rememberSaveable { mutableStateOf<String?>(null) }
+    var youtube by rememberSaveable(stateSaver = CardSongSaver) { mutableStateOf<CardSong?>(null) }
     // Answers to "Is this the song?", by the song's place in the card; here, so they outlast the search.
     var said by rememberSaveable(id) { mutableStateOf(emptyMap<Int, Boolean>()) }
-    val query = youtube
-    if (query != null) {
-        YouTubeSearchSheet(query, onDismiss = { youtube = null }, onStarted = { youtube = null })
+    val song = youtube
+    if (song != null) {
+        YouTubeSearchSheet(youTubeQuery(song), card = song, onDismiss = { youtube = null }, onStarted = { youtube = null })
         return
     }
     if (id != null) ReceivedSheet(id, playNow, said, onSaid = { said = said + it }, onYouTube = { youtube = it }, onPlayer = onPlayer, onSendBack = onSendBack, onDismiss = onClose)
@@ -270,10 +270,11 @@ internal fun ReceivedHost(id: String?, onPlayer: () -> Unit, onSendBack: (String
 /**
  * The card, opened (the mockup's 4.2 and 4.3): who sent it and when (to whom, for one you sent: then with neither Send
  * back nor Ask, as for a past friend's), the cover tilted like a gift (yours, else their
- * colour's pattern) with their note stuck on it, what it is, and whether you have it ([match]): a song found plays (Play,
- * Send back); one found only loosely asks "Is this the song?" first; one not here says so, with Ask <name> (your phone's
- * share sheet, any chat) and Search on YouTube. An album or a playlist lists each song with how it was found, plays the
- * ones you have, and asks for the rest at once. What plays is the card's own queue, "From <name>", and the player shows.
+ * colour's pattern) with their note stuck on it, what it is, and whether you have it ([CardMatcher.match]): a song found
+ * plays (Play, Send back); one found only loosely asks "Is this the song?" first; one not here says so, with Ask <name>
+ * (your phone's share sheet, any chat) and Search on YouTube, whose song saved then plays here at once. An album or a
+ * playlist lists each song with how it was found, plays the ones you have, and asks for the rest at once. What plays is
+ * the card's own queue, "From <name>", and the player shows.
  */
 @Composable
 private fun ReceivedSheet(
@@ -281,7 +282,7 @@ private fun ReceivedSheet(
     playNow: Boolean,
     said: Map<Int, Boolean>,
     onSaid: (Pair<Int, Boolean>) -> Unit,
-    onYouTube: (String) -> Unit,
+    onYouTube: (CardSong) -> Unit,
     onPlayer: () -> Unit,
     onSendBack: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -306,7 +307,7 @@ private fun ReceivedSheet(
     val past = kept?.let { card -> state.past.firstOrNull { it.id == card.friend } }
     // Send back and Ask: a card from a friend still here.
     val answerable = !mine && friend != null
-    val matcher = rememberSongMatcher()
+    val matcher = rememberCardMatcher()
     val found = remember(matcher, kept?.card) { kept?.card?.let { card -> matcher?.let { card.songs.map(it::match) } } }
     var asking by rememberSaveable { mutableStateOf<Int?>(null) }
     LaunchedEffect(id) { if (!mine) huddle.opened(id) }
@@ -374,13 +375,13 @@ private fun ReceivedSheet(
                             modifier = Modifier.fillMaxWidth(),
                             icon = R.drawable.ic_send,
                         )
-                        LyrifyButton(stringResource(R.string.huddle_youtube), onClick = { onYouTube(youTubeQuery(song)) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_search)
+                        LyrifyButton(stringResource(R.string.huddle_youtube), onClick = { onYouTube(song) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_search)
                     }
                     // On its way, or saved and not in the library yet: nothing to play until it is.
                     arriving?.stage in setOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED) -> LyrifyButton(stringResource(R.string.huddle_play), onClick = {}, modifier = Modifier.fillMaxWidth(), enabled = false)
                     match != null -> {
                         if (answerable) LyrifyButton(stringResource(R.string.huddle_ask, from), onClick = askAll, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_send)
-                        LyrifyButton(stringResource(R.string.huddle_youtube), onClick = { onYouTube(youTubeQuery(song)) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_search)
+                        LyrifyButton(stringResource(R.string.huddle_youtube), onClick = { onYouTube(song) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_search)
                     }
                     else -> LyrifyButton(stringResource(R.string.huddle_play), onClick = {}, modifier = Modifier.fillMaxWidth(), enabled = false)
                 }
@@ -413,7 +414,7 @@ private fun ReceivedSheet(
                 song.artist?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.weight(1f, fill = false)) }
                 SongLength(song.durationMs)
             }
-            if (match != null) HaveChip(if (said[0] == false) Match.Missing else match, Modifier.align(Alignment.CenterHorizontally))
+            if (match != null) HaveChip(if (match is Match.Maybe && said[0] == false) Match.Missing else match, Modifier.align(Alignment.CenterHorizontally))
             when {
                 match is Match.Maybe && unsure -> Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -462,7 +463,7 @@ private fun ReceivedSheet(
         if (missing.isNotEmpty()) Text(pluralStringResource(R.plurals.huddle_missing_some, missing.size, missing.size), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Column {
             card.songs.forEachIndexed { at, song ->
-                CardSongRow(song, match = found?.getOrNull(at), said = said[at], onAsk = { asking = at }, onGetIt = { onYouTube(youTubeQuery(song)) })
+                CardSongRow(song, match = found?.getOrNull(at), said = said[at], onAsk = { asking = at }, onGetIt = { onYouTube(song) })
             }
         }
     }
@@ -589,11 +590,17 @@ sealed interface HuddleSheet {
 }
 
 /** A [HuddleSheet] in the saved state: its JSON; one this version cannot read again is no sheet. */
-internal val HuddleSheetSaver: Saver<HuddleSheet?, String> = Saver(
-    save = { sheet -> sheet?.let { Json.encodeToString(HuddleSheet.serializer(), it) } },
+internal val HuddleSheetSaver: Saver<HuddleSheet?, String> = jsonSaver(HuddleSheet.serializer())
+
+/** A friend's song whose YouTube search is open over its sheet ([YouTubeSearchSheet]), kept as [HuddleSheetSaver] keeps a sheet. */
+internal val CardSongSaver: Saver<CardSong?, String> = jsonSaver(CardSong.serializer())
+
+/** A value kept as its JSON ([serializer]); one that no longer reads (from another KJB) is none. */
+private fun <T : Any> jsonSaver(serializer: KSerializer<T>): Saver<T?, String> = Saver(
+    save = { value -> value?.let { Json.encodeToString(serializer, it) } },
     restore = { saved ->
         try {
-            Json.decodeFromString(HuddleSheet.serializer(), saved)
+            Json.decodeFromString(serializer, saved)
         } catch (_: SerializationException) {
             null
         }
@@ -613,9 +620,9 @@ internal fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: LedgerState, onPlayer
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     val huddle = rememberHuddle()
-    var youtube by rememberSaveable { mutableStateOf<String?>(null) }
-    youtube?.let { query ->
-        YouTubeSearchSheet(query, onDismiss = { youtube = null }, onStarted = { youtube = null })
+    var youtube by rememberSaveable(stateSaver = CardSongSaver) { mutableStateOf<CardSong?>(null) }
+    youtube?.let { song ->
+        YouTubeSearchSheet(youTubeQuery(song), card = song, onDismiss = { youtube = null }, onStarted = { youtube = null })
         return
     }
     val state = rememberHuddleState() ?: return
@@ -710,7 +717,7 @@ internal fun playIt(context: Context, song: Song, play: FriendPlay, name: String
  * and <name>" and "What <name> played" open the history ([onPage]).
  */
 @Composable
-private fun PeekSheet(friend: Friend, state: HuddleState, onPlayer: () -> Unit, onPage: ((Page) -> Unit)?, onSheet: (HuddleSheet?) -> Unit, onYouTube: (String) -> Unit) {
+private fun PeekSheet(friend: Friend, state: HuddleState, onPlayer: () -> Unit, onPage: ((Page) -> Unit)?, onSheet: (HuddleSheet?) -> Unit, onYouTube: (CardSong) -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current
@@ -718,7 +725,7 @@ private fun PeekSheet(friend: Friend, state: HuddleState, onPlayer: () -> Unit, 
     val sheet = LocalChromeColors.current.sheet
     val colors = MaterialTheme.colorScheme
     val now by rememberNow(PEEK_TICK_MS)
-    val matcher = rememberSongMatcher()
+    val matcher = rememberCardMatcher()
     val current = friendsNow(state, now).firstOrNull { it.friend.id == friend.id }
     val play = current?.play
     val playing = current?.playing == true
@@ -809,7 +816,7 @@ private fun PeekSheet(friend: Friend, state: HuddleState, onPlayer: () -> Unit, 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp)) {
             if (play != null && song != null) {
                 if (playing) {
-                    PeekTile(R.drawable.ic_headphones, stringResource(R.string.huddle_play_along), color) {
+                    PeekTile(R.drawable.ic_headphones, stringResource(R.string.huddle_play_along), hot = color) {
                         close()
                         playAlong(context, song, play, name, onPlayer)
                     }
@@ -822,7 +829,7 @@ private fun PeekSheet(friend: Friend, state: HuddleState, onPlayer: () -> Unit, 
             // Only once it is known not to be here: before the library is matched, nothing to ask for.
             if (play != null && offer == PeekOffer.Missing) {
                 PeekTile(R.drawable.ic_send, stringResource(R.string.huddle_ask, name)) { scope.launch { toasts.say(resources, shareMessage(context, resources.getString(R.string.huddle_ask_message, songBy(resources, play.song)))) } }
-                PeekTile(R.drawable.ic_search, stringResource(R.string.huddle_youtube)) { onYouTube(youTubeQuery(play.song)) }
+                PeekTile(R.drawable.ic_search, stringResource(R.string.huddle_youtube)) { onYouTube(play.song) }
             }
             PeekTile(R.drawable.ic_send, stringResource(if (play == null) R.string.huddle_send_song else R.string.huddle_send_back)) { onSheet(HuddleSheet.SendTo(friend.id)) }
         }
@@ -849,9 +856,12 @@ private fun PeekSheet(friend: Friend, state: HuddleState, onPlayer: () -> Unit, 
     }
 }
 
-/** One of a friend's song's tiles, a third of the row: an icon over its words, 80 dp tall; [hot] in the friend's colour (Play along). */
+/**
+ * One of a friend's song's tiles, a third of the row: an icon over its words, 80 dp tall; [hot] in the friend's colour
+ * (Play along). The player's "⋯" has three on top (Add to, Share, Send); one in a box of its own (Share's) fills it ([modifier]).
+ */
 @Composable
-private fun RowScope.PeekTile(@DrawableRes icon: Int, text: String, hot: Color? = null, onClick: () -> Unit) {
+internal fun RowScope.PeekTile(@DrawableRes icon: Int, text: String, modifier: Modifier = Modifier, hot: Color? = null, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val ground = hot?.let { lerp(it, BrandBlack, 0.16f) } ?: colors.surfaceContainerHigh
     val ink = if (hot != null) BrandLilac else colors.onSurface
@@ -860,6 +870,7 @@ private fun RowScope.PeekTile(@DrawableRes icon: Int, text: String, hot: Color? 
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
         modifier = Modifier
             .weight(1f)
+            .then(modifier)
             .heightIn(min = 80.dp)
             .clip(RoundedCornerShape(22.dp))
             .background(ground)

@@ -324,6 +324,14 @@ class PlayerConnection(
         book.deleted(queueId)?.let { gone -> gone.book to Undo { core.change { it.undelete(gone) } } }
     }
 
+    /** Clear all, Delete selected, Keep selected: [ids] go, never the queue playing; Undo puts each back where it was. Null when nothing went. */
+    fun deleteAll(ids: Collection<String>): Undo? = core.edit { book ->
+        book.deletedAll(ids)?.let { cleared -> cleared.book to Undo { core.change { it.undeleteAll(cleared) } } }
+    }
+
+    /** "Pin" a queue to the top of Queues, or "Unpin" it back to Recent. */
+    fun pin(queueId: String, on: Boolean) = core.change { if (on) it.pin(queueId) else it.unpin(queueId) }
+
     /**
      * "Resume": that queue plays at its place; an "Opened file" queue on a book's file as that book ([resumeIntoBook]), a
      * cache copy looked up off the main thread. A later Resume, or another start meanwhile, wins.

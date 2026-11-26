@@ -173,19 +173,18 @@ class PlayerScreenTest {
     }
 
     @Test
-    fun `the player's menu has the sleep timer after Speed, and Edit tags after Song info for a song of the library only`() {
+    fun `the player's menu has the sleep timer after Speed, and Song info and tags in one row for every song`() {
         val all = playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true, bookmarks = true)
         assertEquals(PlayerMenuRow.entries, all)
         assertEquals(PlayerMenuRow.SLEEP, all[all.indexOf(PlayerMenuRow.SPEED) + 1])
-        assertEquals(PlayerMenuRow.EDIT_TAGS, all[all.indexOf(PlayerMenuRow.SONG_INFO) + 1])
         assertEquals(PlayerMenuRow.MOVE_TO_TRASH, all.last())
         // More like this (v4) after Go to artist, for a song of the library.
         assertEquals(PlayerMenuRow.MORE_LIKE, all[all.indexOf(PlayerMenuRow.ARTIST) + 1])
-        // A song of the library with no album or artist page, no lyrics, a book's part (no tone): Edit tags still, as on its sheet.
+        // A song of the library with no album or artist page, no lyrics, a book's part (no tone).
         assertEquals(
             listOf(
-                PlayerMenuRow.ADD_TO, PlayerMenuRow.MORE_LIKE, PlayerMenuRow.SPEED, PlayerMenuRow.SLEEP, PlayerMenuRow.REPEAT_PART, PlayerMenuRow.BOOKMARK, PlayerMenuRow.PLAY_ON,
-                PlayerMenuRow.EQUALIZER, PlayerMenuRow.SHARE, PlayerMenuRow.SEND, PlayerMenuRow.SONG_INFO, PlayerMenuRow.EDIT_TAGS, PlayerMenuRow.MOVE_TO_TRASH,
+                PlayerMenuRow.ADD_TO, PlayerMenuRow.SHARE, PlayerMenuRow.SEND, PlayerMenuRow.MORE_LIKE, PlayerMenuRow.SPEED, PlayerMenuRow.SLEEP, PlayerMenuRow.REPEAT_PART,
+                PlayerMenuRow.BOOKMARK, PlayerMenuRow.PLAY_ON, PlayerMenuRow.EQUALIZER, PlayerMenuRow.SONG_INFO, PlayerMenuRow.MOVE_TO_TRASH,
             ),
             playerMenuRows(song = true, album = false, artist = false, tone = false, cut = false),
         )
@@ -194,6 +193,59 @@ class PlayerScreenTest {
             listOf(PlayerMenuRow.ADD_TO, PlayerMenuRow.SPEED, PlayerMenuRow.SLEEP, PlayerMenuRow.REPEAT_PART, PlayerMenuRow.BOOKMARK, PlayerMenuRow.PLAY_ON, PlayerMenuRow.EQUALIZER, PlayerMenuRow.TONE, PlayerMenuRow.SONG_INFO),
             playerMenuRows(song = false, album = false, artist = false, tone = true, cut = false),
         )
+    }
+
+    // The "⋯" as a sheet in parts (PQ1, user feedback 2026-11-25 item 86)
+
+    @Test
+    fun `the player's menu comes in parts, Add to, Share and Send on top, then Go to, Playback and Edit, and Move to trash apart`() {
+        val all = playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true, bookmarks = true)
+        assertEquals(
+            mapOf(
+                PlayerMenuPart.TOP to listOf(PlayerMenuRow.ADD_TO, PlayerMenuRow.SHARE, PlayerMenuRow.SEND),
+                PlayerMenuPart.GO_TO to listOf(PlayerMenuRow.ALBUM, PlayerMenuRow.ARTIST, PlayerMenuRow.MORE_LIKE),
+                PlayerMenuPart.PLAYBACK to listOf(PlayerMenuRow.SPEED, PlayerMenuRow.SLEEP, PlayerMenuRow.REPEAT_PART, PlayerMenuRow.BOOKMARK, PlayerMenuRow.BOOKMARKS, PlayerMenuRow.PLAY_ON, PlayerMenuRow.EQUALIZER),
+                PlayerMenuPart.EDIT to listOf(PlayerMenuRow.TONE, PlayerMenuRow.CUT, PlayerMenuRow.SONG_INFO),
+                PlayerMenuPart.TRASH to listOf(PlayerMenuRow.MOVE_TO_TRASH),
+            ),
+            all.groupBy { it.part },
+        )
+        // The parts show in their own order.
+        assertEquals(PlayerMenuPart.entries, all.groupBy { it.part }.keys.toList())
+        // A file another app opened: Add to alone on top, no Go to, no trash.
+        assertEquals(
+            mapOf(
+                PlayerMenuPart.TOP to listOf(PlayerMenuRow.ADD_TO),
+                PlayerMenuPart.PLAYBACK to listOf(PlayerMenuRow.SPEED, PlayerMenuRow.SLEEP, PlayerMenuRow.REPEAT_PART, PlayerMenuRow.BOOKMARK, PlayerMenuRow.PLAY_ON, PlayerMenuRow.EQUALIZER),
+                PlayerMenuPart.EDIT to listOf(PlayerMenuRow.SONG_INFO),
+            ),
+            playerMenuRows(song = false, album = false, artist = false, tone = false, cut = false).groupBy { it.part },
+        )
+    }
+
+    @Test
+    fun `Song info and tags opens Song info, which has Edit tags in it, so no action of the old menu is lost`() {
+        val sheets = java.io.File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()
+        val info = sheets.substringAfter("internal fun SongInfoSheet(").substringBefore("\n}\n")
+        assertTrue(info.contains("R.string.lib_edit_tags"))
+        val actions = java.io.File("src/main/java/app/lyrify/ui/SongActions.kt").readText()
+        assertTrue(actions.substringAfter("is OpenSheet.Info ->").substringBefore("\n            is OpenSheet").contains("FullScreen.EditTags"))
+    }
+
+    // The slim Next strip at the bottom of the player (PQ1, user feedback 2026-11-25 item 120)
+
+    @Test
+    fun `the Next strip names the song after the one playing, the first again with Repeat all at the end, else none`() {
+        val songs = (1..3).map { SongRef("/storage/emulated/0/Music/Kite Weather/Lantern $it.mp3") }
+        val queue = QueueBook().play(songs, 1, QueueSource(SourceKind.ALBUM, "album:kite", "Kite Weather"), now = 1).book.current!!
+        assertEquals(queue.items[queue.index + 1], upNext(queue, Repeat.OFF))
+        val last = queue.copy(index = queue.items.lastIndex)
+        assertNull(upNext(last, Repeat.OFF))
+        assertNull(upNext(last, Repeat.ONE))
+        assertEquals(last.items.first(), upNext(last, Repeat.ALL))
+        // A queue of one song has nothing next, even going round.
+        val one = QueueBook().play(songs.take(1), 0, QueueSource(SourceKind.ALBUM, "album:kite", "Kite Weather"), now = 1).book.current!!
+        assertNull(upNext(one, Repeat.ALL))
     }
 
     @Test
@@ -209,11 +261,11 @@ class PlayerScreenTest {
     fun `the player's menu has Cut right after Make a tone, for a song of the library KJB can cut and no book's part`() {
         val rows = playerMenuRows(song = true, album = false, artist = false, tone = true, cut = true)
         assertEquals(PlayerMenuRow.CUT, rows[rows.indexOf(PlayerMenuRow.TONE) + 1])
-        assertEquals(PlayerMenuRow.SHARE, rows[rows.indexOf(PlayerMenuRow.CUT) + 1])
+        assertEquals(PlayerMenuRow.SONG_INFO, rows[rows.indexOf(PlayerMenuRow.CUT) + 1])
         assertFalse(PlayerMenuRow.CUT in playerMenuRows(song = true, album = false, artist = false, tone = true, cut = false))
-        // One Share in its place, Song or Lyrics asked from it for a song with lyrics (ShareMenu): no Share lyrics row.
+        // One Share, first with Add to and Send, Song or Lyrics asked from it for a song with lyrics (ShareMenu): no Share lyrics row.
         val all = playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true)
-        assertEquals(listOf(PlayerMenuRow.TONE, PlayerMenuRow.CUT, PlayerMenuRow.SHARE, PlayerMenuRow.SEND, PlayerMenuRow.SONG_INFO), all.subList(all.indexOf(PlayerMenuRow.TONE), all.indexOf(PlayerMenuRow.SONG_INFO) + 1))
+        assertEquals(listOf(PlayerMenuRow.ADD_TO, PlayerMenuRow.SHARE, PlayerMenuRow.SEND), all.take(3))
         // The song sheet's rule: a format the phone decodes, not a book.
         val harbour = song("Music/Kite Weather/Paper Harbour.mp3")
         assertTrue(cutsSong(harbour, book = false))

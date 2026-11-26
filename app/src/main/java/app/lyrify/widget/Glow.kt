@@ -12,20 +12,16 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-// The Glow widget's pictures (the design the user chose, 2026-11-19): the song's cover, small and sharp on the left, and
-// the same cover blurred and darkened behind the whole widget. Glance draws no blur or scrim, so the background is made
-// here, once per song and layout, off the main thread ([Widgets.show]): cut to the layout's shape, scaled down hard,
-// blurred, darkened under a brightness white text reads on, and on Android 11, where the widget's corner radius is not
-// drawn, its corners cut round. Pixels are ARGB ints, as Bitmap.getPixels gives them; the functions on them are pure.
+// The Glow widget's pictures (the design the user chose, 2026-11-19; its themes in 4.1.1): the song's cover, small and
+// sharp on the left, and the same cover blurred behind the whole widget. Glance draws no blur or scrim, so the background
+// is made here, once per song, layout and kind, off the main thread ([Widgets.show]): cut to the layout's shape, scaled
+// down hard and blurred; then for From album art darkened under a brightness white text reads on (the glow), or for
+// Light, Dark and Match system kept to a middle brightness (the tint), drawn faint over KJB's own light or dark colour.
+// On Android 11, where the widget's corner radius is not drawn, its corners are cut round. Pixels are ARGB ints, as
+// Bitmap.getPixels gives them; the functions on them are pure.
 
 /** The width of every layout's background, in pixels: small, as a blur needs no more, and the launcher scales it up. */
 const val GLOW_WIDTH_PX: Int = 192
-
-/**
- * The width of the widget the backgrounds are shaped for, in dp: four cells on a common phone. A widget of another shape
- * stretches its background a little, which the blur hides.
- */
-const val GLOW_SHAPE_WIDTH_DP: Int = 360
 
 /** The widget's corners on Android 11, drawn into the background, in dp (the preview's 24). */
 const val GLOW_CORNER_DP: Int = 24
@@ -45,6 +41,19 @@ const val GLOW_SATURATION: Float = 1.25f
  */
 const val GLOW_MAX_LUMINANCE: Double = 0.16
 
+/**
+ * How strong the cover's tint is over KJB's light or dark colour (Light, Dark, Match system): faint, so KJB's own words
+ * read on it whatever the cover.
+ */
+const val TINT_ALPHA: Float = 0.3f
+
+/**
+ * The tint's brightness is kept between these (WCAG 2's relative luminance): at [TINT_ALPHA] over KJB's light and dark
+ * colours, the title has a contrast of at least 7 to 1 and the artist 4.5 to 1, on any cover.
+ */
+const val TINT_MIN_LUMINANCE: Double = 0.1
+const val TINT_MAX_LUMINANCE: Double = 0.25
+
 /** The sharp cover's largest side, in pixels, whatever the screen's density: under a megabyte for an update in all. */
 const val MAX_COVER_PX: Int = 384
 
@@ -54,15 +63,18 @@ data class PixelSize(val width: Int, val height: Int)
 /** A part of a bitmap, in pixels: its left and top edges and its size. */
 data class CropRect(val x: Int, val y: Int, val width: Int, val height: Int)
 
-/** [layout]'s background, [GLOW_WIDTH_PX] wide, at the shape of its widget ([GlowLayout.shapeHeightDp]). */
+/**
+ * [layout]'s background, [GLOW_WIDTH_PX] wide, at the shape of its widget ([GlowLayout.shapeWidthDp] by
+ * [GlowLayout.shapeHeightDp]). A widget of another shape stretches it a little, which the blur hides.
+ */
 fun glowSize(layout: GlowLayout): PixelSize =
-    PixelSize(GLOW_WIDTH_PX, (GLOW_WIDTH_PX.toFloat() * layout.shapeHeightDp / GLOW_SHAPE_WIDTH_DP).roundToInt().coerceAtLeast(1))
+    PixelSize(GLOW_WIDTH_PX, (GLOW_WIDTH_PX.toFloat() * layout.shapeHeightDp / layout.shapeWidthDp).roundToInt().coerceAtLeast(1))
 
-/** The widget's corner radius in pixels of a background, for Android 11 ([roundCorners]). */
-fun glowCornerPx(): Float = GLOW_CORNER_DP.toFloat() * GLOW_WIDTH_PX / GLOW_SHAPE_WIDTH_DP
+/** The widget's corner radius in pixels of [layout]'s background, for Android 11 ([roundCorners]). */
+fun glowCornerPx(layout: GlowLayout): Float = GLOW_CORNER_DP.toFloat() * GLOW_WIDTH_PX / layout.shapeWidthDp
 
-/** The sharp cover's size in pixels: the large layout's slot on a screen of [density], at most [MAX_COVER_PX]. */
-fun coverPx(density: Float): Int = min((GlowLayout.LARGE.coverDp * density).roundToInt(), MAX_COVER_PX)
+/** The sharp cover's size in pixels: the largest slot (Advanced's) on a screen of [density], at most [MAX_COVER_PX]. */
+fun coverPx(density: Float): Int = min((GlowLayout.ADVANCED.coverDp * density).roundToInt(), MAX_COVER_PX)
 
 /** The bitmap memory one widget update carries on a screen of [density]: the three backgrounds and the sharp cover they share. */
 fun widgetBitmapBytes(density: Float): Long =
@@ -124,6 +136,27 @@ fun glowColor(argb: Int): Int {
     return (argb and ALPHA) or (out[0].roundToInt() shl 16) or (out[1].roundToInt() shl 8) or out[2].roundToInt()
 }
 
+/**
+ * One pixel of the tint: [GLOW_SATURATION] times as vivid, its brightness brought between [TINT_MIN_LUMINANCE] and
+ * [TINT_MAX_LUMINANCE] (toward white light when darker, scaled down when brighter), so its colour stays. Opaque.
+ */
+fun tintColor(argb: Int): Int {
+    val r = (argb shr 16) and 0xFF
+    val g = (argb shr 8) and 0xFF
+    val b = argb and 0xFF
+    val luma = 0.2126f * r + 0.7152f * g + 0.0722f * b
+    fun vivid(channel: Int): Float = (luma + (channel - luma) * GLOW_SATURATION).coerceIn(0f, 255f)
+    val rgb = floatArrayOf(vivid(r), vivid(g), vivid(b))
+    val lit = 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
+    val out = when {
+        lit > TINT_MAX_LUMINANCE -> FloatArray(3) { srgb(linear(rgb[it]) * TINT_MAX_LUMINANCE / lit) }
+        // Toward white light by the share that brings it to the least brightness, so its colour stays.
+        lit < TINT_MIN_LUMINANCE -> ((TINT_MIN_LUMINANCE - lit) / (1 - lit)).let { k -> FloatArray(3) { srgb(linear(rgb[it]) + k * (1 - linear(rgb[it]))) } }
+        else -> rgb
+    }
+    return ALPHA or (out[0].roundToInt() shl 16) or (out[1].roundToInt() shl 8) or out[2].roundToInt()
+}
+
 /** An sRGB channel (0 to 255) as linear light (0 to 1). */
 private fun linear(channel: Float): Double = (channel / 255.0).let { if (it <= 0.04045) it / 12.92 else ((it + 0.055) / 1.055).pow(2.4) }
 
@@ -152,10 +185,16 @@ fun roundCorners(pixels: IntArray, width: Int, height: Int, radius: Float): IntA
 }
 
 /** The glow from a cover's [pixels] already cut and scaled to the background's size: blurred, darkened, round at [cornerPx] when above 0. */
-fun glowPixels(pixels: IntArray, width: Int, height: Int, cornerPx: Float): IntArray {
+fun glowPixels(pixels: IntArray, width: Int, height: Int, cornerPx: Float): IntArray = background(pixels, width, height, cornerPx, ::glowColor)
+
+/** The tint from a cover's [pixels] already cut and scaled to the background's size: blurred, [tintColor], round at [cornerPx] when above 0. */
+fun tintPixels(pixels: IntArray, width: Int, height: Int, cornerPx: Float): IntArray = background(pixels, width, height, cornerPx, ::tintColor)
+
+/** [pixels] blurred, each made its [color], round at [cornerPx] when above 0: [glowPixels] and [tintPixels]. */
+private fun background(pixels: IntArray, width: Int, height: Int, cornerPx: Float, color: (Int) -> Int): IntArray {
     val blurred = boxBlur(pixels, width, height, GLOW_BLUR_PX)
-    val glow = IntArray(blurred.size) { glowColor(blurred[it]) }
-    return if (cornerPx > 0f) roundCorners(glow, width, height, cornerPx) else glow
+    val made = IntArray(blurred.size) { color(blurred[it]) }
+    return if (cornerPx > 0f) roundCorners(made, width, height, cornerPx) else made
 }
 
 private const val BLUR_PASSES = 3
@@ -170,31 +209,38 @@ private const val ALPHA = 0xFF shl 24
 @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.S)
 internal val homeRoundsCorners: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-/** [cover]'s glow behind [layout]: cut to its shape from the middle, scaled to [glowSize], then [glowPixels]. Blocking. */
-internal fun glowBitmap(cover: Bitmap, layout: GlowLayout): Bitmap {
+/**
+ * [cover]'s background behind [layout]: cut to its shape from the middle, scaled to [glowSize], then its [glowPixels], or
+ * its [tintPixels] with [tint]. Blocking.
+ */
+internal fun glowBitmap(cover: Bitmap, layout: GlowLayout, tint: Boolean): Bitmap {
     val size = glowSize(layout)
     val crop = centerCrop(cover.width, cover.height, size.width.toFloat() / size.height)
     val small = Bitmap.createBitmap(software(cover), crop.x, crop.y, crop.width, crop.height).scale(size.width, size.height)
     val pixels = IntArray(size.width * size.height).also { small.getPixels(it, 0, size.width, 0, 0, size.width, size.height) }
-    val glow = glowPixels(pixels, size.width, size.height, if (homeRoundsCorners) 0f else glowCornerPx())
-    return Bitmap.createBitmap(glow, size.width, size.height, Bitmap.Config.ARGB_8888)
+    val corner = if (homeRoundsCorners) 0f else glowCornerPx(layout)
+    val made = if (tint) tintPixels(pixels, size.width, size.height, corner) else glowPixels(pixels, size.width, size.height, corner)
+    return Bitmap.createBitmap(made, size.width, size.height, Bitmap.Config.ARGB_8888)
 }
 
-/** [cover] square from its middle at [px], its corners cut round on Android 11 as the large layout's are. Blocking. */
+/** [cover] square from its middle at [px], its corners cut round on Android 11 as Advanced's are. Blocking. */
 internal fun sharpCover(cover: Bitmap, px: Int): Bitmap {
     val crop = centerCrop(cover.width, cover.height, 1f)
     val square = Bitmap.createBitmap(software(cover), crop.x, crop.y, crop.width, crop.height).let { if (it.width > px) it.scale(px, px) else it }
     if (homeRoundsCorners) return square
     val side = square.width
     val pixels = IntArray(side * side).also { square.getPixels(it, 0, side, 0, 0, side, side) }
-    val radius = side.toFloat() * GlowLayout.LARGE.coverCornerDp / GlowLayout.LARGE.coverDp
+    val radius = side.toFloat() * GlowLayout.ADVANCED.coverCornerDp / GlowLayout.ADVANCED.coverDp
     return Bitmap.createBitmap(roundCorners(pixels, side, side, radius), side, side, Bitmap.Config.ARGB_8888)
 }
 
-/** The glows of KJB's default cover, for a song without one; made at the first call, then kept for the process. Blocking. */
+/**
+ * The glows of KJB's default cover, for a song without one under From album art (the other themes draw no tint for it);
+ * made at the first call, then kept for the process. Blocking.
+ */
 internal fun defaultGlow(context: Context): Map<GlowLayout, Bitmap> = madeDefault ?: run {
     val cover = CarCovers.defaultBitmap(context)
-    GlowLayout.entries.associateWith { glowBitmap(cover, it) }
+    GlowLayout.entries.associateWith { glowBitmap(cover, it, tint = false) }
 }.also { madeDefault = it }
 
 @Volatile

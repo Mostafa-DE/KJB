@@ -30,8 +30,12 @@ in an app store.
   Bookmarks), and Play on (your phone's output picker).
 - Sound: gapless playback, crossfade, volume levelling from ReplayGain tags, and an equalizer with a profile for each
   output (headphones, speaker, car).
-- Headset buttons (one, two or three presses), lyrics on the lock screen, two home-screen widgets, Android Auto (see
-  "Using Android Auto"), and "Start when connected" for Bluetooth devices you pick (Android 13 and later).
+- Headset buttons (one, two or three presses), lyrics on the lock screen, Android Auto (see "Using Android Auto"), and
+  "Start when connected" for Bluetooth devices you pick (Android 13 and later).
+- Home-screen widgets: Simple (3 by 1), Advanced (4 by 1, with Love, Queue, Add to playlist and jumps by your Skip
+  amounts) and Large (4 by 3, with the current queue: tap a song to play it). A tap anywhere opens KJB. Their theme
+  (light, dark, as your phone, or from the cover), transparency, cover and buttons are in Settings > Display > Widget,
+  or the widget's Reconfigure on the home screen.
 - Suggestions from your own plays (Settings > Suggestions): Autoplay goes on with songs like your queue when it ends,
   Smart shuffle (the Shuffle button's third step) mixes suggestions in, For you has 20 songs a day, and More like this
   starts from any song, album or artist. Each one says why; Not now and Never suggest this keep a song out. KJB also

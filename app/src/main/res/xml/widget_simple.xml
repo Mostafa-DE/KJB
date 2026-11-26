@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "KJB simple", the Glow widget placed at 3 by 1 (widget/Widgets.kt, 4.1.1): Simple at any size, the song with Play and
+     Next, and Previous where there is room. Its picker's picture is "KJB"'s, which shows the same. Drawn by Glance and
+     updated only when the playback service pushes a change, never on a timer (updatePeriodMillis 0). Its Reconfigure
+     (Android 12 and later) opens Settings > Widget; on Android 11 the home screen opens it as the widget is placed. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:configure="app.lyrify.widget.WidgetSettingsActivity"
+    android:description="@string/widget_simple_description"
+    android:initialLayout="@layout/glance_default_loading_layout"
+    android:minWidth="180dp"
+    android:minHeight="40dp"
+    android:minResizeWidth="180dp"
+    android:previewLayout="@layout/widget_preview_small"
+    android:resizeMode="horizontal"
+    android:targetCellWidth="3"
+    android:targetCellHeight="1"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable|configuration_optional"
+    tools:targetApi="31" />

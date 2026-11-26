@@ -206,6 +206,8 @@ fun SettingsScreen(
                 // The bar the user makes (KJB 3.1): its look and how many icons it holds now.
                 val icons = LocalDockBar.current.items.size
                 ValueRow(R.drawable.ic_smartphone, R.string.set_bar, pluralStringResource(R.plurals.set_bar_value, icons, stringResource(display.dockStyle.label), icons)) { onOpen(Page.BottomBar) }
+                // Every KJB widget's look (4.1.1): its theme, and how see-through it is.
+                ValueRow(R.drawable.ic_widgets, R.string.set_widget, widgetValue(settings.widget)) { onOpen(Page.WidgetSettings) }
             }
             section(SettingsSection.LYRICS, sections) {
                 GrantRow(R.drawable.ic_notifications, R.string.setup_notifications_title, R.string.set_notifications_detail, grants.access.notifications, R.string.setup_done, R.string.settings_turn_on, grants.onOpenNotificationAccess, first = true)

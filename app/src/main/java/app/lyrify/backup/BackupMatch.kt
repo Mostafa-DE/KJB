@@ -25,10 +25,9 @@ import kotlin.math.abs
  * listed as not found.
  *
  * An import from another app ([find]) knows less of each song and may name one song twice, so it is matched song by
- * song, see [find]. Of copies that fit alike, the one [preferred] (in the user's kjb folder, items 105 and 139: "whenever KJB
- * has more than one copy of a song, it prefers the one in the KJB folder") is taken by [find] and [nearest].
+ * song, see [find].
  */
-class SongMatcher(phone: List<Song>, private val preferred: (Song) -> Boolean = { false }) {
+class SongMatcher(phone: List<Song>) {
     private val byPath: Map<String, Song> = phone.associateBy { nfc(it.path) }
     private val byRelative: Map<String, List<Song>> = phone.groupBy { relativeKey(it.folder + it.fileName) }
     private val byTitle: Map<String, List<Song>> = phone.groupBy { TrackNames.normalize(it.title) }
@@ -112,14 +111,10 @@ class SongMatcher(phone: List<Song>, private val preferred: (Song) -> Boolean = 
 
     /**
      * A friend's song's last resort (Huddle, user 2026-11-25): of the songs with [title] and [artist], case, accents and
-     * punctuation aside, at any length, the one nearest [durationMs], or a [preferred] copy within [LENGTH_TOLERANCE_MS]
-     * of that one (item 105); null when none. One look-up in the title index.
+     * punctuation aside, at any length, the one nearest [durationMs]; null when none. One look-up in the title index.
      */
-    fun nearest(title: String, artist: String, durationMs: Long): Song? {
-        val songs = byTitle[TrackNames.normalize(title).takeIf(String::isNotEmpty) ?: return null].orEmpty().filter { same(artist, it.artist) }
-        val best = songs.minByOrNull { abs(it.durationMs - durationMs) } ?: return null
-        return songs.filter { preferred(it) && abs(it.durationMs - best.durationMs) <= LENGTH_TOLERANCE_MS }.minByOrNull { abs(it.durationMs - durationMs) } ?: best
-    }
+    fun nearest(title: String, artist: String, durationMs: Long): Song? =
+        byTitle[TrackNames.normalize(title).takeIf(String::isNotEmpty) ?: return null].orEmpty().filter { same(artist, it.artist) }.minByOrNull { abs(it.durationMs - durationMs) }
 
     /** Pass 2: the songs at [path] below the storage root, or at the longest end of a path whose root is unknown. */
     private fun below(path: String): List<Song> {
@@ -138,10 +133,7 @@ class SongMatcher(phone: List<Song>, private val preferred: (Song) -> Boolean = 
         return listOfNotNull(split, null to info)
     }
 
-    /**
-     * Pass 4 for one reading: the one song with its title, its artist and album when known, and its length; the size
-     * settles a tie, else the one [preferred] copy (item 105).
-     */
+    /** Pass 4 for one reading: the one song with its title, its artist and album when known, and its length; the size settles a tie. */
     private fun byTags(song: ImportSong, title: String, artist: String?): Song? {
         val length = song.durationMs ?: return null
         val key = TrackNames.normalize(title).takeIf(String::isNotEmpty) ?: return null
@@ -149,8 +141,8 @@ class SongMatcher(phone: List<Song>, private val preferred: (Song) -> Boolean = 
             abs(length - phone.durationMs) <= LENGTH_TOLERANCE_MS && (artist == null || same(artist, phone.artist)) && (song.album == null || same(song.album, phone.album))
         }
         if (fits.size < 2) return fits.singleOrNull()
-        song.sizeBytes?.takeIf { it > 0 }?.let { size -> fits.singleOrNull { it.sizeBytes == size }?.let { return it } }
-        return fits.filter(preferred).singleOrNull()
+        val size = song.sizeBytes?.takeIf { it > 0 } ?: return null
+        return fits.singleOrNull { it.sizeBytes == size }
     }
 
     /** Whether the file says who or what [song] is (its title, artist, size, or an `#EXTINF` or `TitleN` text), not only its length. */

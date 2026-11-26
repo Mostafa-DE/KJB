@@ -39,10 +39,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
+import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Sent
-import app.lyrify.huddle.match
 import app.lyrify.library.Song
 import app.lyrify.stats.dayOf
 import java.time.LocalDate
@@ -91,7 +91,7 @@ private fun ThreadPage(friendId: String, onBack: () -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     val huddle = rememberHuddle()
     val state = rememberHuddleState()
-    val matcher = rememberSongMatcher()
+    val matcher = rememberCardMatcher()
     val list = rememberLazyListState()
     val written by huddle.cardsWritten.collectAsStateWithLifecycle()
     val cards = rememberPages(list, written) { from, limit -> huddle.thread(friendId, from, limit) }
@@ -212,7 +212,7 @@ private fun CardsPage(onBack: () -> Unit) {
     val nav = LocalNavigator.current
     val huddle = rememberHuddle()
     val state = rememberHuddleState()
-    val matcher = rememberSongMatcher()
+    val matcher = rememberCardMatcher()
     val list = rememberLazyListState()
     val written by huddle.cardsWritten.collectAsStateWithLifecycle()
     val cards = rememberPages(list, written) { from, limit -> huddle.received(from, limit) }
@@ -272,12 +272,12 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
     val nav = LocalNavigator.current
     val huddle = rememberHuddle()
     val state = rememberHuddleState()
-    val matcher = rememberSongMatcher()
+    val matcher = rememberCardMatcher()
     val list = rememberLazyListState()
     val today = rememberToday()
     val written by huddle.playsWritten.collectAsStateWithLifecycle()
     val plays = rememberPages(list, written) { from, limit -> huddle.friendPlays(friendId, from, limit) }
-    var youtube by rememberSaveable { mutableStateOf<String?>(null) }
+    var youtube by rememberSaveable(stateSaver = CardSongSaver) { mutableStateOf<CardSong?>(null) }
     // "Is this the song?" for a loose match: the play and the song it may be; not kept across a turn of the phone.
     var asking by remember { mutableStateOf<Pair<FriendPlay, Song>?>(null) }
     val player = { nav.show(FullScreen.Player) }
@@ -347,7 +347,7 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                             when (match) {
                                 is Match.Found -> playIt(context, match.song, play, name, player)
                                 is Match.Maybe -> asking = play to match.song
-                                Match.Missing -> youtube = youTubeQuery(play.song)
+                                Match.Missing -> youtube = play.song
                                 // Not matched yet (the library is being read): nothing to play or ask for.
                                 null -> Unit
                             }
@@ -372,7 +372,7 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
             onDismiss = { asking = null },
         )
     }
-    youtube?.let { query -> YouTubeSearchSheet(query, onDismiss = { youtube = null }, onStarted = { youtube = null }) }
+    youtube?.let { song -> YouTubeSearchSheet(youTubeQuery(song), card = song, onDismiss = { youtube = null }, onStarted = { youtube = null }) }
 }
 
 /**
