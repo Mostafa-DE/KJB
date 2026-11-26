@@ -20,6 +20,7 @@ import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Messages
+import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.filler
 import app.lyrify.library.Library
@@ -209,9 +210,8 @@ class CampPart : ServicePart, CampPlayer {
 
     override suspend fun copy(song: CardSong, hash: String): CampCopy {
         val lib = ready() ?: return CampCopy()
-        // TODO(4.2 integration): SongMatcher(lib.songs) { SongFiles.inKjbFolder(it.path) } once lane A2's SongMatcher
-        // `preferred` (v4.2/a2-files 1d44a3bd) is in: of copies alike, the one in the kjb folder wins (items 105 and 139).
-        val made = matcher?.takeIf { it.first === lib } ?: (lib to SongMatcher(lib.songs)).also { matcher = it }
+        // Of copies alike, the one in the kjb folder wins (items 105 and 139), as on a friend's card.
+        val made = matcher?.takeIf { it.first === lib } ?: (lib to SongMatcher(lib.songs) { SongFiles.inKjbFolder(it.path) }).also { matcher = it }
         val near = made.second.nearest(song.title, song.artist.orEmpty(), song.durationMs) ?: return CampCopy()
         return if (hashOf(near) == hash) CampCopy(same = near.ref) else CampCopy(other = near.ref)
     }
