@@ -10,13 +10,17 @@ import app.lyrify.backup.SectionJson.jsonObject
 import app.lyrify.backup.SectionJson.long
 import app.lyrify.backup.SectionJson.text
 import app.lyrify.backup.SongMatcher
+import app.lyrify.downloads.DownloadItem
+import app.lyrify.downloads.DownloadState
 import app.lyrify.library.Song
+import app.lyrify.lyrics.TrackNames
 import app.lyrify.player.coverSample
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.math.abs
 
 /** A song as Huddle sends it: what a friend's KJB needs to find it in their own library, never the file. */
 @Serializable
@@ -302,8 +306,9 @@ sealed interface Match {
     data class Found(val song: Song) : Match
 
     /**
-     * Only a loose match: by its title and length on another album or by another artist, or by its title and artist at
-     * another length or as one of two copies. KJB asks "Is this the song?" first.
+     * Only a loose match: by its title and length on another album or by another artist, by its title and artist at
+     * another length or as one of two copies, or as a video saved from YouTube names it. KJB asks "Is this the song?"
+     * first.
      */
     data class Maybe(val song: Song) : Match
 
@@ -312,13 +317,66 @@ sealed interface Match {
 }
 
 /**
- * [song] in this phone's library, through the import matcher ([SongMatcher.find]: title, artist, album as far as known,
- * a length within 2 s, never a guess when several fit): found with all its tags, else a maybe without the album, then
- * by its title and artist at any length, the nearest of several ([SongMatcher.nearest]: your copy of it, user
- * 2026-11-25), then without the artist (hd-research-check.md U7), else missing (Search on YouTube).
+ * Friends' songs in this phone's library ([songs]), made off the main thread once per library read and once per download
+ * saved for a friend's song ([downloads], KJB Downloads' list: [DownloadItem.card]). Several composables each hold one.
  */
-fun SongMatcher.match(song: CardSong): Match {
-    fun find(artist: String?, album: String?): Song? = find(ImportSong(location = song.title, path = null, title = song.title, artist = artist, album = album, durationMs = song.durationMs))
-    find(song.artist, song.album)?.let { return Match.Found(it) }
-    return (find(song.artist, null) ?: song.artist?.let { nearest(song.title, it, song.durationMs) } ?: find(null, null))?.let { Match.Maybe(it) } ?: Match.Missing
+class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList()) {
+    private val matcher = SongMatcher(songs)
+
+    /** Each friend's song saved from its Search on YouTube, with that file when the library has it; saved twice, the newer. */
+    private val saved: Map<CardSong, Song> = run {
+        val paths = downloads.asReversed().mapNotNull { item -> item.card?.let { card -> (item.state as? DownloadState.Done)?.let { card to it.path } } }.toMap()
+        val wanted = paths.values.toSet()
+        val files = songs.filter { it.path in wanted }.associateBy { it.path }
+        paths.mapNotNull { (card, path) -> files[path]?.let { card to it } }.toMap()
+    }
+
+    /** Each song under the titles a video's title and tags may give it ([names]), with the artist that goes with each. */
+    private val byName: Map<String, List<Pair<String?, Song>>> =
+        songs.flatMap { song -> names(song.title, song.artist).map { (artist, title) -> title to (artist to song) } }.groupBy({ it.first }, { it.second })
+
+    /**
+     * [song] in this phone's library. A song saved for it from YouTube plays at once, whatever its tags (item 138). Else
+     * through the import matcher ([SongMatcher.find]: title, artist, album as far as known, a length within 2 s, never a
+     * guess when several fit): found with all its tags, else a maybe without the album, then by its title and artist at
+     * any length, the nearest of several ([SongMatcher.nearest]: your copy of it, user 2026-11-25), then as a video saved
+     * from YouTube names it ([video]), then without the artist (hd-research-check.md U7), else missing (Search on
+     * YouTube).
+     */
+    fun match(song: CardSong): Match {
+        saved[song]?.let { return Match.Found(it) }
+        fun find(artist: String?, album: String?): Song? = matcher.find(ImportSong(location = song.title, path = null, title = song.title, artist = artist, album = album, durationMs = song.durationMs))
+        find(song.artist, song.album)?.let { return Match.Found(it) }
+        return (find(song.artist, null) ?: song.artist?.let { matcher.nearest(song.title, it, song.durationMs) } ?: video(song) ?: find(null, null))?.let { Match.Maybe(it) } ?: Match.Missing
+    }
+
+    /**
+     * [song] as YouTube names it (item 138), by any of its [names] with an artist: the song by that artist, or by none, at
+     * a length within [VIDEO_LENGTH_MS] (a video's intro and outro); of several, one by the artist first, then the
+     * nearest length. One look-up in [byName] for each name. None for a title alone: it could be anyone's song.
+     */
+    private fun video(song: CardSong): Song? = names(song.title, song.artist).filter { it.first != null }
+        .flatMap { (artist, title) -> byName[title].orEmpty().filter { (by, found) -> (by == null || by == artist) && abs(found.durationMs - song.durationMs) <= VIDEO_LENGTH_MS } }
+        .minWithOrNull(compareBy({ it.first == null }, { abs(it.second.durationMs - song.durationMs) }))?.second
+
+    private companion object {
+        /** How much longer or shorter a video may be than the song: its intro and outro, at most a minute and a half. */
+        const val VIDEO_LENGTH_MS: Long = 90_000
+
+        /**
+         * The (artist, title) pairs a song's [title] and [artist] may mean as YouTube writes them, as comparison keys: the
+         * title without what videos add ([TrackNames.cleanTitle]) and without versions in brackets or after a dash, by the
+         * artist without its channel's " - Topic" or VEVO (null when there is none); and an "Artist - Title" title read
+         * both ways round. feat. aside on both.
+         */
+        fun names(title: String, artist: String?): List<Pair<String?, String>> {
+            val bare = TrackNames.withoutVersionTags(TrackNames.cleanTitle(title))
+            val split = TrackNames.splitArtistTitle(bare)
+            return listOfNotNull(TrackNames.cleanArtist(artist) to bare, split, split?.let { (first, second) -> second to first })
+                .map { (by, name) -> by?.let(::key)?.takeIf(String::isNotEmpty) to key(name) }
+                .filter { it.second.isNotEmpty() }
+        }
+
+        fun key(text: String): String = TrackNames.normalize(TrackNames.withoutFeat(text))
+    }
 }

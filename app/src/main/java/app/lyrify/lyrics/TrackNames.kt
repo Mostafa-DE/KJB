@@ -291,7 +291,7 @@ object TrackNames {
 
     private fun trimSeparators(text: String): String = text.trim { it in SEPARATORS }
 
-    private fun splitArtistTitle(title: String): Pair<String, String>? {
+    internal fun splitArtistTitle(title: String): Pair<String, String>? {
         val parts = title.split(ARTIST_TITLE, limit = 2).map(::trimSeparators)
         return if (parts.size == 2 && parts.all { it.isNotEmpty() }) parts[0] to parts[1] else null
     }

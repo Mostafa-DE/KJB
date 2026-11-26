@@ -76,10 +76,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
-import app.lyrify.backup.SongMatcher
 import app.lyrify.data.LedgerState
+import app.lyrify.downloads.DownloadState
+import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
+import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.FriendPlay
@@ -93,7 +95,6 @@ import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.NowState
 import app.lyrify.huddle.PendingInvite
 import app.lyrify.huddle.Received
-import app.lyrify.huddle.match
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
@@ -105,6 +106,8 @@ import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -341,14 +344,20 @@ internal fun rememberNow(everyMs: Long = TICK_MS): State<Long> {
     }
 }
 
-/** This library's matcher for friends' songs ([match]): made off the main thread once per library read; null until then. */
+/**
+ * This library's matcher for friends' songs ([CardMatcher.match]): made off the main thread once per library read, and
+ * once per song saved for a friend's song (KJB Downloads' list, only those, so a download's progress makes none); null
+ * until then. Every card, row and sheet that matches keys on it, so it looks again as soon as either changes.
+ */
 @Composable
-internal fun rememberSongMatcher(): SongMatcher? {
+internal fun rememberCardMatcher(): CardMatcher? {
     val context = LocalContext.current
     val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
-    return produceState<SongMatcher?>(null, library) {
+    val downloads by remember { Downloads.state.map { ui -> ui.items.filter { it.card != null && it.state is DownloadState.Done } }.distinctUntilChanged() }.collectAsStateWithLifecycle(emptyList())
+    LaunchedEffect(Unit) { Downloads.load(context) }
+    return produceState<CardMatcher?>(null, library, downloads) {
         val songs = (library as? LibraryState.Ready)?.library?.songs ?: return@produceState
-        value = withContext(Dispatchers.Default) { SongMatcher(songs) }
+        value = withContext(Dispatchers.Default) { CardMatcher(songs, downloads) }
     }.value
 }
 
@@ -433,7 +442,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
     val state = rememberHuddleState()
     val cards = rememberHuddleInbox()
     val now by rememberNow()
-    val matcher = rememberSongMatcher()
+    val matcher = rememberCardMatcher()
     val list = rememberLazyListState()
     val player = { nav.show(FullScreen.Player) }
     if (onBack == null) ReselectToTop(nav.state.reselectsOf(DockTab.HUDDLE)) { list.animateScrollToItem(0) }

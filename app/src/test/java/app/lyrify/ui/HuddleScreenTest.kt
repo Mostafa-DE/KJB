@@ -577,4 +577,21 @@ class HuddleScreenTest {
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
         assertTrue(strings.substringAfter("<string name=\"huddle_remove_text\">").substringBefore("</string>").contains("stays on this phone"))
     }
+
+    @Test
+    fun `Search on YouTube on a friend's song tells its download which song it is for, and their cards look again once it is saved`() {
+        // Every search over a friend's song names it: a card's, a friend's play, a song in the history.
+        val searches = Regex("""YouTubeSearchSheet\([^\n]*""").findAll(File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText() + File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()).map { it.value }.toList()
+        assertEquals(3, searches.size)
+        assertTrue(searches.all { "card = song" in it })
+        // Back on the card, a song saved after "Not this one" is found: its chip says so, as its Play does.
+        assertTrue(File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().contains("HaveChip(if (match is Match.Maybe && said[0] == false) Match.Missing else match, "))
+        // The search's save sheet hands it to the one song it saves, never to a playlist's songs.
+        val downloads = File("src/main/java/app/lyrify/ui/DownloadsScreen.kt").readText()
+        assertTrue(downloads.contains("SaveSheet(it.url, card = card, "))
+        assertTrue(downloads.contains("kind, height, quality, card = card)"))
+        assertTrue(downloads.contains("kind, height, quality, playlist.title)"))
+        // Friends' songs are matched again, off the main thread, when the library is read again or a download ends.
+        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("produceState<CardMatcher?>(null, library, downloads)"))
+    }
 }

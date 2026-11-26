@@ -1,6 +1,10 @@
 package app.lyrify.huddle
 
-import app.lyrify.backup.SongMatcher
+import app.lyrify.dl.api.AudioQuality
+import app.lyrify.dl.api.DlKind
+import app.lyrify.downloads.DownloadFailure
+import app.lyrify.downloads.DownloadItem
+import app.lyrify.downloads.DownloadState
 import app.lyrify.library.song
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -168,45 +172,129 @@ class CardsTest {
     @Test
     fun `a friend's song is found by its title, artist, album and length, case and accents aside`() {
         val mine = song("Music/HG/01.mp3", title = "paper lantern", artist = "Kit Callowáy", album = "Harbour Glass", durationMs = 202_500)
-        val matcher = SongMatcher(listOf(mine, song("Music/HG/02.mp3", title = "Brass Bell", album = "Harbour Glass", durationMs = 187_000)))
+        val matcher = CardMatcher(listOf(mine, song("Music/HG/02.mp3", title = "Brass Bell", album = "Harbour Glass", durationMs = 187_000)))
         assertEquals(Match.Found(mine), matcher.match(lantern))
     }
 
     @Test
     fun `on another album, or by another artist, it is only a maybe the user confirms`() {
         val single = song("Music/Singles/Paper Lantern.mp3", title = "Paper Lantern", album = "Singles", durationMs = 200_500)
-        assertEquals(Match.Maybe(single), SongMatcher(listOf(single)).match(lantern))
+        assertEquals(Match.Maybe(single), CardMatcher(listOf(single)).match(lantern))
         val cover = song("Music/Covers/Paper Lantern.mp3", title = "Paper Lantern", artist = "Ida Moss", album = "Harbour Glass", durationMs = 201_000)
-        assertEquals(Match.Maybe(cover), SongMatcher(listOf(cover)).match(lantern))
+        assertEquals(Match.Maybe(cover), CardMatcher(listOf(cover)).match(lantern))
     }
 
     @Test
     fun `never a guess - two songs by others that fit, or nothing alike is missing`() {
         val one = song("Music/A/Paper Lantern.mp3", title = "Paper Lantern", artist = "Ida Moss", album = "A", durationMs = 201_000)
         val two = song("Music/B/Paper Lantern.mp3", title = "Paper Lantern", artist = "Bo Lane", album = "B", durationMs = 201_500)
-        assertEquals(Match.Missing, SongMatcher(listOf(one, two)).match(lantern))
-        assertEquals(Match.Missing, SongMatcher(listOf(song("Music/HG/02.mp3", title = "Brass Bell"))).match(lantern))
-        assertEquals(Match.Missing, SongMatcher(emptyList()).match(lantern))
+        assertEquals(Match.Missing, CardMatcher(listOf(one, two)).match(lantern))
+        assertEquals(Match.Missing, CardMatcher(listOf(song("Music/HG/02.mp3", title = "Brass Bell"))).match(lantern))
+        assertEquals(Match.Missing, CardMatcher(emptyList()).match(lantern))
     }
 
     @Test
     fun `the song in your library at another length, or in two copies, is offered as a maybe, never YouTube`() {
         // Changed on purpose (user 2026-11-25): another length by the same artist was missing, so only YouTube was offered.
         val longer = song("Music/HG/01.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 240_000)
-        assertEquals(Match.Maybe(longer), SongMatcher(listOf(longer)).match(lantern))
+        assertEquals(Match.Maybe(longer), CardMatcher(listOf(longer)).match(lantern))
         // Of several, the one nearest its length; title and artist case, accents and punctuation aside.
         val near = song("Music/Rips/Paper Lantern.mp3", title = "paper lantern!", artist = "Kit Callowáy", durationMs = 205_000)
         val far = song("Music/Live/Paper Lantern.mp3", title = "Paper Lantern", durationMs = 300_000)
-        assertEquals(Match.Maybe(near), SongMatcher(listOf(far, near)).match(lantern))
+        assertEquals(Match.Maybe(near), CardMatcher(listOf(far, near)).match(lantern))
         // Two copies that fit it all, which "never a guess" left missing.
         val copy = song("Music/HG/01.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_000)
         val twin = song("Music/Copies/01.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_000)
-        assertEquals(Match.Maybe(copy), SongMatcher(listOf(copy, twin)).match(lantern))
+        assertEquals(Match.Maybe(copy), CardMatcher(listOf(copy, twin)).match(lantern))
         // Your copy by their artist at another length comes before someone else's within 2 s (Grok review).
         val cover = song("Music/Covers/Paper Lantern.mp3", title = "Paper Lantern", artist = "Ida Moss", durationMs = 201_000)
-        assertEquals(Match.Maybe(longer), SongMatcher(listOf(cover, longer)).match(lantern))
+        assertEquals(Match.Maybe(longer), CardMatcher(listOf(cover, longer)).match(lantern))
         // By someone else, or a friend's song without an artist: still missing, YouTube as before.
-        assertEquals(Match.Missing, SongMatcher(listOf(song("Music/X/Paper Lantern.mp3", title = "Paper Lantern", artist = "Ida Moss", durationMs = 300_000))).match(lantern))
-        assertEquals(Match.Missing, SongMatcher(listOf(longer)).match(lantern.copy(artist = null)))
+        assertEquals(Match.Missing, CardMatcher(listOf(song("Music/X/Paper Lantern.mp3", title = "Paper Lantern", artist = "Ida Moss", durationMs = 300_000))).match(lantern))
+        assertEquals(Match.Missing, CardMatcher(listOf(longer)).match(lantern.copy(artist = null)))
+    }
+
+    // A friend's song saved from YouTube (KJB Downloads, item 138)
+
+    private val rooms = CardSong("Paper Lantern", "Glass Rooms", "Harbour Glass", 201_000)
+
+    /** A download KJB Downloads keeps, for the friend's song [card] (Search on YouTube on it), in [state]. */
+    private fun download(card: CardSong?, state: DownloadState, key: String = "d1") =
+        DownloadItem(key, "https://video.example.com/watch?v=abc", DlKind.AUDIO, AudioQuality.MP3_320, null, true, "Paper Lantern", "Harbour Records", null, 262, 1_800_000_000_000, state, card = card)
+
+    @Test
+    fun `a song saved from a friend's song plays from their card at once, whatever its tags and length say`() {
+        val video = song("Music/KJB Downloads/Session 4.mp3", title = "Harbour Records Session 4", artist = "Harbour Records", durationMs = 262_000)
+        val done = DownloadState.Done(video.path, 1_800_000_100_000)
+
+        assertEquals(Match.Found(video), CardMatcher(listOf(video), listOf(download(rooms, done))).match(rooms))
+        // Only for that song: another friend's song, or a download made for none, is found by its tags as before.
+        assertEquals(Match.Missing, CardMatcher(listOf(video), listOf(download(rooms, done))).match(bell))
+        assertEquals(Match.Missing, CardMatcher(listOf(video), listOf(download(null, done))).match(rooms))
+        // Still to come, or not saved: nothing to play yet.
+        val waiting = listOf(download(rooms, DownloadState.Queued), download(rooms, DownloadState.Running, "d2"), download(rooms, DownloadState.Failed(DownloadFailure.OFFLINE), "d3"))
+        assertEquals(Match.Missing, CardMatcher(listOf(video), waiting).match(rooms))
+        // The file deleted since: not in the library, so not played.
+        assertEquals(Match.Missing, CardMatcher(emptyList(), listOf(download(rooms, done))).match(rooms))
+        // Saved twice: the newer one, first on the list.
+        val again = song("Music/KJB Downloads/Session 4 (2).mp3", title = "Harbour Records Session 4", artist = "Harbour Records", durationMs = 262_000)
+        val both = listOf(download(rooms, DownloadState.Done(again.path, 1_800_000_200_000), "d2"), download(rooms, done))
+        assertEquals(Match.Found(again), CardMatcher(listOf(video, again), both).match(rooms))
+    }
+
+    @Test
+    fun `a video's title and tags still find the friend's song, asking first, whatever YouTube added to them`() {
+        fun asks(title: String, artist: String?, durationMs: Long = 214_000) {
+            val video = song("Music/KJB Downloads/x.mp3", title = title, artist = artist, durationMs = durationMs)
+            assertEquals("$title by $artist", Match.Maybe(video), CardMatcher(listOf(video)).match(rooms))
+        }
+        // Words and brackets videos add, any case.
+        asks("Paper Lantern (Official Video)", "Glass Rooms")
+        asks("PAPER LANTERN (Official Music Video) [4K]", "glass rooms")
+        asks("Paper Lantern (Lyrics)", "Glass Rooms")
+        asks("Paper Lantern | HD", "Glass Rooms")
+        asks("Paper Lantern", "Glass Rooms (Official Video)")
+        // A remaster's year, in brackets or after a dash; a live take is asked about too.
+        asks("Paper Lantern [Remastered 2015]", "Glass Rooms")
+        asks("Paper Lantern - Remastered 2015", "Glass Rooms")
+        asks("Paper Lantern (Live at Harbour Hall)", "Glass Rooms", 250_000)
+        // The artist as a channel names itself.
+        asks("Paper Lantern", "Glass Rooms - Topic")
+        asks("Paper Lantern", "Glass Rooms VEVO")
+        // "Artist - Title" by a channel that is not the artist's, either way round, or with no artist at all.
+        asks("Glass Rooms - Paper Lantern (Official Video)", "Harbour Records", 245_000)
+        asks("Paper Lantern - Glass Rooms", "Harbour Records")
+        asks("Glass Rooms - Paper Lantern", null)
+        asks("Paper Lantern [HD]", null, 230_000)
+        // feat. in the title or the artist, on either side.
+        asks("Paper Lantern (feat. Ida Moss)", "Glass Rooms feat. Ida Moss")
+        asks("Paper Lantern ft. Ida Moss", "Glass Rooms")
+        // An intro and an outro: up to a minute and a half longer.
+        asks("Paper Lantern (Official Video)", "Glass Rooms", 290_000)
+        // A friend's card made from their own video finds your copy the same way.
+        val mine = song("Music/HG/01.mp3", title = "Paper Lantern", artist = "Glass Rooms", album = "Harbour Glass", durationMs = 201_000)
+        assertEquals(Match.Maybe(mine), CardMatcher(listOf(mine)).match(CardSong("Glass Rooms - Paper Lantern (Official Video)", "Harbour Records", "Glass Rooms - Paper Lantern (Official Video)", 245_000)))
+    }
+
+    @Test
+    fun `a loose name is never a guess - another artist's, another song, too long, or a card with no artist is missing`() {
+        fun missing(title: String, artist: String?, durationMs: Long = 214_000, card: CardSong = rooms) {
+            val video = song("Music/KJB Downloads/x.mp3", title = title, artist = artist, durationMs = durationMs)
+            assertEquals("$title by $artist", Match.Missing, CardMatcher(listOf(video)).match(card))
+        }
+        missing("Ida Moss - Paper Lantern (Official Video)", "Harbour Records")
+        missing("Paper Lantern (Official Video)", "Ida Moss")
+        missing("Paper Lanterns (Official Video)", "Glass Rooms")
+        missing("Glass Rooms - Brass Bell (Official Video)", "Harbour Records")
+        missing("Paper Lantern (Official Video)", "Glass Rooms", 201_000 + 180_000)
+        missing("Paper Lantern (Official Video)", "Glass Rooms", card = rooms.copy(artist = null))
+        // Your video by their artist comes before someone else's song of that title within 2 s.
+        val cover = song("Music/Covers/Paper Lantern.mp3", title = "Paper Lantern", artist = "Ida Moss", durationMs = 201_000)
+        val video = song("Music/KJB Downloads/Paper Lantern.mp3", title = "Glass Rooms - Paper Lantern (Official Video)", artist = "Harbour Records", durationMs = 245_000)
+        assertEquals(Match.Maybe(video), CardMatcher(listOf(cover, video)).match(rooms))
+        // Of two videos, the one nearest its length.
+        val long = song("Music/KJB Downloads/a.mp3", title = "Paper Lantern (Official Video)", artist = "Glass Rooms", durationMs = 260_000)
+        val near = song("Music/KJB Downloads/b.mp3", title = "Paper Lantern (Official Audio)", artist = "Glass Rooms - Topic", durationMs = 204_000)
+        assertEquals(Match.Maybe(near), CardMatcher(listOf(long, near)).match(rooms))
     }
 }
