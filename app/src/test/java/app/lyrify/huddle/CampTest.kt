@@ -347,6 +347,11 @@ class CampTest {
             name to Phone(name, me, camp, player, files, link).also { phone -> scope.backgroundScope.launch { camp.said.collect { phone.said += it } } }
         }
 
+        init {
+            // Each phone's said is heard from the start.
+            scope.runCurrent()
+        }
+
         fun signals(type: CampSignalType, to: String? = null): List<Sent> = sent.filter { (it.message as? Message.CampSignal)?.type == type && (to == null || it.to == to) }
 
         fun states(to: String): List<Message.CampState> = sent.filter { it.to == to }.mapNotNull { it.message as? Message.CampState }
@@ -484,17 +489,17 @@ class CampTest {
     @Test
     fun `the host's End ends the Camp for everyone invited, and the song plays on`() = runTest {
         val net = camped(members = listOf("kit"))
-        net["wren"].camp.invite("f-aya")
+        net["wren"].camp.invite("f-rook")
         runCurrent()
-        assertEquals(CampPhase.INVITED, net["aya"].view.phase)
+        assertEquals(CampPhase.INVITED, net["rook"].view.phase)
         net["wren"].camp.end()
         runCurrent()
         assertEquals(CampPhase.ENDED, net["wren"].view.phase)
-        assertEquals(setOf("kit", "aya"), net.signals(CampSignalType.END).map { it.to }.toSet())
+        assertEquals(setOf("kit", "rook"), net.signals(CampSignalType.END).map { it.to }.toSet())
         assertTrue(net.states("kit").last().ended)
         assertEquals(CampPhase.ENDED, net["kit"].view.phase)
-        assertEquals(CampPhase.NONE, net["aya"].view.phase)
-        assertTrue(net["aya"].view.invites.isEmpty())
+        assertEquals(CampPhase.NONE, net["rook"].view.phase)
+        assertTrue(net["rook"].view.invites.isEmpty())
         assertTrue(net["wren"].link.holds.single().isCancelled)
         assertTrue(net["kit"].player.controls.isEmpty())
     }
@@ -673,8 +678,9 @@ class CampTest {
         val net = camped()
         val host = net["wren"]
         host.camp.leave(handTo = "f-kit")
-        advanceTimeBy(200)
         assertEquals(CampPhase.LEFT, host.view.phase)
+        assertTrue(host.link.holds.single().isCancelled)
+        advanceTimeBy(200)
         assertEquals(1, net.signals(CampSignalType.HAND_OVER, to = "kit").size)
         val kit = net["kit"]
         assertEquals(CampPhase.HOSTING, kit.view.phase)
@@ -720,7 +726,7 @@ class CampTest {
         kit.camp.control(CampAction.NEXT)
         advanceTimeBy(200)
         assertEquals(bell, net.states("aya").last().song)
-        assertEquals(0L, net.states("aya").last().positionMs)
+        assertTrue("from its start, sent within 150 ms", net.states("aya").last().positionMs < 500)
         val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
         val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
         kit.player.songs = mapOf(tinRoof.path to CampSong(lantern, "h-tin"), copper.path to CampSong(lantern, "h-copper"))

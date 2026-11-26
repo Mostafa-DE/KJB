@@ -1,5 +1,6 @@
 package app.lyrify.settings
 
+import app.lyrify.audio.OutputKey
 import app.lyrify.huddle.CampControl
 import app.lyrify.library.SongRef
 import kotlinx.serialization.SerializationException
@@ -428,7 +429,8 @@ enum class Adventure { FAMILIAR, MIX, DISCOVER }
  * open and closed sections, after 3.1.0: a file without them reads each section as at first. So did "Find similar
  * artists online" (3.2): a file without it reads it on. So did the period chips of Recently added, Recently played and
  * Most played (v4): a file without them opens each list as it was, Recently played on all time (a backup's on the
- * phone's chip, where it has one).
+ * phone's chip, where it has one). So did a Camp's host defaults and "My speaker is late" (4.2): a file without them reads
+ * the defaults.
  */
 object SettingsJson {
     const val VERSION: Int = 4
@@ -528,6 +530,14 @@ object SettingsJson {
                         "forYouHiddenUntil" to it.forYouHiddenUntil?.let(::JsonPrimitive),
                         "never" to JsonArray(it.never.map(::heldSong)),
                         "notNow" to JsonArray(it.notNow.map(::heldSong)),
+                    )
+                },
+                "camp" to settings.camp.let {
+                    obj(
+                        "control" to it.control.name,
+                        "membersAdd" to it.membersAdd,
+                        "autoSend" to it.autoSend,
+                        "lateMs" to JsonObject(it.lateMs.mapValues { (_, late) -> JsonPrimitive(late) }),
                     )
                 },
             ),
@@ -646,8 +656,22 @@ object SettingsJson {
                     notNow = (it["notNow"] as? JsonArray)?.let(::heldSongs) ?: d.suggestions.notNow,
                 )
             } ?: d.suggestions,
+            camp = root.section("camp")?.let {
+                CampSettings(
+                    control = it.choice("control", d.camp.control),
+                    membersAdd = it.flag("membersAdd", d.camp.membersAdd),
+                    autoSend = it.flag("autoSend", d.camp.autoSend),
+                    lateMs = (it["lateMs"] as? JsonObject)?.let(::lateMs) ?: d.camp.lateMs,
+                )
+            } ?: d.camp,
         )
     }
+
+    /** "My speaker is late" per output as stored: an output this version does not know, or a time off the slider's steps, is left out. */
+    private fun lateMs(stored: JsonObject): Map<String, Int> = stored.entries.mapNotNull { (output, late) ->
+        if (OutputKey.parse(output) == null) return@mapNotNull null
+        output to ((late as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it in CampSettings.LATE_MS } ?: return@mapNotNull null)
+    }.toMap()
 
     /**
      * The song pages' orders as stored, each page once: a page this version does not know, a key it does not know, an own

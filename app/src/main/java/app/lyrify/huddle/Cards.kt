@@ -569,7 +569,7 @@ object Messages {
     private const val CAMP_SIZE: Int = 8_000
 
     /** A Camp's members besides the host, at most (spec 2.1). */
-    private const val CAMP_MEMBERS_MAX: Int = 9
+    const val CAMP_MEMBERS_MAX: Int = 9
 
     /** A Camp's or a song file's id: 16 random bytes, base64url. */
     private val RANDOM_ID = Regex("[A-Za-z0-9_-]{22}")
