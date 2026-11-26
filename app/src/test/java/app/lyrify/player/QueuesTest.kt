@@ -125,6 +125,14 @@ class QueuesTest {
     }
 
     @Test
+    fun `Shuffle leaves a Camp's queue in the Camp's order`() {
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        val book = playing(2).playAlong(folder[0], 0, camp, now = 2).book.playAlong(folder[1], 0, camp, now = 3).book
+        assertEquals(book, book.toggleShuffle(Random(7)))
+        assertEquals(book, book.cycleShuffle(Random(7)))
+    }
+
+    @Test
     fun `a friend's queue from before, keyed by their play's time, is the one Play along takes up again`() {
         val old = playing(2).play(listOf(folder[0]), 0, QueueSource(SourceKind.HUDDLE, "wren:1700000000000", "Wren"), now = 2).book
         val before = old.currentId!!

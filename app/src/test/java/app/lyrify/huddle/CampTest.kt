@@ -6,6 +6,7 @@ import app.lyrify.settings.CampSettings
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -241,6 +242,9 @@ class CampTest {
     private class FakeLink(private val me: () -> HuddleState, private val ticks: () -> Long, private val server: () -> Long, private val deliver: (String, Boolean, Message) -> Unit) : CampLink {
         var online = true
         var rttMs = 40L
+
+        /** How long a post takes to go. */
+        var slowMs = 0L
         var ids = 0
         val holds = mutableListOf<Job>()
         val clockReads: Int get() = reads
@@ -249,6 +253,7 @@ class CampTest {
         override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? {
             if (me().friends.none { it.id == friendId }) return null
             if (!online) return PostAnswer.NO_ANSWER
+            delay(slowMs)
             deliver(friendId, wake, make("m${ids++}", 0))
             return PostAnswer.POSTED
         }
@@ -878,6 +883,60 @@ class CampTest {
         assertFalse("the Camp's timeline leads the host now", host.view.ownQueue)
         assertTrue(host.view.follows)
         assertTrue(host.player.jumps.isEmpty())
+    }
+
+    @Test
+    fun `a Camp paused for everyone stays paused when it is handed over, on Leave or after 60 s of silence`() = runTest {
+        val net = camped()
+        net["wren"].camp.pauseForEveryone()
+        advanceTimeBy(200)
+        net["wren"].camp.leave(handTo = "f-kit")
+        advanceTimeBy(200)
+        assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
+        assertFalse(net.states("aya").last().playing)
+        advanceTimeBy(15_500)
+        assertFalse(net.states("aya").last().playing)
+        val silent = camped()
+        silent["wren"].camp.pauseForEveryone()
+        advanceTimeBy(200)
+        silent["wren"].link.online = false
+        advanceTimeBy(61_000)
+        assertEquals(CampPhase.HOSTING, silent["kit"].view.phase)
+        assertFalse(silent.states("aya").last().playing)
+    }
+
+    @Test
+    fun `the host's player paused before its Pause is heard is no pause of the Camp, and a Camp started on a paused player plays`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = playing.copy(playing = false)
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        assertEquals(listOf(CampAction.PLAY to null), host.player.controls)
+        assertTrue(host.view.state!!.playing)
+        net["kit"].camp.join(camp(net))
+        advanceTimeBy(2_000)
+        // The host's player pauses; its Pause is not heard yet when the heartbeat goes.
+        host.player.now = host.player.now!!.copy(playing = false)
+        advanceTimeBy(15_000)
+        val beat = net.states("kit").last()
+        assertTrue("the Camp plays on its timeline", beat.playing)
+        assertTrue(campPlace(beat, beat.serverMs)!!.positionMs > 60_000 + 15_000)
+    }
+
+    @Test
+    fun `a change while the host's state is on its way goes in a state right after it, not at the heartbeat`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val host = net["wren"]
+        host.link.slowMs = 1_000
+        host.player.now = playing.copy(positionMs = 100_000)
+        host.camp.changed()
+        advanceTimeBy(500)
+        host.player.now = playing.copy(positionMs = 150_000)
+        host.camp.changed()
+        advanceTimeBy(3_000)
+        val last = net.states("kit").last()
+        assertTrue(campPlace(last, last.serverMs)!!.positionMs >= 150_000)
     }
 
     private companion object {
