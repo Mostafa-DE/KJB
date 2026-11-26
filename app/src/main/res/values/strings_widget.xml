@@ -1,12 +1,62 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The home-screen widget (milestone A3). -->
+<!-- The home-screen widget (milestone A3; its sizes, themes and buttons in 4.1.1). -->
 <resources>
-    <!-- The widget picker: the large widget's name ("KJB" is the small one's) and what each holds. -->
+    <!-- The widget picker: each widget's name ("KJB" is the 4 by 1 one's) and what it holds. -->
+    <string name="widget_simple">KJB simple</string>
     <string name="widget_large">KJB large</string>
-    <string name="widget_small_description">The song playing on its own cover, with Previous, Play and Next. Taller, it shows more.</string>
-    <string name="widget_large_description">The song playing on its own cover, with its controls, the heart and the queue.</string>
-    <!-- The cover: opens the player. -->
+    <string name="widget_simple_description">The song playing on its own cover, with Play and Next.</string>
+    <string name="widget_small_description">The song playing, with Love, Queue, Add to playlist and its controls. Taller, it shows the queue.</string>
+    <string name="widget_large_description">The song playing and its controls, then the current queue: tap a song to play it.</string>
+    <!-- The K tile with nothing playing: opens the player. -->
     <string name="widget_open_player">Open the player</string>
-    <!-- The Queue button (medium and large layouts): opens the page of the queue playing. -->
+    <!-- The Queue button: opens the page of the queue playing. -->
     <string name="widget_open_queue">Open the queue</string>
+    <!-- The Add to playlist button, and the small window it opens over the home screen. -->
+    <string name="widget_add">Add to playlist</string>
+    <!-- Large's list of the queue playing: the song playing's place and how many songs it holds. -->
+    <string name="widget_queue_header">Current queue (%1$d/%2$d)</string>
+    <!-- TalkBack, on the song playing in that list: its place and its title. -->
+    <string name="widget_row_playing">Playing %1$d: %2$s</string>
+
+    <!-- Settings > Display > Widget. -->
+    <string name="set_widget">Widget</string>
+    <!-- Its line in Settings, when it is see-through: the theme, then how much. -->
+    <string name="set_widget_value">%1$s, %2$d%% see-through</string>
+    <string name="widget_preview">Preview of %1$s</string>
+    <string name="widget_size_simple">Simple</string>
+    <string name="widget_size_advanced">Advanced</string>
+    <string name="widget_size_large">Large</string>
+    <string name="widget_theme_light">Light</string>
+    <string name="widget_theme_light_detail">Light, whatever the phone does</string>
+    <string name="widget_theme_dark">Dark</string>
+    <string name="widget_theme_dark_detail">Dark, whatever the phone does</string>
+    <string name="widget_theme_system">Match system</string>
+    <string name="widget_theme_system_detail">Light or dark as your phone is</string>
+    <string name="widget_theme_art">From album art</string>
+    <string name="widget_theme_art_detail">The cover playing glows behind white words, and changes with each song</string>
+    <string name="widget_transparency">Transparency</string>
+    <string name="widget_percent">%1$d%%</string>
+    <string name="widget_transparency_detail">Fades the background only. Words and buttons stay.</string>
+    <string name="widget_cover">Show the cover</string>
+    <string name="widget_cover_detail">Off gives the title more room</string>
+    <string name="widget_buttons">Buttons</string>
+    <string name="widget_buttons_detail">Play, Previous and Next always show. Simple keeps to them; Advanced and Large add the ones you turn on.</string>
+    <string name="widget_button_love">Love</string>
+    <string name="widget_button_love_detail">Into Favourites, or out</string>
+    <string name="widget_button_queue">Queue</string>
+    <string name="widget_button_queue_detail">Opens KJB on the queue playing</string>
+    <string name="widget_button_add_detail">Tick playlists without opening KJB</string>
+    <string name="widget_button_shuffle_detail">On or off</string>
+    <string name="widget_button_repeat">Repeat</string>
+    <string name="widget_button_repeat_detail">Off, all, one</string>
+    <string name="widget_button_rewind">Rewind %1$d s</string>
+    <string name="widget_button_rewind_detail">Between Previous and Play</string>
+    <string name="widget_button_forward">Forward %1$d s</string>
+    <string name="widget_button_forward_detail">Between Play and Next</string>
+    <!-- A button turned on that has no room on this phone. -->
+    <string name="widget_aside_both">Steps aside on this phone: no room on Advanced or Large</string>
+    <string name="widget_aside_advanced">Large only on this phone: Advanced has no room</string>
+    <string name="widget_aside_large">Advanced only on this phone: Large has no room</string>
+    <string name="widget_tap_note">A tap anywhere else on a widget opens KJB on the player.</string>
+    <string name="widget_reset">Reset to how KJB comes</string>
 </resources>

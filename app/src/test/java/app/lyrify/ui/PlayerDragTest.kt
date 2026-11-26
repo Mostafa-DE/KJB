@@ -1,11 +1,15 @@
 package app.lyrify.ui
 
+import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Test
 
 /**
@@ -91,6 +95,156 @@ class PlayerDragTest {
         assertTrue(dragCloses(offset = 60f, velocity = 2500f, height = height, fling = fling))
         // Pushed back home before the lift, a fling down from there leaves it.
         assertFalse(dragCloses(offset = 0f, velocity = 2500f, height = height, fling = fling))
+    }
+
+    // The queue's swipe up from the bottom of the player (PQ1, user feedback 2026-11-25 items 87, 120 and 121)
+
+    @Test
+    fun `Android's bottom gesture area starts above the larger of the navigation bar and the system gestures, with gestures or 3 buttons`() {
+        // Gesture navigation: a thin bar, a taller gesture area.
+        assertEquals(2316f, systemBottomTop(height = 2400f, navigation = 63f, gestures = 84f), 0f)
+        // 3-button navigation: the buttons' bar, no gesture area of its own.
+        assertEquals(2274f, systemBottomTop(height = 2400f, navigation = 126f, gestures = 0f), 0f)
+        // Nothing at the bottom (a phone on its side with the bar at the side).
+        assertEquals(1080f, systemBottomTop(height = 1080f, navigation = 0f, gestures = 0f), 0f)
+    }
+
+    @Test
+    fun `a finger on the player's bottom part that goes up first past 12 dp drags the queue up`() {
+        val top = 2316f
+        assertEquals(SheetDrag.WAIT, queueSwipe(dx = 2f, dy = -11f, landedY = 2200f, systemTop = top))
+        assertEquals(SheetDrag.TAKE, queueSwipe(dx = 4f, dy = -13f, landedY = 2200f, systemTop = top))
+        assertEquals(SheetDrag.TAKE, queueSwipe(dx = -20f, dy = -21f, landedY = 2315f, systemTop = top))
+    }
+
+    @Test
+    fun `down or sideways the finger is the player's drag or a button's, never the queue's`() {
+        val top = 2316f
+        assertEquals(SheetDrag.LEAVE, queueSwipe(dx = 0f, dy = 13f, landedY = 2200f, systemTop = top))
+        assertEquals(SheetDrag.LEAVE, queueSwipe(dx = -14f, dy = -3f, landedY = 2200f, systemTop = top))
+        // The player's own drag down still takes it from there.
+        assertEquals(SheetDrag.TAKE, playerSwipe(dx = 0f, dy = 13f, inEdge = false))
+    }
+
+    @Test
+    fun `a finger landing in Android's bottom gesture area is Home or the system's buttons, never the queue's swipe`() {
+        val top = 2316f
+        assertEquals(SheetDrag.LEAVE, queueSwipe(dx = 0f, dy = -40f, landedY = top, systemTop = top))
+        assertEquals(SheetDrag.LEAVE, queueSwipe(dx = 0f, dy = -200f, landedY = 2390f, systemTop = top))
+        assertEquals(SheetDrag.LEAVE, queueSwipe(dx = 0f, dy = 0f, landedY = 2390f, systemTop = top))
+    }
+
+    // The queue follows the finger (PQ2, user feedback 2026-11-26 item 134): its panel rises with the finger pixel for
+    // pixel and settles open or shut on release, by where it is and how fast it was let go.
+
+    @Test
+    fun `the queue's panel rests open at 0 and shut its own height down, its top at the window's foot`() {
+        val anchors = queueAnchors(closed = 2000f)
+        assertEquals(0f, anchors.positionOf(true), 0f)
+        assertEquals(2000f, anchors.positionOf(false), 0f)
+        assertEquals(true, anchors.closestAnchor(999f))
+        assertEquals(false, anchors.closestAnchor(1001f))
+    }
+
+    @Test
+    fun `how open the queue is goes with its panel, from shut to open, and is shut before it is laid out`() {
+        assertEquals(0f, queueShare(offset = 2000f, closed = 2000f), 0f)
+        assertEquals(1f, queueShare(offset = 0f, closed = 2000f), 0f)
+        assertEquals(0.25f, queueShare(offset = 1500f, closed = 2000f), 0.0001f)
+        assertEquals(0.5f, queueShare(offset = 1000f, closed = 2000f), 0.0001f)
+        // Nothing laid out yet (no anchors: the offset is NaN, or nothing to go): shut.
+        assertEquals(0f, queueShare(offset = Float.NaN, closed = 2000f), 0f)
+        assertEquals(0f, queueShare(offset = 0f, closed = 0f), 0f)
+        assertEquals(0f, queueShare(offset = Float.NaN, closed = Float.NaN), 0f)
+    }
+
+    @Test
+    fun `let go slowly, the queue settles open past half way up and shut short of it`() {
+        val closed = 2000f
+        val fling = 2400f
+        assertTrue(queueSettlesOpen(offset = 999f, closed = closed, velocity = 0f, fling = fling))
+        assertFalse(queueSettlesOpen(offset = 1001f, closed = closed, velocity = 0f, fling = fling))
+        // A slow drift either way still goes by where it is.
+        assertTrue(queueSettlesOpen(offset = 900f, closed = closed, velocity = 2000f, fling = fling))
+        assertFalse(queueSettlesOpen(offset = 1100f, closed = closed, velocity = -2000f, fling = fling))
+        assertTrue(queueSettlesOpen(offset = 0f, closed = closed, velocity = 0f, fling = fling))
+        assertFalse(queueSettlesOpen(offset = closed, closed = closed, velocity = 0f, fling = fling))
+    }
+
+    @Test
+    fun `flung up the queue opens from anywhere, flung down it shuts from anywhere`() {
+        val closed = 2000f
+        val fling = 2400f
+        assertTrue(queueSettlesOpen(offset = 1900f, closed = closed, velocity = -2500f, fling = fling))
+        assertFalse(queueSettlesOpen(offset = 100f, closed = closed, velocity = 2500f, fling = fling))
+    }
+
+    @Test
+    fun `the queue's panel follows the finger pixel for pixel, never past open nor below shut`() = runTest {
+        val queue = QueueDrag(backgroundScope)
+        queue.anchor(2000f)
+        runCurrent()
+        assertEquals(2000f, queue.state.offset, 0f)
+        // Up from the strip: the lock's 13 px, then each move as it comes.
+        queue.follow(-13f)
+        runCurrent()
+        assertEquals(1987f, queue.state.offset, 0f)
+        queue.follow(-400f)
+        runCurrent()
+        assertEquals(1587f, queue.state.offset, 0f)
+        queue.follow(150f)
+        runCurrent()
+        assertEquals(1737f, queue.state.offset, 0f)
+        queue.follow(-5000f)
+        runCurrent()
+        assertEquals(0f, queue.state.offset, 0f)
+        queue.follow(9000f)
+        runCurrent()
+        assertEquals(2000f, queue.state.offset, 0f)
+    }
+
+    @Test
+    fun `flung hard up from near open, the queue settles open on a spring that never runs past it`() = runTest {
+        // Review 2026-11-26: the spring took the finger's speed straight through dragTo, so a hard fling ran the panel
+        // past open (above where it shows whole) and back. Critically damped from 300 px at 12,500 px/s it would dip
+        // about 48 px past 0.
+        val seen = mutableListOf<Float>()
+        lateinit var queue: QueueDrag
+        val clock = object : MonotonicFrameClock {
+            var now = 0L
+
+            override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+                now += 16_000_000L
+                return onFrame(now).also { seen += queue.state.offset }
+            }
+        }
+        queue = QueueDrag(CoroutineScope(backgroundScope.coroutineContext + clock))
+        queue.anchor(2000f)
+        runCurrent()
+        queue.follow(-1700f)
+        runCurrent()
+        queue.settle(open = true, velocity = -12_500f)
+        runCurrent()
+        assertTrue(queue.state.currentValue)
+        assertEquals(0f, queue.state.offset, 0f)
+        assertTrue("ran past open: ${seen.min()}", seen.min() >= 0f)
+        // Flung hard down from near shut, it never goes below shut either.
+        seen.clear()
+        queue.follow(1700f)
+        runCurrent()
+        queue.settle(open = false, velocity = 12_500f)
+        runCurrent()
+        assertFalse(queue.state.currentValue)
+        assertEquals(2000f, queue.state.offset, 0f)
+        assertTrue("ran past shut: ${seen.max()}", seen.max() <= 2000f)
+    }
+
+    @Test
+    fun `KJB never takes the bottom edge from Android, with no gesture exclusion, and the strip sits above both insets`() {
+        val player = java.io.File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
+        assertFalse(player.contains("systemGestureExclusion"))
+        assertTrue(player.contains("WindowInsets.mandatorySystemGestures"))
+        assertTrue(player.contains("WindowInsets.navigationBars"))
     }
 
     // Review 2026-11-17: a drag down that starts on a seek button, the seek bar or an A-B handle is the player's

@@ -48,7 +48,16 @@
     <string name="player_menu_play_on">Play on</string>
     <string name="player_menu_equalizer">Equalizer</string>
     <string name="player_menu_tone">Make a tone</string>
-    <string name="player_menu_info">Song info</string>
+    <!-- One row since 4.1.1: it opens Song info, which has Edit tags in it. -->
+    <string name="player_menu_info">Song info and tags</string>
+    <!-- The titles of the player's "⋯" sheet's parts. -->
+    <string name="player_menu_go_to">Go to</string>
+    <string name="player_menu_playback">Playback</string>
+    <string name="player_menu_edit">Edit</string>
+    <!-- The slim strip at the bottom of the player; a swipe up from there, or a tap, opens the queue. -->
+    <string name="player_next_strip">Next: %1$s</string>
+    <string name="player_next_open">Open the queue. Next: %1$s. Or swipe up.</string>
+    <string name="player_queue_open">Open the queue. Or swipe up.</string>
     <string name="player_no_effects">Your phone has no sound effects panel.</string>
     <string name="player_lyrics_chip">Lyrics</string>
     <string name="player_show_lyrics">Show the lyrics</string>
@@ -96,6 +105,7 @@
 
     <!-- Queues -->
     <string name="queue_title">Queue</string>
+    <string name="queue_close">Close the queue</string>
     <string name="queue_from">From %1$s · %2$s</string>
     <string name="queue_others">Other queues</string>
     <!-- Under "Other queues" in the player's Queue sheet: what the chips are (3.1; the user took them for lyrics). -->
@@ -141,6 +151,43 @@
     <string name="queue_your_place">%1$s, your place</string>
     <string name="queue_add_all">Add all %1$s</string>
     <string name="queue_gone">Queue deleted</string>
+    <!-- The Queues page: a queue swiped to the start, Pin, Clear all and Select (4.1.1). -->
+    <string name="queues_pinned">Pinned</string>
+    <string name="queue_pin">Pin to the top</string>
+    <string name="queue_pin_line">Stays through Clear all</string>
+    <string name="queue_unpin">Unpin</string>
+    <string name="queue_unpin_line">Back to Recent</string>
+    <string name="queue_pinned_toast">Pinned to the top</string>
+    <string name="queue_unpinned_toast">Back in Recent</string>
+    <string name="queue_play_next_line">Its songs play after this song</string>
+    <string name="queue_play_next_done">Its songs play next</string>
+    <string name="queue_locked">Playing</string>
+    <string name="queue_playing_kept">The queue playing can\'t be deleted.</string>
+    <string name="queues_clear_all">Clear all</string>
+    <string name="queues_clear_title">Clear all queues?</string>
+    <plurals name="queues_clear_text">
+        <item quantity="one">%d queue goes. The queue playing and pinned queues stay. Your songs stay on your phone.</item>
+        <item quantity="other">%d queues go. The queue playing and pinned queues stay. Your songs stay on your phone.</item>
+    </plurals>
+    <string name="queues_select">Select queues</string>
+    <string name="queues_keep_selected">Keep selected</string>
+    <string name="queues_delete_selected">Delete selected</string>
+    <plurals name="queues_keep_title">
+        <item quantity="one">Keep %d queue?</item>
+        <item quantity="other">Keep %d queues?</item>
+    </plurals>
+    <plurals name="queues_keep_text">
+        <item quantity="one">The other queue goes, even if pinned. The queue playing stays. Your songs stay on your phone.</item>
+        <item quantity="other">The other %d queues go, pinned ones too. The queue playing stays. Your songs stay on your phone.</item>
+    </plurals>
+    <plurals name="queues_delete_others">
+        <item quantity="one">Delete %d</item>
+        <item quantity="other">Delete %d</item>
+    </plurals>
+    <plurals name="queues_deleted">
+        <item quantity="one">%d queue deleted</item>
+        <item quantity="other">%d queues deleted</item>
+    </plurals>
 
     <!-- The player's extras (P2): the sleep timer -->
     <string name="sleep_title">Sleep timer</string>

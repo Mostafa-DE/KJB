@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.FlowRowScope
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -125,13 +126,13 @@ private fun SleepChip(ui: PlayerUi, timer: SleepTimer, onOpen: () -> Unit) {
     }
 }
 
-/** The sleep timer's row in the player's "⋯" (3.1: its button left the second row): what is left, under its name, while one runs. */
+/** The sleep timer's tile in the player's "⋯" (3.1: its button left the second row): what is left, under its name, while one runs. */
 @Composable
-internal fun SleepMenuRow(ui: PlayerUi, onOpen: () -> Unit) {
+internal fun RowScope.SleepTile(ui: PlayerUi, onOpen: () -> Unit) {
     val context = LocalContext.current
     val timer = remember(context) { PlayerExtras.of(context) }.sleep.collectAsStateWithLifecycle().value
     val words = timer?.let { sleepWords(ui, it) }
-    MenuRow(stringResource(R.string.sleep_title), R.drawable.ic_snooze, onOpen, detail = words?.text, description = words?.spoken)
+    MenuTile(R.drawable.ic_snooze, stringResource(R.string.sleep_title), onOpen, supporting = words?.text, description = words?.spoken)
 }
 
 // The chips row

@@ -342,7 +342,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         Section.QUEUES -> checkNotNull(contents.queues).let { book ->
             val queues = book.queues.mapNotNull(::matched)
             val ids = queues.map { it.id }.toSet()
-            Prepared.Queues(book.copy(queues = queues, currentId = book.currentId?.takeIf { it in ids }, recent = book.recent.filter { it in ids }, saved = book.saved.filter { it in ids }), contents.repeat)
+            Prepared.Queues(book.copy(queues = queues, currentId = book.currentId?.takeIf { it in ids }, recent = book.recent.filter { it in ids }, saved = book.saved.filter { it in ids }, pinned = book.pinned.filter { it in ids }), contents.repeat)
         }
         Section.PLAYS -> Prepared.Plays(here(checkNotNull(contents.plays)), interactionsHere())
         Section.BOOKMARKS -> Prepared.Bookmarks(
@@ -646,7 +646,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
          * saved queue is never lost (added unless the phone saves one with the same songs in the same order); the one
          * playing plays again when the phone plays none, else it goes first among the recent ones; a recent queue is
          * added while Recent has room for it and its songs ([recentKept]), unless a queue there or one restored has its
-         * songs.
+         * songs. A pinned saved queue added stays pinned, after the phone's own pins.
          */
         internal fun mergeQueues(now: QueueBook, restored: QueueBook): QueueBook {
             if (now.queues.isEmpty()) return restored.copy(jumps = now.jumps, nextId = maxOf(restored.nextId, now.nextId), nextUid = maxOf(restored.nextUid, now.nextUid))
@@ -674,6 +674,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
                 currentId = playing?.let { made.getValue(it.id).id } ?: now.currentId,
                 recent = now.recent + toRecent.map { made.getValue(it.id).id },
                 saved = now.saved + toSaved.map { made.getValue(it.id).id },
+                pinned = now.pinned + restored.pinned.mapNotNull { made[it]?.id },
                 nextId = nextId,
                 nextUid = nextUid,
             )

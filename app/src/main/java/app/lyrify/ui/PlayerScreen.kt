@@ -1,5 +1,15 @@
 package app.lyrify.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.activity.compose.BackHandler
 import app.lyrify.stats.StatsGraph
 import kotlinx.coroutines.CoroutineScope
 import androidx.compose.runtime.Stable
@@ -25,12 +35,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.systemGestures
+import androidx.compose.foundation.layout.mandatorySystemGestures
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -44,7 +63,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -131,6 +153,7 @@ import app.lyrify.lyrics.LrcLine
 import app.lyrify.player.PlayerConnection
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
+import app.lyrify.player.Queue
 import app.lyrify.player.QueueItem
 import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
@@ -246,6 +269,60 @@ fun playerSwipe(dx: Float, dy: Float, inEdge: Boolean): SheetDrag {
         null -> if (dy < -SWIPE_LOCK_DP) SheetDrag.LEAVE else SheetDrag.WAIT
     }
 }
+
+// The queue's swipe up from the bottom of the player (user feedback 2026-11-25, items 87, 120 and 121)
+
+/**
+ * Where Android's own bottom gesture area starts in a window [height] px tall: above the larger of the navigation bar's
+ * and the mandatory system gestures' bottom insets ([navigation], [gestures], px), with gestures or 3 buttons alike. A
+ * finger landing below it is Android's Home or its buttons, never KJB's.
+ */
+fun systemBottomTop(height: Float, navigation: Float, gestures: Float): Float = height - maxOf(navigation, gestures)
+
+/**
+ * What the queue's swipe makes of a finger [dx], [dy] dp from where it landed, [landedY] px down the window, on the
+ * player's bottom part (from just above Previous and Play down to the Next strip): one that landed at or below
+ * [systemTop] ([systemBottomTop]) is Android's, never the queue's; up first past [SWIPE_LOCK_DP] it drags the queue up
+ * ([SheetDrag.TAKE]); down or sideways it is left to the player's drag down and the buttons; until then, wait.
+ */
+fun queueSwipe(dx: Float, dy: Float, landedY: Float, systemTop: Float): SheetDrag = when {
+    landedY >= systemTop -> SheetDrag.LEAVE
+    -dy > SWIPE_LOCK_DP && -dy > abs(dx) -> SheetDrag.TAKE
+    swipeAxis(dx, dy) != null -> SheetDrag.LEAVE
+    else -> SheetDrag.WAIT
+}
+
+/**
+ * Where the queue's panel rests ([QueueDrag]), px down from where it shows whole: open (true) at 0, shut [closed] px
+ * down, its top then at the window's foot.
+ */
+fun queueAnchors(closed: Float): DraggableAnchors<Boolean> = DraggableAnchors {
+    true at 0f
+    false at closed
+}
+
+/**
+ * How open the queue is, from 0 shut to 1 open, its panel [offset] px down out of [closed]; shut while nothing is laid
+ * out (no anchors yet: NaN, or nothing to go).
+ */
+fun queueShare(offset: Float, closed: Float): Float = if (offset.isNaN() || closed.isNaN() || closed <= 0f) 0f else (1f - offset / closed).coerceIn(0f, 1f)
+
+/**
+ * Whether the queue, let go [offset] px down out of [closed] at [velocity] px/s (down positive), settles open: flung up
+ * faster than [fling] px/s it opens and flung down it shuts, from anywhere; else it opens past half way up.
+ */
+fun queueSettlesOpen(offset: Float, closed: Float, velocity: Float, fling: Float): Boolean = when {
+    velocity < -fling -> true
+    velocity > fling -> false
+    else -> offset < closed / 2f
+}
+
+/**
+ * The song the Next strip names: the one after the song playing in [queue], or with [Repeat.ALL] the first again after
+ * the last; none at the end otherwise, nor in a queue of one song.
+ */
+fun upNext(queue: Queue, repeat: Repeat): QueueItem? =
+    queue.items.getOrNull(queue.index + 1) ?: queue.items.firstOrNull()?.takeIf { repeat == Repeat.ALL && queue.items.size > 1 }
 
 /**
  * How much of a list's scroll the player takes once the list has had it ([available] px left over, down positive): a
@@ -603,7 +680,8 @@ fun PlayerView() {
             else -> extras.route(route, ui, settings.library, lyricsShare)
         }
     }
-    var queueSheet by remember { mutableStateOf(false) }
+    val queue = remember(scope) { QueueDrag(scope) }
+    val reduced = LocalReducedMotion.current
     // Book mode (BooksScreen.kt): the chapter playing, and the chapter sheet.
     val bookNow = rememberBookNow(ui)
     var chapterSheet by remember { mutableStateOf(false) }
@@ -617,49 +695,233 @@ fun PlayerView() {
         }
     }
 
-    PlayerFrame(onClose = close) {
-        Backdrop(ui.item.song.path, ui.song?.ref?.mediaStoreId)
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            PlayerTopBar(ui, lyricsShare, tone = makesTone(book), cut = cutsSong(ui.song, book), onClose = close, onRoute = route)
-            Column(Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 4.dp)) {
-                FlipArea(
-                    ui = ui,
-                    // The tour's Synced lyrics step turns the cover to the lyrics while it points at them; the side kept
-                    // stays as the user left it.
-                    showLyrics = showsLyrics(settings.playerUi, bookPart, touring = LocalTour.current?.state?.stop == TourStop.LYRICS),
-                    flips = !bookPart,
-                    onFlip = { lyrics ->
-                        if (lyrics) StatsGraph.interactions(context).lyrics(ui.item.song.path)
-                        scope.launch { store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) } }
-                    },
-                    onSeek = connection::seekTo,
-                    onPlay = connection::play,
-                    // In a book the swipe goes by chapter, as the buttons under it do.
-                    book = bookNow,
-                    onNext = { if (bookNow != null) chapterStep(connection, ui, bookNow, forward = true) else connection.next() },
-                    onPrevious = { if (bookNow != null) chapterStep(connection, ui, bookNow, forward = false) else connection.previous() },
-                    onRoute = route,
-                    modifier = Modifier.weight(1f),
-                )
-                TitleAndLinks(ui, settings.library, bookNow) { chapterSheet = true }
-                // A friend playing this song, or its artist, now (Huddle).
-                ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
-                SuggestedLine(ui, settings.suggestions.showReasons)
-                PlayerChips(ui, extras)
-                Spacer(Modifier.height(LINKS_GAP))
-                PartHandles(ui, extras)
-                ProgressBar(ui, onSeek = connection::seekTo, marks = { BarMarks(ui); ChapterTicks(ui) })
-                MainRow(ui, settings, connection, bookNow)
-                SecondaryRow(ui, connection, onQueue = { queueSheet = true }, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
+    Box(Modifier.fillMaxSize()) {
+        PlayerFrame(onClose = close) {
+            Backdrop(ui.item.song.path, ui.song?.ref?.mediaStoreId)
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    // The queue over it (QueuePanel): the player shrinks back a little as it comes up, and TalkBack stays in it.
+                    .graphicsLayer {
+                        if (reduced) return@graphicsLayer
+                        val scale = 1f - QUEUE_BEHIND_SHRINK * queue.share
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(0.5f, 0f)
+                    }
+                    .then(if (queue.shown) Modifier.clearAndSetSemantics { } else Modifier)
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+            ) {
+                PlayerTopBar(ui, shownTitle(ui, settings.library), lyricsShare, tone = makesTone(book), cut = cutsSong(ui.song, book), onClose = close, onRoute = route)
+                Column(Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 4.dp)) {
+                    FlipArea(
+                        ui = ui,
+                        // The tour's Synced lyrics step turns the cover to the lyrics while it points at them; the side kept
+                        // stays as the user left it.
+                        showLyrics = showsLyrics(settings.playerUi, bookPart, touring = LocalTour.current?.state?.stop == TourStop.LYRICS),
+                        flips = !bookPart,
+                        onFlip = { lyrics ->
+                            if (lyrics) StatsGraph.interactions(context).lyrics(ui.item.song.path)
+                            scope.launch { store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) } }
+                        },
+                        onSeek = connection::seekTo,
+                        onPlay = connection::play,
+                        // In a book the swipe goes by chapter, as the buttons under it do.
+                        book = bookNow,
+                        onNext = { if (bookNow != null) chapterStep(connection, ui, bookNow, forward = true) else connection.next() },
+                        onPrevious = { if (bookNow != null) chapterStep(connection, ui, bookNow, forward = false) else connection.previous() },
+                        onRoute = route,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TitleAndLinks(ui, settings.library, bookNow, lyricsShare, route) { chapterSheet = true }
+                    // A friend playing this song, or its artist, now (Huddle).
+                    ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
+                    SuggestedLine(ui, settings.suggestions.showReasons)
+                    PlayerChips(ui, extras)
+                    Spacer(Modifier.height(LINKS_GAP))
+                    PartHandles(ui, extras)
+                    ProgressBar(ui, onSeek = connection::seekTo, marks = { BarMarks(ui); ChapterTicks(ui) })
+                    QueueSwipe(ui, settings.library, queue) {
+                        MainRow(ui, settings, connection, bookNow)
+                        SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
+                    }
+                }
             }
+            // The message floats down from under the top bar, over the cover, as the prototype's does; the controls stay clear.
+            ToastSlot(Modifier.statusBarsPadding().padding(top = PLAYER_BAR + 6.dp).padding(horizontal = 12.dp), float = ToastFloat.DOWN)
         }
-        // The message floats down from under the top bar, over the cover, as the prototype's does; the controls stay clear.
-        ToastSlot(Modifier.statusBarsPadding().padding(top = PLAYER_BAR + 6.dp).padding(horizontal = 12.dp), float = ToastFloat.DOWN)
+        QueuePanel(queue) { QueueSheet(onClose = queue::close) }
     }
-    if (queueSheet) QueueSheet(onDismiss = { queueSheet = false })
     if (chapterSheet) ChapterSheet(ui) { chapterSheet = false }
     lyricsRoute?.let { PlayerLyricsSheet(it, ui) { lyricsRoute = null } }
     PlayerExtrasHost(extras, ui)
+}
+
+/**
+ * The player's bottom part, from just above Previous and Play down to the slim Next strip under the second row (user
+ * feedback 2026-11-25, items 87, 120 and 121): a finger landing on it that goes up first ([queueSwipe]) brings the queue
+ * up with it pixel for pixel ([QueueDrag.follow], user feedback 2026-11-26 item 134), and let go it settles open or shut
+ * ([QueueDrag.lift]), as YouTube Music's does; a tap on the strip opens it too, and the Queue button stays its twin.
+ * Android's Home gesture is never KJB's: the strip sits above both the navigation bar and the system gestures' bottom
+ * insets, nothing is excluded from Android's gestures, and a finger landing in that area ([systemBottomTop]) is left
+ * alone, with gestures or 3 buttons alike. A drag down, or sideways, stays the player's drag ([PlayerFrame]) and the
+ * buttons'.
+ */
+@Composable
+internal fun QueueSwipe(ui: PlayerUi, names: LibrarySettings, queue: QueueDrag, controls: @Composable ColumnScope.() -> Unit) {
+    val window = LocalWindowInfo.current
+    val navigation = WindowInsets.navigationBars
+    val gestures = WindowInsets.mandatorySystemGestures
+    val place = remember { Kept<LayoutCoordinates?>(null) }
+    Column(
+        Modifier
+            .onGloballyPositioned { place.value = it }
+            .pointerInput(queue) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val systemTop = systemBottomTop(window.containerSize.height.toFloat(), navigation.getBottom(this).toFloat(), gestures.getBottom(this).toFloat())
+                    // The finger read in the window, where the panel is drawn: the player under it shrinks back as the
+                    // queue comes up, so a move read here would run ahead of the finger (review 2026-11-26).
+                    val landedY = place.value?.localToWindow(down.position)?.y ?: down.position.y
+                    var lastY = landedY
+                    queue.land(down, inEdge = false)
+                    var moved = Offset.Zero
+                    var mine = SheetDrag.WAIT
+                    while (mine != SheetDrag.LEAVE) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        queue.track(change)
+                        if (!change.pressed) break
+                        val y = place.value?.localToWindow(change.position)?.y ?: change.position.y
+                        if (mine == SheetDrag.WAIT) {
+                            // Taken first by something under it (a seek button held): theirs to the lift.
+                            if (change.isConsumed) {
+                                mine = SheetDrag.LEAVE
+                            } else {
+                                moved += change.positionChange()
+                                mine = queueSwipe(moved.x / density, moved.y / density, landedY, systemTop)
+                                // Taken: the queue comes up from where the finger is, the lock's 12 dp included.
+                                if (mine == SheetDrag.TAKE) queue.follow(y - landedY)
+                            }
+                        } else {
+                            queue.follow(y - lastY)
+                        }
+                        lastY = y
+                        if (mine == SheetDrag.TAKE) change.consume()
+                    }
+                    if (mine == SheetDrag.TAKE) queue.lift(DRAG_FLING_DP.dp.toPx())
+                }
+            },
+    ) {
+        controls()
+        val next = upNext(ui.queue, ui.repeat)
+        val title = next?.let { playingTitle(it, live = null, ui.library, names) }
+        val colors = MaterialTheme.colorScheme
+        val label = if (title != null) stringResource(R.string.player_next_open, title) else stringResource(R.string.player_queue_open)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+            modifier = Modifier
+                .fillMaxWidth()
+                // Above Android's gesture area where it is taller than the navigation bar the player already keeps clear of.
+                .windowInsetsPadding(WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Bottom))
+                .padding(bottom = 6.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button, onClick = queue::open)
+                .semantics { contentDescription = label }
+                .height(NEXT_STRIP)
+                .padding(horizontal = 24.dp),
+        ) {
+            Box(Modifier.size(32.dp, 3.dp).background(colors.outline.copy(alpha = 0.55f), CircleShape))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Icon(painterResource(R.drawable.ic_expand_less), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                Text(
+                    if (title != null) fromLine(stringResource(R.string.player_next_strip, title), title, colors.onSurface) else AnnotatedString(stringResource(R.string.player_queue)),
+                    style = NextStyle,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The queue over the player ([QueueDrag], user feedback 2026-11-26 item 134; mockup player/preview-player-queue-v1.html,
+ * .qpanel): a panel from under the status bar to above the navigation bar, 8 dp in, that follows the finger up from the
+ * player's bottom part ([QueueSwipe]) and down from its top or its list at its top, over the player dimmed behind it.
+ * Drawn beside the player's frame ([PlayerFrame]), never in it, so the player's own drag down and its lists never see a
+ * finger on the queue. Shut, nothing of it is drawn or composed but the room it measures ([QueueDrag.anchor]); shown, the
+ * dim takes every touch off the panel and a tap on it shuts it (.qdim), as back does; a finger landing in Android's
+ * bottom gesture area ([systemBottomTop]) never moves it (items 120 and 121), and TalkBack goes to its handle in a pane
+ * named Queue with a dismiss. [content] fills it under its handle.
+ */
+@Composable
+internal fun QueuePanel(queue: QueueDrag, content: @Composable () -> Unit) {
+    // Open, it shows whole from under the status bar: from there to the window's foot is the way it goes shut.
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top)).padding(top = QUEUE_GAP).onSizeChanged { queue.anchor(it.height.toFloat()) })
+    if (!queue.shown) return
+    BackHandler(onBack = queue::close)
+    val chrome = LocalChromeColors.current
+    val colors = MaterialTheme.colorScheme
+    val pane = stringResource(R.string.queue_title)
+    val window = LocalWindowInfo.current
+    val navigation = WindowInsets.navigationBars
+    val gestures = WindowInsets.mandatorySystemGestures
+    val place = remember { Kept<LayoutCoordinates?>(null) }
+    // What TalkBack had on the player (the Next strip, the Queue button) leaves its tree as the queue shows.
+    val handle = remember { FocusRequester() }
+    LaunchedEffect(Unit) { handle.requestFocus() }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .drawBehind { drawRect(chrome.scrim, alpha = queue.share) }
+            .clickable(interactionSource = null, indication = null, onClickLabel = stringResource(R.string.queue_close), onClick = queue::close),
+    )
+    Column(
+        Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
+            .padding(top = QUEUE_GAP)
+            .padding(horizontal = QUEUE_GAP)
+            .navigationBarsPadding()
+            .padding(bottom = QUEUE_GAP)
+            .graphicsLayer { translationY = queue.state.offset.takeUnless { it.isNaN() } ?: size.height }
+            .onGloballyPositioned { place.value = it }
+            .nestedScroll(queue.lists)
+            .pointerInput(queue) {
+                dragsDown(
+                    queue,
+                    edge = { at ->
+                        val y = place.value?.localToWindow(at)?.y ?: at.y
+                        y >= systemBottomTop(window.containerSize.height.toFloat(), navigation.getBottom(this).toFloat(), gestures.getBottom(this).toFloat())
+                    },
+                    letGo = { queue.lift(DRAG_FLING_DP.dp.toPx()) },
+                )
+            }
+            .shadow(16.dp, RoundedCornerShape(32.dp), ambientColor = chrome.shadow, spotColor = chrome.shadow)
+            .background(chrome.sheet, RoundedCornerShape(32.dp))
+            .semantics {
+                paneTitle = pane
+                dismiss {
+                    queue.close()
+                    true
+                }
+            },
+    ) {
+        Box(
+            Modifier
+                .align(Alignment.CenterHorizontally)
+                .focusRequester(handle)
+                .focusable()
+                .semantics { contentDescription = pane }
+                .padding(vertical = 12.dp)
+                .size(36.dp, 4.dp)
+                .background(colors.onSurfaceVariant.copy(alpha = 0.4f), CircleShape),
+        )
+        CompositionLocalProvider(LocalContentColor provides colors.onSurface, content = content)
+    }
 }
 
 /**
@@ -730,11 +992,11 @@ internal fun PlayerFrame(onClose: () -> Unit, content: @Composable BoxScope.() -
 
 /**
  * Each finger on the player, seen after everything on it has had it (the Main pass, children first): one that nothing
- * took and that goes down first ([playerSwipe]) drags the player, every move of it the player's from then on; its lift,
- * or that of a finger whose list handed its pull over ([PlayerDrag.lists]), lets go ([letGo]). A finger landing in the
- * system's gesture [edge] is left alone.
+ * took and that goes down first ([playerSwipe]) drags [drag] (the player, or the queue over it), every move of it the
+ * drag's from then on; its lift, or that of a finger whose list handed its pull over ([DownDrag.lists]), lets go
+ * ([letGo]). A finger landing in the system's gesture [edge] is left alone.
  */
-private suspend fun PointerInputScope.dragsDown(drag: PlayerDrag, edge: (Offset) -> Boolean, letGo: () -> Unit) {
+private suspend fun PointerInputScope.dragsDown(drag: DownDrag, edge: (Offset) -> Boolean, letGo: () -> Unit) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val inEdge = edge(down.position)
@@ -746,7 +1008,7 @@ private suspend fun PointerInputScope.dragsDown(drag: PlayerDrag, edge: (Offset)
             drag.track(change)
             if (!change.pressed) break
             if (mine == SheetDrag.WAIT) {
-                // Taken first by something on the player (the seek bar, the cover's skip, a list): it is theirs to the lift.
+                // Taken first by something on it (the seek bar, the cover's skip, a list): it is theirs to the lift.
                 if (change.isConsumed) {
                     mine = SheetDrag.LEAVE
                 } else {
@@ -764,29 +1026,34 @@ private suspend fun PointerInputScope.dragsDown(drag: PlayerDrag, edge: (Offset)
 }
 
 /**
- * The player dragged down ([PlayerFrame]): by a finger nothing on it took ([follow]), or by a list at its top pulled
- * further down ([lists]). It follows the finger ([dragPeek]); let go, it closes past a quarter of its [height] or on a
- * fling down ([dragCloses]), else springs back on [Motion.close] at the finger's speed. Closing into the Now bar, it is
- * held where the finger left it and the container transform takes it on with the finger's speed ([Container.letGo]);
- * falling away, it leaves from where the finger left it ([dragLetGo]).
+ * Something a finger drags down on the player ([dragsDown]) or a list at its top pulls down ([lists]): the player itself
+ * ([PlayerDrag]) or the queue over it ([QueueDrag]). It follows the finger from where it is drawn ([drawn]), never above
+ * where it rests (0) nor below [most], and [letGo] tells the speed the finger left it at.
  */
 @Stable
-private class PlayerDrag(private val scope: CoroutineScope) {
-    val offset = Animatable(0f)
-    var height = 0f
+internal abstract class DownDrag {
     private val tracker = VelocityTracker()
 
-    // The finger on the player: whether it landed outside the gesture edges (only then may a list hand its pull over),
-    // whether the list under it has scrolled since, whether the player follows it and by a list's pull, and how far down
-    // it has taken it (ahead of the frame drawn).
+    // The finger on it: whether it landed outside the gesture edges (only then may a list hand its pull over), whether
+    // the list under it has scrolled since, whether it follows the finger and by a list's pull, and how far down it has
+    // taken it (ahead of the frame drawn).
     private var held = false
     private var scrolled = false
-    private var dragging = false
-    private var byList = false
-    private var at = 0f
+    protected var dragging = false
+    protected var byList = false
+    protected var at = 0f
 
-    // A list's pull let go at the lift: the list's fling, before the lift is seen here or after, is the player's ([listFling]).
+    // A list's pull let go at the lift: the list's fling, before the lift is seen here or after, is the drag's ([listFling]).
     private var flingTaken = false
+
+    /** Where it is drawn now, px down from where it rests. */
+    protected abstract val drawn: Float
+
+    /** The furthest down it goes, px. */
+    protected open val most: Float get() = Float.POSITIVE_INFINITY
+
+    /** Draws it [to] px down. */
+    protected abstract fun moveTo(to: Float)
 
     /** A finger lands, in the system's gesture edge ([inEdge]) or not: nothing is taken yet. */
     fun land(down: PointerInputChange, inEdge: Boolean) {
@@ -800,43 +1067,28 @@ private class PlayerDrag(private val scope: CoroutineScope) {
     /** Each move of that finger, whoever takes it: the speed it lets go at. */
     fun track(change: PointerInputChange) = tracker.addPointerInputChange(change)
 
-    /** How the frame draws the drag closing into the bar with [container] ([Container.held]), or as it is with none. */
-    fun peek(container: Container?): Peek = container?.held(offset.value, height) ?: dragPeek(offset.value, height)
-
-    /** The player [dy] px further down (up when negative), never above where it rests; returns how far it went. */
+    /** [dy] px further down (up when negative), between where it rests and [most]; returns how far it went. */
     fun follow(dy: Float): Float {
-        val from = if (dragging) at else offset.value
+        val from = if (dragging) at else drawn
         dragging = true
-        at = (from + dy).coerceAtLeast(0f)
-        val to = at
-        scope.launch { offset.snapTo(to) }
-        return to - from
+        at = (from + dy).coerceIn(0f, most)
+        moveTo(at)
+        return at - from
     }
 
-    /**
-     * The finger lifts: a drag, its own or a list's pull, lets go ([dragLetGo]), handing its speed to the [container]
-     * transform when it closes into the Now bar, at most [momentum] px/s.
-     */
-    fun lift(fling: Float, momentum: Float, container: Container?, reduced: Boolean, close: () -> Unit) {
+    /** The finger lifts: the speed (px/s, down positive) a drag, its own or a list's pull, let go at; null with none. */
+    protected fun letGo(): Float? {
         held = false
-        if (!dragging) return
+        if (!dragging) return null
         val velocity = tracker.calculateVelocity().y
         tracker.resetTracking()
-        val closes = dragCloses(at, velocity, height, fling)
         flingTaken = byList && at > 0f
         dragging = false
         byList = false
-        when (dragLetGo(closes, intoBar = container != null, reduced = reduced)) {
-            DragLetGo.BACK -> scope.launch { offset.animateTo(0f, Motion.close(), initialVelocity = velocity) }
-            DragLetGo.INTO_BAR -> {
-                container?.letGo(closeVelocity(velocity, momentum), scope)
-                close()
-            }
-            DragLetGo.AWAY -> close()
-        }
+        return velocity
     }
 
-    /** A list on the player: pulled down at its top, it moves the player ([listPull]); pushed back up, the player goes home first ([listPush]). */
+    /** A list on it: pulled down at its top, it moves the drag ([listPull]); pushed back up, the drag goes home first ([listPush]). */
     val lists = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
             val push = listPush(available.y, if (byList) at else 0f, byFinger = source == NestedScrollSource.UserInput)
@@ -857,12 +1109,105 @@ private class PlayerDrag(private val scope: CoroutineScope) {
             return available
         }
     }
+}
+
+/**
+ * The player dragged down ([PlayerFrame]): by a finger nothing on it took ([follow]), or by a list at its top pulled
+ * further down ([lists]). It follows the finger ([dragPeek]); let go, it closes past a quarter of its [height] or on a
+ * fling down ([dragCloses]), else springs back on [Motion.close] at the finger's speed. Closing into the Now bar, it is
+ * held where the finger left it and the container transform takes it on with the finger's speed ([Container.letGo]);
+ * falling away, it leaves from where the finger left it ([dragLetGo]).
+ */
+@Stable
+private class PlayerDrag(private val scope: CoroutineScope) : DownDrag() {
+    val offset = Animatable(0f)
+    var height = 0f
+
+    override val drawn: Float get() = offset.value
+
+    override fun moveTo(to: Float) {
+        scope.launch { offset.snapTo(to) }
+    }
+
+    /** How the frame draws the drag closing into the bar with [container] ([Container.held]), or as it is with none. */
+    fun peek(container: Container?): Peek = container?.held(offset.value, height) ?: dragPeek(offset.value, height)
+
+    /**
+     * The finger lifts: a drag, its own or a list's pull, lets go ([dragLetGo]), handing its speed to the [container]
+     * transform when it closes into the Now bar, at most [momentum] px/s.
+     */
+    fun lift(fling: Float, momentum: Float, container: Container?, reduced: Boolean, close: () -> Unit) {
+        val velocity = letGo() ?: return
+        when (dragLetGo(dragCloses(at, velocity, height, fling), intoBar = container != null, reduced = reduced)) {
+            DragLetGo.BACK -> scope.launch { offset.animateTo(0f, Motion.close(), initialVelocity = velocity) }
+            DragLetGo.INTO_BAR -> {
+                container?.letGo(closeVelocity(velocity, momentum), scope)
+                close()
+            }
+            DragLetGo.AWAY -> close()
+        }
+    }
 
     /** Back to where it rests, as the player shows again. */
     suspend fun reset() {
         dragging = false
         byList = false
         if (offset.value != 0f) offset.animateTo(0f, Motion.close())
+    }
+}
+
+/**
+ * The queue over the player (PQ2, user feedback 2026-11-26 item 134, as YouTube Music's): its panel ([QueuePanel]) rises
+ * with a finger swiping up from the player's bottom part ([QueueSwipe]) and goes down with one dragging it down, from
+ * its top or from its list at its top ([dragsDown], [lists]), pixel for pixel; let go, it settles open or shut by where
+ * it is and the finger's speed ([queueSettlesOpen]) on a spring that carries that speed on. Its [state] rests on two
+ * anchors ([queueAnchors]) set from where the panel shows ([anchor]).
+ */
+@Stable
+internal class QueueDrag(private val scope: CoroutineScope) : DownDrag() {
+    val state = AnchoredDraggableState(initialValue = false)
+
+    override val most: Float get() = state.anchors.positionOf(false).takeUnless { it.isNaN() } ?: 0f
+
+    override val drawn: Float get() = state.offset.takeUnless { it.isNaN() } ?: most
+
+    /** How open it is, 0 to 1 ([queueShare]); read where it is drawn, as it changes every frame of a drag. */
+    val share: Float get() = queueShare(state.offset, most)
+
+    /** Whether the panel shows: open, opening, or on its way, up or down; changes only as it starts and ends. */
+    val shown: Boolean by derivedStateOf { state.targetValue || share > 0f }
+
+    override fun moveTo(to: Float) {
+        // Before the panel is laid out there is nowhere to go.
+        if (state.anchors.size == 0) return
+        scope.launch { state.anchoredDrag { dragTo(to) } }
+    }
+
+    /** The panel's room, [closed] px from where it shows whole to the window's foot: the way it goes shut. */
+    fun anchor(closed: Float) = state.updateAnchors(queueAnchors(closed), state.targetValue)
+
+    /** The finger lifts: a drag lets go, open past half way or flung up, else shut ([queueSettlesOpen]); [fling] px/s. */
+    fun lift(fling: Float) {
+        val velocity = letGo() ?: return
+        settle(queueSettlesOpen(at, most, velocity, fling), velocity)
+    }
+
+    /** Opens it (the Next strip tapped, the Queue button). */
+    fun open() = settle(open = true, velocity = 0f)
+
+    /** Shuts it (back, a tap on the dim around it, a song's page opened from it). */
+    fun close() = settle(open = false, velocity = 0f)
+
+    /**
+     * Settles open or shut from where it is, at [velocity] px/s (down positive), on [Motion.close]. Flung hard at an
+     * anchor the spring would run past it and back; the panel stops there instead, never above open nor below shut.
+     */
+    fun settle(open: Boolean, velocity: Float) {
+        scope.launch {
+            state.anchoredDrag(open) { anchors, target ->
+                animate(state.requireOffset(), anchors.positionOf(target), velocity, Motion.close()) { value, speed -> dragTo(value.coerceIn(0f, most), speed) }
+            }
+        }
     }
 }
 
@@ -917,14 +1262,42 @@ internal fun Backdrop(path: String, mediaStoreId: Long?) {
 }
 
 /** The rows of the player's "⋯", in the order they show; Move to trash sits apart at the bottom, as on the song sheet. */
-enum class PlayerMenuRow { ADD_TO, ALBUM, ARTIST, MORE_LIKE, SPEED, SLEEP, REPEAT_PART, BOOKMARK, BOOKMARKS, PLAY_ON, EQUALIZER, TONE, CUT, SHARE, SEND, SONG_INFO, EDIT_TAGS, MOVE_TO_TRASH }
+/**
+ * The parts of the player's "⋯" sheet, in the order they show (user feedback 2026-11-25, item 86): Add to, Share and
+ * Send as three big buttons on top, then Go to, Playback and Edit under their titles, and Move to trash apart.
+ */
+enum class PlayerMenuPart { TOP, GO_TO, PLAYBACK, EDIT, TRASH }
 
 /**
- * The rows the player's "⋯" shows. A [song] of the library has Share (one row, Song or Lyrics asked from it when it has
- * lyrics), Send to a friend (Huddle), Edit tags and Move to trash, as on its sheet (a file another app opened has none
- * of them); Go to album and Go to artist when the song has their pages ([album], [artist]); Make a tone when [tone]
- * ([makesTone]), and Cut right after it when [cut] ([cutsSong]); Bookmarks, the list, right after Bookmark while what
- * plays has [bookmarks].
+ * The rows of the player's "⋯", in the order they show, each in its [part]. Song info opens the song's info with Edit
+ * tags in it, the one row "Song info and tags" (item 86).
+ */
+enum class PlayerMenuRow(val part: PlayerMenuPart) {
+    ADD_TO(PlayerMenuPart.TOP),
+    SHARE(PlayerMenuPart.TOP),
+    SEND(PlayerMenuPart.TOP),
+    ALBUM(PlayerMenuPart.GO_TO),
+    ARTIST(PlayerMenuPart.GO_TO),
+    MORE_LIKE(PlayerMenuPart.GO_TO),
+    SPEED(PlayerMenuPart.PLAYBACK),
+    SLEEP(PlayerMenuPart.PLAYBACK),
+    REPEAT_PART(PlayerMenuPart.PLAYBACK),
+    BOOKMARK(PlayerMenuPart.PLAYBACK),
+    BOOKMARKS(PlayerMenuPart.PLAYBACK),
+    PLAY_ON(PlayerMenuPart.PLAYBACK),
+    EQUALIZER(PlayerMenuPart.PLAYBACK),
+    TONE(PlayerMenuPart.EDIT),
+    CUT(PlayerMenuPart.EDIT),
+    SONG_INFO(PlayerMenuPart.EDIT),
+    MOVE_TO_TRASH(PlayerMenuPart.TRASH),
+}
+
+/**
+ * The rows the player's "⋯" shows. A [song] of the library has Share (one button, Song or Lyrics asked from it when it
+ * has lyrics), Send to a friend (Huddle), More like this and Move to trash, as on its sheet (a file another app opened
+ * has none of them); Go to album and Go to artist when the song has their pages ([album], [artist]); Make a tone when
+ * [tone] ([makesTone]), and Cut right after it when [cut] ([cutsSong]); Bookmarks, the list, right after Bookmark while
+ * what plays has [bookmarks].
  */
 fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean, cut: Boolean, bookmarks: Boolean = false): List<PlayerMenuRow> = PlayerMenuRow.entries.filter { row ->
     when (row) {
@@ -933,27 +1306,23 @@ fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean
         PlayerMenuRow.ARTIST -> artist
         PlayerMenuRow.TONE -> tone
         PlayerMenuRow.CUT -> cut
-        PlayerMenuRow.SHARE, PlayerMenuRow.SEND, PlayerMenuRow.EDIT_TAGS, PlayerMenuRow.MOVE_TO_TRASH, PlayerMenuRow.MORE_LIKE -> song
+        PlayerMenuRow.SHARE, PlayerMenuRow.SEND, PlayerMenuRow.MOVE_TO_TRASH, PlayerMenuRow.MORE_LIKE -> song
         else -> true
     }
 }
 
 /**
- * The chevron, "From Album · Name", and "⋯" with the rows [playerMenuRows] gives: Share (Song or Lyrics in a small menu
- * when there are lyrics to share, [lyricsShare]), Edit tags and Move to trash (apart at the bottom, in red, as on the
- * song sheet) for a song of the library, Make a tone when [tone] ([makesTone]) and Cut when [cut] ([cutsSong]). Dragged
- * down, as anywhere on it, the player follows ([PlayerFrame]).
+ * The chevron, "From Album · Name", and "⋯", which opens the player's menu as a sheet ([PlayerMenuSheet]). Go to artist
+ * for a song of several artists asks which one under the "⋯" ([ArtistsMenu]). Dragged down, as anywhere on it, the
+ * player follows ([PlayerFrame]).
  */
 @Composable
-private fun PlayerTopBar(ui: PlayerUi, lyricsShare: LyricsShare?, tone: Boolean, cut: Boolean, onClose: () -> Unit, onRoute: (PlayerRoute) -> Unit) {
+private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?, tone: Boolean, cut: Boolean, onClose: () -> Unit, onRoute: (PlayerRoute) -> Unit) {
     val context = LocalContext.current
     val nav = LocalNavigator.current
     var menu by remember { mutableStateOf(false) }
-    // Go to artist for a song of several artists: which one, under the same button (ArtistNames.kt).
+    // Go to artist for a song of several artists: which one, under the "⋯" (ArtistNames.kt).
     var artists by remember { mutableStateOf<List<String>?>(null) }
-    // Share for a song with lyrics: which one first (ShareMenu), under the same button. The next song closes it, so it
-    // never offers lyrics the new song may not have.
-    var sharing by remember(ui.item.uid) { mutableStateOf(false) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -978,49 +1347,123 @@ private fun PlayerTopBar(ui: PlayerUi, lyricsShare: LyricsShare?, tone: Boolean,
         )
         Box {
             ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.player_more), { menu = true })
-            LyrifyMenu(expanded = menu, onDismiss = { menu = false }) {
-                val song = ui.song
-                val pick: (() -> Unit) -> () -> Unit = { action -> { menu = false; action() } }
-                val album = song?.let(::albumKey)
-                val pages = song?.let { ui.library?.artistsOf(it) }.orEmpty().map { it.name }
-                val artist = artistTap(pages, { nav.open(Page.Artist(it)) }) { artists = it }
-                playerMenuRows(song != null, album != null, artist != null, tone, cut, bookmarks = rememberPlayingMarks(ui).isNotEmpty()).forEach { row ->
-                    key(row) {
-                        when (row) {
-                            PlayerMenuRow.ADD_TO -> MenuRow(stringResource(R.string.player_menu_add_to), R.drawable.ic_playlist_add, pick { onRoute(PlayerRoute.ADD_TO) })
-                            PlayerMenuRow.ALBUM -> album?.let { at -> MenuRow(stringResource(R.string.player_menu_album), R.drawable.ic_album, pick { nav.open(Page.Album(at)) }) }
-                            PlayerMenuRow.ARTIST -> artist?.let { go -> MenuRow(stringResource(R.string.player_menu_artist), R.drawable.ic_person, pick(go)) }
-                            PlayerMenuRow.MORE_LIKE -> song?.let { MenuRow(stringResource(R.string.suggest_more_like), R.drawable.ic_explore, pick { nav.open(Page.MoreLike(SeedKind.SONG, it.path)) }) }
-                            PlayerMenuRow.SPEED -> MenuRow(stringResource(R.string.player_menu_speed), R.drawable.ic_speed, pick { onRoute(PlayerRoute.SPEED) })
-                            // Out of the second row since 3.1; what a running timer has left shows under its name.
-                            PlayerMenuRow.SLEEP -> SleepMenuRow(ui, pick { onRoute(PlayerRoute.SLEEP) })
-                            PlayerMenuRow.REPEAT_PART -> MenuRow(stringResource(if (rememberPartOn(ui)) R.string.part_stop else R.string.player_menu_ab), R.drawable.ic_repeat, pick { onRoute(PlayerRoute.REPEAT_PART) })
-                            PlayerMenuRow.BOOKMARK -> MenuRow(stringResource(R.string.player_menu_bookmark), R.drawable.ic_bookmark_add, pick { onRoute(PlayerRoute.BOOKMARK) })
-                            PlayerMenuRow.BOOKMARKS -> MenuRow(stringResource(R.string.bookmarks_title), R.drawable.ic_bookmark, pick { onRoute(PlayerRoute.BOOKMARKS) })
-                            PlayerMenuRow.PLAY_ON -> MenuRow(stringResource(R.string.player_menu_play_on), R.drawable.ic_speaker, pick { onRoute(PlayerRoute.PLAY_ON) })
-                            // KJB's equalizer (AudioScreens.kt); the phone's own sound effects open from inside it.
-                            PlayerMenuRow.EQUALIZER -> MenuRow(stringResource(R.string.player_menu_equalizer), R.drawable.ic_equalizer, pick { nav.show(FullScreen.Equalizer) })
-                            PlayerMenuRow.TONE -> MenuRow(stringResource(R.string.player_menu_tone), R.drawable.ic_ring_volume, pick { onRoute(PlayerRoute.MAKE_TONE) })
-                            // The song sheet's cutter, over the player.
-                            PlayerMenuRow.CUT -> MenuRow(stringResource(R.string.cut_row), R.drawable.ic_content_cut, pick { onRoute(PlayerRoute.CUT) })
-                            // With lyrics to share, Song or Lyrics in a small menu at the ⋯ (ShareMenu); else the song at once.
-                            PlayerMenuRow.SHARE -> MenuRow(stringResource(R.string.share), R.drawable.ic_share, pick { if (lyricsShare != null) sharing = true else onRoute(PlayerRoute.SHARE) })
-                            PlayerMenuRow.SEND -> MenuRow(stringResource(R.string.huddle_send), R.drawable.ic_send, pick { onRoute(PlayerRoute.SEND) })
-                            PlayerMenuRow.SONG_INFO -> MenuRow(stringResource(R.string.player_menu_info), R.drawable.ic_info, pick { onRoute(PlayerRoute.SONG_INFO) })
-                            // The tag editor over the player, as from the song's sheet; Back comes back here.
-                            PlayerMenuRow.EDIT_TAGS -> song?.let { MenuRow(stringResource(R.string.lib_edit_tags), R.drawable.ic_sell, pick { nav.show(FullScreen.EditTags(listOf(it.ref))) }) }
-                            PlayerMenuRow.MOVE_TO_TRASH -> {
-                                HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                                MenuRow(stringResource(R.string.lib_move_to_trash), R.drawable.ic_delete, pick { onRoute(PlayerRoute.MOVE_TO_TRASH) }, destructive = true)
+            ArtistsMenu(artists, { artists = null }) { nav.open(Page.Artist(it)) }
+        }
+    }
+    if (menu) PlayerMenuSheet(ui, title, lyricsShare, tone, cut, onArtists = { artists = it }, onDismiss = { menu = false }, onRoute = onRoute)
+}
+
+/**
+ * The player's "⋯" as a sheet in parts (user feedback 2026-11-25, item 86; the mockup's choice): the song at its head,
+ * then Add to, Share and Send to a friend as three big buttons, then Go to, Playback and Edit under their titles, two to
+ * a row (one left alone takes the whole row), and Move to trash apart at the bottom in red, as on the song sheet. The
+ * rows are [playerMenuRows]'s, each in its [PlayerMenuRow.part]; each closes the sheet and does what it did in the old
+ * menu. Share asks Song or Lyrics first for a song with lyrics to share ([ShareChoice]); "Song info and tags" opens Song
+ * info, which has Edit tags at its foot. A file another app opened has no head, as it is not in the library.
+ */
+@Composable
+private fun PlayerMenuSheet(
+    ui: PlayerUi,
+    title: String,
+    lyricsShare: LyricsShare?,
+    tone: Boolean,
+    cut: Boolean,
+    onArtists: (List<String>) -> Unit,
+    onDismiss: () -> Unit,
+    onRoute: (PlayerRoute) -> Unit,
+) {
+    val nav = LocalNavigator.current
+    val song = ui.song
+    val pick: (() -> Unit) -> () -> Unit = { action -> { onDismiss(); action() } }
+    val album = song?.let(::albumKey)
+    val pages = song?.let { ui.library?.artistsOf(it) }.orEmpty().map { it.name }
+    val artist = artistTap(pages, { nav.open(Page.Artist(it)) }, onArtists)
+    val rows = playerMenuRows(song != null, album != null, artist != null, tone, cut, bookmarks = rememberPlayingMarks(ui).isNotEmpty())
+    LyrifySheet(onDismiss = onDismiss, spacing = 8.dp, padding = 12.dp) {
+        song?.let {
+            SongSheetHeader(it, title, pages, onArtist = { name -> onDismiss(); nav.open(Page.Artist(name)) }, onAlbum = album?.let { at -> pick { nav.open(Page.Album(at)) } }, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp))
+        }
+        rows.groupBy { it.part }.forEach { (part, inPart) ->
+            key(part) {
+                when (part) {
+                    PlayerMenuPart.TOP -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        inPart.forEach { row ->
+                            when (row) {
+                                PlayerMenuRow.ADD_TO -> PeekTile(R.drawable.ic_playlist_add, stringResource(R.string.player_menu_add_to), onClick = pick { onRoute(PlayerRoute.ADD_TO) })
+                                // With lyrics to share, Song or Lyrics in a small menu under the button; else the song at once.
+                                PlayerMenuRow.SHARE -> ShareChoice(lyricsShare != null, onSong = pick { onRoute(PlayerRoute.SHARE) }, onLyrics = pick { onRoute(PlayerRoute.SHARE_LYRICS) }, Modifier.weight(1f)) { tap ->
+                                    PeekTile(R.drawable.ic_share, stringResource(R.string.share), modifier = Modifier.fillMaxWidth(), onClick = tap)
+                                }
+                                PlayerMenuRow.SEND -> PeekTile(R.drawable.ic_send, stringResource(R.string.huddle_send), onClick = pick { onRoute(PlayerRoute.SEND) })
+                                else -> Unit
+                            }
+                        }
+                    }
+                    PlayerMenuPart.TRASH -> {
+                        HorizontalDivider(Modifier.padding(horizontal = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        ActionRow(R.drawable.ic_delete, stringResource(R.string.lib_move_to_trash), danger = true, onClick = pick { onRoute(PlayerRoute.MOVE_TO_TRASH) })
+                    }
+                    else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SectionTitle(
+                            stringResource(
+                                when (part) {
+                                    PlayerMenuPart.GO_TO -> R.string.player_menu_go_to
+                                    PlayerMenuPart.PLAYBACK -> R.string.player_menu_playback
+                                    else -> R.string.player_menu_edit
+                                },
+                            ),
+                            Modifier.padding(start = 8.dp, top = 8.dp, bottom = 2.dp),
+                        )
+                        inPart.chunked(2).forEach { pair ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.height(IntrinsicSize.Min)) {
+                                pair.forEach { row ->
+                                    when (row) {
+                                        PlayerMenuRow.ALBUM -> album?.let { at -> MenuTile(R.drawable.ic_album, stringResource(R.string.player_menu_album), pick { nav.open(Page.Album(at)) }) }
+                                        PlayerMenuRow.ARTIST -> artist?.let { go -> MenuTile(R.drawable.ic_person, stringResource(R.string.player_menu_artist), pick(go)) }
+                                        PlayerMenuRow.MORE_LIKE -> song?.let { MenuTile(R.drawable.ic_explore, stringResource(R.string.suggest_more_like), pick { nav.open(Page.MoreLike(SeedKind.SONG, it.path)) }) }
+                                        PlayerMenuRow.SPEED -> MenuTile(R.drawable.ic_speed, stringResource(R.string.player_menu_speed), pick { onRoute(PlayerRoute.SPEED) })
+                                        // Out of the second row since 3.1; what a running timer has left shows under its name.
+                                        PlayerMenuRow.SLEEP -> SleepTile(ui, pick { onRoute(PlayerRoute.SLEEP) })
+                                        PlayerMenuRow.REPEAT_PART -> MenuTile(R.drawable.ic_repeat, stringResource(if (rememberPartOn(ui)) R.string.part_stop else R.string.player_menu_ab), pick { onRoute(PlayerRoute.REPEAT_PART) })
+                                        PlayerMenuRow.BOOKMARK -> MenuTile(R.drawable.ic_bookmark_add, stringResource(R.string.player_menu_bookmark), pick { onRoute(PlayerRoute.BOOKMARK) })
+                                        PlayerMenuRow.BOOKMARKS -> MenuTile(R.drawable.ic_bookmark, stringResource(R.string.bookmarks_title), pick { onRoute(PlayerRoute.BOOKMARKS) })
+                                        PlayerMenuRow.PLAY_ON -> MenuTile(R.drawable.ic_speaker, stringResource(R.string.player_menu_play_on), pick { onRoute(PlayerRoute.PLAY_ON) })
+                                        // KJB's equalizer (AudioScreens.kt); the phone's own sound effects open from inside it.
+                                        PlayerMenuRow.EQUALIZER -> MenuTile(R.drawable.ic_equalizer, stringResource(R.string.player_menu_equalizer), pick { nav.show(FullScreen.Equalizer) })
+                                        PlayerMenuRow.TONE -> MenuTile(R.drawable.ic_ring_volume, stringResource(R.string.player_menu_tone), pick { onRoute(PlayerRoute.MAKE_TONE) })
+                                        // The song sheet's cutter, over the player.
+                                        PlayerMenuRow.CUT -> MenuTile(R.drawable.ic_content_cut, stringResource(R.string.cut_row), pick { onRoute(PlayerRoute.CUT) })
+                                        // Song info, with Edit tags at its foot (the tag editor over the player; Back comes back here).
+                                        PlayerMenuRow.SONG_INFO -> MenuTile(R.drawable.ic_info, stringResource(R.string.player_menu_info), pick { onRoute(PlayerRoute.SONG_INFO) })
+                                        else -> Unit
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-            ArtistsMenu(artists, { artists = null }) { nav.open(Page.Artist(it)) }
-            ShareMenu(sharing, onDismiss = { sharing = false }, onSong = { onRoute(PlayerRoute.SHARE) }, onLyrics = { onRoute(PlayerRoute.SHARE_LYRICS) })
         }
     }
+}
+
+/**
+ * A row of the player's "⋯" sheet in its part, half a row wide (left alone, the whole row): the sheet's row ([ActionRow])
+ * on a card of its own, as tall as the other in its row. [description] is what TalkBack says instead of its words.
+ */
+@Composable
+internal fun RowScope.MenuTile(@DrawableRes icon: Int, text: String, onClick: () -> Unit, supporting: String? = null, description: String? = null) {
+    ActionRow(
+        icon,
+        text,
+        Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(14.dp))
+            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier),
+        supporting = supporting,
+        onClick = onClick,
+    )
 }
 
 /**
@@ -1373,24 +1816,37 @@ private fun CoverChip(ui: PlayerUi, modifier: Modifier, enabled: Boolean, onFlip
 }
 
 /**
- * The title, then "Artist · Album" on one line, 48 dp tall to touch: each tag opens its page with a press tint, in the
- * secondary ink and without an underline; a missing tag shows its placeholder ("No artist", "No album") in the quieter
- * ink and does nothing ([metaLine]). A song that is not on the phone says so.
+ * The title, Share on its left and Send to a friend on its right for a song of the library (user feedback 2026-11-25,
+ * items 85 and 122, placement B: one tap each, as the "⋯" has them; Share asks Song or Lyrics first for a song with
+ * lyrics to share, [lyricsShare]), then "Artist · Album" on one line, 48 dp tall to touch: each tag opens its page with
+ * a press tint, in the secondary ink and without an underline; a missing tag shows its placeholder ("No artist", "No
+ * album") in the quieter ink and does nothing ([metaLine]). A song that is not on the phone says so.
  */
 @Composable
-private fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, onChapters: () -> Unit) {
+private fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, lyricsShare: LyricsShare?, onRoute: (PlayerRoute) -> Unit, onChapters: () -> Unit) {
     val nav = LocalNavigator.current
     val song = ui.song
-    Text(
-        // A book: the chapter playing, else the book's title (BooksScreen.kt).
-        book?.let { now -> if (now.chapter >= 0) chapterTitle(now.chapters, now.chapter) else now.book.title }
-            ?: shownTitle(ui, settings),
-        style = MaterialTheme.typography.headlineSmall,
-        textAlign = TextAlign.Center,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-    )
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        // The next song closes Share's small menu, so it never offers lyrics the new song may not have.
+        if (song != null) {
+            key(ui.item.uid) {
+                ShareChoice(lyricsShare != null, onSong = { onRoute(PlayerRoute.SHARE) }, onLyrics = { onRoute(PlayerRoute.SHARE_LYRICS) }) { tap ->
+                    ChromeIconButton(R.drawable.ic_share, stringResource(R.string.share), tap, size = TOUCH)
+                }
+            }
+        }
+        Text(
+            // A book: the chapter playing, else the book's title (BooksScreen.kt).
+            book?.let { now -> if (now.chapter >= 0) chapterTitle(now.chapters, now.chapter) else now.book.title }
+                ?: shownTitle(ui, settings),
+            style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (song != null) ChromeIconButton(R.drawable.ic_send, stringResource(R.string.huddle_send), { onRoute(PlayerRoute.SEND) }, size = TOUCH)
+    }
     Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = TOUCH)) {
         val opened = ui.opened
         if (song == null && opened != null && (opened.artist != null || opened.album != null)) {
@@ -1464,6 +1920,18 @@ private val MetaStyle = body(15f, 22)
 
 /** The player's top bar: the chevron, "From ...", and "⋯". */
 private val PLAYER_BAR = 64.dp
+
+/** The Next strip at the player's foot (.uphint): a slim hint, a handle over one small line. */
+private val NEXT_STRIP = 26.dp
+
+/** How much the player shrinks back behind the queue open (.pbody, 6%). */
+internal const val QUEUE_BEHIND_SHRINK = 0.06f
+
+/** The queue's panel's room from the status bar, the screen's sides and the navigation bar (.qpanel, 8 px). */
+private val QUEUE_GAP = 8.dp
+
+/** The Next strip's line (.uphint .nx, 12/16, Medium). */
+private val NextStyle = body(12f, 16, 500)
 
 /** The backdrop's height, as a share of the player's: by there the glow has faded into the page. */
 private const val BACKDROP_SHARE = 0.6f
