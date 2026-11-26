@@ -607,7 +607,7 @@ class CampTest {
         runCurrent()
         val ask = net.signals(CampSignalType.ASK_SKIP).single().message as Message.CampSignal
         assertEquals(net["kit"].view.state!!.seq, ask.seq)
-        assertEquals(CampAsk("f-kit", "kit", ask.seq!!), net["wren"].view.asking)
+        assertEquals(CampAsk("f-kit", "kit", ask.seq!!, CampSong(lantern, "h-lantern")), net["wren"].view.asking)
         assertEquals(listOf<CampSaid>(CampSaid.AsksToSkip("kit")), net["wren"].said)
         advanceTimeBy(10_500)
         assertNull(net["wren"].view.asking)
@@ -980,12 +980,14 @@ class CampTest {
         net["wren"].player.mine = mapOf("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
         assertTrue(kit.camp.add(tinRoof))
         runCurrent()
-        assertEquals(mapOf(ferry to "kit"), net["wren"].view.addedBy)
+        // By the song's hash (a handed-over timeline's rows) and by the host's own copy (its own queue's rows), whatever
+        // tags the member's copy has.
+        assertEquals(mapOf("h-tin" to "kit", "/storage/emulated/0/Music/Mine/Tin Roof.mp3" to "kit"), net["wren"].view.addedBy)
         net["wren"].camp.end()
         runCurrent()
         net["wren"].player.now = playing
         assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
-        assertEquals(emptyMap<CardSong, String>(), net["wren"].view.addedBy)
+        assertEquals(emptyMap<String, String>(), net["wren"].view.addedBy)
     }
 
     @Test
@@ -1005,6 +1007,55 @@ class CampTest {
         // The next states do not list it again.
         advanceTimeBy(16_000)
         assertEquals(emptyMap<String, SongRef>(), kit.view.duplicates)
+    }
+
+    @Test
+    fun `an ask to skip is for the song asked about, gone once another plays, so Skip no longer skips`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val host = net["wren"]
+        net["kit"].camp.askSkip()
+        runCurrent()
+        assertEquals(CampSong(lantern, "h-lantern"), host.view.asking!!.song)
+        // The host's song moves on by itself before it answers.
+        host.player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")))
+        host.camp.changed()
+        advanceTimeBy(200)
+        assertNull(host.view.asking)
+        host.camp.answerSkip(true)
+        assertTrue(host.player.controls.isEmpty())
+        // The song ends with no new state yet (5 s left when asked): Skip does not skip the next one either.
+        host.player.now = playing.copy(positionMs = 195_000)
+        host.camp.changed()
+        advanceTimeBy(200)
+        net["kit"].camp.askSkip()
+        runCurrent()
+        advanceTimeBy(6_000)
+        assertNotNull(host.view.asking)
+        host.camp.answerSkip(true)
+        assertTrue(host.player.controls.isEmpty())
+        assertNull(host.view.asking)
+    }
+
+    @Test
+    fun `Listen on my own, Play just for me and Ask to skip say whether they did anything, never before a join or after the end`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val kit = net["kit"]
+        // Rook was never invited.
+        assertFalse(net["rook"].camp.stepOut(StepOut.OWN))
+        assertFalse(net["rook"].camp.askSkip())
+        assertTrue(kit.camp.askSkip())
+        assertTrue(kit.camp.stepOut(StepOut.PAUSED))
+        // Play just for me while paused: own music, which Play then keeps (no rejoin).
+        assertTrue(kit.camp.stepOut(StepOut.OWN))
+        kit.camp.played()
+        runCurrent()
+        assertEquals(CampPhase.STEPPED_OUT, kit.view.phase)
+        assertEquals(StepOut.OWN, kit.view.away)
+        net["wren"].camp.end()
+        runCurrent()
+        assertEquals(CampPhase.ENDED, kit.view.phase)
+        assertFalse(kit.camp.stepOut(StepOut.OWN))
+        assertFalse(kit.camp.askSkip())
     }
 
     private companion object {

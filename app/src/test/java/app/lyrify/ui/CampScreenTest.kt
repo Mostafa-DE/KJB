@@ -121,6 +121,22 @@ class CampScreenTest {
     }
 
     @Test
+    fun `a seek in a Camp moves the Camp from where it is, whatever this phone's own player shows, and stays in its song`() {
+        // The Camp is 90 s into Paper Lantern (200 s long).
+        val live = state()
+        // Paused just for this phone at 30 s: back 10 s is 80 s on the Camp, not 20 s.
+        assertEquals(80_000L, campSeek(live, 91_000, fromMs = 30_000, toMs = 20_000))
+        // Following the Camp: the bar's own place is the Camp's.
+        assertEquals(150_000L, campSeek(live, 91_000, fromMs = 90_000, toMs = 150_000))
+        // Forward 30 s near the end stops at its end; back past the start at 0.
+        assertEquals(200_000L, campSeek(live, 191_000, fromMs = 190_000, toMs = 220_000))
+        assertEquals(0L, campSeek(live, 6_000, fromMs = 30_000, toMs = 20_000))
+        // Paused for everyone, the Camp stands where it paused.
+        assertEquals(10_000L, campSeek(state(playing = false), 91_000, fromMs = 0, toMs = 10_000))
+        assertNull(campSeek(live.copy(song = null, hash = null), 91_000, fromMs = 0, toMs = 10_000))
+    }
+
+    @Test
     fun `Library's card shows an invite under 6 hours old, Rejoin after you left, the host's own Camp, and the Camp you are in`() {
         val now = 50_000_000L
         val invite = CampInvite("camp-1", "f-kit", "kit", lantern, now - 60_000)
@@ -200,5 +216,25 @@ class CampScreenTest {
         val connection = File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText()
         assertTrue(connection.contains("if (campAsks(HuddleGraph.camp(context).view.value, source)) {"))
         assertTrue(File("src/main/java/app/lyrify/ui/AppShell.kt").readText().contains("        CampHost()\n"))
+    }
+
+    @Test
+    fun `the Camp's sheets act on the Camp as it is when tapped`() {
+        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText()
+        // Seeks go through campSeek from the Camp's place.
+        assertTrue(File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().contains("campSeek(state, camp.serverNow() ?: System.currentTimeMillis(), ui.positionAt(SystemClock.elapsedRealtime()), at)"))
+        // The Camp queue is the host's own player's only while it leads (not while the host is paused just for itself).
+        assertTrue(sheets.contains("val own = campTap(view) == CampTap.PLAYER && shown != null"))
+        // Listen on my own skips and says so only once this phone is out of the Camp; Ask to skip says so once asked.
+        assertTrue(sheets.contains("if (camp.stepOut(StepOut.OWN)) {\n                            connection.next()"))
+        assertTrue(sheets.contains("if (camp.askSkip()) toasts.show("))
+        // Play just for me steps out first, so the Play after a Pause does not rejoin the Camp.
+        assertTrue(sheets.contains("camp.stepOut(StepOut.OWN)\n                            connection.picked(play = true)"))
+        // Delete mine settles only once Move to trash went ahead; Decide later (or a cancelled trash) asks again when the
+        // Camp ends, and is remembered above the other sheets' early returns.
+        val answers = sheets.substringAfter("internal fun CampAnswerSheets(")
+        assertTrue(answers.contains("onActed = { trashing?.let(camp::settled) }"))
+        assertFalse(answers.contains("camp.settled(hash)\n            sheets.show("))
+        assertTrue(answers.indexOf("var later by rememberSaveable(campPlayer(view) || campRejoin(view))") in 0 until answers.indexOf("if (asking != null)"))
     }
 }

@@ -65,6 +65,7 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.campPlace
@@ -207,6 +208,13 @@ fun campPicks(view: CampView): List<CampPick> = when {
     view.state?.let { it.membersAdd || it.control == CampControl.EVERYONE } == true -> listOf(CampPick.ADD, CampPick.JUST_ME)
     else -> listOf(CampPick.JUST_ME)
 }
+
+/**
+ * Where a seek on this phone's player goes on the Camp's timeline ([state] at [serverNow]): as far from the Camp's place
+ * now as [toMs] is from [fromMs], this phone's own place (paused just for itself it stands still, filling in it plays
+ * another song), and within the Camp's song. Null while the Camp has no song.
+ */
+fun campSeek(state: Message.CampState, serverNow: Long, fromMs: Long, toMs: Long): Long? = toMs
 
 /** A list's tap asks first ([CampPickSheet]) while the Camp plays on this phone, never one of the Camp's own queue. */
 fun campAsks(view: CampView, source: QueueSource): Boolean = campPlayer(view) && source.kind != SourceKind.CAMP

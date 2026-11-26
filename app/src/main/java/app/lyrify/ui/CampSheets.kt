@@ -225,11 +225,11 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 checkNotNull(shown).queue.let { queue -> queue.items.drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1) }.mapIndexed { at, item ->
                     val song = shown.library?.song(item.song.path)
                     val card = song?.let(Messages::song) ?: CardSong(item.song.path.substringAfterLast('/'), null, null, 0)
-                    CampQueueRow(card, view.addedBy[card] ?: stringResource(R.string.camp_you), now = at == 0, song)
+                    CampQueueRow(card, view.addedBy[item.song.path] ?: stringResource(R.string.camp_you), now = at == 0, song)
                 }
             } else {
                 view.state?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty()) }) + state.next }.orEmpty().mapIndexed { at, next ->
-                    CampQueueRow(next.song, view.addedBy[next.song], now = at == 0, (matcher?.match(next.song) as? Match.Found)?.song)
+                    CampQueueRow(next.song, view.addedBy[next.hash], now = at == 0, (matcher?.match(next.song) as? Match.Found)?.song)
                 }
             }
             val queue = shown?.queue
