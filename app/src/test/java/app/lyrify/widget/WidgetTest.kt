@@ -40,6 +40,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.reflect.Proxy
+import kotlin.math.ceil
 
 /**
  * The home-screen widgets: what they show from the player's state, when they are updated, and what their buttons send
@@ -200,11 +201,71 @@ class WidgetTest {
 
     @Test
     fun `KJB simple is always Simple, the others Advanced on one row and Large from 170 dp`() {
-        for (height in listOf(40f, 100f, 400f)) assertEquals(GlowLayout.SIMPLE, glowLayout(simple = true, height))
-        for (height in listOf(40f, 80f, 100f, 140f, 169.9f)) assertEquals("$height", GlowLayout.ADVANCED, glowLayout(simple = false, height))
+        for (height in listOf(40f, 100f, 400f)) assertEquals(GlowLayout.SIMPLE, glowLayout(simple = true, height, fontScale = 1f))
+        for (height in listOf(80f, 100f, 140f, 169.9f)) assertEquals("$height", GlowLayout.ADVANCED, glowLayout(simple = false, height, fontScale = 1f))
         // A widget placed at 4 by 2 before 4.1.1 draws Large: the bar and as much of the queue as fits.
-        for (height in listOf(170f, 220f, 316f, 900f)) assertEquals("$height", GlowLayout.LARGE, glowLayout(simple = false, height))
+        for (height in listOf(170f, 220f, 316f, 900f)) assertEquals("$height", GlowLayout.LARGE, glowLayout(simple = false, height, fontScale = 1f))
         assertEquals(170, GlowLayout.LARGE.fromHeightDp)
+    }
+
+    @Test
+    fun `a KJB widget too short for Advanced's title over its buttons draws Simple's one row, sooner with larger text`() {
+        // Item 135 (4.1.1 r1): Advanced's Play was cut off at its bottom edge. Android's own 4 by 1 is about 51 dp tall
+        // turned sideways.
+        for (height in listOf(40f, 51f, 60f, 79f)) assertEquals("$height", GlowLayout.SIMPLE, glowLayout(simple = false, height, fontScale = 1f))
+        assertEquals(GlowLayout.ADVANCED, glowLayout(simple = false, 80f, fontScale = 1f))
+        assertEquals(GlowLayout.SIMPLE, glowLayout(simple = false, 80f, fontScale = 1.3f))
+        assertEquals(GlowLayout.ADVANCED, glowLayout(simple = false, 100f, fontScale = 1.3f))
+        assertEquals(GlowLayout.SIMPLE, glowLayout(simple = false, 100f, fontScale = 2f))
+    }
+
+    @Test
+    fun `at every height and text size the Play circle and the cover fit inside the widget, never cut off at its edge`() {
+        // Item 135: the layout math the widgets draw by, from the provider's least height up, at the phone's text sizes.
+        for (tenths in 400..2000) {
+            val height = tenths / 10f
+            for (fontScale in listOf(0.85f, 1f, 1.15f, 1.3f, 1.5f, 1.8f, 2f)) {
+                val at = "$height dp at $fontScale"
+                for (simple in listOf(true, false)) {
+                    val layout = glowLayout(simple, height, fontScale)
+                    val most = rowButtonDp(layout, height, fontScale)
+                    val play = minOf(controlDp(WidgetControl.PLAY, layout), most)
+                    when (layout) {
+                        GlowLayout.SIMPLE -> {
+                            assertTrue(at, play <= height - 2 * ROW_MARGIN_MIN_DP)
+                            assertTrue(at, glowCoverDp(layout, height) <= height - 2 * ROW_MARGIN_MIN_DP)
+                        }
+                        GlowLayout.ADVANCED -> {
+                            val column = advancedColumnDp(height, fontScale)
+                            // The column fits the widget, the cover fits beside it, and the title and the row fit in it.
+                            assertTrue(at, column <= height - 2 * ROW_MARGIN_MIN_DP)
+                            assertTrue(at, glowCoverDp(layout, height) <= height - 2 * ROW_MARGIN_MIN_DP)
+                            assertTrue(at, ceil(WORDS_DP * fontScale).toInt() + play <= column)
+                            assertTrue(at, play >= ROW_BUTTON_MIN_DP)
+                        }
+                        GlowLayout.LARGE -> assertEquals(at, controlDp(WidgetControl.PLAY, layout), play)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `Advanced keeps the mockup's sizes at 100 dp, and its buttons give way on a shorter row`() {
+        // The mockup: an 80 dp cover, the title over a row with a 42 dp Play.
+        assertEquals(80, glowCoverDp(GlowLayout.ADVANCED, 100f))
+        assertEquals(42, rowButtonDp(GlowLayout.ADVANCED, 100f, fontScale = 1f))
+        assertEquals(42, rowButtonDp(GlowLayout.ADVANCED, 160f, fontScale = 1f))
+        // Shorter: the row's buttons shrink to fit under the title, Play last, never below the other buttons' 32.
+        assertEquals(42, rowButtonDp(GlowLayout.ADVANCED, 90f, fontScale = 1f))
+        assertEquals(32, rowButtonDp(GlowLayout.ADVANCED, 80f, fontScale = 1f))
+        // Larger text takes more of the column, which grows to what it needs as far as the widget lets it.
+        assertEquals(92, advancedColumnDp(100f, fontScale = 1.3f))
+        assertEquals(40, rowButtonDp(GlowLayout.ADVANCED, 100f, fontScale = 1.3f))
+        // Simple's one row: its buttons as tall as the widget less a little room, Play's 44 from 52 dp up.
+        assertEquals(44, minOf(controlDp(WidgetControl.PLAY, GlowLayout.SIMPLE), rowButtonDp(GlowLayout.SIMPLE, 52f, fontScale = 1f)))
+        assertEquals(32, rowButtonDp(GlowLayout.SIMPLE, 40f, fontScale = 1f))
+        assertEquals(43, rowButtonDp(GlowLayout.SIMPLE, 51f, fontScale = 1f))
     }
 
     @Test
@@ -213,7 +274,9 @@ class WidgetTest {
         assertEquals(80, glowCoverDp(GlowLayout.ADVANCED, 100f))
         assertEquals(70, glowCoverDp(GlowLayout.ADVANCED, 90f))
         assertEquals(54, glowCoverDp(GlowLayout.SIMPLE, 74f))
-        assertEquals(40, glowCoverDp(GlowLayout.ADVANCED, 40f))
+        // Shorter than the least cover and its room: the cover is the widget's height less a little room (item 135).
+        assertEquals(40, glowCoverDp(GlowLayout.SIMPLE, 48f))
+        assertEquals(32, glowCoverDp(GlowLayout.SIMPLE, 40f))
         assertEquals(64, glowCoverDp(GlowLayout.LARGE, 170f))
         assertEquals(64, glowCoverDp(GlowLayout.LARGE, 600f))
     }

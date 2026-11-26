@@ -372,7 +372,7 @@ class SimpleWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) = provideGlow(context, simple = true)
 }
 
-/** "KJB", placed at 4×1: Advanced on one row, Large taller ([glowLayout]), as "KJB large"'s. */
+/** "KJB", placed at 4×1: Advanced on one row, Simple's one row when too short for it, Large taller ([glowLayout]), as "KJB large"'s. */
 class SmallWidget : GlanceAppWidget() {
     override val stateDefinition: GlanceStateDefinition<*>? = null
 
@@ -415,7 +415,7 @@ private suspend fun GlanceAppWidget.provideGlow(context: Context, simple: Boolea
     provideContent {
         val shown by Widgets.shown.collectAsState()
         val size = LocalSize.current
-        val layout = glowLayout(simple, size.height.value)
+        val layout = glowLayout(simple, size.height.value, LocalContext.current.resources.configuration.fontScale)
         val look = shown.look
         val ink = inkOf(look)
         when (val state = shown.state) {
@@ -510,12 +510,14 @@ private fun backdrop(ink: WidgetInk, glowCorners: Boolean): GlanceModifier = whe
  * The song playing in [layout] on a widget [widthDp] by [heightDp], in [look]: its background picture over the whole
  * widget ([glow]: the glow, or the faint tint; none when there is none), faded by the transparency; the sharp [cover] on
  * the left when the cover is on (KJB's default cover's drawable when null); the words and buttons as [widgetControls]
- * fits them.
+ * fits them, no button taller than the row has room for ([rowButtonDp]).
  */
 @Composable
 private fun Playing(state: WidgetState.Loaded, layout: GlowLayout, widthDp: Float, heightDp: Float, look: WidgetSettings, ink: WidgetInk, glow: Bitmap?, cover: Bitmap?) {
     val context = LocalContext.current
     val controls = widgetControls(state, layout, widthDp, heightDp, look)
+    val fontScale = context.resources.configuration.fontScale
+    val most = rowButtonDp(layout, heightDp, fontScale)
     val solid = 1f - look.transparency / 100f
     Box(modifier = frame(context).then(backdrop(ink, glowCorners = glow != null && !tinted(look)))) {
         if (glow != null) {
@@ -531,24 +533,26 @@ private fun Playing(state: WidgetState.Loaded, layout: GlowLayout, widthDp: Floa
                 Words(state, ink, GlanceModifier.defaultWeight().padding(horizontal = layout.gapDp.dp))
                 controls.row.forEachIndexed { i, control ->
                     if (i > 0) Spacer(GlanceModifier.width(CONTROL_GAP_DP.dp))
-                    Control(control, state, layout, ink)
+                    Control(control, state, layout, ink, most)
                 }
             }
             GlowLayout.ADVANCED -> Row(
-                modifier = GlanceModifier.fillMaxSize().padding(start = layout.paddingDp.dp, top = ROW_MARGIN_DP.dp, end = ROW_END_DP.dp, bottom = ROW_MARGIN_DP.dp),
+                modifier = GlanceModifier.fillMaxSize().padding(start = layout.paddingDp.dp, end = ROW_END_DP.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (look.cover) {
                     SharpCover(cover, coverDp, layout)
                     Spacer(GlanceModifier.width(layout.gapDp.dp))
                 }
-                Column(modifier = GlanceModifier.defaultWeight().height(maxOf(coverDp, MIN_COVER_DP).dp)) {
-                    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Words(state, ink, GlanceModifier.defaultWeight())
-                        controls.top.forEach { Control(it, state, layout, ink) }
+                Column(modifier = GlanceModifier.defaultWeight().height(advancedColumnDp(heightDp, fontScale).dp)) {
+                    // The title over the room the row leaves: should a phone's font run taller, its artist gives way, never Play (item 135).
+                    Box(modifier = GlanceModifier.defaultWeight().fillMaxWidth()) {
+                        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Words(state, ink, GlanceModifier.defaultWeight())
+                            controls.top.forEach { Control(it, state, layout, ink, most) }
+                        }
                     }
-                    Spacer(GlanceModifier.defaultWeight())
-                    Spread(controls.row, state, layout, ink)
+                    Spread(controls.row, state, layout, ink, most)
                 }
             }
             GlowLayout.LARGE -> Column(modifier = GlanceModifier.fillMaxSize().padding(layout.paddingDp.dp)) {
@@ -559,7 +563,7 @@ private fun Playing(state: WidgetState.Loaded, layout: GlowLayout, widthDp: Floa
                     }
                     Column(modifier = GlanceModifier.defaultWeight()) {
                         Words(state, ink, GlanceModifier.fillMaxWidth())
-                        Spread(controls.row, state, layout, ink)
+                        Spread(controls.row, state, layout, ink, most)
                     }
                 }
                 Spacer(GlanceModifier.height(layout.gapDp.dp))
@@ -578,13 +582,13 @@ private fun Words(state: WidgetState.Loaded, ink: WidgetInk, modifier: GlanceMod
     }
 }
 
-/** A row of buttons across the room it has, with even room between them. */
+/** A row of buttons across the room it has, with even room between them, none taller than [mostDp]. */
 @Composable
-private fun Spread(controls: List<WidgetControl>, state: WidgetState.Loaded, layout: GlowLayout, ink: WidgetInk) {
+private fun Spread(controls: List<WidgetControl>, state: WidgetState.Loaded, layout: GlowLayout, ink: WidgetInk, mostDp: Int) {
     Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         controls.forEachIndexed { i, control ->
             if (i > 0) Spacer(GlanceModifier.defaultWeight())
-            Control(control, state, layout, ink)
+            Control(control, state, layout, ink, mostDp)
         }
     }
 }
@@ -648,13 +652,14 @@ private fun opening(context: Context, destination: String): Intent = Intent(cont
     .putExtra(EXTRA_DESTINATION, destination)
 
 /**
- * One of the widget's buttons, [controlDp] on [layout]: the session's ([Transport]), the heart, Queue (KJB opened on the
- * page of the queue playing), or Add to playlist (KJB's small window over the home screen, [WidgetAddActivity]).
+ * One of the widget's buttons, [controlDp] on [layout] or [mostDp] where its row has less room ([rowButtonDp]): the
+ * session's ([Transport]), the heart, Queue (KJB opened on the page of the queue playing), or Add to playlist (KJB's
+ * small window over the home screen, [WidgetAddActivity]).
  */
 @Composable
-private fun Control(control: WidgetControl, state: WidgetState.Loaded, layout: GlowLayout, ink: WidgetInk) {
+private fun Control(control: WidgetControl, state: WidgetState.Loaded, layout: GlowLayout, ink: WidgetInk, mostDp: Int) {
     val context = LocalContext.current
-    val size = controlDp(control, layout).dp
+    val size = minOf(controlDp(control, layout), mostDp).dp
     when (control) {
         WidgetControl.LOVE -> Heart(state, size, ink)
         WidgetControl.QUEUE -> state.queue?.let { queue ->
@@ -752,7 +757,8 @@ private fun Empty(layout: GlowLayout, widthDp: Float, heightDp: Float, look: Wid
             Text(context.getString(R.string.playing_idle), style = TextStyle(color = ink.soft, fontSize = 13.sp), maxLines = 1)
         }
         widgetControls(WidgetState.Empty, layout, widthDp, heightDp, look).row.forEach { control ->
-            widgetButton(control, WidgetState.Empty)?.let { Transport(it, controlDp(control, layout).dp, ink) }
+            // One row at every size: Play as tall as the widget less a little room at most (item 135).
+            widgetButton(control, WidgetState.Empty)?.let { Transport(it, minOf(controlDp(control, layout), heightDp.toInt() - 2 * ROW_MARGIN_MIN_DP).dp, ink) }
         }
     }
 }

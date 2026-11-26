@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.min
 
@@ -157,8 +158,8 @@ fun widgetStates(
 
 /**
  * The widget's sizes (the mockup the user chose, handoff/widget/preview-widget-v1.html, style A): "KJB simple" at 3 by 1
- * draws [SIMPLE] whatever its size; "KJB" and "KJB large" draw [ADVANCED] on one row and [LARGE] from [LARGE]'s
- * [fromHeightDp] on ([glowLayout]). [coverDp] and [coverCornerDp] are the sharp cover's slot, [gapDp] the room after it,
+ * draws [SIMPLE] whatever its size; "KJB" and "KJB large" draw [ADVANCED] on one row ([SIMPLE] on a row too short
+ * for it) and [LARGE] from [LARGE]'s [fromHeightDp] on ([glowLayout]). [coverDp] and [coverCornerDp] are the sharp cover's slot, [gapDp] the room after it,
  * [paddingDp] the margin around it all, and [shapeWidthDp] by [shapeHeightDp] the shape its background is made for: a
  * widget of that size on a 390 dp phone.
  */
@@ -173,22 +174,59 @@ enum class GlowLayout(val fromHeightDp: Int, val coverDp: Int, val coverCornerDp
     LARGE(fromHeightDp = 170, coverDp = 64, coverCornerDp = 14, gapDp = 10, paddingDp = 12, shapeWidthDp = 366, shapeHeightDp = 316),
 }
 
-/** The layout a widget [heightDp] tall draws: Simple for "KJB simple" ([simple]), else Large from its least height, Advanced below it. */
-fun glowLayout(simple: Boolean, heightDp: Float): GlowLayout = when {
+/**
+ * The layout a widget [heightDp] tall draws at the phone's text size ([fontScale]): Simple for "KJB simple" ([simple]),
+ * else Large from its least height, Advanced below it while its title and a row of buttons at least
+ * [ROW_BUTTON_MIN_DP] tall fit under one another ([rowButtonDp]), and Simple's one row on a shorter widget (item 135:
+ * Android's own 4 by 1 is about 51 dp tall turned sideways).
+ */
+fun glowLayout(simple: Boolean, heightDp: Float, fontScale: Float): GlowLayout = when {
     simple -> GlowLayout.SIMPLE
     heightDp >= GlowLayout.LARGE.fromHeightDp -> GlowLayout.LARGE
-    else -> GlowLayout.ADVANCED
+    rowButtonDp(GlowLayout.ADVANCED, heightDp, fontScale) >= ROW_BUTTON_MIN_DP -> GlowLayout.ADVANCED
+    else -> GlowLayout.SIMPLE
 }
 
 /**
  * [layout]'s sharp cover in dp on a widget [heightDp] tall: the mockup's size, smaller on a one-row widget shorter than
- * it with [ROW_MARGIN_DP] above and below, at least [MIN_COVER_DP]. Large's bar never changes.
+ * it with [ROW_MARGIN_DP] above and below, at least [MIN_COVER_DP], and never more than the widget less
+ * [ROW_MARGIN_MIN_DP] above and below. Large's bar never changes.
  */
 fun glowCoverDp(layout: GlowLayout, heightDp: Float): Int =
-    if (layout == GlowLayout.LARGE) layout.coverDp else (heightDp.toInt() - 2 * ROW_MARGIN_DP).coerceIn(MIN_COVER_DP, layout.coverDp)
+    if (layout == GlowLayout.LARGE) layout.coverDp else (heightDp.toInt() - 2 * ROW_MARGIN_DP).coerceIn(MIN_COVER_DP, layout.coverDp).coerceAtMost(heightDp.toInt() - 2 * ROW_MARGIN_MIN_DP)
 
 /** The margin above and below a one-row widget's cover. */
 const val ROW_MARGIN_DP: Int = 10
+
+/** The least room a one-row widget keeps above and below its cover, its title and its buttons on a short row. */
+const val ROW_MARGIN_MIN_DP: Int = 4
+
+/** Advanced's title and artist, one line each at 15 and 13 sp: about 38 dp at the usual text size, with room for a phone's own font. */
+const val WORDS_DP: Int = 40
+
+/** The least a short Advanced row shrinks its buttons to, the size of the buttons other than Play, Previous and Next. */
+const val ROW_BUTTON_MIN_DP: Int = 32
+
+/**
+ * Advanced's column beside its cover, its title over its row of buttons, in dp on a widget [heightDp] tall at the
+ * phone's text size ([fontScale]): as tall as the cover, or as the title and a full-size Play need when that is more,
+ * never more than the widget less [ROW_MARGIN_MIN_DP] above and below (item 135).
+ */
+fun advancedColumnDp(heightDp: Float, fontScale: Float): Int =
+    maxOf(glowCoverDp(GlowLayout.ADVANCED, heightDp), ceil(WORDS_DP * fontScale).toInt() + controlDp(WidgetControl.PLAY, GlowLayout.ADVANCED))
+        .coerceAtMost(heightDp.toInt() - 2 * ROW_MARGIN_MIN_DP)
+
+/**
+ * The tallest a button of [layout]'s row may be on a widget [heightDp] tall at the phone's text size ([fontScale]), so
+ * that none is cut off at the widget's edge (item 135): Simple's one row the widget less [ROW_MARGIN_MIN_DP] above and
+ * below; Advanced's row what its column ([advancedColumnDp]) leaves under the title; Large's bar never changes. A button
+ * is drawn at its own size ([controlDp]) or this, whichever is less.
+ */
+fun rowButtonDp(layout: GlowLayout, heightDp: Float, fontScale: Float): Int = when (layout) {
+    GlowLayout.SIMPLE -> heightDp.toInt() - 2 * ROW_MARGIN_MIN_DP
+    GlowLayout.ADVANCED -> advancedColumnDp(heightDp, fontScale) - ceil(WORDS_DP * fontScale).toInt()
+    GlowLayout.LARGE -> controlDp(WidgetControl.PLAY, layout)
+}
 
 /** The smallest cover a short row shrinks it to. */
 const val MIN_COVER_DP: Int = 40
