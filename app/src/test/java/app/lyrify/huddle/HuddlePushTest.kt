@@ -115,6 +115,32 @@ class HuddlePushTest {
     }
 
     @Test
+    fun `KJB is in front from the moment it comes there, so a card the first sync reads shows no notification`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val (_, wrenOnJuniper) = friends(wren, juniper)
+        juniper.huddle.send(wrenOnJuniper.id, song)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        // As HuddleHost does: the hold and the sync start together, the sync may read before the hold's coroutine runs.
+        val front = wren.push.inFront()
+        wren.huddle.sync()
+        assertTrue(wren.shown.notices.isEmpty())
+        front.cancel()
+    }
+
+    @Test
+    fun `a Camp's song file is the Camp's, never a song sent to you`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val (_, wrenOnJuniper) = friends(wren, juniper)
+        val file = SongFile("audio-mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", host, 8_400_000, 9, now + 3 * 86_400_000L, key = "k".repeat(43), token = "t".repeat(43), campId = campId)
+        juniper.huddle.send(wrenOnJuniper.id, Card(CardKind.SONG, listOf(lantern), file = file))
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        wren.huddle.sync()
+        assertTrue(wren.shown.notices.isEmpty())
+    }
+
+    @Test
     fun `a Camp invite asks to join on the Camp channel, and the Camp's end takes it away, in front or not`() = runTest {
         val wren = phone("Wren")
         val juniper = phone("Juniper")

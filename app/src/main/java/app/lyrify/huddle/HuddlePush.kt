@@ -107,17 +107,16 @@ class HuddlePush(
     private val fronts = AtomicInteger(0)
 
     /**
-     * KJB is in front until the job is cancelled: friends' cards and invites show in KJB, without a notification. Each
-     * time it comes to the front the wake-up address is checked again, so one Firebase changed while KJB was away is told.
+     * KJB is in front from this call until the job is cancelled (from the call, as the sync started with it may read
+     * before the job runs): friends' cards and invites show in KJB, without a notification. Each time it comes to the
+     * front the wake-up address is checked again, so one Firebase changed while KJB was away is told.
      */
-    fun inFront(): Job = scope.launch {
+    fun inFront(): Job {
         fronts.incrementAndGet()
-        try {
+        return scope.launch {
             address(huddle.state.first())
             awaitCancellation()
-        } finally {
-            fronts.decrementAndGet()
-        }
+        }.also { it.invokeOnCompletion { fronts.decrementAndGet() } }
     }
 
     /** Keeps this phone's wake-up address made and told as Huddle's friends and address change; runs until cancelled. */
@@ -147,7 +146,8 @@ class HuddlePush(
         }
         if (fronts.get() > 0) return
         when {
-            message is Message.Share -> notices.show(PushNotice.CardSent(friend.id, friend.shownName, message.id, message.card))
+            // A Camp's song file is the Camp's to fetch (Camp.kt), not a song sent to you.
+            message is Message.Share && message.card.file?.campId == null -> notices.show(PushNotice.CardSent(friend.id, friend.shownName, message.id, message.card))
             message is Message.CampSignal && message.type == CampSignalType.INVITE ->
                 notices.show(PushNotice.CampStarted(friend.id, friend.shownName, message.campId ?: return, message.song ?: return))
         }
@@ -238,7 +238,7 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
                     .setCategory(Notification.CATEGORY_SOCIAL)
                     .setVisibility(Notification.VISIBILITY_PRIVATE)
                     // KJB as it opens, its Camp card on Library; no extra, so one PendingIntent serves every invite.
-                    .setContentIntent(PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE))
+                    .setContentIntent(PendingIntent.getActivity(context, OPEN_CAMPS, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE))
                     .addAction(
                         Notification.Action.Builder(
                             null,
@@ -325,6 +325,12 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
     companion object {
         /** A Camp invite shows 6 hours at most, as its card on Library (spec 5). */
         private const val INVITE_SHOWN_MS: Long = 6 * 60 * 60 * 1000L
+
+        /**
+         * An invite's tap, KJB as it opens: not 0, the AI's notifications' code. PendingIntents that differ in their extras
+         * only are one, so with 0 an invite would open the AI page, or the AI's notification KJB as it opens.
+         */
+        private const val OPEN_CAMPS = 9
 
         /** Huddle's three channels, made or kept as they are (the user's own changes stay). */
         fun channels(context: Context) {
