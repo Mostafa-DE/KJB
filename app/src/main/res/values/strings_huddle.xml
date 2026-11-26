@@ -311,6 +311,6 @@
     <string name="huddle_file_percent">%1$d%%</string>
     <string name="set_huddle">Huddle</string>
     <string name="set_huddle_wifi">Download received songs on Wi-Fi only</string>
-    <string name="set_huddle_wifi_on">Songs friends send wait for Wi-Fi</string>
+    <string name="set_huddle_wifi_on">Songs friends send wait for Wi-Fi. A Camp plays on any network</string>
     <string name="set_huddle_wifi_off">Songs friends send come on any network</string>
 </resources>
