@@ -78,6 +78,15 @@ class QueueStoreTest {
     }
 
     @Test
+    fun `a queue keeping a mood reads back with its seed and its mood's songs`() {
+        val book = book().moodOn()
+        val queue = book.current!!
+        val fed = book.moodAhead(queue.id, listOf(song("Glass Steps")), keep = 0)
+        assertEquals(fed.copy(jumps = 0), QueuesJson.decode(QueuesJson.encode(fed)))
+        assertEquals(queue.current!!.song.path, QueuesJson.decode(QueuesJson.encode(fed))!!.current!!.mood)
+    }
+
+    @Test
     fun `a list of suggestions is stored as picked songs with a mark, so an older KJB keeps its songs`() {
         val forYou = QueueBook().play(listOf(song("Glass Steps"), song("Copper Moon", 4)), 1, QueueSource(SourceKind.SUGGESTIONS, "for-you", "For you"), now = 5).book
         val text = QueuesJson.encode(forYou)

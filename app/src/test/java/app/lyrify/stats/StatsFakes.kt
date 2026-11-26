@@ -29,7 +29,8 @@ fun List<StoredPlay>.as310(): List<StoredPlay> = map { it.copy(play = it.play.as
  * PlaysSqlTest its SQL on the laptop): a play written again is the one of the same song and start, and keeps the most
  * time heard, its count once counted, its id hint unless a newer one is given, how it began and its time zone as first
  * written (a part the first write lacked filled in by a later one), how it ended as last written, its import mark
- * once marked, and the most real minutes written (none until a write has them); with an [OpenState] it is kept as still going,
+ * once marked, the most real minutes written (none until a write has them), its seeks as last written with any, a replay
+ * once marked; with an [OpenState] it is kept as still going,
  * without one it is let go. A song's totals count its plays that counted, the last of those, and the time heard in all
  * its plays, the short ones ([LoggedPlay.isShort]) left out; its id hint is its latest play's of those. The plays heard
  * here leave out an import's and the short ones. An interaction noted again (the same time and kind) replaces the one
@@ -38,6 +39,7 @@ fun List<StoredPlay>.as310(): List<StoredPlay> = map { it.copy(play = it.play.as
 class FakePlayLog(plays: List<LoggedPlay> = emptyList(), interactions: List<Interaction> = emptyList()) : PlayLogStore {
     val plays: MutableList<LoggedPlay> = plays.toMutableList()
     val interactions: MutableList<Interaction> = interactions.toMutableList()
+    val offers: MutableList<MoodOffer> = mutableListOf()
     private val open = LinkedHashMap<Pair<String, Long>, OpenState>()
     var failing: Boolean = false
 
@@ -58,6 +60,8 @@ class FakePlayLog(plays: List<LoggedPlay> = emptyList(), interactions: List<Inte
                 end = play.end ?: old.end,
                 imported = old.imported || play.imported,
                 clockMs = listOfNotNull(old.clockMs, play.clockMs).maxOrNull(),
+                seeks = play.seeks.ifEmpty { old.seeks },
+                replay = old.replay || play.replay,
             )
         }
         plays.remove(old)
@@ -70,7 +74,10 @@ class FakePlayLog(plays: List<LoggedPlay> = emptyList(), interactions: List<Inte
     private fun firstStart(old: PlayStart?, new: PlayStart?): PlayStart? = if (old == null || new == null) {
         old ?: new
     } else {
-        old.copy(source = old.source ?: new.source, songKey = old.songKey ?: new.songKey, output = old.output ?: new.output, playlistId = old.playlistId ?: new.playlistId)
+        old.copy(
+            source = old.source ?: new.source, songKey = old.songKey ?: new.songKey, output = old.output ?: new.output, playlistId = old.playlistId ?: new.playlistId,
+            suggested = old.suggested ?: new.suggested,
+        )
     }
 
     override suspend fun all(): List<LoggedPlay>? = if (failing) null else plays.sortedBy { it.startedAt }
@@ -109,6 +116,21 @@ class FakePlayLog(plays: List<LoggedPlay> = emptyList(), interactions: List<Inte
         this.plays.removeAll { (it.song.path to it.startedAt) in gone }
         gone.forEach(open::remove)
         return true
+    }
+
+    /** An offer noted again keeps what it was first noted with, and takes an outcome when it has one. */
+    override suspend fun offer(offer: MoodOffer): Boolean {
+        if (failing) return false
+        val old = offers.firstOrNull { it.session == offer.session && it.at == offer.at && it.song == offer.song }
+        offers.remove(old)
+        offers += old?.copy(outcome = offer.outcome ?: old.outcome, outcomeAt = offer.outcomeAt ?: old.outcomeAt) ?: offer
+        return true
+    }
+
+    override suspend fun offers(from: Long?, until: Long?): List<MoodOffer>? = if (failing) {
+        null
+    } else {
+        offers.filter { (from == null || it.at >= from) && (until == null || it.at < until) }.sortedWith(compareBy({ it.at }, { it.song }))
     }
 
     override suspend fun openPlays(): List<StoredPlay> = open.map { (key, state) ->
@@ -231,6 +253,17 @@ class JdbcPlayLog(version: Int = PlaysSchema.VERSION) : PlayLogStore, AutoClosea
         }
         return true
     }
+
+    override suspend fun offer(offer: MoodOffer): Boolean {
+        update(PlaysSchema.OFFER, *PlaysSchema.offerArgs(offer))
+        return true
+    }
+
+    override suspend fun offers(from: Long?, until: Long?): List<MoodOffer> =
+        query(PlaysSchema.OFFERS, (from ?: Long.MIN_VALUE).toString(), (until ?: Long.MAX_VALUE).toString()) { rows ->
+            val row = ResultRow(rows)
+            buildList { while (rows.next()) moodOfferOf(row)?.let(::add) }
+        }
 
     override fun close() = connection.close()
 

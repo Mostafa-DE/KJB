@@ -2,6 +2,8 @@ package app.lyrify.similar
 
 import app.lyrify.suggestions.SimilarArtist
 import app.lyrify.suggestions.SimilarArtistSource
+import app.lyrify.suggestions.genreFamily
+import app.lyrify.suggestions.genreNames
 import app.lyrify.tags.HistoryEntry
 import app.lyrify.tags.SongEdit
 import app.lyrify.tags.lookup.Body
@@ -44,7 +46,8 @@ enum class Match { FOUND, NONE, AMBIGUOUS }
  * A library artist as last looked up ([at], wall-clock millis): its [name] as the library showed it, its MusicBrainz id
  * when one was [Match.FOUND] for sure, and its [neighbours], the closest first (empty: ListenBrainz has none). [failures]:
  * its own lookups that failed in a row since, [at] the last one ([SimilarRules.ownFailure]); an artist never looked up
- * before is kept as [Match.NONE] meanwhile.
+ * before is kept as [Match.NONE] meanwhile. Its [genres] (KJB 4.2): the genre words among the tags its search answer
+ * carried, the most given first, for Keep this mood's songs with no genre tag; kept through a refresh by id.
  */
 @Serializable
 data class ArtistSimilar(
@@ -54,6 +57,7 @@ data class ArtistSimilar(
     val neighbours: List<Neighbour> = emptyList(),
     val at: Long,
     val failures: Int = 0,
+    val genres: List<String> = emptyList(),
 )
 
 /**
@@ -175,6 +179,15 @@ object SimilarRules {
             artist to others.map { SimilarArtist(libraryNames[it.mbid] ?: it.name, it.score.toFloat() / closest) }
         }.toMap()
     }
+
+    /** Each of [artists] (names as the library shows them) with its genres in [memory]; one with none is left out. */
+    fun genres(memory: SimilarMemory, artists: Collection<String>): Map<String, List<String>> =
+        artists.mapNotNull { artist -> memory.artists[Names.key(artist)]?.genres?.takeIf { it.isNotEmpty() }?.let { artist to it } }.toMap()
+
+    /** Of an artist's [tags] (the most given first), the genre words ([genreFamily] knows them), at most [GENRES_KEPT]. */
+    fun genresIn(tags: List<String>): List<String> = tags.filter { tag -> genreNames(tag).any { genreFamily(it) != null } }.take(GENRES_KEPT)
+
+    private const val GENRES_KEPT = 5
 
     /** [memory] for [algorithm]: a change of algorithm drops the lists (each artist found due again) and keeps the ids. */
     fun forAlgorithm(memory: SimilarMemory, algorithm: String): SimilarMemory {
@@ -300,6 +313,8 @@ class SimilarCache(private val store: SimilarStore, private val io: CoroutineDis
     /** For each of [artists] (names as the library shows them), its similar artists ([SimilarRules.similar]). */
     override suspend fun similar(artists: Collection<String>): Map<String, List<SimilarArtist>> = SimilarRules.similar(memory(), artists)
 
+    override suspend fun genres(artists: Collection<String>): Map<String, List<String>> = SimilarRules.genres(memory(), artists)
+
     suspend fun memory(): SimilarMemory = kept ?: lock.withLock { loaded() }
 
     /** Applies [change] and saves the result, which it returns; it holds in memory even when the file could not be written. */
@@ -411,12 +426,16 @@ class SimilarLookups(
                 else -> return failed(answer)
             }
         }
+        // The genres come with the search: no request more. An id known without one keeps the genres found before.
+        var genres = before?.genres.orEmpty()
         val id = tagged
             ?: before?.mbid?.takeIf { before.match == Match.FOUND }
             ?: when (val answer = paced { musicBrainz.searchArtists(artist.name) }) {
                 is MetaAnswer.Ok -> {
                     val (match, found) = SimilarRules.match(answer.value, artist.name)
                     found ?: return Step.Unlisted(ArtistSimilar(artist.name, match, at = now()))
+                    genres = SimilarRules.genresIn(answer.value.first { it.id == found }.tags)
+                    found
                 }
                 else -> return failed(answer)
             }
@@ -429,9 +448,9 @@ class SimilarLookups(
             else -> null
         }
         return when {
-            answer is MetaAnswer.Ok -> Step.Listed(ArtistSimilar(artist.name, Match.FOUND, id, answer.value.take(SimilarRules.KEEP), now()))
+            answer is MetaAnswer.Ok -> Step.Listed(ArtistSimilar(artist.name, Match.FOUND, id, answer.value.take(SimilarRules.KEEP), now(), genres = genres))
             gone == null -> failed(answer)
-            before?.neighbours.isNullOrEmpty() -> Step.Unlisted(ArtistSimilar(artist.name, Match.FOUND, id, at = now()))
+            before?.neighbours.isNullOrEmpty() -> Step.Unlisted(ArtistSimilar(artist.name, Match.FOUND, id, at = now(), genres = genres))
             else -> Step.Gone(gone)
         }
     }

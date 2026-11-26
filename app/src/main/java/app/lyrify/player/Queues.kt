@@ -13,8 +13,11 @@ enum class Repeat { OFF, ALL, ONE }
  */
 data class QueueItem(val uid: Long, val song: SongRef, val sourceIndex: Int? = null, val playNext: Boolean = false, val suggested: Suggested? = null)
 
-/** What put a song in a queue without the user picking it: Autoplay after the queue's end, or Smart shuffle among its songs. */
-enum class Suggested { AUTOPLAY, SMART_SHUFFLE }
+/**
+ * What put a song in a queue without the user picking it: Autoplay after the queue's end, Smart shuffle among its songs,
+ * or Keep this mood after the song playing (KJB 4.2).
+ */
+enum class Suggested { AUTOPLAY, SMART_SHUFFLE, MOOD }
 
 /** The Shuffle button's steps: off, Shuffle, Smart shuffle (Smart shuffle option A, user 2026-11-22). */
 enum class ShuffleStep { OFF, SHUFFLE, SMART }
@@ -24,7 +27,9 @@ enum class ShuffleStep { OFF, SHUFFLE, SMART }
  * the list it came from ([source]), and the user's [name] for it (Rename; null shows the source and [startedAt], see
  * [queueNames]). While shuffled, [unshuffled] keeps the order before, by uid, so turning Shuffle off restores it.
  * [startedAt] is when it was made, [updatedAt] when it last played or was left, wall-clock millis. [smart]: Smart shuffle
- * is on, so suggestions are mixed in among its songs (only while shuffled).
+ * is on, so suggestions are mixed in among its songs (only while shuffled). [mood]: Keep this mood is on, from the song
+ * at that path (its seed, KJB 4.2): songs like it come right after the song playing, picked again as the user keeps or
+ * skips them.
  */
 data class Queue(
     val id: String,
@@ -37,6 +42,7 @@ data class Queue(
     val updatedAt: Long = 0,
     val startedAt: Long = 0,
     val smart: Boolean = false,
+    val mood: String? = null,
 ) {
     val shuffled: Boolean get() = unshuffled != null
 
@@ -431,6 +437,44 @@ data class QueueBook(
         val currentUid = queue.current?.uid
         val items = queue.items.flatMap { listOf(it) + coming[it.uid].orEmpty() }
         return edit(queueId) { it.copy(items = items, index = items.indexOfFirst { item -> item.uid == currentUid }.coerceAtLeast(0)) }.copy(nextUid = nextUid + wanted.size)
+    }
+
+    /**
+     * Keep this mood on [song] of a list: a new queue of that song alone, keeping its mood ([Queue.mood]), from [source]
+     * ([moodSource]); the queue left goes to Recent as from a tap.
+     */
+    fun keepMood(song: SongRef, source: QueueSource, now: Long): Switched {
+        val switched = play(listOf(song), 0, source, now)
+        val id = switched.book.currentId ?: return switched
+        return switched.copy(book = switched.book.edit(id) { it.copy(mood = song.path) })
+    }
+
+    /** Keep this mood on the song playing: its queue keeps its songs and its place, and keeps the song's mood. */
+    fun moodOn(): QueueBook {
+        val queue = current ?: return this
+        val path = queue.current?.song?.path ?: return this
+        return edit(queue.id) { it.copy(mood = path) }
+    }
+
+    /** Stop keeping the mood: the mood's songs still to come leave the queue playing, which goes on with its own. */
+    fun moodOff(): QueueBook {
+        val queue = current?.takeIf { it.mood != null } ?: return this
+        return unsuggest(queue.id, Suggested.MOOD).edit(queue.id) { it.copy(mood = null) }
+    }
+
+    /**
+     * The mood's songs to come in queue [queueId] picked again: the first [keep] of them stay (the next song is fixed), the
+     * others leave, and [songs] come after the ones kept (when none is, after the song playing and the Play next songs
+     * still waiting), none the queue holds.
+     */
+    fun moodAhead(queueId: String, songs: List<SongRef>, keep: Int): QueueBook {
+        val queue = queue(queueId) ?: return this
+        val coming = queue.items.drop(queue.index + 1).filter { it.suggested == Suggested.MOOD }
+        val kept = coming.take(keep)
+        val book = removeUids(queueId, coming.drop(keep).map { it.uid })
+        // With none kept, after the Play next songs still waiting, as Play next puts its own.
+        val after = kept.lastOrNull()?.uid ?: queue.items.drop(queue.index).takeWhile { it === queue.current || it.playNext }.lastOrNull()?.uid ?: return book
+        return book.suggest(queueId, songs.map { after to it }, Suggested.MOOD)
     }
 
     /** The suggestions marked [by] still to come in queue [queueId] leave it; the song playing stays, even one of them. */

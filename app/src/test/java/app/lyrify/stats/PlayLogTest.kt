@@ -135,9 +135,10 @@ class PlayLogTest {
     @Test
     fun `an upgrade leaves out the columns a table has already, and adds those it lacks`() {
         val added = PlaysSchema.upgrade(2, PlaysSchema.VERSION).filter { it.startsWith("ALTER ") }
-        assertEquals(11, added.size)
+        // Steps 3, 4, 7 and 8 (seeks, replay, suggested: KJB 4.2) add 14 columns.
+        assertEquals(14, added.size)
         // A file a newer KJB left, then 3.1.0 kept: every column there, so no column is added twice.
-        val all = setOf("path", "started_at", "started_by", "source", "shuffled", "zone_offset_min", "song_key", "ended_how", "ended_at_ms", "imported", "clock_ms", "output", "playlist_id")
+        val all = setOf("path", "started_at", "started_by", "source", "shuffled", "zone_offset_min", "song_key", "ended_how", "ended_at_ms", "imported", "clock_ms", "output", "playlist_id", "seeks", "replay", "suggested")
         assertEquals(PlaysSchema.upgrade(2, PlaysSchema.VERSION) - added.toSet(), PlaysSchema.upgrade(2, PlaysSchema.VERSION) { if (it == "plays") all else emptySet() })
         // One column there: only the others are added.
         assertEquals(PlaysSchema.upgrade(2, PlaysSchema.VERSION).filterNot { it.contains(" song_key ") }, PlaysSchema.upgrade(2, PlaysSchema.VERSION) { if (it == "plays") setOf("song_key") else emptySet() })

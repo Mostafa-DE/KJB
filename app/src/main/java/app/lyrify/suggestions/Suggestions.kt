@@ -15,6 +15,8 @@ import app.lyrify.library.SongRef
 import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.Queue
+import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueItem
 import app.lyrify.player.Repeat
 import app.lyrify.player.ServicePart
 import app.lyrify.player.ShuffleStep
@@ -26,20 +28,32 @@ import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
 import app.lyrify.similar.SimilarGraph
 import app.lyrify.stats.LoggedPlay
+import app.lyrify.stats.MoodOffer
 import app.lyrify.stats.PlayLogStore
+import app.lyrify.stats.StartedBy
 import app.lyrify.stats.StatsGraph
+import app.lyrify.stats.codeOf
 import app.lyrify.stats.dayOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -52,6 +66,8 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.ZoneId
+import java.util.Optional
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
 
 // Suggestions for the whole app: the taste kept up to date from the play log (only the new plays read), the songs the
@@ -90,6 +106,7 @@ data class HealthNow(val health: Health, val at: Long)
  * Suggestions over [log], [library] (null while it is read), the favourite songs with the date each became one
  * ([favourites]; 0 unknown) and the user's [settings]; today's For you kept in [forYouFile] (none in tests: memory only).
  * The other sources ([interactions], [similar], [friends]) add small boosts and give nothing when missing or failing.
+ * Keep this mood also reads the [playlists] (each one's songs, by its id) and the script of a song's [lyrics] when known.
  *
  * The plays are read whole once a day (a restore or an import may add old ones), and otherwise only from a while before
  * the latest one, so a play still going, written again as it closes, is read as it is now. The taste is built again
@@ -110,6 +127,8 @@ class Suggestions(
     private val similar: SimilarArtistSource = NoSimilarArtists,
     private val friends: FriendsSource = NoFriends,
     private val warn: (String) -> Unit = {},
+    private val playlists: suspend () -> Map<String, List<SongRef>> = { emptyMap() },
+    private val lyrics: (Song) -> Script? = { null },
 ) {
     private val lock = Mutex()
     private var plays: List<LoggedPlay> = emptyList()
@@ -119,6 +138,7 @@ class Suggestions(
     private var builtFrom: Pair<Library, Map<String, Long>>? = null
     private var today: TodayMix? = null
     private var checked: HealthNow? = null
+    private var alike: Pair<Taste, Likeness>? = null
 
     /** The taste now; null while the library is read or the play log was never read. */
     suspend fun taste(): Taste? = withContext(compute) { lock.withLock { current()?.second } }
@@ -230,6 +250,51 @@ class Suggestions(
         }
     }
 
+    /** Keep this mood's similarity for [taste]: built again with each taste, with the playlists and artist genres of then. */
+    private suspend fun likeness(library: Library, taste: Taste): Likeness = alike?.takeIf { it.first === taste }?.second ?: run {
+        val lists = quietly { playlists() }.orEmpty().mapValues { (_, refs) -> refs.mapNotNull { library.resolver.find(it)?.path } }
+        val genres = quietly { similar.genres(library.artists.map { it.name }) }.orEmpty()
+        Likeness(library, taste.follows, lists, taste.similar, genres, lyrics)
+    }.also { alike = taste to it }
+
+    /** What Keep this mood ranks with now: none of [inQueue] (the queue's songs), none held out. */
+    private suspend fun moodContext(library: Library, taste: Taste, inQueue: Set<String>): MoodContext =
+        MoodContext(library, likeness(library, taste), taste, inQueue + held().heldPaths(clock(), library), clock(), zone())
+
+    /**
+     * Keep this mood's [count] picks for [session] after [before] (the queue's songs up to them, the latest last), none of
+     * [inQueue] and none held out, the first at [firstSlot] of the session; none while the library is read.
+     */
+    suspend fun moodPicks(session: MoodSession, before: List<SongRef>, inQueue: Set<String>, count: Int, firstSlot: Int): List<MoodPick> = withContext(compute) {
+        lock.withLock {
+            val (library, taste) = current() ?: return@withLock emptyList()
+            val songs = before.takeLast(MOOD_BEFORE).mapNotNull { library.resolver.find(it) }
+            moodPicks(session, moodContext(library, taste, inQueue), songs, count, random, firstSlot)
+        }
+    }
+
+    /**
+     * What [play] tells a mood session that began at [since]: how it was heard, whether its song was played in the 7 days
+     * before, and a seek back; null when it says nothing, or its song is not in the library.
+     */
+    suspend fun moodEvent(play: LoggedPlay, since: Long): MoodEvent.Played? = withContext(compute) {
+        lock.withLock {
+            val (library, taste) = current() ?: return@withLock null
+            val song = library.resolver.find(play.song) ?: return@withLock null
+            val heard = heardOf(play, song.durationMs, taste.weights) ?: return@withLock null
+            val lately = taste.songs[song.path]?.times?.any { it in (since - HEARD_LATELY_MS) until since } == true
+            MoodEvent.Played(song.path, heard, lately, seekedBack(play))
+        }
+    }
+
+    /** "Change it up" for [session], none of [inQueue]; the session as it is while the library is read. */
+    suspend fun changeItUp(session: MoodSession, inQueue: Set<String>): MoodSession = withContext(compute) {
+        lock.withLock {
+            val (library, taste) = current() ?: return@withLock session
+            session.changeItUp(moodContext(library, taste, inQueue))
+        }
+    }
+
     /** "Never suggest this"; false when the settings could not be written. */
     suspend fun never(song: SongRef): Boolean = settings.update { it.copy(suggestions = it.suggestions.never(song, clock())) }
 
@@ -259,11 +324,12 @@ class Suggestions(
 
     /**
      * What suggestions add to [queue] now: under Smart shuffle, suggestions among its songs to come; with Autoplay on
-     * ([autoplay]) and Repeat off, once its last song plays, Autoplay's songs after it. A book's queue gets none. Off the
-     * main thread, even for a queue of thousands of songs.
+     * ([autoplay]) and Repeat off, once its last song plays, Autoplay's songs after it. A book's queue gets none, and a
+     * queue keeping a mood none either (Keep this mood picks its songs, [MoodKeeper]). Off the main thread, even for a
+     * queue of thousands of songs.
      */
     suspend fun feed(queue: Queue, repeat: Repeat, autoplay: Boolean): List<Feed> = withContext(compute) feed@{
-        if (queue.source.kind == SourceKind.BOOK || queue.items.isEmpty()) return@feed emptyList()
+        if (queue.source.kind == SourceKind.BOOK || queue.items.isEmpty() || queue.mood != null) return@feed emptyList()
         val library = library() ?: return@feed emptyList()
         val inQueue = queue.items.mapTo(HashSet()) { it.song.path }
         val out = ArrayList<Feed>()
@@ -342,6 +408,12 @@ class Suggestions(
 
         const val TMP: String = ".tmp"
 
+        /** Keep this mood looks at this many songs before its picks, for the artist and album rules. */
+        const val MOOD_BEFORE: Int = 10
+
+        /** A song played this long before a mood session began was heard lately: its early skip says less. */
+        const val HEARD_LATELY_MS: Long = 7 * 86_400_000L
+
         val json: Json = Json { ignoreUnknownKeys = true }
     }
 }
@@ -351,6 +423,22 @@ object SuggestionsGraph {
     // Holds the application's context only, as every graph object does.
     @SuppressLint("StaticFieldLeak")
     private var suggestions: Suggestions? = null
+
+    /**
+     * The script of a song's lyrics, from the `.lrc` beside it (at most [LRC_MAX_BYTES]), read once per song and run: none
+     * without one. Keep this mood's similarity asks it for the songs it ranks, off the main thread.
+     */
+    private fun lyricsScripts(): (Song) -> Script? {
+        val read = ConcurrentHashMap<String, Optional<Script>>()
+        return { song ->
+            read.getOrPut(song.path) {
+                val lrc = File(song.path.substringBeforeLast('.') + ".lrc")
+                Optional.ofNullable(runCatching { lrc.takeIf { it.isFile && it.length() <= LRC_MAX_BYTES }?.readText()?.let(::scriptOf) }.getOrNull())
+            }.orElse(null)
+        }
+    }
+
+    private const val LRC_MAX_BYTES: Long = 262_144
 
     /** Suggestions over `plays.db`, the library, Favourites and the settings; today's For you in app-private `files/for-you.json`. */
     @Synchronized
@@ -368,6 +456,8 @@ object SuggestionsGraph {
             similar = SimilarGraph.cache(app),
             friends = HuddleGraph.friends(app),
             warn = { Log.w(LOG_TAG, it) },
+            playlists = { playlists.state.first().playlists.associate { it.id to it.songs } },
+            lyrics = lyricsScripts(),
         )
     }.also { suggestions = it }
 }
@@ -396,6 +486,197 @@ class SuggestionsPart : ServicePart {
                     if (waiting && (!on || repeat != Repeat.OFF)) return@collectLatest core.change { it.unsuggest(queue.id, Suggested.AUTOPLAY) }
                     val feeds = suggestions.feed(queue, repeat, on)
                     if (feeds.isNotEmpty()) core.change { book -> feeds.fold(book) { fed, feed -> fed.suggest(feed.queueId, feed.songs, feed.by) } }
+                }
+        }
+    }
+
+    override fun stop() {
+        scope?.cancel()
+        scope = null
+    }
+}
+
+
+/** Keep this mood's recovery chips on the player: "More like the first song", "Change it up". */
+enum class MoodChip { FIRST_SONG, CHANGE_IT_UP }
+
+/** What the player shows of the mood kept in queue [queueId]: each of its songs' reason, by path, and whether the chips show. */
+data class MoodNow(val queueId: String, val reasons: Map<String, MoodReason>, val chips: Boolean)
+
+/** A change to the queues, made on the main thread ([app.lyrify.player.PlayerCore.change]). */
+typealias QueueChange = (QueueBook) -> QueueBook
+
+/**
+ * Keep this mood as it runs, for the queue playing that keeps one ([follow]): its session from the queue's seed, and
+ * [AHEAD] of its songs after the song playing, picked again after each play that closes ([heard], the next song fixed),
+ * a recovery chip ([chip]), and a Not now, Never or favourite ([told]). A pause of [REST_MS] or more rests the session
+ * ([MoodSession.rested]). Each song offered goes to the impression log ([log]) with its chance, and its outcome once
+ * known: how it was heard, Not now or Never, or "replaced" when it was picked again before it played. Each call gives
+ * the change to make to the queues, or null; one call at a time. Logs nothing of its own.
+ */
+class MoodKeeper(private val suggestions: Suggestions, private val log: PlayLogStore, private val clock: () -> Long) {
+    /** The session in queue [queueId] from [seed], begun [at], and what it offered: the offers waiting for an outcome, every song offered, each one's reason. */
+    private class Run(val queueId: String, val seed: String, val at: Long, var session: MoodSession) {
+        var lastAt: Long = at
+        val waiting = HashMap<String, MoodOffer>()
+        val offered = HashSet<String>()
+        val reasons = HashMap<String, MoodReason>()
+    }
+
+    private val lock = Mutex()
+    private var run: Run? = null
+    private val shown = MutableStateFlow<MoodNow?>(null)
+
+    /** The mood kept now, for the player; null when none. */
+    val now: StateFlow<MoodNow?> = shown.asStateFlow()
+
+    /** The queues changed: a session starts or ends with the queue playing's mood, and the mood's songs come when none waits. */
+    suspend fun follow(book: QueueBook): QueueChange? = lock.withLock {
+        val queue = book.current
+        val seed = queue?.mood
+        if (queue == null || seed == null) {
+            run = null
+            shown.value = null
+            return@withLock null
+        }
+        val current = run?.takeIf { it.queueId == queue.id && it.seed == seed } ?: Run(queue.id, seed, clock(), MoodSession.start(seed)).also { run = it }
+        if (coming(queue).isEmpty()) ahead(current, queue, keep = 0) else null.also { show(current) }
+    }
+
+    /** [play] of the mood's queue closed: the session learns from it, and the songs after the next one are picked again. */
+    suspend fun heard(play: LoggedPlay, book: QueueBook): QueueChange? = lock.withLock {
+        val current = run ?: return@withLock null
+        val queue = book.current?.takeIf { it.id == current.queueId && it.mood == current.seed } ?: return@withLock null
+        val path = play.song.path
+        if ((play.startedAt < current.at && path != current.seed) || queue.items.none { it.song.path == path }) return@withLock null
+        val event = suggestions.moodEvent(play, current.at) ?: return@withLock null
+        val now = clock()
+        val session = if (now - current.lastAt >= REST_MS) current.session.rested() else current.session
+        val picked = play.start?.by == StartedBy.PICKED && path != current.seed && path !in current.offered
+        current.session = session.after(event.copy(picked = picked))
+        current.lastAt = now
+        current.waiting.remove(path)?.let { log.offer(it.copy(outcome = codeOf(event.heard), outcomeAt = now)) }
+        ahead(current, queue, keep = 1)
+    }
+
+    /** A recovery chip: every song to come is picked again. */
+    suspend fun chip(chip: MoodChip, book: QueueBook): QueueChange? = lock.withLock {
+        val current = run ?: return@withLock null
+        val queue = book.current?.takeIf { it.id == current.queueId } ?: return@withLock null
+        current.session = when (chip) {
+            MoodChip.FIRST_SONG -> current.session.firstSong()
+            MoodChip.CHANGE_IT_UP -> suggestions.changeItUp(current.session, queue.items.mapTo(HashSet()) { it.song.path })
+        }
+        ahead(current, queue, keep = 0)
+    }
+
+    /** Not now, Never or a favourite during the session ([event]); the next song goes too when it is the one held out. */
+    suspend fun told(event: MoodEvent, book: QueueBook): QueueChange? = lock.withLock {
+        val current = run ?: return@withLock null
+        val queue = book.current?.takeIf { it.id == current.queueId } ?: return@withLock null
+        current.session = current.session.after(event)
+        val held = when (event) {
+            is MoodEvent.NotNow -> event.path to NOT_NOW
+            is MoodEvent.Never -> event.path to NEVER
+            else -> null
+        }
+        held?.let { (path, outcome) -> current.waiting.remove(path)?.let { log.offer(it.copy(outcome = outcome, outcomeAt = clock())) } }
+        ahead(current, queue, keep = if (held != null && coming(queue).firstOrNull()?.song?.path == held.first) 0 else 1)
+    }
+
+    /** The mood's songs to come in [queue]. */
+    private fun coming(queue: Queue): List<QueueItem> = queue.items.drop(queue.index + 1).filter { it.suggested == Suggested.MOOD }
+
+    /** The first [keep] of the mood's songs to come stay, the others go ("replaced"), and new picks fill up to [AHEAD]. */
+    private suspend fun ahead(current: Run, queue: Queue, keep: Int): QueueChange {
+        val coming = coming(queue)
+        val kept = coming.take(keep)
+        val now = clock()
+        coming.drop(keep).forEach { item -> current.waiting.remove(item.song.path)?.let { log.offer(it.copy(outcome = REPLACED, outcomeAt = now)) } }
+        val before = queue.items.take(queue.index + 1).map { it.song } + kept.map { it.song }
+        val first = current.session.played.count { it in current.offered } + kept.size
+        val picks = suggestions.moodPicks(current.session, before, queue.items.mapTo(HashSet()) { it.song.path }, AHEAD - kept.size, first)
+        current.session = current.session.offered(picks)
+        picks.forEachIndexed { i, pick ->
+            val offer = MoodOffer(current.at, now, pick.song.path, first + i, pick.chance, pick.explore, codeOf(pick.reason.kind))
+            current.waiting[pick.song.path] = offer
+            current.offered += pick.song.path
+            current.reasons[pick.song.path] = pick.reason
+            log.offer(offer)
+        }
+        show(current)
+        val songs = picks.map { it.song.ref }
+        return { book -> book.moodAhead(current.queueId, songs, kept.size) }
+    }
+
+    private fun show(current: Run) {
+        shown.value = MoodNow(current.queueId, current.reasons.toMap(), current.session.chips)
+    }
+
+    private companion object {
+        /** The mood's songs kept after the song playing. */
+        const val AHEAD = 3
+
+        /** A pause this long rests the session. */
+        const val REST_MS: Long = 30 * 60_000L
+
+        const val REPLACED = "replaced"
+        const val NOT_NOW = "not_now"
+        const val NEVER = "never"
+    }
+}
+
+/** Keep this mood's keeper and the player's chips, one per process. */
+object MoodGraph {
+    private var keeper: MoodKeeper? = null
+    private val chips = MutableSharedFlow<MoodChip>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** The chips tapped on the player, for the playback service. */
+    val tapped: SharedFlow<MoodChip> = chips.asSharedFlow()
+
+    @Synchronized
+    fun keeper(context: Context): MoodKeeper = keeper ?: MoodKeeper(SuggestionsGraph.suggestions(context), StatsGraph.log(context.applicationContext), System::currentTimeMillis).also { keeper = it }
+
+    /** A recovery chip tapped on the player. */
+    fun chip(chip: MoodChip) {
+        chips.tryEmit(chip)
+    }
+}
+
+/**
+ * Keep this mood in the playback service: the keeper follows the queues, each play that closes, the chips, and new Not
+ * now, Never and favourites, one at a time on the main thread, and each change goes to the queues before the next.
+ */
+class MoodPart : ServicePart {
+    private var scope: CoroutineScope? = null
+
+    override fun start(service: PlaybackService, session: MediaLibraryService.MediaLibrarySession) {
+        val scope = partScope().also { scope = it }
+        val core = PlayerGraph.core(service)
+        val keeper = MoodGraph.keeper(service)
+        // One at a time, each change made before the next is worked out, so the song kept next is always the one coming.
+        val work = Channel<suspend () -> QueueChange?>(Channel.UNLIMITED)
+        scope.launch { for (next in work) next()?.let(core::change) }
+        scope.launch { core.book.collect { work.send { keeper.follow(core.book.value) } } }
+        scope.launch { StatsGraph.counter(service).closed.collect { play -> work.send { keeper.heard(play, core.book.value) } } }
+        scope.launch { MoodGraph.tapped.collect { chip -> work.send { keeper.chip(chip, core.book.value) } } }
+        scope.launch {
+            Lyrify.settings(service).settings.map { it.suggestions }.distinctUntilChanged().runningFold(null as Pair<SuggestionSettings, SuggestionSettings>?) { last, now ->
+                (last?.second ?: now) to now
+            }.collect { pair ->
+                val (before, after) = pair ?: return@collect
+                val was = before.never.map { it.song.path }.toSet()
+                after.never.map { it.song.path }.filter { it !in was }.forEach { path -> work.send { keeper.told(MoodEvent.Never(path), core.book.value) } }
+                val snoozed = before.notNow.map { it.song.path }.toSet()
+                after.notNow.map { it.song.path }.filter { it !in snoozed }.forEach { path -> work.send { keeper.told(MoodEvent.NotNow(path), core.book.value) } }
+            }
+        }
+        scope.launch {
+            LibraryGraph.playlists(service).state.map { state -> state.favouriteSongs.mapTo(HashSet()) { it.path } }.distinctUntilChanged()
+                .runningFold(null as Pair<Set<String>, Set<String>>?) { last, now -> (last?.second ?: now) to now }
+                .collect { pair ->
+                    val (before, after) = pair ?: return@collect
+                    (after - before).forEach { path -> work.send { keeper.told(MoodEvent.Loved(path), core.book.value) } }
                 }
         }
     }

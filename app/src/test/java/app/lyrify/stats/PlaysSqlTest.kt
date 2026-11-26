@@ -3,9 +3,11 @@ package app.lyrify.stats
 import app.lyrify.audio.OutputKind
 import app.lyrify.library.SongRef
 import app.lyrify.player.SourceKind
+import app.lyrify.player.Suggested
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -484,13 +486,74 @@ class PlaysSqlTest {
         assertEquals(sql.interactions(T0 + 1_000, T0 + 9_000), fake.interactions(T0 + 1_000, T0 + 9_000))
     }
 
+    // Seeks, replays and the suggestion behind a play; Keep this mood's offers (version 8, KJB 4.2)
+
+    @Test
+    fun `an r8 file keeps every play as it was, and gains seeks, replays, the suggestion behind a play and the offers table empty`() = runBlocking {
+        val store = store(version = 7)
+        val play = LoggedPlay(salt, T0, 200_000, counted = true, start = fromPlaylist, zoneOffsetMinutes = 180, end = PlayEnded(PlayEnd.FINISHED, 210_000), clockMs = 190_000)
+        // Written as KJB 4.1 writes it: its columns only.
+        store.update(
+            "INSERT INTO plays (path, started_at, media_id, heard_ms, counted, started_by, source, shuffled, zone_offset_min, song_key, ended_how, ended_at_ms, imported, clock_ms, " +
+                "output, playlist_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            salt.path, T0, 12, 200_000, 1, "picked", "playlist", 0, 180, picked.songKey, "finished", 210_000, 0, 190_000, "bluetooth", fromPlaylist.playlistId,
+        )
+
+        store.upgrade(7, PlaysSchema.VERSION)
+
+        assertEquals(PLAYS_310 + NEW_COLUMNS, store.columns("plays"))
+        assertEquals(OFFER_COLUMNS, store.columns("mood_offers"))
+        assertEquals(listOf(play), store.all())
+        store.upgrade(7, PlaysSchema.VERSION)
+        assertEquals(listOf(play), store.all())
+    }
+
+    @Test
+    fun `a play keeps its seeks as last written, a replay once marked, and the suggestion behind it as first written`() = runBlocking {
+        val store = store()
+        val mood = picked.copy(by = StartedBy.SUGGESTED, suggested = Suggested.MOOD)
+        store.put(LoggedPlay(salt, T0, 15_000, counted = false, start = mood, seeks = listOf(PlaySeek(10_000, 2_000, 11_000))), OpenState(210_000, 15_000, emptyList()))
+        val closed = LoggedPlay(salt, T0, 200_000, counted = true, start = mood.copy(suggested = Suggested.AUTOPLAY), seeks = listOf(PlaySeek(10_000, 2_000, 11_000), PlaySeek(90_000, 120_000, 99_000)), replay = true)
+        store.put(closed)
+        // A restore of a backup that kept less takes nothing away.
+        store.putAll(listOf(LoggedPlay(salt, T0, 200_000, counted = true, start = picked)))
+
+        val read = store.all().single()
+        assertEquals(Suggested.MOOD, read.start?.suggested)
+        assertEquals(closed.seeks, read.seeks)
+        assertTrue(read.replay)
+        assertEquals(store.all(), store.since(T0))
+    }
+
+    @Test
+    fun `seeks read leniently, a damaged one dropped`() {
+        assertEquals(listOf(PlaySeek(10_000, 2_000, 11_000), PlaySeek(5, 9, 0)), seeksOf("10000>2000@11000,junk,5>9@0,-1>4@2, 7>@1"))
+        assertEquals(emptyList<PlaySeek>(), seeksOf(null))
+        assertEquals("10000>2000@11000,5>9@0", seeksText(listOf(PlaySeek(10_000, 2_000, 11_000), PlaySeek(5, 9, 0))))
+    }
+
+    @Test
+    fun `an offer is kept once, its outcome added when it comes, read back between two times`() = runBlocking {
+        val store = store()
+        val offer = MoodOffer(session = T0, at = T0 + 5, song = salt.path, slot = 2, chance = 0.25, explore = false, reason = "kept")
+        assertTrue(store.offer(offer))
+        assertTrue(store.offer(offer.copy(chance = 0.9, outcome = "early_skip", outcomeAt = T0 + 9)))
+        // An outcome written again without one keeps it.
+        assertTrue(store.offer(offer))
+        store.offer(offer.copy(at = T0 + 20, song = ember.path, explore = true, reason = "explore"))
+
+        assertEquals(listOf(offer.copy(outcome = "early_skip", outcomeAt = T0 + 9), offer.copy(at = T0 + 20, song = ember.path, explore = true, reason = "explore")), store.offers())
+        assertEquals(listOf(offer.copy(outcome = "early_skip", outcomeAt = T0 + 9)), store.offers(T0, T0 + 10))
+    }
+
     private companion object {
         const val MUSIC: String = "/storage/emulated/0/Music/KJB test"
         const val T0: Long = 1_800_000_000_000L
 
         val PLAYS_310: Set<String> = setOf("path", "started_at", "media_id", "heard_ms", "counted")
         val OPEN_PLAYS_310: Set<String> = setOf("path", "started_at", "duration_ms", "position_ms", "spans")
-        val NEW_COLUMNS: Set<String> = setOf("started_by", "source", "shuffled", "zone_offset_min", "song_key", "ended_how", "ended_at_ms", "imported", "clock_ms", "output", "playlist_id")
+        val NEW_COLUMNS: Set<String> = setOf("started_by", "source", "shuffled", "zone_offset_min", "song_key", "ended_how", "ended_at_ms", "imported", "clock_ms", "output", "playlist_id", "seeks", "replay", "suggested")
+        val OFFER_COLUMNS: Set<String> = setOf("session", "at", "path", "slot", "chance", "explore", "reason", "outcome", "outcome_at")
         val INTERACTION_COLUMNS: Set<String> = setOf("at", "kind", "zone_offset_min", "words", "target", "target_key")
 
         /** 3.1.0's PlaysSchema.PUT. */

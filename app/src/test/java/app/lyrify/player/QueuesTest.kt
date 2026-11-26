@@ -1047,6 +1047,55 @@ class QueuesTest {
         assertFalse(off.current!!.smart)
     }
 
+    // Keep this mood (KJB 4.2)
+
+    private val mood = moodSource("Keep this mood")
+
+    @Test
+    fun `Keep this mood on a song of a list starts a queue of that song, keeping its mood, the queue before in Recent`() {
+        val before = playing(2)
+        val moved = before.keepMood(folder[1], mood, now = 9)
+        val queue = moved.book.current!!
+        assertEquals(listOf("Rips 2"), paths(queue))
+        assertEquals(folder[1].path, queue.mood)
+        assertNull(queue.current!!.suggested)
+        assertEquals(before.currentId, moved.book.recent.first())
+        assertFalse(queue.suggests(queue.current!!))
+    }
+
+    @Test
+    fun `Keep this mood on the song playing keeps its queue and its place, Stop takes the mood's songs to come out`() {
+        val on = playing(1).moodOn()
+        val queue = on.current!!
+        assertEquals(album[1].path, queue.mood)
+        assertEquals(1, queue.index)
+        val fed = on.moodAhead(queue.id, listOf(song("Glass Steps"), song("Copper Moon")), keep = 0)
+        assertEquals(listOf("Harbour Glass 1", "Harbour Glass 2", "Glass Steps", "Copper Moon", "Harbour Glass 3"), paths(fed.current).take(5))
+        assertEquals(listOf(Suggested.MOOD, Suggested.MOOD), fed.current!!.items.mapNotNull { it.suggested })
+        val off = fed.moodOff()
+        assertNull(off.current!!.mood)
+        assertEquals(paths(playing(1).current), paths(off.current))
+    }
+
+    @Test
+    fun `the mood's songs come after the Play next songs still waiting`() {
+        val on = playing(0).playNext(listOf(song("Glass Steps")), picked, now = 2)!!.book.moodOn()
+        val fed = on.moodAhead(on.currentId!!, listOf(song("Copper Moon")), keep = 0)
+        assertEquals(listOf("Harbour Glass 1", "Glass Steps", "Copper Moon", "Harbour Glass 2"), paths(fed.current).take(4))
+    }
+
+    @Test
+    fun `the mood's next song stays fixed while the songs after it are picked again`() {
+        val on = playing(0).moodOn()
+        val id = on.currentId!!
+        val first = on.moodAhead(id, listOf(song("Glass Steps"), song("Copper Moon"), song("Salt Lattice")), keep = 0)
+        val again = first.moodAhead(id, listOf(song("Ember Ledger"), song("Alder Smoke")), keep = 1)
+        assertEquals(listOf("Harbour Glass 1", "Glass Steps", "Ember Ledger", "Alder Smoke", "Harbour Glass 2"), paths(again.current).take(5))
+        // A song the queue holds already is never put in twice.
+        val twice = again.moodAhead(id, listOf(album[4]), keep = 1)
+        assertEquals(1, paths(twice.current).count { it == "Harbour Glass 5" })
+    }
+
     @Test
     fun `suggestions go right after the songs they name, marked, never a song the queue holds, never after one gone`() {
         val book = playing(0).cycleShuffle(Random(2)).cycleShuffle(Random(2))

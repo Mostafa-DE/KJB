@@ -101,6 +101,8 @@ class SongActionsTest {
         override fun addToQueue(id: String, songs: List<SongRef>): QueueAdded? = named
 
         override fun newQueue(name: String, songs: List<SongRef>, source: QueueSource?): Undo = Undo { undone += "new $name" }
+
+        override fun keepMood(song: SongRef, source: QueueSource) = Unit
     }
 
     private val roadTrip = Playlist("p1", "Road trip", listOf(lantern.ref), createdAt = 1)
@@ -110,8 +112,8 @@ class SongActionsTest {
 
     @Test
     fun `the song sheet shows every row for a song in a list, and the rows of its place, Hide and Move to trash last`() {
-        // More like this (v4) for every song, after Add to.
-        val common = listOf(SheetRow.PLAY_NEXT, SheetRow.ADD_TO, SheetRow.MORE_LIKE, SheetRow.FAVOURITE, SheetRow.LYRICS, SheetRow.MAKE_TONE, SheetRow.SHARE, SheetRow.SEND, SheetRow.SONG_INFO, SheetRow.EDIT_TAGS, SheetRow.BOOK)
+        // More like this (v4) for every song, after Add to; Keep this mood (4.2) right after it.
+        val common = listOf(SheetRow.PLAY_NEXT, SheetRow.ADD_TO, SheetRow.MORE_LIKE, SheetRow.KEEP_MOOD, SheetRow.FAVOURITE, SheetRow.LYRICS, SheetRow.MAKE_TONE, SheetRow.SHARE, SheetRow.SEND, SheetRow.SONG_INFO, SheetRow.EDIT_TAGS, SheetRow.BOOK)
         assertEquals(common + SheetRow.HIDE + SheetRow.MOVE_TO_TRASH, sheetRows(SheetPlace.List, coversTags = false, removeFromQueue = false))
         assertEquals(common + SheetRow.COVERS_TAGS + SheetRow.HIDE + SheetRow.MOVE_TO_TRASH, sheetRows(SheetPlace.List, coversTags = true, removeFromQueue = true))
         assertEquals(
@@ -131,7 +133,7 @@ class SongActionsTest {
         val rows = sheetRows(SheetPlace.Suggestion, coversTags = false, removeFromQueue = false)
         assertEquals(SUGGESTION_ROWS, rows.take(4))
         assertEquals(listOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.MORE_LIKE, SheetRow.WHY), SUGGESTION_ROWS)
-        assertEquals(listOf(SheetRow.PLAY_NEXT, SheetRow.ADD_TO, SheetRow.FAVOURITE), rows.subList(4, 7))
+        assertEquals(listOf(SheetRow.PLAY_NEXT, SheetRow.ADD_TO, SheetRow.KEEP_MOOD, SheetRow.FAVOURITE), rows.subList(4, 8))
         assertEquals(SheetRow.MOVE_TO_TRASH, rows.last())
         listOf(SheetPlace.List, SheetPlace.Playlist("p1", 0), SheetPlace.Queue("q1", 3)).forEach { place ->
             assertTrue(sheetRows(place, coversTags = true, removeFromQueue = true).none { it == SheetRow.NOT_NOW || it == SheetRow.NEVER || it == SheetRow.WHY })
@@ -273,6 +275,8 @@ class SongActionsTest {
         }
 
         override fun newQueue(name: String, songs: List<SongRef>, source: QueueSource?): Undo? = null
+
+        override fun keepMood(song: SongRef, source: QueueSource) = Unit
     }
 
     @Test

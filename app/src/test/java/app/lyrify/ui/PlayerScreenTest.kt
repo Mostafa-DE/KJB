@@ -180,11 +180,13 @@ class PlayerScreenTest {
         assertEquals(PlayerMenuRow.MOVE_TO_TRASH, all.last())
         // More like this (v4) after Go to artist, for a song of the library.
         assertEquals(PlayerMenuRow.MORE_LIKE, all[all.indexOf(PlayerMenuRow.ARTIST) + 1])
+        // Keep this mood (4.2) right after it, at the head of Playback.
+        assertEquals(PlayerMenuRow.KEEP_MOOD, all[all.indexOf(PlayerMenuRow.MORE_LIKE) + 1])
         // A song of the library with no album or artist page, no lyrics, a book's part (no tone).
         assertEquals(
             listOf(
-                PlayerMenuRow.ADD_TO, PlayerMenuRow.SHARE, PlayerMenuRow.SEND, PlayerMenuRow.MORE_LIKE, PlayerMenuRow.SPEED, PlayerMenuRow.SLEEP, PlayerMenuRow.REPEAT_PART,
-                PlayerMenuRow.BOOKMARK, PlayerMenuRow.PLAY_ON, PlayerMenuRow.EQUALIZER, PlayerMenuRow.SONG_INFO, PlayerMenuRow.MOVE_TO_TRASH,
+                PlayerMenuRow.ADD_TO, PlayerMenuRow.SHARE, PlayerMenuRow.SEND, PlayerMenuRow.MORE_LIKE, PlayerMenuRow.KEEP_MOOD, PlayerMenuRow.SPEED, PlayerMenuRow.SLEEP,
+                PlayerMenuRow.REPEAT_PART, PlayerMenuRow.BOOKMARK, PlayerMenuRow.PLAY_ON, PlayerMenuRow.EQUALIZER, PlayerMenuRow.SONG_INFO, PlayerMenuRow.MOVE_TO_TRASH,
             ),
             playerMenuRows(song = true, album = false, artist = false, tone = false, cut = false),
         )
@@ -204,7 +206,7 @@ class PlayerScreenTest {
             mapOf(
                 PlayerMenuPart.TOP to listOf(PlayerMenuRow.ADD_TO, PlayerMenuRow.SHARE, PlayerMenuRow.SEND),
                 PlayerMenuPart.GO_TO to listOf(PlayerMenuRow.ALBUM, PlayerMenuRow.ARTIST, PlayerMenuRow.MORE_LIKE),
-                PlayerMenuPart.PLAYBACK to listOf(PlayerMenuRow.SPEED, PlayerMenuRow.SLEEP, PlayerMenuRow.REPEAT_PART, PlayerMenuRow.BOOKMARK, PlayerMenuRow.BOOKMARKS, PlayerMenuRow.PLAY_ON, PlayerMenuRow.EQUALIZER),
+                PlayerMenuPart.PLAYBACK to listOf(PlayerMenuRow.KEEP_MOOD, PlayerMenuRow.SPEED, PlayerMenuRow.SLEEP, PlayerMenuRow.REPEAT_PART, PlayerMenuRow.BOOKMARK, PlayerMenuRow.BOOKMARKS, PlayerMenuRow.PLAY_ON, PlayerMenuRow.EQUALIZER),
                 PlayerMenuPart.EDIT to listOf(PlayerMenuRow.TONE, PlayerMenuRow.CUT, PlayerMenuRow.SONG_INFO),
                 PlayerMenuPart.TRASH to listOf(PlayerMenuRow.MOVE_TO_TRASH),
             ),

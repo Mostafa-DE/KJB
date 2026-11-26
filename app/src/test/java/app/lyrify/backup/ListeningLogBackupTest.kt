@@ -20,10 +20,12 @@ import app.lyrify.library.PlaylistsJson
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.SongRef
 import app.lyrify.player.SourceKind
+import app.lyrify.player.Suggested
 import app.lyrify.stats.FakePlayLog
 import app.lyrify.stats.LoggedPlay
 import app.lyrify.stats.PlayEnd
 import app.lyrify.stats.PlayEnded
+import app.lyrify.stats.PlaySeek
 import app.lyrify.stats.PlayStart
 import app.lyrify.stats.StartedBy
 import app.lyrify.ui.RestoreRow
@@ -226,6 +228,30 @@ class ListeningLogBackupTest {
         val stores = MemoryStores()
         runBlocking { RestorePlan(contents(bytes), BackupFixtures.library).apply(setOf(Section.PLAYS), stores, newId = { "new" }) }
         assertEquals(heardOn.start, stores.log.plays.single { it.startedAt == heardOn.startedAt }.start)
+    }
+
+    /** A play kept since 4.2: its seeks, a replay, and the suggestion that put it on. */
+    private val moodPlay = LoggedPlay(
+        bell.ref, T0 + 2_000_000, 190_000, counted = true,
+        start = picked.copy(by = StartedBy.SUGGESTED, suggested = Suggested.MOOD),
+        zoneOffsetMinutes = 180, end = PlayEnded(PlayEnd.FINISHED, 201_000), clockMs = 190_000,
+        seeks = listOf(PlaySeek(60_000, 0, 61_000)), replay = true,
+    )
+
+    @Test
+    fun `seeks, a replay and the suggestion behind a play go under keys of their own, only when the play kept them, and come back`() {
+        val bytes = zip(BackupFixtures.snapshot.copy(plays = plays + moodPlay))
+        val rows = (Json.parseToJsonElement(section(bytes, Section.PLAYS)).jsonObject["plays"] as JsonArray).map { it.jsonObject }
+        assertEquals(listOf(null, null, null, "60000>0@61000"), rows.map { it["seeks"]?.jsonPrimitive?.content })
+        assertEquals(listOf(null, null, null, "true"), rows.map { it["replay"]?.jsonPrimitive?.content })
+        assertEquals(listOf(null, null, null, "mood"), rows.map { it["suggested"]?.jsonPrimitive?.content })
+
+        val stores = MemoryStores()
+        runBlocking { RestorePlan(contents(bytes), BackupFixtures.library).apply(setOf(Section.PLAYS), stores, newId = { "new" }) }
+        val back = stores.log.plays.single { it.startedAt == moodPlay.startedAt }
+        assertEquals(moodPlay.start, back.start)
+        assertEquals(moodPlay.seeks, back.seeks)
+        assertTrue(back.replay)
     }
 
     @Test

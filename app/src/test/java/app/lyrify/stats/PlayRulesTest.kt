@@ -5,6 +5,7 @@ import app.lyrify.library.song
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.PlaybackSettings
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -693,6 +694,80 @@ class PlayRulesTest {
         runCurrent()
 
         assertEquals(listOf(LoggedPlay(lantern, T0, SONG_MS, counted = true, start = begun, zoneOffsetMinutes = 180, end = PlayEnded(PlayEnd.FINISHED, SONG_MS), clockMs = SONG_MS)), store.plays)
+    }
+
+    // Seeks and replays (Keep this mood's signals, KJB 4.2)
+
+    @Test
+    fun `a play keeps its seeks, each with where it went from and to and when in the play`() = runTest {
+        Lap(counter(), id = 1, start = begun).apply {
+            play(30_000)
+            seek(10_000)
+            play(20_000)
+            seek(150_000)
+            play(10_000)
+            end(how = PlayEnd.NEXT)
+        }
+        runCurrent()
+
+        assertEquals(listOf(PlaySeek(30_000, 10_000, 30_000), PlaySeek(30_000, 150_000, 50_000)), store.plays.single().seeks)
+        assertFalse(store.plays.single().replay)
+    }
+
+    @Test
+    fun `a play sent back to its start after half a minute is a replay, and so is the song picked again right after it`() = runTest {
+        val counter = counter()
+        Lap(counter, id = 1, start = begun).apply {
+            play(60_000)
+            seek(0)
+            play(SONG_MS)
+            end(how = PlayEnd.FINISHED)
+        }
+        Lap(counter, id = 2, start = begun).apply {
+            play(SONG_MS)
+            end(how = PlayEnd.FINISHED)
+        }
+        // A lap of Repeat one is the song coming on by itself, no replay.
+        Lap(counter, id = 3, start = begun.copy(by = StartedBy.AUTO)).apply {
+            play(SONG_MS)
+            end(how = PlayEnd.FINISHED)
+        }
+        runCurrent()
+
+        assertEquals(listOf(true, true, false), store.plays.sortedBy { it.startedAt }.map { it.replay })
+    }
+
+    @Test
+    fun `a song picked again right after a play of it that was paused a long while is still a replay`() = runTest {
+        val counter = counter()
+        Lap(counter, id = 1, start = begun).apply {
+            play(60_000)
+            pause()
+            play(40 * 60_000L)
+            end(how = PlayEnd.STOPPED)
+        }
+        Lap(counter, id = 2, start = begun).apply {
+            play(SONG_MS)
+            end(how = PlayEnd.FINISHED)
+        }
+        runCurrent()
+
+        assertEquals(listOf(false, true), store.plays.sortedBy { it.startedAt }.map { it.replay })
+    }
+
+    @Test
+    fun `each play closed is told as written, for Keep this mood`() = runTest {
+        val counter = counter()
+        val closed = mutableListOf<LoggedPlay>()
+        backgroundScope.launch { counter.closed.collect { closed += it } }
+        runCurrent()
+        Lap(counter, id = 1, start = begun).apply {
+            play(40_000)
+            end(how = PlayEnd.NEXT)
+        }
+        runCurrent()
+
+        assertEquals(store.plays, closed)
     }
 
     @Test

@@ -28,6 +28,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -296,6 +297,63 @@ class SuggestionsTest {
         assertTrue(smart.songs.none { (_, song) -> queue.items.any { it.song.path == song.path } })
         val fed = book.suggest(smart.queueId, smart.songs, smart.by)
         assertEquals(smart.songs.size, fed.current!!.items.count { it.suggested == Suggested.SMART_SHUFFLE })
+    }
+
+    // Keep this mood (KJB 4.2)
+
+    private fun keeper(service: Suggestions = suggestions(file = null)) = MoodKeeper(service, log, clock = { now })
+
+    private fun moodSongs(book: QueueBook) = book.current!!.let { q -> q.items.drop(q.index + 1).filter { it.suggested == Suggested.MOOD } }
+
+    @Test
+    fun `Keep this mood puts 3 songs after the song playing, each offer logged with its chance, and Autoplay and Smart shuffle leave its queue alone`() = runBlocking {
+        val service = suggestions(file = null)
+        val keeper = keeper(service)
+        val book = queueOf(1, 2, 3).moodOn()
+        val fed = keeper.follow(book)!!(book)
+
+        assertEquals(3, moodSongs(fed).size)
+        assertEquals(listOf(songs[1].path) + moodSongs(fed).map { it.song.path }, fed.current!!.items.take(4).map { it.song.path })
+        assertEquals(moodSongs(fed).map { it.song.path }, log.offers.map { it.song })
+        assertTrue(log.offers.all { it.chance > 0 && it.chance <= 1 && it.outcome == null && it.reason == "started" })
+        assertEquals(fed.current!!.id, keeper.now.value?.queueId)
+        // Full: nothing more to do; and the queue's own suggestions stay out of it, even at its last song.
+        assertNull(keeper.follow(fed))
+        val last = fed.current!!.let { q -> fed.at(q.items.last().uid, now) }
+        assertTrue(service.feed(last.current!!, Repeat.OFF, autoplay = true).isEmpty())
+    }
+
+    @Test
+    fun `a play that closes is learned from, the next song stays, the rest are picked again, and the offers say how each went`() = runBlocking {
+        val keeper = keeper()
+        val book = queueOf(1, 2, 3).moodOn()
+        val fed = keeper.follow(book)!!(book)
+        val (first, second, third) = moodSongs(fed)
+        // The seed played through; the first mood song comes on.
+        val onFirst = fed.at(first.uid, now)
+        val moved = keeper.heard(play(1, now, StartedBy.PICKED), onFirst)!!(onFirst)
+        assertEquals(second.uid, moodSongs(moved).first().uid)
+        assertEquals(3, moodSongs(moved).size)
+        assertTrue(third.song.path !in moodSongs(moved).map { it.song.path })
+        // The first mood song skipped at once.
+        val skipped = LoggedPlay(first.song, now + 1, 5_000, false, PlayStart(StartedBy.SUGGESTED, SourceKind.PICKED, false, null, suggested = Suggested.MOOD), 180, PlayEnded(PlayEnd.NEXT, 5_000))
+        keeper.heard(skipped, moved.at(second.uid, now))
+        assertEquals("early_skip", log.offers.single { it.song == first.song.path }.outcome)
+        assertEquals("replaced", log.offers.single { it.song == third.song.path }.outcome)
+    }
+
+    @Test
+    fun `More like the first song picks every song to come again, and Stop ends the session`() = runBlocking {
+        val keeper = keeper()
+        val book = queueOf(1, 2, 3).moodOn()
+        val fed = keeper.follow(book)!!(book)
+        val before = moodSongs(fed).map { it.uid }
+        val again = keeper.chip(MoodChip.FIRST_SONG, fed)!!(fed)
+        assertTrue(moodSongs(again).none { it.uid in before })
+        assertTrue(log.offers.filter { it.song in moodSongs(fed).map { item -> item.song.path } }.all { it.outcome == "replaced" })
+
+        assertNull(keeper.follow(again.moodOff()))
+        assertNull(keeper.now.value)
     }
 
     @Test
