@@ -67,6 +67,15 @@ enum class SharedWrite {
 
     /** A download's part file deleted when it did not finish (downloads/). */
     DOWNLOAD_DELETE,
+
+    /**
+     * A song file a friend sent, copied into the user's kjb folder (Music/kjb when there is none) as a hidden part file,
+     * then given a free name (4.2, huddle/SongFiles.kt). Never over another file.
+     */
+    RECEIVED_SAVE,
+
+    /** A received song's hidden part file, deleted when its save did not finish (huddle/SongFiles.kt). */
+    RECEIVED_DELETE,
 }
 
 /**

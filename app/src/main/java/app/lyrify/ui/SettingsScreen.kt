@@ -229,6 +229,13 @@ fun SettingsScreen(
                 if (ai.supported) ValueRow(R.drawable.ic_download, R.string.set_ai_download, aiDownloadText(ai.models)) { onOpen(Page.Ai) }
             }
             downloadsSettings(sections)
+            section(SettingsSection.HUDDLE, sections) {
+                // Huddle's song files follow the switch (huddle/HuddleGraph.kt): the downloads still to come move to it.
+                val wifiOnly = settings.huddle.wifiOnly
+                SwitchRow(R.drawable.ic_wifi, R.string.set_huddle_wifi, stringResource(if (wifiOnly) R.string.set_huddle_wifi_on else R.string.set_huddle_wifi_off), wifiOnly, first = true) { on ->
+                    onChange { it.copy(huddle = it.huddle.copy(wifiOnly = on)) }
+                }
+            }
             section(SettingsSection.BACKUP, sections) {
                 ActionRow(R.drawable.ic_backup, R.string.set_backup_now, first = true, onClick = backup.backUpNow)
                 ActionRow(R.drawable.ic_settings_backup_restore, R.string.set_restore, onClick = backup.restore)
@@ -646,6 +653,7 @@ private val SettingsSection.title: Int
         SettingsSection.LYRICS -> R.string.settings_lyrics
         SettingsSection.AI -> R.string.settings_ai
         SettingsSection.DOWNLOADS -> R.string.settings_downloads
+        SettingsSection.HUDDLE -> R.string.set_huddle
         SettingsSection.BACKUP -> R.string.settings_backup
         SettingsSection.ABOUT -> R.string.settings_about
     }

@@ -1,0 +1,91 @@
+package app.lyrify.player
+
+import android.content.Context
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceException
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.RecordSource
+import app.lyrify.huddle.SongFiles
+import app.lyrify.library.Song
+import app.lyrify.library.SongRef
+import java.io.FileNotFoundException
+import java.io.IOException
+
+/**
+ * A song file a friend sent that is still arriving (spec 3.5), as the player reads it: `kjbfile://<fileId>`, from the
+ * records here ([RecordSource], huddle/SongFiles.kt). A record not here yet is asked for first and waited for on the
+ * loader's thread, then an IOException, and Media3 tries again. Decrypted as the records arrive, never in Media3: its
+ * AesCipherDataSource cannot read a file with gaps (rt1).
+ */
+@OptIn(UnstableApi::class)
+class ReceivedFileDataSource(private val sources: (fileId: String) -> RecordSource?) : BaseDataSource(false) {
+    private var source: RecordSource? = null
+    private var uri: Uri? = null
+    private var position = 0L
+    private var left = 0L
+
+    override fun open(dataSpec: DataSpec): Long {
+        val fileId = dataSpec.uri.takeIf { it.scheme == SongFiles.SCHEME }?.encodedAuthority ?: throw IOException("not a song file's address")
+        transferInitializing(dataSpec)
+        val found = sources(fileId) ?: throw FileNotFoundException("song file not here")
+        if (dataSpec.position > found.size) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
+        found.hold()
+        source = found
+        uri = dataSpec.uri
+        position = dataSpec.position
+        left = if (dataSpec.length == C.LENGTH_UNSET.toLong()) found.size - position else minOf(dataSpec.length, found.size - position)
+        transferStarted(dataSpec)
+        return left
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (left == 0L) return C.RESULT_END_OF_INPUT
+        val count = (source ?: throw IOException("song file not open")).read(position, buffer, offset, minOf(length.toLong(), left).toInt())
+        if (count < 0) return C.RESULT_END_OF_INPUT
+        position += count
+        left -= count
+        bytesTransferred(count)
+        return count
+    }
+
+    override fun getUri(): Uri? = uri
+
+    override fun close() {
+        source?.let {
+            it.release()
+            source = null
+            uri = null
+            transferEnded()
+        }
+    }
+
+    class Factory(private val sources: (fileId: String) -> RecordSource?) : DataSource.Factory {
+        override fun createDataSource(): DataSource = ReceivedFileDataSource(sources)
+    }
+}
+
+/** Songs arriving, for the player: what reads them, and their tags. */
+@OptIn(UnstableApi::class)
+object ReceivedFiles {
+    /**
+     * The player's data sources (GaplessEngine): Media3's own for a file and a `content:` address, and for any other
+     * scheme its base, here KJB's for `kjbfile://`.
+     */
+    fun factory(context: Context): DataSource.Factory {
+        val app = context.applicationContext
+        return DefaultDataSource.Factory(app, ReceivedFileDataSource.Factory { fileId -> HuddleGraph.files(app).source(fileId) })
+    }
+
+    /** The player's song for [ref] when it is a song arriving (`kjbfile://`); null for any other. */
+    fun song(context: Context, ref: SongRef): Song? =
+        if (ref.path.startsWith("${SongFiles.SCHEME}://")) HuddleGraph.files(context.applicationContext).arriving.value[ref.path] else null
+}

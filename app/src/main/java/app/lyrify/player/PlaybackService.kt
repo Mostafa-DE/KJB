@@ -314,8 +314,11 @@ class PlaybackService : MediaLibraryService() {
 
     private fun find(ref: SongRef): Song? = library.value?.resolver?.find(ref)
 
-    /** A song the player plays: the library's, else a file another app opened that the library lacks (OpenedFiles). */
-    private fun playable(ref: SongRef): Song? = find(ref) ?: OpenedFiles.song(this, ref)
+    /**
+     * A song the player plays: the library's, else a file another app opened that the library lacks (OpenedFiles), else a
+     * friend's song file still arriving (ReceivedFiles).
+     */
+    private fun playable(ref: SongRef): Song? = find(ref) ?: OpenedFiles.song(this, ref) ?: ReceivedFiles.song(this, ref)
 
     /** KJB, brought back where it was (onNewIntent when it is open), showing the player. */
     private fun openPlayer(): Intent = Intent(this, MainActivity::class.java)

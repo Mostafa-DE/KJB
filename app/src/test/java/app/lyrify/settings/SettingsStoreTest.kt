@@ -126,6 +126,7 @@ class SettingsStoreTest {
         ),
         widget = WidgetSettings(theme = WidgetTheme.SYSTEM, transparency = 35, cover = false, controls = setOf(WidgetControl.SHUFFLE, WidgetControl.ADD)),
         camp = CampSettings(CampControl.EVERYONE, membersAdd = true, autoSend = false, lateMs = mapOf("bluetooth:Harbour Buds" to 180, "wired" to 20)),
+        huddle = HuddleSettings(wifiOnly = true, sendNoteSeen = true, sendFile = true),
     )
 
     // Defaults
@@ -691,7 +692,7 @@ class SettingsStoreTest {
     }
 
     @Test
-    fun `Settings' sections start with Lyrics, AI, Downloads and Backup closed and the others open`() {
+    fun `Settings' sections start with Lyrics, AI, Downloads, Huddle and Backup closed and the others open`() {
         val nav = Settings().nav
         // In the screen's order (user, 2026-11-21).
         assertEquals(
@@ -703,6 +704,8 @@ class SettingsStoreTest {
                 SettingsSection.LYRICS,
                 SettingsSection.AI,
                 SettingsSection.DOWNLOADS,
+                // Huddle's song files (4.2): Download received songs on Wi-Fi only.
+                SettingsSection.HUDDLE,
                 SettingsSection.BACKUP,
                 SettingsSection.ABOUT,
             ),
@@ -793,5 +796,13 @@ class SettingsStoreTest {
         assertEquals(phone.widget, SettingsJson.decode("""{"display":{}}""", phone)?.widget)
         val encoded = SettingsJson.encode(changed)
         assertTrue(""""widget":{"theme":"SYSTEM","transparency":35,"cover":false,"controls":["ADD","SHUFFLE"]}""" in encoded)
+    }
+
+    @Test
+    fun `Huddle's song files start on any network, the note unseen and the file not sent, and a file before 4_2 reads so`() {
+        // Item 111: any network unless Wi-Fi only; item 113: the note once; spec 3.6: the file off, then the last choice.
+        assertEquals(HuddleSettings(wifiOnly = false, sendNoteSeen = false, sendFile = false), Settings().huddle)
+        assertEquals(HuddleSettings(), SettingsJson.decode("""{"version":4,"playback":{}}""")?.huddle)
+        assertEquals(HuddleSettings(wifiOnly = true), SettingsJson.decode("""{"huddle":{"wifiOnly":true,"sendFile":"yes"}}""")?.huddle)
     }
 }

@@ -55,6 +55,8 @@ in an app store.
   it asks first. What you play is shared once a friend joins; turn it off for one friend, or Listen privately.
 - Songs and notes you send and get stay on your phone for good, a friend's plays for a year. Everything goes through
   KJB's Huddle server locked, so only your friends' phones can read it (see "What leaves your phone").
+- Send a song's own file too, 150 MB at most: it comes to your friend's KJB in the background and is saved in their
+  kjb music folder (Music/kjb when they have none). Settings > Huddle can keep those downloads to Wi-Fi.
 
 **Lyrics**
 
@@ -124,6 +126,8 @@ gets covers from the Cover Art Archive and archive.org.
   phones can open it. The server deletes it once delivered, and stores no names, songs or IP addresses; it sees your
   phone's address only while your phone talks to it. An invite link holds your name, a random number that tells
   your friends' KJB it is you (so a friend's new invite never makes them a friend twice), and any song you invite with.
+- A song file you send is locked on your phone with a key only your friends get, kept on KJB's storage for 3 days at
+  most, and deleted once your friends have it. The storage sees its size, never the song.
 - While you use KJB, it asks github.com every hour if there is a new version. KJB updates and the add-ons download from
   KJB's release page on GitHub.
 - The AI add-on downloads its models once, from Qualcomm AI Hub, GitHub and Hugging Face. The AI itself runs offline.

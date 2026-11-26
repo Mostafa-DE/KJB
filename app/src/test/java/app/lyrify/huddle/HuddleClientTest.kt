@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -318,5 +319,79 @@ class HuddleClientTest {
         assertTrue("asked before, back after", sample.sentNanos < sample.backNanos)
         assertNull(huddle.serverClock())
         assertNull(huddle.serverClock())
+    }
+    // Song files (spec 3.2, huddle-server/API.md "Song files")
+
+    @Test
+    fun `a song file is made, granted, finished, fetched, acknowledged and deleted by its routes`() = runTest {
+        val owner = "o".repeat(43)
+        val file = "F".repeat(22)
+        val huddle = client(
+            Answer(201, """{"file":"$file","parts":2,"expiresAt":9,"urls":["https://b.example/f/$file/0000?s","https://b.example/f/$file/0001?s"]}"""),
+            Answer(413, """{"error":"too_large"}"""),
+            Answer(200, """{"expiresAt":9}"""),
+            Answer(409, """{"error":"too_many_recipients"}"""),
+            Answer(404, """{"error":"gone"}"""),
+            Answer(409, """{"error":"incomplete","missing":[1],"urls":["https://b.example/f/$file/0001?t"]}"""),
+            Answer(200, "{}"),
+            Answer(200, """{"size":1048577,"parts":2,"expiresAt":9,"complete":false,"urls":["https://b.example/a","https://b.example/b"]}"""),
+            Answer(404, """{"error":"gone"}"""),
+            Answer(200, "{}"),
+            Answer(200, """{"deleted":1}"""),
+            Answer(0, fails = true),
+        )
+        val made = huddle.createFile(owner, 1_048_577, listOf(FileRecipient(box, "t".repeat(43))))
+        assertEquals(FileMade.Made(file, 2, 9, listOf("https://b.example/f/$file/0000?s", "https://b.example/f/$file/0001?s")), made)
+        assertEquals("https://$host/api/v1/files/create", opened[0].url.toString())
+        assertEquals(owner, opened[0].json().string("owner"))
+        assertEquals("1048577", opened[0].json().string("size"))
+        val recipient = (opened[0].json()["recipients"] as JsonArray).single() as JsonObject
+        assertEquals(box, recipient.string("mailbox"))
+        assertEquals("t".repeat(43), recipient.string("token"))
+        assertEquals(FileMade.Refused("too_large"), huddle.createFile(owner, 1, listOf(FileRecipient(box, "t".repeat(43)))))
+
+        assertEquals(FileGrant.GRANTED, huddle.grantFile(owner, file, FileRecipient(other, "u".repeat(43))))
+        assertEquals("https://$host/api/v1/files/grant", opened[2].url.toString())
+        assertEquals(other, opened[2].json().string("mailbox"))
+        assertEquals(file, opened[2].json().string("file"))
+        assertEquals(FileGrant.FULL, huddle.grantFile(owner, file, FileRecipient(other, "u".repeat(43))))
+        assertEquals(FileGrant.GONE, huddle.grantFile(owner, file, FileRecipient(other, "u".repeat(43))))
+
+        assertEquals(FileDone.Missing(listOf(1), listOf("https://b.example/f/$file/0001?t")), huddle.doneFile(owner, file))
+        assertEquals("https://$host/api/v1/files/done", opened[5].url.toString())
+        assertEquals(FileDone.Complete, huddle.doneFile(owner, file))
+
+        assertEquals(FileLinks.Ready(1_048_577, 2, 9, complete = false, urls = listOf("https://b.example/a", "https://b.example/b")), huddle.downloadFile(file, "t".repeat(43)))
+        assertEquals("t".repeat(43), opened[7].json().string("token"))
+        assertEquals(FileLinks.Gone, huddle.downloadFile(file, "t".repeat(43)))
+        assertTrue(huddle.ackFile(file, "t".repeat(43)))
+        assertEquals("https://$host/api/v1/files/ack", opened[9].url.toString())
+        assertTrue(huddle.deleteFile(owner, file))
+        assertEquals("https://$host/api/v1/files/delete", opened[10].url.toString())
+        assertEquals(FileLinks.NoAnswer, huddle.downloadFile(file, "t".repeat(43)))
+    }
+
+    @Test
+    fun `a part goes to the bucket's link as it is, and comes back by range, only over HTTPS`() = runTest {
+        val huddle = client(Answer(200), Answer(206, "abc"), Answer(404), Answer(0, fails = true))
+        val link = "https://songs-1a2b.storage.example/f/${"F".repeat(22)}/0000?X-Amz-Signature=abc"
+        assertEquals(200, huddle.put(link, byteArrayOf(1, 2, 3)))
+        assertEquals(link, opened[0].url.toString())
+        assertEquals("PUT", opened[0].requestMethod)
+        assertArrayEquals(byteArrayOf(1, 2, 3), opened[0].sent.toByteArray())
+        assertFalse("the link is signed for no header of KJB's", "Content-Type" in opened[0].headers)
+
+        val got = huddle.get(link, 65_552, 131_103)!!
+        assertEquals(206, got.status)
+        assertEquals("abc", got.bytes.decodeToString())
+        assertEquals("GET", opened[1].requestMethod)
+        assertEquals("bytes=65552-131103", opened[1].headers["Range"])
+        assertEquals(404, huddle.get(link, 0, 1)!!.status)
+        assertNull(huddle.get(link, 0, 1))
+
+        assertNull(huddle.put("http://songs.example/f/x/0000", byteArrayOf(1)))
+        assertNull(huddle.get("file:///data/x", 0, 1))
+        assertEquals("no connection for a link that is not HTTPS", 4, opened.size)
+        assertTrue("no link in the log", logged.none { "songs-1a2b" in it || "X-Amz" in it })
     }
 }

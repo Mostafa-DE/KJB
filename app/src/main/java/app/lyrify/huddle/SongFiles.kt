@@ -1,0 +1,1312 @@
+package app.lyrify.huddle
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.ServiceInfo
+import android.media.MediaScannerConnection
+import android.os.Environment
+import android.os.StatFs
+import android.util.Log
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import app.lyrify.LOG_TAG
+import app.lyrify.Lyrify
+import app.lyrify.R
+import app.lyrify.data.SharedWrite
+import app.lyrify.data.SharedWrites
+import app.lyrify.downloads.DownloadFolders
+import app.lyrify.dupes.AudioFile
+import app.lyrify.dupes.ContentHasher
+import app.lyrify.library.LibraryGraph
+import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
+import app.lyrify.library.SongRef
+import app.lyrify.models.inForeground
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.GeneralSecurityException
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import kotlin.concurrent.withLock
+import kotlin.coroutines.resume
+
+/**
+ * A song file's sealed form (spec 3.1): the song in records of [RECORD_BYTES], each sealed with AES-256-GCM under the
+ * file's own key, its nonce the record's index (12 bytes, big-endian) and its AAD `"kjb-file-1" || index (8 bytes) ||
+ * last (1 byte)`. A record opens only with that key, at its own place, as the last record or not: a part tampered with,
+ * records swapped, or the file cut short never opens. [PART_RECORDS] records make a part, one object in the bucket.
+ */
+object FileSeal {
+    const val RECORD_BYTES: Int = 65_536
+    /** A record sealed: its text and GCM's 16-byte tag. */
+    const val SEALED_RECORD_BYTES: Int = RECORD_BYTES + 16
+    const val PART_RECORDS: Int = 16
+
+    /** The records a song of [size] bytes takes. */
+    fun records(size: Long): Int = ((size + RECORD_BYTES - 1) / RECORD_BYTES).toInt()
+
+    /** [plain], record [index] of the song, sealed with [key]; [last] for the song's last record. */
+    fun seal(key: ByteArray, index: Int, last: Boolean, plain: ByteArray): ByteArray = cipher(Cipher.ENCRYPT_MODE, key, index, last).doFinal(plain)
+
+    /** Record [index] opened from [sealed]; null when it is not that record of the file sealed with [key]. */
+    fun open(key: ByteArray, index: Int, last: Boolean, sealed: ByteArray): ByteArray? = try {
+        cipher(Cipher.DECRYPT_MODE, key, index, last).doFinal(sealed)
+    } catch (_: GeneralSecurityException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    /** Record [index]'s length before sealing, in a song of [size] bytes. */
+    internal fun length(size: Long, index: Int): Int = minOf(RECORD_BYTES.toLong(), size - index.toLong() * RECORD_BYTES).toInt()
+
+    /** Where record [index] starts in its part, sealed. */
+    internal fun offset(index: Int): Long = (index % PART_RECORDS).toLong() * SEALED_RECORD_BYTES
+
+    private fun cipher(mode: Int, key: ByteArray, index: Int, last: Boolean): Cipher = Cipher.getInstance(AES_GCM).apply {
+        init(mode, SecretKeySpec(key, AES), GCMParameterSpec(TAG_BITS, ByteBuffer.allocate(NONCE_BYTES).putInt(0).putLong(index.toLong()).array()))
+        updateAAD(ByteBuffer.allocate(AAD.size + Long.SIZE_BYTES + 1).put(AAD).putLong(index.toLong()).put(if (last) 1 else 0).array())
+    }
+
+    private const val AES_GCM = "AES/GCM/NoPadding"
+    private const val AES = "AES"
+    private const val NONCE_BYTES = 12
+    private const val TAG_BITS = 128
+    private val AAD = "kjb-file-1".encodeToByteArray()
+}
+
+/** A friend a file goes to: the mailbox you send them messages in, and their own [token] for it. */
+data class FileRecipient(val mailbox: String, val token: String)
+
+/** What `files/create` answered. */
+sealed interface FileMade {
+    /** The server's id for the file, its parts and end, and a PUT link for each part, in order. */
+    data class Made(val file: String, val parts: Int, val expiresAt: Long, val urls: List<String>) : FileMade
+
+    /** The server's no, with its error code: too large, a daily amount used up, the bucket full. */
+    data class Refused(val error: String?) : FileMade
+
+    data object NoAnswer : FileMade
+}
+
+/** What `files/grant` answered: granted, the file gone, or its 9 recipients all taken. */
+enum class FileGrant { GRANTED, GONE, FULL, NO_ANSWER }
+
+/** What `files/done` answered. */
+sealed interface FileDone {
+    data object Complete : FileDone
+
+    /** The [parts] the bucket lacks, each with a new PUT link. */
+    data class Missing(val parts: List<Int>, val urls: List<String>) : FileDone
+
+    data object Gone : FileDone
+
+    data object NoAnswer : FileDone
+}
+
+/** What `files/download` answered. */
+sealed interface FileLinks {
+    /** A GET link per part; [complete] once the owner's upload is done (a part may still be on its way before). */
+    data class Ready(val size: Long, val parts: Int, val expiresAt: Long, val complete: Boolean, val urls: List<String>) : FileLinks
+
+    /** Ended, expired, or never this token's. */
+    data object Gone : FileLinks
+
+    data object NoAnswer : FileLinks
+}
+
+/** Huddle's server's song file routes (huddle-server/API.md "Song files"). Never throws. */
+interface FileServer {
+    suspend fun createFile(owner: String, size: Long, recipients: List<FileRecipient>): FileMade
+
+    suspend fun grantFile(owner: String, file: String, recipient: FileRecipient): FileGrant
+
+    suspend fun doneFile(owner: String, file: String): FileDone
+
+    suspend fun downloadFile(file: String, token: String): FileLinks
+
+    suspend fun ackFile(file: String, token: String): Boolean
+
+    suspend fun deleteFile(owner: String, file: String): Boolean
+}
+
+/** What a bucket's link answered: its status and its bytes. */
+class Got(val status: Int, val bytes: ByteArray)
+
+/** The bucket, through the links the server signs: a part's PUT, and a range of one by GET. Null without an answer. */
+interface Bucket {
+    suspend fun put(url: String, body: ByteArray): Int?
+
+    suspend fun get(url: String, from: Long, to: Long): Got?
+}
+
+/** Huddle as song files use it: friends, a card to one, and a Camp signal (a RESEND) at once. */
+interface FileFriends {
+    suspend fun friends(): List<Friend>
+
+    /** Sends [card] to [friendId]; false for a friend gone. */
+    suspend fun send(friendId: String, card: Card): Boolean
+
+    suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer?
+}
+
+/** The phone's parts of song files: hashing, saving into the KJB folder, room on the disk, the background jobs. */
+interface FilePhone {
+    /** The song at [path]'s audio hash, as ContentHasher.full makes it; null when it cannot be read or is not [size] long. */
+    suspend fun hash(path: String, size: Long): String?
+
+    /** [part] copied into the kjb folder ([SongFiles.kjbFolder]) as "<Artist> - <Title>.<ext>": its path; null when not saved. */
+    suspend fun save(part: File, song: CardSong, ext: String): String?
+
+    /** Whether a song of [size] bytes fits on the disk, with room to spare. */
+    fun room(size: Long): Boolean
+
+    /** The download of [fileId] as a background job, on Wi-Fi only or any network. */
+    fun receiveLater(fileId: String, wifiOnly: Boolean)
+
+    /** The upload of [fileId] as a background job. */
+    fun sendLater(fileId: String)
+
+    /** Settings > Huddle > "Download received songs on Wi-Fi only". */
+    suspend fun wifiOnly(): Boolean
+
+    /** The library's song [ref] names. */
+    suspend fun song(ref: SongRef): Song?
+}
+
+/** Where a received song file stands: waiting for its job (or Wi-Fi), arriving, saved, or not to be had. */
+enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM }
+
+/**
+ * A song file a friend sent ([friendId]; none for a Camp's, which the Camp fetches): the card's [song] and [file], where it
+ * stands, how many of its records are [got], and the path it was [saved] at.
+ */
+@Serializable
+data class IncomingFile(
+    val fileId: String,
+    val friendId: String?,
+    val song: CardSong,
+    val file: SongFile,
+    val stage: FileStage = FileStage.WAITING,
+    val got: Int = 0,
+    val saved: String? = null,
+    val at: Long = 0,
+)
+
+/** A friend's "Ask <name> to send it again" ([CampSignalType.RESEND]) for the song file [fileId], [song] of [hash]. */
+@Serializable
+data class ResendAsk(val friendId: String, val song: CardSong, val hash: String, val fileId: String, val at: Long)
+
+/** How a send went: sent (or under way), too big, the file not readable, or the server's no or none. */
+enum class SendAnswer { SENT, TOO_BIG, NOT_READ, REFUSED, NO_ANSWER }
+
+/** How a background job's run went: done, to be tried again, or over for good. */
+enum class FileStep { DONE, RETRY, FAILED }
+
+/** A song file as the player reads it ([app.lyrify.player.ReceivedFileDataSource]). */
+interface RecordSource {
+    val size: Long
+
+    /**
+     * Up to [length] bytes from [position] into [into] at [offset], never past the record that holds [position]: how many,
+     * or -1 at the end. Blocks for a record not here yet; IOException when it does not come in time.
+     */
+    fun read(position: Long, into: ByteArray, offset: Int, length: Int): Int
+
+    /** A reader opened it ([app.lyrify.player.ReceivedFileDataSource.open]). */
+    fun hold()
+
+    /** That reader let go of it ([app.lyrify.player.ReceivedFileDataSource.close]). */
+    fun release()
+}
+
+/**
+ * A song file arriving (spec 3.3, 3.5), [size] bytes. [keep]: into a sparse [part] beside a map of the records it holds
+ * (`<part>.got`), so a download stopped half way goes on from them; else into a small window of [window] records in
+ * memory from where the player reads (a full disk, Amendment 2), never written anywhere. [whole]: a file already here.
+ *
+ * The player reads it meanwhile ([read]): a record not here is asked for first ([next]) and waited for up to [waitMs],
+ * then an IOException, and Media3 tries again. Thread-safe.
+ */
+class Arrival(private val part: File, override val size: Long, val keep: Boolean, private val waitMs: Long, private val window: Int = WINDOW_RECORDS, whole: Boolean = false) : RecordSource {
+    val records: Int = FileSeal.records(size)
+    private val lock = ReentrantLock()
+    private val came = lock.newCondition()
+    private val map = File(part.path + MAP)
+
+    /** On disk ([keep]), or fetched once (a window): the records this file has had. */
+    private val here = BooleanArray(records) { whole }
+
+    /** A window's records in memory. */
+    private val held = HashMap<Int, ByteArray>()
+
+    /** Records the player waits for, the first first. */
+    private val wanted = ArrayDeque<Int>()
+
+    /** The record the player reads. */
+    private var cursor = 0
+    private var file: RandomAccessFile? = null
+
+    /** Readers open now ([hold]); a part [deleted] meanwhile goes once the last lets go. */
+    private var readers = 0
+    private var deleted = false
+
+    /** The player moved or waits: the fetch looks again ([next]). */
+    val moved = MutableStateFlow(0L)
+
+    /** The most records a window held at once. */
+    @Volatile
+    var mostHeld: Int = 0
+        private set
+
+    /** The file will not come (tampered, gone, or let go): readers and the fetch stop waiting. */
+    @Volatile
+    var failed: Boolean = false
+        set(value) {
+            field = value
+            lock.withLock { came.signalAll() }
+            moved.update { it + 1 }
+        }
+
+    init {
+        if (keep && !whole) {
+            val kept = try {
+                if (map.isFile && part.isFile) map.readBytes() else null
+            } catch (_: IOException) {
+                null
+            }
+            if (kept != null && kept.size == records) kept.forEachIndexed { at, byte -> here[at] = byte.toInt() == 1 }
+        }
+    }
+
+    /** Records here: on disk, or fetched once. */
+    val count: Int get() = lock.withLock { here.count { it } }
+
+    val complete: Boolean get() = lock.withLock { here.all { it } }
+
+    fun has(record: Int): Boolean = lock.withLock { if (keep) here[record] else record in held }
+
+    /** Whether [record] is one the player waits for. */
+    fun wants(record: Int): Boolean = lock.withLock { record in wanted }
+
+    /** Whether a window has room for [record]: from where the player reads, [window] on. A file kept has room for all. */
+    fun fits(record: Int): Boolean = keep || lock.withLock { record in cursor until cursor + window }
+
+    /** Record [record], opened. */
+    fun put(record: Int, plain: ByteArray) = lock.withLock {
+        if (keep) {
+            if (!part.isFile) part.parentFile?.mkdirs()
+            open().apply {
+                seek(record.toLong() * FileSeal.RECORD_BYTES)
+                write(plain)
+            }
+        } else {
+            held[record] = plain
+            // Behind the player, or past the window: gone again.
+            held.keys.removeAll { it < cursor || it >= cursor + window }
+            mostHeld = maxOf(mostHeld, held.size)
+        }
+        here[record] = true
+        wanted.remove(record)
+        came.signalAll()
+    }
+
+    /** Writes down which records are on disk, after the records themselves: a run stopped goes on from there. */
+    fun keepMap() = lock.withLock {
+        if (!keep) return@withLock
+        try {
+            file?.channel?.force(false)
+            map.writeBytes(ByteArray(records) { if (here[it]) 1 else 0 })
+        } catch (_: IOException) {
+            // The next run fetches these records again.
+        }
+    }
+
+    /** The record to fetch next: one the player waits for, then from where it reads on (and, for a file kept, the rest). */
+    fun next(): Int? = lock.withLock {
+        wanted.firstOrNull { !has(it) }?.let { return it }
+        if (keep) {
+            (cursor until records).firstOrNull { !here[it] } ?: (0 until cursor).firstOrNull { !here[it] }
+        } else {
+            (cursor until minOf(records, cursor + window)).firstOrNull { it !in held }
+        }
+    }
+
+    override fun read(position: Long, into: ByteArray, offset: Int, length: Int): Int {
+        if (position >= size) return -1
+        val record = (position / FileSeal.RECORD_BYTES).toInt()
+        lock.withLock {
+            if (cursor != record) {
+                cursor = record
+                moved.update { it + 1 }
+            }
+            var left = TimeUnit.MILLISECONDS.toNanos(waitMs)
+            while (!has(record)) {
+                if (failed) throw IOException("song file: failed")
+                if (left <= 0) throw IOException("song file: record not here in time")
+                if (record !in wanted) {
+                    wanted.addFirst(record)
+                    moved.update { it + 1 }
+                }
+                left = came.awaitNanos(left)
+            }
+            val inRecord = (position - record.toLong() * FileSeal.RECORD_BYTES).toInt()
+            val count = minOf(length, FileSeal.length(size, record) - inRecord)
+            if (keep) {
+                open().apply {
+                    seek(position)
+                    readFully(into, offset, count)
+                }
+            } else {
+                held.getValue(record).copyInto(into, offset, inRecord, inRecord + count)
+            }
+            return count
+        }
+    }
+
+    override fun hold() {
+        lock.withLock { readers++ }
+    }
+
+    /** The last reader gone: its file closed (a window's records stay), and a part deleted meanwhile goes. */
+    override fun release() {
+        lock.withLock {
+            if (--readers > 0) return
+            closeFile()
+            if (deleted) {
+                part.delete()
+                map.delete()
+            }
+        }
+    }
+
+    /** Lets go of the file (a window's records too); the files on disk stay. */
+    fun close() = lock.withLock {
+        closeFile()
+        held.clear()
+    }
+
+    /** Deletes its part and map: now, or once the player reading it lets go ([release]). */
+    fun delete() {
+        lock.withLock {
+            deleted = true
+            if (readers > 0) return
+            close()
+            part.delete()
+            map.delete()
+        }
+    }
+
+    private fun closeFile() {
+        try {
+            file?.close()
+        } catch (_: IOException) {
+            // Closed or gone.
+        }
+        file = null
+    }
+
+    /** The part, opened once; never made anew once deleted (a reader that came late opens the saved song instead). */
+    private fun open(): RandomAccessFile = file ?: if (deleted) {
+        throw IOException("song file: saved meanwhile")
+    } else {
+        RandomAccessFile(part, if (part.isFile && !here.contains(false)) "r" else "rw").also { file = it }
+    }
+
+    companion object {
+        /** A window's records: 4 MiB, the full disk's small cache. */
+        const val WINDOW_RECORDS: Int = 64
+        private const val MAP = ".got"
+    }
+}
+
+/**
+ * A song file this phone sent ([path], its audio [hash]): its id and end on the server, its owner id and key (dropped
+ * once it [expiresAt]), each friend's [tokens], and the [waiting] cards that go once the upload is [done]. Kept
+ * [SongFiles.KEEP_MS] after it ended, so a friend's Ask again finds the song.
+ */
+@Serializable
+data class SentFile(
+    val fileId: String,
+    val owner: String?,
+    val key: String?,
+    val hash: String,
+    val path: String,
+    val ext: String,
+    val size: Long,
+    val modifiedAt: Long,
+    val parts: Int,
+    val expiresAt: Long,
+    val song: CardSong,
+    val tokens: Map<String, String> = emptyMap(),
+    val waiting: List<WaitingCard> = emptyList(),
+    val done: Boolean = false,
+)
+
+/** A song file's card for [friendId], with its [note], for the Camp [campId] or none. */
+@Serializable
+data class WaitingCard(val friendId: String, val note: String? = null, val campId: String? = null)
+
+/** What `huddle-files.json` holds: song files sent, song files received, and friends' asks to send one again. */
+@Serializable
+private data class FileBook(val sent: List<SentFile> = emptyList(), val incoming: List<IncomingFile> = emptyList(), val asks: List<ResendAsk> = emptyList())
+
+/**
+ * Sending and receiving song files (spec 3, items 98, 103, 110 to 113): end to end sealed, through the server's bucket,
+ * kept there 3 days at most.
+ *
+ * - [send]: the song (150 MiB at most) to friends at level 2, each with their own token; a friend on an older KJB gets the
+ *   song's card alone. A file sent before with the same hash is granted, not uploaded again (a Camp's NEED, a RESEND).
+ *   Its [upload] runs as a background job: 3 parts at once, retried after 2, 10 and 30 s, then `files/done`, whose list of
+ *   missing parts also resumes a run stopped half way. The cards go then; a Camp's at once, so members stream while the
+ *   host uploads.
+ * - A card with a file ([received]) is fetched in the background ([receive]): records by Range into a sparse file, each
+ *   checked on arrival, resumed from the records on disk; the whole song's hash checked, saved into the KJB folder, and
+ *   acknowledged, so the server lets it go once every friend has it. Saved into the kjb folder (item 139). A card past its end, or the server's gone, says the
+ *   song expired: [askAgain] asks the friend, who [sendAgain]s it.
+ * - A Camp's song ([fetch]) plays while it arrives (`kjbfile://<fileId>`, [source]); on a full disk only through a small
+ *   window in memory, never saved, and let go once the Camp moved on ([played]).
+ *
+ * `huddle-files.json` ([book]) keeps keys and tokens: never in a backup. Logs hold no id, hash, key, token, name or tag.
+ */
+class SongFiles(
+    private val friends: FileFriends,
+    private val server: FileServer,
+    private val bucket: Bucket,
+    private val phone: FilePhone,
+    /** Where songs arriving are kept: `noBackupFilesDir/received`. */
+    private val dir: File,
+    private val book: File,
+    /** The server new files go to: Huddle's. */
+    private val host: String,
+    /** The servers files are fetched from: Huddle's own. */
+    private val hosts: List<String>,
+    private val clock: () -> Long,
+    private val random: SecureRandom,
+    private val scope: CoroutineScope,
+    private val log: (String) -> Unit = {},
+    /** The waits before each try again of a part, or a range. */
+    private val retryMs: List<Long> = RETRY_MS,
+    /** How long the player waits for a record. */
+    private val waitMs: Long = WAIT_MS,
+    private val windowRecords: Int = Arrival.WINDOW_RECORDS,
+) : HuddleFeatures {
+    private val lock = Mutex()
+
+    @Volatile
+    private var kept: FileBook? = null
+
+    private val _incoming = MutableStateFlow<Map<String, IncomingFile>>(emptyMap())
+
+    /** Song files received, by id: what each card says of its file. */
+    val incoming: StateFlow<Map<String, IncomingFile>> = _incoming.asStateFlow()
+
+    private val _asks = MutableStateFlow<List<ResendAsk>>(emptyList())
+
+    /** Friends' asks to send a song again, the oldest first. */
+    val asks: StateFlow<List<ResendAsk>> = _asks.asStateFlow()
+
+    /** Songs arriving that a queue plays, by their `kjbfile://` path ([playable]): their tags, for the player. */
+    private val _arriving = MutableStateFlow<Map<String, Song>>(emptyMap())
+    val arriving: StateFlow<Map<String, Song>> = _arriving.asStateFlow()
+
+    /** Files kept as they arrive, by id. */
+    private val arrivals = ConcurrentHashMap<String, Arrival>()
+
+    /** A full disk's Camp songs, by id, with their file: in memory only. */
+    private val streams = ConcurrentHashMap<String, Pair<SongFile, Arrival>>()
+
+    /** One fetch per file at a time. */
+    private val pulling = ConcurrentHashMap<String, Mutex>()
+
+    /** Camp songs' tags by file id, from their cards: a Camp's fetch names its file only. */
+    private val campSongs = ConcurrentHashMap<String, CardSong>()
+
+    /** The PUT links `files/create` gave, for the first upload run in this process. */
+    private val links = ConcurrentHashMap<String, List<String>>()
+
+    /**
+     * Reads the book, ends what expired, deletes parts left over, and starts again the uploads and downloads under way:
+     * once, as KJB starts (HuddleGraph).
+     */
+    suspend fun start() {
+        val now = clock()
+        val book = change { book ->
+            book.copy(
+                sent = book.sent.filter { now - it.expiresAt < KEEP_MS }.map { if (it.expiresAt <= now) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList()) else it },
+                incoming = book.incoming.filter { now - it.at < KEEP_MS }.map { if (it.stage in UNDER_WAY && it.file.expiresAt <= now) it.copy(stage = FileStage.EXPIRED) else it },
+            )
+        }
+        val live = book.incoming.filter { it.stage in UNDER_WAY }.mapTo(HashSet()) { it.fileId }
+        withContext(Dispatchers.IO) {
+            dir.listFiles().orEmpty().filter { it.name.substringBefore('.') !in live }.forEach { it.delete() }
+        }
+        book.sent.filter { it.owner != null && !it.done }.forEach { phone.sendLater(it.fileId) }
+        val wifiOnly = phone.wifiOnly()
+        book.incoming.filter { it.stage in UNDER_WAY && it.friendId != null }.forEach { phone.receiveLater(it.fileId, wifiOnly) }
+    }
+
+    /**
+     * Sends [song]'s file to [friendIds] with [note] (for the Camp [campId], or none): the friends below level 2 get the
+     * song's card alone at once; the others theirs once the upload is done, or at once for a Camp.
+     */
+    suspend fun send(song: Song, friendIds: List<String>, note: String? = null, campId: String? = null): SendAnswer =
+        if (song.sizeBytes > Messages.FILE_MAX_BYTES) SendAnswer.TOO_BIG else send(song.path, Messages.song(song), friendIds, note, campId)
+
+    /** A Camp's send ([Camp]'s files): [song] of the library to [friendIds]; false when it did not go. */
+    suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean =
+        phone.song(song)?.let { send(it, friendIds, campId = campId) } == SendAnswer.SENT
+
+    private suspend fun send(path: String, song: CardSong, friendIds: List<String>, note: String?, campId: String?): SendAnswer {
+        val all = friends.friends().filter { it.id in friendIds }
+        val card = Card(CardKind.SONG, listOf(song), note = clip(note, Messages.NOTE_MAX))
+        // An older KJB reads no file: the song's card alone.
+        all.filter { it.level < Messages.LEVEL }.forEach { friends.send(it.id, card) }
+        val takers = all.filter { it.level >= Messages.LEVEL }
+        if (takers.isEmpty()) return SendAnswer.SENT
+        val file = File(path)
+        val (size, modifiedAt) = withContext(Dispatchers.IO) { file.length() to file.lastModified() }
+        if (size > Messages.FILE_MAX_BYTES) return SendAnswer.TOO_BIG
+        val ext = path.substringAfterLast('.', "").lowercase().takeIf { EXT.matches(it) }
+        if (size <= 0 || ext == null) return SendAnswer.NOT_READ
+        val hash = phone.hash(path, size) ?: return SendAnswer.NOT_READ
+        val cards = takers.map { WaitingCard(it.id, card.note, campId) }
+        // Sent before and still there for a while: granted to these friends too.
+        val left = book().sent.firstOrNull { it.hash == hash && it.owner != null && it.expiresAt - clock() > REUSE_MS }?.let { grant(it, takers, cards) } ?: takers
+        if (left.isEmpty()) return SendAnswer.SENT
+        val owner = newId()
+        val key = ByteArray(KEY_BYTES).also(random::nextBytes)
+        val tokens = left.associate { it.id to newId() }
+        return when (val made = server.createFile(owner, size, left.map { FileRecipient(it.outBox, tokens.getValue(it.id)) })) {
+            FileMade.NoAnswer -> SendAnswer.NO_ANSWER
+            is FileMade.Refused -> {
+                log("song file: not sent (${made.error ?: "refused"})")
+                SendAnswer.REFUSED
+            }
+            is FileMade.Made -> {
+                val mine = cards.filter { it.friendId in tokens }
+                val sent = SentFile(made.file, owner, HuddleCrypto.encode(key), hash, path, ext, size, modifiedAt, made.parts, made.expiresAt, song, tokens, waiting = mine.filter { it.campId == null })
+                change { it.copy(sent = it.sent + sent) }
+                links[made.file] = made.urls
+                // A Camp's card goes now: the member streams while the host uploads.
+                mine.filter { it.campId != null }.forEach { friends.send(it.friendId, cardOf(sent, it)) }
+                phone.sendLater(made.file)
+                SendAnswer.SENT
+            }
+        }
+    }
+
+    /** [sent] granted to [takers] (their [cards] go once it is uploaded, or now): the friends it could not take. */
+    private suspend fun grant(sent: SentFile, takers: List<Friend>, cards: List<WaitingCard>): List<Friend> {
+        val left = ArrayList<Friend>()
+        for (friend in takers) {
+            val token = sent.tokens[friend.id] ?: newId()
+            when (server.grantFile(sent.owner ?: return takers, sent.fileId, FileRecipient(friend.outBox, token))) {
+                FileGrant.GRANTED -> {
+                    val card = cards.first { it.friendId == friend.id }
+                    val now = change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(tokens = it.tokens + (friend.id to token), waiting = if (it.done) it.waiting else it.waiting + card) else it }) }
+                    now.sent.first { it.fileId == sent.fileId }.takeIf { it.done }?.let { friends.send(friend.id, cardOf(it, card)) }
+                }
+                // Ended on the server: a new file for all of them, the ones granted a moment ago too.
+                FileGrant.GONE -> {
+                    drop(sent.fileId)
+                    return takers
+                }
+                FileGrant.FULL, FileGrant.NO_ANSWER -> left += friend
+            }
+        }
+        return left
+    }
+
+    private fun cardOf(sent: SentFile, card: WaitingCard): Card = Card(
+        CardKind.SONG,
+        listOf(sent.song),
+        note = card.note,
+        file = SongFile(sent.hash, sent.ext, sent.fileId, host, sent.size, sent.parts, sent.expiresAt, sent.key, sent.tokens[card.friendId], card.campId),
+    )
+
+    /**
+     * The upload of [fileId] (its background job): the parts the bucket lacks, 3 at once, then `files/done`, then the cards
+     * waiting. Retry when the network or the server did not answer; failed when the song changed or the server let it go.
+     */
+    suspend fun upload(fileId: String, progress: suspend (done: Int, parts: Int) -> Unit = { _, _ -> }): FileStep {
+        val sent = book().sent.firstOrNull { it.fileId == fileId && it.owner != null } ?: return FileStep.FAILED
+        val owner = sent.owner ?: return FileStep.FAILED
+        val key = sent.key?.let(HuddleCrypto::decode) ?: return FileStep.FAILED
+        if (sent.done) return cards(fileId)
+        var urls: Map<Int, String> = links.remove(fileId)?.withIndex()?.associate { it.index to it.value }.orEmpty()
+        repeat(DONE_ROUNDS) {
+            if (urls.isEmpty()) {
+                when (val done = server.doneFile(owner, fileId)) {
+                    FileDone.Complete -> {
+                        change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId) it.copy(done = true) else it }) }
+                        return cards(fileId)
+                    }
+                    is FileDone.Missing -> urls = done.parts.zip(done.urls).toMap()
+                    FileDone.Gone -> {
+                        log("song file: upload ended by the server")
+                        drop(fileId)
+                        return FileStep.FAILED
+                    }
+                    FileDone.NoAnswer -> return FileStep.RETRY
+                }
+            }
+            val file = File(sent.path)
+            // The song changed since: its records would be sealed anew under the same nonces. It goes.
+            if (withContext(Dispatchers.IO) { file.length() != sent.size || file.lastModified() != sent.modifiedAt }) {
+                log("song file: the song changed during its upload, not sent")
+                server.deleteFile(owner, fileId)
+                drop(fileId)
+                return FileStep.FAILED
+            }
+            val parallel = Semaphore(PARALLEL_PARTS)
+            val uploaded = AtomicInteger(sent.parts - urls.size)
+            val answers = coroutineScope {
+                urls.map { (part, url) ->
+                    async {
+                        parallel.withPermit {
+                            putPart(url, sealPart(file, key, sent.size, part)).also { if (it == OK) progress(uploaded.incrementAndGet(), sent.parts) }
+                        }
+                    }
+                }.awaitAll()
+            }
+            // Every part in: done says so. A link refused (expired): new ones from done.
+            if (answers.any { it == null }) return FileStep.RETRY
+            urls = emptyMap()
+        }
+        return FileStep.RETRY
+    }
+
+    /** One part's PUT, tried again after each of [retryMs]: its status, null without one. */
+    private suspend fun putPart(url: String, body: ByteArray): Int? {
+        for (wait in listOf(0L) + retryMs) {
+            if (wait > 0) delay(wait)
+            val status = bucket.put(url, body) ?: continue
+            if (status == OK) return status
+            log("song file: a part's upload answered $status")
+            // A link expired or refused: done hands out new ones.
+            if (status in CLIENT_ERRORS) return status
+        }
+        return null
+    }
+
+    /** Part [part] of the song at [file], [size] bytes, each record sealed with [key]. */
+    private fun sealPart(file: File, key: ByteArray, size: Long, part: Int): ByteArray {
+        val records = FileSeal.records(size)
+        val first = part * FileSeal.PART_RECORDS
+        val last = minOf(records, first + FileSeal.PART_RECORDS) - 1
+        val sealed = ByteArrayOutputStream()
+        RandomAccessFile(file, "r").use { song ->
+            for (record in first..last) {
+                val plain = ByteArray(FileSeal.length(size, record))
+                song.seek(record.toLong() * FileSeal.RECORD_BYTES)
+                song.readFully(plain)
+                sealed.write(FileSeal.seal(key, record, record == records - 1, plain))
+            }
+        }
+        return sealed.toByteArray()
+    }
+
+    /** The cards waiting for [fileId]'s upload, sent; done once each went (or its friend is gone). */
+    private suspend fun cards(fileId: String): FileStep {
+        val sent = book().sent.firstOrNull { it.fileId == fileId } ?: return FileStep.FAILED
+        for (card in sent.waiting) {
+            friends.send(card.friendId, cardOf(sent, card))
+            change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId) it.copy(waiting = it.waiting - card) else it }) }
+        }
+        return FileStep.DONE
+    }
+
+    /** A file sent forgotten: its owner and key dropped, so it is never granted again. */
+    private suspend fun drop(fileId: String) {
+        change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList()) else it }) }
+    }
+
+    override suspend fun received(friend: Friend, message: Message) {
+        when (message) {
+            is Message.Share -> {
+                val file = message.card.file ?: return
+                // A Camp's file is the Camp's to fetch ([fetch]): its tags kept for the name it is saved under.
+                if (file.campId != null) campSongs[file.fileId] = message.card.songs.single()
+                // One without its key or token is a backup's, not to be had.
+                if (file.campId != null || file.key == null || file.token == null) return
+                val stage = when {
+                    file.host !in hosts -> {
+                        log("song file: a card names a server KJB does not know, not fetched")
+                        FileStage.FAILED
+                    }
+                    file.expiresAt <= clock() -> FileStage.EXPIRED
+                    else -> FileStage.WAITING
+                }
+                var added = false
+                change { book ->
+                    if (book.incoming.any { it.fileId == file.fileId }) return@change book
+                    added = true
+                    book.copy(incoming = book.incoming + IncomingFile(file.fileId, friend.id, message.card.songs.single(), file, stage, at = clock()))
+                }
+                if (added && stage == FileStage.WAITING) phone.receiveLater(file.fileId, phone.wifiOnly())
+            }
+            is Message.CampSignal -> {
+                if (message.type != CampSignalType.RESEND || message.campId != null) return
+                val ask = ResendAsk(friend.id, message.song ?: return, message.hash ?: return, message.fileId ?: return, clock())
+                change { book -> if (book.asks.any { it.friendId == ask.friendId && it.fileId == ask.fileId }) book else book.copy(asks = book.asks + ask) }
+            }
+            else -> Unit
+        }
+    }
+
+    /**
+     * The download of [fileId] (its background job): the records not here, then the hash, the save and the ack. Retry
+     * when the network did not answer; failed for good when it expired, was tampered with, or is not the song its card says.
+     */
+    suspend fun receive(fileId: String, progress: suspend (got: Int, records: Int) -> Unit = { _, _ -> }): FileStep {
+        val entry = book().incoming.firstOrNull { it.fileId == fileId } ?: return FileStep.FAILED
+        when (entry.stage) {
+            FileStage.SAVED -> {
+                // Its ack did not go before: again, so the server lets the file go (till it expires).
+                val token = entry.file.token?.takeIf { entry.file.expiresAt > clock() } ?: return FileStep.DONE
+                if (!server.ackFile(fileId, token)) return FileStep.RETRY
+                change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(file = it.file.copy(token = null)) else it }) }
+                return FileStep.DONE
+            }
+            FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM -> return FileStep.FAILED
+            FileStage.WAITING, FileStage.RECEIVING -> Unit
+        }
+        if (entry.file.host !in hosts) return stage(fileId, FileStage.FAILED).let { FileStep.FAILED }
+        val arrival = arrival(entry)
+        return pulling.getOrPut(fileId) { Mutex() }.withLock {
+            // Another run finished it meanwhile.
+            book().incoming.firstOrNull { it.fileId == fileId }?.takeIf { it.stage !in UNDER_WAY }?.let { return@withLock if (it.stage == FileStage.SAVED) FileStep.DONE else FileStep.FAILED }
+            // Room for the records still to come; the spare room covers the saved copy beside the part.
+            if (!arrival.complete && !phone.room(entry.file.size - arrival.count.toLong() * FileSeal.RECORD_BYTES)) {
+                log("song file: no room on the disk")
+                arrivals.remove(fileId)?.delete()
+                stage(fileId, FileStage.NO_ROOM)
+                return@withLock FileStep.FAILED
+            }
+            stage(fileId, FileStage.RECEIVING)
+            when (val end = pull(entry.file, arrival) { got -> progress(got, arrival.records); _incoming.update { it + (fileId to (it[fileId] ?: entry).copy(got = got)) } }) {
+                Pulled.DONE -> finish(entry, arrival)
+                Pulled.RETRY -> FileStep.RETRY
+                Pulled.GONE, Pulled.BROKEN -> {
+                    arrival.failed = true
+                    arrivals.remove(fileId)?.delete()
+                    stage(fileId, if (end == Pulled.GONE) FileStage.EXPIRED else FileStage.FAILED)
+                    FileStep.FAILED
+                }
+            }
+        }
+    }
+
+    /** [entry]'s file kept as it arrives, made once per process, from the records on disk. */
+    private fun arrival(entry: IncomingFile): Arrival = arrivals.getOrPut(entry.fileId) { Arrival(File(dir, "${entry.fileId}.${entry.file.ext}"), entry.file.size, keep = true, waitMs = waitMs) }
+
+    /** The whole song arrived: its hash checked, saved into the KJB folder, acknowledged; its part gone. */
+    private suspend fun finish(entry: IncomingFile, arrival: Arrival): FileStep {
+        val part = File(dir, "${entry.fileId}.${entry.file.ext}")
+        arrival.keepMap()
+        if (phone.hash(part.path, entry.file.size) != entry.file.hash) {
+            log("song file: not the song its card says, deleted")
+            arrival.failed = true
+            arrivals.remove(entry.fileId)?.delete()
+            stage(entry.fileId, FileStage.FAILED)
+            return FileStep.FAILED
+        }
+        val saved = phone.save(part, entry.song, entry.file.ext) ?: return FileStep.RETRY
+        // The token stays till its ack went: the next run sends it again.
+        val acked = entry.file.token?.let { server.ackFile(entry.fileId, it) } ?: true
+        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(stage = FileStage.SAVED, saved = saved, got = arrival.records, file = it.file.copy(key = null, token = it.file.token.takeUnless { acked })) else it }) }
+        // A reader still open keeps the part till it lets go; any new one reads the saved song.
+        arrivals.remove(entry.fileId)?.delete()
+        return if (acked) FileStep.DONE else FileStep.RETRY
+    }
+
+    private enum class Pulled { DONE, RETRY, GONE, BROKEN }
+
+    /**
+     * Fetches [file]'s records [arrival] lacks, the ones the player waits for first: by Range, a run of a part's records in
+     * one GET, each opened on arrival. A part not uploaded yet is asked again every [MISSING_PART_MS] while the upload is
+     * not done; an expired link brings new ones. [got] hears how many records are here after each run.
+     */
+    private suspend fun pull(file: SongFile, arrival: Arrival, got: suspend (Int) -> Unit): Pulled {
+        // All here already (a save that did not go before): nothing to ask, even once the server let it go.
+        if (arrival.keep && arrival.complete) return Pulled.DONE
+        val key = file.key?.let(HuddleCrypto::decode) ?: return Pulled.BROKEN
+        val token = file.token ?: return Pulled.BROKEN
+        var links = when (val answer = server.downloadFile(file.fileId, token)) {
+            is FileLinks.Ready -> answer
+            FileLinks.Gone -> return Pulled.GONE
+            FileLinks.NoAnswer -> return Pulled.RETRY
+        }
+        if (links.size != file.size || links.parts != file.parts || links.urls.size != file.parts) return Pulled.BROKEN
+        var refused = 0
+        // A window goes on till the Camp lets it go ([played]): a seek back fetches the records it let go again.
+        while (!arrival.keep || !arrival.complete) {
+            if (arrival.failed) return Pulled.BROKEN
+            // Read before asking, so a move in between is not missed.
+            val seen = arrival.moved.value
+            val first = arrival.next()
+            if (first == null) {
+                // A window full: the player reads on first.
+                arrival.moved.first { it != seen }
+                continue
+            }
+            val part = first / FileSeal.PART_RECORDS
+            var last = first
+            if (!arrival.wants(first)) {
+                val end = minOf(arrival.records, (part + 1) * FileSeal.PART_RECORDS) - 1
+                while (last < end && !arrival.has(last + 1) && arrival.fits(last + 1)) last++
+            }
+            val from = FileSeal.offset(first)
+            val to = FileSeal.offset(last) + FileSeal.length(file.size, last) + FileSeal.SEALED_RECORD_BYTES - FileSeal.RECORD_BYTES - 1
+            val answer = range(links.urls[part], from, to) ?: return Pulled.RETRY.also { arrival.keepMap() }
+            when (answer.status) {
+                OK, PARTIAL -> {
+                    val bytes = if (answer.status == OK) answer.bytes.copyOfRange(minOf(from, answer.bytes.size.toLong()).toInt(), minOf(to + 1, answer.bytes.size.toLong()).toInt()) else answer.bytes
+                    var at = 0
+                    for (record in first..last) {
+                        val length = FileSeal.length(file.size, record) + FileSeal.SEALED_RECORD_BYTES - FileSeal.RECORD_BYTES
+                        val plain = bytes.takeIf { at + length <= it.size }?.let { FileSeal.open(key, record, record == arrival.records - 1, it.copyOfRange(at, at + length)) }
+                        if (plain == null) {
+                            log("song file: a record did not open, the file is not taken")
+                            return Pulled.BROKEN
+                        }
+                        arrival.put(record, plain)
+                        at += length
+                    }
+                    if (part != (last + 1) / FileSeal.PART_RECORDS || last + 1 == arrival.records) arrival.keepMap()
+                    got(arrival.count)
+                    refused = 0
+                }
+                else -> {
+                    if (answer.status == NOT_FOUND) {
+                        // Not uploaded yet, or the file ended: the server says which.
+                        if (links.complete) {
+                            log("song file: a part is missing from a finished upload")
+                            return Pulled.BROKEN
+                        }
+                        delay(MISSING_PART_MS)
+                    } else {
+                        log("song file: a part's download answered ${answer.status}")
+                        if (++refused > REFUSALS) return Pulled.RETRY
+                    }
+                    links = when (val again = server.downloadFile(file.fileId, token)) {
+                        is FileLinks.Ready -> again
+                        FileLinks.Gone -> return Pulled.GONE
+                        FileLinks.NoAnswer -> return Pulled.RETRY
+                    }
+                }
+            }
+        }
+        arrival.keepMap()
+        return Pulled.DONE
+    }
+
+    /** One range's GET, tried again after each of [retryMs] without an answer. */
+    private suspend fun range(url: String, from: Long, to: Long): Got? {
+        for (wait in listOf(0L) + retryMs) {
+            if (wait > 0) delay(wait)
+            bucket.get(url, from, to)?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * "Ask <name> to send it again" for the expired file [fileId]: a RESEND to the friend who sent it, which wakes their
+     * phone. False when it did not go.
+     */
+    suspend fun askAgain(fileId: String): Boolean {
+        val entry = book().incoming.firstOrNull { it.fileId == fileId } ?: return false
+        val friend = entry.friendId ?: return false
+        val answer = friends.post(friend, wake = true) { id, at -> Message.CampSignal(id, at, campId = null, type = CampSignalType.RESEND, song = entry.song, hash = entry.file.hash, fileId = fileId) }
+        return answer == PostAnswer.POSTED || answer == PostAnswer.WAKE_GONE
+    }
+
+    /** Whether [ask]'s song is still on this phone, as it was sent: Send then sends it again. */
+    suspend fun canSend(ask: ResendAsk): Boolean = sentFor(ask) != null
+
+    private suspend fun sentFor(ask: ResendAsk): SentFile? {
+        val sent = book().sent.filter { it.fileId == ask.fileId || it.hash == ask.hash }
+        return withContext(Dispatchers.IO) { sent.firstOrNull { File(it.path).let { file -> file.isFile && file.length() == it.size && file.lastModified() == it.modifiedAt } } }
+    }
+
+    /** Sends [ask]'s song to its friend again (a grant of the file while it lasts, else a new one); the ask goes. */
+    suspend fun sendAgain(ask: ResendAsk): Boolean {
+        val sent = sentFor(ask) ?: return false
+        val answer = send(sent.path, sent.song, listOf(ask.friendId), note = null, campId = null)
+        if (answer == SendAnswer.SENT) dismiss(ask)
+        return answer == SendAnswer.SENT
+    }
+
+    /** Not now: [ask] goes. */
+    suspend fun dismiss(ask: ResendAsk) {
+        change { book -> book.copy(asks = book.asks - ask) }
+    }
+
+    /** Settings' Wi-Fi only switched to [on]: the downloads still to come wait for it, or not, from now on. */
+    suspend fun wifiOnlyChanged(on: Boolean) {
+        val waiting = book().incoming.filter { it.stage in UNDER_WAY && it.friendId != null }
+        withContext(Dispatchers.IO) { waiting.forEach { phone.receiveLater(it.fileId, on) } }
+    }
+
+    /** Whether a Camp song of [size] bytes can be saved: false on a full disk. */
+    fun room(size: Long): Boolean = phone.room(size)
+
+    /** Fetches a Camp song's [file] now: saved when [keep], else only through a small window in memory, never saved. */
+    fun fetch(file: SongFile, keep: Boolean) {
+        if (file.host !in hosts || file.key == null || file.token == null) return
+        if (!keep) {
+            val arrival = Arrival(File(dir, file.fileId), file.size, keep = false, waitMs = waitMs, window = windowRecords)
+            if (streams.putIfAbsent(file.fileId, file to arrival) != null) return
+            scope.launch {
+                // A network gone a while: tried again till the Camp lets the song go.
+                while (pull(file, arrival) {} == Pulled.RETRY && !arrival.failed) delay(retryMs.last())
+                arrival.failed = true
+            }
+            return
+        }
+        scope.launch {
+            change { book ->
+                if (book.incoming.any { it.fileId == file.fileId }) book else book.copy(incoming = book.incoming + IncomingFile(file.fileId, null, campSongs[file.fileId] ?: CardSong("", null, null, 0), file, at = clock()))
+            }
+            phone.receiveLater(file.fileId, false)
+            receive(file.fileId)
+        }
+    }
+
+    /**
+     * Where the received song of [hash] plays from: its saved copy, or `kjbfile://<fileId>` once its first record is
+     * here; null till then.
+     */
+    fun playable(hash: String): SongRef? {
+        _incoming.value.values.firstOrNull { it.file.hash == hash && it.stage == FileStage.SAVED }?.saved?.let { return SongRef(it) }
+        val (fileId, size) = streams.entries.firstOrNull { it.value.first.hash == hash && it.value.second.has(0) }?.let { it.key to it.value.second.size }
+            ?: _incoming.value.values.firstOrNull { it.file.hash == hash && arrivals[it.fileId]?.has(0) == true }?.let { it.fileId to it.file.size }
+            ?: return null
+        val path = "$SCHEME://$fileId"
+        // Its tags, for the player, the Now bar and the notification.
+        val song = campSongs[fileId] ?: _incoming.value[fileId]?.song ?: CardSong("", null, null, 0)
+        _arriving.update { it + (path to Song(SongRef(path), song.title, song.artist, song.album, null, song.durationMs, null, null, null, null, "", null, null, size, null)) }
+        return SongRef(path)
+    }
+
+    /** The Camp moved past the song of [hash]: a full disk's window lets it go, acknowledged once every record came. */
+    fun played(hash: String) {
+        streams.entries.filter { it.value.first.hash == hash }.forEach { (fileId, stream) ->
+            streams.remove(fileId)
+            _arriving.update { it - "$SCHEME://$fileId" }
+            // Its fetch stops too.
+            stream.second.failed = true
+            stream.second.close()
+            if (stream.second.complete) stream.first.token?.let { token -> scope.launch { server.ackFile(fileId, token) } }
+        }
+    }
+
+    /** The Camp ended, or this phone left it (lane A3 calls it): every song streamed into the temporary cache goes. */
+    fun ended() {
+        streams.values.map { it.first.hash }.forEach(::played)
+    }
+
+    /** The song file [fileId] as the player reads it: arriving, or saved; null for none. */
+    fun source(fileId: String): RecordSource? {
+        streams[fileId]?.let { return it.second }
+        arrivals[fileId]?.let { return it }
+        val entry = _incoming.value[fileId] ?: return null
+        return when (entry.stage) {
+            FileStage.SAVED -> entry.saved?.let { Arrival(File(it), entry.file.size, keep = true, waitMs = waitMs, whole = true) }
+            FileStage.WAITING, FileStage.RECEIVING -> arrival(entry).also { scope.launch { receive(fileId) } }
+            else -> null
+        }
+    }
+
+    private suspend fun stage(fileId: String, stage: FileStage) {
+        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(stage = stage) else it }) }
+    }
+
+    private suspend fun book(): FileBook = lock.withLock { loaded() }
+
+    /** Changes the book and writes it whole, aside then moved over; the flows see it at once. */
+    private suspend fun change(change: (FileBook) -> FileBook): FileBook = withContext(NonCancellable) {
+        lock.withLock {
+            val next = change(loaded())
+            if (next != kept) {
+                withContext(Dispatchers.IO) {
+                    val aside = File(book.path + ".new")
+                    try {
+                        book.parentFile?.mkdirs()
+                        aside.writeText(JSON.encodeToString(FileBook.serializer(), next))
+                        Files.move(aside.toPath(), book.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                    } catch (e: IOException) {
+                        aside.delete()
+                        log("song files: not written (${e.javaClass.simpleName})")
+                    }
+                }
+                show(next)
+            }
+            next
+        }
+    }
+
+    /** The book, read once. Holding [lock]. */
+    private suspend fun loaded(): FileBook = kept ?: withContext(Dispatchers.IO) {
+        try {
+            if (book.isFile) JSON.decodeFromString(FileBook.serializer(), book.readText()) else FileBook()
+        } catch (e: IOException) {
+            log("song files: unreadable (${e.javaClass.simpleName})")
+            FileBook()
+        } catch (e: SerializationException) {
+            log("song files: unreadable (${e.javaClass.simpleName})")
+            FileBook()
+        } catch (e: IllegalArgumentException) {
+            log("song files: unreadable (${e.javaClass.simpleName})")
+            FileBook()
+        }
+    }.also(::show)
+
+    private fun show(book: FileBook) {
+        kept = book
+        _incoming.value = book.incoming.associateBy { it.fileId }
+        _asks.value = book.asks
+    }
+
+    private fun newId(): String = HuddleCrypto.encode(ByteArray(KEY_BYTES).also(random::nextBytes))
+
+    companion object {
+        /**
+         * Whether the song at [path] is in the kjb folder: the user's own music folder named "kjb", in any case, at any
+         * depth (item 139). Of two copies of a song, its copy wins (item 105).
+         */
+        fun inKjbFolder(path: String): Boolean = path.split('/').dropLast(1).any { it.equals(KJB, ignoreCase = true) }
+
+        /**
+         * Where received songs are saved on the volume at [root] (item 139): the kjb folder there is, in any case, at the
+         * top or in Music, the top one first; else a new Music/kjb.
+         */
+        fun kjbFolder(root: File): File = listOf(root, File(root, MUSIC)).firstNotNullOfOrNull { folder ->
+            folder.listFiles().orEmpty().filter { it.isDirectory && it.name.equals(KJB, ignoreCase = true) }.minByOrNull { it.name }
+        } ?: File(root, "$MUSIC/$KJB")
+
+        /** The scheme a song arriving plays by: `kjbfile://<fileId>` ([source]). */
+        const val SCHEME: String = "kjbfile"
+
+        /** The waits before a part's or a range's tries again (spec 3.3). */
+        private val RETRY_MS: List<Long> = listOf(2_000, 10_000, 30_000)
+
+        /** How long the player waits for a record before Media3 tries again (spec 3.5). */
+        private const val WAIT_MS: Long = 10_000
+
+        /** A part not uploaded yet is asked for again after this (spec 3.2). */
+        private const val MISSING_PART_MS: Long = 2_000
+
+        /** How long a song file's entry stays after it ended: Ask again still finds the song. */
+        const val KEEP_MS: Long = 30L * 24 * 60 * 60_000
+
+        /** A file sent is granted again only with this much of it left; else a new one. */
+        private const val REUSE_MS: Long = 60 * 60_000
+
+        private const val KJB = "kjb"
+        private const val MUSIC = "Music"
+        private const val KEY_BYTES = 32
+        private const val PARALLEL_PARTS = 3
+        private const val DONE_ROUNDS = 4
+        private const val REFUSALS = 3
+        private const val OK = 200
+        private const val PARTIAL = 206
+        private const val NOT_FOUND = 404
+        private val CLIENT_ERRORS = 400..499
+        private val UNDER_WAY = setOf(FileStage.WAITING, FileStage.RECEIVING)
+        private val EXT = Regex("[a-z0-9]{1,8}")
+        private val JSON = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+    }
+}
+
+// On the phone: the background jobs, and the phone's parts of song files.
+
+/**
+ * A song file's upload ([SEND]) or download in the background (spec 3.3): unique per file (`song-send-<fileId>`,
+ * `song-file-<fileId>`), in a foreground service of type dataSync with its progress on the "Sending and receiving songs"
+ * channel, or as an ordinary job when the phone does not allow one now. A run stopped goes on from where it was.
+ */
+class SongFileWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val fileId = inputData.getString(FILE) ?: return Result.failure()
+        val sending = inputData.getBoolean(SEND, false)
+        val files = HuddleGraph.files(applicationContext)
+        val shown = foreground(sending, 0)
+        val step = if (sending) {
+            files.upload(fileId) { done, parts -> if (shown) foreground(sending, done * PERCENT / parts.coerceAtLeast(1)) }
+        } else {
+            files.receive(fileId) { got, records -> if (shown) foreground(sending, got * PERCENT / records.coerceAtLeast(1)) }
+        }
+        return when (step) {
+            FileStep.DONE -> Result.success()
+            FileStep.RETRY -> Result.retry()
+            FileStep.FAILED -> Result.failure()
+        }
+    }
+
+    override suspend fun getForegroundInfo(): ForegroundInfo = info(applicationContext, inputData.getBoolean(SEND, false), 0)
+
+    private suspend fun foreground(sending: Boolean, percent: Int): Boolean =
+        inForeground({ setForeground(info(applicationContext, sending, percent)) }) { e -> Log.w(LOG_TAG, "song file: not in the foreground (${e.javaClass.simpleName})") }
+
+    companion object {
+        private const val FILE = "file"
+        private const val SEND = "send"
+        private const val CHANNEL = "huddle_transfers"
+        private const val RECEIVING_ID = 6
+        private const val SENDING_ID = 7
+        private const val PERCENT = 100
+        private const val RETRY_MINUTES = 1L
+
+        /**
+         * [fileId]'s download as a job on [wifiOnly]'s network: one waiting takes the new network, one running goes on as it
+         * is (it takes it at its next run).
+         */
+        fun receive(context: Context, fileId: String, wifiOnly: Boolean) {
+            val work = WorkManager.getInstance(context)
+            val name = "song-file-$fileId"
+            val running = work.getWorkInfosForUniqueWork(name).get().any { it.state == WorkInfo.State.RUNNING }
+            work.enqueueUniqueWork(name, if (running) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE, request(fileId, send = false, if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED))
+        }
+
+        /** [fileId]'s upload as a job, on any network. */
+        fun send(context: Context, fileId: String) {
+            WorkManager.getInstance(context).enqueueUniqueWork("song-send-$fileId", ExistingWorkPolicy.KEEP, request(fileId, send = true, NetworkType.CONNECTED))
+        }
+
+        private fun request(fileId: String, send: Boolean, network: NetworkType) = OneTimeWorkRequestBuilder<SongFileWorker>()
+            .setInputData(workDataOf(FILE to fileId, SEND to send))
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(network).build())
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, RETRY_MINUTES, TimeUnit.MINUTES)
+            .build()
+
+        /** "Sending a song: 42%" or "Receiving a song: 42%", over a progress bar. */
+        private fun info(context: Context, sending: Boolean, percent: Int): ForegroundInfo {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, context.getString(R.string.huddle_transfers_channel), NotificationManager.IMPORTANCE_LOW))
+            val notification = Notification.Builder(context, CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_kjb)
+                .setContentTitle(context.getString(if (sending) R.string.huddle_file_sending else R.string.huddle_file_receiving_note))
+                .setContentText(context.getString(R.string.huddle_file_percent, percent))
+                .setProgress(PERCENT, percent, false)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .build()
+            return ForegroundInfo(if (sending) SENDING_ID else RECEIVING_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        }
+    }
+}
+
+/**
+ * The phone's parts of song files: the audio's hash as Duplicates takes it ([ContentHasher.full]), a received song saved
+ * into the kjb folder ([SongFiles.kjbFolder]) through [SharedWrites] and scanned into the library, the disk's room, the jobs
+ * ([SongFileWorker]), and Settings > Huddle.
+ */
+internal class PhoneFiles(private val context: Context) : FilePhone {
+    private val hasher = ContentHasher()
+
+    override suspend fun hash(path: String, size: Long): String? = withContext(Dispatchers.IO) {
+        hasher.full(AudioFile(id = 0, path = path, displayName = File(path).name, title = "", durationMs = 0, size = size))
+    }
+
+    override suspend fun save(part: File, song: CardSong, ext: String): String? = withContext(Dispatchers.IO) {
+        if (!Environment.isExternalStorageManager()) return@withContext null
+        // A build that changes only its test folder keeps the same folders inside it, as Downloads does.
+        val root = Environment.getExternalStorageDirectory().path.let { if (Lyrify.writes.testFolderOnly) "$it/${SharedWrites.TEST_FOLDER}" else it }
+        val folder = SongFiles.kjbFolder(File(root))
+        val name = listOfNotNull(song.artist, song.title.takeIf(String::isNotBlank)).joinToString(" - ").ifEmpty { context.getString(R.string.huddle_file_name) }
+        val target = DownloadFolders.free(folder, DownloadFolders.safeName("$name.$ext", ext))
+        val hidden = File(folder, ".${target.name}.part")
+        if (!Lyrify.writes.allows(SharedWrite.RECEIVED_SAVE, target.path) || !Lyrify.writes.allows(SharedWrite.RECEIVED_SAVE, hidden.path)) return@withContext null
+        try {
+            folder.mkdirs()
+            Files.copy(part.toPath(), hidden.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            // The name is taken by creating it, so nothing is ever replaced.
+            Files.createFile(target.toPath())
+            Files.move(hidden.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (e: IOException) {
+            Log.w(LOG_TAG, "song file: not saved (${e.javaClass.simpleName})")
+            if (Lyrify.writes.allows(SharedWrite.RECEIVED_DELETE, hidden.path)) hidden.delete()
+            return@withContext null
+        }
+        withTimeoutOrNull(SCAN_TIMEOUT_MS) {
+            suspendCancellableCoroutine { done -> MediaScannerConnection.scanFile(context, arrayOf(target.path), arrayOf(DownloadFolders.mime(ext))) { _, _ -> done.resume(Unit) } }
+        }
+        LibraryGraph.repository(context).refresh()
+        target.path
+    }
+
+    override fun room(size: Long): Boolean = listOf(context.noBackupFilesDir, Environment.getExternalStorageDirectory()).all { folder ->
+        try {
+            StatFs(folder.path).availableBytes - size > SPARE_BYTES
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+    }
+
+    override fun receiveLater(fileId: String, wifiOnly: Boolean) = SongFileWorker.receive(context, fileId, wifiOnly)
+
+    override fun sendLater(fileId: String) = SongFileWorker.send(context, fileId)
+
+    override suspend fun wifiOnly(): Boolean = Lyrify.settings(context).settings.first().huddle.wifiOnly
+
+    override suspend fun song(ref: SongRef): Song? = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.resolver?.find(ref)
+
+    private companion object {
+        /** The room a received song leaves free, as an opened file's copy does. */
+        const val SPARE_BYTES: Long = 200L * 1024 * 1024
+        const val SCAN_TIMEOUT_MS = 30_000L
+    }
+}

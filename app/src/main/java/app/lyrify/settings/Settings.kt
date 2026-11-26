@@ -38,6 +38,7 @@ data class Settings(
     val suggestions: SuggestionSettings = SuggestionSettings(),
     val widget: WidgetSettings = WidgetSettings(),
     val camp: CampSettings = CampSettings(),
+    val huddle: HuddleSettings = HuddleSettings(),
 )
 
 /** Settings > Playback. */
@@ -321,7 +322,7 @@ data class NavSettings(
  * closed, the others open (user, 2026-11-21); Advanced, under About, is a row of its own that always starts closed.
  * Suggestions comes right after Playback (v4).
  */
-enum class SettingsSection(val openAtFirst: Boolean) { PLAYBACK(true), SUGGESTIONS(true), LIBRARY(true), DISPLAY(true), LYRICS(false), AI(false), DOWNLOADS(false), BACKUP(false), ABOUT(true) }
+enum class SettingsSection(val openAtFirst: Boolean) { PLAYBACK(true), SUGGESTIONS(true), LIBRARY(true), DISPLAY(true), LYRICS(false), AI(false), DOWNLOADS(false), HUDDLE(false), BACKUP(false), ABOUT(true) }
 
 /**
  * What the bottom bar (the dock) can hold, each with its own page stack: Library, Playlists, Search and Tools by default,
@@ -403,6 +404,16 @@ data class CampSettings(
     }
 }
 
+/** Settings > Huddle, and what Huddle's song files remember (4.2, spec 3.3 and 3.6). */
+data class HuddleSettings(
+    /** "Download received songs on Wi-Fi only" (item 111): off, so they come on any network. */
+    val wifiOnly: Boolean = false,
+    /** "Send only songs you are allowed to share." was shown, at the first song file sent (item 113). */
+    val sendNoteSeen: Boolean = false,
+    /** Send to a friend's "Send the song file too", as last chosen: off at first. */
+    val sendFile: Boolean = false,
+)
+
 /** A song held out of suggestions: [song] by its path with its id hint, and [at] (since when, or until when). */
 data class HeldSong(val song: SongRef, val at: Long)
 
@@ -459,7 +470,8 @@ enum class WidgetControl(val optional: Boolean = true) { LOVE, QUEUE, ADD, SHUFF
  * artists online" (3.2): a file without it reads it on. So did the period chips of Recently added, Recently played and
  * Most played (v4): a file without them opens each list as it was, Recently played on all time (a backup's on the
  * phone's chip, where it has one). So did a Camp's host defaults and "My speaker is late" (4.2): a file without them reads
- * the defaults.
+ * the defaults. So did Huddle's song files (4.2): a file without them reads any network, the note unseen and the song
+ * file not sent.
  */
 object SettingsJson {
     const val VERSION: Int = 4
@@ -577,6 +589,7 @@ object SettingsJson {
                         "lateMs" to JsonObject(it.lateMs.mapValues { (_, late) -> JsonPrimitive(late) }),
                     )
                 },
+                "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "sendFile" to it.sendFile) },
             ),
         ),
     )
@@ -709,6 +722,9 @@ object SettingsJson {
                     lateMs = (it["lateMs"] as? JsonObject)?.let(::lateMs) ?: d.camp.lateMs,
                 )
             } ?: d.camp,
+            huddle = root.section("huddle")?.let {
+                HuddleSettings(wifiOnly = it.flag("wifiOnly", d.huddle.wifiOnly), sendNoteSeen = it.flag("sendNoteSeen", d.huddle.sendNoteSeen), sendFile = it.flag("sendFile", d.huddle.sendFile))
+            } ?: d.huddle,
         )
     }
 
