@@ -449,6 +449,10 @@ class SharedWritesTest {
             "settings/SettingsStore.kt",
             // Similar artists' cache, similar-artists.json, written aside and moved over.
             "similar/SimilarArtists.kt",
+            // The sound analysis: its models downloaded into the app's files (and deleted when one does not load), and
+            // sound.bin, written aside and moved over. It only reads the songs.
+            "sound/Sound.kt",
+            "sound/SoundStore.kt",
             "stats/PlayLog.kt",
             // Today's For you, in the app's files, written aside and moved over.
             "suggestions/Suggestions.kt",

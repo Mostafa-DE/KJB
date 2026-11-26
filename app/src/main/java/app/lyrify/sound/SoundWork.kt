@@ -186,9 +186,10 @@ class SoundRunner(
             "${seconds(median { it.first })} s a song (median: decoding ${median { it.second.frontMs }} ms, " +
                 "mel ${median { it.second.melMs }} ms, models ${median { it.second.modelMs }} ms)"
         }
+        val done = soundDone(data, songs)
         log(
             "Sound: run ended (${end?.name?.lowercase(Locale.ROOT) ?: "stopped by the system"}): $analysed songs in ${ms / MS_PER_MINUTE} min, $times, " +
-                "${data.model.name.lowercase(Locale.ROOT)}; ${soundDone(data, songs)} of ${songs.size} songs done",
+                "${data.model.name.lowercase(Locale.ROOT)}; $done of ${songs.size} songs done",
         )
     }
 
