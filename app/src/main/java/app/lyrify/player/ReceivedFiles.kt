@@ -37,6 +37,7 @@ class ReceivedFileDataSource(private val sources: (fileId: String) -> RecordSour
         transferInitializing(dataSpec)
         val found = sources(fileId) ?: throw FileNotFoundException("song file not here")
         if (dataSpec.position > found.size) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
+        found.hold()
         source = found
         uri = dataSpec.uri
         position = dataSpec.position
@@ -59,7 +60,8 @@ class ReceivedFileDataSource(private val sources: (fileId: String) -> RecordSour
     override fun getUri(): Uri? = uri
 
     override fun close() {
-        if (source != null) {
+        source?.let {
+            it.release()
             source = null
             uri = null
             transferEnded()

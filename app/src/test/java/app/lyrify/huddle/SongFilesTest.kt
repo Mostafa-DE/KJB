@@ -214,9 +214,10 @@ class SongFilesTest {
         assertTrue(fileId in server.files)
 
         server.acksLeft = Int.MAX_VALUE
-        assertEquals(FileStep.DONE, receiver.files(backgroundScope).receive(fileId))
+        val again = receiver.files(backgroundScope)
+        assertEquals(FileStep.DONE, again.receive(fileId))
         assertTrue("every recipient has it: the file ends", fileId !in server.files)
-        assertNull(receiver.files(backgroundScope).incoming.value.getValue(fileId).file.token)
+        assertNull(again.incoming.value.getValue(fileId).file.token)
         assertEquals(1, receiver.phone.saves.size)
     }
 

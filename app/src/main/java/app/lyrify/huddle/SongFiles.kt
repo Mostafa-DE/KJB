@@ -275,7 +275,7 @@ interface RecordSource {
  * The player reads it meanwhile ([read]): a record not here is asked for first ([next]) and waited for up to [waitMs],
  * then an IOException, and Media3 tries again. Thread-safe.
  */
-class Arrival(private val part: File, override val size: Long, private val keep: Boolean, private val waitMs: Long, private val window: Int = WINDOW_RECORDS, whole: Boolean = false) : RecordSource {
+class Arrival(private val part: File, override val size: Long, val keep: Boolean, private val waitMs: Long, private val window: Int = WINDOW_RECORDS, whole: Boolean = false) : RecordSource {
     val records: Int = FileSeal.records(size)
     private val lock = ReentrantLock()
     private val came = lock.newCondition()
@@ -293,6 +293,10 @@ class Arrival(private val part: File, override val size: Long, private val keep:
     /** The record the player reads. */
     private var cursor = 0
     private var file: RandomAccessFile? = null
+
+    /** Readers open now ([hold]); a part [deleted] meanwhile goes once the last lets go. */
+    private var readers = 0
+    private var deleted = false
 
     /** The player moved or waits: the fetch looks again ([next]). */
     val moved = MutableStateFlow(0L)
@@ -407,29 +411,54 @@ class Arrival(private val part: File, override val size: Long, private val keep:
         }
     }
 
-    override fun hold() = Unit
+    override fun hold() {
+        lock.withLock { readers++ }
+    }
 
-    override fun release() = Unit
+    /** The last reader gone: its file closed (a window's records stay), and a part deleted meanwhile goes. */
+    override fun release() {
+        lock.withLock {
+            if (--readers > 0) return
+            closeFile()
+            if (deleted) {
+                part.delete()
+                map.delete()
+            }
+        }
+    }
 
     /** Lets go of the file (a window's records too); the files on disk stay. */
     fun close() = lock.withLock {
+        closeFile()
+        held.clear()
+    }
+
+    /** Deletes its part and map: now, or once the player reading it lets go ([release]). */
+    fun delete() {
+        lock.withLock {
+            deleted = true
+            if (readers > 0) return
+            close()
+            part.delete()
+            map.delete()
+        }
+    }
+
+    private fun closeFile() {
         try {
             file?.close()
         } catch (_: IOException) {
             // Closed or gone.
         }
         file = null
-        held.clear()
     }
 
-    /** Closes it and deletes its part and map. */
-    fun delete() {
-        close()
-        part.delete()
-        map.delete()
+    /** The part, opened once; never made anew once deleted (a reader that came late opens the saved song instead). */
+    private fun open(): RandomAccessFile = file ?: if (deleted) {
+        throw IOException("song file: saved meanwhile")
+    } else {
+        RandomAccessFile(part, if (part.isFile && !here.contains(false)) "r" else "rw").also { file = it }
     }
-
-    private fun open(): RandomAccessFile = file ?: RandomAccessFile(part, if (part.isFile && !here.contains(false)) "r" else "rw").also { file = it }
 
     companion object {
         /** A window's records: 4 MiB, the full disk's small cache. */
@@ -531,8 +560,8 @@ class SongFiles(
     /** Files kept as they arrive, by id. */
     private val arrivals = ConcurrentHashMap<String, Arrival>()
 
-    /** A full disk's Camp songs, by id, with their hash: in memory only. */
-    private val streams = ConcurrentHashMap<String, Pair<String, Arrival>>()
+    /** A full disk's Camp songs, by id, with their file: in memory only. */
+    private val streams = ConcurrentHashMap<String, Pair<SongFile, Arrival>>()
 
     /** One fetch per file at a time. */
     private val pulling = ConcurrentHashMap<String, Mutex>()
@@ -625,10 +654,10 @@ class SongFiles(
                     val now = change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(tokens = it.tokens + (friend.id to token), waiting = if (it.done) it.waiting else it.waiting + card) else it }) }
                     now.sent.first { it.fileId == sent.fileId }.takeIf { it.done }?.let { friends.send(friend.id, cardOf(it, card)) }
                 }
-                // Ended on the server: a new file for whoever is left.
+                // Ended on the server: a new file for all of them, the ones granted a moment ago too.
                 FileGrant.GONE -> {
                     drop(sent.fileId)
-                    return left + takers.dropWhile { it != friend }
+                    return takers
                 }
                 FileGrant.FULL, FileGrant.NO_ANSWER -> left += friend
             }
@@ -780,21 +809,28 @@ class SongFiles(
     suspend fun receive(fileId: String, progress: suspend (got: Int, records: Int) -> Unit = { _, _ -> }): FileStep {
         val entry = book().incoming.firstOrNull { it.fileId == fileId } ?: return FileStep.FAILED
         when (entry.stage) {
-            FileStage.SAVED -> return FileStep.DONE
+            FileStage.SAVED -> {
+                // Its ack did not go before: again, so the server lets the file go (till it expires).
+                val token = entry.file.token?.takeIf { entry.file.expiresAt > clock() } ?: return FileStep.DONE
+                if (!server.ackFile(fileId, token)) return FileStep.RETRY
+                change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(file = it.file.copy(token = null)) else it }) }
+                return FileStep.DONE
+            }
             FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM -> return FileStep.FAILED
             FileStage.WAITING, FileStage.RECEIVING -> Unit
         }
         if (entry.file.host !in hosts) return stage(fileId, FileStage.FAILED).let { FileStep.FAILED }
         val arrival = arrival(entry)
-        if (!arrival.complete && !phone.room(entry.file.size)) {
-            log("song file: no room on the disk")
-            arrivals.remove(fileId)?.delete()
-            stage(fileId, FileStage.NO_ROOM)
-            return FileStep.FAILED
-        }
         return pulling.getOrPut(fileId) { Mutex() }.withLock {
             // Another run finished it meanwhile.
             book().incoming.firstOrNull { it.fileId == fileId }?.takeIf { it.stage !in UNDER_WAY }?.let { return@withLock if (it.stage == FileStage.SAVED) FileStep.DONE else FileStep.FAILED }
+            // Room for the records still to come; the spare room covers the saved copy beside the part.
+            if (!arrival.complete && !phone.room(entry.file.size - arrival.count.toLong() * FileSeal.RECORD_BYTES)) {
+                log("song file: no room on the disk")
+                arrivals.remove(fileId)?.delete()
+                stage(fileId, FileStage.NO_ROOM)
+                return@withLock FileStep.FAILED
+            }
             stage(fileId, FileStage.RECEIVING)
             when (val end = pull(entry.file, arrival) { got -> progress(got, arrival.records); _incoming.update { it + (fileId to (it[fileId] ?: entry).copy(got = got)) } }) {
                 Pulled.DONE -> finish(entry, arrival)
@@ -824,11 +860,12 @@ class SongFiles(
             return FileStep.FAILED
         }
         val saved = phone.save(part, entry.song, entry.file.ext) ?: return FileStep.RETRY
-        entry.file.token?.let { server.ackFile(entry.fileId, it) }
-        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(stage = FileStage.SAVED, saved = saved, got = arrival.records, file = it.file.copy(key = null, token = null)) else it }) }
-        // A reader still open keeps the part it opened; any new one reads the saved song.
+        // The token stays till its ack went: the next run sends it again.
+        val acked = entry.file.token?.let { server.ackFile(entry.fileId, it) } ?: true
+        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(stage = FileStage.SAVED, saved = saved, got = arrival.records, file = it.file.copy(key = null, token = it.file.token.takeUnless { acked })) else it }) }
+        // A reader still open keeps the part till it lets go; any new one reads the saved song.
         arrivals.remove(entry.fileId)?.delete()
-        return FileStep.DONE
+        return if (acked) FileStep.DONE else FileStep.RETRY
     }
 
     private enum class Pulled { DONE, RETRY, GONE, BROKEN }
@@ -840,7 +877,7 @@ class SongFiles(
      */
     private suspend fun pull(file: SongFile, arrival: Arrival, got: suspend (Int) -> Unit): Pulled {
         // All here already (a save that did not go before): nothing to ask, even once the server let it go.
-        if (arrival.complete) return Pulled.DONE
+        if (arrival.keep && arrival.complete) return Pulled.DONE
         val key = file.key?.let(HuddleCrypto::decode) ?: return Pulled.BROKEN
         val token = file.token ?: return Pulled.BROKEN
         var links = when (val answer = server.downloadFile(file.fileId, token)) {
@@ -850,7 +887,8 @@ class SongFiles(
         }
         if (links.size != file.size || links.parts != file.parts || links.urls.size != file.parts) return Pulled.BROKEN
         var refused = 0
-        while (!arrival.complete) {
+        // A window goes on till the Camp lets it go ([played]): a seek back fetches the records it let go again.
+        while (!arrival.keep || !arrival.complete) {
             if (arrival.failed) return Pulled.BROKEN
             // Read before asking, so a move in between is not missed.
             val seen = arrival.moved.value
@@ -887,18 +925,18 @@ class SongFiles(
                     got(arrival.count)
                     refused = 0
                 }
-                NOT_FOUND -> {
-                    // Not uploaded yet, or the file ended: the server says which.
-                    if (links.complete) {
-                        log("song file: a part is missing from a finished upload")
-                        return Pulled.BROKEN
-                    }
-                    delay(MISSING_PART_MS)
-                    links = (server.downloadFile(file.fileId, token) as? FileLinks.Ready) ?: return Pulled.GONE
-                }
                 else -> {
-                    log("song file: a part's download answered ${answer.status}")
-                    if (++refused > REFUSALS) return Pulled.RETRY
+                    if (answer.status == NOT_FOUND) {
+                        // Not uploaded yet, or the file ended: the server says which.
+                        if (links.complete) {
+                            log("song file: a part is missing from a finished upload")
+                            return Pulled.BROKEN
+                        }
+                        delay(MISSING_PART_MS)
+                    } else {
+                        log("song file: a part's download answered ${answer.status}")
+                        if (++refused > REFUSALS) return Pulled.RETRY
+                    }
                     links = when (val again = server.downloadFile(file.fileId, token)) {
                         is FileLinks.Ready -> again
                         FileLinks.Gone -> return Pulled.GONE
@@ -966,13 +1004,11 @@ class SongFiles(
         if (file.host !in hosts || file.key == null || file.token == null) return
         if (!keep) {
             val arrival = Arrival(File(dir, file.fileId), file.size, keep = false, waitMs = waitMs, window = windowRecords)
-            if (streams.putIfAbsent(file.fileId, file.hash to arrival) != null) return
+            if (streams.putIfAbsent(file.fileId, file to arrival) != null) return
             scope.launch {
-                when (pull(file, arrival) {}) {
-                    // Every record came once: the server may let it go.
-                    Pulled.DONE -> server.ackFile(file.fileId, file.token)
-                    Pulled.RETRY, Pulled.GONE, Pulled.BROKEN -> arrival.failed = true
-                }
+                // A network gone a while: tried again till the Camp lets the song go.
+                while (pull(file, arrival) {} == Pulled.RETRY && !arrival.failed) delay(retryMs.last())
+                arrival.failed = true
             }
             return
         }
@@ -991,7 +1027,7 @@ class SongFiles(
      */
     fun playable(hash: String): SongRef? {
         _incoming.value.values.firstOrNull { it.file.hash == hash && it.stage == FileStage.SAVED }?.saved?.let { return SongRef(it) }
-        val (fileId, size) = streams.entries.firstOrNull { it.value.first == hash && it.value.second.has(0) }?.let { it.key to it.value.second.size }
+        val (fileId, size) = streams.entries.firstOrNull { it.value.first.hash == hash && it.value.second.has(0) }?.let { it.key to it.value.second.size }
             ?: _incoming.value.values.firstOrNull { it.file.hash == hash && arrivals[it.fileId]?.has(0) == true }?.let { it.fileId to it.file.size }
             ?: return null
         val path = "$SCHEME://$fileId"
@@ -1001,20 +1037,21 @@ class SongFiles(
         return SongRef(path)
     }
 
-    /** The Camp moved past the song of [hash]: a full disk's window lets it go. */
+    /** The Camp moved past the song of [hash]: a full disk's window lets it go, acknowledged once every record came. */
     fun played(hash: String) {
-        streams.entries.filter { it.value.first == hash }.forEach { (fileId, stream) ->
+        streams.entries.filter { it.value.first.hash == hash }.forEach { (fileId, stream) ->
             streams.remove(fileId)
             _arriving.update { it - "$SCHEME://$fileId" }
             // Its fetch stops too.
             stream.second.failed = true
             stream.second.close()
+            if (stream.second.complete) stream.first.token?.let { token -> scope.launch { server.ackFile(fileId, token) } }
         }
     }
 
     /** The Camp ended, or this phone left it (lane A3 calls it): every song streamed into the temporary cache goes. */
     fun ended() {
-        streams.values.map { it.first }.forEach(::played)
+        streams.values.map { it.first.hash }.forEach(::played)
     }
 
     /** The song file [fileId] as the player reads it: arriving, or saved; null for none. */
