@@ -62,7 +62,7 @@
 
     <!-- What leaves your phone. -->
     <string name="huddle_privacy_title">What leaves your phone</string>
-    <string name="huddle_privacy">What you send goes through Huddle\'s server sealed, so only your friend\'s phone can read it: each song\'s title, artist, album and length, your note, your name and a random number that tells their KJB it is you; never the file, unless you send the song file too. A song file you send is locked on your phone with a key only your friends get, kept on KJB\'s storage for 3 days at most, and deleted once your friends have it. The storage sees its size, never the song. Share what I play is on for each friend from the moment they join, so each song you play goes to them too, with a small picture of its cover, unless you stop sharing with them or listen privately. The server keeps no names, accounts or phone numbers. It sees that two phones exchange messages, and when.</string>
+    <string name="huddle_privacy">What you send goes through Huddle\'s server sealed, so only your friend\'s phone can read it: each song\'s title, artist, album and length, your note, your name and a random number that tells their KJB it is you; never the file, unless you send the song file too. A song file you send is locked on your phone with a key only your friends get, kept on KJB\'s storage for 3 days at most, and deleted once your friends have it. The storage sees its size, never the song. When a friend asks for your copy of a song, your phone sends it the same way at once, unless Ask me before sending is on in Settings. Share what I play is on for each friend from the moment they join, so each song you play goes to them too, with a small picture of its cover, unless you stop sharing with them or listen privately. The server keeps no names, accounts or phone numbers. It sees that two phones exchange messages, and when.</string>
 
     <!-- Send to a friend: the song sheet, the player, an album's and a playlist's menu. -->
     <string name="huddle_send">Send to a friend</string>
@@ -97,7 +97,12 @@
     <string name="huddle_ask">Ask %1$s</string>
     <string name="huddle_ask_message">Can you send me %1$s? I don\'t have it.</string>
     <string name="huddle_ask_message_many">Can you send me these songs? I don\'t have them:\n%1$s</string>
-    <string name="huddle_youtube">Search on YouTube</string>
+    <!-- Get <name>'s copy (item 140): their phone sends the song file it has; YouTube is the last resort, in the card's menu. -->
+    <string name="huddle_get_copy">Get %1$s\'s copy</string>
+    <string name="huddle_find_youtube">Find on YouTube</string>
+    <string name="huddle_copy_missing">You don\'t have this song. Get %1$s\'s copy from their phone.</string>
+    <string name="huddle_copy_asked">Asked %1$s\'s phone for the song</string>
+    <string name="huddle_copy_not_here">Not on %1$s\'s phone either</string>
     <string name="huddle_get_it">Get it</string>
     <string name="huddle_found">In your library</string>
     <string name="huddle_maybe">Maybe in your library</string>
@@ -298,6 +303,7 @@
     <string name="huddle_file_no_room">No room on your phone for this song</string>
     <!-- On the Huddle page: "Aya asks for Paper Lantern again". -->
     <string name="huddle_file_asks">%1$s asks for %2$s again</string>
+    <string name="huddle_file_wants">%1$s asks for your copy of %2$s</string>
     <string name="huddle_file_send_again">Send</string>
     <string name="huddle_file_not_now">Not now</string>
     <string name="huddle_file_gone">The song isn\'t on your phone any more.</string>
@@ -311,4 +317,7 @@
     <string name="set_huddle_wifi">Download received songs on Wi-Fi only</string>
     <string name="set_huddle_wifi_on">Songs friends send wait for Wi-Fi</string>
     <string name="set_huddle_wifi_off">Songs friends send come on any network</string>
+    <string name="set_huddle_ask">Ask me before sending</string>
+    <string name="set_huddle_ask_on">When a friend asks for your copy of a song, you choose</string>
+    <string name="set_huddle_ask_off">Songs friends ask for go from your phone at once</string>
 </resources>

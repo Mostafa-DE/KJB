@@ -128,6 +128,8 @@ gets covers from the Cover Art Archive and archive.org.
   your friends' KJB it is you (so a friend's new invite never makes them a friend twice), and any song you invite with.
 - A song file you send is locked on your phone with a key only your friends get, kept on KJB's storage for 3 days at
   most, and deleted once your friends have it. The storage sees its size, never the song.
+- When a friend taps Get your copy on a song, your phone sends them its copy at once, the same way. Turn on Settings >
+  Huddle > Ask me before sending to choose each time.
 - While you use KJB, it asks github.com every hour if there is a new version. KJB updates and the add-ons download from
   KJB's release page on GitHub.
 - The AI add-on downloads its models once, from Qualcomm AI Hub, GitHub and Hugging Face. The AI itself runs offline.

@@ -235,6 +235,11 @@ fun SettingsScreen(
                 SwitchRow(R.drawable.ic_wifi, R.string.set_huddle_wifi, stringResource(if (wifiOnly) R.string.set_huddle_wifi_on else R.string.set_huddle_wifi_off), wifiOnly, first = true) { on ->
                     onChange { it.copy(huddle = it.huddle.copy(wifiOnly = on)) }
                 }
+                // A friend's "Get <name>'s copy" (item 140): sent at once, or an ask on the Huddle page first.
+                val askFirst = settings.huddle.askFirst
+                SwitchRow(R.drawable.ic_send, R.string.set_huddle_ask, stringResource(if (askFirst) R.string.set_huddle_ask_on else R.string.set_huddle_ask_off), askFirst) { on ->
+                    onChange { it.copy(huddle = it.huddle.copy(askFirst = on)) }
+                }
             }
             section(SettingsSection.BACKUP, sections) {
                 ActionRow(R.drawable.ic_backup, R.string.set_backup_now, first = true, onClick = backup.backUpNow)

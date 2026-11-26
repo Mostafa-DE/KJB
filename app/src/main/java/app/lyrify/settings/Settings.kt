@@ -562,7 +562,7 @@ object SettingsJson {
                         "notNow" to JsonArray(it.notNow.map(::heldSong)),
                     )
                 },
-                "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "sendFile" to it.sendFile) },
+                "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst) },
             ),
         ),
     )
@@ -680,7 +680,12 @@ object SettingsJson {
                 )
             } ?: d.suggestions,
             huddle = root.section("huddle")?.let {
-                HuddleSettings(wifiOnly = it.flag("wifiOnly", d.huddle.wifiOnly), sendNoteSeen = it.flag("sendNoteSeen", d.huddle.sendNoteSeen), sendFile = it.flag("sendFile", d.huddle.sendFile))
+                HuddleSettings(
+                    wifiOnly = it.flag("wifiOnly", d.huddle.wifiOnly),
+                    sendNoteSeen = it.flag("sendNoteSeen", d.huddle.sendNoteSeen),
+                    sendFile = it.flag("sendFile", d.huddle.sendFile),
+                    askFirst = it.flag("askFirst", d.huddle.askFirst),
+                )
             } ?: d.huddle,
             widget = root.section("widget")?.let {
                 WidgetSettings(

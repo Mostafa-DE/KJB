@@ -83,6 +83,7 @@ import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.Huddle
@@ -92,6 +93,7 @@ import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.Match
+import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.NowState
 import app.lyrify.huddle.PendingInvite
@@ -250,6 +252,9 @@ sealed interface CopyState {
 
     /** Their copy: on its way, saved, or not to be had ([IncomingFile.stage]). */
     data class File(val file: IncomingFile) : CopyState
+
+    /** Whether Get <name>'s copy is offered: never asked, or their copy failed, found no room or expired. */
+    val offered: Boolean get() = this == Offer || (this is File && file.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.EXPIRED))
 }
 
 /**
@@ -257,7 +262,16 @@ sealed interface CopyState {
  * asked for) and the last ask ([wants]), else Get <name>'s copy. Null for a friend on a KJB before 4.2 ([Friend.level]),
  * whose phone cannot answer: Ask <name> and YouTube, as before.
  */
-fun copyState(friend: Friend, song: CardSong, wants: List<Want>, incoming: Collection<IncomingFile>): CopyState? = CopyState.Offer
+fun copyState(friend: Friend, song: CardSong, wants: List<Want>, incoming: Collection<IncomingFile>): CopyState? {
+    if (friend.level < Messages.LEVEL) return null
+    val want = wants.lastOrNull { it.friendId == friend.id && it.song == song }
+    val file = incoming.filter { it.friendId == friend.id && it.song == song }.maxByOrNull { it.at }
+    return when {
+        want != null && (file == null || want.at > file.at) -> if (want.notHere) CopyState.NotHere else CopyState.Asked
+        file != null -> CopyState.File(file)
+        else -> CopyState.Offer
+    }
+}
 
 /** How much of a card you have: all of it, some of an album's or playlist's songs, maybe (a loose match), or none. */
 enum class Have { ALL, SOME, MAYBE, NONE }
@@ -546,13 +560,14 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                     }
                 }
             }
-            // A friend's "Ask <name> to send it again" for a song file that expired (item 110): Send, if the song is still here.
-            items(asks.filter { it.friendId in names }, key = { "ask ${it.friendId} ${it.fileId}" }, contentType = { "banner" }) { ask ->
+            // A friend's "Ask <name> to send it again" for a song file that expired (item 110), or their "Get <name>'s copy"
+            // with Ask me before sending on (item 140): Send, if the song is here.
+            items(asks.filter { it.friendId in names }, key = { "ask ${it.friendId} ${it.fileId} ${it.song}" }, contentType = { "banner" }) { ask ->
                 val name = names.getValue(ask.friendId)
                 val have by produceState<Boolean?>(null, ask) { value = files.canSend(ask) }
                 LyrifyCard(Modifier.padding(horizontal = ScreenPadding).fillMaxWidth(), color = LocalBrandColors.current.highlightContainer, contentColor = LocalBrandColors.current.onHighlightContainer) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(stringResource(R.string.huddle_file_asks, name, ask.song.title), style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(if (ask.fileId == null) R.string.huddle_file_wants else R.string.huddle_file_asks, name, ask.song.title), style = MaterialTheme.typography.bodyLarge)
                         if (have == false) Text(stringResource(R.string.huddle_file_gone), style = MaterialTheme.typography.bodyMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (have == true) {
