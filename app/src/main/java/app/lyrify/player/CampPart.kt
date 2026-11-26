@@ -118,18 +118,21 @@ class CampPart : ServicePart, CampPlayer {
                     while (true) {
                         val view = camp.view.value
                         val wants = engine.playWhenReady
+                        // The user's own Pause, or another queue chosen while following the Camp (Play just for me): the
+                        // Camp hears it, and this step leaves the player as the user left it.
+                        val ownPause = wants != wanted && !wants && !held
                         if (wants != wanted) {
-                            if (wants) launch { camp.played() } else if (!held) launch { camp.paused() }
+                            if (wants) launch { camp.played() } else if (ownPause) launch { camp.paused() }
                             wanted = wants
                         }
                         val source = view.campId?.let { QueueSource(SourceKind.CAMP, it, view.hostName.orEmpty()) }
                         val queue = core.book.value.current
                         val onCamp = source != null && queue?.from(source) == true
-                        // Another queue chosen while following the Camp: Play just for me.
-                        if (view.follows && wasOnCamp && !onCamp) launch { camp.stepOut(StepOut.OWN) }
+                        val ownQueue = view.follows && wasOnCamp && !onCamp
+                        if (ownQueue) launch { camp.stepOut(StepOut.OWN) }
                         val state = view.state
                         val serverNow = camp.serverNow()
-                        if (view.follows && state != null && source != null && serverNow != null) {
+                        if (view.follows && !ownPause && !ownQueue && state != null && source != null && serverNow != null) {
                             val uid = engine.loaded.getOrNull(engine.index)
                             val at = CampAt(
                                 queue?.takeIf { onCamp }?.items?.firstOrNull { it.uid == uid }?.song?.path,
@@ -203,6 +206,8 @@ class CampPart : ServicePart, CampPlayer {
 
     override suspend fun copy(song: CardSong, hash: String): CampCopy {
         val lib = ready() ?: return CampCopy()
+        // TODO(4.2 integration): SongMatcher(lib.songs) { SongFiles.inKjbFolder(it.path) } once lane A2's SongMatcher
+        // `preferred` (v4.2/a2-files 1d44a3bd) is in: of copies alike, the one in the kjb folder wins (items 105 and 139).
         val made = matcher?.takeIf { it.first === lib } ?: (lib to SongMatcher(lib.songs)).also { matcher = it }
         val near = made.second.nearest(song.title, song.artist.orEmpty(), song.durationMs) ?: return CampCopy()
         return if (hashOf(near) == hash) CampCopy(same = near.ref) else CampCopy(other = near.ref)

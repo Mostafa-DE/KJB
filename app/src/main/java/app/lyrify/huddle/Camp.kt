@@ -440,8 +440,9 @@ class Camp(
     private var hold: Job? = null
     private var live: Job? = null
 
-    /** A state waiting its [COALESCE_MS]. */
+    /** A state waiting its [COALESCE_MS] or on its way, and a change since the last one was made ([changed]). */
     private var pending: Job? = null
+    private var again = false
 
     /** When (ms) a member last heard its host, or joined; when a host last sent its state. */
     private var lastHeard = 0L
@@ -487,8 +488,8 @@ class Camp(
 
     /**
      * Starts a Camp for [friendIds] (those at level 2, at most [Messages.CAMP_MEMBERS_MAX]) with [settings], from what the
-     * player plays: each is invited with a wake-up. False with none to invite, nothing playing, no server clock, or a Camp
-     * under way.
+     * player plays (a paused player plays: the Camp starts playing): each is invited with a wake-up. False with none to
+     * invite, nothing playing, no server clock, or a Camp under way.
      */
     suspend fun start(friendIds: List<String>, settings: CampSettings): Boolean {
         if (_view.value.phase in LIVE) return false
@@ -499,7 +500,7 @@ class Camp(
         link.serverClock()?.let(clock::add)
         val serverNow = serverNow() ?: return false
         val campId = HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes))
-        val state = Message.CampState("", 0, campId, 0, serverNow, now.positionMs, now.playing, now.song, now.hash, next = now.next.take(Messages.CAMP_NEXT_MAX), control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend)
+        val state = Message.CampState("", 0, campId, 0, serverNow, now.positionMs, true, now.song, now.hash, next = now.next.take(Messages.CAMP_NEXT_MAX), control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend)
         lock.withLock {
             if (_view.value.phase in LIVE) return false
             reset()
@@ -510,6 +511,7 @@ class Camp(
             _view.update { CampView(CampPhase.HOSTING, campId, null, huddle.name, state, invites = it.invites, weak = clock.weak, ownQueue = true) }
             goLive()
         }
+        if (!now.playing) player?.control(CampAction.PLAY, null)
         log("camp: started, ${friends.size} invited")
         friends.forEach { friend -> link.post(friend.id, wake = true) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.INVITE, song = now.song, startedAt = serverNow) } }
         return true
@@ -719,13 +721,20 @@ class Camp(
         }
     }
 
-    /** The host's player moved (another song, a seek, the queue changed): its state goes within [COALESCE_MS]. */
+    /**
+     * The host's player moved (another song, a seek, the queue changed): its state goes within [COALESCE_MS]; a change
+     * while one is on its way goes in another right after it.
+     */
     suspend fun changed() {
         lock.withLock {
-            if (_view.value.phase != CampPhase.HOSTING || pending?.isActive == true) return
+            if (_view.value.phase != CampPhase.HOSTING) return
+            again = true
+            if (pending != null) return
             pending = scope.launch {
-                delay(COALESCE_MS)
-                sendState()
+                do {
+                    delay(COALESCE_MS)
+                    sendState()
+                } while (lock.withLock { again || run { pending = null; false } })
             }
         }
     }
@@ -968,6 +977,7 @@ class Camp(
             }
             invited = joined.mapTo(HashSet()) { it.friendId } + listOfNotNull(v.hostId)
             rules = CampSettings(base.control, base.membersAdd, base.autoSend)
+            pausedAll = !base.playing
             seq = base.seq
             lastSent = nowMs()
             _view.update { it.copy(phase = CampPhase.HOSTING, hostId = null, hostName = huddle.name, away = null, waiting = false, ownQueue = false) }
@@ -991,14 +1001,16 @@ class Camp(
         val own = player != null && _view.value.let { it.ownQueue && it.away == null }
         val now = if (own) player.playing() else null
         val (state, to) = lock.withLock {
+            again = false
             val v = _view.value
             if (v.phase != CampPhase.HOSTING) return
             val serverNow = serverNow() ?: return
             val base = v.state ?: return
             val timeline = when {
-                !own -> base.rebased(serverNow).copy(playing = !pausedAll)
+                // A paused player not paused for everyone is the host's own Pause, heard soon ([paused]): the Camp plays on.
+                !own || now?.playing == false && !pausedAll -> base.rebased(serverNow).copy(playing = !pausedAll)
                 now == null -> base.copy(song = null, hash = null, fileId = null, positionMs = 0, next = emptyList())
-                else -> base.copy(song = now.song, hash = now.hash, fileId = null, positionMs = now.positionMs, playing = now.playing, next = now.next.take(Messages.CAMP_NEXT_MAX))
+                else -> base.copy(song = now.song, hash = now.hash, fileId = null, positionMs = now.positionMs, playing = !pausedAll, next = now.next.take(Messages.CAMP_NEXT_MAX))
             }
             val state = timeline.copy(
                 seq = ++seq,
@@ -1104,6 +1116,7 @@ class Camp(
         hold = null
         pending?.cancel()
         pending = null
+        again = false
         live?.cancel()
         live = null
     }
