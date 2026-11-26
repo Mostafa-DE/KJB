@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import androidx.annotation.OptIn
+import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -386,7 +387,7 @@ fun mediaItemOf(projected: Projected, settings: LibrarySettings, covers: CoverUr
     val song = projected.song
     return MediaItem.Builder()
         .setMediaId(projected.uid.toString())
-        .setUri(if (song.path.startsWith("${SongFiles.SCHEME}://")) Uri.parse(song.path) else Uri.fromFile(File(song.path)))
+        .setUri(if (song.path.startsWith("${SongFiles.SCHEME}://")) song.path.toUri() else Uri.fromFile(File(song.path)))
         .setMediaMetadata(metadataOf(song, settings, covers).buildUpon().setIsBrowsable(false).setIsPlayable(true).build())
         .build()
 }
