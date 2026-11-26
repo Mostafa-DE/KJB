@@ -114,6 +114,25 @@ class SimilarArtistsTest {
     }
 
     @Test
+    fun `an artist's genres come with the search KJB makes already, genre words only, the most tagged first, and stay through a refresh`() = runTest {
+        val web = web()
+        val body = """{"count":1,"offset":0,"artists":[{"id":"$MIRA","score":100,"name":"Mira Solen","sort-name":"Mira Solen",""" +
+            """"tags":[{"count":2,"name":"seen live"},{"count":3,"name":"Indie Folk"},{"count":9,"name":"folk"},{"count":1,"name":"british"}]}]}"""
+        web.on(MusicBrainzUrls.artistSearch("Mira Solen"), ok(body))
+        web.on(ListenBrainzUrls.similarArtists(MIRA), ok(neighboursJson(MIRA, Neighbour(GLASS, "Glass Harbour", 900))))
+        val cache = cache()
+
+        lookups(web, cache).run(played("Mira Solen"))
+
+        assertEquals(2, web.requests.size)
+        assertEquals(mapOf("Mira Solen" to listOf("folk", "Indie Folk")), cache.genres(listOf("Mira Solen", "Tamsin Reed")))
+        // 60 days on, the list is fetched again with the id already found, and the genres stay.
+        later += day(61)
+        lookups(web, cache).run(played("Mira Solen"))
+        assertEquals(mapOf("Mira Solen" to listOf("folk", "Indie Folk")), cache.genres(listOf("Mira Solen")))
+    }
+
+    @Test
     fun `a run sends one request at a time, each 3 s after the previous one`() = runTest {
         val web = web()
         web.artist("Mira Solen", MIRA, Neighbour(GLASS, "Glass Harbour", 10))

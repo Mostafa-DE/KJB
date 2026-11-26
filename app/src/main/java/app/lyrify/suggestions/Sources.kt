@@ -40,6 +40,9 @@ object NoInteractions : InteractionSource {
 interface SimilarArtistSource {
     /** For each of [artists] (names as the library shows them), its similar artists, the closest first; one with nothing cached is left out. */
     suspend fun similar(artists: Collection<String>): Map<String, List<SimilarArtist>>
+
+    /** For each of [artists] (names as the library shows them), its MusicBrainz genres, the most tagged first; one with none is left out. */
+    suspend fun genres(artists: Collection<String>): Map<String, List<String>>
 }
 
 /** An artist like another: its [name] as the source gives it, and how close, 0 to 1 (1 the closest). */
@@ -48,6 +51,8 @@ data class SimilarArtist(val name: String, val score: Float)
 /** No similar artists known. */
 object NoSimilarArtists : SimilarArtistSource {
     override suspend fun similar(artists: Collection<String>): Map<String, List<SimilarArtist>> = emptyMap()
+
+    override suspend fun genres(artists: Collection<String>): Map<String, List<String>> = emptyMap()
 }
 
 /** Friends' plays as Huddle received them (only from friends who share with this phone), kept on the phone. */
