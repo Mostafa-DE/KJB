@@ -38,7 +38,7 @@ class HuddleClient(
     /** The phone's monotonic clock in nanos, around a reading of the server's ([clock]). */
     private val ticks: () -> Long = System::nanoTime,
     private val open: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection },
-) : HuddleServer {
+) : HuddleServer, FileServer, Bucket {
     override suspend fun createInvite(invite: String, owner: String): Boolean =
         call("invites/create", body(INVITE to JsonPrimitive(invite), OWNER to JsonPrimitive(owner)))?.code == CREATED
 
@@ -143,6 +143,22 @@ class HuddleClient(
         val back = ticks()
         return (answer.json?.get(NOW) as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull?.let { ClockSample(sent, it, back) }
     }
+
+    override suspend fun createFile(owner: String, size: Long, recipients: List<FileRecipient>): FileMade = FileMade.NoAnswer
+
+    override suspend fun grantFile(owner: String, file: String, recipient: FileRecipient): FileGrant = FileGrant.NO_ANSWER
+
+    override suspend fun doneFile(owner: String, file: String): FileDone = FileDone.NoAnswer
+
+    override suspend fun downloadFile(file: String, token: String): FileLinks = FileLinks.NoAnswer
+
+    override suspend fun ackFile(file: String, token: String): Boolean = false
+
+    override suspend fun deleteFile(owner: String, file: String): Boolean = false
+
+    override suspend fun put(url: String, body: ByteArray): Int? = null
+
+    override suspend fun get(url: String, from: Long, to: Long): Got? = null
 
     /** By endpoint, no call to it before this time (wall-clock millis): the server asked it to wait (429, Retry-After). */
     private val quietUntil = ConcurrentHashMap<String, Long>()

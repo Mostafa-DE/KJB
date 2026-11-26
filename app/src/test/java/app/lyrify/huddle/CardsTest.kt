@@ -212,6 +212,25 @@ class CardsTest {
         assertEquals(Match.Missing, SongMatcher(listOf(longer)).match(lantern.copy(artist = null)))
     }
 
+    @Test
+    fun `of two copies of a song, the one in KJB's folder is taken wherever KJB picks (item 105)`() {
+        val kjb = { song: app.lyrify.library.Song -> "/Music/KJB Downloads/" in song.path }
+        val mine = song("Music/HG/01.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_000)
+        val received = song("Music/KJB Downloads/Received/Kit Calloway - Paper Lantern.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_500)
+        // Two copies that fit it all were never a guess: now the KJB folder's plays.
+        assertEquals(Match.Found(received), SongMatcher(listOf(mine, received), kjb).match(lantern))
+        assertEquals(Match.Found(received), SongMatcher(listOf(received, mine), kjb).match(lantern))
+        // Two copies in the KJB folder, or none: still no guess, as before.
+        val twin = song("Music/KJB Downloads/Received/Kit Calloway - Paper Lantern (2).mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_000)
+        assertEquals(Match.Maybe(twin), SongMatcher(listOf(received, twin), kjb).match(lantern))
+        // By title and artist at another length: within 2 s of the nearest, the KJB folder's wins.
+        val near = song("Music/Rips/Paper Lantern.mp3", title = "Paper Lantern", durationMs = 240_000)
+        val close = song("Music/KJB Downloads/Received/Paper Lantern.mp3", title = "Paper Lantern", durationMs = 241_500)
+        assertEquals(close, SongMatcher(listOf(near, close), kjb).nearest("Paper Lantern", "Kit Calloway", 201_000))
+        val far = song("Music/KJB Downloads/Received/Paper Lantern.mp3", title = "Paper Lantern", durationMs = 300_000)
+        assertEquals(near, SongMatcher(listOf(near, far), kjb).nearest("Paper Lantern", "Kit Calloway", 201_000))
+    }
+
     /** A made-up wake-up address, as Firebase's look. */
     private val push = "cXk1:APA91b" + "Qx_7-z".repeat(25)
     private val file = SongFile("audio-mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 8_400_000, 9, 1_700_259_200_000, key = "k".repeat(43), token = "t".repeat(43), campId = "Y2FtcC1vbmUtMTIzNDU2Nw")

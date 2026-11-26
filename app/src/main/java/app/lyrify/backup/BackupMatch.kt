@@ -27,7 +27,7 @@ import kotlin.math.abs
  * An import from another app ([find]) knows less of each song and may name one song twice, so it is matched song by
  * song, see [find].
  */
-class SongMatcher(phone: List<Song>) {
+class SongMatcher(phone: List<Song>, private val preferred: (Song) -> Boolean = { false }) {
     private val byPath: Map<String, Song> = phone.associateBy { nfc(it.path) }
     private val byRelative: Map<String, List<Song>> = phone.groupBy { relativeKey(it.folder + it.fileName) }
     private val byTitle: Map<String, List<Song>> = phone.groupBy { TrackNames.normalize(it.title) }

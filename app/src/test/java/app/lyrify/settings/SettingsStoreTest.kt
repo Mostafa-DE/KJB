@@ -123,6 +123,7 @@ class SettingsStoreTest {
             never = listOf(HeldSong(SongRef("/storage/emulated/0/Music/Odds/Glass Steps.mp3", 13), NOW - 86_400_000)),
             notNow = listOf(HeldSong(SongRef("/storage/emulated/0/Music/Singles/Copper Moon.mp3"), NOW + 30 * 86_400_000L)),
         ),
+        huddle = HuddleSettings(wifiOnly = true, sendNoteSeen = true, sendFile = true),
     )
 
     // Defaults
@@ -738,5 +739,13 @@ class SettingsStoreTest {
         assertEquals(SuggestionSettings(), SettingsJson.decode("""{"version":4,"playback":{"headsetButtons":false}}""")?.suggestions)
         val phone = Settings(suggestions = SuggestionSettings(autoplay = false, adventure = Adventure.FAMILIAR))
         assertEquals(phone.suggestions, SettingsJson.decode("""{"playback":{}}""", phone)?.suggestions)
+    }
+
+    @Test
+    fun `Huddle's song files start on any network, the note unseen and the file not sent, and a file before 4_2 reads so`() {
+        // Item 111: any network unless Wi-Fi only; item 113: the note once; spec 3.6: the file off, then the last choice.
+        assertEquals(HuddleSettings(wifiOnly = false, sendNoteSeen = false, sendFile = false), Settings().huddle)
+        assertEquals(HuddleSettings(), SettingsJson.decode("""{"version":4,"playback":{}}""")?.huddle)
+        assertEquals(HuddleSettings(wifiOnly = true), SettingsJson.decode("""{"huddle":{"wifiOnly":true,"sendFile":"yes"}}""")?.huddle)
     }
 }

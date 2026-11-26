@@ -34,6 +34,7 @@ data class Settings(
     val nav: NavSettings = NavSettings(),
     val display: DisplaySettings = DisplaySettings(),
     val suggestions: SuggestionSettings = SuggestionSettings(),
+    val huddle: HuddleSettings = HuddleSettings(),
 )
 
 /** Settings > Playback. */
@@ -381,6 +382,8 @@ data class SuggestionSettings(
     /** "Not now": songs left out of suggestions until their [HeldSong.at]. */
     val notNow: List<HeldSong> = emptyList(),
 )
+
+data class HuddleSettings(val wifiOnly: Boolean = false, val sendNoteSeen: Boolean = false, val sendFile: Boolean = false)
 
 /** A song held out of suggestions: [song] by its path with its id hint, and [at] (since when, or until when). */
 data class HeldSong(val song: SongRef, val at: Long)
