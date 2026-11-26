@@ -2,9 +2,11 @@ package app.lyrify.huddle
 
 import app.lyrify.dl.api.AudioQuality
 import app.lyrify.dl.api.DlKind
+import app.lyrify.downloads.CardAnswer
 import app.lyrify.downloads.DownloadFailure
 import app.lyrify.downloads.DownloadItem
 import app.lyrify.downloads.DownloadState
+import app.lyrify.downloads.DownloadsMemory
 import app.lyrify.library.song
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -365,7 +367,7 @@ class CardsTest {
     }
 
     @Test
-    fun `an "Artist - Title" video whose title holds a version word keeps its title, and is live only when the title says so (Grok review)`() {
+    fun `an Artist - Title video whose title holds a version word keeps its title, and is live only when the title says so (Grok review)`() {
         fun match(title: String, card: CardSong): Match {
             val video = song("Music/KJB Downloads/x.mp3", title = title, artist = "Harbour Records", durationMs = 214_000)
             return CardMatcher(listOf(video)).match(card)
@@ -616,5 +618,41 @@ class CardsTest {
         val broken = JsonObject(sent + ("f" to JsonPrimitive("later")))
         assertEquals(Card(CardKind.SONG, listOf(lantern)), Messages.cardOf(broken))
         assertNull("a file on an album's card is no file", Messages.cardOf(Messages.cardJson(Card(CardKind.ALBUM, listOf(lantern, bell), name = "Harbour Glass", file = file)))?.file)
+    }
+
+    @Test
+    fun `a Yes to Is this the song plays that copy from then on, and a No never asks about it again (item 142)`() {
+        val single = song("Music/Singles/Paper Lantern.mp3", title = "Paper Lantern", album = "Singles", durationMs = 200_500)
+        assertEquals(Match.Maybe(single), CardMatcher(listOf(single)).match(lantern))
+
+        assertEquals(Match.Found(single), CardMatcher(listOf(single), answers = listOf(CardAnswer(lantern, single.path, yes = true))).match(lantern))
+        assertEquals(Match.Missing, CardMatcher(listOf(single), answers = listOf(CardAnswer(lantern, single.path, yes = false))).match(lantern))
+        // Only for that song and that copy: another friend's song, or another copy, still asks.
+        assertEquals(Match.Maybe(single), CardMatcher(listOf(single), answers = listOf(CardAnswer(bell, single.path, yes = false))).match(lantern))
+        val other = song("Music/Rips/Paper Lantern.mp3", title = "Paper Lantern", album = "Rips", durationMs = 200_500)
+        assertEquals(Match.Maybe(other), CardMatcher(listOf(other), answers = listOf(CardAnswer(lantern, single.path, yes = false))).match(lantern))
+        // A Yes to a copy since gone: found by its tags again, as before.
+        assertEquals(Match.Maybe(other), CardMatcher(listOf(other), answers = listOf(CardAnswer(lantern, single.path, yes = true))).match(lantern))
+        // A Yes plays even where a song saved from YouTube for it would.
+        val video = song("Music/KJB Downloads/x.mp3", title = "Paper Lantern (Official Video)", artist = "Kit Calloway", durationMs = 230_000)
+        assertEquals(Match.Found(single), CardMatcher(listOf(single, video), listOf(download(lantern, DownloadState.Done(video.path, 1))), listOf(CardAnswer(lantern, single.path, yes = true))).match(lantern))
+    }
+
+    @Test
+    fun `a No to one copy offers the next copy, and an answer kept reads back as Play or that next copy (Grok review)`() {
+        val near = song("Music/Rips/Paper Lantern.mp3", title = "Paper Lantern", artist = "Kit Calloway", album = "Rips", durationMs = 205_000)
+        val far = song("Music/Live/Paper Lantern.mp3", title = "Paper Lantern", artist = "Kit Calloway", album = "Live", durationMs = 240_000)
+        assertEquals(Match.Maybe(near), CardMatcher(listOf(near, far)).match(lantern))
+
+        val no = DownloadsMemory().answered(lantern, near.path, yes = false)
+        assertEquals(Match.Maybe(far), CardMatcher(listOf(near, far), no.items, no.answers).match(lantern))
+        val both = no.answered(lantern, far.path, yes = false)
+        assertEquals(Match.Missing, CardMatcher(listOf(near, far), both.items, both.answers).match(lantern))
+        val yes = no.answered(lantern, far.path, yes = true)
+        assertEquals(Match.Found(far), CardMatcher(listOf(near, far), yes.items, yes.answers).match(lantern))
+        // Videos too: the next one.
+        val video = song("Music/KJB Downloads/a.mp3", title = "Paper Lantern (Official Video)", artist = "Kit Calloway", durationMs = 203_000)
+        val other = song("Music/KJB Downloads/b.mp3", title = "Paper Lantern [HD]", artist = "Kit Calloway", durationMs = 260_000)
+        assertEquals(Match.Maybe(other), CardMatcher(listOf(video, other), answers = listOf(CardAnswer(lantern, video.path, yes = false))).match(lantern))
     }
 }

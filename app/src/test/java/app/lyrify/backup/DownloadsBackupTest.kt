@@ -7,17 +7,21 @@ import app.lyrify.backup.BackupFixtures.download
 import app.lyrify.backup.BackupFixtures.downloads
 import app.lyrify.backup.BackupFixtures.entries
 import app.lyrify.backup.BackupFixtures.lantern
+import app.lyrify.backup.BackupFixtures.library
 import app.lyrify.backup.BackupFixtures.moved
+import app.lyrify.backup.BackupFixtures.newBell
 import app.lyrify.backup.BackupFixtures.newLantern
 import app.lyrify.backup.BackupFixtures.newLibrary
 import app.lyrify.backup.BackupFixtures.snapshot
 import app.lyrify.backup.BackupFixtures.zip
 import app.lyrify.backup.BackupFixtures.zipOf
+import app.lyrify.downloads.CardAnswer
 import app.lyrify.downloads.DownloadFailure
 import app.lyrify.downloads.DownloadSettings
 import app.lyrify.downloads.DownloadState
 import app.lyrify.downloads.DownloadsJson
 import app.lyrify.downloads.DownloadsMemory
+import app.lyrify.huddle.CardSong
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -109,6 +113,41 @@ class DownloadsBackupTest {
 
         assertEquals("never on another song's file", DownloadState.Done("", T0 + 10), taken.downloads.items.single { it.key == "d1" }.state)
         assertEquals("on its path there, Play once the file is", DownloadState.Done(lantern.path, T0 + 10), free.downloads.items.single { it.key == "d1" }.state)
+    }
+
+    @Test
+    fun `answers to Is this the song go into the backup and come back on each copy's file there (item 142)`() {
+        val yes = CardAnswer(CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000), lantern.path, yes = true)
+        val no = CardAnswer(CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 187_000), "Music/Gone/Brass Bell.mp3", yes = false)
+        val bytes = zip(snapshot.copy(downloads = downloads.copy(answers = listOf(yes, no))))
+        val phone = phone()
+
+        assertEquals(listOf(yes, no), contents(bytes).downloads?.answers)
+        runBlocking { RestorePlan(contents(bytes), newLibrary).apply(setOf(Section.DOWNLOADS), phone, newId) }
+        assertEquals(listOf(yes.copy(path = newLantern.path), no), phone.downloads.answers)
+        // Restored again: nothing more. Never on another song's file here.
+        runBlocking { RestorePlan(contents(bytes), newLibrary).apply(setOf(Section.DOWNLOADS), phone, newId) }
+        assertEquals(listOf(yes.copy(path = newLantern.path), no), phone.downloads.answers)
+        val taken = MemoryStores()
+        runBlocking { RestorePlan(contents(bytes), listOf(moved(bell, lantern.path, bell.durationMs))).apply(setOf(Section.DOWNLOADS), taken, newId) }
+        assertEquals(listOf(no), taken.downloads.answers)
+    }
+
+    @Test
+    fun `an answer on any song of the library, saved from YouTube or not, comes back on its file, on this phone or a new one (Grok review)`() {
+        val yes = CardAnswer(CardSong("Tide Bell", "Kit Calloway", "Harbour Glass", 185_000), bell.path, yes = true)
+        // A backup of Downloads alone, so no other part names that song.
+        val bytes = zip(BackupSnapshot(downloads = DownloadsMemory(answers = listOf(yes))))
+        val same = MemoryStores()
+        val new = MemoryStores()
+
+        runBlocking {
+            RestorePlan(contents(bytes), library).apply(setOf(Section.DOWNLOADS), same, newId)
+            RestorePlan(contents(bytes), newLibrary).apply(setOf(Section.DOWNLOADS), new, newId)
+        }
+
+        assertEquals(listOf(yes), same.downloads.answers)
+        assertEquals(listOf(yes.copy(path = newBell.path)), new.downloads.answers)
     }
 
     @Test

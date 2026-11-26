@@ -68,6 +68,7 @@ import androidx.lifecycle.lifecycleScope
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
+import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileSeal
@@ -335,6 +336,11 @@ private fun ReceivedSheet(
         onDismiss()
         onPlayer()
     }
+    // "Is this the song?" for the card's song [at] and its copy [song] here: now, and kept for good (item 142).
+    val say = { at: Int, song: Song, yes: Boolean ->
+        onSaid(at to yes)
+        Downloads.answer(context, card.songs[at], song.path, yes)
+    }
     // Ask <name>: the songs not here, in one message for any chat.
     val askAll: () -> Unit = {
         val songs = missing.map { card.songs[it] }
@@ -367,8 +373,16 @@ private fun ReceivedSheet(
                         if (answerable) LyrifyButton(stringResource(R.string.huddle_send_back), onClick = sendBack, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_send)
                     }
                     match is Match.Maybe && unsure -> {
-                        LyrifyButton(stringResource(R.string.huddle_maybe_yes), onClick = { play(listOf(match.song)) }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_play_arrow_fill)
-                        LyrifyButton(stringResource(R.string.huddle_maybe_no), onClick = { onSaid(0 to false) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY)
+                        LyrifyButton(
+                            stringResource(R.string.huddle_maybe_yes),
+                            onClick = {
+                                say(0, match.song, true)
+                                play(listOf(match.song))
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            icon = R.drawable.ic_play_arrow_fill,
+                        )
+                        LyrifyButton(stringResource(R.string.huddle_maybe_no), onClick = { say(0, match.song, false) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY)
                     }
                     // Expired before it came (item 110): Ask <name> to send it again, which wakes their phone.
                     arriving?.stage == FileStage.EXPIRED && answerable -> LyrifyButton(
@@ -492,11 +506,12 @@ private fun ReceivedSheet(
                 icon = R.drawable.ic_help,
                 destructive = false,
                 onConfirm = {
-                    onSaid(at to true)
+                    say(at, maybe.song, true)
                     asking = null
                 },
-                onDismiss = {
-                    onSaid(at to false)
+                onDismiss = { asking = null },
+                onDismissButton = {
+                    say(at, maybe.song, false)
                     asking = null
                 },
             )
@@ -871,8 +886,23 @@ private fun PeekSheet(friend: Friend, state: HuddleState, onPlayer: () -> Unit, 
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LyrifyButton(stringResource(R.string.huddle_maybe_no), onClick = { said = false }, modifier = Modifier.weight(1f), kind = ButtonKind.SECONDARY)
-                    LyrifyButton(stringResource(R.string.huddle_yes), onClick = { said = true }, modifier = Modifier.weight(1f))
+                    LyrifyButton(
+                        stringResource(R.string.huddle_maybe_no),
+                        onClick = {
+                            said = false
+                            Downloads.answer(context, play.song, offer.song.path, false)
+                        },
+                        modifier = Modifier.weight(1f),
+                        kind = ButtonKind.SECONDARY,
+                    )
+                    LyrifyButton(
+                        stringResource(R.string.huddle_yes),
+                        onClick = {
+                            said = true
+                            Downloads.answer(context, play.song, offer.song.path, true)
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }

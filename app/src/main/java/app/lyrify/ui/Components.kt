@@ -519,7 +519,7 @@ fun SheetWindowExit() {
  * The confirm dialog: a card with an icon tile, the title (a heading), the text, maybe a [body] (a field), and two equal
  * buttons, Cancel at the start and the confirm at the end ([destructive]: red; else ink). The buttons stack when the
  * phone's text is large, Cancel still first ([DIALOG_BUTTONS]). Over a brand-tinted scrim that fades in with it; a tap
- * on it or back cancels. It never leaves at once: the card and the scrim fade away first, and the action runs once they
+ * on it or back cancels ([onDismiss]), as Cancel does unless it says more ([onDismissButton]: a No that is kept). It never leaves at once: the card and the scrim fade away first, and the action runs once they
  * have (decision D5, [DialogExit]).
  */
 @Composable
@@ -531,6 +531,7 @@ fun ConfirmDialog(
     onDismiss: () -> Unit,
     text: String? = null,
     @DrawableRes icon: Int = R.drawable.ic_delete,
+    onDismissButton: () -> Unit = onDismiss,
     destructive: Boolean = true,
     confirmEnabled: Boolean = true,
     body: (@Composable ColumnScope.() -> Unit)? = null,
@@ -591,7 +592,7 @@ fun ConfirmDialog(
                     body?.let { CompositionLocalProvider(LocalContentColor provides colors.onSurface) { it(this) } }
                     val button: @Composable (DialogButton, Modifier) -> Unit = { which, at ->
                         when (which) {
-                            DialogButton.DISMISS -> LyrifyButton(dismiss, { cancel() }, at.height(48.dp), kind = ButtonKind.SECONDARY)
+                            DialogButton.DISMISS -> LyrifyButton(dismiss, { exit.leave(onDismissButton) }, at.height(48.dp), kind = ButtonKind.SECONDARY)
                             DialogButton.CONFIRM ->
                                 LyrifyButton(confirm, { exit.leave(onConfirm) }, at.height(48.dp), kind = if (destructive) ButtonKind.DANGER else ButtonKind.PRIMARY, enabled = confirmEnabled)
                         }

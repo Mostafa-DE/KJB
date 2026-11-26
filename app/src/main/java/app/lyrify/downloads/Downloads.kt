@@ -202,8 +202,18 @@ data class DownloadSettings(
     val checkClipboard: Boolean = true,
 )
 
-/** What `downloads.json` holds: the settings and the downloads, newest first. */
-data class DownloadsMemory(val settings: DownloadSettings = DownloadSettings(), val items: List<DownloadItem> = emptyList()) {
+/**
+ * The user's answer to "Is this the song?" (Huddle, item 142) for a friend's [song] and the copy of it at [path] here:
+ * [yes], their cards play that copy from then on; no, that copy is never offered for it again.
+ */
+@Serializable
+data class CardAnswer(val song: CardSong, val path: String, val yes: Boolean)
+
+/**
+ * What `downloads.json` holds: the settings and the downloads, newest first, and the answers to "Is this the song?" kept
+ * beside the friends' songs saved from YouTube ([answers], the newest first).
+ */
+data class DownloadsMemory(val settings: DownloadSettings = DownloadSettings(), val items: List<DownloadItem> = emptyList(), val answers: List<CardAnswer> = emptyList()) {
     /**
      * [songs] queued as downloads of [kind] (audio at [audio], else Settings' quality; a video up to [height]), each one of
      * its own with its own [key], added [now], of [playlist] when they are one's, for a friend's song when it is [card]'s.
@@ -215,6 +225,10 @@ data class DownloadsMemory(val settings: DownloadSettings = DownloadSettings(), 
         }
         return copy(items = added + items)
     }
+
+    /** [yes] to "Is this the song?" for a friend's [song] and the copy at [path], kept in place of an earlier answer for them. */
+    fun answered(song: CardSong, path: String, yes: Boolean): DownloadsMemory =
+        copy(answers = listOf(CardAnswer(song, path, yes)) + answers.filterNot { it.song == song && it.path == path })
 
     /** The queued download to run next: the oldest, and of songs added together the first. Null when none waits. */
     fun next(): DownloadItem? = items.filter { it.state == DownloadState.Queued }.minByOrNull { it.addedAt }
@@ -229,14 +243,20 @@ data class DownloadsMemory(val settings: DownloadSettings = DownloadSettings(), 
         return items.filter { it.key == key && it.active }.map { it.key }.toSet() + playlist?.rest(items).orEmpty()
     }
 
-    /** Every download under way, and the newest [HISTORY] of the rest (VidGrab kept 200 in its Finished list). */
+    /**
+     * Every download under way, and the newest [HISTORY] of the rest (VidGrab kept 200 in its Finished list); the newest
+     * [ANSWERS] answers.
+     */
     fun capped(): DownloadsMemory {
         val kept = items.filterNot { it.active }.sortedByDescending { it.addedAt }.take(HISTORY).toSet()
-        return copy(items = items.filter { it.active || it in kept })
+        return copy(items = items.filter { it.active || it in kept }, answers = answers.take(ANSWERS))
     }
 
     companion object {
         const val HISTORY: Int = 200
+
+        /** The answers to "Is this the song?" kept, the newest: one for each song friends sent, for years. */
+        const val ANSWERS: Int = 1000
     }
 }
 
@@ -374,6 +394,7 @@ object DownloadsJson {
                 "version" to JsonPrimitive(VERSION),
                 "settings" to json.encodeToJsonElement(DownloadSettings.serializer(), memory.settings),
                 "items" to JsonArray(memory.items.map { json.encodeToJsonElement(DownloadItem.serializer(), it) }),
+                "answers" to JsonArray(memory.answers.map { json.encodeToJsonElement(CardAnswer.serializer(), it) }),
             ),
         ),
     )
@@ -394,7 +415,14 @@ object DownloadsJson {
                 null
             }
         }.map { if (it.state == DownloadState.Running) it.copy(state = DownloadState.Queued) else it }
-        return DownloadsMemory(settings((root["settings"] as? JsonObject) ?: JsonObject(emptyMap())), items)
+        val answers = (root["answers"] as? JsonArray).orEmpty().mapNotNull { element ->
+            try {
+                json.decodeFromJsonElement(CardAnswer.serializer(), element)
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }
+        return DownloadsMemory(settings((root["settings"] as? JsonObject) ?: JsonObject(emptyMap())), items, answers)
     }
 
     private fun settings(stored: JsonObject): DownloadSettings {

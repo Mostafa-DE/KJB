@@ -77,6 +77,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
 import app.lyrify.data.LedgerState
+import app.lyrify.downloads.DownloadItem
 import app.lyrify.downloads.DownloadState
 import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.Card
@@ -383,19 +384,21 @@ internal fun rememberNow(everyMs: Long = TICK_MS): State<Long> {
 }
 
 /**
- * This library's matcher for friends' songs ([CardMatcher.match]): made off the main thread once per library read, and
- * once per song saved for a friend's song (KJB Downloads' list, only those, so a download's progress makes none); null
- * until then. Every card, row and sheet that matches keys on it, so it looks again as soon as either changes.
+ * This library's matcher for friends' songs ([CardMatcher.match]): made off the main thread once per library read, once
+ * per song saved for a friend's song (KJB Downloads' list, only those, so a download's progress makes none) and once per
+ * answer to "Is this the song?" kept beside them; null until then. Every card, row and sheet that matches keys on it, so
+ * it looks again as soon as any changes.
  */
 @Composable
 internal fun rememberCardMatcher(): CardMatcher? {
     val context = LocalContext.current
     val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
-    val downloads by remember { Downloads.state.map { ui -> ui.items.filter { it.card != null && it.state is DownloadState.Done } }.distinctUntilChanged() }.collectAsStateWithLifecycle(emptyList())
+    val cardLinks by remember { Downloads.state.map { ui -> ui.items.filter { it.card != null && it.state is DownloadState.Done } to ui.answers }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(emptyList<DownloadItem>() to emptyList())
     LaunchedEffect(Unit) { Downloads.load(context) }
-    return produceState<CardMatcher?>(null, library, downloads) {
+    return produceState<CardMatcher?>(null, library, cardLinks) {
         val songs = (library as? LibraryState.Ready)?.library?.songs ?: return@produceState
-        value = withContext(Dispatchers.Default) { CardMatcher(songs, downloads) }
+        value = withContext(Dispatchers.Default) { CardMatcher(songs, cardLinks.first, cardLinks.second) }
     }.value
 }
 

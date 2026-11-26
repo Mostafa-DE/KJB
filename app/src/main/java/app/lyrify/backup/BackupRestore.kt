@@ -192,15 +192,15 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
 
     /**
      * Each song the backup names, by its path there, and the song it is on this phone. Hidden songs, those left out of
-     * Insights, the songs held out of suggestions, those of the interaction log and the songs downloaded are matched too,
-     * but one not here is no song missing: it was not in any list.
+     * Insights, the songs held out of suggestions, those of the interaction log, the songs downloaded and those answered
+     * for a friend's song are matched too, but one not here is no song missing: it was not in any list.
      */
     private val found: Map<String, Song> = SongMatcher(phone).match(
         Section.entries.flatMap(::paths) + contents.tones.orEmpty().map { it.songPath } +
             contents.settings?.library?.let { it.hiddenSongs + it.leftOutOfInsights }.orEmpty().map { it.path } +
             contents.settings?.suggestions?.let { it.never + it.notNow }.orEmpty().map { it.song.path } +
             contents.interactions.mapNotNull { interaction -> interaction.target?.takeIf { it.kind == TargetKind.SONG }?.key } +
-            contents.downloads?.items.orEmpty().mapNotNull { (it.state as? DownloadState.Done)?.path },
+            contents.downloads?.items.orEmpty().mapNotNull { (it.state as? DownloadState.Done)?.path } + contents.downloads?.answers.orEmpty().map { it.path },
         known,
     )
 
@@ -390,7 +390,8 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         Section.BOOK_PLAYS -> Prepared.Plays(here(checkNotNull(contents.bookPlays)), books = true)
         // A saved song on its file here when it is found. Else on its path there, and its sheet offers Play once a file
         // is; but on no file (an empty path) when another song of this phone is at that path, as when this phone saved
-        // another download under that name first: its Play never plays that song as this one.
+        // another download under that name first: its Play never plays that song as this one. An answer to "Is this the
+        // song?" the same way, or none.
         Section.DOWNLOADS -> checkNotNull(contents.downloads).let { memory ->
             Prepared.Downloads(
                 memory.copy(
@@ -399,6 +400,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
                             item.copy(state = done.copy(path = found[done.path]?.path ?: done.path.takeUnless { it in phonePaths }.orEmpty()))
                         } ?: item
                     },
+                    answers = memory.answers.mapNotNull { answer -> found[answer.path]?.let { answer.copy(path = it.path) } ?: answer.takeUnless { it.path in phonePaths } },
                 ),
             )
         }
@@ -505,9 +507,11 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         is Prepared.Searches -> counted(stores.addSearches(prepared.searches), prepared.searches.size)
         is Prepared.Books -> counted(stores.updateBooks { mergeBooks(it, prepared.state) }, prepared.state.books.size)
         // The settings replace the phone's, as Settings do; each download joins the list once, by key (the phone's own
-        // first), the newest first.
+        // first), the newest first; each answer to "Is this the song?" once, by song and copy (the phone's own first).
         is Prepared.Downloads -> counted(
-            stores.updateDownloads { now -> DownloadsMemory(prepared.memory.settings, (now.items + prepared.memory.items).distinctBy { it.key }.sortedByDescending { it.addedAt }) },
+            stores.updateDownloads { now ->
+                DownloadsMemory(prepared.memory.settings, (now.items + prepared.memory.items).distinctBy { it.key }.sortedByDescending { it.addedAt }, (now.answers + prepared.memory.answers).distinctBy { it.song to it.path })
+            },
             prepared.memory.items.size,
         )
     }

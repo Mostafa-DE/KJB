@@ -102,7 +102,7 @@ enum class Section(val key: String, val version: Int) {
 
     /**
      * `downloads.json`: Settings > Downloads and the Downloads page's list, saved and not saved; never one waiting or
-     * under way, which belongs to the run of the phone that made the backup.
+     * under way, which belongs to the run of the phone that made the backup. With Huddle's answers to "Is this the song?".
      */
     DOWNLOADS("downloads", 1),
     ;
@@ -404,7 +404,10 @@ object BackupBundle {
         }
         snapshot.books?.let { state -> state.books.values.forEach { entry -> addAll(entry.parts + listOfNotNull(entry.partPath)) }; addAll(state.marks.songs + state.marks.notSongs) }
         snapshot.bookPlays?.forEach { add(it.song.path) }
-        snapshot.downloads?.items?.forEach { item -> (item.state as? DownloadState.Done)?.let { add(it.path) } }
+        snapshot.downloads?.let { memory ->
+            memory.items.forEach { item -> (item.state as? DownloadState.Done)?.let { add(it.path) } }
+            memory.answers.forEach { add(it.path) }
+        }
     }.distinct()
 
     /** A song as a backup keeps it: by its path only, as a MediaStore id names a file on this phone alone. */

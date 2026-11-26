@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
+import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.HuddleGraph
@@ -387,9 +388,14 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
             destructive = false,
             onConfirm = {
                 asking = null
+                Downloads.answer(context, play.song, song.path, true)
                 playIt(context, song, play, name, player)
             },
             onDismiss = { asking = null },
+            onDismissButton = {
+                asking = null
+                Downloads.answer(context, play.song, song.path, false)
+            },
         )
     }
     youtube?.let { song -> YouTubeSearchSheet(youTubeQuery(song), card = song, onDismiss = { youtube = null }, onStarted = { youtube = null }) }
