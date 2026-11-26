@@ -101,6 +101,8 @@ class CampPart : ServicePart, CampPlayer {
             core.book.map { book -> book.current?.let { queue -> queue.id to queue.items.drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1).map { it.song.path } } }
                 .distinctUntilChanged().drop(1).collect { hostMoved() }
         }
+        // The live Camp's id: only its own queue keeps the Camp's order (Shuffle, Keep this mood).
+        scope.launch { camp.view.map { view -> view.campId?.takeIf { view.phase in LIVE } }.distinctUntilChanged().collect { _liveCamp.value = it } }
         scope.launch {
             camp.view.map { it.phase in LIVE }.distinctUntilChanged().collectLatest { on ->
                 _live.value = on
@@ -179,6 +181,7 @@ class CampPart : ServicePart, CampPlayer {
         onStop = {
             camp.attach(null)
             _live.value = false
+            _liveCamp.value = null
             _speed.value = null
         }
     }
@@ -271,6 +274,11 @@ class CampPart : ServicePart, CampPlayer {
 
         /** A Camp is live: the player plays without Crossfade (spec 2.7, PlaybackService). */
         val live: StateFlow<Boolean> = _live.asStateFlow()
+
+        private val _liveCamp = MutableStateFlow<String?>(null)
+
+        /** The live Camp's id, null outside one: its own queue keeps the Camp's order ([QueueBook.toggleShuffle]). */
+        val liveCamp: StateFlow<String?> = _liveCamp.asStateFlow()
 
         private val _speed = MutableStateFlow<Speed?>(null)
 

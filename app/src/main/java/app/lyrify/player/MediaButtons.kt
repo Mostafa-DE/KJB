@@ -267,7 +267,7 @@ class ButtonsPart : ServicePart {
                 val favourite = favouriteSongs.value.any { it.path == song.path }
                 scope?.launch { favourites?.setSongs(listOf(song), !favourite) }
             }
-            COMMAND_SHUFFLE -> core.change { it.toggleShuffle(core.shuffleRandom(), CampPart.live.value) }
+            COMMAND_SHUFFLE -> core.change { it.toggleShuffle(core.shuffleRandom(), CampPart.liveCamp.value) }
             COMMAND_REPEAT -> core.setRepeat(Repeat.entries[(core.repeat.value.ordinal + 1) % Repeat.entries.size])
             else -> return null
         }

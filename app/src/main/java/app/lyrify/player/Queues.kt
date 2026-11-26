@@ -377,15 +377,15 @@ data class QueueBook(
      * before, the songs before it stayed above it); off, the order before comes back, with songs added meanwhile at the
      * end and Play next songs still waiting right after the current one. Off from Smart shuffle, its suggestions still to
      * come leave first; one playing stays, right after the song that played before it. A Camp's queue keeps the Camp's
-     * order while a Camp is live ([campLive], spec 2.7); once it is over, that queue shuffles like any other.
+     * order while that Camp is live ([liveCamp], its id; spec 2.7); once it is over, that queue shuffles like any other.
      */
-    fun toggleShuffle(random: Random, campLive: Boolean = false): QueueBook {
-        val queue = current?.takeUnless { campLive && it.source.kind == SourceKind.CAMP } ?: return this
+    fun toggleShuffle(random: Random, liveCamp: String? = null): QueueBook {
+        val queue = current?.takeUnless { it.source.kind == SourceKind.CAMP && it.source.key == liveCamp } ?: return this
         val playing = queue.current ?: return this
         val currentUid = playing.uid
         val unshuffled = queue.unshuffled
         if (unshuffled != null && queue.items.drop(queue.index + 1).any { it.suggested == Suggested.SMART_SHUFFLE }) {
-            return unsuggest(queue.id, Suggested.SMART_SHUFFLE).toggleShuffle(random, campLive)
+            return unsuggest(queue.id, Suggested.SMART_SHUFFLE).toggleShuffle(random, liveCamp)
         }
         if (unshuffled == null) {
             val (waiting, rest) = queue.items.filterNot { it.uid == currentUid }.partition { it.playNext }
@@ -411,11 +411,11 @@ data class QueueBook(
     /**
      * The Shuffle button's next step on the queue playing: Off to Shuffle ([toggleShuffle]), Shuffle to Smart shuffle (the
      * order stays, suggestions come in as it plays), Smart shuffle to Off (the suggestions still to come leave, the order
-     * before comes back). A Camp's queue keeps the Camp's order while a Camp is live ([campLive]).
+     * before comes back). A Camp's queue keeps the Camp's order while that Camp is live ([liveCamp]).
      */
-    fun cycleShuffle(random: Random, campLive: Boolean = false): QueueBook {
+    fun cycleShuffle(random: Random, liveCamp: String? = null): QueueBook {
         val queue = current ?: return this
-        return if (queue.shuffleStep == ShuffleStep.SHUFFLE) edit(queue.id) { it.copy(smart = true) } else toggleShuffle(random, campLive)
+        return if (queue.shuffleStep == ShuffleStep.SHUFFLE) edit(queue.id) { it.copy(smart = true) } else toggleShuffle(random, liveCamp)
     }
 
     /** Smart shuffle back to plain Shuffle on the queue playing (its Undo): its suggestions still to come leave, the order stays. */
@@ -452,10 +452,10 @@ data class QueueBook(
 
     /**
      * Keep this mood on the song playing: its queue keeps its songs and its place, and keeps the song's mood. A Camp's
-     * queue keeps the Camp's order while a Camp is live ([campLive]), as with Shuffle ([toggleShuffle]).
+     * queue keeps the Camp's order while that Camp is live ([liveCamp]), as with Shuffle ([toggleShuffle]).
      */
-    fun moodOn(campLive: Boolean = false): QueueBook {
-        val queue = current?.takeUnless { campLive && it.source.kind == SourceKind.CAMP } ?: return this
+    fun moodOn(liveCamp: String? = null): QueueBook {
+        val queue = current?.takeUnless { it.source.kind == SourceKind.CAMP && it.source.key == liveCamp } ?: return this
         val path = queue.current?.song?.path ?: return this
         return edit(queue.id) { it.copy(mood = path) }
     }

@@ -308,7 +308,7 @@ class LyrifyPlayer(
     }
 
     override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): ListenableFuture<*> {
-        if (core.book.value.current?.shuffled != shuffleModeEnabled) core.change { it.toggleShuffle(core.shuffleRandom(), CampPart.live.value) }
+        if (core.book.value.current?.shuffled != shuffleModeEnabled) core.change { it.toggleShuffle(core.shuffleRandom(), CampPart.liveCamp.value) }
         return Futures.immediateVoidFuture()
     }
 

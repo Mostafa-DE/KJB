@@ -247,7 +247,7 @@ class PlayerConnection(
 
     /** The Shuffle button on the queue playing: Off, Shuffle, Smart shuffle, and round again; the step it is on now. */
     fun cycleShuffle(): ShuffleStep {
-        core.change { it.cycleShuffle(core.shuffleRandom(), CampPart.live.value) }
+        core.change { it.cycleShuffle(core.shuffleRandom(), CampPart.liveCamp.value) }
         return core.book.value.current?.shuffleStep ?: ShuffleStep.OFF
     }
 
@@ -255,7 +255,7 @@ class PlayerConnection(
     fun plainShuffle() = core.change { it.plainShuffle() }
 
     /** Keep this mood on the song playing ([on]), or stop keeping it: its songs to come leave, the queue goes on with its own. */
-    fun keepMood(on: Boolean) = core.change { if (on) it.moodOn(CampPart.live.value) else it.moodOff() }
+    fun keepMood(on: Boolean) = core.change { if (on) it.moodOn(CampPart.liveCamp.value) else it.moodOff() }
 
     // The lists' commands
 

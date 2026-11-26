@@ -125,16 +125,19 @@ class QueuesTest {
     }
 
     @Test
-    fun `Shuffle leaves a Camp's queue in the Camp's order while the Camp is live, and shuffles it once the Camp is over`() {
+    fun `Shuffle leaves a Camp's queue in the Camp's order while that Camp is live, and shuffles it once the Camp is over`() {
         val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
         val book = playing(2).playAlong(folder[0], 0, camp, now = 2).book.playAlong(folder[1], 0, camp, now = 3).book
-        assertEquals(book, book.toggleShuffle(Random(7), campLive = true))
-        assertEquals(book, book.cycleShuffle(Random(7), campLive = true))
-        // The Camp over, its queue in Recent or played again is like any other (lead's ruling, 2026-11-26).
-        val shuffled = book.toggleShuffle(Random(7), campLive = false).current!!
-        assertTrue(shuffled.shuffled)
-        assertEquals(listOf("Rips 2", "Rips 1"), paths(shuffled))
-        assertEquals(ShuffleStep.SHUFFLE, book.cycleShuffle(Random(7), campLive = false).current!!.shuffleStep)
+        assertEquals(book, book.toggleShuffle(Random(7), liveCamp = "camp-1"))
+        assertEquals(book, book.cycleShuffle(Random(7), liveCamp = "camp-1"))
+        // The Camp over, its queue in Recent or played again is like any other (lead's ruling, 2026-11-26), also while
+        // another Camp is live.
+        for (live in listOf(null, "camp-2")) {
+            val shuffled = book.toggleShuffle(Random(7), liveCamp = live).current!!
+            assertTrue(live, shuffled.shuffled)
+            assertEquals(listOf("Rips 2", "Rips 1"), paths(shuffled))
+            assertEquals(ShuffleStep.SHUFFLE, book.cycleShuffle(Random(7), liveCamp = live).current!!.shuffleStep)
+        }
     }
 
     @Test
@@ -1089,13 +1092,14 @@ class QueuesTest {
     }
 
     @Test
-    fun `Keep this mood leaves a Camp's queue in the Camp's order while the Camp is live, and keeps it once the Camp is over`() {
+    fun `Keep this mood leaves a Camp's queue in the Camp's order while that Camp is live, and keeps it once the Camp is over`() {
         val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
         val book = playing(2).playAlong(folder[0], 0, camp, now = 2).book.playAlong(folder[1], 0, camp, now = 3).book
-        assertEquals(book, book.moodOn(campLive = true))
-        assertEquals(folder[1].path, book.moodOn(campLive = false).current!!.mood)
+        assertEquals(book, book.moodOn(liveCamp = "camp-1"))
+        assertEquals(folder[1].path, book.moodOn(liveCamp = null).current!!.mood)
+        assertEquals(folder[1].path, book.moodOn(liveCamp = "camp-2").current!!.mood)
         // A queue of the user's own keeps its mood while a Camp is live: the host's queue is the Camp's next songs.
-        assertEquals(album[1].path, playing(1).moodOn(campLive = true).current!!.mood)
+        assertEquals(album[1].path, playing(1).moodOn(liveCamp = "camp-1").current!!.mood)
     }
 
     @Test
