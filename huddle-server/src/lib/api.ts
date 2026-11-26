@@ -22,6 +22,9 @@ const BASE64URL = /^[A-Za-z0-9_-]+$/
 /** A secret id: 32 bytes as base64url without padding. The server hashes it and never decodes it. */
 export const idSchema = z.string().length(43).regex(BASE64URL)
 
+/** A song file's id: 16 random bytes the server made, as base64url without padding. */
+export const fileIdSchema = z.string().length(22).regex(BASE64URL)
+
 /** Ciphertext as base64url without padding (a length of 1 mod 4 cannot come from whole bytes). */
 export const dataSchema = z
   .string()
@@ -74,13 +77,29 @@ export function enforceRate(key: string, rule: { limit: number; windowMs: number
   rateWindows.set(key, { used: current.used + cost, endsAt: current.endsAt })
 }
 
+/** `enforceRate` for several windows at once: counts `cost` in all of them, or in none when one is over. */
+export function enforceRates(windows: Array<{ key: string; rule: { limit: number; windowMs: number }; cost: number }>) {
+  const now = Date.now()
+  for (const { key, rule, cost } of windows) {
+    const window = rateWindows.get(key)
+    // The one over throws with its own Retry-After.
+    if ((window && window.endsAt > now ? window.used : 0) + cost > rule.limit) enforceRate(key, rule, cost)
+  }
+  for (const { key, rule, cost } of windows) enforceRate(key, rule, cost)
+}
+
 /**
  * The caller's address as the limits count it. Railway's edge sets X-Real-IP to it (docs.railway.com, public
  * networking specs). An IPv6 caller counts by its /64, the block one home or phone gets; an IPv4 address written as
  * IPv6 (::ffff:a.b.c.d, in either form) counts as the IPv4 address.
  */
 export function clientIp(request: Request) {
-  const ip = request.headers.get("x-real-ip")?.trim().toLowerCase() || "unknown"
+  return clientIpFrom(request.headers.get("x-real-ip") ?? undefined)
+}
+
+/** `clientIp` from the raw X-Real-IP value, as a socket's upgrade request carries it. */
+export function clientIpFrom(realIp: string | undefined) {
+  const ip = realIp?.trim().toLowerCase() || "unknown"
   if (!isIPv6(ip)) return ip
 
   // Eight 16-bit groups: a dotted IPv4 tail becomes the last two, and `::` the zeros it stands for.

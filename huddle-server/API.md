@@ -66,15 +66,20 @@ Every error is `{"error": "<code>"}`. `bad_request` also names the first bad fie
 |---|---|---|
 | 400 | `bad_request` | Body is not JSON, or a field is missing, too long, or of the wrong shape. |
 | 404 | `not_found` | Invite unknown or expired, or an unknown `/api` path. (Never used for mailboxes: an unknown mailbox is just empty.) |
+| 404 | `gone` | A song file unknown, ended or expired, or not this owner's or this token's. |
 | 405 | `method_not_allowed` | Anything but `POST` on an `/api` path. The `Allow` header says `POST`. |
 | 409 | `invite_exists` | `invites/create` with an invite or owner id already in use. |
 | 409 | `already_accepted` | `invites/accept` on an invite someone already accepted with other data. |
 | 409 | `mailbox_full` | The friend's mailbox already holds 200 cards and profiles or 4 MiB of them. |
-| 413 | `too_large` | Body over 98,304 bytes, or `data` over the limit for its kind. |
+| 409 | `file_exists` | `files/create` with an owner id already in use. |
+| 409 | `incomplete` | `files/done` before every part is in the bucket; the answer also has `missing` and `urls`. |
+| 409 | `too_many_recipients` | `files/grant` on a file that already has 9 recipients. |
+| 413 | `too_large` | Body over 98,304 bytes, `data` over the limit for its kind, or a song file over 150 MiB. |
 | 415 | `unsupported_media_type` | `Content-Type` is not `application/json`. |
 | 429 | `rate_limited` | A rate limit was hit. The `Retry-After` header gives the seconds to wait. |
 | 500 | `server_error` | Unexpected failure. Retry later. |
-| 503 | `storage_full` | The server's storage guard is full. Writes are refused until expired rows are cleaned. |
+| 503 | `storage_full` | The server's storage guard is full (or the song files' bucket guard, for `files/create`). Writes are refused until expired rows are cleaned. |
+| 503 | `files_unavailable` | The server has no bucket for song files yet. |
 
 Railway itself can answer `502` or `503` without a JSON body during a deploy or a restart: retry once after a few
 seconds.
@@ -156,10 +161,12 @@ Message kinds and how long the server keeps them:
 | `profile` | The sender's display name | 4,096 bytes | Until acknowledged; 30 days at most. A new profile replaces an unread older one in the same mailbox |
 | `play` | One live listening event | 2,048 bytes | Until the first `inbox` call returns it (then deleted at once); 24 hours at most. A mailbox keeps its newest 500 plays; older ones are dropped |
 | `now` | What the sender's player does now (playing, paused or stopped, where in the song), sent at each change and every minute while it plays; once a song with a cover has played 5 s, a now of its own also carries a small picture of it | 12,288 bytes | Until a new now replaces it in the same mailbox; 10 minutes at most. Every `inbox` call gets it, and neither a read nor `ack` deletes it |
+| `camp` | A Camp host's state (what plays and where), sent at each change and every 15 s while it plays | 8,192 bytes | Like a now: until a new Camp state replaces it in the same mailbox; 10 minutes at most. Every read gets it, and neither a read nor `ack` deletes it |
+| `signal` | A Camp signal (invite, join, leave, ask to skip, a song asked for again...) | 4,096 bytes | Until acknowledged; 12 hours at most |
 
 A mailbox holds at most 200 cards and profiles together, and at most 4 MiB of their data. A send above either limit
-gets `409 mailbox_full` (show "Your friend's inbox is full. They need to open KJB."). Plays and nows never fill a
-mailbox.
+gets `409 mailbox_full` (show "Your friend's inbox is full. They need to open KJB."). Plays, nows, Camp states and
+signals never fill a mailbox.
 
 Advice for KJB (not checked by the server): pad each kind to a few fixed sizes before sealing so sizes reveal
 little, put a random message id and the send time inside the sealed data and drop duplicates, and compress long
@@ -172,9 +179,9 @@ album or playlist lists before sealing.
 ```
 
 `201 {"id": "1734", "sentAt": 1763820000000, "expiresAt": 1766412000000}`. Keep `id` and `mailbox` for "Undo".
-Errors: `400`, `409 mailbox_full`, `413 too_large`, `429` (240 sends per hour into one mailbox, and 1,200 nows
-counted apart; 64 MiB of data per hour and 640 MiB per day per IP), `503 storage_full`. Each send wakes the reads
-held on that mailbox (see `wait` below).
+Errors: `400`, `409 mailbox_full`, `413 too_large`, `429` (240 sends per hour into one mailbox, and counted apart
+1,200 nows, 1,200 Camp states and 600 signals; 64 MiB of data per hour and 640 MiB per day per IP), `503
+storage_full`. Each send wakes the reads held on that mailbox (see `wait` below) and the sockets watching it.
 
 ### `POST /api/v1/messages/inbox`
 
@@ -221,8 +228,8 @@ when its wait ends gets nothing read, so no play is handed to a closed connectio
   with `after` set to the last id you got (or without `after` if that mailbox returned nothing this time). Once an
   answer is full, the mailboxes after it come back with no messages, and `more` says whether any wait.
 - Plays in the answer are deleted on the server as they are returned, and each goes to one call only: two calls at
-  the same moment never both get it. Cards and profiles stay until `ack`. A now stays the newest until a newer one
-  replaces it or its 10 minutes pass: a read without `after` finds what each friend does now (a phone just opened), and
+  the same moment never both get it (a socket counts as a call). Cards, profiles and signals stay until `ack`. A now
+  or a Camp state stays the newest until a newer one replaces it or its 10 minutes pass: a read without `after` finds what each friend does now (a phone just opened), and
   a read with `after` at the last id it got finds only a newer one, so a held read with it waits for the next change.
 - `now` is the server's clock, for showing "2 minutes ago" correctly on a phone whose clock is off.
 
@@ -235,7 +242,7 @@ After the phone has stored what it read.
 ```
 
 Up to 64 entries, each mailbox at most once. Deletes every message in that mailbox with an id up to and including
-`upTo`, except a now (it stays the newest until a newer one replaces it). `200 {"deleted": 3}` (the total over all
+`upTo`, except a now and a Camp state (each stays the newest until a newer one replaces it). `200 {"deleted": 3}` (the total over all
 entries; `0` is fine and safe to retry).
 
 ### `POST /api/v1/messages/delete`
@@ -257,6 +264,221 @@ entries; `0` is fine and safe to retry).
 ```
 
 1 to 64 ids. `200 {"deleted": 12}` (messages removed).
+
+### `POST /api/v1/clock`
+
+```json
+{}
+```
+
+`200 {"now": 1763820000123.456}`: the server's clock in milliseconds with a fraction, for a phone's clock samples
+(Camp) while it has no socket. A socket asks the same with a `clock` frame.
+
+## Sockets (`/ws`)
+
+While KJB is in front or a Camp is live, a phone keeps one WebSocket instead of a held read: news is pushed the
+moment it lands, and sends, acks and clock samples go on the same connection. The held read stays as the fallback, and
+every rule above (kinds, sizes, cursors, plays handed out once, acks) is the same on both.
+
+### Opening
+
+`wss://<host>/ws` (a `GET` with `Upgrade: websocket`), subprotocol `kjb.huddle.v1`, JSON text frames, no compression.
+The server checks, in this order:
+
+| Check | Refused with |
+|---|---|
+| The path is `/ws` | `404 not_found` |
+| No `Origin` header (KJB sends none; every browser does, so no web page can open one) | `403 forbidden` |
+| One call on the IP's API window (6,000 per 10 minutes), and one of 120 opens per IP per 10 minutes | `429 rate_limited` with `Retry-After` |
+| The client offered `kjb.huddle.v1` in `Sec-WebSocket-Protocol` | `426 upgrade_required` |
+| A free place: a socket takes one of the held reads' places (1,000 on the server, 20 per IP), until it closes | `503 busy` |
+
+Each refusal is a plain HTTP answer with the API's JSON error. A phone falls back to held reads on `404`, `403` or
+`426`, and after 3 failed opens in 2 minutes.
+
+### Mailbox ids stay in frames
+
+As for `inbox`, knowing a mailbox id is the right to read it. Ids travel only inside frames (`hello`, `boxes`,
+`read`, `send`, `ack`), never in the URL.
+
+### Frames from the phone
+
+`r` is a number the phone picks (a whole number from 0); the answer carries it back.
+
+| `t` | Fields | Answer |
+|---|---|---|
+| `hello` | `v: 1`, `boxes: [{mailbox, after?}]` (1 to 64, each once, as `inbox`'s `mailboxes`), `app` (the app's version name, up to 64 characters) | `ready`, then a `msgs` for each mailbox with news after its `after`, a `wake` for those that did not fit, then `synced` |
+| `boxes` | `boxes`, as in `hello` | The socket watches these in place of the ones before. A mailbox it already watched keeps the server's cursor, also one that has handed nothing yet (then it reads from the oldest); the given `after` is used only for a new one. Then the replay and `synced`, as for `hello` |
+| `read` | `mailbox`, `after?` | One `msgs`, also when empty: what `inbox` would answer for that mailbox |
+| `send` | `r`, `mailbox`, `kind`, `data`, as `messages/send` | `sent {r, id, sentAt, expiresAt}`, or `error {r, error, retryAfter?}` with `messages/send`'s codes and limits |
+| `ack` | `r`, `acks: [{mailbox, upTo}]`, as `messages/ack` | `acked {r, deleted}` |
+| `clock` | `r` | `clock {r, now}`: the server's clock in ms with a fraction |
+
+`hello` comes first and once. Frames of a type the server does not know are answered `error {error:
+"unknown_type"}` and the socket stays open (a newer phone on an older server).
+
+### Frames from the server
+
+| `t` | Fields |
+|---|---|
+| `ready` | `v: 1`, `now` (the server's clock, ms), `pingMs: 25000` |
+| `msgs` | `mailbox`, `messages: [{id, kind, data, sentAt}]`, `more`, `now`: one entry of an `inbox` answer. All the `msgs` of one replay or push hold about 1 MiB of data at most, as one `inbox` answer |
+| `wake` | `mailboxes`: news waits there that did not fit; the phone sends a `read` for each |
+| `synced` | The replay after `hello` or `boxes` is complete |
+| `error` | `r?`, `error` (the HTTP API's codes, or `unknown_type`), `retryAfter?` (seconds, with `rate_limited`) |
+
+The phone ignores a frame type it does not know.
+
+### News
+
+After `synced`, each message sent into a watched mailbox (by HTTP or by any socket) is pushed at once as a `msgs`
+read after the socket's cursor for that mailbox, and the cursor moves to its last message. So nothing comes twice on
+one socket, and a play goes to one reader only, socket or `inbox` call: once pushed, it is gone from the server. A now
+or a Camp state also comes in a `hello` without `after`. A `msgs` with `more: true` means the phone reads on with
+`read` after its last id. Answers come in the order of the frames.
+
+To resume after a reconnect, `hello` passes the phone's own cursor (the last id it kept from each mailbox) as `after`:
+what landed meanwhile comes in the replay, nothing kept comes again.
+
+### Liveness and closing
+
+The server pings every 25 s (WebSocket ping frames; any client answers with a pong on its own) and drops a socket
+whose pong does not come within 10 s. The phone pings too (OkHttp `pingInterval` 20 s). Close codes:
+
+| Code | Meaning |
+|---|---|
+| 1001 | The server is stopping (a deploy): reconnect at once |
+| 1009 | A frame over 98,304 bytes |
+| 1011 | The server failed on a frame without `r` (`hello`, `boxes`, `read`) or on news: reconnect and resume |
+| 4400 | A bad frame: not JSON text, no `t`, a field of the wrong shape (the reason names it), anything before `hello`, or a second `hello` |
+| 4401 | No `hello` within 10 s |
+| 4408 | Over 1 MiB still waiting to go to a phone that does not take it: reconnect |
+| 4426 | `hello` with a `v` this server does not speak |
+| 4429 | Rate limited; the reason is `{"retryAfter": <seconds>}` |
+
+A socket that closes (or a frame that closes it) gets the answers of the frames before it first.
+
+### Socket limits
+
+| Limit | Value |
+|---|---|
+| Sockets | Share the held reads' places: 1,000 on the server, 20 per IP |
+| Opens per IP | 120 per 10 minutes, and each counts once on the IP's API window |
+| Frames per socket | 3,000 per 10 minutes; each but `clock` also counts once on the IP's API window (6,000 per 10 minutes). Past either: closed with 4429 |
+| `clock` per socket | 120 per 10 minutes; past it, `error rate_limited` with `retryAfter` |
+| Frame size in / out | 98,304 bytes / about 1 MiB of data per `msgs` |
+| `send` | The same mailbox and per-IP data windows as `messages/send` |
+
+## Song files
+
+A friend can get a song's own file, not only its card (from KJB 4.2). The sending phone seals the file with a key of
+its own and puts it in the server's bucket (Railway's S3-compatible storage) through links the server signs; the file's
+bytes never pass through this API or its data limits. The card (a `card` message, sealed as always) carries the key,
+the file's id and parts, and that friend's **token**: 32 random bytes made by the sending phone, one per recipient, the
+right to download and acknowledge the file. The server keeps only the SHA-256 of the owner id, of each token and of
+each mailbox.
+
+Format, made and checked on the phones: the song in records of 65,536 bytes, each sealed with AES-256-GCM (65,552
+bytes sealed; the last record shorter); 16 records to a **part**, so a part holds 1 MiB of the song (1,048,832 bytes
+sealed, the last part shorter). Part `n` (from 0) is the bucket object `f/<file>/<nnnn>` (4 digits).
+
+A file is kept 3 days at most. It ends sooner when every recipient has acknowledged it, or its owner deletes it. An
+ended file's parts are deleted at once, and by the cleanup (every 10 minutes) if the bucket failed then, again while
+a link it handed out still works.
+
+Links: each is a presigned S3 URL that works for 1 hour without any header of KJB's. Virtual-hosted
+(`https://<bucket>.<endpoint host>/f/<file>/0000?X-Amz-...`); treat it as opaque. An upload link is a `PUT` of the
+part's exact sealed length: the signature covers `Content-Length`, so the bucket refuses (`403`) a body of any other
+length. A download link is a `GET`, also with `Range: bytes=a-b` (`206`), so a phone reads a part record by record. A
+part not uploaded yet answers `404` from the bucket: try again in 2 s (downloads may start before the upload is done,
+for a Camp).
+
+### `POST /api/v1/files/create`
+
+```json
+{ "owner": "<id>", "size": 8812345, "recipients": [ { "mailbox": "<id>", "token": "<id>" } ] }
+```
+
+`owner` is a new random id the sending phone keeps (the right to finish, grant and delete the file). `size` is the
+song's bytes before sealing, 1 to 157,286,400 (150 MiB). `recipients`: 1 to 9, each the friend's incoming mailbox
+(the one you send them messages in) and that friend's token, each mailbox and each token once, no token the same as
+`owner`. `201`:
+
+```json
+{ "file": "<22 characters>", "parts": 9, "expiresAt": 1764079200000, "urls": ["<PUT link for part 0>", "..."] }
+```
+
+`file` is 16 random bytes the server made, base64url. `urls` has one link per part, in order. Errors: `400`, `409
+file_exists`, `413 too_large` (over 150 MiB), `429` (120 files per hour per IP; 2 GiB of songs per day into one
+mailbox; 10 GiB per day per IP), `503 storage_full` (the bucket guard), `503 files_unavailable`.
+
+The daily amounts count `size`. A file to 3 friends counts once in each of their 3 mailboxes, and once for the IP.
+A file refused for one mailbox counts in none. A mailbox is one direction, A to B: "2 GiB a day per friend" is what
+one phone sends one friend, as the server knows no person.
+
+### `POST /api/v1/files/done`
+
+After every part's upload answered `200`.
+
+```json
+{ "owner": "<id>", "file": "<file>" }
+```
+
+`200 {}`: every part is in the bucket at its length. Or `409`:
+
+```json
+{ "error": "incomplete", "missing": [2, 5], "urls": ["<new PUT link for part 2>", "<for part 5>"] }
+```
+
+Upload those (the first links may have expired) and call `done` again. Errors: `400`, `404 gone` (unknown, ended, or
+not this owner's).
+
+### `POST /api/v1/files/grant`
+
+A friend who should get the file later (a Camp member who joins and lacks the song, or asks for it again).
+
+```json
+{ "owner": "<id>", "file": "<file>", "mailbox": "<id>", "token": "<id>" }
+```
+
+`200 {"expiresAt": 1764079200000}`: the token may now download the file. The same token again is `200` too (a retry).
+The song counts against the mailbox's 2 GiB a day, unless the file already went into that mailbox. Errors: `400`
+(also a token the same as `owner`), `404 gone`, `409 too_many_recipients` (9 in all), `429`.
+
+### `POST /api/v1/files/download`
+
+```json
+{ "file": "<file>", "token": "<id>" }
+```
+
+`200`:
+
+```json
+{ "size": 8812345, "parts": 9, "expiresAt": 1764079200000, "complete": true, "urls": ["<GET link for part 0>", "..."] }
+```
+
+`complete` is false until the owner's `done` succeeded: a part may still be on its way. Ask again for new links when
+they expire. Errors: `400`, `404 gone` (unknown, ended, expired, or a token this file was not given), `429` (600 per
+hour per IP).
+
+### `POST /api/v1/files/ack`
+
+After the phone checked the whole file (its hash) and saved it.
+
+```json
+{ "file": "<file>", "token": "<id>" }
+```
+
+`200 {}`, always (safe to retry, also after the file ended). Once every recipient acknowledged, the file ends and its
+parts are deleted.
+
+### `POST /api/v1/files/delete`
+
+```json
+{ "owner": "<id>", "file": "<file>" }
+```
+
+`200 {"deleted": 1}`, or `{"deleted": 0}` when there was nothing live to delete. The file ends for every recipient.
 
 ## How the phones poll
 
@@ -313,8 +535,9 @@ hour and 369 MiB in a heavy day (8 hours of music). A song skipped within 5 s se
 | `invites/accept` data | 4,096 bytes |
 | Cards and profiles waiting in one mailbox | 200 messages and 4 MiB |
 | Plays waiting in one mailbox | 500 (oldest dropped) |
-| Nows waiting in one mailbox | 1 (the newest) |
-| Kept: card, profile / play / now / waiting invite / accepted invite | 30 days / 24 h / 10 min / 7 days / 7 days after accept |
+| `camp` / `signal` data | 8,192 / 4,096 bytes |
+| Nows waiting in one mailbox, Camp states | 1 (the newest), 1 (the newest) |
+| Kept: card, profile / play / now, Camp state / signal / waiting invite / accepted invite | 30 days / 24 h / 10 min / 12 h / 7 days / 7 days after accept |
 | Held `inbox` read (`wait`) | 25,000 ms at most; 1,000 held at once on the server, 20 from one IP |
 | `inbox` | 64 mailboxes, 100 messages each, about 1 MiB of data per answer |
 | `ack` / `mailboxes/delete` / `messages/delete` | 64 entries / 64 ids / 100 ids |
@@ -325,12 +548,18 @@ hour and 369 MiB in a heavy day (8 hours of music). A song skipped within 5 s se
 | `invites/create`, per IP | 60 per hour |
 | `invites/accept`, per IP | 60 per hour |
 | Data sent (`messages/send` plus `invites/accept`), per IP | 64 MiB per hour, and 640 MiB per day |
-| Sends into one mailbox | 240 per hour, and 1,200 nows per hour counted apart |
+| Sends into one mailbox | 240 per hour, and counted apart 1,200 nows, 1,200 Camp states and 600 signals per hour |
+| Sockets (`/ws`) | See "Socket limits" |
 | Storage guard (all messages and invites) | 1 GiB by default (`HUDDLE_MAX_STORE_MB`); writes get `503 storage_full` above it |
+| Song file | 150 MiB before sealing; 9 recipients; kept 3 days at most; links work 1 hour |
+| Song files, per IP | `files/create` 120 per hour, `files/download` 600 per hour, 10 GiB of songs per day |
+| Song files into one mailbox | 2 GiB per day |
+| Bucket guard (song files kept) | 20 GiB by default (`HUDDLE_MAX_BUCKET_MB`); `files/create` gets `503 storage_full` above it |
 
 Rate limits are counted in the server's memory (one Railway replica), in fixed windows, and reset on a redeploy.
 "Per IP" is the address Railway's edge reports; an IPv6 address counts by its /64 network.
-Expired rows are never returned, and a cleanup deletes them when the server starts and then once a day.
+Expired rows are never returned, and a cleanup deletes them, with ended song files, when the server starts and then
+every 10 minutes.
 
 ## What the server can see
 
@@ -341,7 +570,13 @@ Expired rows are never returned, and a cleanup deletes them when the server star
 - The times of `now` messages show when someone's music plays, pauses and stops (never what plays), as the times of
   `play` messages already showed when songs began.
 - While a request is live: the IP address (Railway sees it too), and which mailboxes one phone reads together in one
-  `inbox` call (held or not), so the server could link one person's friendships while they poll. The waiting list of
-  held reads is in memory only and holds mailbox hashes, never ids.
+  `inbox` call (held or not), so the server could link one person's friendships while they poll. The same, for as long
+  as a socket is open, for the mailboxes it watches. The waiting list of held reads and sockets is in memory only and
+  holds mailbox hashes, never ids.
+- Song files: SHA-256 hashes of the owner id, the tokens and the mailboxes; each file's size, parts, times and how
+  many recipients have it. The bucket holds the sealed parts and sees their sizes and when they are read, and the IP
+  addresses that read them; never the key, so never the song.
+- Camp states and signals are sealed like every other message: the server sees that a Camp runs (their times and
+  sizes), roughly how many take part and when it pauses, never who, what song or where in it.
 - The server's own logs hold one line per request (method, URL, status, time; no path or query ever carries an id),
   and unexpected errors without request data. No ids, no data and no IPs.

@@ -4,20 +4,22 @@ import { listen, readInbox } from "@/data-access/messages"
 import { ApiError, apiRoute, eachMailboxOnce, enforceRate, idSchema, json, messageIdSchema } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 
+export const inboxSchema = z.object({
+  mailboxes: z
+    .array(z.object({ mailbox: idSchema, after: messageIdSchema.optional() }))
+    .min(1)
+    .max(LIMITS.inboxMailboxes)
+    .refine(eachMailboxOnce),
+  wait: z.number().int().min(0).optional(),
+})
+
 /**
  * Reads the asked mailboxes. With `wait` (ms) and nothing waiting, the read is held until a message is sent into one of
  * them, `wait` passes (`LIMITS.inboxWaitMs` at most) or the phone goes; then read again and answered. Without it, the
  * read is answered at once, as before.
  */
 export const handleInbox = apiRoute(
-  z.object({
-    mailboxes: z
-      .array(z.object({ mailbox: idSchema, after: messageIdSchema.optional() }))
-      .min(1)
-      .max(LIMITS.inboxMailboxes)
-      .refine(eachMailboxOnce),
-    wait: z.number().int().min(0).optional(),
-  }),
+  inboxSchema,
   async ({ mailboxes, wait = 0 }, ip, signal) => {
     const until = Date.now() + Math.min(wait, LIMITS.inboxWaitMs)
     let holds = wait > 0

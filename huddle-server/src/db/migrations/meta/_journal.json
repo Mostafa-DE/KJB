@@ -15,6 +15,20 @@
       "when": 1795422588113,
       "tag": "0001_now_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795622968084,
+      "tag": "0002_camp_kinds",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795648044209,
+      "tag": "0003_files",
+      "breakpoints": true
     }
   ]
 }

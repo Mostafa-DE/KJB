@@ -1,13 +1,28 @@
 import { lte, sql } from "drizzle-orm"
+import { deleteEndedFiles } from "@/data-access/files"
 import { db } from "@/db"
-import { invites, messages } from "@/db/schema"
+import { files, invites, messages } from "@/db/schema"
 import { LIMITS } from "@/lib/limits"
 
-/** Deletes every message and invite whose time is up (reads already skip them); answers how many went. */
+/**
+ * Deletes every message and invite whose time is up (reads already skip them), and ended song files from the bucket;
+ * answers how many rows went.
+ */
 export async function deleteExpiredRows(now: Date) {
   const deletedMessages = await db.delete(messages).where(lte(messages.expiresAt, now))
   const deletedInvites = await db.delete(invites).where(lte(invites.expiresAt, now))
-  return { messages: deletedMessages.rowCount ?? 0, invites: deletedInvites.rowCount ?? 0 }
+  return { messages: deletedMessages.rowCount ?? 0, invites: deletedInvites.rowCount ?? 0, files: await deleteEndedFiles(now) }
+}
+
+/**
+ * True when the song files kept, with `adding` more song bytes, would pass `HUDDLE_MAX_BUCKET_MB` (20 GiB by default),
+ * so new files stop before the bucket's bill grows. Ended files count until the cleanup deleted them.
+ */
+export async function bucketIsFull(adding: number) {
+  const configured = Number(process.env.HUDDLE_MAX_BUCKET_MB || LIMITS.bucketMbDefault)
+  const maxBytes = (Number.isFinite(configured) && configured >= 0 ? configured : LIMITS.bucketMbDefault) * 1024 * 1024
+  const [kept] = await db.select({ bytes: sql<string>`coalesce(sum(${files.size}), 0)` }).from(files)
+  return Number(kept.bytes) + adding > maxBytes
 }
 
 let lastStoreCheck = { at: Number.NEGATIVE_INFINITY, full: false }

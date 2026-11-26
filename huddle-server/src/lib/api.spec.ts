@@ -1,6 +1,6 @@
 import { DrizzleQueryError } from "drizzle-orm"
 import { describe, expect, it, vi } from "vitest"
-import { ApiError, clientIp, enforceRate, errorResponse } from "@/lib/api"
+import { ApiError, clientIp, clientIpFrom, enforceRate, errorResponse } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 import { handleAck } from "@/routes/api/v1/messages/ack"
 import { advanceClock, apiRequest, call, randomId, randomIp, sealed } from "@/tests/api"
@@ -152,6 +152,12 @@ describe("the address a limit counts", () => {
     expect(addressOf("::ffff:10.1.2.3")).toBe("10.1.2.3")
     expect(addressOf("::ffff:a01:203")).toBe("10.1.2.3")
     expect(addressOf("::ffff:a01:204")).toBe("10.1.2.4")
+  })
+
+  it("is the same from a socket's raw X-Real-IP value, and unknown without one", () => {
+    expect(clientIpFrom("2001:db8:1:2::1")).toBe(addressOf("2001:db8:1:2::9"))
+    expect(clientIpFrom(" 10.1.2.3 ")).toBe("10.1.2.3")
+    expect(clientIpFrom(undefined)).toBe("unknown")
   })
 
   it("keeps an IPv4 tail on another IPv6 network in that network", () => {

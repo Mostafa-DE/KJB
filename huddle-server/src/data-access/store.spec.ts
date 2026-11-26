@@ -1,15 +1,21 @@
+import { randomBytes } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { db } from "@/db"
-import { invites, messages } from "@/db/schema"
+import { files, invites, messages } from "@/db/schema"
 import { deleteExpiredRows, storeIsFull } from "@/data-access/store"
 import { LIMITS } from "@/lib/limits"
 import { handleAcceptInvite } from "@/routes/api/v1/invites/accept"
+import { handleCreateFile } from "@/routes/api/v1/files/create"
+import { handleDeleteFile } from "@/routes/api/v1/files/delete"
 import { handleCreateInvite } from "@/routes/api/v1/invites/create"
 import { handleInbox } from "@/routes/api/v1/messages/inbox"
 import { handleSendMessage } from "@/routes/api/v1/messages/send"
 import { advanceClock, call, randomId, sealed } from "@/tests/api"
+import { useFakeBucket } from "@/tests/bucket"
 
-const DAY_MS = 24 * 60 * 60 * 1000
+const MINUTE_MS = 60 * 1000
+const HOUR_MS = 60 * MINUTE_MS
+const DAY_MS = 24 * HOUR_MS
 const MIB = 1024 * 1024
 
 describe("deleteExpiredRows", () => {
@@ -25,9 +31,98 @@ describe("deleteExpiredRows", () => {
     advanceClock(2 * DAY_MS)
     const deleted = await deleteExpiredRows(new Date())
 
-    expect(deleted).toEqual({ messages: 1, invites: 1 })
+    expect(deleted).toEqual({ messages: 1, invites: 1, files: 0 })
     expect(await db.select({ kind: messages.kind }).from(messages)).toEqual([{ kind: "card" }])
     expect(await db.$count(invites)).toBe(1)
+  })
+})
+
+describe("deleteExpiredRows for Camp", () => {
+  it("deletes a camp state after 10 minutes and a signal after 12 hours", async () => {
+    await call(handleSendMessage, { mailbox: randomId(), kind: "camp", data: sealed(20) })
+    await call(handleSendMessage, { mailbox: randomId(), kind: "signal", data: sealed(20) })
+
+    advanceClock(10 * MINUTE_MS)
+    const tenMinutes = await deleteExpiredRows(new Date())
+    advanceClock(12 * HOUR_MS)
+    const halfDay = await deleteExpiredRows(new Date())
+
+    expect(tenMinutes.messages).toBe(1)
+    expect(halfDay.messages).toBe(1)
+    expect(await db.$count(messages)).toBe(0)
+  })
+})
+
+describe("deleteExpiredRows for song files", () => {
+  async function uploadedFile() {
+    const owner = randomId()
+    const created = await call(handleCreateFile, { owner, size: 10, recipients: [{ mailbox: randomId(), token: randomId() }] })
+    expect(created.status).toBe(201)
+    expect((await fetch(created.body.urls[0], { method: "PUT", body: randomBytes(26) })).status).toBe(200)
+    return { owner, file: created.body.file as string, url: created.body.urls[0] as string }
+  }
+
+  it("deletes a file's parts once its 3 days are over, and its row an hour later", async () => {
+    const bucket = useFakeBucket()
+    const sent = await uploadedFile()
+
+    advanceClock(3 * DAY_MS - 1000)
+    const before = await deleteExpiredRows(new Date())
+    const partsBefore = bucket.objects.size
+    advanceClock(1000)
+    const atEnd = await deleteExpiredRows(new Date())
+    const partsAtEnd = bucket.objects.size
+    advanceClock(HOUR_MS)
+    const hourLater = await deleteExpiredRows(new Date())
+
+    expect([before.files, atEnd.files, hourLater.files]).toEqual([0, 0, 1])
+    expect(partsBefore).toBe(1)
+    expect(partsAtEnd).toBe(0)
+    expect(await db.$count(files)).toBe(0)
+    expect(sent.file).toMatch(/^[A-Za-z0-9_-]{22}$/)
+  })
+
+  it("deletes a part an upload link still put after its owner deleted the file", async () => {
+    const bucket = useFakeBucket()
+    const sent = await uploadedFile()
+    await call(handleDeleteFile, { owner: sent.owner, file: sent.file })
+
+    const late = await fetch(sent.url, { method: "PUT", body: randomBytes(26) })
+    await deleteExpiredRows(new Date())
+
+    expect(late.status).toBe(200)
+    expect(bucket.objects.size).toBe(0)
+    expect(await db.$count(files)).toBe(1)
+  })
+
+  it("keeps an ended file's row when the bucket answers a list with something that is no list", async () => {
+    const bucket = useFakeBucket()
+    await uploadedFile()
+
+    advanceClock(3 * DAY_MS + HOUR_MS)
+    bucket.garbledList = true
+    const failed = await deleteExpiredRows(new Date()).catch((error: unknown) => error)
+
+    expect(failed).toBeInstanceOf(Error)
+    expect(await db.$count(files)).toBe(1)
+    expect(bucket.objects.size).toBe(1)
+  })
+
+  it("keeps an ended file's row while the bucket fails, and deletes it on a later run", async () => {
+    const bucket = useFakeBucket()
+    await uploadedFile()
+
+    advanceClock(3 * DAY_MS + HOUR_MS)
+    bucket.down = true
+    const failed = await deleteExpiredRows(new Date()).catch((error: unknown) => error)
+    const rowsWhileDown = await db.$count(files)
+    bucket.down = false
+    const later = await deleteExpiredRows(new Date())
+
+    expect(failed).toBeInstanceOf(Error)
+    expect(rowsWhileDown).toBe(1)
+    expect(later.files).toBe(1)
+    expect(bucket.objects.size).toBe(0)
   })
 })
 
