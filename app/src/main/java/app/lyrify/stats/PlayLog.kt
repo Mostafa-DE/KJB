@@ -88,7 +88,8 @@ interface PlayLogStore {
  * [song] by its path, as the [slot]th song of the session, drawn with the [chance] it had, as an exploration or not
  * ([explore]), for its [reason] (a code: "kept", "started", "explore", "changed"). Its [outcome] once known, at
  * [outcomeAt]: how it was heard (Heard's codes), "not_now", "never", or "replaced" when it was picked again before it
- * played; none for one never played.
+ * played; none for one never played. [sim]: the similarity it came from, "metadata" or "sound" (SimKind's codes; KJB 4.2
+ * sa1, item 136), none from before.
  */
 data class MoodOffer(
     val session: Long,
@@ -100,6 +101,7 @@ data class MoodOffer(
     val reason: String?,
     val outcome: String? = null,
     val outcomeAt: Long? = null,
+    val sim: String? = null,
 )
 
 /** Where a play still going stands: the song's length, its position, and the parts of it heard. */
@@ -220,6 +222,7 @@ fun moodOfferOf(row: PlayRow): MoodOffer? = MoodOffer(
     reason = row.text("reason"),
     outcome = row.text("outcome"),
     outcomeAt = row.number("outcome_at"),
+    sim = row.text("sim"),
 )
 
 /**
@@ -265,6 +268,7 @@ object PlaysSchema {
      * Version 8: Keep this mood's signals (KJB 4.2): each play's seeks ([seeksText]), whether it was a replay, and the
      * suggestion that put its song in the queue ([PlayStart.suggested], by its code); the plays from before keep NULL
      * there. And `mood_offers`, the songs Keep this mood offered ([MoodOffer]), one row per session, time and song.
+     * Version 9: the similarity each offer came from ([MoodOffer.sim], KJB 4.2 sa1); the offers from before keep NULL.
      */
     val STEPS: List<List<String>> = listOf(
         listOf(
@@ -310,6 +314,7 @@ object PlaysSchema {
             "CREATE TABLE IF NOT EXISTS mood_offers (session INTEGER NOT NULL, at INTEGER NOT NULL, path TEXT NOT NULL, slot INTEGER NOT NULL, " +
                 "chance REAL NOT NULL, explore INTEGER NOT NULL DEFAULT 0, reason TEXT, outcome TEXT, outcome_at INTEGER, PRIMARY KEY (session, at, path)) WITHOUT ROWID",
         ),
+        listOf("ALTER TABLE mood_offers ADD COLUMN sim TEXT"),
     )
 
     val VERSION: Int = STEPS.size
@@ -420,14 +425,14 @@ object PlaysSchema {
 
     /** [offer]'s values in [OFFER]'s order. */
     fun offerArgs(offer: MoodOffer): Array<Any?> =
-        arrayOf(offer.session, offer.at, offer.song, offer.slot.toLong(), offer.chance, flag(offer.explore), offer.reason, offer.outcome, offer.outcomeAt)
+        arrayOf(offer.session, offer.at, offer.song, offer.slot.toLong(), offer.chance, flag(offer.explore), offer.reason, offer.outcome, offer.outcomeAt, offer.sim)
 
-    /** An offer, kept as first noted, its outcome taken when one comes and never taken away. Its values: [offerArgs]. */
-    const val OFFER: String = "INSERT INTO mood_offers (session, at, path, slot, chance, explore, reason, outcome, outcome_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+    /** An offer, kept as first noted (its side too), its outcome taken when one comes and never taken away. Its values: [offerArgs]. */
+    const val OFFER: String = "INSERT INTO mood_offers (session, at, path, slot, chance, explore, reason, outcome, outcome_at, sim) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (session, at, path) DO UPDATE SET outcome = coalesce(excluded.outcome, outcome), outcome_at = coalesce(excluded.outcome_at, outcome_at)"
 
     /** The offers between two bounds, the oldest first ([moodOfferOf] reads them). */
-    const val OFFERS: String = "SELECT session, at, path, slot, chance, explore, reason, outcome, outcome_at FROM mood_offers " +
+    const val OFFERS: String = "SELECT session, at, path, slot, chance, explore, reason, outcome, outcome_at, sim FROM mood_offers " +
         "WHERE at >= CAST(? AS INTEGER) AND at < CAST(? AS INTEGER) ORDER BY at, path"
 
     /** A search's words forgotten (Recent searches' "×"), the search kept. */

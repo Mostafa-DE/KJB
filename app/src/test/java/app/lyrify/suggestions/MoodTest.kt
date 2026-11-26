@@ -51,8 +51,12 @@ class MoodTest {
 
     private fun taste(plays: List<LoggedPlay> = emptyList()) = Taste.of(plays, library, emptyMap(), now, amman)
 
-    private fun context(taste: Taste = taste(), avoid: Set<String> = emptySet(), likeness: Likeness = Likeness(library, taste.follows, emptyMap(), taste.similar)) =
-        MoodContext(library, likeness, taste, avoid, now, amman)
+    private fun context(
+        taste: Taste = taste(),
+        avoid: Set<String> = emptySet(),
+        likeness: Likeness = Likeness(library, taste.follows, emptyMap(), taste.similar),
+        sound: Similarity? = null,
+    ) = MoodContext(library, likeness, taste, avoid, now, amman, sound)
 
     private fun play(song: Song, how: PlayEnd?, atMs: Long, by: StartedBy = StartedBy.SUGGESTED, seeks: List<PlaySeek> = emptyList(), replay: Boolean = false, at: Long = now) =
         LoggedPlay(song.ref, at, atMs, atMs >= song.durationMs / 2, PlayStart(by, SourceKind.PICKED, false, null), 180, how?.let { PlayEnded(it, atMs) }, seeks = seeks, replay = replay)
@@ -303,5 +307,32 @@ class MoodTest {
         val inTheMorning = moodScores(MoodSession.start(seed.path), MoodContext(library, ctx.likeness, ctx.taste, emptySet(), morning + 7 * day, amman)).toMap()
         assertTrue(atNight > inTheMorning.getValue(folk[5]) - inTheMorning.getValue(folk[9]))
         assertTrue(folk[9] in scores)
+    }
+
+    // Metadata and sound, interleaved (KJB 4.2 sa1, item 136)
+
+    /** A sound similarity that hears only the Arabic songs as like anything: its picks are easy to tell from metadata's. */
+    private val arabicSound = Similarity { _, b -> if (b in arabic) 1.0 else 0.0 }
+
+    @Test
+    fun `with a sound similarity the picks take turns, from the side the session starts with, each from its own ranking`() {
+        val ctx = context(sound = arabicSound)
+        val soundFirst = moodPicks(MoodSession.start(seed.path).copy(soundFirst = true), ctx, listOf(seed), count = 4, random = Random(2), firstSlot = 0)
+        assertEquals(listOf(SimKind.SOUND, SimKind.METADATA, SimKind.SOUND, SimKind.METADATA), soundFirst.map { it.sim })
+        assertTrue(soundFirst.filter { it.sim == SimKind.SOUND }.all { it.song in arabic })
+        val metadataFirst = moodPicks(MoodSession.start(seed.path), ctx, listOf(seed), count = 4, random = Random(2), firstSlot = 0)
+        assertEquals(listOf(SimKind.METADATA, SimKind.SOUND, SimKind.METADATA, SimKind.SOUND), metadataFirst.map { it.sim })
+        // The turns follow the slot in the session, not the call: slot 3 of a session that starts with sound is metadata's.
+        assertEquals(listOf(SimKind.METADATA, SimKind.SOUND), moodPicks(MoodSession.start(seed.path).copy(soundFirst = true), ctx, listOf(seed), 2, Random(2), firstSlot = 3).map { it.sim })
+        // An exploration takes its slot's turn too (slot 5 explores).
+        val explored = moodPicks(MoodSession.start(seed.path), ctx, listOf(seed), 1, Random(2), firstSlot = 5).single()
+        assertTrue(explored.explore)
+        assertEquals(SimKind.SOUND, explored.sim)
+    }
+
+    @Test
+    fun `without a sound similarity every pick is metadata's`() {
+        val picks = moodPicks(MoodSession.start(seed.path).copy(soundFirst = true), context(), listOf(seed), count = 6, random = Random(2), firstSlot = 0)
+        assertTrue(picks.all { it.sim == SimKind.METADATA })
     }
 }

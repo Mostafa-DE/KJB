@@ -546,6 +546,34 @@ class PlaysSqlTest {
         assertEquals(listOf(offer.copy(outcome = "early_skip", outcomeAt = T0 + 9)), store.offers(T0, T0 + 10))
     }
 
+    // Which similarity each offer came from (version 9, KJB 4.2 sa1)
+
+    @Test
+    fun `an r9 file keeps every offer as it was, and gains the side each came from, empty`() = runBlocking {
+        val store = store(version = 8)
+        // Written as km1's KJB writes it: its columns only.
+        store.update(
+            "INSERT INTO mood_offers (session, at, path, slot, chance, explore, reason, outcome, outcome_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            T0, T0 + 5, salt.path, 2, 0.25, 0, "kept", "kept", T0 + 9,
+        )
+
+        store.upgrade(8, PlaysSchema.VERSION)
+
+        assertEquals(OFFER_COLUMNS, store.columns("mood_offers"))
+        assertEquals(listOf(MoodOffer(T0, T0 + 5, salt.path, 2, 0.25, false, "kept", "kept", T0 + 9)), store.offers())
+        store.upgrade(8, PlaysSchema.VERSION)
+        assertEquals(1, store.offers()!!.size)
+    }
+
+    @Test
+    fun `an offer keeps the side it came from as first noted`() = runBlocking {
+        val store = store()
+        val offer = MoodOffer(session = T0, at = T0 + 5, song = salt.path, slot = 1, chance = 0.5, explore = false, reason = "started", sim = "sound")
+        assertTrue(store.offer(offer))
+        assertTrue(store.offer(offer.copy(sim = null, outcome = "kept", outcomeAt = T0 + 9)))
+        assertEquals(listOf(offer.copy(outcome = "kept", outcomeAt = T0 + 9)), store.offers())
+    }
+
     private companion object {
         const val MUSIC: String = "/storage/emulated/0/Music/KJB test"
         const val T0: Long = 1_800_000_000_000L
@@ -553,7 +581,7 @@ class PlaysSqlTest {
         val PLAYS_310: Set<String> = setOf("path", "started_at", "media_id", "heard_ms", "counted")
         val OPEN_PLAYS_310: Set<String> = setOf("path", "started_at", "duration_ms", "position_ms", "spans")
         val NEW_COLUMNS: Set<String> = setOf("started_by", "source", "shuffled", "zone_offset_min", "song_key", "ended_how", "ended_at_ms", "imported", "clock_ms", "output", "playlist_id", "seeks", "replay", "suggested")
-        val OFFER_COLUMNS: Set<String> = setOf("session", "at", "path", "slot", "chance", "explore", "reason", "outcome", "outcome_at")
+        val OFFER_COLUMNS: Set<String> = setOf("session", "at", "path", "slot", "chance", "explore", "reason", "outcome", "outcome_at", "sim")
         val INTERACTION_COLUMNS: Set<String> = setOf("at", "kind", "zone_offset_min", "words", "target", "target_key")
 
         /** 3.1.0's PlaysSchema.PUT. */

@@ -4,10 +4,12 @@ import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.song
 import app.lyrify.settings.Settings
+import app.lyrify.sound.SoundPoint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.exp
 
 /** Keep this mood's one similarity, version A's blocks from the tags, plays and lists, over a made-up library. Made-up names only. */
 class LikenessTest {
@@ -28,8 +30,7 @@ class LikenessTest {
         artistGenres: Map<String, List<String>> = emptyMap(),
         lyrics: (Song) -> Script? = { null },
         loudness: (Song) -> Float? = { null },
-        embedding: (Song) -> FloatArray? = { null },
-    ) = Likeness(library, follows, playlists, similar, artistGenres, lyrics, loudness, embedding)
+    ) = Likeness(library, follows, playlists, similar, artistGenres, lyrics, loudness)
 
     // Genres
 
@@ -171,12 +172,30 @@ class LikenessTest {
         assertTrue(alike.sim(lantern, qamar) < 0.5)
     }
 
+    // Version B (KJB 4.2 sa1): the sound analysis, with version A as a part
+
     @Test
-    fun `the embedding slot is empty by default, and a sound model plugs into it without other changes`() {
-        assertNull(likeness().blocks(drift, siren).getValue(Block.EMBEDDING))
-        val sound = mapOf(drift to floatArrayOf(1f, 0f), siren to floatArrayOf(1f, 0f), ember to floatArrayOf(0f, 1f))
-        val heard = likeness(embedding = { sound[it] })
-        assertEquals(1.0, heard.blocks(drift, siren).getValue(Block.EMBEDDING)!!, 1e-6)
-        assertTrue(heard.sim(drift, siren) > likeness().sim(drift, siren))
+    fun `version B is 0_45 the sound's cosine, 0_20 how close valence and arousal are, and 0_35 version A`() {
+        val alike = likeness()
+        val sound = mapOf(
+            drift to SoundPoint(floatArrayOf(1f, 0f, 0f), valence = 0.0, arousal = 0.0),
+            siren to SoundPoint(floatArrayOf(3f, 4f, 0f), valence = 1.0, arousal = 1.0),
+            cedar to SoundPoint(floatArrayOf(-1f, 0f, 0f), valence = 0.0, arousal = 0.0),
+        )
+        val b = SoundLikeness(alike) { sound[it] }
+        // Cosine 0.6; valence and arousal sqrt(2) apart: exp(-1).
+        assertEquals(0.45 * 0.6 + 0.20 * exp(-1.0) + 0.35 * alike.sim(drift, siren), b.sim(drift, siren), 1e-9)
+        // The same sound and mood: the most version A allows.
+        assertEquals(0.45 + 0.20 + 0.35 * alike.sim(drift, drift), b.sim(drift, drift), 1e-9)
+        // Opposite sounds count as not alike at all, never below.
+        assertEquals(0.20 + 0.35 * alike.sim(drift, cedar), b.sim(drift, cedar), 1e-9)
+    }
+
+    @Test
+    fun `a song the analysis has not reached is as alike as version A says`() {
+        val alike = likeness()
+        val b = SoundLikeness(alike) { if (it == drift) SoundPoint(floatArrayOf(1f), 0.0, 0.0) else null }
+        assertEquals(alike.sim(drift, ember), b.sim(drift, ember), 1e-12)
+        assertEquals(alike.sim(ember, drift), b.sim(ember, drift), 1e-12)
     }
 }
