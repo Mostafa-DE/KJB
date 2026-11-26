@@ -51,10 +51,10 @@ in an app store.
   it asks first. What you play is shared once a friend joins; turn it off for one friend, or Listen privately.
 - Songs and notes you send and get stay on your phone for good, a friend's plays for a year. Everything goes through
   KJB's Huddle server locked, so only your friends' phones can read it (see "What leaves your phone").
-- When KJB is closed, a notification tells you a friend sent you a song or started a Camp (Join or Not now). Your
-  phone is woken with an empty message, and KJB then fetches what came, locked, from its own server. Three
-  notification channels (Camp invites, Songs from friends, Sending and receiving songs) can each be turned off in
-  your phone's settings.
+- When KJB is closed, a notification tells you a friend sent you a song, asks for one again or started a Camp (Join or
+  Not now). Your phone is woken with an empty message, and KJB then fetches what came, locked, from its own server.
+  Three notification channels (Camp invites, Songs from friends, Sending and receiving songs) can each be turned off
+  in your phone's settings.
 
 **Lyrics**
 

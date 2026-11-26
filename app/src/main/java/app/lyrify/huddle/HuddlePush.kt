@@ -33,12 +33,15 @@ import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 
@@ -57,7 +60,10 @@ sealed interface PushNotice {
         override val channel: PushChannel get() = HuddlePush.CAMP
     }
 
-    /** Stub (red step). */
+    /**
+     * "<name> asks for <title> again" (spec 3.4): the friend [friendId]'s song file expired before they had it, and they
+     * ask for [song] again (a RESEND); its tap opens what you and they sent each other.
+     */
     data class SongAsked(val friendId: String, val name: String, val song: CardSong) : PushNotice {
         override val channel: PushChannel get() = HuddlePush.SONGS
     }
@@ -111,6 +117,9 @@ class HuddlePush(
     /** How many holds of [inFront] are open. */
     private val fronts = AtomicInteger(0)
 
+    /** One [address] at a time: two at once (KJB starting as it comes to the front) would each make one and delete the other's. */
+    private val addressing = Mutex()
+
     /**
      * KJB is in front from this call until the job is cancelled (from the call, as the sync started with it may read
      * before the job runs): friends' cards and invites show in KJB, without a notification. Each time it comes to the
@@ -119,29 +128,39 @@ class HuddlePush(
     fun inFront(): Job {
         fronts.incrementAndGet()
         return scope.launch {
-            address(huddle.state.first())
+            address()
             awaitCancellation()
         }.also { it.invokeOnCompletion { fronts.decrementAndGet() } }
     }
 
-    /** Keeps this phone's wake-up address made and told as Huddle's friends and address change; runs until cancelled. */
+    /**
+     * Keeps this phone's wake-up address made and told as Huddle's friends and address change; runs until cancelled. An
+     * old address that could not be deleted (no network) is tried again after [RETRY_MS], then twice as long each time up
+     * to [RETRY_MAX_MS]: a friend who went must not keep one that wakes this phone.
+     */
     suspend fun keepAddress() {
-        huddle.state.map { it.friends.isNotEmpty() to it.push }.distinctUntilChanged().collect { address(huddle.state.first()) }
+        huddle.state.map { it.friends.isNotEmpty() to it.push }.distinctUntilChanged().collect {
+            var wait = RETRY_MS
+            while (!address()) {
+                delay(wait)
+                wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
+            }
+        }
     }
 
     /**
      * Without an address ([HuddleState.push] null: none yet, or a friend who went knew it) Firebase's goes and a new one is
      * made, once Firebase runs; then, with friends, the address Firebase has now is told ([Huddle.setPush], nothing when
-     * it is the one told).
+     * it is the one told). False when the old address could not be deleted.
      */
-    private suspend fun address(state: HuddleState) {
+    private suspend fun address(): Boolean = addressing.withLock {
+        val state = huddle.state.first()
         if (state.push == null && (state.friends.isNotEmpty() || tokens.started) && !tokens.deleteToken()) {
             log("huddle push: the old wake-up address could not be deleted, tried again later")
-            return
+            return@withLock false
         }
-        if (state.friends.isEmpty()) return
-        val token = tokens.token() ?: return log("huddle push: no wake-up address (no_answer)")
-        huddle.setPush(token)
+        if (state.friends.isNotEmpty()) tokens.token()?.let { huddle.setPush(it) } ?: log("huddle push: no wake-up address (no_answer)")
+        true
     }
 
     override suspend fun received(friend: Friend, message: Message) {
@@ -155,6 +174,7 @@ class HuddlePush(
             message is Message.Share && message.card.file?.campId == null -> notices.show(PushNotice.CardSent(friend.id, friend.shownName, message.id, message.card))
             message is Message.CampSignal && message.type == CampSignalType.INVITE ->
                 notices.show(PushNotice.CampStarted(friend.id, friend.shownName, message.campId ?: return, message.song ?: return))
+            message is Message.CampSignal && message.type == CampSignalType.RESEND -> notices.show(PushNotice.SongAsked(friend.id, friend.shownName, message.song ?: return))
         }
     }
 
@@ -166,8 +186,9 @@ class HuddlePush(
         val TRANSFERS = PushChannel("huddle_transfers", R.string.huddle_transfers_channel, NotificationManager.IMPORTANCE_LOW)
         val CHANNELS: List<PushChannel> = listOf(CAMP, SONGS, TRANSFERS)
 
-        /** Stub (red step). */
+        /** The first wait before an old address is deleted again ([keepAddress]), and the longest. */
         const val RETRY_MS: Long = 60_000
+        private const val RETRY_MAX_MS: Long = 60 * 60_000
 
         /** huddle-server's wake-up, the whole of it (huddle-server/src/lib/push.ts): anything else is not KJB's. */
         private val WAKE = mapOf("w" to "1")
@@ -237,7 +258,6 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
         if (!notificationsAllowed(context)) return
         channels(context)
         when (notice) {
-            is PushNotice.SongAsked -> Unit
             is PushNotice.CampStarted -> manager.notify(
                 campId(notice.campId),
                 Notification.Builder(context, notice.channel.id)
@@ -277,54 +297,76 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
                     .build(),
             )
             is PushNotice.CardSent -> {
-                // One group per friend, under a summary of theirs (Android shows a group only with one).
-                val group = "huddle_songs:${notice.friendId}"
-                val open = PendingIntent.getActivity(
-                    context,
-                    group.hashCode(),
-                    // SINGLE_TOP: with KJB open already, MainActivity gets the destination in onNewIntent.
-                    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(EXTRA_DESTINATION, huddleDestination(notice.friendId)),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                )
                 val subject = notice.card.name ?: notice.card.songs.firstOrNull()?.title
-                manager.notify(
-                    "card:${notice.cardId}".hashCode(),
-                    Notification.Builder(context, notice.channel.id)
-                        .setSmallIcon(R.drawable.ic_stat_kjb)
-                        .setContentTitle(
-                            context.getString(
-                                when (notice.card.kind) {
-                                    CardKind.SONG -> R.string.huddle_sent_song
-                                    CardKind.ALBUM -> R.string.huddle_sent_album
-                                    CardKind.PLAYLIST -> R.string.huddle_sent_playlist
-                                },
-                                notice.name,
-                            ),
-                        )
-                        .setContentText(subject)
-                        .setStyle(Notification.BigTextStyle().bigText(listOfNotNull(subject, notice.card.note).joinToString("\n")))
-                        .setCategory(Notification.CATEGORY_SOCIAL)
-                        .setVisibility(Notification.VISIBILITY_PRIVATE)
-                        .setGroup(group)
-                        .setContentIntent(open)
-                        .setAutoCancel(true)
-                        .build(),
-                )
-                manager.notify(
-                    group.hashCode(),
-                    Notification.Builder(context, notice.channel.id)
-                        .setSmallIcon(R.drawable.ic_stat_kjb)
-                        .setContentTitle(notice.name)
-                        .setVisibility(Notification.VISIBILITY_PRIVATE)
-                        .setGroup(group)
-                        .setGroupSummary(true)
-                        .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
-                        .setContentIntent(open)
-                        .setAutoCancel(true)
-                        .build(),
+                fromFriend(
+                    notice.friendId,
+                    notice.name,
+                    "card:${notice.cardId}",
+                    context.getString(
+                        when (notice.card.kind) {
+                            CardKind.SONG -> R.string.huddle_sent_song
+                            CardKind.ALBUM -> R.string.huddle_sent_album
+                            CardKind.PLAYLIST -> R.string.huddle_sent_playlist
+                        },
+                        notice.name,
+                    ),
+                    subject,
+                    listOfNotNull(subject, notice.card.note).joinToString("\n"),
                 )
             }
+            // Its Send is lane A2's (SongFiles.asks), on the Huddle page the tap opens.
+            is PushNotice.SongAsked -> fromFriend(
+                notice.friendId,
+                notice.name,
+                "asked:${notice.friendId}:${notice.song.title}",
+                context.getString(R.string.huddle_asked_again, notice.name, notice.song.title),
+                notice.song.artist,
+                null,
+            )
         }
+    }
+
+    /**
+     * A notification on the songs channel from the friend [friendId] ([name]), one per [key]: [title], [text] and, opened,
+     * [long]. Its tap opens what you and they sent each other; one group per friend, under a summary of theirs (Android
+     * shows a group only with one).
+     */
+    private fun fromFriend(friendId: String, name: String, key: String, title: String, text: String?, long: String?) {
+        val group = "huddle_songs:$friendId"
+        val open = PendingIntent.getActivity(
+            context,
+            group.hashCode(),
+            // SINGLE_TOP: with KJB open already, MainActivity gets the destination in onNewIntent.
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(EXTRA_DESTINATION, huddleDestination(friendId)),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        manager.notify(
+            key.hashCode(),
+            Notification.Builder(context, HuddlePush.SONGS.id)
+                .setSmallIcon(R.drawable.ic_stat_kjb)
+                .setContentTitle(title)
+                .setContentText(text)
+                .apply { if (long != null) setStyle(Notification.BigTextStyle().bigText(long)) }
+                .setCategory(Notification.CATEGORY_SOCIAL)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setGroup(group)
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build(),
+        )
+        manager.notify(
+            group.hashCode(),
+            Notification.Builder(context, HuddlePush.SONGS.id)
+                .setSmallIcon(R.drawable.ic_stat_kjb)
+                .setContentTitle(name)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setGroup(group)
+                .setGroupSummary(true)
+                .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build(),
+        )
     }
 
     override fun campOver(campId: String) = manager.cancel(campId(campId))
@@ -386,14 +428,11 @@ class HuddlePushService : FirebaseMessagingService() {
  * A wake-up's sync (spec 4): expedited, on any network, one [Huddle.sync]; Huddle hands what it read to [HuddlePush] and
  * the other parts (song files, the Camp), which show it and start downloads. Wake-ups while one waits or runs queue
  * behind it, so none is lost to a sync that read before its message came. Tried again twice when the server does not
- * answer; KJB opened reads it anyway.
+ * answer; KJB opened reads it anyway. Never a failure: WorkManager would cancel the wake-ups queued behind it.
  */
 class HuddleWakeWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result = when {
-        HuddleGraph.huddle(applicationContext).sync() -> Result.success()
-        runAttemptCount < RETRIES -> Result.retry()
-        else -> Result.failure()
-    }
+    override suspend fun doWork(): Result =
+        if (!HuddleGraph.huddle(applicationContext).sync() && runAttemptCount < RETRIES) Result.retry() else Result.success()
 
     /** Android 11 runs expedited work as a foreground service: a quiet line on the transfers channel while it syncs. */
     override suspend fun getForegroundInfo(): ForegroundInfo {

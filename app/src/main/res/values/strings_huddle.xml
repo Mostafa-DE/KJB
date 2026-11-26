@@ -288,6 +288,8 @@
     <string name="huddle_transfers_channel">Sending and receiving songs</string>
     <!-- "Aya started a Camp. Join?" -->
     <string name="huddle_camp_started">%1$s started a Camp. Join?</string>
+    <!-- "Aya asks for Paper Lantern again": a friend asks for a song whose file expired before they had it (spec 3.4). -->
+    <string name="huddle_asked_again">%1$s asks for %2$s again</string>
     <!-- Android 11 only, while a wake-up's sync runs. -->
     <string name="huddle_push_checking">Checking for songs from friends</string>
 </resources>
