@@ -627,7 +627,7 @@ class ExtrasPart : ServicePart {
         val library = LibraryGraph.repository(service).state
         val settings = Lyrify.settings(service).settings.stateIn(scope, SharingStarted.Eagerly, Settings())
         val books = bookSpeeds(core, library, BooksGraph.store(service))
-        val made = ExtrasDriver(EngineExtras(engine), PlayerExtras.of(service), { uid -> playingOf(uid, core, library, engine) }, books) { settings.value.playback.rememberPlace }
+        val made = ExtrasDriver(EngineExtras(engine), PlayerExtras.of(service), { uid -> playingOf(uid, core, library, engine) }, books, CampPart.speed) { settings.value.playback.rememberPlace }
         driver = made
         engine.addListener(object : EngineListener {
             override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) = made.songStarted(uid, lap, natural)

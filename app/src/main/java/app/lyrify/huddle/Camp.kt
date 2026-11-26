@@ -404,7 +404,8 @@ object NoSongFiles : CampFiles {
  */
 class Camp(
     private val link: CampLink,
-    private val files: CampFiles,
+    /** Song files for the Camp (lane A2's, [NoSongFiles] until then): the player's follower plays them and lets them go too. */
+    val files: CampFiles,
     private val scope: CoroutineScope,
     /** The phone's monotonic clock in nanos, as the clock samples' ([ClockSample]). */
     private val ticks: () -> Long = System::nanoTime,
@@ -952,8 +953,10 @@ class Camp(
      * paused for everyone, it stands. A member no longer a friend leaves the Camp.
      */
     private suspend fun sendState(ended: Boolean = false) {
-        val own = _view.value.let { it.ownQueue && it.away == null }
-        val now = if (own) player?.playing() else null
+        // Without the player (its service stopped) the host's Camp plays on from its timeline, as while it is away.
+        val player = player
+        val own = player != null && _view.value.let { it.ownQueue && it.away == null }
+        val now = if (own) player.playing() else null
         val (state, to) = lock.withLock {
             val v = _view.value
             if (v.phase != CampPhase.HOSTING) return

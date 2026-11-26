@@ -25,6 +25,7 @@ import app.lyrify.suggestions.FriendsSource
 import app.lyrify.widget.centerCrop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -119,6 +120,7 @@ class SharedPlays(private val share: (path: String, at: Long) -> Unit, private v
 object HuddleGraph {
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + logFailures)
     private var huddle: Huddle? = null
+    private var camp: Camp? = null
 
     /** The hosts KJB reads invite links of: Huddle's Railway address (AndroidManifest.xml) and the user's own domain (plan Q3.2), pasted only until 4.1. */
     val hosts: List<String> = listOf(BuildConfig.HUDDLE_HOST, BuildConfig.HUDDLE_DOMAIN)
@@ -139,8 +141,27 @@ object HuddleGraph {
             },
         )
         val history = SqlHuddleLog(StatsGraph.db(context), log = log)
-        Huddle(HuddleFiles.of(context), server, BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, history, log, socket)
+        Huddle(HuddleFiles.of(context), server, BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, history, log, socket).also { made ->
+            // The Camp hears friends' Camp messages from Huddle's first sync on.
+            val link = object : CampLink {
+                override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = made.post(friendId, wake, make)
+
+                override suspend fun serverClock(): ClockSample? = made.serverClock()
+
+                override fun hold(): Job = made.syncWhileInFront()
+
+                override suspend fun huddle(): HuddleState = made.state.first()
+            }
+            camp = Camp(link, NoSongFiles, scope, log = log).also(made::plug)
+        }
     }.also { huddle = it }
+
+    /** The Camp (huddle/Camp.kt), plugged into Huddle as it is made. */
+    @Synchronized
+    fun camp(context: Context): Camp {
+        huddle(context)
+        return camp!!
+    }
 
     /** Friends' plays for Suggestions (handoff/sg1-interfaces.md, section 3): the integration wires it in SuggestionsGraph. */
     fun friends(context: Context): FriendsSource = HuddleFriends(huddle(context))

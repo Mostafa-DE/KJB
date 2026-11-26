@@ -1,0 +1,267 @@
+package app.lyrify.player
+
+import androidx.media3.common.Player
+import androidx.media3.session.MediaLibraryService
+import app.lyrify.Lyrify
+import app.lyrify.audio.LiveEq
+import app.lyrify.backup.SongMatcher
+import app.lyrify.books.playsAsBook
+import app.lyrify.dupes.AudioFile
+import app.lyrify.dupes.ContentHasher
+import app.lyrify.huddle.CampAction
+import app.lyrify.huddle.CampAt
+import app.lyrify.huddle.CampCopy
+import app.lyrify.huddle.CampFollower
+import app.lyrify.huddle.CampNow
+import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampPlayer
+import app.lyrify.huddle.CampSong
+import app.lyrify.huddle.CampView
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.Messages
+import app.lyrify.huddle.StepOut
+import app.lyrify.huddle.filler
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryGraph
+import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
+import app.lyrify.library.SongRef
+import app.lyrify.settings.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * A Camp in the player (spec 2.7, lane A3; the machines are huddle/Camp.kt's). While a Camp is live the player plays
+ * without Crossfade ([live], PlaybackService) at the Camp's speed ([speed], ExtrasDriver). A member, or a host the Camp was
+ * handed to, follows its shared timeline every [CampFollower.STEP_MS] in the Camp's own queue ([SourceKind.CAMP], filled by
+ * [QueueBook.playAlong]), at the output's "My speaker is late" ([app.lyrify.settings.CampSettings.lateMs]). A Pause or Play
+ * the user made (never one the Camp made) is a personal one ([app.lyrify.huddle.Camp.paused]); a member who plays another
+ * queue steps out. The host's own queue tells the Camp each song, seek and queue change. As the Camp's [CampPlayer] it
+ * reads what plays and finds copies by their audio's hash ([ContentHasher.full], kept by path, size and change time).
+ */
+class CampPart : ServicePart, CampPlayer {
+    private var scope: CoroutineScope? = null
+    private var onStop: () -> Unit = {}
+    private lateinit var service: PlaybackService
+    private lateinit var session: MediaLibraryService.MediaLibrarySession
+    private lateinit var core: PlayerCore
+    private lateinit var library: StateFlow<LibraryState>
+
+    private val hasher = ContentHasher()
+
+    /** Each song's audio hash by its path, size and change time: a file is read once while the player runs. */
+    private val hashes = HashMap<Triple<String, Long, Long?>, String>()
+
+    /** The title index of the library it was made from ([SongMatcher.nearest]). */
+    @Volatile
+    private var matcher: Pair<Library, SongMatcher>? = null
+
+    override fun start(service: PlaybackService, session: MediaLibraryService.MediaLibrarySession) {
+        this.service = service
+        this.session = session
+        core = PlayerGraph.core(service)
+        library = LibraryGraph.repository(service).state
+        val scope = partScope().also { this.scope = it }
+        val camp = HuddleGraph.camp(service)
+        val engine = service.playbackEngine
+        val settings = Lyrify.settings(service).settings.stateIn(scope, SharingStarted.Eagerly, Settings())
+        val output = LiveEq.of(service).output
+        val follower = CampFollower(System::nanoTime)
+        val hostMoved = { if (camp.view.value.let { it.phase == CampPhase.HOSTING && it.ownQueue }) scope.launch { camp.changed() } }
+        val listener = object : EngineListener {
+            override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
+                hostMoved()
+            }
+
+            override fun onSeeked(fromMs: Long, toMs: Long) {
+                hostMoved()
+            }
+
+            override fun onPlayingChanged(playing: Boolean) {
+                if (playing) follower.ready()
+            }
+        }
+        engine.addListener(listener)
+        // The host's queue changed after the song playing: the Camp's next songs.
+        scope.launch {
+            core.book.map { book -> book.current?.let { queue -> queue.id to queue.items.drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1).map { it.song.path } } }
+                .distinctUntilChanged().drop(1).collect { hostMoved() }
+        }
+        scope.launch {
+            camp.view.map { it.phase in LIVE }.distinctUntilChanged().collectLatest { on ->
+                _live.value = on
+                if (!on) {
+                    _speed.value = null
+                    return@collectLatest
+                }
+                // What the player was last asked to do, by the user or the Camp, and whether the Camp paused it.
+                var wanted = engine.playWhenReady
+                var held = false
+                var faded = false
+                // The Camp's queue played at the last step: another one now is the user's own.
+                var wasOnCamp = false
+                while (true) {
+                    val view = camp.view.value
+                    val wants = engine.playWhenReady
+                    if (wants != wanted) {
+                        if (wants) launch { camp.played() } else if (!held) launch { camp.paused() }
+                        wanted = wants
+                    }
+                    val source = view.campId?.let { QueueSource(SourceKind.CAMP, it, view.hostName.orEmpty()) }
+                    val queue = core.book.value.current
+                    val onCamp = source != null && queue?.from(source) == true
+                    // Another queue chosen while listening: Play just for me.
+                    if (view.phase == CampPhase.LISTENING && wasOnCamp && !onCamp) launch { camp.stepOut(StepOut.OWN) }
+                    val state = view.state
+                    val serverNow = camp.serverNow()
+                    if (following(view) && state != null && source != null && serverNow != null) {
+                        val uid = engine.loaded.getOrNull(engine.index)
+                        val at = CampAt(
+                            queue?.takeIf { onCamp }?.items?.firstOrNull { it.uid == uid }?.song?.path,
+                            engine.positionMs,
+                            engine.isPlaying,
+                            engine.playbackState == Player.STATE_BUFFERING,
+                            engine.playbackParameters.speed,
+                        )
+                        val late = settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0
+                        val step = follower.step(state, serverNow, late, at, { hash -> camp.view.value.copies[hash] ?: camp.files.playable(hash) }) { song, left -> fillerFor(song, left, camp.view.value) }
+                        step.play?.let { song -> core.switch { it.playAlong(song, step.seekTo ?: 0, source, core.now()) } } ?: step.seekTo?.let { engine.seek(engine.index, it) }
+                        step.next?.let { next ->
+                            core.book.value.current?.takeIf { it.from(source) && it.items.none { item -> item.song.path == next.path } }?.let { ours -> core.change { book -> book.addTo(ours.id, listOf(next))?.book ?: book } }
+                        }
+                        if (engine.playWhenReady != step.playing) engine.setPlayWhenReady(step.playing)
+                        wanted = step.playing
+                        held = !step.playing
+                        if (step.filling || faded) {
+                            engine.volume = step.volume
+                            faded = step.volume < 1f
+                        }
+                        step.done?.let(camp.files::played)
+                        _speed.value = Speed(step.speed)
+                    } else {
+                        held = false
+                        // The host plays its own queue at 1; a member stepped out plays at their own speeds.
+                        _speed.value = if (view.phase == CampPhase.STEPPED_OUT) null else Speed()
+                    }
+                    wasOnCamp = source != null && core.book.value.current?.from(source) == true
+                    delay(CampFollower.STEP_MS)
+                }
+            }
+        }
+        camp.attach(this)
+        onStop = {
+            camp.attach(null)
+            _live.value = false
+            _speed.value = null
+        }
+    }
+
+    override fun stop() {
+        onStop()
+        scope?.cancel()
+        scope = null
+    }
+
+    override suspend fun playing(): CampNow? {
+        val lib = ready() ?: return null
+        val (song, next, place) = withContext(Dispatchers.Main.immediate) {
+            val queue = core.book.value.current ?: return@withContext null
+            val item = queue.current ?: return@withContext null
+            if (playsAsBook(queue, lib, item.uid)) return@withContext null
+            val engine = service.playbackEngine
+            val positionMs = if (engine.loaded.getOrNull(engine.index) == item.uid) engine.positionMs else queue.positionMs
+            val next = queue.items.drop(queue.index + 1).mapNotNull { lib.song(it.song.path) }.filter(::music).take(Messages.CAMP_NEXT_MAX)
+            Triple(lib.song(item.song.path)?.takeIf(::music) ?: return@withContext null, next, positionMs to engine.playWhenReady)
+        } ?: return null
+        val hash = hashOf(song) ?: return null
+        return CampNow(Messages.song(song), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it) } })
+    }
+
+    override suspend fun copy(song: CardSong, hash: String): CampCopy {
+        val lib = ready() ?: return CampCopy()
+        val made = matcher?.takeIf { it.first === lib } ?: (lib to SongMatcher(lib.songs)).also { matcher = it }
+        val near = made.second.nearest(song.title, song.artist.orEmpty(), song.durationMs) ?: return CampCopy()
+        return if (hashOf(near) == hash) CampCopy(same = near.ref) else CampCopy(other = near.ref)
+    }
+
+    override suspend fun campSong(song: SongRef): CampSong? {
+        val found = ready()?.song(song.path) ?: return null
+        return CampSong(Messages.song(found), hashOf(found) ?: return null)
+    }
+
+    override fun control(action: CampAction, positionMs: Long?) {
+        scope?.launch {
+            val player = session.player
+            when (action) {
+                CampAction.PLAY -> player.play()
+                CampAction.PAUSE -> player.pause()
+                CampAction.NEXT -> player.seekToNext()
+                CampAction.PREVIOUS -> player.seekToPrevious()
+                CampAction.SEEK -> positionMs?.let { player.seekTo(it) }
+            }
+        }
+    }
+
+    override fun playNext(song: SongRef) {
+        scope?.launch { PlayerGraph.connection(service).playNext(listOf(song)) }
+    }
+
+    override fun jump(ahead: Int, positionMs: Long) {
+        scope?.launch {
+            core.switch { book ->
+                book.current?.takeIf { it.index + ahead in it.items.indices }?.let { queue ->
+                    book.jump(queue.id, queue.index + ahead, core.now()).let { it.copy(book = it.book.place(queue.index + ahead, positionMs)) }
+                }
+            }
+        }
+    }
+
+    /** A filler for a Camp's [song] that cannot arrive, [left] ms of it to go: of this phone's music, near the Camp's genres. */
+    private fun fillerFor(song: CardSong, left: Long, view: CampView): SongRef? {
+        val lib = (library.value as? LibraryState.Ready)?.library ?: return null
+        val genres = view.copies.values.mapNotNullTo(HashSet()) { lib.song(it.path)?.genre }
+        return filler(song, left, lib.songs.filter { lib.bookOf(it.path) == null }, genres)?.ref
+    }
+
+    /** The library once it is read. */
+    private fun ready(): Library? = (library.value as? LibraryState.Ready)?.library
+
+    /** The audio's hash of [song] ([ContentHasher.full]), read off the main thread once per file as it is; null when it cannot be read. */
+    private suspend fun hashOf(song: Song): String? = withContext(Dispatchers.IO) {
+        val key = Triple(song.path, song.sizeBytes, song.modifiedAt)
+        synchronized(hashes) { hashes[key] } ?: hasher.full(AudioFile(id = song.ref.mediaStoreId ?: 0, path = song.path, displayName = song.fileName, title = song.title, durationMs = song.durationMs, size = song.sizeBytes))
+            ?.also { synchronized(hashes) { hashes[key] = it } }
+    }
+
+    private fun music(song: Song): Boolean = !song.isAudiobook && !song.isPodcast
+
+    private fun following(view: CampView): Boolean = view.phase == CampPhase.LISTENING || view.phase == CampPhase.HOSTING && !view.ownQueue
+
+    companion object {
+        private val LIVE = setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT, CampPhase.HOSTING)
+
+        private val _live = MutableStateFlow(false)
+
+        /** A Camp is live: the player plays without Crossfade (spec 2.7, PlaybackService). */
+        val live: StateFlow<Boolean> = _live.asStateFlow()
+
+        private val _speed = MutableStateFlow<Speed?>(null)
+
+        /** The speed a live Camp plays at: 1, or the drift loop's; null outside one (ExtrasDriver's campSpeed). */
+        val speed: StateFlow<Speed?> = _speed.asStateFlow()
+    }
+}
