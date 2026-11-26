@@ -392,6 +392,8 @@ data class HuddleSettings(
     val sendNoteSeen: Boolean = false,
     /** Send to a friend's "Send the song file too", as last chosen: off at first. */
     val sendFile: Boolean = false,
+    /** "Ask me before sending" (item 140): off, so a friend's "Get <name>'s copy" is sent at once. */
+    val askFirst: Boolean = false,
 )
 
 /** A song held out of suggestions: [song] by its path with its id hint, and [at] (since when, or until when). */

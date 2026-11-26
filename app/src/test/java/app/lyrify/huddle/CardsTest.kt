@@ -516,6 +516,40 @@ class CardsTest {
     }
 
     @Test
+    fun `Get a friend's copy asks with a signal of no Camp, 1 KiB, that 4_0 and 4_1 drop, and the answer not here comes back so`() {
+        // Item 140: the song as the card names it, nothing else; the answer when the phone has none names it back.
+        val want = Message.CampSignal("m1", 1, null, CampSignalType.WANT, song = lantern)
+        val notHere = Message.CampSignal("m2", 2, null, CampSignalType.NOT_HERE, song = lantern)
+        for (message in listOf(want, notHere)) {
+            val box = Messages.encode(message)
+            assertEquals(1024, box.size)
+            assertEquals(message, Messages.decode(box))
+            // A kind 4.0 and 4.1 do not know: their KJB drops it, as any message of an unknown kind (never a song's card).
+            val json = box.decodeToString()
+            assertTrue(json, json.contains(""""k":"signal""""))
+            assertFalse(json, json.contains(""""c":"""))
+        }
+        // Long tags are cut to fit, as every signal's.
+        val long = "ن".repeat(Messages.TEXT_MAX)
+        val cut = Messages.decode(Messages.encode(want.copy(song = CardSong(long, long, long, 200_000)))) as Message.CampSignal
+        assertTrue(long.startsWith(cut.song!!.title))
+    }
+
+    @Test
+    fun `a want or a not here opens only with its song, never of a Camp, and leaves out what another type takes`() {
+        val head = """{"v":1,"i":"m1","t":1,"k":"signal","q":"""
+        assertNull("a want without its song", Messages.decode(boxed(head + """{"y":"want"}}""")))
+        assertNull("a not here without its song", Messages.decode(boxed(head + """{"y":"not_here"}}""")))
+        assertNull("a want with a song that does not read", Messages.decode(boxed(head + """{"y":"want","s":{"d":1}}}""")))
+        val song = CardSong("Paper Lantern", null, null, 1)
+        assertEquals(
+            Message.CampSignal("m1", 1, null, CampSignalType.WANT, song = song),
+            Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"want","s":{"t":"Paper Lantern","d":1},"h":"x","g":"Zm9vYmFyYmF6cXV4MTIzNA","later":true}}""")),
+        )
+        assertEquals(Message.CampSignal("m1", 1, null, CampSignalType.NOT_HERE, song = song), Messages.decode(boxed(head + """{"y":"not_here","s":{"t":"Paper Lantern","d":1}}}""")))
+    }
+
+    @Test
     fun `a signal without what its type takes, or of a type a newer KJB tells, does not open`() {
         val head = """{"v":1,"i":"m1","t":1,"k":"signal","q":"""
         assertNull("an invite without its song", Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"invite","r":5}}""")))

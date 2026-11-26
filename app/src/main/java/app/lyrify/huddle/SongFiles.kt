@@ -217,6 +217,12 @@ interface FilePhone {
     /** Settings > Huddle > "Download received songs on Wi-Fi only". */
     suspend fun wifiOnly(): Boolean
 
+    /** Settings > Huddle > "Ask me before sending" (item 140). */
+    suspend fun askFirst(): Boolean
+
+    /** The library's songs; none while it is read for the first time. */
+    suspend fun songs(): List<Song>
+
     /** The library's song [ref] names. */
     suspend fun song(ref: SongRef): Song?
 }
@@ -240,9 +246,20 @@ data class IncomingFile(
     val at: Long = 0,
 )
 
-/** A friend's "Ask <name> to send it again" ([CampSignalType.RESEND]) for the song file [fileId], [song] of [hash]. */
+/**
+ * A friend's ask for a song, kept until it is sent or let go: "Ask <name> to send it again" ([CampSignalType.RESEND]) for
+ * the song file [fileId], [song] of [hash]; or "Get <name>'s copy" ([CampSignalType.WANT], item 140, neither [hash] nor
+ * [fileId]) while "Ask me before sending" is on, or when the copy could not go at once.
+ */
 @Serializable
-data class ResendAsk(val friendId: String, val song: CardSong, val hash: String, val fileId: String, val at: Long)
+data class ResendAsk(val friendId: String, val song: CardSong, val hash: String?, val fileId: String?, val at: Long)
+
+/**
+ * "Get <name>'s copy" asked of the friend [friendId] for [song] at [at] (item 140): waiting for their phone, until the song's
+ * file comes ([IncomingFile] of the same friend and song), or until they say it is [notHere].
+ */
+@Serializable
+data class Want(val friendId: String, val song: CardSong, val at: Long, val notHere: Boolean = false)
 
 /** How a send went: sent (or under way), too big, the file not readable, or the server's no or none. */
 enum class SendAnswer { SENT, TOO_BIG, NOT_READ, REFUSED, NO_ANSWER }
@@ -496,7 +513,12 @@ data class WaitingCard(val friendId: String, val note: String? = null, val campI
 
 /** What `huddle-files.json` holds: song files sent, song files received, and friends' asks to send one again. */
 @Serializable
-private data class FileBook(val sent: List<SentFile> = emptyList(), val incoming: List<IncomingFile> = emptyList(), val asks: List<ResendAsk> = emptyList())
+private data class FileBook(
+    val sent: List<SentFile> = emptyList(),
+    val incoming: List<IncomingFile> = emptyList(),
+    val asks: List<ResendAsk> = emptyList(),
+    val wants: List<Want> = emptyList(),
+)
 
 /**
  * Sending and receiving song files (spec 3, items 98, 103, 110 to 113): end to end sealed, through the server's bucket,
@@ -552,6 +574,11 @@ class SongFiles(
 
     /** Friends' asks to send a song again, the oldest first. */
     val asks: StateFlow<List<ResendAsk>> = _asks.asStateFlow()
+
+    private val _wants = MutableStateFlow<List<Want>>(emptyList())
+
+    /** "Get <name>'s copy" asked of friends, not answered by a song's file yet. */
+    val wants: StateFlow<List<Want>> = _wants.asStateFlow()
 
     /** Songs arriving that a queue plays, by their `kjbfile://` path ([playable]): their tags, for the player. */
     private val _arriving = MutableStateFlow<Map<String, Song>>(emptyMap())
@@ -969,6 +996,9 @@ class SongFiles(
         return answer == PostAnswer.POSTED || answer == PostAnswer.WAKE_GONE
     }
 
+    /** "Get <name>'s copy": asks the friend [friendId]'s phone for [song], with a wake. False when it did not go. */
+    suspend fun getCopy(friendId: String, song: CardSong): Boolean = false
+
     /** Whether [ask]'s song is still on this phone, as it was sent: Send then sends it again. */
     suspend fun canSend(ask: ResendAsk): Boolean = sentFor(ask) != null
 
@@ -1301,6 +1331,10 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
     override fun sendLater(fileId: String) = SongFileWorker.send(context, fileId)
 
     override suspend fun wifiOnly(): Boolean = Lyrify.settings(context).settings.first().huddle.wifiOnly
+
+    override suspend fun askFirst(): Boolean = Lyrify.settings(context).settings.first().huddle.askFirst
+
+    override suspend fun songs(): List<Song> = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.songs.orEmpty()
 
     override suspend fun song(ref: SongRef): Song? = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.resolver?.find(ref)
 

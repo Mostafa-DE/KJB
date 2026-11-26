@@ -89,12 +89,14 @@ import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleBackup
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.NowState
 import app.lyrify.huddle.PendingInvite
 import app.lyrify.huddle.Received
+import app.lyrify.huddle.Want
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
@@ -234,6 +236,28 @@ fun peekOffer(match: Match?, said: Boolean?): PeekOffer = when (match) {
     }
     Match.Missing -> PeekOffer.Missing
 }
+
+/** Where "Get <name>'s copy" stands for a friend's song you do not have (item 140), as [copyState] reads it. */
+sealed interface CopyState {
+    /** Get <name>'s copy: their phone answers. */
+    data object Offer : CopyState
+
+    /** Asked, and their phone has not answered yet. */
+    data object Asked : CopyState
+
+    /** Not on their phone: Find on YouTube is what is left. */
+    data object NotHere : CopyState
+
+    /** Their copy: on its way, saved, or not to be had ([IncomingFile.stage]). */
+    data class File(val file: IncomingFile) : CopyState
+}
+
+/**
+ * Where "Get <name>'s copy" stands for [friend]'s [song]: the newer of their copy of it ([incoming], from a card or
+ * asked for) and the last ask ([wants]), else Get <name>'s copy. Null for a friend on a KJB before 4.2 ([Friend.level]),
+ * whose phone cannot answer: Ask <name> and YouTube, as before.
+ */
+fun copyState(friend: Friend, song: CardSong, wants: List<Want>, incoming: Collection<IncomingFile>): CopyState? = CopyState.Offer
 
 /** How much of a card you have: all of it, some of an album's or playlist's songs, maybe (a loose match), or none. */
 enum class Have { ALL, SOME, MAYBE, NONE }

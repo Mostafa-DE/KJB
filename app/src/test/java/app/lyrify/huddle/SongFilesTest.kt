@@ -43,6 +43,7 @@ class SongFilesTest {
     private val juniper = friend("f-juniper", "Juniper")
     private val rook = friend("f-rook", "Rook", level = 1)
     private val robin = friend("f-robin", "Robin")
+    private val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000)
 
     // The sealed format
 
@@ -416,6 +417,121 @@ class SongFilesTest {
         assertEquals("a new file, as the old one ended", 2, server.calls.count { it == "create" })
     }
 
+    // Get <name>'s copy (item 140)
+
+    @Test
+    fun `Get a friend's copy wakes their phone, which sends its copy at once, the kjb folder's of two, and the card follows it`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val asker = Side("asker", server, listOf(juniper))
+        val owner = Side("owner", server, listOf(wren))
+        val mine = Random(20).nextBytes(150_000)
+        val theirs = Random(21).nextBytes(160_000)
+        // Two copies that fit the card alike: the one in a folder named kjb, any case, is the one that goes (items 105, 139).
+        owner.phone.library += owner.song(mine, at = "Music/Rips/Paper Lantern.mp3")
+        owner.phone.library += owner.song(theirs, at = "Music/KJB/Kit Calloway - Paper Lantern.mp3")
+        val files = asker.files(backgroundScope)
+
+        assertTrue(files.getCopy(juniper.id, lantern))
+        val (to, wake, want) = asker.friends.posts.single()
+        assertEquals(juniper.id, to)
+        assertTrue("the ask wakes the friend's phone", wake)
+        assertEquals(Message.CampSignal(want.id, want.at, null, CampSignalType.WANT, song = lantern), want)
+        assertEquals(listOf(Want(juniper.id, lantern, 1_000)), files.wants.value)
+
+        // Their phone answers by itself: "Ask me before sending" is off.
+        val answering = owner.files(backgroundScope)
+        answering.received(wren, want)
+        assertTrue("nothing to ask the owner", answering.asks.value.isEmpty())
+        val fileId = server.files.keys.single()
+        assertEquals(FileStep.DONE, answering.upload(fileId))
+        val (sentTo, card) = owner.friends.cards.single()
+        assertEquals(wren.id, sentTo)
+        assertEquals("the song as the card asked for it", listOf(lantern), card.songs)
+        assertEquals(owner.phone.hashOf(theirs), card.file!!.hash)
+        assertTrue("no not here", owner.friends.posts.isEmpty())
+
+        // The song's file comes: the ask is answered, and the card shows the file on its way, then saved.
+        files.received(juniper, Message.Share("m9", 2_000, card))
+        assertTrue(files.wants.value.isEmpty())
+        assertEquals(listOf(fileId to false), asker.phone.receives)
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        assertArrayEquals(theirs, File(files.incoming.value.getValue(fileId).saved!!).readBytes())
+    }
+
+    @Test
+    fun `with Ask me before sending a friend's ask waits on the Huddle page, Send sends it and Not now lets it go`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val owner = Side("owner", server, listOf(wren))
+        owner.phone.askFirst = true
+        owner.phone.library += owner.song(Random(22).nextBytes(120_000))
+        val files = owner.files(backgroundScope)
+        val want = Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern)
+
+        files.received(wren, want)
+        assertTrue("nothing sent before the owner says so", server.calls.isEmpty())
+        assertTrue(owner.friends.posts.isEmpty())
+        val ask = files.asks.value.single()
+        assertEquals(ResendAsk(wren.id, lantern, null, null, 1_000), ask)
+        // The same ask again is one ask.
+        files.received(wren, want.copy(id = "w2"))
+        assertEquals(1, files.asks.value.size)
+        assertTrue(files.canSend(ask))
+        assertTrue(files.sendAgain(ask))
+        assertTrue(files.asks.value.isEmpty())
+        assertEquals(listOf("create"), server.calls)
+
+        files.received(wren, want.copy(id = "w3", song = lantern.copy(title = "Copper Moon")))
+        assertTrue("a song this phone does not have is never an ask", files.asks.value.isEmpty())
+        files.received(wren, want.copy(id = "w4"))
+        files.dismiss(files.asks.value.single())
+        assertTrue(files.asks.value.isEmpty())
+        assertEquals("Not now tells the friend nothing", listOf(CampSignalType.NOT_HERE), owner.friends.posts.map { (it.third as Message.CampSignal).type })
+    }
+
+    @Test
+    fun `a phone without the song, or with only a loose match, answers not here, and the asker's card says so`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val owner = Side("owner", server, listOf(wren))
+        // Same title, another artist: "Is this the song?" on a card, never a song sent by itself.
+        owner.phone.library += owner.song(Random(23).nextBytes(90_000)).copy(artist = "Ida Moss")
+        val answering = owner.files(backgroundScope)
+        answering.received(wren, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern))
+        assertTrue("nothing sent", server.calls.isEmpty())
+        val (to, wake, answer) = owner.friends.posts.single()
+        assertEquals(wren.id, to)
+        assertFalse("the answer waits for the asker's next look", wake)
+        assertEquals(Message.CampSignal(answer.id, answer.at, null, CampSignalType.NOT_HERE, song = lantern), answer)
+
+        val asker = Side("asker", server, listOf(juniper))
+        val files = asker.files(backgroundScope)
+        assertTrue(files.getCopy(juniper.id, lantern))
+        files.received(juniper, answer)
+        assertEquals(listOf(Want(juniper.id, lantern, 1_000, notHere = true)), files.wants.value)
+        // Asked again: waiting for their phone again.
+        assertTrue(files.getCopy(juniper.id, lantern))
+        assertEquals(listOf(Want(juniper.id, lantern, 1_000)), files.wants.value)
+        // An answer of another friend, or for another song, changes nothing.
+        files.received(robin, answer)
+        files.received(juniper, Message.CampSignal("n2", 1_000, null, CampSignalType.NOT_HERE, song = lantern.copy(title = "Copper Moon")))
+        assertEquals(listOf(Want(juniper.id, lantern, 1_000)), files.wants.value)
+    }
+
+    @Test
+    fun `a friend's copy waits for Wi-Fi with Wi-Fi only on, and a friend on an older KJB is never asked`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val asker = Side("asker", server, listOf(juniper, rook))
+        asker.phone.wifiOnly = true
+        val files = asker.files(backgroundScope)
+        assertFalse("their KJB cannot answer", files.getCopy(rook.id, lantern))
+        assertTrue(asker.friends.posts.isEmpty())
+        assertTrue(files.getCopy(juniper.id, lantern))
+        val (fileId, card) = sent(server, Random(24).nextBytes(10_000), backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card.copy(songs = listOf(lantern))))
+        assertEquals(listOf(fileId to true), asker.phone.receives)
+        assertEquals(FileStage.WAITING, files.incoming.value.getValue(fileId).stage)
+        assertTrue(files.wants.value.isEmpty())
+    }
+
     // Wi-Fi only
 
     @Test
@@ -677,8 +793,9 @@ class SongFilesTest {
             windowRecords = windowRecords,
         )
 
-        fun song(bytes: ByteArray): Song {
-            val file = File(root, "Paper Lantern.mp3").apply { writeBytes(bytes) }
+        /** [bytes] as the song Paper Lantern at [at] below this phone's folder. */
+        fun song(bytes: ByteArray, at: String = "Paper Lantern.mp3"): Song {
+            val file = File(root, at).apply { parentFile?.mkdirs() }.apply { writeBytes(bytes) }
             return Song(SongRef(file.path, 7), "Paper Lantern", "Kit Calloway", "Harbour Glass", null, 201_000, 1, null, null, null, "Music/HG/", null, null, bytes.size.toLong(), "audio/mpeg")
         }
     }
@@ -707,6 +824,7 @@ class SongFilesTest {
         var room = true
         var free = Long.MAX_VALUE
         var wifiOnly = false
+        var askFirst = false
         val library = ArrayList<Song>()
         val saves = ArrayList<String>()
         val uploads = ArrayList<String>()
@@ -735,6 +853,10 @@ class SongFilesTest {
         }
 
         override suspend fun wifiOnly(): Boolean = wifiOnly
+
+        override suspend fun askFirst(): Boolean = askFirst
+
+        override suspend fun songs(): List<Song> = library
 
         override suspend fun song(ref: SongRef): Song? = library.firstOrNull { it.ref == ref }
     }

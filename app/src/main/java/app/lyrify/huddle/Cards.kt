@@ -74,9 +74,10 @@ data class CampSong(val song: CardSong, val hash: String)
 
 /**
  * What a Camp's signal says (spec 2.3): each type with its own extras ([Message.CampSignal]). [HAND_OVER]: the host who
- * leaves hands the Camp to the member it goes to (spec Amendment 1).
+ * leaves hands the Camp to the member it goes to (spec Amendment 1). Of no Camp: [RESEND]; [WANT], "Get <name>'s copy"
+ * (item 140), a friend asks this phone for its copy of a song, and [NOT_HERE], the answer when it has none.
  */
-enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER }
+enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE }
 
 /** What a member's control asks the host's player to do, while everyone controls ([CampSignalType.CONTROL]). */
 enum class CampAction { PLAY, PAUSE, SEEK, NEXT, PREVIOUS }
@@ -372,6 +373,7 @@ object Messages {
                         id, at, null, type, song = song ?: return null, hash = hash ?: return null,
                         fileId = signal.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null,
                     )
+                    CampSignalType.WANT, CampSignalType.NOT_HERE -> null
                 }
             }
             else -> null
