@@ -25,8 +25,8 @@ import kotlin.math.abs
  * listed as not found.
  *
  * An import from another app ([find]) knows less of each song and may name one song twice, so it is matched song by
- * song, see [find]. Of copies that fit alike, the one [preferred] (in KJB's own folder, item 105: "whenever KJB has more
- * than one copy of a song, it prefers the one in the KJB folder") is taken by [find] and [nearest].
+ * song, see [find]. Of copies that fit alike, the one [preferred] (in the user's kjb folder, items 105 and 139: "whenever KJB
+ * has more than one copy of a song, it prefers the one in the KJB folder") is taken by [find] and [nearest].
  */
 class SongMatcher(phone: List<Song>, private val preferred: (Song) -> Boolean = { false }) {
     private val byPath: Map<String, Song> = phone.associateBy { nfc(it.path) }

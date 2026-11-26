@@ -25,9 +25,8 @@ import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.SharedWrite
-import app.lyrify.dl.api.DlKind
+import app.lyrify.data.SharedWrites
 import app.lyrify.downloads.DownloadFolders
-import app.lyrify.downloads.Downloads
 import app.lyrify.dupes.AudioFile
 import app.lyrify.dupes.ContentHasher
 import app.lyrify.library.LibraryGraph
@@ -59,6 +58,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -202,7 +202,7 @@ interface FilePhone {
     /** The song at [path]'s audio hash, as ContentHasher.full makes it; null when it cannot be read or is not [size] long. */
     suspend fun hash(path: String, size: Long): String?
 
-    /** [part] copied into the KJB folder's Received songs as "<Artist> - <Title>.<ext>": its path; null when not saved. */
+    /** [part] copied into the kjb folder ([SongFiles.kjbFolder]) as "<Artist> - <Title>.<ext>": its path; null when not saved. */
     suspend fun save(part: File, song: CardSong, ext: String): String?
 
     /** Whether a song of [size] bytes fits on the disk, with room to spare. */
@@ -470,7 +470,7 @@ private data class FileBook(val sent: List<SentFile> = emptyList(), val incoming
  *   host uploads.
  * - A card with a file ([received]) is fetched in the background ([receive]): records by Range into a sparse file, each
  *   checked on arrival, resumed from the records on disk; the whole song's hash checked, saved into the KJB folder, and
- *   acknowledged, so the server lets it go once every friend has it. A card past its end, or the server's gone, says the
+ *   acknowledged, so the server lets it go once every friend has it. Saved into the kjb folder (item 139). A card past its end, or the server's gone, says the
  *   song expired: [askAgain] asks the friend, who [sendAgain]s it.
  * - A Camp's song ([fetch]) plays while it arrives (`kjbfile://<fileId>`, [source]); on a full disk only through a small
  *   window in memory, never saved, and let go once the Camp moved on ([played]).
@@ -703,14 +703,16 @@ class SongFiles(
         val records = FileSeal.records(size)
         val first = part * FileSeal.PART_RECORDS
         val last = minOf(records, first + FileSeal.PART_RECORDS) - 1
-        return RandomAccessFile(file, "r").use { song ->
-            (first..last).map { record ->
+        val sealed = ByteArrayOutputStream()
+        RandomAccessFile(file, "r").use { song ->
+            for (record in first..last) {
                 val plain = ByteArray(FileSeal.length(size, record))
                 song.seek(record.toLong() * FileSeal.RECORD_BYTES)
                 song.readFully(plain)
-                FileSeal.seal(key, record, record == records - 1, plain)
-            }.reduce(ByteArray::plus)
+                sealed.write(FileSeal.seal(key, record, record == records - 1, plain))
+            }
         }
+        return sealed.toByteArray()
     }
 
     /** The cards waiting for [fileId]'s upload, sent; done once each went (or its friend is gone). */
@@ -827,6 +829,8 @@ class SongFiles(
      * not done; an expired link brings new ones. [got] hears how many records are here after each run.
      */
     private suspend fun pull(file: SongFile, arrival: Arrival, got: suspend (Int) -> Unit): Pulled {
+        // All here already (a save that did not go before): nothing to ask, even once the server let it go.
+        if (arrival.complete) return Pulled.DONE
         val key = file.key?.let(HuddleCrypto::decode) ?: return Pulled.BROKEN
         val token = file.token ?: return Pulled.BROKEN
         var links = when (val answer = server.downloadFile(file.fileId, token)) {
@@ -838,10 +842,11 @@ class SongFiles(
         var refused = 0
         while (!arrival.complete) {
             if (arrival.failed) return Pulled.BROKEN
+            // Read before asking, so a move in between is not missed.
+            val seen = arrival.moved.value
             val first = arrival.next()
             if (first == null) {
                 // A window full: the player reads on first.
-                val seen = arrival.moved.value
                 arrival.moved.first { it != seen }
                 continue
             }
@@ -1062,6 +1067,20 @@ class SongFiles(
     private fun newId(): String = HuddleCrypto.encode(ByteArray(KEY_BYTES).also(random::nextBytes))
 
     companion object {
+        /**
+         * Whether the song at [path] is in the kjb folder: the user's own music folder named "kjb", in any case, at any
+         * depth (item 139). Of two copies of a song, its copy wins (item 105).
+         */
+        fun inKjbFolder(path: String): Boolean = path.split('/').dropLast(1).any { it.equals(KJB, ignoreCase = true) }
+
+        /**
+         * Where received songs are saved on the volume at [root] (item 139): the kjb folder there is, in any case, at the
+         * top or in Music, the top one first; else a new Music/kjb.
+         */
+        fun kjbFolder(root: File): File = listOf(root, File(root, MUSIC)).firstNotNullOfOrNull { folder ->
+            folder.listFiles().orEmpty().filter { it.isDirectory && it.name.equals(KJB, ignoreCase = true) }.minByOrNull { it.name }
+        } ?: File(root, "$MUSIC/$KJB")
+
         /** The scheme a song arriving plays by: `kjbfile://<fileId>` ([source]). */
         const val SCHEME: String = "kjbfile"
 
@@ -1080,6 +1099,8 @@ class SongFiles(
         /** A file sent is granted again only with this much of it left; else a new one. */
         private const val REUSE_MS: Long = 60 * 60_000
 
+        private const val KJB = "kjb"
+        private const val MUSIC = "Music"
         private const val KEY_BYTES = 32
         private const val PARALLEL_PARTS = 3
         private const val DONE_ROUNDS = 4
@@ -1178,7 +1199,7 @@ class SongFileWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
 /**
  * The phone's parts of song files: the audio's hash as Duplicates takes it ([ContentHasher.full]), a received song saved
- * into the KJB folder's Received songs through [SharedWrites] and scanned into the library, the disk's room, the jobs
+ * into the kjb folder ([SongFiles.kjbFolder]) through [SharedWrites] and scanned into the library, the disk's room, the jobs
  * ([SongFileWorker]), and Settings > Huddle.
  */
 internal class PhoneFiles(private val context: Context) : FilePhone {
@@ -1190,9 +1211,9 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
 
     override suspend fun save(part: File, song: CardSong, ext: String): String? = withContext(Dispatchers.IO) {
         if (!Environment.isExternalStorageManager()) return@withContext null
-        Downloads.load(context)
-        val settings = Downloads.state.first { it.loaded }.settings
-        val folder = File(DownloadFolders.absolute(settings, DlKind.AUDIO, Environment.getExternalStorageDirectory().path, Lyrify.writes.testFolderOnly), RECEIVED)
+        // A build that changes only its test folder keeps the same folders inside it, as Downloads does.
+        val root = Environment.getExternalStorageDirectory().path.let { if (Lyrify.writes.testFolderOnly) "$it/${SharedWrites.TEST_FOLDER}" else it }
+        val folder = SongFiles.kjbFolder(File(root))
         val name = listOfNotNull(song.artist, song.title.takeIf(String::isNotBlank)).joinToString(" - ").ifEmpty { context.getString(R.string.huddle_file_name) }
         val target = DownloadFolders.free(folder, DownloadFolders.safeName("$name.$ext", ext))
         val hidden = File(folder, ".${target.name}.part")
@@ -1232,9 +1253,6 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
     override suspend fun song(ref: SongRef): Song? = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.resolver?.find(ref)
 
     private companion object {
-        /** The KJB folder's songs from friends: inside the Downloads audio folder (spec 2.6). */
-        const val RECEIVED = "Received"
-
         /** The room a received song leaves free, as an opened file's copy does. */
         const val SPARE_BYTES: Long = 200L * 1024 * 1024
         const val SCAN_TIMEOUT_MS = 30_000L

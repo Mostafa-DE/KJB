@@ -51,8 +51,8 @@ in an app store.
   it asks first. What you play is shared once a friend joins; turn it off for one friend, or Listen privately.
 - Songs and notes you send and get stay on your phone for good, a friend's plays for a year. Everything goes through
   KJB's Huddle server locked, so only your friends' phones can read it (see "What leaves your phone").
-- Send a song's own file too, 150 MB at most: it comes to your friend's KJB in the background and is saved in KJB
-  Downloads, in Received. Settings > Huddle can keep those downloads to Wi-Fi.
+- Send a song's own file too, 150 MB at most: it comes to your friend's KJB in the background and is saved in their
+  kjb music folder (Music/kjb when they have none). Settings > Huddle can keep those downloads to Wi-Fi.
 
 **Lyrics**
 

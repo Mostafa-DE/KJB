@@ -68,6 +68,22 @@ class SongFilesTest {
         assertEquals(17, FileSeal.records(Messages.FILE_PART_BYTES + 1))
     }
 
+    @Test
+    fun `a received song goes into the kjb folder there is, any case, else a new Music_kjb`() {
+        val root = folder.newFolder("storage")
+        // None yet: Music/kjb, made when the song is saved.
+        assertEquals(File(root, "Music/kjb"), SongFiles.kjbFolder(root))
+        // One inside Music, in any case.
+        File(root, "Music/KJB").mkdirs()
+        assertEquals(File(root, "Music/KJB"), SongFiles.kjbFolder(root))
+        // A top folder holding the library comes first; a file named kjb is no folder.
+        File(root, "Kjb").writeText("not a folder")
+        assertEquals(File(root, "Music/KJB"), SongFiles.kjbFolder(root))
+        File(root, "Kjb").delete()
+        File(root, "kjb").mkdirs()
+        assertEquals(File(root, "kjb"), SongFiles.kjbFolder(root))
+    }
+
     // Sending and receiving
 
     @Test
@@ -137,6 +153,26 @@ class SongFilesTest {
         assertEquals(FileStep.DONE, again.receive(fileId))
         assertEquals("only the third part's records", setOf(2), server.gets.map { it.part }.toSet())
         assertArrayEquals(bytes, File(again.incoming.value.getValue(fileId).saved!!).readBytes())
+    }
+
+    @Test
+    fun `a song whose records are all here finishes from them, even once the server let it go`() = runTest {
+        val bytes = Random(15).nextBytes(300_000)
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, bytes, backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        // Every record came, but the KJB folder could not be written.
+        receiver.phone.saveFails = true
+        assertEquals(FileStep.RETRY, files.receive(fileId))
+        server.expire()
+        server.calls.clear()
+        receiver.phone.saveFails = false
+
+        assertEquals(FileStep.DONE, receiver.files(backgroundScope).receive(fileId))
+        assertTrue("nothing asked of the server but the ack", server.calls.none { it == "download" })
+        assertArrayEquals(bytes, File(receiver.phone.saves.single()).readBytes())
     }
 
     @Test
@@ -464,6 +500,7 @@ class SongFilesTest {
     private class FakePhone : FilePhone {
         var savedIn: File? = null
         var wrongHash = false
+        var saveFails = false
         var room = true
         var wifiOnly = false
         val library = ArrayList<Song>()
@@ -475,7 +512,8 @@ class SongFilesTest {
 
         override suspend fun hash(path: String, size: Long): String? = if (wrongHash) "test:other" else File(path).takeIf { it.length() == size }?.readBytes()?.let(::hashOf)
 
-        override suspend fun save(part: File, song: CardSong, ext: String): String {
+        override suspend fun save(part: File, song: CardSong, ext: String): String? {
+            if (saveFails) return null
             val to = File(savedIn!!.apply { mkdirs() }, "${song.artist} - ${song.title}.$ext")
             part.copyTo(to, overwrite = true)
             saves += to.path

@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -213,22 +214,32 @@ class CardsTest {
     }
 
     @Test
-    fun `of two copies of a song, the one in KJB's folder is taken wherever KJB picks (item 105)`() {
-        val kjb = { song: app.lyrify.library.Song -> "/Music/KJB Downloads/" in song.path }
+    fun `of two copies of a song, the one in the kjb folder is taken wherever KJB picks (items 105, 139)`() {
+        val kjb = { song: app.lyrify.library.Song -> SongFiles.inKjbFolder(song.path) }
         val mine = song("Music/HG/01.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_000)
-        val received = song("Music/KJB Downloads/Received/Kit Calloway - Paper Lantern.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_500)
-        // Two copies that fit it all were never a guess: now the KJB folder's plays.
+        val received = song("kjb/Kit Calloway - Paper Lantern.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_500)
+        // Two copies that fit it all were never a guess: now the kjb folder's plays.
         assertEquals(Match.Found(received), SongMatcher(listOf(mine, received), kjb).match(lantern))
         assertEquals(Match.Found(received), SongMatcher(listOf(received, mine), kjb).match(lantern))
-        // Two copies in the KJB folder, or none: still no guess, as before.
-        val twin = song("Music/KJB Downloads/Received/Kit Calloway - Paper Lantern (2).mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_000)
+        // Two copies in the kjb folder, or none: still no guess, as before.
+        val twin = song("Music/KJB/Kit Calloway - Paper Lantern (2).mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_000)
         assertEquals(Match.Maybe(twin), SongMatcher(listOf(received, twin), kjb).match(lantern))
-        // By title and artist at another length: within 2 s of the nearest, the KJB folder's wins.
+        // By title and artist at another length: within 2 s of the nearest, the kjb folder's wins.
         val near = song("Music/Rips/Paper Lantern.mp3", title = "Paper Lantern", durationMs = 240_000)
-        val close = song("Music/KJB Downloads/Received/Paper Lantern.mp3", title = "Paper Lantern", durationMs = 241_500)
+        val close = song("Kjb/Rips/Paper Lantern.mp3", title = "Paper Lantern", durationMs = 241_500)
         assertEquals(close, SongMatcher(listOf(near, close), kjb).nearest("Paper Lantern", "Kit Calloway", 201_000))
-        val far = song("Music/KJB Downloads/Received/Paper Lantern.mp3", title = "Paper Lantern", durationMs = 300_000)
+        val far = song("kjb/Paper Lantern.mp3", title = "Paper Lantern", durationMs = 300_000)
         assertEquals(near, SongMatcher(listOf(near, far), kjb).nearest("Paper Lantern", "Kit Calloway", 201_000))
+    }
+
+    @Test
+    fun `the kjb folder is any folder named kjb in any case, never KJB Downloads or a name that only starts so`() {
+        assertTrue(SongFiles.inKjbFolder("/storage/emulated/0/kjb/a.mp3"))
+        assertTrue(SongFiles.inKjbFolder("/storage/emulated/0/Music/KJB/Rips/a.mp3"))
+        assertTrue(SongFiles.inKjbFolder("/storage/1A2B-3C4D/Kjb/a.mp3"))
+        assertFalse(SongFiles.inKjbFolder("/storage/emulated/0/Music/KJB Downloads/a.mp3"))
+        assertFalse(SongFiles.inKjbFolder("/storage/emulated/0/Music/kjbmix/a.mp3"))
+        assertFalse("a song named kjb is no folder", SongFiles.inKjbFolder("/storage/emulated/0/Music/kjb"))
     }
 
     /** A made-up wake-up address, as Firebase's look. */

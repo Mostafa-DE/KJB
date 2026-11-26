@@ -78,7 +78,6 @@ import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
 import app.lyrify.backup.SongMatcher
 import app.lyrify.data.LedgerState
-import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
@@ -88,6 +87,7 @@ import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleBackup
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.NowCover
@@ -347,12 +347,10 @@ internal fun rememberNow(everyMs: Long = TICK_MS): State<Long> {
 internal fun rememberSongMatcher(): SongMatcher? {
     val context = LocalContext.current
     val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
-    val downloads by remember(context) { Downloads.state.also { Downloads.load(context) } }.collectAsStateWithLifecycle()
-    // Of two copies of a song, the one in the KJB folder (Downloads' audio folder, where friends' songs are saved) wins (item 105).
-    val folder = "/${downloads.settings.audioFolder}/"
-    return produceState<SongMatcher?>(null, library, folder) {
+    return produceState<SongMatcher?>(null, library) {
         val songs = (library as? LibraryState.Ready)?.library?.songs ?: return@produceState
-        value = withContext(Dispatchers.Default) { SongMatcher(songs) { folder in it.path } }
+        // Of two copies of a song, the one in the kjb folder, where friends' songs are saved too, wins (items 105, 139).
+        value = withContext(Dispatchers.Default) { SongMatcher(songs) { SongFiles.inKjbFolder(it.path) } }
     }.value
 }
 

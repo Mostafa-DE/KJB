@@ -69,8 +69,8 @@ enum class SharedWrite {
     DOWNLOAD_DELETE,
 
     /**
-     * A song file a friend sent, copied into the KJB folder's Received songs as a hidden part file, then given a free
-     * name (4.2, huddle/SongFiles.kt). Never over another file.
+     * A song file a friend sent, copied into the user's kjb folder (Music/kjb when there is none) as a hidden part file,
+     * then given a free name (4.2, huddle/SongFiles.kt). Never over another file.
      */
     RECEIVED_SAVE,
 
