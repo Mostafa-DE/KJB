@@ -939,6 +939,74 @@ class CampTest {
         assertTrue(campPlace(last, last.serverMs)!!.positionMs >= 150_000)
     }
 
+    @Test
+    fun `the host changes who controls, adding and sending while the Camp runs, members hear it at once, and only the host can`() = runTest {
+        val net = camped()
+        val host = net["wren"]
+        host.camp.rules(CampSettings(CampControl.EVERYONE, membersAdd = true, autoSend = false))
+        // The host's own Camp screen shows it before the state goes.
+        assertEquals(CampControl.EVERYONE, host.view.state!!.control)
+        assertTrue(host.view.state!!.membersAdd)
+        assertFalse(host.view.state!!.autoSend)
+        advanceTimeBy(200)
+        val heard = net.states("kit").last()
+        assertEquals(CampControl.EVERYONE, heard.control)
+        assertTrue(heard.membersAdd)
+        assertFalse(heard.autoSend)
+        assertEquals(CampControl.EVERYONE, net["kit"].view.state!!.control)
+        // Everyone controls now: a member's Next goes through to the host's player.
+        net["kit"].camp.control(CampAction.NEXT)
+        runCurrent()
+        assertEquals(listOf(CampAction.NEXT to null), host.player.controls)
+        // A member cannot change them.
+        net["kit"].camp.rules(CampSettings())
+        advanceTimeBy(200)
+        assertEquals(CampControl.EVERYONE, net["kit"].view.state!!.control)
+        assertEquals(CampControl.EVERYONE, net.states("aya").last().control)
+        // Back to Only I control: a member's control is not heard.
+        host.camp.rules(CampSettings())
+        advanceTimeBy(200)
+        net["kit"].camp.control(CampAction.NEXT)
+        runCurrent()
+        assertEquals(1, host.player.controls.size)
+    }
+
+    @Test
+    fun `the host's Camp queue knows who added each song a member added, until the next Camp`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
+        val kit = net["kit"]
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        net["wren"].player.mine = mapOf("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
+        assertTrue(kit.camp.add(tinRoof))
+        runCurrent()
+        assertEquals(mapOf(ferry to "kit"), net["wren"].view.addedBy)
+        net["wren"].camp.end()
+        runCurrent()
+        net["wren"].player.now = playing
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        assertEquals(emptyMap<CardSong, String>(), net["wren"].view.addedBy)
+    }
+
+    @Test
+    fun `a member's other version of a Camp song is listed once, and goes from the list once they chose Delete mine or Keep both`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        net["wren"].player.now = playing
+        net["wren"].camp.start(listOf("f-kit"), CampSettings())
+        runCurrent()
+        val kit = net["kit"]
+        val theirs = SongRef("/storage/emulated/0/Music/Paper Lantern (Live).mp3")
+        kit.player.others = mapOf("h-lantern" to theirs)
+        kit.camp.join(camp(net))
+        advanceTimeBy(2_000)
+        assertEquals(mapOf("h-lantern" to theirs), kit.view.duplicates)
+        kit.camp.settled("h-lantern")
+        assertEquals(emptyMap<String, SongRef>(), kit.view.duplicates)
+        // The next states do not list it again.
+        advanceTimeBy(16_000)
+        assertEquals(emptyMap<String, SongRef>(), kit.view.duplicates)
+    }
+
     private companion object {
         /** The server's clock at the test's start. */
         const val SERVER: Long = 1_764_000_000_000

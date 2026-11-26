@@ -310,6 +310,7 @@ data class CampView(
     val ownQueue: Boolean = false,
     val hostAway: Boolean = false,
     val filling: Boolean = false,
+    val addedBy: Map<CardSong, String> = emptyMap(),
 ) {
     /** This phone's player follows the Camp's shared timeline ([CampFollower]): a member listening, or a host on a handed-over timeline it is not away from. */
     val follows: Boolean get() = phase == CampPhase.LISTENING || phase == CampPhase.HOSTING && !ownQueue && away == null
@@ -476,6 +477,12 @@ class Camp(
 
     /** The player fills in for a Camp song that cannot arrive, or no longer does ([CampStep.filling]). */
     fun filling(on: Boolean) = _view.update { it.copy(filling = on) }
+
+    /** The user chose Delete mine or Keep both for their other version of the song of [hash]: it is no longer listed. */
+    fun settled(hash: String) = Unit
+
+    /** The host changes who controls, whether members add songs and whether it sends songs ([settings]) while the Camp runs. */
+    suspend fun rules(settings: CampSettings) = Unit
 
     /** The player while it runs, null once it stops: what a Camp reads and steers. */
     fun attach(player: CampPlayer?) {
