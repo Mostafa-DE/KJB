@@ -69,9 +69,10 @@ data class ClockSample(val sentNanos: Long, val serverMs: Double, val backNanos:
 
 /**
  * Where 4.2's parts plug into Huddle (spec 7, lane A1): a friend's Camp state ([Message.CampState], each one read) and
- * signal ([Message.CampSignal], once), and a card with a song's file ([Card.file], once, after it is in the history),
- * are handed to every part plugged in ([Huddle.plug]): the Camp (lane A3) and song files (lane A2). Called after the
- * sync step that read them, in the order read, outside Huddle's lock.
+ * signal ([Message.CampSignal], once), and each card ([Message.Share], once, after it is in the history), are handed to
+ * every part plugged in ([Huddle.plug]): the Camp (lane A3), song files (lane A2, the cards with a file) and the
+ * notifications (lane A5, huddle/HuddlePush.kt). Called after the sync step that read them, in the order read, outside
+ * Huddle's lock.
  */
 fun interface HuddleFeatures {
     suspend fun received(friend: Friend, message: Message)
@@ -364,9 +365,10 @@ class Huddle(
         val kept = storage.change { state ->
             already = state.friendBy(invite)
             if (already != null) return@change state.copy(joins = state.joins.filterNot { it.joinId == joinId })
-            // The inviter is the newcomer to this phone's list: a name taken here is asked for again, as on theirs.
+            // The inviter is the newcomer to this phone's list: a name taken here is asked for again, as on theirs, and this
+            // phone's wake-up address is told.
             friend = newcomer(friend, state.friends)
-            val ask = friend.taken?.let { profile(friend, state, now) }
+            val ask = if (friend.taken != null || state.push != null) profile(friend, state, now) else null
             asked = ask != null
             state.copy(
                 friends = state.friends + friend,
@@ -590,7 +592,7 @@ class Huddle(
     suspend fun deleteHistory(friendId: String): Boolean =
         now().past.any { it.id == friendId } && forgetHistory(friendId) && storage.change { state -> state.copy(past = state.past.filterNot { it.id == friendId }) }
 
-    /** Hands friends' Camp states and signals and song files' cards to [features] from now on ([HuddleFeatures]). */
+    /** Hands friends' Camp states and signals and their cards to [features] from now on ([HuddleFeatures]). */
     fun plug(features: HuddleFeatures) {
         plugged += features
     }
@@ -902,7 +904,8 @@ class Huddle(
                         if (linked != null && !keep(listOf(linked))) continue
                         val kept = storage.change { state ->
                             val named = newcomer(friend, state.friends)
-                            val ask = named.taken?.let { profile(named, state, now) }
+                            // A name taken here is asked for again, and this phone's wake-up address is told.
+                            val ask = if (named.taken != null || state.push != null) profile(named, state, now) else null
                             state.copy(
                                 friends = state.friends + named,
                                 invites = state.invites.filterNot { it.token == invite.token },
@@ -1048,7 +1051,7 @@ class Huddle(
                 return false
             }
             val byes = read.filter { it.second is Message.Bye }.mapTo(HashSet()) { it.first }
-            // Seen before this read: a Camp signal or a song file's card the server sends again goes to no part twice.
+            // Seen before this read: a Camp signal or a card the server sends again goes to no part twice.
             val seen = now().friends.associate { it.id to it.seen.toSet() }
             // Whether what came asks for an answer (a name taken in your list, or free again): it goes in this sync.
             var answers = false
@@ -1074,7 +1077,7 @@ class Huddle(
             val friendsAfter = now().friends.associateBy { it.id }
             for ((friendId, message) in read) {
                 val friend = friendsAfter[friendId] ?: continue
-                val once = message is Message.CampSignal || (message as? Message.Share)?.card?.file != null
+                val once = message is Message.CampSignal || message is Message.Share
                 if (message is Message.CampState || (once && message.id !in seen[friendId].orEmpty() && handOn.none { it.second.id == message.id })) handOn += friend to message
             }
             val acknowledged = upTo.isEmpty() || (socket?.ack(upTo) ?: server.ack(upTo))
@@ -1143,7 +1146,8 @@ class Huddle(
     /**
      * This state with [friend] gone [at] (their goodbye, or removed): a past friend under the name you saw them by, their
      * keys and mailboxes, their latest play (it is in the history) and what waits to go to them let go. A card of theirs
-     * not in the history yet stays to move there ([moved]), as the history is kept.
+     * not in the history yet stays to move there ([moved]), as the history is kept. They know this phone's wake-up address:
+     * it is let go too, so a new one is made and told to the friends left (huddle/HuddlePush.kt).
      */
     private fun HuddleState.parted(friend: Friend, at: Long): HuddleState = copy(
         friends = friends.filterNot { it.id == friend.id },
@@ -1151,6 +1155,7 @@ class Huddle(
         plays = plays.filterNot { it.friend == friend.id },
         outbox = outbox.filterNot { it.box == friend.outBox },
         joined = joined - friend.id,
+        push = null,
     )
 
     /**

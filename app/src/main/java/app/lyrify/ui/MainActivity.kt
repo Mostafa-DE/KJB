@@ -46,6 +46,9 @@ import app.lyrify.R
 import app.lyrify.data.LedgerRepository
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LedgerStore
+import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddlePush
+import app.lyrify.huddle.PhoneNotices
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.logFailures
@@ -163,6 +166,14 @@ class MainActivity : ComponentActivity() {
             Launch.Favourites -> destination.value = Page.BuiltIn(BuiltInList.FAVOURITES)
             is Launch.Plays -> launch.value = asked
             is Launch.Invite -> invite.value = asked.link
+        }
+        // A Camp invite's Join (huddle/HuddlePush.kt): its notification goes, the Camp is joined and the player shows.
+        intent.getStringExtra(HuddlePush.EXTRA_CAMP)?.let { campId ->
+            intent.removeExtra(HuddlePush.EXTRA_CAMP)
+            PhoneNotices(this).campOver(campId)
+            if (fresh && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+                lifecycleScope.launch(logFailures) { if (HuddleGraph.camp(applicationContext).join(campId)) view.value = FullScreen.Player }
+            }
         }
         val name = intent.getStringExtra(EXTRA_DESTINATION) ?: return
         intent.removeExtra(EXTRA_DESTINATION)

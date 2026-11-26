@@ -59,6 +59,10 @@ sqliteJdbc = "3.50.3.0"
 # Maven Central (2026-10-22). The rest of Huddle stays on HttpURLConnection. MockWebServer 3 (no JUnit dependency), the
 # same release, stands in for huddle-server's /ws in the app's unit tests.
 okhttp = "5.5.1"
+# Huddle's wake-ups (huddle/HuddlePush.kt, KJB 4.2 spec 4): Firebase Cloud Messaging through the Firebase BoM 35.2.0, the
+# latest stable on Google Maven (2026-11-11), which pins firebase-messaging 26.0.2 (minSdk 24). No google-services plugin:
+# FirebaseOptions come from local.properties (app/build.gradle.kts).
+firebaseBom = "35.2.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -83,6 +87,8 @@ onnxruntime-jvm = { group = "com.microsoft.onnxruntime", name = "onnxruntime", v
 sqlite-jdbc = { group = "org.xerial", name = "sqlite-jdbc", version.ref = "sqliteJdbc" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 mockwebserver3 = { group = "com.squareup.okhttp3", name = "mockwebserver3", version.ref = "okhttp" }
+firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
+firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging" }
 androidx-work-runtime = { group = "androidx.work", name = "work-runtime", version.ref = "work" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }

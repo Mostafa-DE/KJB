@@ -684,6 +684,16 @@ class NavTest {
     // Notifications
 
     @Test
+    fun `a tap on a friend's card notification opens what you and they sent each other, inside Library or on Tools`() {
+        assertEquals(Page.HuddleThread("f-1/x"), destinationPage(huddleDestination("f-1/x")))
+        assertNull(destinationPage(huddleDestination("")))
+        val fromSearch = NavState.start(DockTab.SEARCH).open(destinationPage(huddleDestination("f1"))!!)
+        assertEquals(DockTab.TOOLS, fromSearch.tab)
+        assertEquals(listOf<Page>(Page.HuddleThread("f1")), fromSearch.pages)
+        assertEquals(DockTab.LIBRARY, NavState.start(DockTab.LIBRARY).open(destinationPage(huddleDestination("f1"))!!).tab)
+    }
+
+    @Test
     fun `a tap on the AI's notifications opens Tools, AI lyrics`() {
         assertEquals(Page.Ai, destinationPage(DESTINATION_AI))
         assertNull(destinationPage(null))

@@ -121,6 +121,7 @@ object HuddleGraph {
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + logFailures)
     private var huddle: Huddle? = null
     private var camp: Camp? = null
+    private var push: HuddlePush? = null
 
     /** The hosts KJB reads invite links of: Huddle's Railway address (AndroidManifest.xml) and the user's own domain (plan Q3.2), pasted only until 4.1. */
     val hosts: List<String> = listOf(BuildConfig.HUDDLE_HOST, BuildConfig.HUDDLE_DOMAIN)
@@ -153,6 +154,12 @@ object HuddleGraph {
                 override suspend fun huddle(): HuddleState = made.state.first()
             }
             camp = Camp(link, NoSongFiles, scope, log = log).also(made::plug)
+            // Notifications of what friends send while KJB is not in front, and this phone's wake-up address kept told.
+            val app = context.applicationContext
+            push = HuddlePush(made, FirebaseTokens(app), PhoneNotices(app), scope, log).also { notifications ->
+                made.plug(notifications)
+                scope.launch { notifications.keepAddress() }
+            }
         }
     }.also { huddle = it }
 
@@ -161,6 +168,13 @@ object HuddleGraph {
     fun camp(context: Context): Camp {
         huddle(context)
         return camp!!
+    }
+
+    /** Wake-ups and notifications (huddle/HuddlePush.kt), plugged into Huddle as it is made. */
+    @Synchronized
+    fun push(context: Context): HuddlePush {
+        huddle(context)
+        return push!!
     }
 
     /** Friends' plays for Suggestions (handoff/sg1-interfaces.md, section 3): the integration wires it in SuggestionsGraph. */

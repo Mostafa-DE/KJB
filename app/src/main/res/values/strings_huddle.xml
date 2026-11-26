@@ -62,7 +62,7 @@
 
     <!-- What leaves your phone. -->
     <string name="huddle_privacy_title">What leaves your phone</string>
-    <string name="huddle_privacy">What you send goes through Huddle\'s server sealed, so only your friend\'s phone can read it: each song\'s title, artist, album and length, your note, your name and a random number that tells their KJB it is you, never the file. Share what I play is on for each friend from the moment they join, so each song you play goes to them too, with a small picture of its cover, unless you stop sharing with them or listen privately. The server keeps no names, accounts or phone numbers. It sees that two phones exchange messages, and when.</string>
+    <string name="huddle_privacy">What you send goes through Huddle\'s server sealed, so only your friend\'s phone can read it: each song\'s title, artist, album and length, your note, your name and a random number that tells their KJB it is you, never the file. Share what I play is on for each friend from the moment they join, so each song you play goes to them too, with a small picture of its cover, unless you stop sharing with them or listen privately. The server keeps no names, accounts or phone numbers. It sees that two phones exchange messages, and when. KJB uses Google\'s Firebase to wake your phone when a friend sends you something: Google delivers an empty wake-up and sees that one came, never from whom or what, and KJB then fetches the message from its own server, sealed. Your friends\' KJB knows your phone\'s Firebase address, sealed.</string>
 
     <!-- Send to a friend: the song sheet, the player, an album's and a playlist's menu. -->
     <string name="huddle_send">Send to a friend</string>
@@ -282,4 +282,12 @@
     <string name="huddle_history_deleted">Deleted your history with %1$s</string>
     <!-- Camp (lane A3, KJB 4.2): a member's queue of the Camp they listen along to, "Wren's Camp". -->
     <string name="camp_queue">%1$s\'s Camp</string>
+    <!-- Notifications (lane A5, KJB 4.2): what friends send while KJB is not in front; huddle/HuddlePush.kt. -->
+    <string name="huddle_camp_channel">Camp invites</string>
+    <string name="huddle_songs_channel">Songs from friends</string>
+    <string name="huddle_transfers_channel">Sending and receiving songs</string>
+    <!-- "Aya started a Camp. Join?" -->
+    <string name="huddle_camp_started">%1$s started a Camp. Join?</string>
+    <!-- Android 11 only, while a wake-up's sync runs. -->
+    <string name="huddle_push_checking">Checking for songs from friends</string>
 </resources>

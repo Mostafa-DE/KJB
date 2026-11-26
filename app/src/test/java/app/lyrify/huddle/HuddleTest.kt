@@ -2360,7 +2360,7 @@ class HuddleTest {
     }
 
     @Test
-    fun `a card with a song's file goes to the history like any card and is handed on once`() = runTest {
+    fun `a card, with a song's file or not, goes to the history and is handed on once`() = runTest {
         val (wren, _) = phone("Wren")
         val (juniper, _) = phone("Juniper")
         val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
@@ -2375,9 +2375,10 @@ class HuddleTest {
         advanceTimeBy(Huddle.UNDO_MS + 1)
         wren.sync()
         assertEquals(listOf(song, card), wren.cards().map { it.card })
-        assertEquals("only the file's card is handed on", listOf(juniperOnWren.id to card), handed.map { it.first to (it.second as Message.Share).card })
+        // Every card is handed on (the notifications of lane A5 show plain ones too); the file's parts take only their own.
+        assertEquals(listOf(juniperOnWren.id to card, juniperOnWren.id to song), handed.map { it.first to (it.second as Message.Share).card })
         wren.sync()
-        assertEquals(1, handed.size)
+        assertEquals(2, handed.size)
     }
 
     @Test

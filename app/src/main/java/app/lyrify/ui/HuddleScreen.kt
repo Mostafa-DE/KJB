@@ -1,10 +1,14 @@
 package app.lyrify.ui
 
+import android.Manifest
+import android.os.Build
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.Resources
 import android.text.format.DateFormat
 import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -106,6 +110,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 // Huddle's page (Mix 2 of the approved mockup, handoff/huddle/preview-huddle-v4.html: friends playing now as big cards,
@@ -354,20 +359,30 @@ internal fun rememberSongMatcher(): SongMatcher? {
 
 /**
  * Huddle in the app, once (MainActivity, outside the shell): it syncs while KJB is in front (when it comes to the front,
- * then every 30 s), and an [invite] link another app opened asks whether to join ([AcceptInviteSheet]); [onInviteTaken]
- * once it is shown. A song that came with it plays after it ([ReceivedHost]), and [onPlayer] shows the player (the shell's
- * navigator is not here). A friend who joined your invite is greeted once ([JoinedDialog]), with Send a song (the song
- * picker reads [ledger]); a friend who says your name is taken in their list asks for another, once a run of KJB (the
- * Huddle page keeps asking until it is done).
+ * then every 30 s), with no notification of what friends send meanwhile (huddle/HuddlePush.kt), and an [invite] link
+ * another app opened asks whether to join ([AcceptInviteSheet]); [onInviteTaken] once it is shown. A song that came with
+ * it plays after it ([ReceivedHost]), and [onPlayer] shows the player (the shell's navigator is not here). A friend who
+ * joined your invite is greeted once ([JoinedDialog]), with Send a song (the song picker reads [ledger]); a friend who
+ * says your name is taken in their list asks for another, once a run of KJB (the Huddle page keeps asking until it is
+ * done). Android 13 and later asks once for notifications when the first friend is here (or KJB 4.2 first opens with
+ * friends), so their songs and Camps reach the phone while KJB is closed.
  */
 @Composable
 fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit, ledger: LedgerState) {
+    val context = LocalContext.current
     val huddle = rememberHuddle()
     val scope = rememberCoroutineScope()
     LifecycleStartEffect(huddle) {
         val front = huddle.syncWhileInFront()
-        onStopOrDispose { front.cancel() }
+        val shown = HuddleGraph.push(context).inFront()
+        onStopOrDispose {
+            front.cancel()
+            shown.cancel()
+        }
     }
+    val settings = rememberSettingsStore()
+    val notificationsAsked by remember(settings) { settings.settings.map { it.nav.huddleNotificationsAsked } }.collectAsStateWithLifecycle(initialValue = true)
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     var link by rememberSaveable { mutableStateOf<String?>(null) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var sheet by rememberSaveable(stateSaver = HuddleSheetSaver) { mutableStateOf<HuddleSheet?>(null) }
@@ -382,6 +397,11 @@ fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit,
     ReceivedHost(opened, onPlayer, onSendBack = { sheet = HuddleSheet.SendTo(it) }, playNow = true) { opened = null }
     HuddleSheetsHost(sheet, ledger, onPlayer, onPage = null) { sheet = it }
     val state = rememberHuddleState() ?: return
+    LaunchedEffect(state.friends.isNotEmpty(), notificationsAsked) {
+        if (state.friends.isEmpty() || notificationsAsked) return@LaunchedEffect
+        settings.update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = true)) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsAllowed(context)) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
     state.joined.firstNotNullOfOrNull { id -> state.friends.firstOrNull { it.id == id } }?.let { friend ->
         JoinedDialog(
             friend,

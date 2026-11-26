@@ -503,12 +503,19 @@ private const val DESTINATION_QUEUE: String = "queue/"
 /** Where the widget's Queue button opens KJB: the page of queue [id] (widget/, 3.1). */
 fun queueDestination(id: String): String = DESTINATION_QUEUE + id
 
+/** A Huddle notification of a friend's card (huddle/HuddlePush.kt): this, then the friend's id ([huddleDestination]). */
+private const val DESTINATION_HUDDLE: String = "huddle/"
+
+/** Where a notification of a card from the friend [friendId] opens KJB: what you and they sent each other. */
+fun huddleDestination(friendId: String): String = DESTINATION_HUDDLE + friendId
+
 /** The page [destination] names; null for none, or one this version does not know. */
 fun destinationPage(destination: String?): Page? = when (destination) {
     DESTINATION_AI -> Page.Ai
     DESTINATION_DOWNLOADS -> Page.Downloads
     DESTINATION_COVERS_TAGS -> Page.CoversTags
     else -> destination?.removePrefix(DESTINATION_QUEUE)?.takeIf { it != destination && it.isNotEmpty() }?.let { Page.Queue(it) }
+        ?: destination?.removePrefix(DESTINATION_HUDDLE)?.takeIf { it != destination && it.isNotEmpty() }?.let { Page.HuddleThread(it) }
 }
 
 /** The home-screen widget's cover opens the player (widget/, A3). */

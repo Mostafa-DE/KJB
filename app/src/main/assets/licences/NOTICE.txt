@@ -83,6 +83,16 @@ Third-party software and assets built into the app (player, screens and storage)
 - The Public Suffix List (https://publicsuffix.org), as OkHttp compiles it into its assets/PublicSuffixDatabase.list,
   Mozilla Public License 2.0 (mpl-2.0.txt), from the Public Suffix List contributors. Its source form is
   https://publicsuffix.org/list/public_suffix_list.dat. Brought in by OkHttp.
+- Firebase (https://github.com/firebase/firebase-android-sdk), from the Firebase BoM 35.2.0: firebase-messaging 26.0.2,
+  firebase-common, firebase-components, firebase-installations, firebase-datatransport, firebase-encoders and
+  firebase-annotations, with com.google.android.datatransport 5.0.0 (transport-api, transport-backend-cct,
+  transport-runtime), Apache License 2.0, Copyright Google LLC. Huddle's wake-ups.
+- Google Play services client libraries (play-services-base 18.9.0, play-services-basement, play-services-cloud-messaging
+  17.4.0, play-services-stats, play-services-tasks) and firebase-iid-interop and firebase-measurement-connector, under
+  the Android Software Development Kit License (android-sdk-license.txt, https://developer.android.com/studio/terms),
+  Copyright Google LLC. Brought in by Firebase.
+- javax.inject 1 (https://github.com/javax-inject/javax-inject), Apache License 2.0, Copyright The JSR-330 Expert
+  Group. Brought in by Firebase.
 - Guava 33.3.1-android and failureaccess 1.0.2 (https://github.com/google/guava), Apache License 2.0, Copyright The
   Guava Authors. Brought in by Media3.
 - Accompanist Drawable Painter 0.37.3 (https://github.com/google/accompanist), Apache License 2.0, Copyright The
