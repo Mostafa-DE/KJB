@@ -1,0 +1,697 @@
+package app.lyrify.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import app.lyrify.Lyrify
+import app.lyrify.R
+import app.lyrify.audio.LiveEq
+import app.lyrify.huddle.CampControl
+import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampSong
+import app.lyrify.huddle.CampView
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.Friend
+import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.Match
+import app.lyrify.huddle.Messages
+import app.lyrify.huddle.StepOut
+import app.lyrify.huddle.match
+import app.lyrify.huddle.rebased
+import app.lyrify.library.Song
+import app.lyrify.player.PlayerGraph
+import app.lyrify.settings.CampSettings
+import app.lyrify.settings.DockTab
+import kotlinx.coroutines.launch
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlin.math.roundToInt
+
+// The Camp's sheets (lane A4, the approved mockup's flows 1, 3, 4, 6, 7, 8, 9 and 10): Start a Camp with its invites and
+// switches and the first send's note, Camp settings with "My speaker is late", the Camp queue, a member's Next, the
+// host's Leave ("Hand the Camp to:") and End for everyone; and, from anywhere (CampHost), the host's answer to Ask to
+// skip, a song tapped in a Camp, and Delete mine or Keep both. Each sheet is drawn from what it is handed; its host
+// reads the Camp and acts.
+
+/** A Camp sheet asked for from the player or a card ([CampSheetsHost]); kept across a turn of the phone. */
+@Serializable
+sealed interface CampSheet {
+    @Serializable @SerialName("start")
+    data object Start : CampSheet
+
+    @Serializable @SerialName("settings")
+    data object Settings : CampSheet
+
+    @Serializable @SerialName("queue")
+    data object Queue : CampSheet
+
+    /** A member's Next while only the host controls: Ask to skip, Listen on my own. */
+    @Serializable @SerialName("next")
+    data object Next : CampSheet
+
+    /** The host's Leave: "Hand the Camp to:", or End for everyone. */
+    @Serializable @SerialName("leave")
+    data object Leave : CampSheet
+
+    @Serializable @SerialName("end")
+    data object End : CampSheet
+}
+
+/** A [CampSheet] in the saved state: its JSON; one this version cannot read again is no sheet. */
+internal val CampSheetSaver: Saver<CampSheet?, String> = Saver(
+    save = { sheet -> sheet?.let { Json.encodeToString(CampSheet.serializer(), it) } },
+    restore = { saved ->
+        try {
+            Json.decodeFromString(CampSheet.serializer(), saved)
+        } catch (_: SerializationException) {
+            null
+        }
+    },
+)
+
+/**
+ * The [sheet] asked for, acting on the Camp; [onSheet] moves to another or closes (null). A start that sends songs shows
+ * "Send only songs you're allowed to share." first, once (item 113). What a start, a leave or an end says outlives the
+ * sheet (the activity's scope).
+ */
+@Composable
+internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val toasts = LocalToasts.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycleScope
+    val scope = rememberCoroutineScope()
+    val camp = rememberCamp()
+    val view = rememberCampView()
+    val store = rememberSettingsStore()
+    val settings by store.settings.collectAsStateWithLifecycle(initialValue = null)
+    val connection = remember(context) { PlayerGraph.connection(context) }
+    val ui by connection.ui.collectAsStateWithLifecycle()
+    val huddle = rememberHuddleState() ?: HuddleState()
+    val nav = LocalNavigator.current
+    // A start waiting for the first send's note: the friends and the rules picked.
+    var noted by remember { mutableStateOf<Pair<Set<String>, CampSettings>?>(null) }
+    val close = { onSheet(null) }
+    val start = { ids: Set<String>, rules: CampSettings ->
+        lifecycle.launch {
+            store.update { it.copy(camp = it.camp.copy(control = rules.control, membersAdd = rules.membersAdd, autoSend = rules.autoSend)) }
+            if (camp.start(ids.toList(), rules)) {
+                toasts.show(Toast(resources.getQuantityString(R.plurals.camp_is_on, ids.size, ids.size), R.drawable.ic_local_fire_department))
+            } else {
+                toasts.show(Toast(resources.getString(R.string.camp_not_started), R.drawable.ic_error, Tone.ERROR))
+            }
+        }
+    }
+    noted?.let { (ids, rules) ->
+        ConfirmDialog(
+            title = stringResource(R.string.camp_note_title),
+            text = stringResource(R.string.camp_note_text),
+            confirm = stringResource(R.string.camp_note_ok),
+            dismiss = stringResource(R.string.remove_cancel),
+            icon = R.drawable.ic_send,
+            destructive = false,
+            onConfirm = {
+                noted = null
+                noteSeen = true
+                start(ids, rules)
+            },
+            onDismiss = { noted = null },
+        )
+    }
+    val host = view.hostName.orEmpty()
+    when (sheet) {
+        null -> Unit
+        CampSheet.Start -> {
+            val read = settings ?: return
+            val (able, unable) = campFriends(huddle)
+            StartCampSheet(able, unable, ui?.let { shownTitle(it, read.library) }.takeIf { ui?.song != null }, read.camp, onDismiss = close) { ids, rules ->
+                close()
+                if (rules.autoSend && !noteSeen) noted = ids to rules else start(ids, rules)
+            }
+        }
+        CampSheet.Settings -> {
+            val read = settings ?: return
+            val output by remember(context) { LiveEq.of(context.applicationContext).output }.collectAsStateWithLifecycle()
+            val state = view.state
+            CampSettingsSheet(
+                hosting = view.phase == CampPhase.HOSTING,
+                controls = campTap(view) != CampTap.ASK,
+                playing = state?.playing != false,
+                rules = CampSettings(state?.control ?: read.camp.control, state?.membersAdd ?: read.camp.membersAdd, state?.autoSend ?: read.camp.autoSend),
+                lateMs = read.camp.lateMs[output.id] ?: 0,
+                onRules = { rules ->
+                    scope.launch {
+                        camp.changeRules(rules)
+                        store.update { it.copy(camp = it.camp.copy(control = rules.control, membersAdd = rules.membersAdd, autoSend = rules.autoSend)) }
+                    }
+                },
+                onLate = { ms -> scope.launch { store.update { it.copy(camp = it.camp.copy(lateMs = it.camp.lateMs + (output.id to ms))) } } },
+                onPauseAll = { pause -> scope.launch { if (pause) camp.pauseForEveryone() else camp.resumeForEveryone() } },
+                onLeave = {
+                    if (view.phase == CampPhase.HOSTING) {
+                        onSheet(CampSheet.Leave)
+                    } else {
+                        close()
+                        lifecycle.launch {
+                            camp.leave()
+                            toasts.show(Toast(resources.getString(R.string.camp_left), R.drawable.ic_logout))
+                        }
+                    }
+                },
+                onEnd = { onSheet(CampSheet.End) },
+                onDismiss = close,
+            )
+        }
+        CampSheet.Queue -> {
+            val read = settings ?: return
+            val matcher = rememberSongMatcher()
+            val now by rememberNow()
+            val shown = ui
+            val own = view.phase == CampPhase.HOSTING && view.ownQueue && shown != null
+            // The host's own queue is the Camp's: its rows, with Play now, Move up and Take out. Else the Camp's timeline now.
+            val rows = if (own) {
+                checkNotNull(shown).queue.let { queue -> queue.items.drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1) }.mapIndexed { at, item ->
+                    val song = shown.library?.song(item.song.path)
+                    val card = song?.let(Messages::song) ?: CardSong(item.song.path.substringAfterLast('/'), null, null, 0)
+                    CampQueueRow(card, view.addedBy[card] ?: stringResource(R.string.camp_you), now = at == 0, song)
+                }
+            } else {
+                view.state?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty()) }) + state.next }.orEmpty().mapIndexed { at, next ->
+                    CampQueueRow(next.song, view.addedBy[next.song], now = at == 0, (matcher?.match(next.song) as? Match.Found)?.song)
+                }
+            }
+            val queue = shown?.queue
+            CampQueueSheet(
+                rows = rows,
+                text = when {
+                    view.phase == CampPhase.HOSTING -> stringResource(R.string.camp_queue_you)
+                    view.state?.control == CampControl.EVERYONE -> stringResource(R.string.camp_queue_all)
+                    else -> stringResource(R.string.camp_queue_host, host)
+                },
+                onAdd = if (view.phase == CampPhase.HOSTING || CampPick.ADD in campPicks(view)) {
+                    {
+                        close()
+                        nav.select(DockTab.LIBRARY)
+                    }
+                } else {
+                    null
+                },
+                onPlay = queue?.takeIf { own }?.let { { at: Int -> connection.jump(it.id, it.index + at) } },
+                onUp = queue?.takeIf { own }?.let { { at: Int -> connection.move(it.id, it.index + at, it.index + at - 1) } },
+                onOut = queue?.takeIf { own }?.let { { at: Int -> it.items.getOrNull(it.index + at)?.let { item -> connection.remove(it.id, item.uid) } } },
+                onDismiss = close,
+            )
+        }
+        CampSheet.Next -> {
+            val title = view.state?.let { state -> state.rebased(camp.serverNow() ?: state.serverMs).song?.title }.orEmpty()
+            MemberNextSheet(
+                host,
+                title,
+                onAsk = {
+                    close()
+                    scope.launch {
+                        camp.askSkip()
+                        toasts.show(Toast(resources.getString(R.string.camp_asked_skip, host), R.drawable.ic_skip_next_fill))
+                    }
+                },
+                onOwn = {
+                    close()
+                    lifecycle.launch {
+                        camp.stepOut(StepOut.OWN)
+                        connection.next()
+                        toasts.show(Toast(resources.getString(R.string.camp_stepped_out), R.drawable.ic_headphones))
+                    }
+                },
+                onDismiss = close,
+            )
+        }
+        CampSheet.Leave -> LeaveCampSheet(
+            campHeirs(view, huddle),
+            onHand = { friend ->
+                close()
+                lifecycle.launch {
+                    camp.leave(friend.id)
+                    toasts.show(Toast(resources.getString(R.string.camp_handed, friend.shownName), R.drawable.ic_logout))
+                }
+            },
+            onEnd = { onSheet(CampSheet.End) },
+            onDismiss = close,
+        )
+        CampSheet.End -> ConfirmDialog(
+            title = stringResource(R.string.camp_end_title),
+            text = stringResource(R.string.camp_end_text),
+            confirm = stringResource(R.string.camp_end_all),
+            dismiss = stringResource(R.string.remove_cancel),
+            icon = R.drawable.ic_stop_circle,
+            onConfirm = {
+                close()
+                lifecycle.launch {
+                    camp.end()
+                    toasts.show(Toast(resources.getString(R.string.camp_ended), R.drawable.ic_local_fire_department))
+                }
+            },
+            onDismiss = close,
+        )
+    }
+}
+
+/**
+ * "Send only songs you're allowed to share." was shown (item 113): once a run of KJB until lane A2's setting is here.
+ * TODO(4.2 integration): read and set A2's `settings.huddle.sendNoteSeen` instead, so the note shows once for a sent
+ * song file and a Camp alike.
+ */
+private var noteSeen = false
+
+/**
+ * Start a Camp (flow 1): the song it starts with ([song]; none, and it asks for one first), Invite with every friend whose
+ * KJB can join ticked (up to 9, "4 of 10 people") and the others greyed with "Needs KJB 4.2", Who controls, Friends can
+ * add songs and Send songs friends don't have, from the host's last choices ([defaults]); Start a Camp hands them on.
+ */
+@Composable
+internal fun StartCampSheet(able: List<Friend>, unable: List<Friend>, song: String?, defaults: CampSettings, onDismiss: () -> Unit, onStart: (Set<String>, CampSettings) -> Unit) {
+    var picked by rememberSaveable { mutableStateOf(campInvited(able).toList()) }
+    var control by rememberSaveable { mutableStateOf(defaults.control) }
+    var add by rememberSaveable { mutableStateOf(defaults.membersAdd) }
+    var send by rememberSaveable { mutableStateOf(defaults.autoSend) }
+    val colors = MaterialTheme.colorScheme
+    LyrifySheet(
+        onDismiss = onDismiss,
+        spacing = 12.dp,
+        footer = {
+            LyrifyButton(
+                stringResource(R.string.camp_start),
+                onClick = { onStart(picked.toSet(), CampSettings(control, add, send)) },
+                modifier = Modifier.fillMaxWidth(),
+                icon = R.drawable.ic_local_fire_department,
+                enabled = picked.isNotEmpty() && song != null,
+            )
+        },
+    ) {
+        Text(stringResource(R.string.camp_start), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        Text(song?.let { stringResource(R.string.camp_start_text, it) } ?: stringResource(R.string.camp_start_nothing), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
+            Text(stringResource(R.string.camp_invite), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.camp_invite_count, picked.size + 1), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = colors.onSurfaceVariant)
+        }
+        if (able.isEmpty()) Text(stringResource(R.string.camp_invite_none), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            able.forEach { friend ->
+                val on = friend.id in picked
+                CampInviteTile(friend, on, line = null, Modifier.toggleable(on, role = Role.Checkbox) { want ->
+                    // Up to 9 friends: a tenth stays unticked.
+                    if (!want) picked = picked - friend.id else if (picked.size < Messages.CAMP_MEMBERS_MAX) picked = picked + friend.id
+                })
+            }
+            unable.forEach { friend -> CampInviteTile(friend, on = false, line = stringResource(R.string.camp_invite_old), Modifier.alpha(0.6f)) }
+        }
+        Text(stringResource(R.string.camp_invite_text), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        Text(stringResource(R.string.camp_who_controls), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        LyrifySegmented(listOf(stringResource(R.string.camp_only_me), stringResource(R.string.camp_everyone)), selected = control.ordinal, onSelect = { control = CampControl.entries[it] })
+        Text(stringResource(if (control == CampControl.HOST) R.string.camp_only_me_text else R.string.camp_everyone_text), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        SheetSwitch(R.drawable.ic_playlist_add, stringResource(R.string.camp_members_add), stringResource(R.string.camp_members_add_text), add) { add = it }
+        SheetSwitch(R.drawable.ic_send, stringResource(R.string.camp_auto_send), stringResource(R.string.camp_auto_send_text), send) { send = it }
+    }
+}
+
+/** A friend to invite: their face with a check while ticked, their whole name under it, and a [line] ("Needs KJB 4.2"). */
+@Composable
+private fun CampInviteTile(friend: Friend, on: Boolean, line: String?, modifier: Modifier) {
+    val brand = LocalBrandColors.current
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier.width(76.dp).clip(RoundedCornerShape(18.dp)).heightIn(min = 48.dp).padding(vertical = 4.dp)) {
+        Box {
+            FriendFace(friend.shownName, friendColor(friend.id), 52.dp, ring = if (on) FaceRing.LIVE else FaceRing.NONE, gap = LocalChromeColors.current.sheet)
+            if (on) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).size(20.dp).background(brand.highlight, CircleShape)) {
+                    Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = brand.onHighlight, modifier = Modifier.size(14.dp))
+                }
+            }
+        }
+        Text(friend.shownName, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
+        line?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center) }
+    }
+}
+
+/**
+ * Camp settings (flow 3): Pause or Resume for everyone for whoever [controls] ([playing] says which), "My speaker is late"
+ * (0 to 500 ms in 10 ms steps, this phone's output's own, [lateMs]), and for the host Who controls and the two switches
+ * ([rules], changed while the Camp runs), then Leave and End the Camp; a member's Leave the Camp.
+ */
+@Composable
+internal fun CampSettingsSheet(
+    hosting: Boolean,
+    controls: Boolean,
+    playing: Boolean,
+    rules: CampSettings,
+    lateMs: Int,
+    onRules: (CampSettings) -> Unit,
+    onLate: (Int) -> Unit,
+    onPauseAll: (Boolean) -> Unit,
+    onLeave: () -> Unit,
+    onEnd: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    var sliding by remember { mutableStateOf<Int?>(null) }
+    val late = sliding ?: lateMs
+    LyrifySheet(onDismiss = onDismiss, spacing = 12.dp) {
+        Text(stringResource(R.string.camp_settings), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        Text(stringResource(if (hosting) R.string.camp_settings_host else R.string.camp_settings_member), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        if (controls) {
+            LyrifyButton(
+                stringResource(if (playing) R.string.camp_pause_all else R.string.camp_resume_all),
+                onClick = { onPauseAll(playing) },
+                modifier = Modifier.fillMaxWidth(),
+                kind = ButtonKind.SECONDARY,
+                icon = if (playing) R.drawable.ic_pause_fill else R.drawable.ic_play_arrow_fill,
+            )
+        }
+        val title = stringResource(R.string.camp_late)
+        val value = stringResource(R.string.camp_late_ms, late)
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.clearAndSetSemantics {}) {
+                Icon(painterResource(R.drawable.ic_bluetooth), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Text(value, style = MaterialTheme.typography.bodyLarge.tabular().copy(fontWeight = FontWeight.SemiBold))
+            }
+            Slider(
+                value = late.toFloat(),
+                onValueChange = { sliding = (it / LATE_STEP).roundToInt() * LATE_STEP },
+                onValueChangeFinished = {
+                    sliding?.let(onLate)
+                    sliding = null
+                },
+                valueRange = CampSettings.LATE_MS.first.toFloat()..CampSettings.LATE_MS.last.toFloat(),
+                steps = (CampSettings.LATE_MS.last - CampSettings.LATE_MS.first) / LATE_STEP - 1,
+                colors = sliderColors(),
+                modifier = Modifier.semantics {
+                    contentDescription = title
+                    stateDescription = value
+                },
+            )
+            Text(stringResource(R.string.camp_late_text), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+        if (hosting) {
+            Text(stringResource(R.string.camp_who_controls), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+            LyrifySegmented(listOf(stringResource(R.string.camp_only_me), stringResource(R.string.camp_everyone)), selected = rules.control.ordinal, onSelect = { onRules(rules.copy(control = CampControl.entries[it])) })
+            Text(stringResource(if (rules.control == CampControl.HOST) R.string.camp_only_me_text else R.string.camp_everyone_text), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            SheetSwitch(R.drawable.ic_playlist_add, stringResource(R.string.camp_members_add), stringResource(R.string.camp_members_add_text), rules.membersAdd) { onRules(rules.copy(membersAdd = it)) }
+            SheetSwitch(R.drawable.ic_send, stringResource(R.string.camp_auto_send), stringResource(R.string.camp_auto_send_text), rules.autoSend) { onRules(rules.copy(autoSend = it)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                LyrifyButton(stringResource(R.string.camp_leave), onClick = onLeave, modifier = Modifier.weight(1f), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_logout)
+                LyrifyButton(stringResource(R.string.camp_end_camp), onClick = onEnd, modifier = Modifier.weight(1f), kind = ButtonKind.DESTRUCTIVE, icon = R.drawable.ic_stop_circle)
+            }
+        } else {
+            LyrifyButton(stringResource(R.string.camp_leave_camp), onClick = onLeave, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_logout)
+        }
+    }
+}
+
+/** A row of the Camp queue: its [song], who added it ([by], when this phone knows), playing [now], and this library's copy ([local], for its cover). */
+data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, val local: Song?)
+
+/**
+ * The Camp queue (flow 8): shared by everyone ([text] says who controls it), the song playing first with the bars, each
+ * with who added it, and on the host's own queue Play now, Move up and Take out ([onPlay], [onUp], [onOut] by the row's
+ * place); Add a song while this phone may add ([onAdd]).
+ */
+@Composable
+internal fun CampQueueSheet(rows: List<CampQueueRow>, text: String, onAdd: (() -> Unit)?, onPlay: ((Int) -> Unit)?, onUp: ((Int) -> Unit)?, onOut: ((Int) -> Unit)?, onDismiss: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val resources = LocalResources.current
+    LyrifySheet(
+        onDismiss = onDismiss,
+        spacing = 4.dp,
+        padding = 12.dp,
+        footer = if (onAdd != null) {
+            { LyrifyButton(stringResource(R.string.camp_add_song), onClick = onAdd, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_playlist_add) }
+        } else {
+            null
+        },
+    ) {
+        Text(stringResource(R.string.camp_queue_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp).semantics { heading() })
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp))
+        rows.forEachIndexed { at, row ->
+            val line = listOfNotNull(row.by?.let { stringResource(R.string.camp_added_by, it) }, row.song.artist).joinToString(" · ")
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (row.now) lerp(colors.surfaceContainerHigh, HuddleGold, 0.14f) else Color.Transparent)
+                    .heightIn(min = 60.dp)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.clearAndSetSemantics {}) {
+                    FriendArt(row.local, friendColor(row.song.title), 44.dp, RoundedCornerShape(10.dp))
+                    if (row.now) Equaliser(BrandLilac, Modifier.size(16.dp, 14.dp))
+                }
+                Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                    Text(row.song.title, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
+                    if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                }
+                if (!row.now) {
+                    onPlay?.let { play -> ChromeIconButton(R.drawable.ic_play_arrow_fill, resources.getString(R.string.camp_play_row, row.song.title), { play(at) }, glass = false) }
+                    if (at > 1) onUp?.let { up -> ChromeIconButton(R.drawable.ic_arrow_upward, resources.getString(R.string.camp_move_up, row.song.title), { up(at) }, glass = false) }
+                    onOut?.let { out -> ChromeIconButton(R.drawable.ic_close, resources.getString(R.string.camp_take_out, row.song.title), { out(at) }, glass = false) }
+                }
+            }
+        }
+    }
+}
+
+/** A member's Next while only [host] controls (flow 4): Ask to skip [song], Listen on my own (the next song, stepped out), or Cancel. */
+@Composable
+internal fun MemberNextSheet(host: String, song: String, onAsk: () -> Unit, onOwn: () -> Unit, onDismiss: () -> Unit) {
+    LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
+        Text(stringResource(R.string.camp_controls_title, host), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp).semantics { heading() })
+        Text(stringResource(R.string.camp_controls_text, host, song), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp))
+        ActionRow(R.drawable.ic_skip_next_fill, stringResource(R.string.camp_ask_skip), supporting = stringResource(R.string.camp_ask_skip_text, host), onClick = onAsk)
+        ActionRow(R.drawable.ic_headphones, stringResource(R.string.camp_own), supporting = stringResource(R.string.camp_own_text), onClick = onOwn)
+        LyrifyButton(stringResource(R.string.remove_cancel), onClick = onDismiss, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.GHOST)
+    }
+}
+
+/**
+ * The host's Leave (flow 9, item 127): "Hand the Camp to:" with the members who are its friends ([heirs]), the longest
+ * present picked; Hand it over and leave, or End for everyone. Nobody yet: it can only end.
+ */
+@Composable
+internal fun LeaveCampSheet(heirs: List<Friend>, onHand: (Friend) -> Unit, onEnd: () -> Unit, onDismiss: () -> Unit) {
+    var picked by rememberSaveable { mutableStateOf(heirs.firstOrNull()?.id) }
+    val colors = MaterialTheme.colorScheme
+    LyrifySheet(onDismiss = onDismiss, spacing = 8.dp) {
+        Text(stringResource(R.string.camp_leave_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        Text(stringResource(R.string.camp_leave_text), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        if (heirs.isEmpty()) {
+            Text(stringResource(R.string.camp_nobody), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        } else {
+            Text(stringResource(R.string.camp_hand_to), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+            Column(Modifier.selectableGroup()) {
+                heirs.forEach { friend ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (friend.id == picked) LocalBrandColors.current.highlightContainer else Color.Transparent)
+                            .selectable(friend.id == picked, role = Role.RadioButton) { picked = friend.id }
+                            .heightIn(min = 56.dp)
+                            .padding(horizontal = 8.dp),
+                    ) {
+                        FriendFace(friend.shownName, friendColor(friend.id), 36.dp, gap = LocalChromeColors.current.sheet)
+                        Text(friend.shownName, style = MaterialTheme.typography.bodyLarge, color = if (friend.id == picked) LocalBrandColors.current.onHighlightContainer else colors.onSurface, modifier = Modifier.weight(1f))
+                        if (friend.id == picked) Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = LocalBrandColors.current.highlight, modifier = Modifier.size(22.dp))
+                    }
+                }
+            }
+            LyrifyButton(stringResource(R.string.camp_hand_over), onClick = { heirs.firstOrNull { it.id == picked }?.let(onHand) }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_logout, enabled = picked != null)
+        }
+        LyrifyButton(stringResource(R.string.camp_end_all), onClick = onEnd, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.DESTRUCTIVE, icon = R.drawable.ic_stop_circle)
+        LyrifyButton(stringResource(R.string.remove_cancel), onClick = onDismiss, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.GHOST)
+    }
+}
+
+/** The host's answer (flow 4): "<name> asks to skip" [song], Keep playing or Skip, while the ask lasts (10 s). */
+@Composable
+internal fun SkipAnswerSheet(name: String, song: String, onKeep: () -> Unit, onSkip: () -> Unit) {
+    LyrifySheet(
+        onDismiss = onKeep,
+        footer = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                LyrifyButton(stringResource(R.string.camp_keep), onClick = onKeep, modifier = Modifier.weight(1f), kind = ButtonKind.SECONDARY)
+                LyrifyButton(stringResource(R.string.camp_skip), onClick = onSkip, modifier = Modifier.weight(1f), icon = R.drawable.ic_skip_next_fill)
+            }
+        },
+    ) {
+        Text(stringResource(R.string.camp_asks_skip, name), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        Text(song, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * A song tapped in a Camp (flow 6): Add to the Camp, Play it now in the Camp (the host on its own queue) or Play just for
+ * me ([picks], [campPicks]), with why a member cannot add when only [host] lets them; or Cancel.
+ */
+@Composable
+internal fun CampPickSheet(title: String, line: String?, picks: List<CampPick>, host: String, onPick: (CampPick) -> Unit, onDismiss: () -> Unit) {
+    LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
+        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp).semantics { heading() })
+        line?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) }
+        picks.forEach { pick ->
+            when (pick) {
+                CampPick.ADD -> ActionRow(R.drawable.ic_playlist_add, stringResource(R.string.camp_add), supporting = stringResource(R.string.camp_add_text)) { onPick(pick) }
+                CampPick.NOW -> ActionRow(R.drawable.ic_local_fire_department, stringResource(R.string.camp_play_now), supporting = stringResource(R.string.camp_play_now_text)) { onPick(pick) }
+                CampPick.JUST_ME -> ActionRow(R.drawable.ic_headphones, stringResource(R.string.camp_just_me), supporting = stringResource(R.string.camp_just_me_text)) { onPick(pick) }
+            }
+        }
+        if (CampPick.ADD !in picks) Text(stringResource(R.string.camp_no_adding, host), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+        LyrifyButton(stringResource(R.string.remove_cancel), onClick = onDismiss, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.GHOST)
+    }
+}
+
+/**
+ * Another version of a Camp song (flow 7, item 105), once [host]'s copy is here: Delete mine (KJB's Move to trash) or
+ * Keep both; put away, it asks again next run.
+ */
+@Composable
+internal fun CampCopiesSheet(title: String, host: String, onDelete: () -> Unit, onKeep: () -> Unit, onDismiss: () -> Unit) {
+    LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
+        Text(stringResource(R.string.camp_copies_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp).semantics { heading() })
+        Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(horizontal = 8.dp))
+        Text(stringResource(R.string.camp_copies_text, host), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp))
+        ActionRow(R.drawable.ic_delete, stringResource(R.string.camp_delete_mine), supporting = stringResource(R.string.camp_delete_mine_text, host), onClick = onDelete)
+        ActionRow(R.drawable.ic_content_copy, stringResource(R.string.camp_keep_both), supporting = stringResource(R.string.camp_keep_both_text), onClick = onKeep)
+    }
+}
+
+/**
+ * The Camp's sheets from anywhere ([CampHost]): the host's answer to Ask to skip, a song tapped in a Camp waiting in the
+ * player ([app.lyrify.player.PlayerConnection.campPick]; one left once the Camp is gone just plays), and Delete mine or
+ * Keep both, one song at a time, once the host's copy of it is here.
+ */
+@Composable
+internal fun CampAnswerSheets(view: CampView) {
+    val context = LocalContext.current
+    val nav = LocalNavigator.current
+    val resources = LocalResources.current
+    val toasts = LocalToasts.current
+    val scope = rememberCoroutineScope()
+    val camp = rememberCamp()
+    val connection = remember(context) { PlayerGraph.connection(context) }
+    val pick by connection.campPick.collectAsStateWithLifecycle()
+    val sheets = rememberSongSheets()
+    SongSheetsHost(sheets)
+    val host = view.hostName.orEmpty()
+    val asking = view.asking?.takeIf { view.phase == CampPhase.HOSTING }
+    if (asking != null) {
+        SkipAnswerSheet(
+            asking.name,
+            view.state?.let { state -> state.rebased(camp.serverNow() ?: state.serverMs).song?.title }.orEmpty(),
+            onKeep = { scope.launch { camp.answerSkip(false) } },
+            onSkip = { scope.launch { camp.answerSkip(true) } },
+        )
+        return
+    }
+    pick?.let { waiting ->
+        if (!campPlayer(view)) {
+            LaunchedEffect(waiting) { connection.picked(play = true) }
+            return@let
+        }
+        val ref = waiting.songs.getOrNull(waiting.start) ?: return@let
+        val library = rememberLibraryUi()?.library
+        val song = library?.song(ref.path)
+        CampPickSheet(
+            song?.title ?: ref.path.substringAfterLast('/'),
+            song?.artist,
+            campPicks(view),
+            host,
+            onPick = { chosen ->
+                if (chosen == CampPick.ADD) {
+                    connection.picked(play = false)
+                    scope.launch {
+                        val words = if (camp.add(ref)) resources.getString(R.string.camp_added, song?.title ?: ref.path.substringAfterLast('/')) else resources.getString(R.string.camp_not_added)
+                        toasts.show(Toast(words, R.drawable.ic_playlist_add))
+                    }
+                } else {
+                    connection.picked(play = true)
+                    if (chosen == CampPick.NOW) nav.show(FullScreen.Player)
+                }
+            },
+            onDismiss = { connection.picked(play = false) },
+        )
+        return
+    }
+    var later by rememberSaveable { mutableStateOf(listOf<String>()) }
+    val state = view.state
+    val hash = view.duplicates.keys.firstOrNull { it !in later && camp.files.playable(it) != null } ?: return
+    val other = view.duplicates.getValue(hash)
+    val title = state?.let { listOfNotNull(it.song?.takeIf { _ -> it.hash == hash }) + it.next.filter { next -> next.hash == hash }.map { next -> next.song } }?.firstOrNull()?.title
+        ?: other.path.substringAfterLast('/')
+    CampCopiesSheet(
+        title,
+        host,
+        onDelete = {
+            camp.settled(hash)
+            sheets.show(OpenSheet.Trash(listOf(other)))
+        },
+        onKeep = { camp.settled(hash) },
+        onDismiss = { later = later + hash },
+    )
+}
+
+/** "My speaker is late" moves in steps of this many ms. */
+private const val LATE_STEP = 10

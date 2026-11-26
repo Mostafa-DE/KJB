@@ -548,13 +548,13 @@ private fun SpeedSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
 }
 
 @Composable
-private fun sliderColors() = LocalBrandColors.current.let { brand ->
+internal fun sliderColors() = LocalBrandColors.current.let { brand ->
     SliderDefaults.colors(thumbColor = brand.highlight, activeTrackColor = brand.highlight, inactiveTrackColor = brand.highlight.copy(alpha = 0.16f))
 }
 
 /** A switch row inside a sheet: one TalkBack stop with its name, its line and its state. */
 @Composable
-private fun SheetSwitch(@DrawableRes icon: Int, title: String, detail: String, checked: Boolean, onSwitch: (Boolean) -> Unit) {
+internal fun SheetSwitch(@DrawableRes icon: Int, title: String, detail: String, checked: Boolean, onSwitch: (Boolean) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         verticalAlignment = Alignment.CenterVertically,

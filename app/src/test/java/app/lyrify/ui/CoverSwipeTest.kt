@@ -268,7 +268,8 @@ class CoverSwipeTest {
     fun `in a book the swipe goes by chapter, as the player's chapter buttons do`() {
         // Unit tests run in the module's folder.
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
-        assertTrue(player.contains("onNext = { if (bookNow != null) chapterStep(connection, ui, bookNow, forward = true) else connection.next() }"))
-        assertTrue(player.contains("onPrevious = { if (bookNow != null) chapterStep(connection, ui, bookNow, forward = false) else connection.previous() }"))
+        // Changed on purpose (lane A4): in a Camp the swipe goes where the Camp says first (steer), else as before.
+        assertTrue(player.contains("steer != null -> steer(CampAction.NEXT, null)\n                            bookNow != null -> chapterStep(connection, ui, bookNow, forward = true)\n                            else -> connection.next()"))
+        assertTrue(player.contains("steer != null -> steer(CampAction.PREVIOUS, null)\n                            bookNow != null -> chapterStep(connection, ui, bookNow, forward = false)\n                            else -> connection.previous()"))
     }
 }

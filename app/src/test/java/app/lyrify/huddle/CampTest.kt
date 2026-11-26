@@ -943,7 +943,7 @@ class CampTest {
     fun `the host changes who controls, adding and sending while the Camp runs, members hear it at once, and only the host can`() = runTest {
         val net = camped()
         val host = net["wren"]
-        host.camp.rules(CampSettings(CampControl.EVERYONE, membersAdd = true, autoSend = false))
+        host.camp.changeRules(CampSettings(CampControl.EVERYONE, membersAdd = true, autoSend = false))
         // The host's own Camp screen shows it before the state goes.
         assertEquals(CampControl.EVERYONE, host.view.state!!.control)
         assertTrue(host.view.state!!.membersAdd)
@@ -959,12 +959,12 @@ class CampTest {
         runCurrent()
         assertEquals(listOf(CampAction.NEXT to null), host.player.controls)
         // A member cannot change them.
-        net["kit"].camp.rules(CampSettings())
+        net["kit"].camp.changeRules(CampSettings())
         advanceTimeBy(200)
         assertEquals(CampControl.EVERYONE, net["kit"].view.state!!.control)
         assertEquals(CampControl.EVERYONE, net.states("aya").last().control)
         // Back to Only I control: a member's control is not heard.
-        host.camp.rules(CampSettings())
+        host.camp.changeRules(CampSettings())
         advanceTimeBy(200)
         net["kit"].camp.control(CampAction.NEXT)
         runCurrent()

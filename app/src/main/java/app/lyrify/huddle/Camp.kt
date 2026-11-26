@@ -292,7 +292,8 @@ sealed interface CampSaid {
  * phone's [copies] of the Camp's songs by hash, its other versions of them ([duplicates], spec 2.6), and whether the
  * Camp follows this host's own queue ([ownQueue]) or a handed-over timeline. A member sees the host away for a while
  * ([hostAway], its own Pause or music), and its own player [filling] in for a song that cannot arrive ("Filling in.
- * You'll rejoin Camp at the next song.").
+ * You'll rejoin Camp at the next song."). The host knows who added each song a member added ([addedBy], the Camp queue's
+ * "Added by"); a member's phone is not told.
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
@@ -479,10 +480,20 @@ class Camp(
     fun filling(on: Boolean) = _view.update { it.copy(filling = on) }
 
     /** The user chose Delete mine or Keep both for their other version of the song of [hash]: it is no longer listed. */
-    fun settled(hash: String) = Unit
+    fun settled(hash: String) = _view.update { it.copy(duplicates = it.duplicates - hash) }
 
-    /** The host changes who controls, whether members add songs and whether it sends songs ([settings]) while the Camp runs. */
-    suspend fun rules(settings: CampSettings) = Unit
+    /**
+     * The host changes who controls, whether members add songs and whether it sends songs ([settings]; its "My speaker is
+     * late" is the phone's own) while the Camp runs: its own Camp screen shows it at once, the members with the next state.
+     */
+    suspend fun changeRules(settings: CampSettings) {
+        lock.withLock {
+            if (_view.value.phase != CampPhase.HOSTING) return
+            rules = settings
+            _view.update { it.copy(state = it.state?.copy(control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend)) }
+        }
+        changed()
+    }
 
     /** The player while it runs, null once it stops: what a Camp reads and steers. */
     fun attach(player: CampPlayer?) {
@@ -920,6 +931,7 @@ class Camp(
     }
 
     private suspend fun place(copy: SongRef, song: CampSong, name: String) {
+        _view.update { it.copy(addedBy = it.addedBy + (song.song to name)) }
         if (ownLeads()) {
             player?.playNext(copy)
             changed()
