@@ -25,9 +25,57 @@ data class CardSong(val title: String, val artist: String?, val album: String?, 
 @Serializable
 enum class CardKind { SONG, ALBUM, PLAYLIST }
 
-/** What a friend sends: one song, an album or a playlist ([songs] in order), the album's or playlist's [name], and a [note]. */
+/**
+ * What a friend sends: one song, an album or a playlist ([songs] in order), the album's or playlist's [name], and a [note].
+ * [file]: a song's own file sent with it (spec 3.1, from KJB 4.2); a KJB before reads the card as the song alone.
+ */
 @Serializable
-data class Card(val kind: CardKind, val songs: List<CardSong>, val name: String? = null, val note: String? = null)
+data class Card(val kind: CardKind, val songs: List<CardSong>, val name: String? = null, val note: String? = null, val file: SongFile? = null)
+
+/**
+ * A song's file sent with its card ([Card.file], spec 3.1): sealed on the sender's phone with [key] (32 random bytes,
+ * base64url), kept on KJB's storage at [host] as [fileId] in [parts] until [expiresAt], [size] bytes before sealing, its
+ * audio's [hash] (ContentHasher.full, dupes/DuplicateScan.kt) and extension [ext]. [token] is this friend's own right to
+ * read and acknowledge it; [campId] the Camp it was sent for. A backup keeps the card without [key] and [token] (spec 6).
+ */
+@Serializable
+data class SongFile(
+    val hash: String,
+    val ext: String,
+    val fileId: String,
+    val host: String,
+    val size: Long,
+    val parts: Int,
+    val expiresAt: Long,
+    val key: String? = null,
+    val token: String? = null,
+    val campId: String? = null,
+)
+
+/** Who controls a Camp's player (spec 2.2): only its host, or every member. */
+enum class CampControl { HOST, EVERYONE }
+
+/** Where a Camp's member is, as its host tells the others (spec 2.1): listening along, or stepped out for a while. */
+enum class CampMemberState { LISTENING, STEPPED_OUT }
+
+/**
+ * A Camp's member as its state lists them, the longest present first: the [name] the host knows them by, where they are,
+ * and who they are ([self], their [HuddleState.self]), so each phone finds itself and its friends among them when the
+ * Camp is handed over (spec Amendment 1).
+ */
+data class CampMember(val name: String, val state: CampMemberState, val self: String? = null)
+
+/** A song a Camp plays next ([Message.CampState.next]), with its audio's [hash]. */
+data class CampSong(val song: CardSong, val hash: String)
+
+/**
+ * What a Camp's signal says (spec 2.3): each type with its own extras ([Message.CampSignal]). [HAND_OVER]: the host who
+ * leaves hands the Camp to the member it goes to (spec Amendment 1).
+ */
+enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER }
+
+/** What a member's control asks the host's player to do, while everyone controls ([CampSignalType.CONTROL]). */
+enum class CampAction { PLAY, PAUSE, SEEK, NEXT, PREVIOUS }
 
 /** What a friend's player does now: plays, is paused, or stopped (KJB closed, or the queue emptied). */
 enum class NowState { PLAYING, PAUSED, STOPPED }
@@ -50,8 +98,18 @@ sealed interface Message {
      * The friend's [name], sent whenever they set it, and whether yours is the name of another of their friends
      * ([taken]: pick another, so they can tell you apart). The server keeps only the newest one waiting. [self]: who they
      * are ([HuddleState.self], from KJB 4.1; none from an older KJB), so a new invite or join from them is known as theirs.
+     * [push]: their phone's wake-up address (its Firebase token, spec 4), none without one; [level]: what their KJB
+     * speaks ([Messages.LEVEL]; 1 from a KJB before 4.2).
      */
-    data class Profile(override val id: String, override val at: Long, val name: String, val taken: Boolean = false, val self: String? = null) : Message
+    data class Profile(
+        override val id: String,
+        override val at: Long,
+        val name: String,
+        val taken: Boolean = false,
+        val self: String? = null,
+        val push: String? = null,
+        val level: Int = 1,
+    ) : Message
 
     /**
      * What the friend's player does now ([state]), at [positionMs] in [song], told [at]: at each play, pause, resume, skip,
@@ -61,6 +119,54 @@ sealed interface Message {
      * has for the same song.
      */
     data class Now(override val id: String, override val at: Long, val song: CardSong, val state: NowState, val positionMs: Long, val favourite: Boolean = false, val cover: NowCover? = null) : Message
+
+    /**
+     * A Camp's state, from its host to each member (spec 2.3, server kind `camp`, newest only, never acknowledged): the
+     * Camp [campId] at its [seq]th change, [positionMs] in the [song] playing (its audio's [hash], and the [fileId] of the
+     * copy the host sent, if any) at [serverMs] on the server's clock, [playing] or paused for everyone; none of a song
+     * while the host plays a book or a podcast. The [next] songs, up to [Messages.CAMP_NEXT_MAX] (over an hour), each with
+     * its length and hash: every phone works out from them when each starts, so the Camp plays on without its host, and a
+     * new host has the queue (spec Amendments 1 and 2). Who controls, whether members add songs ([membersAdd]) and the host
+     * sends songs members lack ([autoSend]), its [members], and [ended] once it is over.
+     */
+    data class CampState(
+        override val id: String,
+        override val at: Long,
+        val campId: String,
+        val seq: Long,
+        val serverMs: Long,
+        val positionMs: Long,
+        val playing: Boolean,
+        val song: CardSong?,
+        val hash: String?,
+        val fileId: String? = null,
+        val next: List<CampSong> = emptyList(),
+        val control: CampControl = CampControl.HOST,
+        val membersAdd: Boolean = false,
+        val autoSend: Boolean = true,
+        val members: List<CampMember> = emptyList(),
+        val ended: Boolean = false,
+    ) : Message
+
+    /**
+     * A Camp's signal (spec 2.3, server kind `signal`, kept until acknowledged): its [type] in the Camp [campId] (none for
+     * a [CampSignalType.RESEND]), with the extras its type takes: an INVITE's [song] and [startedAt]; an ASK_SKIP's
+     * [seq]; an ADD's [song] and [hash]; a NEED's [hash]; a CONTROL's [action] and [positionMs]; a RESEND's [fileId],
+     * [song] and [hash]. One without the extras its type takes does not open.
+     */
+    data class CampSignal(
+        override val id: String,
+        override val at: Long,
+        val campId: String?,
+        val type: CampSignalType,
+        val song: CardSong? = null,
+        val hash: String? = null,
+        val startedAt: Long? = null,
+        val seq: Long? = null,
+        val action: CampAction? = null,
+        val positionMs: Long? = null,
+        val fileId: String? = null,
+    ) : Message
 }
 
 /**
@@ -84,8 +190,14 @@ class NowCover(val jpeg: ByteArray) {
  * Messages as their sealed boxes hold them: JSON, then 0x80 and zero bytes up to one of a few sizes ([SIZES]), so the
  * server learns little from a box's length. Keys are short to fit long playlists: "v" format, "i" id, "t" time, "k" kind,
  * "c" card, "s" song or songs, "n" name, "m" note, "f" a favourite, "x" your name taken, "e" a now's state, "p" its place
- * in millis, "j" its cover (a JPEG, base64url); a song is "t" title, "a" artist, "l" album, "d" length in millis.
- * A message of an unknown kind or format (a newer KJB's) reads as null and is dropped.
+ * in millis, "j" its cover (a JPEG, base64url), "w" who a friend is, "u" their wake-up address, "g" what their KJB speaks;
+ * a song is "t" title, "a" artist, "l" album, "d" length in millis. A Camp's state or signal is "q": "c" the Camp, "o" a
+ * state's or an ask to skip's seq, "r" the server's time of a state or an invite's start, "p" place, "b" playing, "s"
+ * song, "h" its audio's hash, "g" its file, "n" the next songs ("s", "h"), "y" who controls or the signal's type, "d"
+ * members add, "u" the host sends songs, "m" members ("n" name, "e" state, "w" who), "z" ended, "a" a control's action. A card's
+ * song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e" expiry, "k" key, "w" token, "c"
+ * the Camp. A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not know
+ * is passed over.
  */
 object Messages {
     /** The most songs a card carries, as Share's limit ([app.lyrify.ui.SHARE_SONGS_MAX]); fewer when they do not fit [SIZES]'s largest. */
@@ -96,6 +208,21 @@ object Messages {
 
     /** The longest note, in characters. */
     const val NOTE_MAX: Int = 500
+
+    /**
+     * What this KJB speaks, told in its profile, invite link and join ([Message.Profile.level]): 2 from KJB 4.2 (song
+     * files, Camp). Only a friend at 2 or more gets a song's file or a Camp invite.
+     */
+    const val LEVEL: Int = 2
+
+    /** The largest song file sent, in bytes before sealing (spec 3.1): a card telling of a larger one reads without it. */
+    const val FILE_MAX_BYTES: Long = 150L * 1024 * 1024
+
+    /** A song file's part, in bytes before sealing (spec 3.1): 16 records of 65,536 bytes, one storage object each. */
+    const val FILE_PART_BYTES: Long = 16 * 65_536L
+
+    /** The songs after the one playing that a Camp's state carries, at most: over an hour (spec Amendment 2). */
+    const val CAMP_NEXT_MAX: Int = 20
 
     /** A now's cover is cut square to this many pixels a side: a friend's face on the friends row. */
     const val COVER_PX: Int = 96
@@ -111,26 +238,28 @@ object Messages {
     fun song(song: Song): CardSong = CardSong(clip(song.title, TEXT_MAX).orEmpty(), clip(song.artist, TEXT_MAX), clip(song.album, TEXT_MAX), song.durationMs)
 
     /**
-     * [message] padded to its size; a share too long for the largest keeps its first songs, as many as fit. A play and a now
-     * have the smallest size only, a now with a cover [COVER_SIZE] (the server keeps a play of 2 KB at most, a now of 12):
-     * long tags in a script of several bytes a character are cut, each half as long again, until they fit the smallest
-     * size, beside the cover.
+     * [message] padded to its size; a share too long for the largest keeps its first songs, as many as fit. A play, a now,
+     * a Camp's signal and a song's file card have the smallest size only, a now with a cover [COVER_SIZE], a Camp's state
+     * [CAMP_SIZE] with its first [CAMP_NEXT_MAX] next songs and [CAMP_MEMBERS_MAX] members (the server keeps a play of 2 KB
+     * at most, a now of 12, a signal of 4 and a state of 8): long tags in a
+     * script of several bytes a character are cut, each half as long again, until they fit, beside the cover. A file
+     * card whose note alone does not fit the smallest size keeps its tags and takes the next.
      */
     fun encode(message: Message): ByteArray {
         val cover = (message as? Message.Now)?.cover
         require(cover == null || cover.jpeg.size <= COVER_MAX_BYTES) { "a cover of ${cover?.jpeg?.size} bytes" }
         var plain = json(message)
-        // The tags' room: the smallest size, and a now's cover on top of it.
-        val room = SIZES.first() + if (cover == null) 0 else plain.size - json(message.copy(cover = null)).size
+        // The tags' room: the smallest size (a Camp's state its own), and a now's cover on top of it.
+        val room = (if (message is Message.CampState) CAMP_SIZE else SIZES.first()) + if (cover == null) 0 else plain.size - json(message.copy(cover = null)).size
+        val oneSize = when (message) {
+            is Message.Play, is Message.Now, is Message.CampState, is Message.CampSignal -> true
+            is Message.Share -> message.card.file != null && plain.size >= room && json(message.cut(1)).size < room
+            is Message.Bye, is Message.Profile -> false
+        }
         var keep = TEXT_MAX
-        while ((message is Message.Play || message is Message.Now) && plain.size >= room && keep > 1) {
+        while (oneSize && plain.size >= room && keep > 1) {
             keep /= 2
-            plain = json(
-                when (message) {
-                    is Message.Play -> message.copy(song = message.song.let { CardSong(clip(it.title, keep).orEmpty(), clip(it.artist, keep), clip(it.album, keep), it.durationMs) })
-                    is Message.Now -> message.copy(song = message.song.let { CardSong(clip(it.title, keep).orEmpty(), clip(it.artist, keep), clip(it.album, keep), it.durationMs) })
-                },
-            )
+            plain = json(message.cut(keep))
         }
         if (plain.size > MAX_PLAIN && message is Message.Share) {
             // The most songs that fit: a few tries, as each try writes the whole card.
@@ -144,7 +273,12 @@ object Messages {
             plain = json(message.withSongs(fits))
         }
         require(plain.size <= MAX_PLAIN) { "a message of ${plain.size} bytes" }
-        val size = if (cover == null) SIZES.first { it > plain.size } else COVER_SIZE
+        val size = when {
+            cover != null -> COVER_SIZE
+            // Always within it: tags cut to one character leave the 20 songs' hashes and the members' names a few KB.
+            message is Message.CampState -> CAMP_SIZE.also { require(plain.size < it) { "a Camp's state of ${plain.size} bytes" } }
+            else -> SIZES.first { it > plain.size }
+        }
         return plain + END + ByteArray(size - plain.size - 1)
     }
 
@@ -161,7 +295,13 @@ object Messages {
             SHARE -> (root[CARD_KEY] as? JsonObject)?.let(::cardOf)?.let { Message.Share(id, at, it) }
             PLAY -> (root[SONG_KEY] as? JsonObject)?.let(::songOf)?.let { Message.Play(id, at, it, favourite = root.flag(FAVOURITE_KEY) == true) }
             BYE -> Message.Bye(id, at)
-            PROFILE -> root.text(NAME_KEY)?.let(Invites::cleanName)?.let { Message.Profile(id, at, it, taken = root.flag(TAKEN_KEY) == true, self = root.text(SELF_KEY)?.takeIf(Invites.SELF::matches)) }
+            PROFILE -> root.text(NAME_KEY)?.let(Invites::cleanName)?.let {
+                Message.Profile(
+                    id, at, it, taken = root.flag(TAKEN_KEY) == true, self = root.text(SELF_KEY)?.takeIf(Invites.SELF::matches),
+                    // An address not Firebase's reads as none; no level is a KJB before 4.2.
+                    push = root.text(PUSH_KEY)?.takeIf(PUSH::matches), level = root.int(LEVEL_KEY)?.takeIf { level -> level >= 1 } ?: 1,
+                )
+            }
             NOW -> {
                 val song = (root[SONG_KEY] as? JsonObject)?.let(::songOf) ?: return null
                 // A state a newer KJB tells, or no place: not this version's.
@@ -171,6 +311,64 @@ object Messages {
                     // A cover that is not base64url, or larger than any this KJB sends: the now reads without it.
                     cover = root.text(COVER_KEY)?.let(HuddleCrypto::decode)?.takeIf { it.size in 1..COVER_MAX_BYTES }?.let(::NowCover),
                 )
+            }
+            CAMP -> {
+                val camp = root[CAMP_KEY] as? JsonObject ?: return null
+                Message.CampState(
+                    id, at,
+                    // No Camp, no place or no clock: not a state this KJB can follow.
+                    campId = camp.text(CAMP_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null,
+                    seq = camp.long(SEQ_KEY)?.takeIf { it >= 0 } ?: return null,
+                    serverMs = camp.long(SERVER_MS_KEY) ?: return null,
+                    positionMs = camp.long(POSITION_KEY)?.takeIf { it >= 0 } ?: return null,
+                    playing = camp.flag(PLAYING_KEY) ?: return null,
+                    song = (camp[SONG_KEY] as? JsonObject)?.let(::songOf),
+                    hash = camp.text(HASH_KEY)?.takeIf(HASH::matches),
+                    fileId = camp.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches),
+                    next = (camp[NEXT_KEY] as? JsonArray)?.mapNotNull { element ->
+                        val next = element as? JsonObject ?: return@mapNotNull null
+                        val song = (next[SONG_KEY] as? JsonObject)?.let(::songOf) ?: return@mapNotNull null
+                        next.text(HASH_KEY)?.takeIf(HASH::matches)?.let { CampSong(song, it) }
+                    }?.take(CAMP_NEXT_MAX).orEmpty(),
+                    // Who controls as a newer KJB tells it: only the host, as far as this one knows.
+                    control = CampControl.entries.firstOrNull { it.name.lowercase() == camp.text(CONTROL_KEY) } ?: CampControl.HOST,
+                    membersAdd = camp.flag(MEMBERS_ADD_KEY) == true,
+                    autoSend = camp.flag(AUTO_SEND_KEY) ?: true,
+                    // A member in a state a newer KJB tells is left out.
+                    members = (camp[MEMBERS_KEY] as? JsonArray)?.mapNotNull { element ->
+                        val member = element as? JsonObject ?: return@mapNotNull null
+                        val state = CampMemberState.entries.firstOrNull { it.name.lowercase() == member.text(STATE_KEY) } ?: return@mapNotNull null
+                        member.text(NAME_KEY)?.let(Invites::cleanName)?.let { CampMember(it, state, member.text(SELF_KEY)?.takeIf(Invites.SELF::matches)) }
+                    }?.take(CAMP_MEMBERS_MAX).orEmpty(),
+                    ended = camp.flag(ENDED_KEY) == true,
+                )
+            }
+            SIGNAL -> {
+                val signal = root[CAMP_KEY] as? JsonObject ?: return null
+                // A type a newer KJB tells: not this version's.
+                val type = CampSignalType.entries.firstOrNull { it.name.lowercase() == signal.text(TYPE_KEY) } ?: return null
+                // Every signal but a RESEND is of a Camp.
+                val campId = if (type == CampSignalType.RESEND) null else signal.text(CAMP_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null
+                val song = (signal[SONG_KEY] as? JsonObject)?.let(::songOf)
+                val hash = signal.text(HASH_KEY)?.takeIf(HASH::matches)
+                // Only the extras its type takes, each one it takes there.
+                when (type) {
+                    CampSignalType.INVITE -> Message.CampSignal(id, at, campId, type, song = song ?: return null, startedAt = signal.long(STARTED_KEY) ?: return null)
+                    CampSignalType.JOIN, CampSignalType.LEAVE, CampSignalType.STEP_OUT, CampSignalType.REJOIN, CampSignalType.END, CampSignalType.HAND_OVER ->
+                        Message.CampSignal(id, at, campId, type)
+                    CampSignalType.ASK_SKIP -> Message.CampSignal(id, at, campId, type, seq = signal.long(SEQ_KEY)?.takeIf { it >= 0 } ?: return null)
+                    CampSignalType.ADD -> Message.CampSignal(id, at, campId, type, song = song ?: return null, hash = hash ?: return null)
+                    CampSignalType.NEED -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null)
+                    CampSignalType.CONTROL -> Message.CampSignal(
+                        id, at, campId, type,
+                        action = CampAction.entries.firstOrNull { it.name.lowercase() == signal.text(ACTION_KEY) } ?: return null,
+                        positionMs = signal.long(POSITION_KEY)?.takeIf { it >= 0 },
+                    )
+                    CampSignalType.RESEND -> Message.CampSignal(
+                        id, at, null, type, song = song ?: return null, hash = hash ?: return null,
+                        fileId = signal.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null,
+                    )
+                }
             }
             else -> null
         }
@@ -183,14 +381,54 @@ object Messages {
             card.name?.let { put(NAME_KEY, JsonPrimitive(it)) }
             card.note?.let { put(NOTE_KEY, JsonPrimitive(it)) }
             put(SONG_KEY, JsonArray(card.songs.map(::songJson)))
+            card.file?.let { file ->
+                put(
+                    FILE_KEY,
+                    JsonObject(
+                        buildMap {
+                            put(HASH_KEY, JsonPrimitive(file.hash))
+                            put(EXT_KEY, JsonPrimitive(file.ext))
+                            put(FILE_ID_KEY, JsonPrimitive(file.fileId))
+                            put(HOST_KEY, JsonPrimitive(file.host))
+                            put(SIZE_KEY, JsonPrimitive(file.size))
+                            put(PARTS_KEY, JsonPrimitive(file.parts))
+                            put(EXPIRES_KEY, JsonPrimitive(file.expiresAt))
+                            file.key?.let { put(SECRET_KEY, JsonPrimitive(it)) }
+                            file.token?.let { put(TOKEN_KEY, JsonPrimitive(it)) }
+                            file.campId?.let { put(CAMP_ID_KEY, JsonPrimitive(it)) }
+                        },
+                    ),
+                )
+            }
         },
     )
 
-    /** The card [json] holds: of a known kind, with one song at least; null else. Its texts as [shown]. */
+    /**
+     * The card [json] holds: of a known kind, with one song at least; null else. Its texts as [shown]. A song's file only
+     * on a song's card; one this KJB cannot read (a newer KJB's, or broken) leaves the song's card, as a KJB before 4.2
+     * reads it.
+     */
     internal fun cardOf(json: JsonObject): Card? {
         val kind = CardKind.entries.firstOrNull { it.name.lowercase() == json.text(KIND_KEY) } ?: return null
         val songs = (json[SONG_KEY] as? JsonArray)?.map { (it as? JsonObject)?.let(::songOf) ?: return null }?.takeIf { it.isNotEmpty() } ?: return null
-        return Card(kind, songs, json.text(NAME_KEY)?.let(::shown), json.text(NOTE_KEY)?.let(::shown))
+        val file = (json[FILE_KEY] as? JsonObject)?.takeIf { kind == CardKind.SONG && songs.size == 1 }?.let { file ->
+            val size = file.long(SIZE_KEY)?.takeIf { it in 1..FILE_MAX_BYTES } ?: return@let null
+            SongFile(
+                hash = file.text(HASH_KEY)?.takeIf(HASH::matches) ?: return@let null,
+                // Part of the name the song is saved under: letters and digits only.
+                ext = file.text(EXT_KEY)?.takeIf(EXT::matches) ?: return@let null,
+                fileId = file.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return@let null,
+                host = file.text(HOST_KEY)?.takeIf(HOST::matches) ?: return@let null,
+                size = size,
+                // As many as its size takes (spec 3.1), never a count a friend's KJB made up.
+                parts = file.int(PARTS_KEY)?.takeIf { it.toLong() == (size + FILE_PART_BYTES - 1) / FILE_PART_BYTES } ?: return@let null,
+                expiresAt = file.long(EXPIRES_KEY) ?: return@let null,
+                key = file.text(SECRET_KEY)?.takeIf(SECRET::matches),
+                token = file.text(TOKEN_KEY)?.takeIf(SECRET::matches),
+                campId = file.text(CAMP_ID_KEY)?.takeIf(RANDOM_ID::matches),
+            )
+        }
+        return Card(kind, songs, json.text(NAME_KEY)?.let(::shown), json.text(NOTE_KEY)?.let(::shown), file)
     }
 
     private fun json(message: Message): ByteArray = JsonObject(
@@ -214,6 +452,8 @@ object Messages {
                     put(NAME_KEY, JsonPrimitive(message.name))
                     if (message.taken) put(TAKEN_KEY, JsonPrimitive(true))
                     message.self?.let { put(SELF_KEY, JsonPrimitive(it)) }
+                    message.push?.let { put(PUSH_KEY, JsonPrimitive(it)) }
+                    if (message.level > 1) put(LEVEL_KEY, JsonPrimitive(message.level))
                 }
                 is Message.Now -> {
                     put(KIND_KEY, JsonPrimitive(NOW))
@@ -223,11 +463,76 @@ object Messages {
                     if (message.favourite) put(FAVOURITE_KEY, JsonPrimitive(true))
                     message.cover?.let { put(COVER_KEY, JsonPrimitive(HuddleCrypto.encode(it.jpeg))) }
                 }
+                is Message.CampState -> {
+                    put(KIND_KEY, JsonPrimitive(CAMP))
+                    put(
+                        CAMP_KEY,
+                        JsonObject(
+                            buildMap {
+                                put(CAMP_ID_KEY, JsonPrimitive(message.campId))
+                                put(SEQ_KEY, JsonPrimitive(message.seq))
+                                put(SERVER_MS_KEY, JsonPrimitive(message.serverMs))
+                                put(POSITION_KEY, JsonPrimitive(message.positionMs))
+                                put(PLAYING_KEY, JsonPrimitive(message.playing))
+                                message.song?.let { put(SONG_KEY, songJson(it)) }
+                                message.hash?.let { put(HASH_KEY, JsonPrimitive(it)) }
+                                message.fileId?.let { put(FILE_ID_KEY, JsonPrimitive(it)) }
+                                if (message.next.isNotEmpty()) put(NEXT_KEY, JsonArray(message.next.take(CAMP_NEXT_MAX).map { JsonObject(mapOf(SONG_KEY to songJson(it.song), HASH_KEY to JsonPrimitive(it.hash))) }))
+                                put(CONTROL_KEY, JsonPrimitive(message.control.name.lowercase()))
+                                if (message.membersAdd) put(MEMBERS_ADD_KEY, JsonPrimitive(true))
+                                if (!message.autoSend) put(AUTO_SEND_KEY, JsonPrimitive(false))
+                                if (message.members.isNotEmpty()) {
+                                    put(
+                                        MEMBERS_KEY,
+                                        JsonArray(
+                                            message.members.take(CAMP_MEMBERS_MAX).map { member ->
+                                                JsonObject(listOfNotNull(NAME_KEY to JsonPrimitive(member.name), STATE_KEY to JsonPrimitive(member.state.name.lowercase()), member.self?.let { SELF_KEY to JsonPrimitive(it) }).toMap())
+                                            },
+                                        ),
+                                    )
+                                }
+                                if (message.ended) put(ENDED_KEY, JsonPrimitive(true))
+                            },
+                        ),
+                    )
+                }
+                is Message.CampSignal -> {
+                    put(KIND_KEY, JsonPrimitive(SIGNAL))
+                    put(
+                        CAMP_KEY,
+                        JsonObject(
+                            buildMap {
+                                message.campId?.let { put(CAMP_ID_KEY, JsonPrimitive(it)) }
+                                put(TYPE_KEY, JsonPrimitive(message.type.name.lowercase()))
+                                message.song?.let { put(SONG_KEY, songJson(it)) }
+                                message.hash?.let { put(HASH_KEY, JsonPrimitive(it)) }
+                                message.startedAt?.let { put(STARTED_KEY, JsonPrimitive(it)) }
+                                message.seq?.let { put(SEQ_KEY, JsonPrimitive(it)) }
+                                message.action?.let { put(ACTION_KEY, JsonPrimitive(it.name.lowercase())) }
+                                message.positionMs?.let { put(POSITION_KEY, JsonPrimitive(it)) }
+                                message.fileId?.let { put(FILE_ID_KEY, JsonPrimitive(it)) }
+                            },
+                        ),
+                    )
+                }
             }
         },
     ).toString().encodeToByteArray()
 
     private fun Message.Share.withSongs(count: Int): Message.Share = copy(card = card.copy(songs = card.songs.take(count)))
+
+    /** This message with each song's title, artist and album cut to [keep] characters ([encode]). */
+    private fun Message.cut(keep: Int): Message {
+        fun CardSong.cut() = CardSong(clip(title, keep).orEmpty(), clip(artist, keep), clip(album, keep), durationMs)
+        return when (this) {
+            is Message.Play -> copy(song = song.cut())
+            is Message.Now -> copy(song = song.cut())
+            is Message.Share -> copy(card = card.copy(songs = card.songs.map { it.cut() }))
+            is Message.CampState -> copy(song = song?.cut(), next = next.map { it.copy(song = it.song.cut()) })
+            is Message.CampSignal -> copy(song = song?.cut())
+            is Message.Bye, is Message.Profile -> this
+        }
+    }
 
     private fun songJson(song: CardSong): JsonElement = JsonObject(
         buildMap {
@@ -257,6 +562,29 @@ object Messages {
     /** The one size of a now with a cover: the smallest size for its tags, and the largest cover in base64url beside them. */
     private const val COVER_SIZE: Int = 10 * 1024
 
+    /**
+     * The one size of a Camp's state: its song, the next ones and its members, whatever they are. Sealed it is 29 bytes
+     * more, within the 8 KiB huddle-server keeps of a `camp` message.
+     */
+    private const val CAMP_SIZE: Int = 8_000
+
+    /** A Camp's members besides the host, at most (spec 2.1). */
+    const val CAMP_MEMBERS_MAX: Int = 9
+
+    /** A Camp's or a song file's id: 16 random bytes, base64url. */
+    private val RANDOM_ID = Regex("[A-Za-z0-9_-]{22}")
+
+    /** A song file's key or a friend's token for it: 32 random bytes, base64url. */
+    private val SECRET = Regex("[A-Za-z0-9_-]{43}")
+
+    /** An audio's hash as ContentHasher.full makes it ("audio:<format>:<sha256>", "bytes:<size>:<sha256>"), or a test's. */
+    private val HASH = Regex("[A-Za-z0-9:._-]{1,128}")
+
+    /** A wake-up address as Firebase's look (spec 4, the server's own check). */
+    private val PUSH = Regex("[A-Za-z0-9_:-]{100,4096}")
+    private val EXT = Regex("[A-Za-z0-9]{1,8}")
+    private val HOST = Regex("[A-Za-z0-9.-]{1,253}")
+
     /** The longest JSON a message holds: the largest size, less the 0x80 that ends it. */
     private val MAX_PLAIN: Int = SIZES.last() - 1
     private const val END: Byte = 0x80.toByte()
@@ -276,6 +604,32 @@ object Messages {
     private const val POSITION_KEY = "p"
     private const val COVER_KEY = "j"
     private const val SELF_KEY = "w"
+    private const val PUSH_KEY = "u"
+    private const val LEVEL_KEY = "g"
+    private const val CAMP_KEY = "q"
+    private const val CAMP_ID_KEY = "c"
+    private const val SEQ_KEY = "o"
+    private const val SERVER_MS_KEY = "r"
+    private const val STARTED_KEY = "r"
+    private const val PLAYING_KEY = "b"
+    private const val HASH_KEY = "h"
+    private const val FILE_ID_KEY = "g"
+    private const val NEXT_KEY = "n"
+    private const val CONTROL_KEY = "y"
+    private const val TYPE_KEY = "y"
+    private const val MEMBERS_ADD_KEY = "d"
+    private const val AUTO_SEND_KEY = "u"
+    private const val MEMBERS_KEY = "m"
+    private const val ENDED_KEY = "z"
+    private const val ACTION_KEY = "a"
+    private const val FILE_KEY = "f"
+    private const val EXT_KEY = "x"
+    private const val HOST_KEY = "o"
+    private const val SIZE_KEY = "z"
+    private const val PARTS_KEY = "b"
+    private const val EXPIRES_KEY = "e"
+    private const val SECRET_KEY = "k"
+    private const val TOKEN_KEY = "w"
     private const val TITLE_KEY = "t"
     private const val ARTIST_KEY = "a"
     private const val ALBUM_KEY = "l"
@@ -286,6 +640,8 @@ object Messages {
     private const val BYE = "bye"
     private const val PROFILE = "profile"
     private const val NOW = "now"
+    private const val CAMP = "camp"
+    private const val SIGNAL = "signal"
 }
 
 /** [text] trimmed and at most [max] characters, never cutting a character of two halves; null when blank. */

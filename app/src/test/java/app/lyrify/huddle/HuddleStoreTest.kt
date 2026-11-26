@@ -419,4 +419,23 @@ class HuddleStoreTest {
         }
         throw AssertionError("nothing thrown")
     }
+
+    @Test
+    fun `a backup keeps friends' wake-up addresses and levels, never this phone's own, and a song file's card without its key and token`() = runBlocking {
+        val push = "cXk1:APA91b" + "Qx_7-z".repeat(25)
+        val file = SongFile("audio-mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 8_400_000, 9, 1_700_259_200_000, key = "k".repeat(43), token = "t".repeat(43))
+        val state = full.copy(backupKey = null, friends = full.friends.map { it.copy(push = push, level = Messages.LEVEL) }, level = Messages.LEVEL, push = push.reversed())
+        val received = Received("m20", "f1", 9_000, Card(CardKind.SONG, listOf(lantern), file = file))
+        val sent = Sent("m21", "f2", 9_500, Card(CardKind.SONG, listOf(bell), file = file))
+        val log = history(listOf(received, sent))
+        assertEquals("the phone's own history keeps the file whole, to fetch it", received, log.card("m20"))
+        val back = HuddleBackup.open(HuddleBackup.seal(state, log, random)!!, CharArray(0))!!
+        assertEquals(state.friends, back.state.friends)
+        assertNull("this phone's own address stays on this phone", back.state.push)
+        assertEquals(Messages.LEVEL, back.state.level)
+        val bare = file.copy(key = null, token = null)
+        assertEquals(listOf(sent.copy(card = sent.card.copy(file = bare)), received.copy(card = received.card.copy(file = bare))), back.cards)
+        // In huddle.json the phone's own address stays, to tell friends only when it changes.
+        assertEquals(state, HuddleJson.decode(HuddleJson.encode(state)))
+    }
 }

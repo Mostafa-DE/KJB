@@ -110,6 +110,17 @@ class QueueStoreTest {
     }
 
     @Test
+    fun `a Camp's queue is stored as picked songs with a mark, so an older KJB keeps its songs`() {
+        val camp = QueueBook().play(listOf(song("Glass Steps"), song("Copper Moon", 4)), 0, QueueSource(SourceKind.CAMP, "camp-1", "Wren"), now = 5).book
+        val text = QueuesJson.encode(camp)
+        assertEquals(camp.copy(jumps = 0), QueuesJson.decode(text))
+        assertTrue(""""kind":"PICKED"""" in text)
+        val older = QueuesJson.decode(text.replace(Regex(""","?camp"?:true"""), ""))!!.current!!
+        assertEquals(SourceKind.PICKED, older.source.kind)
+        assertEquals(camp.current!!.items, older.items)
+    }
+
+    @Test
     fun `a queue from Not played is stored as picked songs with a mark, so an older KJB keeps its songs`() {
         val unplayed = QueueBook().play(listOf(song("Glass Steps"), song("Copper Moon", 4)), 0, QueueSource(SourceKind.NOT_PLAYED, "NOT_PLAYED", ""), now = 5).book
         val text = QueuesJson.encode(unplayed)

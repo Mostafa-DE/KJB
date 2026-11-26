@@ -144,7 +144,7 @@ private const val OPEN_PLAYER: Int = 1
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
     /** The service's parts: P2, A1, A3 and A4 each add one line here, in merge order. */
-    private val parts: List<ServicePart> = listOf(WidgetPart(), LockLyricsPart(), SleepPart(), ExtrasPart(), ButtonsPart(), ConnectPart(), OutputRoutesPart(), BookPart(), SuggestionsPart(), MoodPart())
+    private val parts: List<ServicePart> = listOf(WidgetPart(), LockLyricsPart(), SleepPart(), ExtrasPart(), ButtonsPart(), ConnectPart(), OutputRoutesPart(), BookPart(), SuggestionsPart(), MoodPart(), CampPart())
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO + logFailures)
@@ -239,13 +239,17 @@ class PlaybackService : MediaLibraryService() {
                     player.changed()
                 }
         }
-        // A book never repeats (books/BookPlayback.kt): its queue plays to its end whatever Repeat says.
+        // A book never repeats (books/BookPlayback.kt): its queue plays to its end whatever Repeat says. Nor does a live
+        // Camp's queue (CampPart): its songs follow the Camp.
         scope.launch {
-            combine(core.repeat, core.book.map { inBook(it.current) }.distinctUntilChanged()) { repeat, book -> if (book) Repeat.OFF else repeat }
+            combine(core.repeat, core.book.map { inBook(it.current) to (it.current?.source?.kind == SourceKind.CAMP) }.distinctUntilChanged(), CampPart.live) { repeat, (book, campQueue), live ->
+                if (book || campQueue && live) Repeat.OFF else repeat
+            }
                 .collect { engine.setRepeat(it); player.changed() }
         }
+        // A live Camp plays without Crossfade (CampPart).
         scope.launch {
-            settings.collect {
+            combine(settings, CampPart.live) { now, camp -> now.takeUnless { camp } ?: now.copy(audio = now.audio.copy(crossfadeSeconds = 0)) }.collect {
                 engine.setCrossfade(it.audio.crossfadeSeconds)
                 engine.setGapless(it.advanced.gaplessPlayback)
                 player.changed()

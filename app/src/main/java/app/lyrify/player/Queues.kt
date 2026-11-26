@@ -376,10 +376,11 @@ data class QueueBook(
      * still waiting right after it in their order, then every other song, before it or after it, in a random order (3.1;
      * before, the songs before it stayed above it); off, the order before comes back, with songs added meanwhile at the
      * end and Play next songs still waiting right after the current one. Off from Smart shuffle, its suggestions still to
-     * come leave first; one playing stays, right after the song that played before it.
+     * come leave first; one playing stays, right after the song that played before it. A Camp's queue keeps the Camp's
+     * order (spec 2.7).
      */
     fun toggleShuffle(random: Random): QueueBook {
-        val queue = current ?: return this
+        val queue = current?.takeIf { it.source.kind != SourceKind.CAMP } ?: return this
         val playing = queue.current ?: return this
         val currentUid = playing.uid
         val unshuffled = queue.unshuffled

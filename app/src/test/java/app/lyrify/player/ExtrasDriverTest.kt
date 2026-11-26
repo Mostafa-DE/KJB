@@ -105,6 +105,35 @@ class ExtrasDriverTest {
         assertEquals(1.25f, port.speed, 0f)
     }
 
+    @Test
+    fun `in a Camp the song plays at the Camp's speed, keeps no place and resumes none, and after it the song's own again`() = runTest {
+        val storage = MemoryStorage(SongState(usual = Speed(1.25f), places = mapOf(long.path to 300_000)))
+        val extras = PlayerExtras(storage, backgroundScope)
+        val port = FakeExtrasPort()
+        val campSpeed = kotlinx.coroutines.flow.MutableStateFlow<Speed?>(Speed(0.98f))
+        val driver = ExtrasDriver(port, extras, songs::get, campSpeed = campSpeed) { RememberPlace.ALL_SONGS }
+        backgroundScope.launch { driver.run() }
+        runCurrent()
+        port.index = 0
+        port.positionMs = 0
+        port.durationMs = long.durationMs
+        driver.songStarted(long.uid, lap = false, natural = false)
+        runCurrent()
+        assertEquals(0.98f, port.speed, 0f)
+        assertTrue("the Camp's place, not the song's own", port.seeks.isEmpty())
+        port.positionMs = 600_000
+        driver.playingChanged(false)
+        runCurrent()
+        assertEquals(300_000L, extras.state.value.places[long.path])
+        // The drift loop's speed applies at once; the Camp over, the usual speed.
+        campSpeed.value = Speed(1.04f)
+        runCurrent()
+        assertEquals(1.04f, port.speed, 0f)
+        campSpeed.value = null
+        runCurrent()
+        assertEquals(1.25f, port.speed, 0f)
+    }
+
     // Speeds
 
     @Test

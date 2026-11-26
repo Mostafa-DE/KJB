@@ -448,6 +448,11 @@ class ExtrasDriver(
     private val songOf: (Long) -> Playing?,
     /** The speed of the book playing, null while music plays: a book plays at its own speed (books/BookPlayback.kt). */
     private val bookSpeed: Flow<Speed?> = flowOf(null),
+    /**
+     * A live Camp's speed, the drift loop's (player/CampPart.kt), null outside one: the Camp's songs play at it, never
+     * loop a part, and neither keep nor resume a place of their own (spec 2.7).
+     */
+    private val campSpeed: Flow<Speed?> = flowOf(null),
     private val mode: () -> RememberPlace,
 ) {
     private var current: Playing? = null
@@ -457,9 +462,13 @@ class ExtrasDriver(
     private val path = MutableStateFlow<String?>(null)
     private val playing = MutableStateFlow(false)
 
+    /** A Camp is live ([campSpeed]). */
+    private var inCamp = false
+
     /** Runs until cancelled. */
     suspend fun run() = coroutineScope {
-        launch { combine(path, extras.state, bookSpeed) { song, state, book -> book ?: state.speedOf(song) }.distinctUntilChanged().collect { port.setSpeed(it.speed, it.pitch) } }
+        launch { campSpeed.collect { inCamp = it != null } }
+        launch { combine(path, extras.state, bookSpeed, campSpeed) { song, state, book, camp -> camp ?: book ?: state.speedOf(song) }.distinctUntilChanged().collect { port.setSpeed(it.speed, it.pitch) } }
         // A part set or moved while its song plays takes the player into it; the loop runs while the song plays.
         val part = combine(path, extras.state.map { it.part }.distinctUntilChanged()) { song, part -> part?.takeIf { it.path == song } }
         launch {
@@ -468,7 +477,7 @@ class ExtrasDriver(
             }
         }
         launch {
-            combine(part, playing) { on, playing -> on.takeIf { playing } }.collectLatest { looping ->
+            combine(part, playing, campSpeed) { on, playing, camp -> on.takeIf { playing && camp == null } }.collectLatest { looping ->
                 if (looping == null) return@collectLatest
                 while (true) {
                     loopTo(looping, port.positionMs)?.let { port.seek(port.index, it) }
@@ -513,8 +522,9 @@ class ExtrasDriver(
         val jump = extras.jumpingTo == song.path
         extras.jumpingTo = null
         // Not a new play: a lap, a bookmark's jump, a park at the start, or a song held by its part. A book's part
-        // starts where its book's place says (books/BookPlayback.kt), never at a place of its own.
-        if (lap || jump || parked || song.inBook || extras.state.value.part?.path == song.path) return
+        // starts where its book's place says (books/BookPlayback.kt), a Camp's song at the Camp's place, never at a place
+        // of its own.
+        if (lap || jump || parked || song.inBook || inCamp || extras.state.value.part?.path == song.path) return
         val kept = extras.state.value.places[song.path] ?: return
         // Come in at its place already (crossfade loads the next song there): nothing to move, only the toast.
         if (natural && startedAtPlace(mode(), song.durationMs, kept, port.positionMs)) return extras.say(ExtrasSaid.Resumed(song.path, kept))
@@ -553,7 +563,7 @@ class ExtrasDriver(
 
     /** The place of [song] left at [positionMs], or none, when that changes anything; never for a book's part. */
     private fun keep(song: Playing, positionMs: Long) {
-        if (song.inBook) return
+        if (song.inBook || inCamp) return
         val place = placeToKeep(mode(), song.durationMs, positionMs)
         if (extras.state.value.places[song.path] != place) extras.change { it.withPlace(song.song, place) }
     }
@@ -617,7 +627,7 @@ class ExtrasPart : ServicePart {
         val library = LibraryGraph.repository(service).state
         val settings = Lyrify.settings(service).settings.stateIn(scope, SharingStarted.Eagerly, Settings())
         val books = bookSpeeds(core, library, BooksGraph.store(service))
-        val made = ExtrasDriver(EngineExtras(engine), PlayerExtras.of(service), { uid -> playingOf(uid, core, library, engine) }, books) { settings.value.playback.rememberPlace }
+        val made = ExtrasDriver(EngineExtras(engine), PlayerExtras.of(service), { uid -> playingOf(uid, core, library, engine) }, books, CampPart.speed) { settings.value.playback.rememberPlace }
         driver = made
         engine.addListener(object : EngineListener {
             override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) = made.songStarted(uid, lap, natural)

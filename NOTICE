@@ -76,8 +76,13 @@ Third-party software and assets built into the app (player, screens and storage)
 - JSpecify 1.0.0 (https://github.com/jspecify/jspecify), Apache License 2.0, Copyright The JSpecify Authors.
 - Coil 3.6.3 (io.coil-kt.coil3:coil-compose, https://github.com/coil-kt/coil), Apache License 2.0,
   Copyright 2026 Coil Contributors. Loads song covers from the phone; no network use.
-- Okio 3.18.1 (https://github.com/square/okio), Apache License 2.0, Copyright Square, Inc. Brought in by Coil and
-  DataStore.
+- Okio 3.18.1 (https://github.com/square/okio), Apache License 2.0, Copyright Square, Inc. Brought in by Coil,
+  DataStore and OkHttp.
+- OkHttp 5.5.1 (com.squareup.okhttp3:okhttp, https://github.com/square/okhttp), Apache License 2.0, Copyright Square,
+  Inc. Huddle's live link to its server (a WebSocket).
+- The Public Suffix List (https://publicsuffix.org), as OkHttp compiles it into its assets/PublicSuffixDatabase.list,
+  Mozilla Public License 2.0 (mpl-2.0.txt), from the Public Suffix List contributors. Its source form is
+  https://publicsuffix.org/list/public_suffix_list.dat. Brought in by OkHttp.
 - Guava 33.3.1-android and failureaccess 1.0.2 (https://github.com/google/guava), Apache License 2.0, Copyright The
   Guava Authors. Brought in by Media3.
 - Accompanist Drawable Painter 0.37.3 (https://github.com/google/accompanist), Apache License 2.0, Copyright The

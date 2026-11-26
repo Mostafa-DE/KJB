@@ -280,4 +280,6 @@
     <string name="huddle_delete_history_title">Delete your history with %1$s?</string>
     <string name="huddle_delete_history_text">Every song and note between you, and what they played, goes from this phone. You can\'t undo this.</string>
     <string name="huddle_history_deleted">Deleted your history with %1$s</string>
+    <!-- Camp (lane A3, KJB 4.2): a member's queue of the Camp they listen along to, "Wren's Camp". -->
+    <string name="camp_queue">%1$s\'s Camp</string>
 </resources>
