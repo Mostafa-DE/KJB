@@ -631,14 +631,13 @@ class SongFiles(
      * song's card alone at once; the others theirs once the upload is done, or at once for a Camp.
      */
     suspend fun send(song: Song, friendIds: List<String>, note: String? = null, campId: String? = null): SendAnswer =
-        if (song.sizeBytes > Messages.FILE_MAX_BYTES) SendAnswer.TOO_BIG else send(song.path, Messages.song(song), friendIds, note, campId)
+        if (song.sizeBytes > Messages.FILE_MAX_BYTES) SendAnswer.TOO_BIG else send(song.path, Messages.song(song), friends.friends().filter { it.id in friendIds }, note, campId)
 
     /** A Camp's send ([Camp]'s files): [song] of the library to [friendIds]; false when it did not go. */
     suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean =
         phone.song(song)?.let { send(it, friendIds, campId = campId) } == SendAnswer.SENT
 
-    private suspend fun send(path: String, song: CardSong, friendIds: List<String>, note: String?, campId: String?): SendAnswer {
-        val all = friends.friends().filter { it.id in friendIds }
+    private suspend fun send(path: String, song: CardSong, all: List<Friend>, note: String?, campId: String?): SendAnswer {
         val card = Card(CardKind.SONG, listOf(song), note = clip(note, Messages.NOTE_MAX))
         // An older KJB reads no file: the song's card alone.
         all.filter { it.level < Messages.LEVEL }.forEach { friends.send(it.id, card) }
@@ -821,10 +820,15 @@ class SongFiles(
                 val song = message.card.songs.single()
                 var added = false
                 change { book ->
-                    if (book.incoming.any { it.fileId == file.fileId }) return@change book
-                    added = true
-                    // The friend's copy asked for ([getCopy]) came: from now on the card follows its file.
-                    book.copy(incoming = book.incoming + IncomingFile(file.fileId, friend.id, song, file, stage, at = clock()), wants = book.wants.filterNot { it.friendId == friend.id && it.song == song })
+                    val had = book.incoming.firstOrNull { it.fileId == file.fileId }
+                    // The friend's copy asked for ([getCopy]) came: from now on the card follows its file. Their phone grants
+                    // the same file again for a newer ask: that ask is answered too, and a copy that failed or found no room
+                    // is fetched again.
+                    if (had != null && book.wants.none { it.friendId == friend.id && it.song == song && it.at > had.at }) return@change book
+                    added = had == null || had.stage == FileStage.FAILED || had.stage == FileStage.NO_ROOM
+                    val wants = book.wants.filterNot { it.friendId == friend.id && it.song == song }
+                    if (!added) return@change book.copy(wants = wants)
+                    book.copy(incoming = book.incoming.filterNot { it.fileId == file.fileId } + IncomingFile(file.fileId, friend.id, song, file, stage, at = clock()), wants = wants)
                 }
                 if (added && stage == FileStage.WAITING) phone.receiveLater(file.fileId, phone.wifiOnly())
             }
@@ -854,9 +858,10 @@ class SongFiles(
      * as an ask on the Huddle page. With no copy, or none that can go, the friend's card says it is not here.
      */
     private suspend fun answer(friend: Friend, song: CardSong) {
-        val copy = copyOf(song)
+        // A library that could not be read is not one without the song: the owner's Send tries again.
+        val copy = copyOf(song, phone.songs() ?: return keep(ResendAsk(friend.id, song, hash = null, fileId = null, at = clock())))
         if (copy != null && phone.askFirst()) return keep(ResendAsk(friend.id, song, hash = null, fileId = null, at = clock()))
-        when (copy?.let { send(it.path, song, listOf(friend.id), note = null, campId = null) }) {
+        when (copy?.let { send(it.path, song, listOf(asker(friend)), note = null, campId = null) }) {
             SendAnswer.SENT -> Unit
             SendAnswer.REFUSED, SendAnswer.NO_ANSWER -> keep(ResendAsk(friend.id, song, hash = null, fileId = null, at = clock()))
             null, SendAnswer.TOO_BIG, SendAnswer.NOT_READ -> friends.post(friend.id, wake = false) { id, at -> Message.CampSignal(id, at, campId = null, type = CampSignalType.NOT_HERE, song = song) }
@@ -867,10 +872,14 @@ class SongFiles(
      * This phone's copy of a friend's [song]: only one that is it for sure ([CardMatcher], [Match.Found]: a remaster or an
      * edition aside), the kjb folder's of several (item 139); never a loose match.
      */
-    private suspend fun copyOf(song: CardSong): Song? {
-        val songs = phone.songs().orEmpty()
-        return withContext(Dispatchers.Default) { (CardMatcher(songs).match(song) as? Match.Found)?.song }
-    }
+    private suspend fun copyOf(song: CardSong, songs: List<Song>): Song? =
+        withContext(Dispatchers.Default) { (CardMatcher(songs).match(song) as? Match.Found)?.song }
+
+    /**
+     * [friend] as their ask (a WANT or a RESEND) tells: only KJB 4.2 or later asks, so their song file goes even while
+     * their profile with that level has not come yet.
+     */
+    private fun asker(friend: Friend): Friend = friend.copy(level = maxOf(friend.level, Messages.LEVEL))
 
     /**
      * The download of [fileId] (its background job): the records not here, then the hash, the save and the ack. Retry
@@ -1052,7 +1061,7 @@ class SongFiles(
     }
 
     /** Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. Send then sends it. */
-    suspend fun canSend(ask: ResendAsk): Boolean = if (ask.fileId == null) copyOf(ask.song) != null else sentFor(ask) != null
+    suspend fun canSend(ask: ResendAsk): Boolean = if (ask.fileId == null) phone.songs()?.let { copyOf(ask.song, it) } != null else sentFor(ask) != null
 
     private suspend fun sentFor(ask: ResendAsk): SentFile? {
         val sent = book().sent.filter { it.fileId == ask.fileId || it.hash == ask.hash }
@@ -1064,10 +1073,11 @@ class SongFiles(
      * phone's copy as the card names it); the ask goes.
      */
     suspend fun sendAgain(ask: ResendAsk): Boolean {
+        val to = friends.friends().filter { it.id == ask.friendId }.map(::asker)
         val answer = if (ask.fileId == null) {
-            copyOf(ask.song)?.let { send(it.path, ask.song, listOf(ask.friendId), note = null, campId = null) }
+            phone.songs()?.let { copyOf(ask.song, it) }?.let { send(it.path, ask.song, to, note = null, campId = null) }
         } else {
-            sentFor(ask)?.let { send(it.path, it.song, listOf(ask.friendId), note = null, campId = null) }
+            sentFor(ask)?.let { send(it.path, it.song, to, note = null, campId = null) }
         }
         if (answer == SendAnswer.SENT) dismiss(ask)
         return answer == SendAnswer.SENT

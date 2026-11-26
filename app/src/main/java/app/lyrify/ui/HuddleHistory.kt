@@ -349,6 +349,13 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                                     is Match.Found, null -> null
                                 },
                                 status,
+                                // What a tap does: their phone's copy, or YouTube.
+                                when {
+                                    match != Match.Missing -> null
+                                    copy?.offered == true -> stringResource(R.string.huddle_get_copy, name)
+                                    copy == null || copy == CopyState.NotHere -> stringResource(R.string.huddle_find_youtube)
+                                    else -> null
+                                },
                             ).joinToString(", "),
                             lead = { FriendArt((match as? Match.Found)?.song ?: (match as? Match.Maybe)?.song, color, 48.dp, RoundedCornerShape(12.dp)) },
                             trailing = {

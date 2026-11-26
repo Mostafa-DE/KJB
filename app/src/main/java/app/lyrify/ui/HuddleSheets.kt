@@ -391,10 +391,11 @@ private fun ReceivedSheet(
                         modifier = Modifier.fillMaxWidth(),
                         icon = R.drawable.ic_send,
                     )
-                    // Asked, on its way, or saved and not in the library yet: nothing to play until it is.
-                    arriving?.stage in setOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED) || copy == CopyState.Asked ->
+                    // On its way, or saved and not in the library yet: nothing to play until it is.
+                    arriving?.stage in setOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED) ->
                         LyrifyButton(stringResource(R.string.huddle_play), onClick = {}, modifier = Modifier.fillMaxWidth(), enabled = false)
-                    // Not here: their phone sends its copy (item 140), again after one that failed or found no room.
+                    // Not here: their phone sends its copy (item 140), again after one that failed or found no room, or an ask
+                    // with no answer yet.
                     match != null && copy?.offered == true -> LyrifyButton(
                         stringResource(R.string.huddle_get_copy, from),
                         onClick = { scope.launch { if (files.getCopy(kept.friend, song)) toasts.show(resources.getString(R.string.huddle_copy_asked, from)) else toasts.say(resources, R.string.huddle_no_answer) } },
@@ -483,13 +484,11 @@ private fun ReceivedSheet(
                     said = said[at],
                     status = copy?.takeIf { it != CopyState.Offer }?.let { copyWords(it, from, wifiOnly) },
                     onAsk = { asking = at },
-                    onGetIt = when {
-                        copy?.offered == true -> {
-                            { scope.launch { if (files.getCopy(kept.friend, song)) toasts.show(resources.getString(R.string.huddle_copy_asked, from)) else toasts.say(resources, R.string.huddle_no_answer) } }
+                    getIt = when {
+                        copy?.offered == true -> R.string.huddle_get_it to {
+                            scope.launch { if (files.getCopy(kept.friend, song)) toasts.show(resources.getString(R.string.huddle_copy_asked, from)) else toasts.say(resources, R.string.huddle_no_answer) }
                         }
-                        copy == null || copy == CopyState.NotHere -> {
-                            { onYouTube(song) }
-                        }
+                        copy == null || copy == CopyState.NotHere -> R.string.huddle_find_youtube to { onYouTube(song) }
                         else -> null
                     },
                 )
@@ -589,10 +588,11 @@ internal fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String
 /**
  * A song of an album or playlist a friend sent: how it was found here (an icon, read by TalkBack with the song), its title
  * and artist, its length under them with where their copy is ([status], item 140), and what to do: "Is this it?" for a
- * loose match not answered yet, Get it for one not here (none while their copy is asked for or on its way).
+ * loose match not answered yet, or [getIt]'s words and tap for one not here: Get it from their phone (again while an ask
+ * has no answer), Find on YouTube where their phone cannot help, none while their copy is on its way.
  */
 @Composable
-private fun CardSongRow(song: CardSong, match: Match?, said: Boolean?, status: String?, onAsk: () -> Unit, onGetIt: (() -> Unit)?) {
+private fun CardSongRow(song: CardSong, match: Match?, said: Boolean?, status: String?, onAsk: () -> Unit, getIt: Pair<Int, () -> Unit>?) {
     val colors = MaterialTheme.colorScheme
     val here = match is Match.Found || (match is Match.Maybe && said == true)
     val unsure = match is Match.Maybe && said == null
@@ -619,7 +619,7 @@ private fun CardSongRow(song: CardSong, match: Match?, said: Boolean?, status: S
         }
         when {
             unsure -> LyrifyButton(stringResource(R.string.huddle_maybe_title), onClick = onAsk, kind = ButtonKind.GHOST, compact = true)
-            match != null && !here && onGetIt != null -> LyrifyButton(stringResource(R.string.huddle_get_it), onClick = onGetIt, kind = ButtonKind.GHOST, compact = true)
+            match != null && !here && getIt != null -> LyrifyButton(stringResource(getIt.first), onClick = getIt.second, kind = ButtonKind.GHOST, compact = true)
         }
     }
 }

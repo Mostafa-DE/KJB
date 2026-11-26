@@ -493,11 +493,11 @@ class SongFilesTest {
         assertEquals(FileStep.DONE, files.upload(fileId))
         assertEquals(fileId, owner.friends.cards.single().second.file!!.fileId)
 
-        // Ask me before sending: Send is the same.
+        // Ask me before sending: Send is the same, the file sent a moment ago granted again.
         owner.phone.askFirst = true
-        files.received(older, Message.CampSignal("w2", 1_000, null, CampSignalType.WANT, song = bell))
+        files.received(older, Message.CampSignal("w2", 1_000, null, CampSignalType.WANT, song = lantern))
         assertTrue(files.sendAgain(files.asks.value.single()))
-        assertEquals(2, server.files.size)
+        assertEquals(listOf(fileId, fileId), owner.friends.cards.map { it.second.file?.fileId })
     }
 
     @Test

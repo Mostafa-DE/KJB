@@ -254,8 +254,11 @@ sealed interface CopyState {
     /** Their copy: on its way, saved, or not to be had ([IncomingFile.stage]). */
     data class File(val file: IncomingFile) : CopyState
 
-    /** Whether Get <name>'s copy is offered: never asked, or their copy failed, found no room or expired. */
-    val offered: Boolean get() = this == Offer || (this is File && file.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.EXPIRED))
+    /**
+     * Whether Get <name>'s copy is offered: never asked, asked with no answer yet (Not now on their phone tells nothing),
+     * or their copy failed, found no room or expired.
+     */
+    val offered: Boolean get() = this == Offer || this == Asked || (this is File && file.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.EXPIRED))
 }
 
 /**
