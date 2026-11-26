@@ -259,6 +259,12 @@ interface RecordSource {
      * or -1 at the end. Blocks for a record not here yet; IOException when it does not come in time.
      */
     fun read(position: Long, into: ByteArray, offset: Int, length: Int): Int
+
+    /** A reader opened it ([app.lyrify.player.ReceivedFileDataSource.open]). */
+    fun hold()
+
+    /** That reader let go of it ([app.lyrify.player.ReceivedFileDataSource.close]). */
+    fun release()
 }
 
 /**
@@ -400,6 +406,10 @@ class Arrival(private val part: File, override val size: Long, private val keep:
             return count
         }
     }
+
+    override fun hold() = Unit
+
+    override fun release() = Unit
 
     /** Lets go of the file (a window's records too); the files on disk stay. */
     fun close() = lock.withLock {

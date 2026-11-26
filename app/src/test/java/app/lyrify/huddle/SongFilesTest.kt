@@ -42,6 +42,7 @@ class SongFilesTest {
     private val wren = friend("f-wren", "Wren")
     private val juniper = friend("f-juniper", "Juniper")
     private val rook = friend("f-rook", "Rook", level = 1)
+    private val robin = friend("f-robin", "Robin")
 
     // The sealed format
 
@@ -153,6 +154,70 @@ class SongFilesTest {
         assertEquals(FileStep.DONE, again.receive(fileId))
         assertEquals("only the third part's records", setOf(2), server.gets.map { it.part }.toSet())
         assertArrayEquals(bytes, File(again.incoming.value.getValue(fileId).saved!!).readBytes())
+    }
+
+
+    @Test
+    fun `a download stopped half way needs room only for the records it lacks`() = runTest {
+        val bytes = Random(17).nextBytes(3 * Messages.FILE_PART_BYTES.toInt() - 1_000)
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, bytes, backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        server.getsLeft = 2
+        assertEquals(FileStep.RETRY, files.receive(fileId))
+        server.getsLeft = Int.MAX_VALUE
+        // Two thirds of it are on the disk already: room for the third is enough.
+        receiver.phone.free = bytes.size.toLong() / 2
+
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        assertEquals(FileStage.SAVED, files.incoming.value.getValue(fileId).stage)
+    }
+
+    @Test
+    fun `a song still uploading whose links do not come once is tried again, never called expired`() = runTest {
+        val bytes = Random(18).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99)
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val song = sender.song(bytes)
+        sender.phone.library += song
+        sender.files(backgroundScope).send(song.ref, listOf(wren.id), campId = "k".repeat(22))
+        val file = sender.friends.cards.single().second.file!!
+        // Only the first part is up when the friend starts.
+        server.putsLeft = 1
+        sender.files(backgroundScope).upload(file.fileId)
+
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(Messages.song(song)), file = file.copy(campId = null))))
+        // The first links come; the ones asked for after the missing part's 404 do not.
+        server.downloadsLeft = 1
+
+        assertEquals(FileStep.RETRY, files.receive(file.fileId))
+        assertEquals(FileStage.RECEIVING, files.incoming.value.getValue(file.fileId).stage)
+    }
+
+    @Test
+    fun `an ack that did not go keeps its token and goes at the next run`() = runTest {
+        val bytes = Random(19).nextBytes(200_000)
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, bytes, backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        server.acksLeft = 0
+
+        assertEquals("saved, the ack still to go", FileStep.RETRY, files.receive(fileId))
+        assertEquals(FileStage.SAVED, files.incoming.value.getValue(fileId).stage)
+        assertNotNull(files.incoming.value.getValue(fileId).file.token)
+        assertTrue(fileId in server.files)
+
+        server.acksLeft = Int.MAX_VALUE
+        assertEquals(FileStep.DONE, receiver.files(backgroundScope).receive(fileId))
+        assertTrue("every recipient has it: the file ends", fileId !in server.files)
+        assertNull(receiver.files(backgroundScope).incoming.value.getValue(fileId).file.token)
+        assertEquals(1, receiver.phone.saves.size)
     }
 
     @Test
@@ -279,6 +344,27 @@ class SongFilesTest {
         assertTrue(card.file.token != sender.friends.cards.first().second.file?.token)
     }
 
+
+    @Test
+    fun `a file that ends on the server during its grants goes anew to every friend asked`() = runTest {
+        val bytes = Random(20).nextBytes(300_000)
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren, juniper, robin))
+        val song = sender.song(bytes)
+        val files = sender.files(backgroundScope)
+        files.send(song, listOf(wren.id))
+        files.upload(server.files.keys.single())
+        // Juniper's grant goes; the file ends before Robin's.
+        server.grantsLeft = 1
+
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(juniper.id, robin.id)))
+        assertEquals(2, server.calls.count { it == "create" })
+        val fresh = server.files.keys.last()
+        assertEquals("both friends on the new file", 2, server.files.getValue(fresh).tokens.size)
+        assertEquals(FileStep.DONE, files.upload(fresh))
+        assertEquals(setOf(juniper.id, robin.id), sender.friends.cards.filter { it.second.file?.fileId == fresh }.map { it.first }.toSet())
+    }
+
     // Expiry
 
     @Test
@@ -386,14 +472,62 @@ class SongFilesTest {
             var at = 0
             while (at < read.size) at += source.read(at.toLong(), read, at, minOf(10_000, read.size - at)).also { assertTrue(it > 0) }
             assertArrayEquals(bytes, read)
+            // Every record came once; a seek back to records the window let go fetches them again.
+            val again = ByteArray(1_000)
+            val back = try {
+                source.read(0, again, 0, again.size)
+            } catch (_: IOException) {
+                -1
+            }
+            assertEquals("a seek back reads again", again.size, back)
+            assertArrayEquals(bytes.copyOfRange(0, again.size), again)
             assertTrue("never more than the window in memory", (source as Arrival).mostHeld <= 8)
             assertEquals(emptyList<String>(), receiver.dir.list().orEmpty().toList())
             assertTrue(receiver.phone.saves.isEmpty())
             assertNull("nothing in the book: a stream is never kept", files.incoming.value[file.fileId])
+            assertTrue("no ack while the Camp may still seek in it", server.calls.none { it.startsWith("ack") })
 
             files.played(file.hash)
             assertNull(files.playable(file.hash))
             assertNull(files.source(file.fileId))
+            withTimeout(5_000) {
+                while (server.calls.none { it == "ack ${file.fileId}" }) kotlinx.coroutines.delay(10)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a Camp song streamed through the cache goes on after the network was gone a while`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val sender = Side("sender", server, listOf(wren))
+            val song = sender.song(Random(22).nextBytes(Messages.FILE_PART_BYTES.toInt() + 99))
+            sender.phone.library += song
+            sender.files(scope).send(song.ref, listOf(wren.id), campId = "k".repeat(22))
+            val file = sender.friends.cards.single().second.file!!
+            sender.files(scope).upload(file.fileId)
+
+            val receiver = Side("receiver", server, listOf(juniper))
+            receiver.phone.room = false
+            val files = receiver.files(scope, windowRecords = 8)
+            // No network: the range and its 3 tries again go unanswered.
+            server.getsLeft = 0
+            files.fetch(file, keep = false)
+            withTimeout(5_000) {
+                while (server.getsLeft > -4) kotlinx.coroutines.delay(5)
+            }
+            server.getsLeft = Int.MAX_VALUE
+
+            var ref: SongRef? = null
+            val until = System.currentTimeMillis() + 3_000
+            while (ref == null && System.currentTimeMillis() < until) {
+                ref = files.playable(file.hash)
+                kotlinx.coroutines.delay(10)
+            }
+            assertNotNull("the stream tried again once the network came back", ref)
         } finally {
             scope.cancel()
         }
@@ -469,6 +603,38 @@ class SongFilesTest {
         assertEquals(-1, arrival.read(bytes.size.toLong(), into, 0, 10))
     }
 
+    @Test
+    fun `a part deleted while the player reads it goes once the player lets go, and a saved song's reader closes its file`() {
+        val bytes = Random(21).nextBytes(2 * FileSeal.RECORD_BYTES + 10)
+        val part = File(folder.newFolder("held"), "x.mp3")
+        val arrival = Arrival(part, bytes.size.toLong(), keep = true, waitMs = 1_000)
+        (0 until arrival.records).forEach { arrival.put(it, bytes.copyOfRange(it * FileSeal.RECORD_BYTES, minOf(bytes.size, (it + 1) * FileSeal.RECORD_BYTES))) }
+        arrival.keepMap()
+        arrival.hold()
+        // Saved meanwhile: the part goes, but not under the player.
+        arrival.delete()
+        assertTrue("kept while it is read", part.exists())
+        val into = ByteArray(100)
+        assertEquals(100, arrival.read(FileSeal.RECORD_BYTES + 1L, into, 0, 100))
+        assertArrayEquals(bytes.copyOfRange(FileSeal.RECORD_BYTES + 1, FileSeal.RECORD_BYTES + 101), into)
+        arrival.release()
+        assertFalse(part.exists())
+        assertFalse(File(part.path + ".got").exists())
+
+        // A saved song, opened and let go again and again (each seek): its file is closed each time.
+        val saved = File(part.parentFile, "saved.mp3").apply { writeBytes(bytes) }
+        fun open() = File("/proc/self/fd").list().orEmpty().size
+        val before = open()
+        repeat(20) {
+            Arrival(saved, bytes.size.toLong(), keep = true, waitMs = 1_000, whole = true).apply {
+                hold()
+                read(0, into, 0, 10)
+                release()
+            }
+        }
+        assertTrue("no file left open", open() < before + 5)
+    }
+
     // Helpers
 
     /** A song file sent and uploaded by a sender: its id and the card a friend gets. */
@@ -538,6 +704,7 @@ class SongFilesTest {
         var wrongHash = false
         var saveFails = false
         var room = true
+        var free = Long.MAX_VALUE
         var wifiOnly = false
         val library = ArrayList<Song>()
         val saves = ArrayList<String>()
@@ -556,7 +723,7 @@ class SongFilesTest {
             return to.path
         }
 
-        override fun room(size: Long): Boolean = room
+        override fun room(size: Long): Boolean = room && size <= free
 
         override fun receiveLater(fileId: String, wifiOnly: Boolean) {
             receives += fileId to wifiOnly
@@ -574,8 +741,8 @@ class SongFilesTest {
     /**
      * Huddle's server's song files and its bucket, as huddle-server/API.md has them: links name `f/<file>/<nnnn>`, a PUT
      * stores a part, a GET reads a range of one (404 until it is there), `done` lists the parts missing with new links,
-     * an ack by every recipient ends the file. [getsLeft] and [putsLeft] answer nothing past them (no network); [tamper]
-     * changes what a GET reads.
+     * an ack by every recipient ends the file. [getsLeft], [putsLeft], [downloadsLeft] and [acksLeft] answer nothing past
+     * them (no network); past [grantsLeft] the file ended in between; [tamper] changes what a GET reads.
      */
     private class FakeFiles(private val clock: () -> Long) : FileServer, Bucket {
         class Stored(val owner: String, val size: Long, val parts: Int, val expiresAt: Long, val tokens: MutableSet<String>, val acked: MutableSet<String> = HashSet(), var complete: Boolean = false)
@@ -589,6 +756,9 @@ class SongFilesTest {
         val gets = ArrayList<Get>()
         var getsLeft = Int.MAX_VALUE
         var putsLeft = Int.MAX_VALUE
+        var downloadsLeft = Int.MAX_VALUE
+        var acksLeft = Int.MAX_VALUE
+        var grantsLeft = Int.MAX_VALUE
         var tamper: (String, ByteArray) -> ByteArray = { _, part -> part }
 
         fun expire() {
@@ -609,6 +779,7 @@ class SongFilesTest {
 
         override suspend fun grantFile(owner: String, file: String, recipient: FileRecipient): FileGrant {
             calls += "grant"
+            if (grantsLeft-- <= 0) expireOne(file)
             val stored = files[file]?.takeIf { it.owner == owner } ?: return FileGrant.GONE
             stored.tokens += recipient.token
             return FileGrant.GRANTED
@@ -625,12 +796,14 @@ class SongFilesTest {
 
         override suspend fun downloadFile(file: String, token: String): FileLinks {
             calls += "download"
+            if (downloadsLeft-- <= 0) return FileLinks.NoAnswer
             val stored = files[file]?.takeIf { token in it.tokens && clock() < it.expiresAt } ?: return FileLinks.Gone
             return FileLinks.Ready(stored.size, stored.parts, stored.expiresAt, stored.complete, links(file, (0 until stored.parts).toList(), "get"))
         }
 
         override suspend fun ackFile(file: String, token: String): Boolean {
             calls += "ack $file"
+            if (acksLeft-- <= 0) return false
             val stored = files[file] ?: return true
             if (token in stored.tokens) stored.acked += token
             if (stored.acked == stored.tokens) expireOne(file)
