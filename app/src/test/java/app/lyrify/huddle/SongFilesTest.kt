@@ -459,6 +459,27 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a copy sent before is granted for the ask, and its card still names the song as the asker's card does`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val owner = Side("owner", server, listOf(wren, robin))
+        val song = owner.song(Random(25).nextBytes(110_000))
+        owner.phone.library += song
+        val answering = owner.files(backgroundScope)
+        // Sent to another friend before, under its own tags: the same file is granted, not uploaded again.
+        assertEquals(SendAnswer.SENT, answering.send(song, listOf(robin.id)))
+        val fileId = server.files.keys.single()
+        assertEquals(FileStep.DONE, answering.upload(fileId))
+        // The asker's card names a remaster of it: the same song for sure.
+        val remaster = lantern.copy(album = "Harbour Glass (2015 Remaster)")
+        answering.received(wren, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = remaster))
+        assertEquals("granted, not a new file", listOf(fileId), server.files.keys.toList())
+        val (to, card) = owner.friends.cards.last()
+        assertEquals(wren.id, to)
+        assertEquals(fileId, card.file!!.fileId)
+        assertEquals(listOf(remaster), card.songs)
+    }
+
+    @Test
     fun `with Ask me before sending a friend's ask waits on the Huddle page, Send sends it and Not now lets it go`() = runTest {
         val server = FakeFiles { 1_000L }
         val owner = Side("owner", server, listOf(wren))
