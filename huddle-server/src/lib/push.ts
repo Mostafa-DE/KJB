@@ -21,48 +21,57 @@ const accessTokenSchema = z.object({ access_token: z.string().min(1), expires_in
 /** Where an FCM error names its cause, as `UNREGISTERED` for an app that is gone from the phone. */
 const fcmErrorSchema = z.object({ error: z.object({ details: z.array(z.object({ errorCode: z.string().optional() })) }) })
 
-/** The access token, for the service account it was made for, until it is fetched again. */
-let access: { config: string; token: string; refreshAt: number } | undefined
+/** The access token, for the service account it was made for, and when Google stops taking it. */
+let access: { config: string; token: string; expiresAt: number } | undefined
 let accessFetch: Promise<string | undefined> | undefined
 
 /**
  * Google's access token for FCM: kept until 5 minutes before it expires, else fetched once for every wake-up waiting
- * on it, with a JWT this server signs (RS256, an hour long) for the service account. Undefined when Google refuses.
+ * on it, with a JWT this server signs (RS256, an hour long) for the service account. When that fails, the token before
+ * serves until its own expiry; undefined without one.
  */
 async function accessToken(config: string, account: z.output<typeof serviceAccountSchema>) {
-  if (access?.config === config && Date.now() < access.refreshAt) return access.token
+  const held = access?.config === config ? access : undefined
+  if (held && Date.now() < held.expiresAt - LIMITS.pushTokenMarginMs) return held.token
   accessFetch ??= (async () => {
-    const issuedAt = Math.floor(Date.now() / 1000)
-    const unsigned = [
-      { alg: "RS256", typ: "JWT" },
-      {
-        iss: account.client_email,
-        scope: "https://www.googleapis.com/auth/firebase.messaging",
-        aud: account.token_uri,
-        iat: issuedAt,
-        exp: issuedAt + 3600,
-      },
-    ]
-      .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
-      .join(".")
-    const signature = sign("sha256", Buffer.from(unsigned), account.private_key).toString("base64url")
-    const response = await fetch(account.token_uri, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${unsigned}.${signature}` }),
-      signal: AbortSignal.timeout(LIMITS.pushWaitMs),
-    })
-    if (!response.ok) {
-      console.error("huddle: wake-up access token refused:", response.status)
+    try {
+      const issuedAt = Math.floor(Date.now() / 1000)
+      const unsigned = [
+        { alg: "RS256", typ: "JWT" },
+        {
+          iss: account.client_email,
+          scope: "https://www.googleapis.com/auth/firebase.messaging",
+          aud: account.token_uri,
+          iat: issuedAt,
+          exp: issuedAt + 3600,
+        },
+      ]
+        .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
+        .join(".")
+      const signature = sign("sha256", Buffer.from(unsigned), account.private_key).toString("base64url")
+      const response = await fetch(account.token_uri, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${unsigned}.${signature}` }),
+        signal: AbortSignal.timeout(LIMITS.pushWaitMs),
+      })
+      if (!response.ok) {
+        // Read nothing, but free the connection now rather than at garbage collection.
+        await response.body?.cancel()
+        console.error("huddle: wake-up access token refused:", response.status)
+        return undefined
+      }
+      const granted = accessTokenSchema.parse(await response.json())
+      access = { config, token: granted.access_token, expiresAt: Date.now() + granted.expires_in * 1000 }
+      return access.token
+    } catch (error) {
+      console.error("huddle: wake-up access token failed:", describeError(error))
       return undefined
     }
-    const granted = accessTokenSchema.parse(await response.json())
-    access = { config, token: granted.access_token, refreshAt: Date.now() + granted.expires_in * 1000 - LIMITS.pushTokenMarginMs }
-    return access.token
   })().finally(() => {
     accessFetch = undefined
   })
-  return accessFetch
+  return (await accessFetch) ?? (held && Date.now() < held.expiresAt ? held.token : undefined)
 }
 
 /**
@@ -103,7 +112,7 @@ export async function wakePhone(token: string, kind: keyof typeof LIMITS.pushTtl
           message: {
             token,
             data: { w: "1" },
-            android: { priority: "HIGH", ttl: `${LIMITS.pushTtlMs[kind] / 1000}s`, collapse_key: "kjb" },
+            android: { priority: "HIGH", ttl: `${LIMITS.pushTtlMs[kind] / 1000}s`, collapseKey: "kjb" },
           },
         }),
         signal: AbortSignal.timeout(LIMITS.pushWaitMs),
@@ -113,8 +122,8 @@ export async function wakePhone(token: string, kind: keyof typeof LIMITS.pushTtl
     if (response.ok) return "sent"
     const causes = fcmErrorSchema.safeParse(answer).data?.error.details ?? []
     if (response.status === 404 && causes.some((cause) => cause.errorCode === "UNREGISTERED")) return "gone"
-    // Google no longer takes the access token: the next wake-up fetches a new one.
-    if (response.status === 401) access = undefined
+    // Google no longer takes this access token: the next wake-up fetches a new one (unless one came meanwhile).
+    if (response.status === 401 && access?.token === bearer) access = undefined
     console.error("huddle: wake-up failed: FCM", response.status)
     return "failed"
   } catch (error) {

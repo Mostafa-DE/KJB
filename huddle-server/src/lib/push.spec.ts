@@ -51,12 +51,12 @@ describe("wake-ups", () => {
       {
         path: "/v1/projects/kjb-test/messages:send",
         authorization: "Bearer access-1",
-        body: { message: { token, data: { w: "1" }, android: { priority: "HIGH", ttl: "86400s", collapse_key: "kjb" } } },
+        body: { message: { token, data: { w: "1" }, android: { priority: "HIGH", ttl: "86400s", collapseKey: "kjb" } } },
       },
       {
         path: "/v1/projects/kjb-test/messages:send",
         authorization: "Bearer access-1",
-        body: { message: { token, data: { w: "1" }, android: { priority: "HIGH", ttl: "600s", collapse_key: "kjb" } } },
+        body: { message: { token, data: { w: "1" }, android: { priority: "HIGH", ttl: "600s", collapseKey: "kjb" } } },
       },
     ])
   })
@@ -103,6 +103,22 @@ describe("wake-ups", () => {
       "Bearer access-1",
       "Bearer access-2",
     ])
+  })
+
+  it("keeps using its access token until Google's own expiry when fetching the next one fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    await sendWith(pushToken())
+    fcm.answer.token = () => ({ status: 503, body: { error: "unavailable" } })
+    advanceClock(3599_000 - 60_000)
+    const inMargin = await sendWith(pushToken())
+    advanceClock(60_000)
+    const expired = await sendWith(pushToken())
+    vi.mocked(console.error).mockRestore()
+
+    expect(inMargin.body.wake).toBe("sent")
+    expect(expired.body.wake).toBe("failed")
+    expect(fcm.tokenRequests).toHaveLength(3)
+    expect(fcm.sends.map((send) => send.authorization)).toEqual(["Bearer access-1", "Bearer access-1"])
   })
 
   it("fetches one access token for wake-ups that start at once", async () => {
