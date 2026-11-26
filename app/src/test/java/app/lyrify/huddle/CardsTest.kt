@@ -360,4 +360,51 @@ class CardsTest {
         val kept = song("kjb/Glass Rooms/Paper Lantern.mp3", title = "Paper Lantern [HD]", artist = "Glass Rooms", durationMs = 230_000)
         assertEquals(Match.Maybe(kept), CardMatcher(listOf(video, kept)).match(rooms))
     }
+
+    @Test
+    fun `an "Artist - Title" video whose title holds a version word keeps its title, and is live only when the title says so (Grok review)`() {
+        fun match(title: String, card: CardSong): Match {
+            val video = song("Music/KJB Downloads/x.mp3", title = title, artist = "Harbour Records", durationMs = 214_000)
+            return CardMatcher(listOf(video)).match(card)
+        }
+        fun asks(title: String, card: CardSong) = assertTrue(title, match(title, card) is Match.Maybe)
+        // A song named with live, stereo or mix in it is that song, not a live take or a version.
+        asks("Glass Rooms - Live Forever (Official Video)", rooms.copy(title = "Live Forever"))
+        asks("Glass Rooms - Stereo Lights", rooms.copy(title = "Stereo Lights"))
+        asks("Glass Rooms - Mix Tape Summer [HD]", rooms.copy(title = "Mix Tape Summer"))
+        asks("Glass Rooms - Alive", rooms.copy(title = "Alive"))
+        asks("Glass Rooms - Remaster (Official Video)", rooms.copy(title = "Remaster"))
+        // A version after the title's own dash goes, as after a plain title.
+        asks("Glass Rooms - Paper Lantern - Remastered 2015", rooms)
+        // The artist half as a channel names itself.
+        asks("Glass Rooms VEVO - Paper Lantern", rooms)
+        // A live take in an "Artist - Title" video is still only another live take.
+        assertEquals(Match.Missing, match("Glass Rooms - Paper Lantern (Live)", rooms))
+        assertEquals(Match.Missing, match("Glass Rooms - Paper Lantern - Live at Harbour Hall", rooms))
+        asks("Glass Rooms - Paper Lantern (Live)", rooms.copy(title = "Paper Lantern - Live"))
+        assertEquals(Match.Missing, match("Glass Rooms - Live Forever", rooms.copy(title = "Live Forever (Live)")))
+    }
+
+    @Test
+    fun `only a remaster or an edition plays at once - another bracket on the title or the album asks first (Grok review)`() {
+        fun file(title: String, album: String) = song("Music/HG/01.mp3", title = title, artist = "Glass Rooms", album = album, durationMs = 201_500)
+        val reprise = file("Paper Lantern (Reprise)", "Harbour Glass")
+        assertEquals(Match.Maybe(reprise), CardMatcher(listOf(reprise)).match(rooms))
+        val disc = file("Paper Lantern", "Harbour Glass (Disc 2)")
+        assertEquals(Match.Maybe(disc), CardMatcher(listOf(disc)).match(rooms))
+        val acoustic = file("Paper Lantern", "Harbour Glass")
+        assertEquals(Match.Maybe(acoustic), CardMatcher(listOf(acoustic)).match(rooms.copy(title = "Paper Lantern (Acoustic)")))
+        // A remaster and an expanded or anniversary edition still play.
+        val expanded = file("Paper Lantern - 2015 Remaster", "Harbour Glass (Expanded Edition)")
+        assertEquals(Match.Found(expanded), CardMatcher(listOf(expanded)).match(rooms))
+        val anniversary = file("Paper Lantern", "Harbour Glass [20th Anniversary Edition]")
+        assertEquals(Match.Found(anniversary), CardMatcher(listOf(anniversary)).match(rooms))
+    }
+
+    @Test
+    fun `a newer download for the song whose file is gone leaves the older saved file playing (Grok review)`() {
+        val older = song("Music/KJB Downloads/Session 4.mp3", title = "Harbour Records Session 4", artist = "Harbour Records", durationMs = 262_000)
+        val newer = listOf(download(rooms, DownloadState.Done("Music/KJB Downloads/Session 4 (2).mp3", 1_800_000_200_000), "d2"), download(rooms, DownloadState.Done(older.path, 1_800_000_100_000)))
+        assertEquals(Match.Found(older), CardMatcher(listOf(older), newer).match(rooms))
+    }
 }
