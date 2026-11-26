@@ -200,7 +200,7 @@ class CampScreenTest {
         }
         assertTrue("A4's block follows A3's", strings.indexOf("name=\"camp_queue\"") < strings.indexOf("Camp (lane A4"))
         // No em-dashes in the Camp's words.
-        assertFalse(strings.substringAfter("Camp (lane A4").contains('—'))
+        assertFalse(strings.substringAfter("Camp (lane A4").contains('\u2014'))
     }
 
     @Test
