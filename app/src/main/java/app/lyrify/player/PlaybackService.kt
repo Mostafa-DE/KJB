@@ -237,9 +237,12 @@ class PlaybackService : MediaLibraryService() {
                     player.changed()
                 }
         }
-        // A book never repeats (books/BookPlayback.kt): its queue plays to its end whatever Repeat says.
+        // A book never repeats (books/BookPlayback.kt): its queue plays to its end whatever Repeat says. Nor does a live
+        // Camp's queue (CampPart): its songs follow the Camp.
         scope.launch {
-            combine(core.repeat, core.book.map { inBook(it.current) }.distinctUntilChanged()) { repeat, book -> if (book) Repeat.OFF else repeat }
+            combine(core.repeat, core.book.map { inBook(it.current) to (it.current?.source?.kind == SourceKind.CAMP) }.distinctUntilChanged(), CampPart.live) { repeat, (book, campQueue), live ->
+                if (book || campQueue && live) Repeat.OFF else repeat
+            }
                 .collect { engine.setRepeat(it); player.changed() }
         }
         // A live Camp plays without Crossfade (CampPart).

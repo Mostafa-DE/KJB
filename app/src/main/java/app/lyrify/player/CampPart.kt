@@ -114,51 +114,61 @@ class CampPart : ServicePart, CampPlayer {
                 var faded = false
                 // The Camp's queue played at the last step: another one now is the user's own.
                 var wasOnCamp = false
-                while (true) {
-                    val view = camp.view.value
-                    val wants = engine.playWhenReady
-                    if (wants != wanted) {
-                        if (wants) launch { camp.played() } else if (!held) launch { camp.paused() }
-                        wanted = wants
-                    }
-                    val source = view.campId?.let { QueueSource(SourceKind.CAMP, it, view.hostName.orEmpty()) }
-                    val queue = core.book.value.current
-                    val onCamp = source != null && queue?.from(source) == true
-                    // Another queue chosen while listening: Play just for me.
-                    if (view.phase == CampPhase.LISTENING && wasOnCamp && !onCamp) launch { camp.stepOut(StepOut.OWN) }
-                    val state = view.state
-                    val serverNow = camp.serverNow()
-                    if (following(view) && state != null && source != null && serverNow != null) {
-                        val uid = engine.loaded.getOrNull(engine.index)
-                        val at = CampAt(
-                            queue?.takeIf { onCamp }?.items?.firstOrNull { it.uid == uid }?.song?.path,
-                            engine.positionMs,
-                            engine.isPlaying,
-                            engine.playbackState == Player.STATE_BUFFERING,
-                            engine.playbackParameters.speed,
-                        )
-                        val late = settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0
-                        val step = follower.step(state, serverNow, late, at, { hash -> camp.view.value.copies[hash] ?: camp.files.playable(hash) }) { song, left -> fillerFor(song, left, camp.view.value) }
-                        step.play?.let { song -> core.switch { it.playAlong(song, step.seekTo ?: 0, source, core.now()) } } ?: step.seekTo?.let { engine.seek(engine.index, it) }
-                        step.next?.let { next ->
-                            core.book.value.current?.takeIf { it.from(source) && it.items.none { item -> item.song.path == next.path } }?.let { ours -> core.change { book -> book.addTo(ours.id, listOf(next))?.book ?: book } }
+                try {
+                    while (true) {
+                        val view = camp.view.value
+                        val wants = engine.playWhenReady
+                        if (wants != wanted) {
+                            if (wants) launch { camp.played() } else if (!held) launch { camp.paused() }
+                            wanted = wants
                         }
-                        if (engine.playWhenReady != step.playing) engine.setPlayWhenReady(step.playing)
-                        wanted = step.playing
-                        held = !step.playing
-                        if (step.filling || faded) {
-                            engine.volume = step.volume
-                            faded = step.volume < 1f
+                        val source = view.campId?.let { QueueSource(SourceKind.CAMP, it, view.hostName.orEmpty()) }
+                        val queue = core.book.value.current
+                        val onCamp = source != null && queue?.from(source) == true
+                        // Another queue chosen while following the Camp: Play just for me.
+                        if (view.follows && wasOnCamp && !onCamp) launch { camp.stepOut(StepOut.OWN) }
+                        val state = view.state
+                        val serverNow = camp.serverNow()
+                        if (view.follows && state != null && source != null && serverNow != null) {
+                            val uid = engine.loaded.getOrNull(engine.index)
+                            val at = CampAt(
+                                queue?.takeIf { onCamp }?.items?.firstOrNull { it.uid == uid }?.song?.path,
+                                engine.positionMs,
+                                engine.isPlaying,
+                                engine.playbackState == Player.STATE_BUFFERING,
+                                engine.playbackParameters.speed,
+                            )
+                            val late = settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0
+                            val step = follower.step(state, serverNow, late, at, { hash -> camp.view.value.copies[hash] ?: camp.files.playable(hash) }) { song, left -> fillerFor(song, left, camp.view.value) }
+                            step.play?.let { song -> core.switch { it.playAlong(song, step.seekTo ?: 0, source, core.now()) } } ?: step.seekTo?.let { engine.seek(engine.index, it) }
+                            step.next?.let { next ->
+                                core.book.value.current?.takeIf { it.from(source) && it.items.none { item -> item.song.path == next.path } }?.let { ours -> core.change { book -> book.addTo(ours.id, listOf(next))?.book ?: book } }
+                            }
+                            if (engine.playWhenReady != step.playing) engine.setPlayWhenReady(step.playing)
+                            wanted = step.playing
+                            held = !step.playing
+                            if (step.filling || faded) {
+                                engine.volume = step.volume
+                                faded = step.volume < 1f
+                            }
+                            camp.filling(step.filling)
+                            step.done?.let(camp.files::played)
+                            _speed.value = Speed(step.speed)
+                        } else {
+                            held = false
+                            // A filler fading out when the user stepped out: their own music plays at full volume.
+                            if (faded) engine.volume = 1f
+                            faded = false
+                            camp.filling(false)
+                            // The host plays its own queue at 1; one away plays at their own speeds.
+                            _speed.value = if (view.away != null) null else Speed()
                         }
-                        step.done?.let(camp.files::played)
-                        _speed.value = Speed(step.speed)
-                    } else {
-                        held = false
-                        // The host plays its own queue at 1; a member stepped out plays at their own speeds.
-                        _speed.value = if (view.phase == CampPhase.STEPPED_OUT) null else Speed()
+                        wasOnCamp = source != null && core.book.value.current?.from(source) == true
+                        delay(CampFollower.STEP_MS)
                     }
-                    wasOnCamp = source != null && core.book.value.current?.from(source) == true
-                    delay(CampFollower.STEP_MS)
+                } finally {
+                    // The Camp over, or the player stopping, mid-fade.
+                    if (faded) engine.volume = 1f
                 }
             }
         }
@@ -248,8 +258,6 @@ class CampPart : ServicePart, CampPlayer {
     }
 
     private fun music(song: Song): Boolean = !song.isAudiobook && !song.isPodcast
-
-    private fun following(view: CampView): Boolean = view.phase == CampPhase.LISTENING || view.phase == CampPhase.HOSTING && !view.ownQueue
 
     companion object {
         private val LIVE = setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT, CampPhase.HOSTING)

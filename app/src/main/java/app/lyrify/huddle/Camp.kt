@@ -172,8 +172,9 @@ class CampFollower(private val ticks: () -> Long) {
     private var seekAt: Long = Long.MIN_VALUE / 2
     private var measuring = false
 
-    /** The missing song's hash a filler plays for. */
+    /** The missing song's hash a filler plays for, and whether one does (else the member waits in silence). */
     private var fillingFor: String? = null
+    private var filled = false
 
     /** The Camp's song of the last step, by hash. */
     private var lastHash: String? = null
@@ -204,12 +205,13 @@ class CampFollower(private val ticks: () -> Long) {
                 else -> CampStep(playing = false, done = done)
             }
         }
-        if (fillingFor == place.hash && (copy == null || place.positionMs >= LIVE_JOIN_MS)) return CampStep(volume = fade(left), filling = true, done = done)
+        if (fillingFor == place.hash && (copy == null || place.positionMs >= LIVE_JOIN_MS)) return CampStep(playing = filled, volume = fade(left), filling = true, done = done)
         fillingFor = null
         if (copy == null) {
             fillingFor = place.hash
-            val other = fill(place.song, left) ?: return CampStep(playing = false, filling = true, done = done)
-            return CampStep(play = other, seekTo = 0, volume = fade(left), filling = true, done = done)
+            val other = fill(place.song, left)
+            filled = other != null
+            return other?.let { CampStep(play = it, seekTo = 0, volume = fade(left), filling = true, done = done) } ?: CampStep(playing = false, filling = true, done = done)
         }
         val aim = place.positionMs + lateMs
         val next = state.next.getOrNull(place.index)?.let { copyOf(it.hash) }
@@ -288,7 +290,9 @@ sealed interface CampSaid {
  * this phone hosts; [hostName]), the [state] it plays (the shared timeline), the [invites] waiting, why it is [away],
  * [waiting] for a host gone quiet ("Waiting for <host>"), a [weak] connection, a member [asking] to skip (the host), this
  * phone's [copies] of the Camp's songs by hash, its other versions of them ([duplicates], spec 2.6), and whether the
- * Camp follows this host's own queue ([ownQueue]) or a handed-over timeline.
+ * Camp follows this host's own queue ([ownQueue]) or a handed-over timeline. A member sees the host away for a while
+ * ([hostAway], its own Pause or music), and its own player [filling] in for a song that cannot arrive ("Filling in.
+ * You'll rejoin Camp at the next song.").
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
@@ -307,7 +311,8 @@ data class CampView(
     val hostAway: Boolean = false,
     val filling: Boolean = false,
 ) {
-    val follows: Boolean get() = false
+    /** This phone's player follows the Camp's shared timeline ([CampFollower]): a member listening, or a host on a handed-over timeline it is not away from. */
+    val follows: Boolean get() = phase == CampPhase.LISTENING || phase == CampPhase.HOSTING && !ownQueue && away == null
 }
 
 /** What a host's player plays now, as its Camp's state tells it: the song and its hash, its place, and the next songs. */
@@ -468,7 +473,8 @@ class Camp(
 
     private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState)
 
-    fun filling(on: Boolean) = Unit
+    /** The player fills in for a Camp song that cannot arrive, or no longer does ([CampStep.filling]). */
+    fun filling(on: Boolean) = _view.update { it.copy(filling = on) }
 
     /** The player while it runs, null once it stops: what a Camp reads and steers. */
     fun attach(player: CampPlayer?) {
@@ -583,48 +589,46 @@ class Camp(
 
     /**
      * A member steps out ([why]: their own Pause, or Listen on my own and Play just for me): the host is told, and the
-     * Rejoin bar shows. The host's own Pause makes it away; the Camp plays on.
+     * Rejoin bar shows. The host's own Pause makes it away (on a handed-over timeline its own music too), and the members
+     * are told; the Camp plays on. Their own music stays their own through its Pause and Play: only Rejoin brings them back.
      */
     suspend fun stepOut(why: StepOut) {
-        val (campId, host) = lock.withLock {
+        val (campId, told) = lock.withLock {
             val v = _view.value
-            when {
-                v.phase == CampPhase.HOSTING && why == StepOut.PAUSED && v.away == null -> {
-                    awayFrom = v.state
-                    _view.update { it.copy(away = StepOut.PAUSED) }
-                    return
-                }
-                v.phase == CampPhase.STEPPED_OUT -> {
-                    _view.update { it.copy(away = why) }
-                    return
-                }
-                v.phase != CampPhase.LISTENING -> return
-            }
-            _view.update { it.copy(phase = CampPhase.STEPPED_OUT, away = why) }
-            v.campId!! to v.hostId!!
+            val hosting = v.phase == CampPhase.HOSTING && (why == StepOut.PAUSED || !v.ownQueue)
+            if (!hosting && v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return
+            _view.update { it.copy(phase = if (hosting) it.phase else CampPhase.STEPPED_OUT, away = if (it.away == StepOut.OWN) StepOut.OWN else why) }
+            if (v.away != null) return
+            if (hosting) awayFrom = v.state
+            v.campId!! to if (hosting) joined.map { it.friendId } else listOf(v.hostId!!)
         }
-        link.post(host) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.STEP_OUT) }
+        told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.STEP_OUT) } }
     }
 
-    /** Back in the Camp, live: a member tells the host (its player follows the timeline again); the host's player goes to the Camp's place. */
+    /**
+     * Back in the Camp, live: a member's player follows the timeline again, and the host is told. A host's own queue goes
+     * to the Camp's place (paused with it, when it is paused for everyone), and the members are told.
+     */
     suspend fun rejoin() {
-        val v = _view.value
-        if (v.phase == CampPhase.HOSTING) {
-            val place = lock.withLock {
-                if (_view.value.away == null) return
-                _view.update { it.copy(away = null) }
-                awayFrom?.let { from -> serverNow()?.let { campPlace(from, it) } }.also { awayFrom = null }
-            }
-            place?.let { player?.jump(it.index, it.positionMs) }
-            return changed()
+        val (campId, told, place) = lock.withLock {
+            val v = _view.value
+            val hosting = v.phase == CampPhase.HOSTING
+            if (if (hosting) v.away == null else v.phase != CampPhase.STEPPED_OUT) return
+            _view.update { it.copy(phase = if (hosting) it.phase else CampPhase.LISTENING, away = null) }
+            // The timeline's song now, as far into the host's queue as it was when the host went away; past it, the host's
+            // player follows the timeline from now on.
+            val now = v.state?.takeIf { hosting && v.ownQueue }?.let { state -> serverNow()?.let { campPlace(state, it) } }
+            val ahead = now?.let { place -> awayFrom?.let { listOfNotNull(it.hash) + it.next.map { song -> song.hash } }.orEmpty().indexOf(place.hash) }
+            awayFrom = null
+            if (ahead == -1) _view.update { it.copy(ownQueue = false) }
+            Triple(v.campId!!, if (hosting) joined.map { it.friendId } else listOf(v.hostId!!), now?.let { place -> ahead?.takeIf { it >= 0 }?.let { it to place.positionMs } })
         }
-        val (campId, host) = lock.withLock {
-            val now = _view.value
-            if (now.phase != CampPhase.STEPPED_OUT) return
-            _view.update { it.copy(phase = CampPhase.LISTENING, away = null) }
-            now.campId!! to now.hostId!!
+        place?.let { (ahead, positionMs) ->
+            player?.jump(ahead, positionMs)
+            if (pausedAll) player?.control(CampAction.PAUSE, null)
         }
-        link.post(host) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.REJOIN) }
+        told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.REJOIN) } }
+        changed()
     }
 
     /** A member asks the host to skip the song playing. */
@@ -652,7 +656,7 @@ class Camp(
         val v = _view.value
         val player = player ?: return false
         if (v.phase == CampPhase.HOSTING) {
-            if (v.ownQueue) {
+            if (ownLeads()) {
                 player.playNext(song)
                 changed()
                 return true
@@ -703,9 +707,16 @@ class Camp(
         stepOut(StepOut.PAUSED)
     }
 
-    /** The player plays again: after a personal Pause, back in the Camp live ([rejoin]). */
+    /**
+     * The player plays again: after a personal Pause, back in the Camp live ([rejoin]). The host's own queue, paused for
+     * everyone, is paused again: only Resume for everyone starts the Camp.
+     */
     suspend fun played() {
-        if (_view.value.away == StepOut.PAUSED) rejoin()
+        val v = _view.value
+        when {
+            v.away == StepOut.PAUSED -> rejoin()
+            v.phase == CampPhase.HOSTING && v.ownQueue && pausedAll -> player?.control(CampAction.PAUSE, null)
+        }
     }
 
     /** The host's player moved (another song, a seek, the queue changed): its state goes within [COALESCE_MS]. */
@@ -740,7 +751,7 @@ class Camp(
             }
             lastHeard = nowMs()
             val phase = if (v.phase == CampPhase.JOINING && clock.ready) CampPhase.LISTENING else v.phase
-            _view.update { it.copy(phase = phase, state = state, hostId = friend.id, hostName = friend.shownName, waiting = false) }
+            _view.update { it.copy(phase = phase, state = state, hostId = friend.id, hostName = friend.shownName, waiting = false, hostAway = it.hostAway && v.hostId == friend.id) }
             if (v.hostId != friend.id) _said.tryEmit(CampSaid.HostingNow(friend.shownName))
         }
         resolve()
@@ -754,6 +765,8 @@ class Camp(
             signal.campId == null || signal.campId != v.campId -> Unit
             v.phase == CampPhase.HOSTING -> hostHeard(friend, signal)
             signal.type == CampSignalType.HAND_OVER && friend.id == v.hostId && v.phase in MEMBER -> takeOver()
+            (signal.type == CampSignalType.STEP_OUT || signal.type == CampSignalType.REJOIN) && friend.id == v.hostId && v.phase in MEMBER ->
+                _view.update { it.copy(hostAway = signal.type == CampSignalType.STEP_OUT) }
             signal.type == CampSignalType.NEED && friend.id == v.hostId -> lock.withLock { mine[signal.hash] }?.let { files.send(it, listOf(friend.id), v.campId) }
         }
     }
@@ -806,7 +819,11 @@ class Camp(
             }
         }
         when (signal.type) {
-            CampSignalType.JOIN -> changed()
+            CampSignalType.JOIN -> {
+                changed()
+                // One who joins while the host is away sees it away.
+                if (_view.value.away != null) link.post(friend.id) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.STEP_OUT) }
+            }
             CampSignalType.LEAVE -> lock.withLock { joined = joined.filterNot { it.friendId == friend.id } }.also { changed() }
             CampSignalType.STEP_OUT, CampSignalType.REJOIN -> {
                 val state = if (signal.type == CampSignalType.STEP_OUT) CampMemberState.STEPPED_OUT else CampMemberState.LISTENING
@@ -832,7 +849,7 @@ class Camp(
             CampAction.PAUSE -> return pauseForEveryone()
             else -> Unit
         }
-        if (_view.value.ownQueue) {
+        if (ownLeads()) {
             player?.control(action, positionMs)
             return changed()
         }
@@ -844,6 +861,16 @@ class Camp(
                 else -> state.copy(positionMs = positionMs ?: state.positionMs)
             }
         }
+    }
+
+    /**
+     * The host's own queue's player leads the Camp: a skip, a seek or an addition goes to it. A host away whose Camp
+     * changes follows the Camp's timeline from then on, as a handed-over one does.
+     */
+    private suspend fun ownLeads(): Boolean = lock.withLock {
+        val v = _view.value
+        if (v.ownQueue && v.away != null) _view.update { it.copy(ownQueue = false) }
+        v.ownQueue && v.away == null
     }
 
     /** A handed-over host changes its timeline: [change] of it moved on to now, sent within [COALESCE_MS]. */
@@ -877,7 +904,7 @@ class Camp(
     }
 
     private suspend fun place(copy: SongRef, song: CampSong, name: String) {
-        if (_view.value.ownQueue) {
+        if (ownLeads()) {
             player?.playNext(copy)
             changed()
         } else {
@@ -897,14 +924,14 @@ class Camp(
     }
 
     /**
-     * The song playing and the next one, looked for on this phone once each: the same audio is this phone's copy; one it
-     * has as another version is listed ([CampView.duplicates]); one it lacks is asked of the host (NEED), or the user told
-     * the host sends none.
+     * The song playing on the timeline now and the next one, looked for on this phone once each: the same audio is this
+     * phone's copy; one it has as another version is listed ([CampView.duplicates]); one it lacks is asked of the host
+     * (NEED), or the user told the host sends none.
      */
     private suspend fun resolve() {
         val player = player ?: return
         val v = _view.value
-        val state = v.state ?: return
+        val state = (v.state ?: return).let { state -> serverNow()?.let(state::rebased) ?: state }
         if (v.phase !in MEMBER && !(v.phase == CampPhase.HOSTING && !v.ownQueue)) return
         val wanted = listOfNotNull(state.song?.let { song -> state.hash?.let { CampSong(song, it) } }, state.next.firstOrNull())
         for (song in wanted) {
@@ -1070,8 +1097,9 @@ class Camp(
         }
     }
 
-    /** No longer live: the live link let go, the timers stopped. Under [lock]. */
+    /** No longer live: the live link let go, the timers stopped, nothing filling in and no host away. Under [lock]. */
     private fun stop() {
+        _view.update { it.copy(filling = false, hostAway = false) }
         hold?.cancel()
         hold = null
         pending?.cancel()
