@@ -226,7 +226,12 @@ class CampTest {
     @Test
     fun `with no filler at all the member waits in silence for the next song`() {
         val follower = CampFollower { 0 }
-        assertEquals(CampStep(playing = false, filling = true), follower.step(state(positionMs = 0), SERVER, 0, at(null, 0), { null }) { _, _ -> null })
+        val copies = mutableMapOf<String, SongRef>()
+        assertEquals(CampStep(playing = false, filling = true), follower.step(state(positionMs = 0), SERVER, 0, at(null, 0), copies::get) { _, _ -> null })
+        // It stays silent through the missing song, and is back at the bell's start.
+        assertEquals(CampStep(playing = false, filling = true), follower.step(state(positionMs = 0), SERVER + 100_000, 0, at(null, 0, playing = false), copies::get) { _, _ -> null })
+        copies["h-bell"] = bellCopy
+        assertEquals(CampStep(play = bellCopy, seekTo = 100 + 120, done = "h-lantern"), follower.step(state(positionMs = 0), SERVER + 201_100, 0, at(null, 0, playing = false), copies::get) { _, _ -> null })
     }
 
     // The machines, on phones joined by a fake Huddle
@@ -734,6 +739,145 @@ class CampTest {
         assertTrue(kit.camp.add(copper))
         advanceTimeBy(200)
         assertEquals(listOf("h-tin", "h-copper", "h-ferry"), net.states("aya").last().next.map { it.hash })
+    }
+
+    @Test
+    fun `a member on their own music pauses and plays it as their own, and only Rejoin brings them back`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val kit = net["kit"]
+        kit.camp.stepOut(StepOut.OWN)
+        kit.camp.paused()
+        kit.camp.played()
+        advanceTimeBy(200)
+        assertEquals(CampPhase.STEPPED_OUT, kit.view.phase)
+        assertEquals(StepOut.OWN, kit.view.away)
+        assertEquals(1, net.signals(CampSignalType.STEP_OUT, to = "wren").size)
+        assertTrue(net.signals(CampSignalType.REJOIN).isEmpty())
+    }
+
+    @Test
+    fun `the player follows the timeline while listening, and as a host only on a handed-over timeline it is not away from`() {
+        assertTrue(CampView(CampPhase.LISTENING).follows)
+        assertFalse(CampView(CampPhase.JOINING).follows)
+        assertFalse(CampView(CampPhase.STEPPED_OUT, away = StepOut.PAUSED).follows)
+        assertFalse(CampView(CampPhase.HOSTING, ownQueue = true).follows)
+        assertTrue(CampView(CampPhase.HOSTING, ownQueue = false).follows)
+        assertFalse(CampView(CampPhase.HOSTING, ownQueue = false, away = StepOut.PAUSED).follows)
+        assertFalse(CampView(CampPhase.ENDED).follows)
+    }
+
+    @Test
+    fun `a host on a handed-over timeline pauses and plays other music as its own, and Rejoin follows the timeline again`() = runTest {
+        val net = camped()
+        net["wren"].camp.leave(handTo = "f-kit")
+        advanceTimeBy(200)
+        val kit = net["kit"]
+        kit.camp.paused()
+        assertEquals(StepOut.PAUSED, kit.view.away)
+        assertFalse(kit.view.follows)
+        kit.camp.played()
+        assertNull(kit.view.away)
+        assertTrue(kit.view.follows)
+        assertTrue("its follower finds the Camp's place, not a jump in a queue of its own", kit.player.jumps.isEmpty())
+        // Play just for me: its own music's Pause and Play keep it away.
+        kit.camp.stepOut(StepOut.OWN)
+        kit.camp.paused()
+        kit.camp.played()
+        assertEquals(StepOut.OWN, kit.view.away)
+        advanceTimeBy(15_500)
+        assertTrue("the Camp plays on for the others", net.states("aya").last().playing)
+        kit.camp.rejoin()
+        assertNull(kit.view.away)
+        assertTrue(kit.view.follows)
+    }
+
+    @Test
+    fun `the Camp shows a member filling in while a filler plays, until it stops or the Camp is left`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val kit = net["kit"]
+        kit.camp.filling(true)
+        assertTrue(kit.view.filling)
+        kit.camp.filling(false)
+        assertFalse(kit.view.filling)
+        kit.camp.filling(true)
+        kit.camp.leave()
+        assertFalse(kit.view.filling)
+    }
+
+    @Test
+    fun `the host's own Pause shows it away to every member, also to one who joins meanwhile, and its Play clears it`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val host = net["wren"]
+        host.camp.paused()
+        runCurrent()
+        assertTrue(net["kit"].view.hostAway)
+        assertEquals(CampPhase.LISTENING, net["kit"].view.phase)
+        assertTrue(host.camp.invite("f-rook"))
+        runCurrent()
+        assertTrue(net["rook"].camp.join(camp(net)))
+        advanceTimeBy(500)
+        assertEquals(CampPhase.LISTENING, net["rook"].view.phase)
+        assertTrue(net["rook"].view.hostAway)
+        host.camp.played()
+        runCurrent()
+        assertFalse(net["kit"].view.hostAway)
+        assertFalse(net["rook"].view.hostAway)
+    }
+
+    @Test
+    fun `the host's Play while the Camp is paused for everyone keeps it paused, and only Resume for everyone starts it`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val host = net["wren"]
+        host.camp.pauseForEveryone()
+        advanceTimeBy(200)
+        // The host's own Play: its player is paused again, and the Camp stays paused.
+        host.player.now = host.player.now!!.copy(playing = true)
+        host.camp.played()
+        advanceTimeBy(15_500)
+        assertEquals(listOf(CampAction.PAUSE to null, CampAction.PAUSE to null), host.player.controls)
+        assertFalse(net.states("kit").last().playing)
+        assertNull(host.view.away)
+        host.camp.resumeForEveryone()
+        advanceTimeBy(200)
+        assertTrue(net.states("kit").last().playing)
+        // Its Pause is its own again.
+        host.camp.paused()
+        assertEquals(StepOut.PAUSED, host.view.away)
+    }
+
+    @Test
+    fun `a member asks for the song after the one playing on the timeline now, not after the state's first`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val kit = net["kit"]
+        // A state from 300 s ago at the lantern's start: the bell (Kit's own) plays now, and the ferry is next.
+        kit.camp.received(friendOf("wren"), state(seq = 99, serverMs = SERVER + currentTime - 300_000).copy(campId = camp(net)))
+        runCurrent()
+        assertEquals(listOf("h-lantern", "h-ferry"), net.signals(CampSignalType.NEED, to = "wren").map { (it.message as Message.CampSignal).hash })
+    }
+
+    @Test
+    fun `while the host is away a skip and an addition change the Camp's timeline, and the host follows that timeline after`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val host = net["wren"]
+        host.camp.paused()
+        runCurrent()
+        net["kit"].camp.control(CampAction.NEXT)
+        advanceTimeBy(200)
+        assertEquals(bell, net.states("kit").last().song)
+        assertTrue("from its start", net.states("kit").last().positionMs < 500)
+        assertTrue("the host's paused player is left alone", host.player.controls.isEmpty())
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        host.player.songs = mapOf(tinRoof.path to CampSong(lantern, "h-tin"))
+        assertTrue(host.camp.add(tinRoof))
+        advanceTimeBy(200)
+        assertEquals(listOf("h-tin", "h-ferry"), net.states("kit").last().next.map { it.hash })
+        assertTrue(host.player.playedNext.isEmpty())
+        host.camp.played()
+        runCurrent()
+        assertNull(host.view.away)
+        assertFalse("the Camp's timeline leads the host now", host.view.ownQueue)
+        assertTrue(host.view.follows)
+        assertTrue(host.player.jumps.isEmpty())
     }
 
     private companion object {

@@ -304,7 +304,11 @@ data class CampView(
     val copies: Map<String, SongRef> = emptyMap(),
     val duplicates: Map<String, SongRef> = emptyMap(),
     val ownQueue: Boolean = false,
-)
+    val hostAway: Boolean = false,
+    val filling: Boolean = false,
+) {
+    val follows: Boolean get() = false
+}
 
 /** What a host's player plays now, as its Camp's state tells it: the song and its hash, its place, and the next songs. */
 data class CampNow(val song: CardSong, val hash: String, val positionMs: Long, val playing: Boolean, val next: List<CampSong>)
@@ -463,6 +467,8 @@ class Camp(
     private val additions = HashSet<String>()
 
     private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState)
+
+    fun filling(on: Boolean) = Unit
 
     /** The player while it runs, null once it stops: what a Camp reads and steers. */
     fun attach(player: CampPlayer?) {
