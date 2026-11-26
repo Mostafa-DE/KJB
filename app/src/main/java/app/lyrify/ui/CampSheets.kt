@@ -219,8 +219,9 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             val matcher = rememberSongMatcher()
             val now by rememberNow()
             val shown = ui
-            val own = view.phase == CampPhase.HOSTING && view.ownQueue && shown != null
-            // The host's own queue is the Camp's: its rows, with Play now, Move up and Take out. Else the Camp's timeline now.
+            val own = campTap(view) == CampTap.PLAYER && shown != null
+            // The host's own queue leads the Camp: its rows, with Play now, Move up and Take out. Else (a handed-over timeline,
+            // or the host paused just for itself) the Camp's timeline now.
             val rows = if (own) {
                 checkNotNull(shown).queue.let { queue -> queue.items.drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1) }.mapIndexed { at, item ->
                     val song = shown.library?.song(item.song.path)
@@ -262,16 +263,17 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 onAsk = {
                     close()
                     scope.launch {
-                        camp.askSkip()
-                        toasts.show(Toast(resources.getString(R.string.camp_asked_skip, host), R.drawable.ic_skip_next_fill))
+                        if (camp.askSkip()) toasts.show(Toast(resources.getString(R.string.camp_asked_skip, host), R.drawable.ic_skip_next_fill))
                     }
                 },
                 onOwn = {
                     close()
                     lifecycle.launch {
-                        camp.stepOut(StepOut.OWN)
-                        connection.next()
-                        toasts.show(Toast(resources.getString(R.string.camp_stepped_out), R.drawable.ic_headphones))
+                        // Nothing to step out of once the Camp ended meanwhile (or before the join): the song plays on.
+                        if (camp.stepOut(StepOut.OWN)) {
+                            connection.next()
+                            toasts.show(Toast(resources.getString(R.string.camp_stepped_out), R.drawable.ic_headphones))
+                        }
                     }
                 },
                 onDismiss = close,
@@ -605,7 +607,7 @@ internal fun CampPickSheet(title: String, line: String?, picks: List<CampPick>, 
 
 /**
  * Another version of a Camp song (flow 7, item 105), once [host]'s copy is here: Delete mine (KJB's Move to trash) or
- * Keep both; put away, it asks again next run.
+ * Keep both; put away (Decide later), it asks again once the Camp ends.
  */
 @Composable
 internal fun CampCopiesSheet(title: String, host: String, onDelete: () -> Unit, onKeep: () -> Unit, onDismiss: () -> Unit) {
@@ -634,13 +636,18 @@ internal fun CampAnswerSheets(view: CampView) {
     val connection = remember(context) { PlayerGraph.connection(context) }
     val pick by connection.campPick.collectAsStateWithLifecycle()
     val sheets = rememberSongSheets()
-    SongSheetsHost(sheets)
+    // Delete mine's song, settled once Move to trash goes ahead; Decide later's (and a trash put away), asked again once
+    // this phone is out of the Camp (spec 2.6).
+    var trashing by remember { mutableStateOf<String?>(null) }
+    var later by rememberSaveable(campPlayer(view) || campRejoin(view)) { mutableStateOf(listOf<String>()) }
+    rememberLibraryUi()?.let { SongSheetsHost(sheets, it, onActed = { trashing?.let(camp::settled) }) }
     val host = view.hostName.orEmpty()
     val asking = view.asking?.takeIf { view.phase == CampPhase.HOSTING }
     if (asking != null) {
         SkipAnswerSheet(
             asking.name,
-            view.state?.let { state -> state.rebased(camp.serverNow() ?: state.serverMs).song?.title }.orEmpty(),
+            // The song asked about: once another plays, the ask goes (Camp.answerSkip).
+            asking.song?.song?.title.orEmpty(),
             onKeep = { scope.launch { camp.answerSkip(false) } },
             onSkip = { scope.launch { camp.answerSkip(true) } },
         )
@@ -666,16 +673,22 @@ internal fun CampAnswerSheets(view: CampView) {
                         val words = if (camp.add(ref)) resources.getString(R.string.camp_added, song?.title ?: ref.path.substringAfterLast('/')) else resources.getString(R.string.camp_not_added)
                         toasts.show(Toast(words, R.drawable.ic_playlist_add))
                     }
+                } else if (chosen == CampPick.JUST_ME) {
+                    // Out of the Camp first: the Play after a Pause of one's own would rejoin it.
+                    scope.launch {
+                        camp.stepOut(StepOut.OWN)
+                        connection.picked(play = true)
+                    }
                 } else {
                     connection.picked(play = true)
-                    if (chosen == CampPick.NOW) nav.show(FullScreen.Player)
+                    nav.show(FullScreen.Player)
                 }
             },
             onDismiss = { connection.picked(play = false) },
         )
         return
     }
-    var later by rememberSaveable { mutableStateOf(listOf<String>()) }
+    if (sheets.open != null) return
     val state = view.state
     val hash = view.duplicates.keys.firstOrNull { it !in later && camp.files.playable(it) != null } ?: return
     val other = view.duplicates.getValue(hash)
@@ -685,7 +698,8 @@ internal fun CampAnswerSheets(view: CampView) {
         title,
         host,
         onDelete = {
-            camp.settled(hash)
+            later = later + hash
+            trashing = hash
             sheets.show(OpenSheet.Trash(listOf(other)))
         },
         onKeep = { camp.settled(hash) },

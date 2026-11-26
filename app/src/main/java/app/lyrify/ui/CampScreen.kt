@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -69,6 +70,7 @@ import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.campPlace
+import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
@@ -214,7 +216,8 @@ fun campPicks(view: CampView): List<CampPick> = when {
  * now as [toMs] is from [fromMs], this phone's own place (paused just for itself it stands still, filling in it plays
  * another song), and within the Camp's song. Null while the Camp has no song.
  */
-fun campSeek(state: Message.CampState, serverNow: Long, fromMs: Long, toMs: Long): Long? = toMs
+fun campSeek(state: Message.CampState, serverNow: Long, fromMs: Long, toMs: Long): Long? =
+    campPlace(state, serverNow)?.let { place -> (place.positionMs + toMs - fromMs).coerceIn(0, place.song.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE) }
 
 /** A list's tap asks first ([CampPickSheet]) while the Camp plays on this phone, never one of the Camp's own queue. */
 fun campAsks(view: CampView, source: QueueSource): Boolean = campPlayer(view) && source.kind != SourceKind.CAMP
@@ -234,11 +237,11 @@ internal fun rememberCampView(): CampView = rememberCamp().view.collectAsStateWi
 
 /**
  * Where the player's Next, Previous and seeks go in a Camp ([campTap]): null while they are the player's own; else to the
- * Camp's timeline, or, for a member while only the host controls, Next opens [onAsk] (Ask to skip, Listen on my own) and
- * the others say who controls.
+ * Camp's timeline (a seek on [ui]'s bar or buttons from the Camp's place, [campSeek]), or, for a member while only the
+ * host controls, Next opens [onAsk] (Ask to skip, Listen on my own) and the others say who controls.
  */
 @Composable
-internal fun rememberCampSteer(view: CampView, onAsk: () -> Unit): ((CampAction, Long?) -> Unit)? {
+internal fun rememberCampSteer(view: CampView, ui: PlayerUi, onAsk: () -> Unit): ((CampAction, Long?) -> Unit)? {
     val camp = rememberCamp()
     val toasts = LocalToasts.current
     val resources = LocalResources.current
@@ -246,7 +249,14 @@ internal fun rememberCampSteer(view: CampView, onAsk: () -> Unit): ((CampAction,
     if (!campPlayer(view)) return null
     return when (campTap(view)) {
         CampTap.PLAYER -> null
-        CampTap.CAMP -> { action, at -> scope.launch { camp.control(action, at) } }
+        CampTap.CAMP -> { action, at ->
+            val state = view.state
+            if (action != CampAction.SEEK || at == null || state == null) {
+                scope.launch { camp.control(action, at) }
+            } else {
+                campSeek(state, camp.serverNow() ?: System.currentTimeMillis(), ui.positionAt(SystemClock.elapsedRealtime()), at)?.let { scope.launch { camp.control(action, it) } }
+            }
+        }
         CampTap.ASK -> { action, _ ->
             if (action == CampAction.NEXT) onAsk() else scope.launch { toasts.show(Toast(resources.getString(R.string.camp_host_controls, view.hostName.orEmpty()), R.drawable.ic_local_fire_department)) }
         }

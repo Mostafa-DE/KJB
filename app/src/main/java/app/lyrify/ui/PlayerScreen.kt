@@ -611,7 +611,7 @@ fun PlayerView() {
     val campView = rememberCampView()
     val inCamp = campPlayer(campView)
     var campSheet by rememberSaveable(stateSaver = CampSheetSaver) { mutableStateOf<CampSheet?>(null) }
-    val steer = rememberCampSteer(campView) { campSheet = CampSheet.Next }
+    val steer = rememberCampSteer(campView, ui) { campSheet = CampSheet.Next }
     // TODO(4.2 integration): km1's Keep this mood (its "⋯" row and its chip, v4.2/km1-keep-mood) does nothing on a live
     // Camp queue: hide both while inCamp, as the Camp's row hides Shuffle and Repeat.
     val startsCamp = rememberHuddleState()?.friends?.isNotEmpty() == true && book == false && !inCamp && !campRejoin(campView)

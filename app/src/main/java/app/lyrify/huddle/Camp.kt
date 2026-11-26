@@ -264,7 +264,7 @@ enum class StepOut { PAUSED, OWN }
 /** A friend's invite to their Camp [campId] ([CampSignalType.INVITE]): the host [hostId] as you call them, its song, and when it started (server ms). */
 data class CampInvite(val campId: String, val hostId: String, val hostName: String, val song: CardSong, val startedAt: Long)
 
-/** A member [friendId] ([name]) asks the host to skip the song of state [seq]: Skip or Keep, for [Camp.ASK_MS]. */
+/** A member [friendId] ([name]) asks the host to skip the song of state [seq], the [song] playing then: Skip or Keep, for [Camp.ASK_MS]. */
 data class CampAsk(val friendId: String, val name: String, val seq: Long, val song: CampSong? = null)
 
 /** What a Camp tells the user once (toasts, lines on the Camp screen; lane A4). */
@@ -293,7 +293,8 @@ sealed interface CampSaid {
  * Camp follows this host's own queue ([ownQueue]) or a handed-over timeline. A member sees the host away for a while
  * ([hostAway], its own Pause or music), and its own player [filling] in for a song that cannot arrive ("Filling in.
  * You'll rejoin Camp at the next song."). The host knows who added each song a member added ([addedBy], the Camp queue's
- * "Added by"); a member's phone is not told.
+ * "Added by": by the song's hash on a handed-over timeline, by the path of the host's copy on its own queue, whatever tags
+ * the member's copy has); a member's phone is not told.
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
@@ -611,12 +612,13 @@ class Camp(
      * A member steps out ([why]: their own Pause, or Listen on my own and Play just for me): the host is told, and the
      * Rejoin bar shows. The host's own Pause makes it away (on a handed-over timeline its own music too), and the members
      * are told; the Camp plays on. Their own music stays their own through its Pause and Play: only Rejoin brings them back.
+     * False when this phone is in no Camp it can step out of (joining, or the Camp ended meanwhile).
      */
     suspend fun stepOut(why: StepOut): Boolean {
         val (campId, told) = lock.withLock {
             val v = _view.value
             val hosting = v.phase == CampPhase.HOSTING && (why == StepOut.PAUSED || !v.ownQueue)
-            if (!hosting && v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return true
+            if (!hosting && v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return false
             _view.update { it.copy(phase = if (hosting) it.phase else CampPhase.STEPPED_OUT, away = if (it.away == StepOut.OWN) StepOut.OWN else why) }
             if (v.away != null) return true
             if (hosting) awayFrom = v.state
@@ -652,22 +654,23 @@ class Camp(
         changed()
     }
 
-    /** A member asks the host to skip the song playing. */
+    /** A member asks the host to skip the song playing. False when it could not (not in a Camp, or not sent). */
     suspend fun askSkip(): Boolean {
         val v = _view.value
-        if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return true
-        val seq = v.state?.seq ?: return true
-        link.post(v.hostId ?: return true) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.ASK_SKIP, seq = seq) }
-        return true
+        if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return false
+        val seq = v.state?.seq ?: return false
+        return link.post(v.hostId ?: return false) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.ASK_SKIP, seq = seq) } != null
     }
 
-    /** The host's answer to a member asking to skip: Skip moves on, Keep does not. */
+    /** The host's answer to a member asking to skip: Skip moves on, Keep does not; once another song plays, Skip does nothing. */
     suspend fun answerSkip(skip: Boolean) {
-        lock.withLock {
-            if (_view.value.asking == null) return
+        val still = lock.withLock {
+            val v = _view.value
+            val asking = v.asking ?: return
             _view.update { it.copy(asking = null) }
+            asking.song?.hash == v.state?.let { state -> serverNow()?.let { campPlace(state, it)?.hash } }
         }
-        if (skip) apply(CampAction.NEXT, null)
+        if (skip && still) apply(CampAction.NEXT, null)
     }
 
     /**
@@ -861,7 +864,8 @@ class Camp(
             }
             CampSignalType.ASK_SKIP -> lock.withLock {
                 askedAt = nowMs()
-                _view.update { it.copy(asking = CampAsk(friend.id, member!!.name, signal.seq ?: return)) }
+                val song = _view.value.state?.let { state -> serverNow()?.let { campPlace(state, it) } }?.let { CampSong(it.song, it.hash) }
+                _view.update { it.copy(asking = CampAsk(friend.id, member!!.name, signal.seq ?: return, song)) }
                 _said.tryEmit(CampSaid.AsksToSkip(member!!.name))
             }
             CampSignalType.ADD -> if (rules.membersAdd || rules.control == CampControl.EVERYONE) added(friend, CampSong(signal.song ?: return, signal.hash ?: return), member!!.name)
@@ -933,7 +937,7 @@ class Camp(
     }
 
     private suspend fun place(copy: SongRef, song: CampSong, name: String) {
-        _view.update { it.copy(addedBy = it.addedBy + (song.hash to name)) }
+        _view.update { it.copy(addedBy = it.addedBy + (song.hash to name) + (copy.path to name)) }
         if (ownLeads()) {
             player?.playNext(copy)
             changed()
@@ -1043,7 +1047,8 @@ class Camp(
                 ended = ended,
             )
             lastSent = nowMs()
-            _view.update { it.copy(state = state) }
+            // An ask to skip is for its song: once another plays it goes.
+            _view.update { it.copy(state = state, asking = it.asking?.takeIf { ask -> ask.song?.hash == state.hash }) }
             state to joined.map { it.friendId }
         }
         val gone = coroutineScope { to.map { friend -> async { friend.takeIf { link.post(friend) { id, at -> state.copy(id = id, at = at) } == null } } }.mapNotNull { it.await() } }
