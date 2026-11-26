@@ -254,10 +254,9 @@ class CardsTest {
         asks("Paper Lantern (Lyrics)", "Glass Rooms")
         asks("Paper Lantern | HD", "Glass Rooms")
         asks("Paper Lantern", "Glass Rooms (Official Video)")
-        // A remaster's year, in brackets or after a dash; a live take is asked about too.
+        // A remaster's year, in brackets or after a dash (every form: the test below).
         asks("Paper Lantern [Remastered 2015]", "Glass Rooms")
         asks("Paper Lantern - Remastered 2015", "Glass Rooms")
-        asks("Paper Lantern (Live at Harbour Hall)", "Glass Rooms", 250_000)
         // The artist as a channel names itself.
         asks("Paper Lantern", "Glass Rooms - Topic")
         asks("Paper Lantern", "Glass Rooms VEVO")
@@ -296,5 +295,69 @@ class CardsTest {
         val long = song("Music/KJB Downloads/a.mp3", title = "Paper Lantern (Official Video)", artist = "Glass Rooms", durationMs = 260_000)
         val near = song("Music/KJB Downloads/b.mp3", title = "Paper Lantern (Official Audio)", artist = "Glass Rooms - Topic", durationMs = 204_000)
         assertEquals(Match.Maybe(near), CardMatcher(listOf(long, near)).match(rooms))
+    }
+
+    @Test
+    fun `a remaster or a deluxe edition is the same song on either side, in brackets, after a dash or bare, with or without a year`() {
+        val forms = listOf(
+            "Paper Lantern (Remastered 2015)", "Paper Lantern [2015 Remaster]", "Paper Lantern - Remastered", "Paper Lantern (2015 Remastered Version)",
+            "Paper Lantern Remaster", "Paper Lantern Remastered 2015", "Paper Lantern 2015 Remastered", "Paper Lantern - 2015 Remaster",
+            "Paper Lantern (Remastered)", "Paper Lantern - Remastered 2011 Version", "Paper Lantern (Digitally Remastered)", "Paper Lantern - 2015 Digital Remaster",
+            "Paper Lantern (Deluxe)", "Paper Lantern - Deluxe Edition", "Paper Lantern [Remastered 2015 Deluxe Edition]", "Paper Lantern (Remaster 2015)",
+        )
+        for (form in forms) {
+            // The file says it, the card does not.
+            val file = song("Music/KJB Downloads/x.mp3", title = form, artist = "Glass Rooms", durationMs = 214_000)
+            assertEquals("file: $form", Match.Maybe(file), CardMatcher(listOf(file)).match(rooms))
+            // The card says it, the file does not.
+            val plain = song("Music/HG/01.mp3", title = "Paper Lantern", artist = "Glass Rooms", durationMs = 214_000)
+            assertEquals("card: $form", Match.Maybe(plain), CardMatcher(listOf(plain)).match(rooms.copy(title = form)))
+        }
+        // Everything else the same, the album's edition aside too, within 2 s: it plays, on either side.
+        val remaster = song("Music/HG/01.mp3", title = "Paper Lantern (Remastered 2015)", artist = "Glass Rooms", album = "Harbour Glass (Deluxe Edition)", durationMs = 201_500)
+        assertEquals(Match.Found(remaster), CardMatcher(listOf(remaster)).match(rooms))
+        val original = song("Music/HG/01.mp3", title = "Paper Lantern", artist = "Glass Rooms", album = "Harbour Glass", durationMs = 201_500)
+        assertEquals(Match.Found(original), CardMatcher(listOf(original)).match(rooms.copy(title = "Paper Lantern - 2015 Remaster", album = "Harbour Glass (Remastered)")))
+        // Two such files: never a guess, it asks.
+        val twin = song("Music/Copies/01.mp3", title = "Paper Lantern [2015 Remaster]", artist = "Glass Rooms", album = "Harbour Glass", durationMs = 201_000)
+        assertEquals(Match.Maybe(twin), CardMatcher(listOf(remaster, twin)).match(rooms))
+        // A song whose name only ends like one keeps its name: "Remastered Hearts" is not "Hearts".
+        val hearts = song("Music/HG/02.mp3", title = "Hearts", artist = "Glass Rooms", durationMs = 214_000)
+        assertEquals(Match.Missing, CardMatcher(listOf(hearts)).match(rooms.copy(title = "Remastered Hearts")))
+    }
+
+    @Test
+    fun `a live take is only another live take, on either side`() {
+        fun match(fileTitle: String, cardTitle: String): Match =
+            CardMatcher(listOf(song("Music/KJB Downloads/x.mp3", title = fileTitle, artist = "Glass Rooms", durationMs = 214_000))).match(rooms.copy(title = cardTitle))
+        assertEquals(Match.Missing, match("Paper Lantern (Live)", "Paper Lantern"))
+        assertEquals(Match.Missing, match("Paper Lantern - Live at Harbour Hall", "Paper Lantern"))
+        assertEquals(Match.Missing, match("Paper Lantern", "Paper Lantern [Live]"))
+        assertEquals(Match.Missing, match("Paper Lantern (Remastered 2015)", "Paper Lantern (Live 1985)"))
+        assertTrue(match("Paper Lantern (Live at Harbour Hall)", "Paper Lantern - Live") is Match.Maybe)
+        assertTrue(match("Paper Lantern [Live] (Remastered 2015)", "Paper Lantern (Live)") is Match.Maybe)
+    }
+
+    @Test
+    fun `of several copies, the one in a folder named kjb, any case, is the one (item 139)`() {
+        // Two copies that fit it all: the one in kjb plays, where two elsewhere ask.
+        val other = song("Music/Copies/01.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_000)
+        val main = song("kjb/Harbour Glass/01.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_000)
+        assertEquals(Match.Found(main), CardMatcher(listOf(other, main)).match(lantern))
+        val upper = song("Music/KJB/Harbour Glass/01.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_000)
+        assertEquals(Match.Found(upper), CardMatcher(listOf(upper, other)).match(lantern))
+        // KJB Downloads is not kjb; two in kjb are never a guess.
+        val saved = song("Music/KJB Downloads/01.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_000)
+        assertEquals(Match.Maybe(other), CardMatcher(listOf(other, saved)).match(lantern))
+        val second = song("kjb/Copies/01.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_000)
+        assertEquals(Match.Maybe(main), CardMatcher(listOf(main, second)).match(lantern))
+        // At other lengths: the kjb one, even when another is nearer.
+        val near = song("Music/Rips/Paper Lantern.mp3", title = "Paper Lantern", durationMs = 205_000)
+        val far = song("kjb/Live/Paper Lantern.mp3", title = "Paper Lantern", durationMs = 240_000)
+        assertEquals(Match.Maybe(far), CardMatcher(listOf(near, far)).match(lantern))
+        // Videos too.
+        val video = song("Music/KJB Downloads/x.mp3", title = "Paper Lantern (Official Video)", artist = "Glass Rooms", durationMs = 203_500)
+        val kept = song("kjb/Glass Rooms/Paper Lantern.mp3", title = "Paper Lantern [HD]", artist = "Glass Rooms", durationMs = 230_000)
+        assertEquals(Match.Maybe(kept), CardMatcher(listOf(video, kept)).match(rooms))
     }
 }
