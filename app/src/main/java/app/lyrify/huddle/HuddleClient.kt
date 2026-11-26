@@ -1,5 +1,7 @@
 package app.lyrify.huddle
 
+import app.lyrify.backup.SectionJson.flag
+import app.lyrify.backup.SectionJson.int
 import app.lyrify.backup.SectionJson.jsonObject
 import app.lyrify.backup.SectionJson.long
 import app.lyrify.backup.SectionJson.text
@@ -27,7 +29,9 @@ import java.util.concurrent.ConcurrentHashMap
  * once more after [RETRY_MS]. A 5xx or no network is no answer, and the next sync tries again; a 429 is no answer, and
  * that endpoint is not asked again until its Retry-After is over ([MAX_WAIT_MS] at most), the others as before (a send
  * of a now, a Camp's state or a signal apart from the other sends, as the server counts them apart). The log gets the
- * call's name, its status and a reason code only.
+ * call's name, its status and a reason code only. Song files' routes ([FileServer], from 4.2) go the same way; their
+ * parts go to and come from the bucket's presigned links ([Bucket]): HTTPS only, as they are, a minute at most, the link
+ * never logged.
  */
 class HuddleClient(
     private val host: String,
@@ -144,21 +148,117 @@ class HuddleClient(
         return (answer.json?.get(NOW) as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull?.let { ClockSample(sent, it, back) }
     }
 
-    override suspend fun createFile(owner: String, size: Long, recipients: List<FileRecipient>): FileMade = FileMade.NoAnswer
+    override suspend fun createFile(owner: String, size: Long, recipients: List<FileRecipient>): FileMade {
+        val recipientsJson = JsonArray(recipients.map { JsonObject(mapOf(MAILBOX to JsonPrimitive(it.mailbox), TOKEN to JsonPrimitive(it.token))) })
+        val answer = call("files/create", body(OWNER to JsonPrimitive(owner), SIZE to JsonPrimitive(size), RECIPIENTS to recipientsJson)) ?: return FileMade.NoAnswer
+        val json = answer.json
+        return when {
+            answer.code == CREATED && json != null -> {
+                val urls = links(json) ?: return FileMade.NoAnswer
+                FileMade.Made(json.text(FILE) ?: return FileMade.NoAnswer, json.int(PARTS) ?: return FileMade.NoAnswer, json.long(EXPIRES_AT) ?: return FileMade.NoAnswer, urls)
+            }
+            // Too large, a daily amount used up, the bucket full or not there: the server's no.
+            answer.code in FILE_REFUSALS -> FileMade.Refused(json?.text(ERROR))
+            else -> FileMade.NoAnswer
+        }
+    }
 
-    override suspend fun grantFile(owner: String, file: String, recipient: FileRecipient): FileGrant = FileGrant.NO_ANSWER
+    override suspend fun grantFile(owner: String, file: String, recipient: FileRecipient): FileGrant =
+        when (call("files/grant", body(OWNER to JsonPrimitive(owner), FILE to JsonPrimitive(file), MAILBOX to JsonPrimitive(recipient.mailbox), TOKEN to JsonPrimitive(recipient.token)))?.code) {
+            OK -> FileGrant.GRANTED
+            NOT_FOUND -> FileGrant.GONE
+            CONFLICT -> FileGrant.FULL
+            else -> FileGrant.NO_ANSWER
+        }
 
-    override suspend fun doneFile(owner: String, file: String): FileDone = FileDone.NoAnswer
+    override suspend fun doneFile(owner: String, file: String): FileDone {
+        val answer = call("files/done", body(OWNER to JsonPrimitive(owner), FILE to JsonPrimitive(file))) ?: return FileDone.NoAnswer
+        return when (answer.code) {
+            OK -> FileDone.Complete
+            NOT_FOUND -> FileDone.Gone
+            CONFLICT -> {
+                val json = answer.json ?: return FileDone.NoAnswer
+                val missing = (json[MISSING] as? JsonArray)?.map { (it as? JsonPrimitive)?.takeUnless { p -> p.isString }?.content?.toIntOrNull() ?: return FileDone.NoAnswer } ?: return FileDone.NoAnswer
+                val urls = links(json)?.takeIf { it.size == missing.size } ?: return FileDone.NoAnswer
+                FileDone.Missing(missing, urls)
+            }
+            else -> FileDone.NoAnswer
+        }
+    }
 
-    override suspend fun downloadFile(file: String, token: String): FileLinks = FileLinks.NoAnswer
+    override suspend fun downloadFile(file: String, token: String): FileLinks {
+        val answer = call("files/download", body(FILE to JsonPrimitive(file), TOKEN to JsonPrimitive(token))) ?: return FileLinks.NoAnswer
+        val json = answer.json
+        return when {
+            answer.code == OK && json != null -> FileLinks.Ready(
+                size = json.long(SIZE) ?: return FileLinks.NoAnswer,
+                parts = json.int(PARTS) ?: return FileLinks.NoAnswer,
+                expiresAt = json.long(EXPIRES_AT) ?: return FileLinks.NoAnswer,
+                complete = json.flag(COMPLETE) == true,
+                urls = links(json) ?: return FileLinks.NoAnswer,
+            )
+            answer.code == NOT_FOUND -> FileLinks.Gone
+            else -> FileLinks.NoAnswer
+        }
+    }
 
-    override suspend fun ackFile(file: String, token: String): Boolean = false
+    override suspend fun ackFile(file: String, token: String): Boolean = call("files/ack", body(FILE to JsonPrimitive(file), TOKEN to JsonPrimitive(token)))?.code == OK
 
-    override suspend fun deleteFile(owner: String, file: String): Boolean = false
+    override suspend fun deleteFile(owner: String, file: String): Boolean = call("files/delete", body(OWNER to JsonPrimitive(owner), FILE to JsonPrimitive(file)))?.code == OK
 
-    override suspend fun put(url: String, body: ByteArray): Int? = null
+    /** [json]'s `urls`, each text; null when one is not. */
+    private fun links(json: JsonObject): List<String>? = (json[URLS] as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content ?: return null }
 
-    override suspend fun get(url: String, from: Long, to: Long): Got? = null
+    override suspend fun put(url: String, body: ByteArray): Int? = withContext(io) {
+        bucket(url, "PUT") { connection ->
+            connection.doOutput = true
+            connection.setFixedLengthStreamingMode(body.size)
+            connection.outputStream.use { it.write(body) }
+            connection.responseCode
+        }
+    }
+
+    override suspend fun get(url: String, from: Long, to: Long): Got? = withContext(io) {
+        bucket(url, "GET") { connection ->
+            connection.setRequestProperty("Range", "bytes=$from-$to")
+            val code = connection.responseCode
+            val stream = if (code >= HttpURLConnection.HTTP_BAD_REQUEST) connection.errorStream else connection.inputStream
+            // A range is a part at most (1 MiB): within what an answer may be.
+            Got(code, stream?.use { read(it) ?: return@bucket null } ?: ByteArray(0))
+        }
+    }
+
+    /**
+     * [method] on the bucket's presigned [url], as it is (no header of KJB's is signed in it), [exchange] on the
+     * connection; null for a link that is not HTTPS, a redirect, or no answer. The log gets the method and status only,
+     * never the link.
+     */
+    private fun <T> bucket(url: String, method: String, exchange: (HttpURLConnection) -> T?): T? {
+        val uri = try {
+            URI(url).takeIf { it.scheme == "https" && it.host != null }
+        } catch (_: URISyntaxException) {
+            null
+        } ?: return null
+        val connection = try {
+            open(uri)
+        } catch (_: IOException) {
+            return null
+        }
+        return try {
+            connection.requestMethod = method
+            connection.connectTimeout = TIMEOUT_MS
+            connection.readTimeout = BUCKET_TIMEOUT_MS
+            connection.useCaches = false
+            connection.instanceFollowRedirects = false
+            // A redirect is not followed: its status is the answer.
+            exchange(connection)
+        } catch (e: IOException) {
+            log("huddle: bucket $method got no answer (${e.javaClass.simpleName})")
+            null
+        } finally {
+            connection.disconnect()
+        }
+    }
 
     /** By endpoint, no call to it before this time (wall-clock millis): the server asked it to wait (429, Retry-After). */
     private val quietUntil = ConcurrentHashMap<String, Long>()
@@ -221,7 +321,7 @@ class HuddleClient(
             }
             val stream = if (code >= HttpURLConnection.HTTP_BAD_REQUEST) connection.errorStream else connection.inputStream
             val text = stream?.use {
-                read(it) ?: run {
+                read(it)?.decodeToString() ?: run {
                     log("huddle: $endpoint answer too long")
                     return null
                 }
@@ -236,8 +336,8 @@ class HuddleClient(
         }
     }
 
-    /** [input]'s text; null when it is longer than [MAX_ANSWER_BYTES]. */
-    private fun read(input: InputStream): String? {
+    /** [input]'s bytes; null when they are more than [MAX_ANSWER_BYTES]. */
+    private fun read(input: InputStream): ByteArray? {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(BUFFER_BYTES)
         while (true) {
@@ -246,7 +346,7 @@ class HuddleClient(
             if (out.size() + count > MAX_ANSWER_BYTES) return null
             out.write(buffer, 0, count)
         }
-        return out.toString(Charsets.UTF_8.name())
+        return out.toByteArray()
     }
 
     private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
@@ -266,6 +366,9 @@ class HuddleClient(
         private const val POST = "POST"
         private const val JSON_TYPE = "application/json"
         private const val TIMEOUT_MS = 15_000
+
+        /** A part's PUT or GET: 1 MiB on a slow network. */
+        private const val BUCKET_TIMEOUT_MS = 60_000
         private const val BUFFER_BYTES = 16 * 1024
 
         /** Ids one call takes at most (inbox, ack, mailboxes/delete). */
@@ -304,6 +407,18 @@ class HuddleClient(
         private const val ERROR = "error"
         private const val WAKE = "wake"
         private const val GONE = "gone"
+        private const val TOKEN = "token"
+        private const val FILE = "file"
+        private const val SIZE = "size"
+        private const val PARTS = "parts"
+        private const val RECIPIENTS = "recipients"
+        private const val EXPIRES_AT = "expiresAt"
+        private const val URLS = "urls"
+        private const val MISSING = "missing"
+        private const val COMPLETE = "complete"
+
+        /** `files/create`'s no: bad, too large, a daily amount used up, the bucket full or not there. */
+        private val FILE_REFUSALS = setOf(HttpURLConnection.HTTP_BAD_REQUEST, CONFLICT, HttpURLConnection.HTTP_ENTITY_TOO_LARGE, TOO_MANY_REQUESTS, SERVICE_UNAVAILABLE)
 
         /** The kinds the server counts apart from the other sends, each in its own window per mailbox. */
         private val COUNTED_APART = setOf(Kind.NOW, Kind.CAMP, Kind.SIGNAL)

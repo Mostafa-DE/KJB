@@ -3,6 +3,7 @@ package app.lyrify.ui
 import android.content.Context
 import android.text.format.DateFormat
 import android.text.format.DateUtils
+import android.text.format.Formatter
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -69,14 +70,18 @@ import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FileSeal
+import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.KeptCard
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
+import app.lyrify.huddle.SendAnswer
 import app.lyrify.huddle.Sent
 import app.lyrify.huddle.match
 import app.lyrify.library.LibraryGraph
@@ -103,6 +108,8 @@ import kotlinx.serialization.json.Json
  * first when it is not set yet (typed once, Q3.4). A friend's row sends at once, with "Sent to <name>" and Undo for as long
  * as the message shows (the card waits that long); the one you sent to last comes first. Invite a friend hands over the
  * invite ticket with the card on it ([InviteTicketSheet]). The toast runs on the activity's scope, so it outlives the sheet.
+ * A song can go with its own file (spec 3.6, "Send the song file too", as last chosen) to friends on KJB 4.2 or later,
+ * once the toast is gone; "Send only songs you are allowed to share." shows until the first song file is sent.
  */
 @Composable
 internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?, to: String? = null, onDismiss: () -> Unit) {
@@ -112,6 +119,10 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     val brand = LocalBrandColors.current
     val huddle = rememberHuddle()
+    val context = LocalContext.current
+    val files = remember(context) { HuddleGraph.files(context) }
+    val settings = rememberSettings()
+    val change = rememberSettingsChange()
     val state = rememberHuddleState() ?: return
     if (songs.isEmpty()) {
         // Nothing to send: the songs left the library meanwhile, or the playlist is empty.
@@ -156,6 +167,36 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
             Text(stringResource(R.string.huddle_name_text), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         LyrifyField(note, { note = it.take(Messages.NOTE_MAX) }, Modifier.fillMaxWidth(), label = stringResource(R.string.huddle_note))
+        // A song's own file, to friends whose KJB takes one (spec 3.1).
+        val fileable = kind == CardKind.SONG && songs.size == 1 && friends.any { it.level >= Messages.LEVEL }
+        val tooBig = first.sizeBytes > Messages.FILE_MAX_BYTES
+        val withFile = fileable && !tooBig && settings.huddle.sendFile
+        if (fileable) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .toggleable(value = withFile, enabled = !tooBig, role = Role.Switch) { on -> change { it.copy(huddle = it.huddle.copy(sendFile = on)) } }
+                        .heightIn(min = 56.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        if (tooBig) stringResource(R.string.huddle_file_too_big) else stringResource(R.string.huddle_file_send, Formatter.formatShortFileSize(context, first.sizeBytes)),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (tooBig) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    LyrifySwitch(withFile, enabled = !tooBig)
+                }
+                if (withFile && !settings.huddle.sendNoteSeen) {
+                    Text(stringResource(R.string.huddle_file_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
+                }
+            }
+        }
         Column {
             friends.forEach { friend ->
                 NavRow(
@@ -172,6 +213,13 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
                         lifecycle.launch {
                             if (!named()) return@launch
                             val toast = Toast(resources.getString(R.string.huddle_sent, friend.shownName), R.drawable.ic_send, action = resources.getString(R.string.player_undo))
+                            if (withFile && friend.level >= Messages.LEVEL) {
+                                // Nothing goes until the toast is gone: Undo sends nothing.
+                                if (toasts.show(toast)) return@launch
+                                Lyrify.settings(context).update { it.copy(huddle = it.huddle.copy(sendNoteSeen = true)) }
+                                if (files.send(first, listOf(friend.id), card.note) != SendAnswer.SENT) toasts.say(resources, R.string.huddle_file_not_sent)
+                                return@launch
+                            }
                             val id = huddle.send(friend.id, card, holdMs = toastMillis(toast, a11y))
                             if (id == null) toasts.say(resources, R.string.lib_not_saved) else if (toasts.show(toast)) huddle.unsend(id)
                         }
@@ -243,6 +291,9 @@ private fun ReceivedSheet(
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     val huddle = rememberHuddle()
+    val files = remember(context) { HuddleGraph.files(context) }
+    val incoming by files.incoming.collectAsStateWithLifecycle()
+    val wifiOnly = rememberSettings().huddle.wifiOnly
     val state = rememberHuddleState() ?: return
     val written by huddle.cardsWritten.collectAsStateWithLifecycle()
     // From the history, read again as cards are kept or opened: null until it is read, empty once it is gone.
@@ -300,6 +351,8 @@ private fun ReceivedSheet(
         val song = card.songs.first()
         val match = found?.firstOrNull()
         val unsure = match is Match.Maybe && said[0] == null
+        // The song's own file, when it came with the card (spec 3.3): on its way, saved, or not to be had.
+        val arriving = card.file?.let { incoming[it.fileId] }?.takeIf { match !is Match.Found }
         LyrifySheet(
             onDismiss = onDismiss,
             spacing = 10.dp,
@@ -313,6 +366,18 @@ private fun ReceivedSheet(
                         LyrifyButton(stringResource(R.string.huddle_maybe_yes), onClick = { play(listOf(match.song)) }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_play_arrow_fill)
                         LyrifyButton(stringResource(R.string.huddle_maybe_no), onClick = { onSaid(0 to false) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY)
                     }
+                    // Expired before it came (item 110): Ask <name> to send it again, which wakes their phone, or YouTube.
+                    arriving?.stage == FileStage.EXPIRED && answerable -> {
+                        LyrifyButton(
+                            stringResource(R.string.huddle_file_ask_again, from),
+                            onClick = { scope.launch { if (files.askAgain(arriving.fileId)) toasts.show(resources.getString(R.string.huddle_file_asked, from)) else toasts.say(resources, R.string.huddle_no_answer) } },
+                            modifier = Modifier.fillMaxWidth(),
+                            icon = R.drawable.ic_send,
+                        )
+                        LyrifyButton(stringResource(R.string.huddle_youtube), onClick = { onYouTube(youTubeQuery(song)) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_search)
+                    }
+                    // On its way, or saved and not in the library yet: nothing to play until it is.
+                    arriving?.stage in setOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED) -> LyrifyButton(stringResource(R.string.huddle_play), onClick = {}, modifier = Modifier.fillMaxWidth(), enabled = false)
                     match != null -> {
                         if (answerable) LyrifyButton(stringResource(R.string.huddle_ask, from), onClick = askAll, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_send)
                         LyrifyButton(stringResource(R.string.huddle_youtube), onClick = { onYouTube(youTubeQuery(song)) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_search)
@@ -361,6 +426,20 @@ private fun ReceivedSheet(
                         Text(localSong(match.song), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                arriving != null -> Text(
+                    when (arriving.stage) {
+                        FileStage.WAITING -> stringResource(if (wifiOnly) R.string.huddle_file_wifi else R.string.huddle_file_waiting)
+                        FileStage.RECEIVING -> stringResource(R.string.huddle_file_getting, arriving.got * 100 / FileSeal.records(arriving.file.size).coerceAtLeast(1))
+                        FileStage.SAVED -> stringResource(R.string.huddle_file_saved)
+                        FileStage.EXPIRED -> stringResource(R.string.huddle_file_expired)
+                        FileStage.FAILED -> stringResource(R.string.huddle_file_failed)
+                        FileStage.NO_ROOM -> stringResource(R.string.huddle_file_no_room)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 match != null && match !is Match.Found && answerable -> Text(stringResource(R.string.huddle_missing, from), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }
         }

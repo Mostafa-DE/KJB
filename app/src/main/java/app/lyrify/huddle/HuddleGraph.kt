@@ -26,10 +26,14 @@ import app.lyrify.widget.centerCrop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.security.SecureRandom
 
 /**
@@ -119,6 +123,7 @@ class SharedPlays(private val share: (path: String, at: Long) -> Unit, private v
 object HuddleGraph {
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + logFailures)
     private var huddle: Huddle? = null
+    private var files: SongFiles? = null
 
     /** The hosts KJB reads invite links of: Huddle's Railway address (AndroidManifest.xml) and the user's own domain (plan Q3.2), pasted only until 4.1. */
     val hosts: List<String> = listOf(BuildConfig.HUDDLE_HOST, BuildConfig.HUDDLE_DOMAIN)
@@ -139,8 +144,31 @@ object HuddleGraph {
             },
         )
         val history = SqlHuddleLog(StatsGraph.db(context), log = log)
-        Huddle(HuddleFiles.of(context), server, BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, history, log, socket)
+        Huddle(HuddleFiles.of(context), server, BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, history, log, socket).also { made ->
+            // Song files hear friends' cards from Huddle's first sync on, and go on with what was under way.
+            val link = object : FileFriends {
+                override suspend fun friends(): List<Friend> = made.state.first().friends
+
+                override suspend fun send(friendId: String, card: Card): Boolean = made.send(friendId, card) != null
+
+                override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = made.post(friendId, wake, make)
+            }
+            val app = context.applicationContext
+            files = SongFiles(link, server, server, PhoneFiles(app), File(app.noBackupFilesDir, "received"), File(app.filesDir, "huddle-files.json"), BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, log).also { songs ->
+                made.plug(songs)
+                scope.launch { songs.start() }
+                // Settings > Huddle's Wi-Fi only moves the downloads still to come.
+                scope.launch { Lyrify.settings(app).settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(songs::wifiOnlyChanged) }
+            }
+        }
     }.also { huddle = it }
+
+    /** Sending and receiving song files (huddle/SongFiles.kt), plugged into Huddle as it is made. */
+    @Synchronized
+    fun files(context: Context): SongFiles {
+        huddle(context)
+        return files!!
+    }
 
     /** Friends' plays for Suggestions (handoff/sg1-interfaces.md, section 3): the integration wires it in SuggestionsGraph. */
     fun friends(context: Context): FriendsSource = HuddleFriends(huddle(context))

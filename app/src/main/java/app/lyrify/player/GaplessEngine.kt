@@ -30,6 +30,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.mp4.Mp4Extractor
+import app.lyrify.huddle.SongFiles
 import app.lyrify.audio.FadeSlot
 import app.lyrify.auto.CoverUris
 import app.lyrify.auto.coverUri
@@ -135,7 +136,8 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
     private val extractors = DefaultExtractorsFactory()
     private val listeners = mutableListOf<EngineListener>()
 
-    private val player: ExoPlayer = ExoPlayer.Builder(context, ChainRenderers(context, settings, levels), DefaultMediaSourceFactory(context, extractors))
+    // A song file still arriving plays from its `kjbfile://` address (ReceivedFiles), every other song as before.
+    private val player: ExoPlayer = ExoPlayer.Builder(context, ChainRenderers(context, settings, levels), DefaultMediaSourceFactory(ReceivedFiles.factory(context), extractors))
         .setLoadControl(PausedLoadControl())
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
         .setHandleAudioBecomingNoisy(true)
@@ -384,7 +386,7 @@ fun mediaItemOf(projected: Projected, settings: LibrarySettings, covers: CoverUr
     val song = projected.song
     return MediaItem.Builder()
         .setMediaId(projected.uid.toString())
-        .setUri(Uri.fromFile(File(song.path)))
+        .setUri(if (song.path.startsWith("${SongFiles.SCHEME}://")) Uri.parse(song.path) else Uri.fromFile(File(song.path)))
         .setMediaMetadata(metadataOf(song, settings, covers).buildUpon().setIsBrowsable(false).setIsPlayable(true).build())
         .build()
 }

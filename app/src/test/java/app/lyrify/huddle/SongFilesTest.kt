@@ -239,8 +239,8 @@ class SongFilesTest {
         val (to, card) = sender.friends.cards.last()
         assertEquals(juniper.id, to)
         assertEquals(fileId, card.file!!.fileId)
-        assertEquals("c".repeat(22), card.file!!.campId)
-        assertTrue(card.file!!.token != sender.friends.cards.first().second.file!!.token)
+        assertEquals("c".repeat(22), card.file.campId)
+        assertTrue(card.file.token != sender.friends.cards.first().second.file?.token)
     }
 
     // Expiry
@@ -327,37 +327,37 @@ class SongFilesTest {
             val camp = "k".repeat(22)
             sender.files(scope).send(song.ref, listOf(wren.id), campId = camp)
             // A Camp's card goes before the upload is done, so the member streams while the host uploads.
-            val card = sender.friends.cards.single().second
-            sender.files(scope).upload(card.file!!.fileId)
+            val file = sender.friends.cards.single().second.file!!
+            sender.files(scope).upload(file.fileId)
 
             val receiver = Side("receiver", server, listOf(juniper))
             receiver.phone.room = false
             val files = receiver.files(scope, windowRecords = 8)
-            assertFalse(files.room(card.file!!.size))
-            files.fetch(card.file!!, keep = false)
+            assertFalse(files.room(file.size))
+            files.fetch(file, keep = false)
             val ref = withTimeout(5_000) {
                 var found: SongRef? = null
                 while (found == null) {
-                    found = files.playable(card.file!!.hash)
+                    found = files.playable(file.hash)
                     if (found == null) kotlinx.coroutines.delay(10)
                 }
                 found
             }
-            assertEquals("kjbfile://${card.file!!.fileId}", ref.path)
-            val source = files.source(card.file!!.fileId)!!
+            assertEquals("kjbfile://${file.fileId}", ref.path)
+            val source = files.source(file.fileId)!!
             assertEquals(bytes.size.toLong(), source.size)
             val read = ByteArray(bytes.size)
             var at = 0
             while (at < read.size) at += source.read(at.toLong(), read, at, minOf(10_000, read.size - at)).also { assertTrue(it > 0) }
             assertArrayEquals(bytes, read)
-            assertTrue("never more than the window in memory", files.mostHeld() <= 8)
+            assertTrue("never more than the window in memory", (source as Arrival).mostHeld <= 8)
             assertEquals(emptyList<String>(), receiver.dir.list().orEmpty().toList())
             assertTrue(receiver.phone.saves.isEmpty())
-            assertNull("nothing in the book: a stream is never kept", files.incoming.value[card.file!!.fileId])
+            assertNull("nothing in the book: a stream is never kept", files.incoming.value[file.fileId])
 
-            files.played(card.file!!.hash)
-            assertNull(files.playable(card.file!!.hash))
-            assertNull(files.source(card.file!!.fileId))
+            files.played(file.hash)
+            assertNull(files.playable(file.hash))
+            assertNull(files.source(file.fileId))
         } finally {
             scope.cancel()
         }
@@ -516,7 +516,6 @@ class SongFilesTest {
         var getsLeft = Int.MAX_VALUE
         var putsLeft = Int.MAX_VALUE
         var tamper: (String, ByteArray) -> ByteArray = { _, part -> part }
-        private var made = 0
 
         fun expire() {
             files.keys.toList().forEach { file -> objects.keys.removeAll { it.startsWith("f/$file/") } }
@@ -527,7 +526,8 @@ class SongFilesTest {
 
         override suspend fun createFile(owner: String, size: Long, recipients: List<FileRecipient>): FileMade {
             calls += "create"
-            val file = "F${made++}".padEnd(22, 'x')
+            // Random on the real server: never the same id twice, here across servers too.
+            val file = "F${made.getAndIncrement()}".padEnd(22, 'x')
             val parts = ((size + Messages.FILE_PART_BYTES - 1) / Messages.FILE_PART_BYTES).toInt()
             files[file] = Stored(owner, size, parts, clock() + 3 * DAY_MS, recipients.mapTo(HashSet()) { it.token })
             return FileMade.Made(file, parts, clock() + 3 * DAY_MS, links(file, (0 until parts).toList(), "put"))
@@ -598,5 +598,6 @@ class SongFilesTest {
 
     private companion object {
         const val DAY_MS: Long = 24 * 60 * 60_000L
+        val made = java.util.concurrent.atomic.AtomicInteger()
     }
 }

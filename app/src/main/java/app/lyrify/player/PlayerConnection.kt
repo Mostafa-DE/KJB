@@ -25,6 +25,7 @@ import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibraryState
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import com.google.common.util.concurrent.ListenableFuture
@@ -185,7 +186,7 @@ class PlayerConnection(
     /** Every queue, for the queue pages. */
     val book: StateFlow<QueueBook> get() = core.book
 
-    val ui: StateFlow<PlayerUi?> = combine(core.book, core.repeat, core.place, transport, combine(this.library, OpenedFiles.songs, ::Pair)) { book, repeat, place, transport, (songs, opened) ->
+    val ui: StateFlow<PlayerUi?> = combine(core.book, core.repeat, core.place, transport, combine(this.library, combine(OpenedFiles.songs, HuddleGraph.files(context).arriving, Map<String, Song>::plus), ::Pair)) { book, repeat, place, transport, (songs, opened) ->
         playerUi(book, repeat, place, transport, songs, SystemClock.elapsedRealtime(), opened)
     }.stateIn(scope, SharingStarted.Eagerly, null)
 

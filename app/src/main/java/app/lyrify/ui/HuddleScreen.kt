@@ -78,6 +78,7 @@ import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
 import app.lyrify.backup.SongMatcher
 import app.lyrify.data.LedgerState
+import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
@@ -346,9 +347,12 @@ internal fun rememberNow(everyMs: Long = TICK_MS): State<Long> {
 internal fun rememberSongMatcher(): SongMatcher? {
     val context = LocalContext.current
     val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
-    return produceState<SongMatcher?>(null, library) {
+    val downloads by remember(context) { Downloads.state.also { Downloads.load(context) } }.collectAsStateWithLifecycle()
+    // Of two copies of a song, the one in the KJB folder (Downloads' audio folder, where friends' songs are saved) wins (item 105).
+    val folder = "/${downloads.settings.audioFolder}/"
+    return produceState<SongMatcher?>(null, library, folder) {
         val songs = (library as? LibraryState.Ready)?.library?.songs ?: return@produceState
-        value = withContext(Dispatchers.Default) { SongMatcher(songs) }
+        value = withContext(Dispatchers.Default) { SongMatcher(songs) { folder in it.path } }
     }.value
 }
 
@@ -430,6 +434,8 @@ fun HuddlePage(onBack: (() -> Unit)?) {
     val nav = LocalNavigator.current
     val scope = rememberCoroutineScope()
     val huddle = rememberHuddle()
+    val files = remember(context) { HuddleGraph.files(context) }
+    val asks by files.asks.collectAsStateWithLifecycle()
     val state = rememberHuddleState()
     val cards = rememberHuddleInbox()
     val now by rememberNow()
@@ -507,6 +513,25 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(stringResource(R.string.huddle_new_name_text, asking.shownName, shown.name.orEmpty()), style = MaterialTheme.typography.bodyLarge)
                             LyrifyButton(stringResource(R.string.huddle_new_name_action), onClick = { naming = true }, compact = true)
+                        }
+                    }
+                }
+            }
+            // A friend's "Ask <name> to send it again" for a song file that expired (item 110): Send, if the song is still here.
+            items(asks.filter { it.friendId in names }, key = { "ask ${it.friendId} ${it.fileId}" }, contentType = { "banner" }) { ask ->
+                val name = names.getValue(ask.friendId)
+                val have by produceState<Boolean?>(null, ask) { value = files.canSend(ask) }
+                LyrifyCard(Modifier.padding(horizontal = ScreenPadding).fillMaxWidth(), color = LocalBrandColors.current.highlightContainer, contentColor = LocalBrandColors.current.onHighlightContainer) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(stringResource(R.string.huddle_file_asks, name, ask.song.title), style = MaterialTheme.typography.bodyLarge)
+                        if (have == false) Text(stringResource(R.string.huddle_file_gone), style = MaterialTheme.typography.bodyMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (have == true) {
+                                LyrifyButton(stringResource(R.string.huddle_file_send_again), onClick = {
+                                    scope.launch { if (files.sendAgain(ask)) toasts.show(resources.getString(R.string.huddle_sent, name)) else toasts.say(resources, R.string.huddle_file_not_sent) }
+                                }, compact = true, icon = R.drawable.ic_send)
+                            }
+                            LyrifyButton(stringResource(R.string.huddle_file_not_now), onClick = { scope.launch { files.dismiss(ask) } }, compact = true, kind = ButtonKind.SECONDARY)
                         }
                     }
                 }

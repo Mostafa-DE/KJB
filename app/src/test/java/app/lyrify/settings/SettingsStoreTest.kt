@@ -676,7 +676,7 @@ class SettingsStoreTest {
     }
 
     @Test
-    fun `Settings' sections start with Lyrics, AI, Downloads and Backup closed and the others open`() {
+    fun `Settings' sections start with Lyrics, AI, Downloads, Huddle and Backup closed and the others open`() {
         val nav = Settings().nav
         // In the screen's order (user, 2026-11-21).
         assertEquals(
@@ -688,6 +688,8 @@ class SettingsStoreTest {
                 SettingsSection.LYRICS,
                 SettingsSection.AI,
                 SettingsSection.DOWNLOADS,
+                // Huddle's song files (4.2): Download received songs on Wi-Fi only.
+                SettingsSection.HUDDLE,
                 SettingsSection.BACKUP,
                 SettingsSection.ABOUT,
             ),
