@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.DataOutputStream
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -149,6 +150,21 @@ class SoundStoreTest {
         SoundStore(file) {}.write(data())
         file.writeBytes(file.readBytes().copyOf(file.length().toInt() - 7))
         assertEquals(0, SoundStore(file) {}.read().songs.size)
+    }
+
+    @Test
+    fun `a file whose count of timed songs is damaged reads as nothing analysed`() {
+        val file = tmp.root.resolve("sound.bin")
+        DataOutputStream(file.outputStream()).use {
+            it.writeInt(0x4B4A4253)
+            it.writeInt(1)
+            it.writeUTF(SoundModel.EFFNET.name)
+            it.writeBoolean(false)
+            it.writeInt(0x7FFF_FFF0)
+        }
+        val warned = mutableListOf<String>()
+        assertEquals(SoundData(), SoundStore(file) { warned += it }.read())
+        assertEquals(1, warned.size)
     }
 
     @Test

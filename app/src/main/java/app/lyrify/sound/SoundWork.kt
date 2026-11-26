@@ -103,20 +103,23 @@ class SoundRunner(
                 val song = pending[at++]
                 val model = data.model
                 val from = clock()
+                // A song too short or too long gave no sound but was read: only a throw counts as failing.
                 val result = try {
-                    analyse(song, model)
+                    analyse(song, model).also { failing = 0 }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     log("Sound: a song could not be analysed (${e.javaClass.simpleName})")
                     failing++
                     null
+                } catch (e: OutOfMemoryError) {
+                    // The song is held whole at 16 kHz: one too big for this phone is left, not tried at every run.
+                    log("Sound: a song could not be analysed (${e.javaClass.simpleName})")
+                    failing++
+                    null
                 }
                 val ms = clock() - from
-                if (result != null) {
-                    failing = 0
-                    timed += ms to result
-                }
+                if (result != null) timed += ms to result
                 data = data.copy(songs = data.songs + (song.path to sound(song, result, data.basis)))
                 analysed++
                 unsaved++
@@ -157,7 +160,7 @@ class SoundRunner(
     private fun timedSong(data: SoundData, ms: Long): SoundData {
         val times = data.speedMs + ms
         if (times.size < SPEED_SONGS) return data.copy(speedMs = times)
-        val median = times.sorted()[times.size / 2]
+        val median = times.sorted().let { (it[(it.size - 1) / 2] + it[it.size / 2]) / 2 }
         if (data.model != SoundModel.EFFNET || median <= SLOW_MS) return data.copy(speedMs = times, speedChecked = true)
         log("Sound: the first ${times.size} songs took a median ${seconds(median)} s each with EffNet, over ${seconds(SLOW_MS)} s: MusiCNN only from now on")
         return SoundData(model = SoundModel.MUSICNN, speedMs = times, speedChecked = true)
@@ -244,11 +247,11 @@ class SoundWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         val songs = library.songs.filter { music(library, it) }
         // One run at a time: the hourly one and a run asked for at once can meet.
         if (!SoundAnalysis.running.tryLock()) return Result.success()
-        try {
+        val run = try {
             val store = SoundAnalysis.store(app)
             val data = withContext(Dispatchers.IO) { store.read() }
             val analyser = try {
-                SoundAnalyser(data.model) { file -> Ort.env.createSession(File(folder, file).path, Ort.cpuSessionOptions(THREADS)) }
+                SoundAnalyser(data.model) { file -> Ort.cpuSessionOptions(THREADS).use { Ort.env.createSession(File(folder, file).path, it) } }
             } catch (e: Exception) {
                 // A file that matched its SHA-256 and still does not load: downloaded again, then tried again.
                 Log.w(LOG_TAG, "Sound: a model did not load (${e.javaClass.simpleName}); downloading the models again")
@@ -256,7 +259,7 @@ class SoundWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 SoundAnalysis.download(app)
                 return Result.success()
             }
-            val run = analyser.use {
+            analyser.use {
                 SoundRunner(
                     songs = songs,
                     analyse = { song, model ->
@@ -270,11 +273,12 @@ class SoundWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                     log = { Log.i(LOG_TAG, it) },
                 ).run(data)
             }
-            if (run.end == SoundEnd.TIME) SoundAnalysis.more(app)
-            return Result.success()
         } finally {
             SoundAnalysis.running.unlock()
         }
+        // Asked for once this run has let go: a next run started at once would find it still running, and end there.
+        if (run.end == SoundEnd.TIME) SoundAnalysis.more(app)
+        return Result.success()
     }
 
     private companion object {

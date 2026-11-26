@@ -144,7 +144,8 @@ class SoundStore(private val file: File, private val warn: (String) -> Unit) {
             warn("sound: the analysis file could not be read (${e.javaClass.simpleName}); starting again")
             SoundData()
         } catch (e: RuntimeException) {
-            // A damaged count or name: a size below 0 or past any the analysis writes, a model this KJB does not know.
+            // A damaged count or name: a size below 0 or past any the analysis writes (checked before anything is held for
+            // it), a model this KJB does not know.
             warn("sound: the analysis file could not be read (${e.javaClass.simpleName}); starting again")
             SoundData()
         }
@@ -215,7 +216,7 @@ class SoundStore(private val file: File, private val warn: (String) -> Unit) {
         if (version != VERSION) throw IOException("version $version")
         val model = SoundModel.valueOf(input.readUTF())
         val speedChecked = input.readBoolean()
-        val speedMs = List(input.readInt()) { input.readLong() }
+        val speedMs = List(input.readInt().also { require(it in 0..SoundRunner.SPEED_SONGS) { "$it songs timed" } }) { input.readLong() }
         val basis = if (input.readBoolean()) {
             val d = input.readInt()
             val k = input.readInt()

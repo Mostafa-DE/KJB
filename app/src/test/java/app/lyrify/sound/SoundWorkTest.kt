@@ -34,8 +34,11 @@ class SoundWorkTest {
         val pluggedFor: Int = Int.MAX_VALUE,
         val budgetMs: Long = Long.MAX_VALUE,
         val failing: Set<String> = emptySet(),
+        val outOfMemory: Set<String> = emptySet(),
         val short: Set<String> = emptySet(),
         val list: List<Song> = songs,
+        /** The time of the song analysed [n]th (from 0). */
+        val msAt: (n: Int) -> Long = { msPerSong },
     ) {
         val analysed = mutableListOf<Pair<String, SoundModel>>()
         val saved = mutableListOf<SoundData>()
@@ -45,12 +48,14 @@ class SoundWorkTest {
         val runner = SoundRunner(
             songs = list,
             analyse = { song, model ->
+                val ms = msAt(analysed.size)
                 analysed += song.path to model
-                clock.now += msPerSong
+                clock.now += ms
                 when (song.path) {
                     in failing -> throw IOException("not readable")
+                    in outOfMemory -> throw OutOfMemoryError("a song held whole")
                     in short -> null
-                    else -> SongAnalysis(FloatArray(model.dim) { d -> (song.path.hashCode() % 97 + d % 7).toFloat() }, floatArrayOf(1f, 2f, 3f, 4f), 300, 100, msPerSong - 400)
+                    else -> SongAnalysis(FloatArray(model.dim) { d -> (song.path.hashCode() % 97 + d % 7).toFloat() }, floatArrayOf(1f, 2f, 3f, 4f), 300, 100, ms - 400)
                 }
             },
             save = { saved += it; true },
@@ -148,6 +153,29 @@ class SoundWorkTest {
     }
 
     @Test
+    fun `a song too big to hold is kept as one without a sound, and the run goes on`() = runBlocking {
+        val run = Run(outOfMemory = setOf(songs[4].path))
+        val done = run.runner.run(SoundData())
+        assertEquals(SoundEnd.DONE, done.end)
+        assertEquals(12, soundDone(done.data, songs))
+        assertNull(done.data.songs.getValue(songs[4].path).av)
+        assertTrue(run.logged.any { "OutOfMemoryError" in it })
+    }
+
+    @Test
+    fun `five songs failing in a row stop the run, and a song that only gave no sound breaks the row`() = runBlocking {
+        val order = songs.sortedWith(compareBy<Song>({ it.path.hashCode() }, { it.path })).map { it.path }
+        val five = Run(failing = order.take(SoundRunner.FAIL_STREAK).toSet())
+        assertEquals(SoundEnd.FAILING, five.runner.run(SoundData()).end)
+        assertEquals(SoundRunner.FAIL_STREAK, five.analysed.size)
+
+        // Two fail, one is too short, three fail: never five in a row.
+        val broken = Run(failing = (order.take(2) + order.subList(3, 6)).toSet(), short = setOf(order[2]))
+        assertEquals(SoundEnd.DONE, broken.runner.run(SoundData()).end)
+        assertEquals(12, broken.analysed.size)
+    }
+
+    @Test
     fun `a phone that takes over 3 s a song with EffNet keeps to MusiCNN from then on`() = runBlocking {
         val slow = Run(msPerSong = 4_000)
         val done = slow.runner.run(SoundData())
@@ -171,6 +199,14 @@ class SoundWorkTest {
         assertTrue(done.data.speedChecked)
         assertTrue(fast.analysed.all { it.second == SoundModel.EFFNET })
         assertEquals(12, fast.analysed.size)
+    }
+
+    @Test
+    fun `the speed is the middle of the first 8 songs, so half at 2,5 s and half at 3,5 s is 3 s and EffNet stays`() = runBlocking {
+        val split = Run(msAt = { n -> if (n % 2 == 0) 2_500 else 3_500 })
+        val done = split.runner.run(SoundData())
+        assertTrue(done.data.speedChecked)
+        assertEquals(SoundModel.EFFNET, done.data.model)
     }
 
     @Test
