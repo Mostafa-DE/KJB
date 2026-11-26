@@ -61,11 +61,15 @@ export async function listObjects(prefix: string) {
   url.searchParams.set("prefix", prefix)
   const listed = await new AwsClient({ ...credentials, retries: 2 }).fetch(url)
   if (!listed.ok) throw new BucketError(`list_${listed.status}`)
+  // Anything but one whole page is no answer: read as empty, it would let the cleanup forget parts still there.
+  const page = await listed.text()
+  if (!page.includes("<ListBucketResult") || !page.includes("<IsTruncated>false</IsTruncated>")) throw new BucketError("list_unreadable")
   // Keys are the server's own `f/<id>/<0000>`, so they hold nothing XML would escape.
-  return [...(await listed.text()).matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)].map(([, entry]) => ({
-    key: entry.match(/<Key>([^<]*)<\/Key>/)?.[1] ?? "",
-    size: Number(entry.match(/<Size>(\d+)<\/Size>/)?.[1]),
-  }))
+  return [...page.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)].map(([, entry]) => {
+    const key = entry.match(/<Key>([^<]+)<\/Key>/)?.[1]
+    if (!key) throw new BucketError("list_unreadable")
+    return { key, size: Number(entry.match(/<Size>(\d+)<\/Size>/)?.[1]) }
+  })
 }
 
 /** Deletes every object under `prefix`, all at once; one already gone is fine. */

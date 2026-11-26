@@ -10,10 +10,16 @@ const REGION = "auto"
 /**
  * An S3 bucket in memory, the way Railway's (virtual-hosted URLs) answers the calls the server and the phones make:
  * PUT, GET with Range, DELETE and ListObjectsV2, each refused (403) unless signed with the bucket's key, before its
- * link expires, with a signed `content-length` matching the body. `down` makes every call fail with 503.
+ * link expires, with a signed `content-length` matching the body. `down` makes every call fail with 503, `garbledList`
+ * answers a list with a 200 that is no list, and `beforeList` runs once, before the next list answers.
  */
 export function useFakeBucket() {
-  const bucket = { objects: new Map<string, Uint8Array<ArrayBuffer>>(), down: false }
+  const bucket = {
+    objects: new Map<string, Uint8Array<ArrayBuffer>>(),
+    down: false,
+    garbledList: false,
+    beforeList: undefined as (() => Promise<unknown>) | undefined,
+  }
   vi.stubEnv("HUDDLE_BUCKET", BUCKET)
   vi.stubEnv("HUDDLE_BUCKET_ENDPOINT", ENDPOINT)
   vi.stubEnv("HUDDLE_BUCKET_REGION", REGION)
@@ -32,6 +38,10 @@ export function useFakeBucket() {
     const key = decodeURIComponent(url.pathname.slice(1))
 
     if (request.method === "GET" && key === "" && url.searchParams.get("list-type") === "2") {
+      const beforeList = bucket.beforeList
+      bucket.beforeList = undefined
+      await beforeList?.()
+      if (bucket.garbledList) return new Response("<html>a proxy's page</html>")
       const prefix = url.searchParams.get("prefix") ?? ""
       const contents = [...bucket.objects]
         .filter(([name]) => name.startsWith(prefix))

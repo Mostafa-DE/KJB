@@ -276,6 +276,15 @@ describe("POST /api/v1/files/done", () => {
     expect(download.body.complete).toBe(true)
   })
 
+  it("signs no new links for a file whose last ack lands while done reads the bucket", async () => {
+    const sent = await createdFile(2 * MIB)
+    bucket.beforeList = () => call(handleAckFile, { file: sent.file, token: sent.recipients[0].token })
+
+    const done = await call(handleFileDone, { owner: sent.owner, file: sent.file })
+
+    expect(done).toMatchObject({ status: 404, body: { error: "gone" } })
+  })
+
   it("knows the file only by its owner id", async () => {
     const sent = await createdFile(10)
     await uploadAll(sent)

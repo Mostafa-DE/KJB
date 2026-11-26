@@ -95,6 +95,19 @@ describe("deleteExpiredRows for song files", () => {
     expect(await db.$count(files)).toBe(1)
   })
 
+  it("keeps an ended file's row when the bucket answers a list with something that is no list", async () => {
+    const bucket = useFakeBucket()
+    await uploadedFile()
+
+    advanceClock(3 * DAY_MS + HOUR_MS)
+    bucket.garbledList = true
+    const failed = await deleteExpiredRows(new Date()).catch((error: unknown) => error)
+
+    expect(failed).toBeInstanceOf(Error)
+    expect(await db.$count(files)).toBe(1)
+    expect(bucket.objects.size).toBe(1)
+  })
+
   it("keeps an ended file's row while the bucket fails, and deletes it on a later run", async () => {
     const bucket = useFakeBucket()
     await uploadedFile()

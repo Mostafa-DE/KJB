@@ -92,18 +92,20 @@ export async function grantFile(owner: string, file: string, mailbox: string, to
  * Parts missing get new upload links, as the first ones may have expired.
  */
 export async function completeFile(owner: string, file: string) {
-  const [owned] = await db
-    .select({ size: files.size, parts: files.parts })
-    .from(files)
-    .where(and(eq(files.id, file), eq(files.ownerHash, storageKey(owner)), gt(files.expiresAt, new Date())))
-  if (!owned) return { outcome: "gone" } as const
-
+  const owned = and(eq(files.id, file), eq(files.ownerHash, storageKey(owner)))
+  const [listed] = await db.select({ size: files.size, parts: files.parts }).from(files).where(and(owned, gt(files.expiresAt, new Date())))
+  if (!listed) return { outcome: "gone" } as const
   const stored = new Map((await listObjects(`f/${file}/`)).map(({ key, size }) => [key, size]))
-  const missing = [...Array(owned.parts).keys()].filter((part) => stored.get(partKey(file, part)) !== sealedPartBytes(owned.size, part))
-  if (missing.length > 0) return { outcome: "incomplete", missing, urls: await uploadLinks(file, owned.size, missing) } as const
+  const missing = [...Array(listed.parts).keys()].filter((part) => stored.get(partKey(file, part)) !== sealedPartBytes(listed.size, part))
 
-  await db.update(files).set({ completedAt: new Date() }).where(and(eq(files.id, file), isNull(files.completedAt)))
-  return { outcome: "complete" } as const
+  return db.transaction(async (tx) => {
+    // Locked and checked again: a last ack or a delete during the list ended the file, and no link may outlive its end.
+    const [live] = await tx.select({ id: files.id }).from(files).where(and(owned, gt(files.expiresAt, new Date()))).for("update")
+    if (!live) return { outcome: "gone" } as const
+    if (missing.length > 0) return { outcome: "incomplete", missing, urls: await uploadLinks(file, listed.size, missing) } as const
+    await tx.update(files).set({ completedAt: new Date() }).where(and(eq(files.id, file), isNull(files.completedAt)))
+    return { outcome: "complete" } as const
+  })
 }
 
 /** A live file this token was given, with a download link per part, or undefined. */
