@@ -50,15 +50,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lyrify.Lyrify
 import app.lyrify.R
+import app.lyrify.cut.CutFormats
 import app.lyrify.dupes.Confirmation
 import app.lyrify.dupes.trashFile
+import app.lyrify.huddle.CardKind
 import app.lyrify.library.CollectionKind
 import app.lyrify.library.FavouriteCollection
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
-import app.lyrify.cut.CutFormats
-import app.lyrify.huddle.CardKind
 import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.PlaylistsState
@@ -70,6 +70,7 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.QueueTarget
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Undo
+import app.lyrify.player.moodSource
 import app.lyrify.player.pickedSource
 import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.Target
@@ -107,13 +108,13 @@ sealed interface SheetPlace {
  * The song sheet's rows, in the order they show. Move to trash sits apart at the bottom. On a suggestion the choices it
  * has ([SUGGESTION_ROWS]) come first.
  */
-enum class SheetRow { PLAY_NEXT, ADD_TO, NOT_NOW, NEVER, MORE_LIKE, WHY, FAVOURITE, LYRICS, MAKE_TONE, CUT, SHARE, SEND, SONG_INFO, EDIT_TAGS, BOOK, COVERS_TAGS, REMOVE_FROM_QUEUE, REMOVE_FROM_PLAYLIST, HIDE, MOVE_TO_TRASH }
+enum class SheetRow { PLAY_NEXT, ADD_TO, NOT_NOW, NEVER, MORE_LIKE, KEEP_MOOD, WHY, FAVOURITE, LYRICS, MAKE_TONE, CUT, SHARE, SEND, SONG_INFO, EDIT_TAGS, BOOK, COVERS_TAGS, REMOVE_FROM_QUEUE, REMOVE_FROM_PLAYLIST, HIDE, MOVE_TO_TRASH }
 
 /**
  * The rows the song sheet shows when opened at [place]. [coversTags] and [removeFromQueue]: their slots are filled
  * ([SongSheetSlots]); an empty slot's row does not show. Cut only for a song KJB can [cut] (a format the phone decodes,
  * not a book). One Share for every song: Song or Lyrics is asked from it for a song with lyrics ([ShareChoice]). More like
- * this for every song; a suggestion's own choices only on a suggestion, and first there.
+ * this and Keep this mood (4.2) for every song; a suggestion's own choices only on a suggestion, and first there.
  */
 fun sheetRows(place: SheetPlace, coversTags: Boolean, removeFromQueue: Boolean, cut: Boolean = false): List<SheetRow> = SheetRow.entries.filter { row ->
     when (row) {
@@ -332,6 +333,9 @@ class SongActions(private val playback: PlaybackCommands, private val playlists:
         if (added.added == 0) return Outcome(Said.AlreadyIn(queue.name, added.already))
         return Outcome(Said.AddedTo(queue.name, added.added, added.already), added.undo?.asUndo())
     }
+
+    /** Keep this mood on [song]: a queue of its own named [name], songs like it after it. */
+    fun keepMood(song: SongRef, name: String) = playback.keepMood(song, moodSource(name))
 
     fun newQueue(name: String, songs: List<SongRef>, source: QueueSource?): Outcome? =
         playback.newQueue(name, songs, source)?.let { Outcome(Said.AddedTo(name, songs.distinctBy { song -> song.path }.size), it.asUndo()) }
@@ -777,6 +781,10 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                         SheetRow.MORE_LIKE -> {
                             sheets.close()
                             nav.open(Page.MoreLike(SeedKind.SONG, song.path), SheetReturn(at, step))
+                        }
+                        SheetRow.KEEP_MOOD -> {
+                            sheets.close()
+                            actions.keepMood(song.ref, resources.getString(R.string.suggest_keep_mood))
                         }
                         SheetRow.WHY -> sheets.show(OpenSheet.Why(song.ref))
                     }

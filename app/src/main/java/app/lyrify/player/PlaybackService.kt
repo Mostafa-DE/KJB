@@ -68,6 +68,7 @@ import app.lyrify.stats.PlayEvents
 import app.lyrify.stats.PlayStart
 import app.lyrify.stats.playlistIdOf
 import app.lyrify.stats.songKey
+import app.lyrify.suggestions.MoodPart
 import app.lyrify.suggestions.SuggestionsPart
 import app.lyrify.tags.CoverVersions
 import app.lyrify.ui.DESTINATION_PLAYER
@@ -142,7 +143,7 @@ private const val OPEN_PLAYER: Int = 1
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
     /** The service's parts: P2, A1, A3 and A4 each add one line here, in merge order. */
-    private val parts: List<ServicePart> = listOf(WidgetPart(), LockLyricsPart(), SleepPart(), ExtrasPart(), ButtonsPart(), ConnectPart(), OutputRoutesPart(), BookPart(), SuggestionsPart())
+    private val parts: List<ServicePart> = listOf(WidgetPart(), LockLyricsPart(), SleepPart(), ExtrasPart(), ButtonsPart(), ConnectPart(), OutputRoutesPart(), BookPart(), SuggestionsPart(), MoodPart())
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO + logFailures)
@@ -401,7 +402,8 @@ class PlaybackService : MediaLibraryService() {
             val song = find(item.song)
             val (ended, by) = playTurn(natural, move, item.playNext, suggested = queue.suggests(item))
             // A natural crossfade's song going out is left where its fade began (the engine says so only now). Where it is
-            // heard and the playlist it comes from, for Insights: the kind of output only, and a playlist's id only.
+            // heard and the playlist it comes from, for Insights: the kind of output only, and a playlist's id only; the
+            // suggestion that put the song there, for Keep this mood's log.
             tracker.start(
                 item.song, song?.durationMs ?: C.TIME_UNSET, engine.positionMs, engine.isPlaying,
                 ended = ended, leftAtMs = engine.fadeFromMs,
@@ -409,6 +411,7 @@ class PlaybackService : MediaLibraryService() {
                     by, queue.source.kind, queue.shuffled, song?.let(::songKey),
                     output = if (browse.inCar) OutputKind.CAR else readOutput(getSystemService(AudioManager::class.java)).kind,
                     playlistId = playlistIdOf(queue.source.kind, queue.source.key),
+                    suggested = item.suggested,
                 ),
             )
         }

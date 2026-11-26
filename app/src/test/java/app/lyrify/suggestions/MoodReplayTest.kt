@@ -133,7 +133,7 @@ class MoodReplayTest {
     private companion object {
         const val REPLAY_DB: String = "KJB_MOOD_REPLAY_DB"
         const val REPLAY_SESSIONS: String = "KJB_MOOD_REPLAY_SESSIONS"
-        const val MAX_SESSIONS: Int = 300
+        const val MAX_SESSIONS: Int = 100
     }
 }
 

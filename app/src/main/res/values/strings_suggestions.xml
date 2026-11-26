@@ -67,6 +67,7 @@
     <string name="suggest_never_line">It still plays when you pick it yourself</string>
     <string name="suggest_more_like">More like this</string>
     <string name="suggest_keep_mood">Keep this mood</string>
+    <string name="suggest_keep_mood_line">Songs like this one, picked again as you keep or skip</string>
     <string name="suggest_keep_mood_stop">Stop keeping this mood</string>
     <string name="suggest_by_mood">Keep this mood</string>
     <string name="suggest_mood_kept">Because you kept %1$s</string>

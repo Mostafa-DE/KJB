@@ -154,6 +154,9 @@ data class MoodSession(
     /** The explorations among [picks] noted, so their skips count against exploring. */
     fun offered(picks: List<MoodPick>): MoodSession = copy(explored = explored + picks.filter { it.explore }.map { it.song.path })
 
+    /** After a pause of half an hour or more: the rejections, the skips in a row and how sure it was let go, what it learned from kept. */
+    fun rested(): MoodSession = copy(rejected = emptyMap(), skipStreak = 0, keeps = 0, chips = false, anchor = ANCHOR)
+
     /** "More like the first song": back to the seed alone, what was rejected and played kept. */
     fun firstSong(): MoodSession = copy(exemplars = mapOf(seed to SEED), anchor = ANCHOR, skipStreak = 0, chips = false, changed = false)
 

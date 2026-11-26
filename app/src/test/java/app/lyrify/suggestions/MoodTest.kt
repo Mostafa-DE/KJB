@@ -170,6 +170,20 @@ class MoodTest {
     }
 
     @Test
+    fun `after a long pause the rejections and the skips in a row are let go, the songs it learns from kept`() {
+        val lost = listOf(techno[0], techno[4], techno[1]).fold(MoodSession.start(seed.path).after(MoodEvent.Played(folk[5].path, Heard.KEPT))) { s, song ->
+            s.after(MoodEvent.Played(song.path, Heard.EARLY_SKIP))
+        }
+        val rested = lost.rested()
+        assertTrue(rested.rejected.isEmpty())
+        assertEquals(0, rested.skipStreak)
+        assertFalse(rested.chips)
+        assertEquals(0.15, rested.anchor, 1e-9)
+        assertEquals(lost.exemplars, rested.exemplars)
+        assertEquals(lost.banned, rested.banned)
+    }
+
+    @Test
     fun `More like the first song goes back to the seed alone`() {
         val wandered = MoodSession.start(seed.path).after(MoodEvent.Played(arabic[0].path, Heard.KEPT)).after(MoodEvent.Played(techno[0].path, Heard.EARLY_SKIP))
         val back = wandered.firstSong()

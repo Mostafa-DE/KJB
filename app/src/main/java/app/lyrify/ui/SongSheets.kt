@@ -97,6 +97,7 @@ internal fun SongMenuSheet(
                     SheetRow.NOT_NOW -> ActionRow(R.drawable.ic_snooze, stringResource(R.string.suggest_not_now), supporting = stringResource(R.string.suggest_not_now_line), iconTint = LocalBrandColors.current.suggestion) { onRow(row) }
                     SheetRow.NEVER -> ActionRow(R.drawable.ic_block, stringResource(R.string.suggest_never), supporting = stringResource(R.string.suggest_never_line), iconTint = LocalBrandColors.current.suggestion) { onRow(row) }
                     SheetRow.MORE_LIKE -> ActionRow(R.drawable.ic_explore, stringResource(R.string.suggest_more_like), supporting = stringResource(R.string.suggest_more_like_line), chevron = true) { onRow(row) }
+                    SheetRow.KEEP_MOOD -> ActionRow(R.drawable.ic_graphic_eq, stringResource(R.string.suggest_keep_mood), supporting = stringResource(R.string.suggest_keep_mood_line)) { onRow(row) }
                     // Why this? closes a suggestion's own choices; the song's usual rows follow under a line.
                     SheetRow.WHY -> {
                         ActionRow(R.drawable.ic_help, stringResource(R.string.suggest_why), supporting = stringResource(R.string.suggest_why_line), chevron = true, iconTint = LocalBrandColors.current.suggestion) { onRow(row) }

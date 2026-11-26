@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -53,8 +54,10 @@ import app.lyrify.player.Undo
 import app.lyrify.player.sourceLabel
 import app.lyrify.settings.Adventure
 import app.lyrify.settings.Settings
+import app.lyrify.suggestions.MoodGraph
 import app.lyrify.suggestions.NOT_NOW_MS
 import app.lyrify.suggestions.Reason
+import app.lyrify.suggestions.ReasonKind
 import app.lyrify.suggestions.Suggestions
 import app.lyrify.suggestions.WhyNow
 import kotlinx.coroutines.launch
@@ -275,7 +278,8 @@ private fun reasonIcon(reason: Reason): Int = when (reason) {
 
 /**
  * Under the player's title, for a suggestion ([Queue.suggests]: not a song the user added to a suggested list): its
- * reason in grey ([showReasons]) and the pill that opens Why this? ("Suggested by Autoplay · Why this?").
+ * reason in grey ([showReasons]; Keep this mood's own for its songs, [MoodGraph]) and the pill that opens Why this?
+ * ("Suggested by Autoplay · Why this?").
  */
 @Composable
 internal fun SuggestedLine(ui: PlayerUi, showReasons: Boolean) {
@@ -290,7 +294,18 @@ internal fun SuggestedLine(ui: PlayerUi, showReasons: Boolean) {
     val before = ui.queue.items.getOrNull(ui.queue.items.indexOfFirst { it.uid == ui.item.uid } - 1)
     var why by remember(ui.item.uid) { mutableStateOf(false) }
     val after = before?.let { ui.library?.resolver?.find(it.song) }
-    val reason = if (showReasons) rememberReason(song, after) else null
+    // Keep this mood's songs say which song they are like (4.2): "Because you kept Harbour Glass".
+    val mood = MoodGraph.keeper(context).now.collectAsStateWithLifecycle().value?.takeIf { by == Suggested.MOOD && it.queueId == ui.queue.id }?.reasons?.get(song.path)
+    val like = mood?.path?.let { ui.library?.song(it)?.title }
+    val reason = when {
+        !showReasons -> null
+        by != Suggested.MOOD -> rememberReason(song, after)
+        mood?.kind == ReasonKind.KEPT && like != null -> stringResource(R.string.suggest_mood_kept, like)
+        mood?.kind == ReasonKind.STARTED && like != null -> stringResource(R.string.suggest_mood_started, like)
+        mood?.kind == ReasonKind.EXPLORE -> stringResource(R.string.suggest_mood_explore)
+        mood?.kind == ReasonKind.CHANGED -> stringResource(R.string.suggest_mood_changed)
+        else -> null
+    }
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
         if (reason != null) ReasonLine(reason, center = true)
         val mark = when (by) {

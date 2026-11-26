@@ -252,6 +252,9 @@ class PlayerConnection(
     /** Smart shuffle's Undo: plain Shuffle again. */
     fun plainShuffle() = core.change { it.plainShuffle() }
 
+    /** Keep this mood on the song playing ([on]), or stop keeping it: its songs to come leave, the queue goes on with its own. */
+    fun keepMood(on: Boolean) = core.change { if (on) it.moodOn() else it.moodOff() }
+
     // The lists' commands
 
     override fun play(songs: List<SongRef>, start: Int, source: QueueSource) {
@@ -302,6 +305,11 @@ class PlayerConnection(
             val undo = if (added.added > 0) Undo { core.change { it.removeUids(added.queueId, added.uids) } } else null
             added.book to QueueAdded(added.added, added.already, undo)
         }
+    }
+
+    override fun keepMood(song: SongRef, source: QueueSource) {
+        core.switch { it.keepMood(song, source, core.now()) }
+        send { it.play() }
     }
 
     override fun newQueue(name: String, songs: List<SongRef>, source: QueueSource?): Undo? = core.edit { book ->

@@ -72,6 +72,9 @@ interface PlaybackCommands {
 
     /** "New queue": a kept queue named [name] of [songs] (each once), made from [source]; nothing starts playing. */
     fun newQueue(name: String, songs: List<SongRef>, source: QueueSource?): Undo?
+
+    /** Keep this mood on [song] of a list: it plays in a queue of its own from [source] ([moodSource]), songs like it after it. */
+    fun keepMood(song: SongRef, source: QueueSource)
 }
 
 /** Until milestone P1: nothing plays, and nothing changes. */
@@ -89,4 +92,6 @@ object NoPlayback : PlaybackCommands {
     override fun addToQueue(id: String, songs: List<SongRef>): QueueAdded? = null
 
     override fun newQueue(name: String, songs: List<SongRef>, source: QueueSource?): Undo? = null
+
+    override fun keepMood(song: SongRef, source: QueueSource) = Unit
 }

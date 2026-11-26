@@ -917,11 +917,12 @@ internal fun Backdrop(path: String, mediaStoreId: Long?) {
 }
 
 /** The rows of the player's "⋯", in the order they show; Move to trash sits apart at the bottom, as on the song sheet. */
-enum class PlayerMenuRow { ADD_TO, ALBUM, ARTIST, MORE_LIKE, SPEED, SLEEP, REPEAT_PART, BOOKMARK, BOOKMARKS, PLAY_ON, EQUALIZER, TONE, CUT, SHARE, SEND, SONG_INFO, EDIT_TAGS, MOVE_TO_TRASH }
+enum class PlayerMenuRow { ADD_TO, ALBUM, ARTIST, MORE_LIKE, KEEP_MOOD, SPEED, SLEEP, REPEAT_PART, BOOKMARK, BOOKMARKS, PLAY_ON, EQUALIZER, TONE, CUT, SHARE, SEND, SONG_INFO, EDIT_TAGS, MOVE_TO_TRASH }
 
 /**
  * The rows the player's "⋯" shows. A [song] of the library has Share (one row, Song or Lyrics asked from it when it has
- * lyrics), Send to a friend (Huddle), Edit tags and Move to trash, as on its sheet (a file another app opened has none
+ * lyrics), Send to a friend (Huddle), More like this, Keep this mood (or Stop keeping this mood, 4.2), Edit tags and
+ * Move to trash, as on its sheet (a file another app opened has none
  * of them); Go to album and Go to artist when the song has their pages ([album], [artist]); Make a tone when [tone]
  * ([makesTone]), and Cut right after it when [cut] ([cutsSong]); Bookmarks, the list, right after Bookmark while what
  * plays has [bookmarks].
@@ -933,7 +934,7 @@ fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean
         PlayerMenuRow.ARTIST -> artist
         PlayerMenuRow.TONE -> tone
         PlayerMenuRow.CUT -> cut
-        PlayerMenuRow.SHARE, PlayerMenuRow.SEND, PlayerMenuRow.EDIT_TAGS, PlayerMenuRow.MOVE_TO_TRASH, PlayerMenuRow.MORE_LIKE -> song
+        PlayerMenuRow.SHARE, PlayerMenuRow.SEND, PlayerMenuRow.EDIT_TAGS, PlayerMenuRow.MOVE_TO_TRASH, PlayerMenuRow.MORE_LIKE, PlayerMenuRow.KEEP_MOOD -> song
         else -> true
     }
 }
@@ -948,6 +949,7 @@ fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean
 private fun PlayerTopBar(ui: PlayerUi, lyricsShare: LyricsShare?, tone: Boolean, cut: Boolean, onClose: () -> Unit, onRoute: (PlayerRoute) -> Unit) {
     val context = LocalContext.current
     val nav = LocalNavigator.current
+    val connection = remember(context) { PlayerGraph.connection(context) }
     var menu by remember { mutableStateOf(false) }
     // Go to artist for a song of several artists: which one, under the same button (ArtistNames.kt).
     var artists by remember { mutableStateOf<List<String>?>(null) }
@@ -991,6 +993,10 @@ private fun PlayerTopBar(ui: PlayerUi, lyricsShare: LyricsShare?, tone: Boolean,
                             PlayerMenuRow.ALBUM -> album?.let { at -> MenuRow(stringResource(R.string.player_menu_album), R.drawable.ic_album, pick { nav.open(Page.Album(at)) }) }
                             PlayerMenuRow.ARTIST -> artist?.let { go -> MenuRow(stringResource(R.string.player_menu_artist), R.drawable.ic_person, pick(go)) }
                             PlayerMenuRow.MORE_LIKE -> song?.let { MenuRow(stringResource(R.string.suggest_more_like), R.drawable.ic_explore, pick { nav.open(Page.MoreLike(SeedKind.SONG, it.path)) }) }
+                            PlayerMenuRow.KEEP_MOOD -> song?.let {
+                                val kept = ui.queue.mood != null
+                                MenuRow(stringResource(if (kept) R.string.suggest_keep_mood_stop else R.string.suggest_keep_mood), R.drawable.ic_graphic_eq, pick { connection.keepMood(!kept) })
+                            }
                             PlayerMenuRow.SPEED -> MenuRow(stringResource(R.string.player_menu_speed), R.drawable.ic_speed, pick { onRoute(PlayerRoute.SPEED) })
                             // Out of the second row since 3.1; what a running timer has left shows under its name.
                             PlayerMenuRow.SLEEP -> SleepMenuRow(ui, pick { onRoute(PlayerRoute.SLEEP) })

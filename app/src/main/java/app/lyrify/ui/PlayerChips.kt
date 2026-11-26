@@ -55,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
 import app.lyrify.player.AbPart
 import app.lyrify.player.PlayerExtras
+import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.SLEEP_FADE_MS
 import app.lyrify.player.SleepTimer
@@ -62,6 +63,8 @@ import app.lyrify.player.bookmarkTicks
 import app.lyrify.player.sleepLeftMs
 import app.lyrify.player.withEnd
 import app.lyrify.player.withStart
+import app.lyrify.suggestions.MoodChip
+import app.lyrify.suggestions.MoodGraph
 import kotlin.math.roundToInt
 
 // The player's extras on the player itself (milestone P2): the chips row (speed, A-B, and the sleep timer while it runs;
@@ -139,7 +142,11 @@ internal fun SleepMenuRow(ui: PlayerUi, onOpen: () -> Unit) {
 /** The chips row while something is on: the speed (not 1×, or a moved pitch), the part repeating, and the sleep timer running. */
 @Composable
 internal fun ExtrasChips(ui: PlayerUi, extras: PlayerExtrasUi) {
+    val context = LocalContext.current
     val state = extras.extras.state.collectAsStateWithLifecycle().value
+    // Keep this mood (4.2): its chip stops it; the recovery chips show after early skips in a row.
+    val mood = ui.queue.mood != null
+    val lost = MoodGraph.keeper(context).now.collectAsStateWithLifecycle().value?.takeIf { it.queueId == ui.queue.id }?.chips == true
     val timer = extras.extras.sleep.collectAsStateWithLifecycle().value
     val path = ui.path()
     // A book's own speed (BooksScreen.kt).
@@ -150,8 +157,27 @@ internal fun ExtrasChips(ui: PlayerUi, extras: PlayerExtrasUi) {
     val kept = remember { Kept(timer) }
     if (timer != null) kept.value = timer
     // The row opens its room and each chip pops in and out on its own, so the title and the bar never jump.
-    AnimatedVisibility(speed.shows || part || timer != null, enter = expandIn(reduced), exit = shrinkOut(reduced)) {
+    AnimatedVisibility(speed.shows || part || timer != null || mood, enter = expandIn(reduced), exit = shrinkOut(reduced)) {
         ChipsRow {
+            AnimatedVisibility(mood, enter = chipIn(reduced), exit = chipOut(reduced)) {
+                val stop = stringResource(R.string.suggest_keep_mood_stop)
+                LyrifyChip(
+                    selected = true,
+                    onClick = { PlayerGraph.connection(context).keepMood(false) },
+                    role = Role.Button,
+                    icon = R.drawable.ic_graphic_eq,
+                    modifier = Modifier.semantics { contentDescription = stop },
+                ) {
+                    Text(stringResource(R.string.suggest_keep_mood))
+                    Icon(painterResource(R.drawable.ic_close), contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+            }
+            AnimatedVisibility(mood && lost, enter = chipIn(reduced), exit = chipOut(reduced)) {
+                LyrifyChip(selected = false, onClick = { MoodGraph.chip(MoodChip.FIRST_SONG) }, role = Role.Button) { Text(stringResource(R.string.suggest_mood_first)) }
+            }
+            AnimatedVisibility(mood && lost, enter = chipIn(reduced), exit = chipOut(reduced)) {
+                LyrifyChip(selected = false, onClick = { MoodGraph.chip(MoodChip.CHANGE_IT_UP) }, role = Role.Button) { Text(stringResource(R.string.suggest_mood_change)) }
+            }
             AnimatedVisibility(speed.shows, enter = chipIn(reduced), exit = chipOut(reduced)) {
                 val number = speedNumber(speed.speed)
                 val text = chipPitch(speed)?.let { stringResource(R.string.speed_value_pitch, number, it) } ?: stringResource(R.string.speed_value, number)
