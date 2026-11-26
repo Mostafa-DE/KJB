@@ -51,6 +51,14 @@ val dlAddonBytes = findProperty("dlAddonBytes")?.toString() ?: "55932694" // the
  * that fails the check takes App Links from every host. -PhuddleHost points a test build at another server.
  */
 val huddleHost = findProperty("huddleHost")?.toString() ?: "kjb-huddle.up.railway.app"
+
+/**
+ * Where the sound analysis's models are (sound/Sound.kt, KJB 4.2): the folder of a GitHub release that has Essentia's four
+ * official files attached under their own names (discogs-effnet-bsdynamic-1.onnx, msd-musicnn-1.onnx,
+ * deam-msd-musicnn-2.onnx, emomusic-msd-musicnn-2.onnx); their sizes and SHA-256 are pinned in the code. The release lane
+ * attaches them and sets the tag here. -PsoundModelsUrl points a test build at another release (GitHub only).
+ */
+val soundModelsUrl = findProperty("soundModelsUrl")?.toString() ?: "https://github.com/$kjbRepo/releases/download/v4.2.0"
 val huddleDomain = "huddle.kjb.mostafade.com"
 
 android {
@@ -81,6 +89,7 @@ android {
         buildConfigField("long", "DL_ADDON_BYTES", "${dlAddonBytes}L")
         buildConfigField("String", "HUDDLE_HOST", "\"$huddleHost\"")
         buildConfigField("String", "HUDDLE_DOMAIN", "\"$huddleDomain\"")
+        buildConfigField("String", "SOUND_MODELS_URL", "\"$soundModelsUrl\"")
         manifestPlaceholders["huddleHost"] = huddleHost
 
         // Device tests (app/src/androidTest) run on the debug build, beside the release app.
@@ -89,8 +98,8 @@ android {
 
     packaging {
         jniLibs {
-            // Compressed in the APK and extracted on install, as before the AI moved out: a smaller download. The AI's
-            // ONNX Runtime and QNN libraries are in the AI add-on (ai-addon/), never in KJB.
+            // Compressed in the APK and extracted on install, as before the AI moved out: a smaller download. ONNX Runtime's
+            // CPU library is here for the sound analysis (sound/); the AI's QNN libraries are in the AI add-on (ai-addon/).
             useLegacyPackaging = true
         }
     }
@@ -342,6 +351,8 @@ dependencies {
     // What KJB and every add-on share: the trust both ways and the Downloads add-on's contract.
     implementation(project(":addon-shared"))
     implementation(libs.androidx.work.runtime)
+    // The sound analysis's models (sound/Sound.kt), on the CPU: the same ONNX Runtime the AI add-on runs.
+    implementation(libs.onnxruntime.android)
     implementation(libs.coil.compose)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
@@ -357,6 +368,8 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     // plays.db's SQL on the laptop (stats/PlaysSqlTest.kt).
     testImplementation(libs.sqlite.jdbc)
+    // The sound analysis's stand-in models on the laptop (sound/SoundTest.kt).
+    testImplementation(libs.onnxruntime.jvm)
 
     androidTestImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.runner)

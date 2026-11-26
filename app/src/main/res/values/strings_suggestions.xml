@@ -126,6 +126,12 @@
     <string name="set_adventure_detail">Where your mix starts</string>
     <string name="set_reasons">Show reasons</string>
     <string name="set_reasons_detail">A line under each suggestion</string>
+    <string name="set_sound_pause">Pause sound analysis</string>
+    <plurals name="set_sound_progress">
+        <item quantity="one">Sound analysis: %1$s of %2$s song. Runs while your phone charges.</item>
+        <item quantity="other">Sound analysis: %1$s of %2$s songs. Runs while your phone charges.</item>
+    </plurals>
+    <string name="set_sound_counting">Sound analysis: counting your songs</string>
     <string name="set_never">Songs you said never to suggest</string>
     <plurals name="set_never_value">
         <item quantity="one">%d song</item>

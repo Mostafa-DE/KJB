@@ -122,6 +122,7 @@ class SettingsStoreTest {
             forYouHiddenUntil = NOW + 3_600_000,
             never = listOf(HeldSong(SongRef("/storage/emulated/0/Music/Odds/Glass Steps.mp3", 13), NOW - 86_400_000)),
             notNow = listOf(HeldSong(SongRef("/storage/emulated/0/Music/Singles/Copper Moon.mp3"), NOW + 30 * 86_400_000L)),
+            soundPaused = true,
         ),
     )
 
