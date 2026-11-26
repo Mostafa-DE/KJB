@@ -156,13 +156,13 @@ object HuddleGraph {
                 override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = made.post(friendId, wake, make)
             }
             val app = context.applicationContext
-            files = SongFiles(link, server, server, PhoneFiles(app), File(app.noBackupFilesDir, "received"), File(app.filesDir, "huddle-files.json"), BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, log).also { songs ->
-                made.plug(songs)
-                scope.launch { songs.start() }
-                // Settings > Huddle's Wi-Fi only moves the downloads still to come.
-                scope.launch { Lyrify.settings(app).settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(songs::wifiOnlyChanged) }
-            }
-            // The Camp hears friends' Camp messages from Huddle's first sync on.
+            val songs = SongFiles(link, server, server, PhoneFiles(app), File(app.noBackupFilesDir, "received"), File(app.filesDir, "huddle-files.json"), BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, log)
+            files = songs
+            made.plug(songs)
+            scope.launch { songs.start() }
+            // Settings > Huddle's Wi-Fi only moves the downloads still to come.
+            scope.launch { Lyrify.settings(app).settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(songs::wifiOnlyChanged) }
+            // The Camp hears friends' Camp messages from Huddle's first sync on, and plays and sends song files through songs.
             val campLink = object : CampLink {
                 override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = made.post(friendId, wake, make)
 
@@ -172,7 +172,7 @@ object HuddleGraph {
 
                 override suspend fun huddle(): HuddleState = made.state.first()
             }
-            camp = Camp(campLink, NoSongFiles, scope, log = log).also(made::plug)
+            camp = Camp(campLink, songs, scope, log = log).also(made::plug)
         }
     }.also { huddle = it }
 

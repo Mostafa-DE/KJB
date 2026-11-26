@@ -314,6 +314,7 @@ class CampTest {
         val fetched = mutableListOf<Pair<SongFile, Boolean>>()
         val here = mutableMapOf<String, SongRef>()
         val played = mutableListOf<String>()
+        var ended = 0
 
         override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = sent.add(Triple(song, friendIds, campId))
 
@@ -327,6 +328,10 @@ class CampTest {
 
         override fun played(hash: String) {
             played += hash
+        }
+
+        override fun ended() {
+            ended++
         }
     }
 
@@ -681,6 +686,21 @@ class CampTest {
         assertEquals(SongRef("kjbfile://" + "g".repeat(22)), step.play)
         val later = follower.step(kit.view.state!!, kit.camp.serverNow()!! + 200_000, 0, at(step.play!!.path, 200_000), copyOf) { _, _ -> null }
         assertEquals("h-lantern", later.done)
+    }
+
+    @Test
+    fun `a phone that leaves the Camp, or whose Camp ends, lets go of the songs streamed for it`() = runTest {
+        val net = camped(members = listOf("kit", "aya"))
+        assertEquals(listOf(0, 0, 0), listOf("wren", "kit", "aya").map { net[it].files.ended })
+        net["kit"].camp.leave()
+        advanceTimeBy(200)
+        assertEquals(1, net["kit"].files.ended)
+        assertEquals(0, net["aya"].files.ended)
+        net["wren"].camp.end()
+        runCurrent()
+        assertEquals(CampPhase.ENDED, net["aya"].view.phase)
+        assertEquals(1, net["aya"].files.ended)
+        assertEquals(1, net["wren"].files.ended)
     }
 
     @Test

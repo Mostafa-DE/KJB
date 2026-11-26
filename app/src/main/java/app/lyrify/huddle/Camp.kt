@@ -359,8 +359,8 @@ interface CampPlayer {
 }
 
 /**
- * Song files for a Camp (spec 3, lane A2's SongFiles implements it; [NoSongFiles] until then). A card whose file names a
- * Camp ([SongFile.campId]) is the Camp's to [fetch]; any other is A2's alone.
+ * Song files for a Camp (spec 3; [SongFiles] implements it). A card whose file names a Camp ([SongFile.campId]) is the
+ * Camp's to [fetch]; any other is [SongFiles]' alone.
  */
 interface CampFiles {
     /** Sends [song]'s file to [friendIds] for the Camp [campId]: a host's answer to a NEED, a member's to its addition. */
@@ -377,19 +377,9 @@ interface CampFiles {
 
     /** The Camp moved past the song of [hash]: one streamed into the temporary cache goes. */
     fun played(hash: String)
-}
 
-/** Until lane A2: no song files go or come. */
-object NoSongFiles : CampFiles {
-    override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
-
-    override fun room(size: Long): Boolean = true
-
-    override fun fetch(file: SongFile, keep: Boolean) = Unit
-
-    override fun playable(hash: String): SongRef? = null
-
-    override fun played(hash: String) = Unit
+    /** This phone left the Camp, or it ended: every song streamed into the temporary cache goes. */
+    fun ended()
 }
 
 /**
@@ -413,7 +403,7 @@ object NoSongFiles : CampFiles {
  */
 class Camp(
     private val link: CampLink,
-    /** Song files for the Camp (lane A2's, [NoSongFiles] until then): the player's follower plays them and lets them go too. */
+    /** Song files for the Camp ([SongFiles]): the player's follower plays them and lets them go too. */
     val files: CampFiles,
     private val scope: CoroutineScope,
     /** The phone's monotonic clock in nanos, as the clock samples' ([ClockSample]). */
@@ -566,6 +556,7 @@ class Camp(
             val now = _view.value
             if (now.phase !in LIVE || now.campId != campId) return
             stop()
+            files.ended()
             _view.update { it.copy(phase = CampPhase.LEFT, away = null, waiting = false, asking = null) }
             if (now.phase == CampPhase.HOSTING) handTo else now.hostId
         } ?: return
@@ -582,6 +573,7 @@ class Camp(
             val v = _view.value
             if (v.phase != CampPhase.HOSTING) return
             stop()
+            files.ended()
             _view.update { it.copy(phase = CampPhase.ENDED, away = null, asking = null) }
             v.campId!! to (invited + joined.map { it.friendId })
         }
@@ -755,6 +747,7 @@ class Camp(
             if (state.campId != v.campId || v.phase !in MEMBER || state.seq <= (v.state?.seq ?: -1)) return
             if (state.ended) {
                 stop()
+                files.ended()
                 _view.update { it.copy(phase = CampPhase.ENDED, state = state, waiting = false, invites = it.invites.filterNot { invite -> invite.campId == state.campId }) }
                 return
             }
@@ -801,7 +794,10 @@ class Camp(
             val v = _view.value
             val left = v.invites.filterNot { it.campId == campId }
             val over = v.campId == campId && v.phase in MEMBER
-            if (over) stop()
+            if (over) {
+                stop()
+                files.ended()
+            }
             val phase = when {
                 over -> CampPhase.ENDED
                 v.phase == CampPhase.INVITED && left.isEmpty() -> CampPhase.NONE
@@ -1063,6 +1059,7 @@ class Camp(
                     when {
                         quiet >= GONE_MS -> {
                             stop()
+                            files.ended()
                             _view.update { it.copy(phase = CampPhase.ENDED, waiting = false) }
                             log("camp: host gone")
                         }

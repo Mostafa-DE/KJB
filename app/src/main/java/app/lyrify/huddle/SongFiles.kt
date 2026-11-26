@@ -537,7 +537,7 @@ class SongFiles(
     /** How long the player waits for a record. */
     private val waitMs: Long = WAIT_MS,
     private val windowRecords: Int = Arrival.WINDOW_RECORDS,
-) : HuddleFeatures {
+) : HuddleFeatures, CampFiles {
     private val lock = Mutex()
 
     @Volatile
@@ -601,7 +601,7 @@ class SongFiles(
         if (song.sizeBytes > Messages.FILE_MAX_BYTES) SendAnswer.TOO_BIG else send(song.path, Messages.song(song), friendIds, note, campId)
 
     /** A Camp's send ([Camp]'s files): [song] of the library to [friendIds]; false when it did not go. */
-    suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean =
+    override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean =
         phone.song(song)?.let { send(it, friendIds, campId = campId) } == SendAnswer.SENT
 
     private suspend fun send(path: String, song: CardSong, friendIds: List<String>, note: String?, campId: String?): SendAnswer {
@@ -997,10 +997,10 @@ class SongFiles(
     }
 
     /** Whether a Camp song of [size] bytes can be saved: false on a full disk. */
-    fun room(size: Long): Boolean = phone.room(size)
+    override fun room(size: Long): Boolean = phone.room(size)
 
     /** Fetches a Camp song's [file] now: saved when [keep], else only through a small window in memory, never saved. */
-    fun fetch(file: SongFile, keep: Boolean) {
+    override fun fetch(file: SongFile, keep: Boolean) {
         if (file.host !in hosts || file.key == null || file.token == null) return
         if (!keep) {
             val arrival = Arrival(File(dir, file.fileId), file.size, keep = false, waitMs = waitMs, window = windowRecords)
@@ -1025,7 +1025,7 @@ class SongFiles(
      * Where the received song of [hash] plays from: its saved copy, or `kjbfile://<fileId>` once its first record is
      * here; null till then.
      */
-    fun playable(hash: String): SongRef? {
+    override fun playable(hash: String): SongRef? {
         _incoming.value.values.firstOrNull { it.file.hash == hash && it.stage == FileStage.SAVED }?.saved?.let { return SongRef(it) }
         val (fileId, size) = streams.entries.firstOrNull { it.value.first.hash == hash && it.value.second.has(0) }?.let { it.key to it.value.second.size }
             ?: _incoming.value.values.firstOrNull { it.file.hash == hash && arrivals[it.fileId]?.has(0) == true }?.let { it.fileId to it.file.size }
@@ -1038,7 +1038,7 @@ class SongFiles(
     }
 
     /** The Camp moved past the song of [hash]: a full disk's window lets it go, acknowledged once every record came. */
-    fun played(hash: String) {
+    override fun played(hash: String) {
         streams.entries.filter { it.value.first.hash == hash }.forEach { (fileId, stream) ->
             streams.remove(fileId)
             _arriving.update { it - "$SCHEME://$fileId" }
@@ -1049,8 +1049,8 @@ class SongFiles(
         }
     }
 
-    /** The Camp ended, or this phone left it (lane A3 calls it): every song streamed into the temporary cache goes. */
-    fun ended() {
+    /** The Camp ended, or this phone left it ([Camp] calls it): every song streamed into the temporary cache goes. */
+    override fun ended() {
         streams.values.map { it.first.hash }.forEach(::played)
     }
 
