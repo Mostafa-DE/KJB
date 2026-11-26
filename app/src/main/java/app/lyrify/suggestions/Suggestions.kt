@@ -39,6 +39,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -550,9 +551,9 @@ class MoodKeeper(private val suggestions: Suggestions, private val log: PlayLogS
         if ((play.startedAt < current.at && path != current.seed) || queue.items.none { it.song.path == path }) return@withLock null
         val event = suggestions.moodEvent(play, current.at) ?: return@withLock null
         val now = clock()
-        var session = if (now - current.lastAt >= REST_MS) current.session.rested() else current.session
-        if (play.start?.by == StartedBy.PICKED && path != current.seed && path !in current.offered) session = session.after(MoodEvent.Picked(path))
-        current.session = session.after(event)
+        val session = if (now - current.lastAt >= REST_MS) current.session.rested() else current.session
+        val picked = play.start?.by == StartedBy.PICKED && path != current.seed && path !in current.offered
+        current.session = session.after(event.copy(picked = picked))
         current.lastAt = now
         current.waiting.remove(path)?.let { log.offer(it.copy(outcome = codeOf(event.heard), outcomeAt = now)) }
         ahead(current, queue, keep = 1)
@@ -644,7 +645,7 @@ object MoodGraph {
 
 /**
  * Keep this mood in the playback service: the keeper follows the queues, each play that closes, the chips, and new Not
- * now, Never and favourites, and its changes go to the queues.
+ * now, Never and favourites, one at a time on the main thread, and each change goes to the queues before the next.
  */
 class MoodPart : ServicePart {
     private var scope: CoroutineScope? = null
@@ -653,19 +654,21 @@ class MoodPart : ServicePart {
         val scope = partScope().also { scope = it }
         val core = PlayerGraph.core(service)
         val keeper = MoodGraph.keeper(service)
-        val apply = { change: QueueChange? -> change?.let(core::change) }
-        scope.launch { core.book.collect { apply(keeper.follow(it)) } }
-        scope.launch { StatsGraph.counter(service).closed.collect { apply(keeper.heard(it, core.book.value)) } }
-        scope.launch { MoodGraph.tapped.collect { apply(keeper.chip(it, core.book.value)) } }
+        // One at a time, each change made before the next is worked out, so the song kept next is always the one coming.
+        val work = Channel<suspend () -> QueueChange?>(Channel.UNLIMITED)
+        scope.launch { for (next in work) next()?.let(core::change) }
+        scope.launch { core.book.collect { work.send { keeper.follow(core.book.value) } } }
+        scope.launch { StatsGraph.counter(service).closed.collect { play -> work.send { keeper.heard(play, core.book.value) } } }
+        scope.launch { MoodGraph.tapped.collect { chip -> work.send { keeper.chip(chip, core.book.value) } } }
         scope.launch {
             Lyrify.settings(service).settings.map { it.suggestions }.distinctUntilChanged().runningFold(null as Pair<SuggestionSettings, SuggestionSettings>?) { last, now ->
                 (last?.second ?: now) to now
             }.collect { pair ->
                 val (before, after) = pair ?: return@collect
                 val was = before.never.map { it.song.path }.toSet()
-                after.never.map { it.song.path }.filter { it !in was }.forEach { apply(keeper.told(MoodEvent.Never(it), core.book.value)) }
+                after.never.map { it.song.path }.filter { it !in was }.forEach { path -> work.send { keeper.told(MoodEvent.Never(path), core.book.value) } }
                 val snoozed = before.notNow.map { it.song.path }.toSet()
-                after.notNow.map { it.song.path }.filter { it !in snoozed }.forEach { apply(keeper.told(MoodEvent.NotNow(it), core.book.value)) }
+                after.notNow.map { it.song.path }.filter { it !in snoozed }.forEach { path -> work.send { keeper.told(MoodEvent.NotNow(path), core.book.value) } }
             }
         }
         scope.launch {
@@ -673,7 +676,7 @@ class MoodPart : ServicePart {
                 .runningFold(null as Pair<Set<String>, Set<String>>?) { last, now -> (last?.second ?: now) to now }
                 .collect { pair ->
                     val (before, after) = pair ?: return@collect
-                    (after - before).forEach { apply(keeper.told(MoodEvent.Loved(it), core.book.value)) }
+                    (after - before).forEach { path -> work.send { keeper.told(MoodEvent.Loved(path), core.book.value) } }
                 }
         }
     }

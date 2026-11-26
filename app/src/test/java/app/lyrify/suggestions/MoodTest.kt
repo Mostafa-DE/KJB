@@ -148,10 +148,12 @@ class MoodTest {
     }
 
     @Test
-    fun `a song picked by hand takes most of the session over`() {
-        val picked = MoodSession.start(seed.path).after(MoodEvent.Picked(arabic[0].path))
+    fun `a song picked by hand and kept takes most of the session over, one picked and skipped takes nothing`() {
+        val picked = MoodSession.start(seed.path).after(MoodEvent.Played(arabic[0].path, Heard.KEPT, picked = true))
         assertEquals(2.0, picked.exemplars.getValue(arabic[0].path), 1e-9)
-        assertEquals(3.0 * 0.3, picked.exemplars.getValue(seed.path), 1e-9)
+        assertEquals(3.0 * 0.85 * 0.3, picked.exemplars.getValue(seed.path), 1e-9)
+        val skipped = MoodSession.start(seed.path).after(MoodEvent.Played(arabic[0].path, Heard.EARLY_SKIP, picked = true))
+        assertEquals(mapOf(seed.path to 3.0 * 0.85), skipped.exemplars)
     }
 
     @Test
@@ -221,6 +223,22 @@ class MoodTest {
         val after = moodScores(skipped, ctx).first { it.first == neighbour }.second
         assertTrue("before $before, after $after", after < before)
         assertTrue(moodScores(skipped, ctx).none { it.first == folk[2] })
+    }
+
+    @Test
+    fun `a song is scored by the walk from the songs the session knows, never from each candidate`() {
+        // From the seed, near is its strongest link and far a weak one; from each of them the seed reads the other way round:
+        // near has stronger links of its own, far has only the seed.
+        val others = folk.drop(12)
+        val near = folk[5]
+        val far = folk[9]
+        val follows = mapOf(seed.path to listOf(Follow(near.path, 4.0), Follow(far.path, 1.0)), near.path to others.map { Follow(it.path, 10.0) })
+        val taste = taste()
+        val alike = Likeness(library, follows, emptyMap(), taste.similar)
+        val walks = listOf(alike.sim(seed, near), alike.sim(seed, far), alike.sim(near, seed), alike.sim(far, seed))
+        assertTrue("$walks", walks[0] > walks[1] && walks[2] < walks[3])
+        val scores = moodScores(MoodSession.start(seed.path), context(taste, likeness = alike)).toMap()
+        assertTrue("${scores[near]} ${scores[far]}", scores.getValue(near) > scores.getValue(far))
     }
 
     @Test

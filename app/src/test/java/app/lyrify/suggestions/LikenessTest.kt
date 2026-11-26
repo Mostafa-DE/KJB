@@ -41,6 +41,10 @@ class LikenessTest {
         assertEquals(setOf("techno"), genreNames("(18)"))
         assertEquals(setOf("blues"), genreNames("0"))
         assertEquals(setOf("drum and bass"), genreNames("Drum n Bass"))
+        // A tag that only starts with a number is its own name.
+        assertEquals(setOf("80s"), genreNames("80s"))
+        assertEquals(setOf("2 tone"), genreNames("2 Tone"))
+        assertEquals(setOf("rock"), genreNames("(17)Rock"))
         assertEquals(emptySet<String>(), genreNames("  "))
         assertEquals(emptySet<String>(), genreNames(null))
     }
@@ -70,6 +74,14 @@ class LikenessTest {
         assertEquals(setOf("folk", "singer songwriter"), alike.genres(lantern))
         assertEquals(1.0, alike.blocks(cedar, lantern).getValue(Block.GENRE)!!, 1e-9)
         assertEquals(setOf("indie folk"), alike.genres(drift))
+    }
+
+    @Test
+    fun `how many songs share a family is counted from the tags and MusicBrainz, never the lyrics`() {
+        var asked = 0
+        val alike = likeness(artistGenres = mapOf("Odile Marsh" to listOf("Folk")), lyrics = { asked++; null })
+        assertEquals(4, alike.familySongs(drift))
+        assertEquals(0, asked)
     }
 
     // Artists, years, scripts, loudness

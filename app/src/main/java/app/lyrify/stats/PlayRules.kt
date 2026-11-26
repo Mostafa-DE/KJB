@@ -210,6 +210,9 @@ class PlayCounter(
     private class Live(val song: SongRef, var startedAt: Long, var heard: HeardTime, var resumable: StoredPlay?, val start: PlayStart?, val zoneOffsetMinutes: Int, val again: Boolean) {
         var counted: Boolean = false
         var keptAt: Long = startedAt
+
+        /** When the latest event of this play came, wall-clock: when it closed, once it has. */
+        var lastAt: Long = startedAt
         val seeks = ArrayList<PlaySeek>()
 
         /** Played again on purpose: started again right after a play of its song ([again]), or sent back to its start. */
@@ -232,7 +235,10 @@ class PlayCounter(
 
     private val _closed = MutableSharedFlow<LoggedPlay>(extraBufferCapacity = CLOSED_BUFFER, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
-    /** Each play as it closes and is written (Keep this mood learns from them as they come); none missed while one listens. */
+    /**
+     * Each play as it closes and is written (Keep this mood learns from them as they come). A listener that falls more
+     * than [CLOSED_BUFFER] behind loses the oldest; Keep this mood only queues each one.
+     */
     val closed: SharedFlow<LoggedPlay> = _closed.asSharedFlow()
 
     init {
@@ -251,6 +257,7 @@ class PlayCounter(
         if (event is PlayEvent.Started) return start(event)
         val play = live[event.playId] ?: return
         play.resumable?.let { resume(play, it, positionOf(event)) }
+        play.lastAt = event.at
         val wasPlaying = play.heard.playing
         when (event) {
             is PlayEvent.Position -> play.heard.position(event.positionMs, event.playing, event.at)
@@ -329,15 +336,12 @@ class PlayCounter(
 
     private suspend fun close(play: Live) {
         play.resumable?.let { stop(it) }
-        last = play.song.path to clock(play)
+        last = play.song.path to play.lastAt
         if (!logged(play) && !play.sounded) return
         val row = row(play, play.end ?: PlayEnded(PlayEnd.UNKNOWN, play.heard.positionMs ?: 0))
         write(row, open = null)
         _closed.tryEmit(row)
     }
-
-    /** About when [play] stopped: its start and the time it played. */
-    private fun clock(play: Live): Long = play.startedAt + play.heard.clockMs
 
     private suspend fun write(play: LoggedPlay, open: OpenState?) {
         if (store.put(play, open)) _written.update { it + 1 } else log("plays: a play was not written")

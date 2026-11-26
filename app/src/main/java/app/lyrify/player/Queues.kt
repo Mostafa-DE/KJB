@@ -421,14 +421,16 @@ data class QueueBook(
 
     /**
      * The mood's songs to come in queue [queueId] picked again: the first [keep] of them stay (the next song is fixed), the
-     * others leave, and [songs] come after the ones kept (after the song playing when none is), none the queue holds.
+     * others leave, and [songs] come after the ones kept (when none is, after the song playing and the Play next songs
+     * still waiting), none the queue holds.
      */
     fun moodAhead(queueId: String, songs: List<SongRef>, keep: Int): QueueBook {
         val queue = queue(queueId) ?: return this
         val coming = queue.items.drop(queue.index + 1).filter { it.suggested == Suggested.MOOD }
         val kept = coming.take(keep)
         val book = removeUids(queueId, coming.drop(keep).map { it.uid })
-        val after = kept.lastOrNull()?.uid ?: queue.current?.uid ?: return book
+        // With none kept, after the Play next songs still waiting, as Play next puts its own.
+        val after = kept.lastOrNull()?.uid ?: queue.items.drop(queue.index).takeWhile { it === queue.current || it.playNext }.lastOrNull()?.uid ?: return book
         return book.suggest(queueId, songs.map { after to it }, Suggested.MOOD)
     }
 

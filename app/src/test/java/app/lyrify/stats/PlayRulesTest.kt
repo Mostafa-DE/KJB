@@ -738,6 +738,24 @@ class PlayRulesTest {
     }
 
     @Test
+    fun `a song picked again right after a play of it that was paused a long while is still a replay`() = runTest {
+        val counter = counter()
+        Lap(counter, id = 1, start = begun).apply {
+            play(60_000)
+            pause()
+            play(40 * 60_000L)
+            end(how = PlayEnd.STOPPED)
+        }
+        Lap(counter, id = 2, start = begun).apply {
+            play(SONG_MS)
+            end(how = PlayEnd.FINISHED)
+        }
+        runCurrent()
+
+        assertEquals(listOf(false, true), store.plays.sortedBy { it.startedAt }.map { it.replay })
+    }
+
+    @Test
     fun `each play closed is told as written, for Keep this mood`() = runTest {
         val counter = counter()
         val closed = mutableListOf<LoggedPlay>()

@@ -975,6 +975,13 @@ class QueuesTest {
     }
 
     @Test
+    fun `the mood's songs come after the Play next songs still waiting`() {
+        val on = playing(0).playNext(listOf(song("Glass Steps")), picked, now = 2)!!.book.moodOn()
+        val fed = on.moodAhead(on.currentId!!, listOf(song("Copper Moon")), keep = 0)
+        assertEquals(listOf("Harbour Glass 1", "Glass Steps", "Copper Moon", "Harbour Glass 2"), paths(fed.current).take(4))
+    }
+
+    @Test
     fun `the mood's next song stays fixed while the songs after it are picked again`() {
         val on = playing(0).moodOn()
         val id = on.currentId!!

@@ -3,6 +3,7 @@ package app.lyrify.suggestions
 import app.lyrify.library.Library
 import app.lyrify.library.Song
 import java.util.Locale
+import java.util.Optional
 import kotlin.math.E
 import kotlin.math.abs
 import kotlin.math.ln
@@ -47,7 +48,10 @@ enum class Block(val weight: Double, val unknown: Double?) {
     EMBEDDING(0.40, null),
 }
 
-/** How alike two songs are, 0 to 1: the one question Keep this mood asks of songs, whatever answers it. */
+/**
+ * How alike two songs are, 0 to 1: the one question Keep this mood asks of songs, whatever answers it. [a] is the song
+ * known (the seed, one kept): a block may walk from it, and a walk from it is kept for the next songs asked about.
+ */
 fun interface Similarity {
     fun sim(a: Song, b: Song): Double
 }
@@ -88,13 +92,14 @@ private fun scriptOfLetter(point: Int): Script = when (Character.UnicodeScript.o
  * "Drum n Bass" "drum and bass"). ID3v1's "Other" names nothing.
  */
 fun genreNames(tag: String?): Set<String> = tag.orEmpty().split('/', ';', ',', '|', '+').mapNotNullTo(LinkedHashSet()) { part ->
-    val numbered = ID3V1_NUMBER.matchEntire(part.trim())
-    val named = numbered?.let { match -> match.groupValues[2].ifBlank { ID3V1.getOrNull(match.groupValues[1].toInt()).orEmpty() } } ?: part
+    val numbered = ID3V1_NUMBER.matchEntire(part.trim())?.takeIf { match -> match.groupValues.drop(1).any { it.isNotEmpty() && it.all(Char::isDigit) && it.toInt() < ID3V1.size } }
+    val named = numbered?.let { match -> match.groupValues[2].ifBlank { ID3V1[(match.groupValues[1].ifEmpty { match.groupValues[3] }).toInt()] } } ?: part
     val words = named.lowercase(Locale.ROOT).replace('-', ' ').replace('_', ' ').replace(" & ", " and ").replace(" n ", " and ").replace(SPACES, " ").trim()
     (GENRE_SPELLINGS[words] ?: words).takeIf { it.isNotEmpty() && it != "other" }
 }
 
-private val ID3V1_NUMBER = Regex("""^\(?(\d{1,3})\)?(.*)$""")
+/** "(17)", "(17)Rock" or a bare "17"; a name that only starts with a number ("80s", "2 Tone") is none. */
+private val ID3V1_NUMBER = Regex("""^(?:\((\d{1,3})\)(.*)|(\d{1,3}))$""")
 private val SPACES = Regex("""\s+""")
 
 /** ID3v1's genres 0 to 79, by number. */
@@ -169,17 +174,21 @@ class Likeness(
         HashMap<String, Int>().apply { library.songs.forEach { song -> features(song).families.forEach { merge(it, 1, Int::plus) } } }
     }
     private val features = HashMap<String, Features>()
+    private val scripts = HashMap<String, Optional<Script>>()
     private val ranks = object : LinkedHashMap<String, Map<String, Double>?>(RANKS_KEPT, LOAD, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Map<String, Double>?>?): Boolean = size > RANKS_KEPT
     }
 
-    private class Features(val genres: Set<String>, val families: Set<String>, val artists: Set<String>, val script: Script?)
+    private class Features(val genres: Set<String>, val families: Set<String>, val artists: Set<String>)
 
     private fun features(song: Song): Features = features.getOrPut(song.path) {
         val artists = library.artistsOf(song).map { it.name }.ifEmpty { listOfNotNull(song.artist) }
         val genres = genreNames(song.genre).ifEmpty { artists.flatMapTo(LinkedHashSet()) { name -> artistGenres[name].orEmpty().flatMap(::genreNames) } }
-        Features(genres, genres.mapNotNullTo(HashSet(), ::genreFamily), artists.toSet(), lyrics(song) ?: scriptOf(song.title + " " + song.artist.orEmpty()))
+        Features(genres, genres.mapNotNullTo(HashSet(), ::genreFamily), artists.toSet())
     }
+
+    /** [song]'s script, asked only when a pair needs it: the lyrics' (which may mean reading a file), else the tags'. */
+    private fun script(song: Song): Script? = scripts.getOrPut(song.path) { Optional.ofNullable(lyrics(song) ?: scriptOf(song.title + " " + song.artist.orEmpty())) }.orElse(null)
 
     /** [song]'s genres: its tag's, else its artists' on MusicBrainz. */
     fun genres(song: Song): Set<String> = features(song).genres
@@ -220,7 +229,7 @@ class Likeness(
         Block.GENRE -> genre(a, b)
         Block.ARTIST -> artist(a, b)
         Block.ERA -> if (a.year != null && b.year != null) max(0.0, 1 - abs(a.year - b.year).toDouble() / ERA_YEARS) else null
-        Block.SCRIPT -> features(a).script?.let { one -> features(b).script?.let { if (it == one) 1.0 else 0.0 } }
+        Block.SCRIPT -> script(a)?.let { one -> script(b)?.let { if (it == one) 1.0 else 0.0 } }
         Block.LOUDNESS -> loudnessDb(a)?.let { one -> loudnessDb(b)?.let { max(0.0, 1 - abs(one - it) / LOUDNESS_DB) } }
         Block.EMBEDDING -> embedding(a)?.let { one -> embedding(b)?.let { cosine(one, it) } }
     }

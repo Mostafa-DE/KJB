@@ -64,11 +64,11 @@ private const val LISTENED_ON_MS: Long = 15_000
 
 /** What happened in a mood session, as the session learns it. */
 sealed interface MoodEvent {
-    /** A song played and was [heard] so; [heardLately]: played in the 7 days before; [seekBack]: [seekedBack]. */
-    data class Played(val path: String, val heard: Heard, val heardLately: Boolean = false, val seekBack: Boolean = false) : MoodEvent
-
-    /** The user picked a song by hand in the mood's queue: it takes most of the session over. */
-    data class Picked(val path: String) : MoodEvent
+    /**
+     * A song played and was [heard] so; [heardLately]: played in the 7 days before; [seekBack]: [seekedBack]; [picked]: the
+     * user picked it by hand in the mood's queue, so once kept it takes most of the session over.
+     */
+    data class Played(val path: String, val heard: Heard, val heardLately: Boolean = false, val seekBack: Boolean = false, val picked: Boolean = false) : MoodEvent
 
     /** Made a favourite during the session. */
     data class Loved(val path: String) : MoodEvent
@@ -114,7 +114,6 @@ data class MoodSession(
     /** The session after [event]. */
     fun after(event: MoodEvent): MoodSession = when (event) {
         is MoodEvent.Played -> played(event)
-        is MoodEvent.Picked -> copy(exemplars = strongest(exemplars.mapValues { it.value * PICKED_KEEPS } + (event.path to PICK)))
         is MoodEvent.Loved -> copy(exemplars = strongest(exemplars + (event.path to (exemplars[event.path] ?: 0.0) + LOVE)))
         is MoodEvent.NotNow -> copy(rejected = rejected + (event.path to max(rejected[event.path] ?: 0.0, NOT_NOW)), banned = banned + event.path)
         is MoodEvent.Never -> copy(banned = banned + event.path)
@@ -127,7 +126,8 @@ data class MoodSession(
             event.seekBack && event.heard != Heard.REPLAYED -> event.heard.weight + SEEK_BACK
             else -> event.heard.weight
         }
-        val faded = exemplars.mapValues { it.value * DECAY }
+        val taken = event.picked && weight > 0
+        val faded = exemplars.mapValues { it.value * DECAY * (if (taken) PICKED_KEEPS else 1.0) }
         val fading = rejected.mapValues { it.value * REJECTION_FADE }.filterValues { it >= REJECTION_FLOOR }
         val early = event.heard == Heard.EARLY_SKIP
         val kept = event.heard == Heard.KEPT || event.heard == Heard.REPLAYED
@@ -138,7 +138,11 @@ data class MoodSession(
         }
         val lost = streak >= RECOVER_AT
         return copy(
-            exemplars = if (weight > 0) strongest(faded + (path to (faded[path] ?: 0.0) + weight)) else faded,
+            exemplars = when {
+                taken -> strongest(faded + (path to PICK))
+                weight > 0 -> strongest(faded + (path to (faded[path] ?: 0.0) + weight))
+                else -> faded
+            },
             rejected = if (weight < 0) fading + (path to max(fading[path] ?: 0.0, -weight)) else fading,
             banned = if (early) banned + path else banned,
             played = played + path,
@@ -256,9 +260,10 @@ fun moodScores(session: MoodSession, context: MoodContext): List<Pair<Song, Doub
     val rejected = session.rejected.mapNotNull { (path, weight) -> library.song(path)?.let { it to weight } }
     return candidates(session, context).mapNotNull { song ->
         if (holds && alike.genre(seed!!, song) == 0.0) return@mapNotNull null
-        val fit = if (total > 0) exemplars.sumOf { (other, weight) -> weight * alike.sim(song, other) } / total else 0.0
-        val anchor = seed?.let { session.anchor * alike.sim(song, it) } ?: 0.0
-        val against = rejected.maxOfOrNull { (other, weight) -> weight * alike.sim(song, other) } ?: 0.0
+        // Each from the song the session knows, so the graph walks from a dozen songs, never from every candidate.
+        val fit = if (total > 0) exemplars.sumOf { (other, weight) -> weight * alike.sim(other, song) } / total else 0.0
+        val anchor = seed?.let { session.anchor * alike.sim(it, song) } ?: 0.0
+        val against = rejected.maxOfOrNull { (other, weight) -> weight * alike.sim(other, song) } ?: 0.0
         val lately = if (song.path in context.taste.recentPaths) LATELY else 0.0
         song to FIT * fit + anchor + TASTE * context.liking(song) + HOUR * context.hour(song) - AGAINST * against - lately
     }.sortedWith(compareByDescending<Pair<Song, Double>> { it.second }.thenBy { it.first.path })
@@ -311,7 +316,7 @@ private fun drawn(weights: List<Double>, random: Random): Int {
 /** Why [song] fits [session]: a new start after Change it up, else the song it learns from that it is most like by weight. */
 private fun reasonOf(session: MoodSession, context: MoodContext, song: Song): MoodReason {
     if (session.changed) return MoodReason(ReasonKind.CHANGED, session.seed)
-    val best = session.exemplars.maxByOrNull { (path, weight) -> context.library.song(path)?.let { weight * context.likeness.sim(song, it) } ?: 0.0 }?.key
+    val best = session.exemplars.maxByOrNull { (path, weight) -> context.library.song(path)?.let { weight * context.likeness.sim(it, song) } ?: 0.0 }?.key
     return if (best == null || best == session.seed) MoodReason(ReasonKind.STARTED, session.seed) else MoodReason(ReasonKind.KEPT, best)
 }
 
