@@ -1002,6 +1002,11 @@ class SongFiles(
         }
     }
 
+    /** The Camp ended, or this phone left it (lane A3 calls it): every song streamed into the temporary cache goes. */
+    fun ended() {
+        streams.values.map { it.first }.forEach(::played)
+    }
+
     /** The song file [fileId] as the player reads it: arriving, or saved; null for none. */
     fun source(fileId: String): RecordSource? {
         streams[fileId]?.let { return it.second }

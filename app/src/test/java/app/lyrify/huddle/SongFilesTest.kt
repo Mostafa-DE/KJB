@@ -400,6 +400,42 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a Camp that ends lets go of every song streamed into the temporary cache`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val camp = "k".repeat(22)
+            val cards = listOf(15, 16).map { seed ->
+                val sender = Side("sender-$seed", server, listOf(wren))
+                val song = sender.song(Random(seed).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99))
+                sender.phone.library += song
+                sender.files(scope).send(song.ref, listOf(wren.id), campId = camp)
+                sender.friends.cards.single().second.file!!.also { sender.files(scope).upload(it.fileId) }
+            }
+
+            val receiver = Side("receiver", server, listOf(juniper))
+            receiver.phone.room = false
+            val files = receiver.files(scope, windowRecords = 8)
+            cards.forEach { files.fetch(it, keep = false) }
+            withTimeout(5_000) {
+                while (cards.any { files.playable(it.hash) == null }) kotlinx.coroutines.delay(10)
+            }
+            val sources = cards.map { files.source(it.fileId) as Arrival }
+
+            files.ended()
+            cards.forEach {
+                assertNull(files.playable(it.hash))
+                assertNull(files.source(it.fileId))
+            }
+            assertTrue("their fetches stop", sources.all { it.failed })
+            assertTrue(files.arriving.value.isEmpty())
+            assertEquals(emptyList<String>(), receiver.dir.list().orEmpty().toList())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `the player reads a partial file, waiting for a record it lacks and asking for it first`() {
         val bytes = Random(14).nextBytes(4 * FileSeal.RECORD_BYTES + 10)
         val part = File(folder.newFolder("arrival"), "x.mp3")
