@@ -270,7 +270,7 @@ class AppBackupStores(context: Context) : BackupStores {
     /** Read once for the screens if they have not yet; one that cannot be read starts over, as Downloads does. */
     override suspend fun downloads(): DownloadsMemory {
         Downloads.load(app)
-        return Downloads.state.first { it.loaded }.let { DownloadsMemory(it.settings, it.items) }
+        return Downloads.state.first { it.loaded }.let { DownloadsMemory(it.settings, it.items, it.answers) }
     }
 
     override suspend fun updateDownloads(change: (DownloadsMemory) -> DownloadsMemory): Boolean = Downloads.change(app, change)

@@ -249,6 +249,20 @@ class DownloadsModelTest {
     }
 
     @Test
+    fun `an answer to Is this the song is kept, the newest for a song and a copy, apart from the list, and reads back (item 142)`() {
+        val card = CardSong("Paper Lantern", "Glass Rooms", "Harbour Glass", 201_000)
+
+        val memory = DownloadsMemory().answered(card, "Music/a.mp3", yes = false).answered(card, "Music/b.mp3", yes = true).answered(card, "Music/a.mp3", yes = true)
+
+        assertEquals(listOf(CardAnswer(card, "Music/a.mp3", yes = true), CardAnswer(card, "Music/b.mp3", yes = true)), memory.answers)
+        assertEquals(memory, DownloadsJson.decode(DownloadsJson.encode(memory)))
+        // The list's cap and Cancel leave them.
+        assertEquals(memory.answers, memory.capped().answers)
+        // A downloads.json from before KJB 4.2 has none.
+        assertEquals(emptyList<CardAnswer>(), DownloadsJson.decode("""{"version":1,"settings":{},"items":[]}""").answers)
+    }
+
+    @Test
     fun `a playlist counts its songs saved, not saved and still to come, and its rest is only those still to come`() {
         val playlist = DownloadPlaylist("p1", "Harbour Nights")
         val items = listOf(

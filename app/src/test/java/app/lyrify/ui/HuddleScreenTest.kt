@@ -592,6 +592,21 @@ class HuddleScreenTest {
         assertTrue(downloads.contains("kind, height, quality, card = card)"))
         assertTrue(downloads.contains("kind, height, quality, playlist.title)"))
         // Friends' songs are matched again, off the main thread, when the library is read again or a download ends.
-        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("produceState<CardMatcher?>(null, library, downloads)"))
+        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("produceState<CardMatcher?>(null, library, links)"))
+    }
+
+    @Test
+    fun `every answer to Is this the song is kept for good, Yes and No, on a friend's card, their now playing and their history (item 142)`() {
+        val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
+        val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
+        // A card's song: its own Yes and No, and each song's of an album or a playlist, all through one answer.
+        assertTrue(sheets.contains("Downloads.answer(context, card.songs[at], song.path, yes)"))
+        // A friend's now playing (the peek), and a play in their history.
+        assertTrue(sheets.contains("Downloads.answer(context, play.song, offer.song.path, false)"))
+        assertTrue(sheets.contains("Downloads.answer(context, play.song, offer.song.path, true)"))
+        assertTrue(history.contains("Downloads.answer(context, play.song, song.path, true)"))
+        assertTrue(history.contains("Downloads.answer(context, play.song, song.path, false)"))
+        // The cards look again once an answer is kept.
+        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("CardMatcher(songs, links.first, links.second)"))
     }
 }

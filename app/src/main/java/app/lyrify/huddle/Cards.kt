@@ -10,6 +10,7 @@ import app.lyrify.backup.SectionJson.jsonObject
 import app.lyrify.backup.SectionJson.long
 import app.lyrify.backup.SectionJson.text
 import app.lyrify.backup.SongMatcher
+import app.lyrify.downloads.CardAnswer
 import app.lyrify.downloads.DownloadItem
 import app.lyrify.downloads.DownloadState
 import app.lyrify.library.Song
@@ -317,10 +318,11 @@ sealed interface Match {
 }
 
 /**
- * Friends' songs in this phone's library ([songs]), made off the main thread once per library read and once per download
- * saved for a friend's song ([downloads], KJB Downloads' list: [DownloadItem.card]). Several composables each hold one.
+ * Friends' songs in this phone's library ([songs]), made off the main thread once per library read, once per download
+ * saved for a friend's song ([downloads], KJB Downloads' list: [DownloadItem.card]) and once per answer to "Is this the
+ * song?" ([answers], kept beside it). Several composables each hold one.
  */
-class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList()) {
+class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList(), answers: List<CardAnswer> = emptyList()) {
     private val matcher = SongMatcher(songs)
 
     /** The owner's own music (item 139): the songs in a folder named kjb, any case, asked first, so of several they win. */
@@ -328,12 +330,16 @@ class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList()
 
     /**
      * Each friend's song saved from its Search on YouTube, with that file when the library has it; saved twice, the newer
-     * one still here.
+     * one still here. A Yes to "Is this the song?" on a copy still here comes before it (item 142).
      */
     private val saved: Map<CardSong, Song> = run {
         val files = songs.associateBy { it.path }
-        downloads.asReversed().mapNotNull { item -> item.card?.let { card -> (item.state as? DownloadState.Done)?.let { files[it.path] }?.let { card to it } } }.toMap()
+        downloads.asReversed().mapNotNull { item -> item.card?.let { card -> (item.state as? DownloadState.Done)?.let { files[it.path] }?.let { card to it } } }.toMap() +
+            answers.asReversed().filter { it.yes }.mapNotNull { answer -> files[answer.path]?.let { answer.song to it } }
     }
+
+    /** Each friend's song and the copy a No to "Is this the song?" said it is not: never offered for it again (item 142). */
+    private val notIt: Set<Pair<CardSong, String>> = answers.filterNot { it.yes }.mapTo(HashSet()) { it.song to it.path }
 
     /** Each song under the titles a video's title and tags may give it ([names]), with the artist that goes with each. */
     private val byName: Map<String, List<Pair<String?, Song>>> =
@@ -346,7 +352,7 @@ class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList()
      * but a remaster or an edition, or what a video adds ([videos], [same]); else a maybe without the album, then by its title and
      * artist at any length, the nearest of several ([SongMatcher.nearest]: your copy of it, user 2026-11-25), then as a
      * video saved from YouTube names it, then without the artist (hd-research-check.md U7), else missing (Search on
-     * YouTube).
+     * YouTube). A maybe the user said No to ([notIt]) is missing.
      */
     fun match(song: CardSong): Match {
         saved[song]?.let { return Match.Found(it) }
@@ -357,7 +363,7 @@ class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList()
         return (
             find(song.artist, null) ?: song.artist?.let { artist -> listOf(kjb, matcher).firstNotNullOfOrNull { it.nearest(song.title, artist, song.durationMs) } }
                 ?: videos.firstOrNull() ?: find(null, null)
-            )?.let { Match.Maybe(it) } ?: Match.Missing
+            )?.takeUnless { song to it.path in notIt }?.let { Match.Maybe(it) } ?: Match.Missing
     }
 
     /**

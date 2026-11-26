@@ -390,7 +390,8 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         Section.BOOK_PLAYS -> Prepared.Plays(here(checkNotNull(contents.bookPlays)), books = true)
         // A saved song on its file here when it is found. Else on its path there, and its sheet offers Play once a file
         // is; but on no file (an empty path) when another song of this phone is at that path, as when this phone saved
-        // another download under that name first: its Play never plays that song as this one.
+        // another download under that name first: its Play never plays that song as this one. An answer to "Is this the
+        // song?" the same way, or none.
         Section.DOWNLOADS -> checkNotNull(contents.downloads).let { memory ->
             Prepared.Downloads(
                 memory.copy(
@@ -399,6 +400,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
                             item.copy(state = done.copy(path = found[done.path]?.path ?: done.path.takeUnless { it in phonePaths }.orEmpty()))
                         } ?: item
                     },
+                    answers = memory.answers.mapNotNull { answer -> found[answer.path]?.let { answer.copy(path = it.path) } ?: answer.takeUnless { it.path in phonePaths } },
                 ),
             )
         }
@@ -505,9 +507,11 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         is Prepared.Searches -> counted(stores.addSearches(prepared.searches), prepared.searches.size)
         is Prepared.Books -> counted(stores.updateBooks { mergeBooks(it, prepared.state) }, prepared.state.books.size)
         // The settings replace the phone's, as Settings do; each download joins the list once, by key (the phone's own
-        // first), the newest first.
+        // first), the newest first; each answer to "Is this the song?" once, by song and copy (the phone's own first).
         is Prepared.Downloads -> counted(
-            stores.updateDownloads { now -> DownloadsMemory(prepared.memory.settings, (now.items + prepared.memory.items).distinctBy { it.key }.sortedByDescending { it.addedAt }) },
+            stores.updateDownloads { now ->
+                DownloadsMemory(prepared.memory.settings, (now.items + prepared.memory.items).distinctBy { it.key }.sortedByDescending { it.addedAt }, (now.answers + prepared.memory.answers).distinctBy { it.song to it.path })
+            },
             prepared.memory.items.size,
         )
     }

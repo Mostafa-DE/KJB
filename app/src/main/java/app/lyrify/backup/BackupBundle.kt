@@ -102,7 +102,7 @@ enum class Section(val key: String, val version: Int) {
 
     /**
      * `downloads.json`: Settings > Downloads and the Downloads page's list, saved and not saved; never one waiting or
-     * under way, which belongs to the run of the phone that made the backup.
+     * under way, which belongs to the run of the phone that made the backup. With Huddle's answers to "Is this the song?".
      */
     DOWNLOADS("downloads", 1),
     ;

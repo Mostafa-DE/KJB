@@ -13,11 +13,13 @@ import app.lyrify.backup.BackupFixtures.newLibrary
 import app.lyrify.backup.BackupFixtures.snapshot
 import app.lyrify.backup.BackupFixtures.zip
 import app.lyrify.backup.BackupFixtures.zipOf
+import app.lyrify.downloads.CardAnswer
 import app.lyrify.downloads.DownloadFailure
 import app.lyrify.downloads.DownloadSettings
 import app.lyrify.downloads.DownloadState
 import app.lyrify.downloads.DownloadsJson
 import app.lyrify.downloads.DownloadsMemory
+import app.lyrify.huddle.CardSong
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -109,6 +111,24 @@ class DownloadsBackupTest {
 
         assertEquals("never on another song's file", DownloadState.Done("", T0 + 10), taken.downloads.items.single { it.key == "d1" }.state)
         assertEquals("on its path there, Play once the file is", DownloadState.Done(lantern.path, T0 + 10), free.downloads.items.single { it.key == "d1" }.state)
+    }
+
+    @Test
+    fun `answers to Is this the song go into the backup and come back on each copy's file there (item 142)`() {
+        val yes = CardAnswer(CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000), lantern.path, yes = true)
+        val no = CardAnswer(CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 187_000), "Music/Gone/Brass Bell.mp3", yes = false)
+        val bytes = zip(snapshot.copy(downloads = downloads.copy(answers = listOf(yes, no))))
+        val phone = phone()
+
+        assertEquals(listOf(yes, no), contents(bytes).downloads?.answers)
+        runBlocking { RestorePlan(contents(bytes), newLibrary).apply(setOf(Section.DOWNLOADS), phone, newId) }
+        assertEquals(listOf(yes.copy(path = newLantern.path), no), phone.downloads.answers)
+        // Restored again: nothing more. Never on another song's file here.
+        runBlocking { RestorePlan(contents(bytes), newLibrary).apply(setOf(Section.DOWNLOADS), phone, newId) }
+        assertEquals(listOf(yes.copy(path = newLantern.path), no), phone.downloads.answers)
+        val taken = MemoryStores()
+        runBlocking { RestorePlan(contents(bytes), listOf(moved(bell, lantern.path, bell.durationMs))).apply(setOf(Section.DOWNLOADS), taken, newId) }
+        assertEquals(listOf(no), taken.downloads.answers)
     }
 
     @Test

@@ -84,6 +84,8 @@ import kotlin.coroutines.resume
 data class DownloadsUi(
     val settings: DownloadSettings = DownloadSettings(),
     val items: List<DownloadItem> = emptyList(),
+    /** The answers to "Is this the song?" kept with them ([DownloadsMemory.answers]). */
+    val answers: List<CardAnswer> = emptyList(),
     val progress: Map<String, DlProgress> = emptyMap(),
     val loaded: Boolean = false,
     val backgroundLimit: Boolean = false,
@@ -122,8 +124,8 @@ object Downloads {
     /** The settings and downloads, read from the store the first time. Called holding [lock]. */
     private fun memory(context: Context): DownloadsMemory {
         val opened = store ?: DownloadsStore(File(context.applicationContext.filesDir, "downloads.json")) { Log.w(LOG_TAG, it) }.also { store = it }
-        if (_state.value.loaded) return DownloadsMemory(_state.value.settings, _state.value.items)
-        return opened.load().also { memory -> _state.update { it.copy(settings = memory.settings, items = memory.items, loaded = true) } }
+        if (_state.value.loaded) return DownloadsMemory(_state.value.settings, _state.value.items, _state.value.answers)
+        return opened.load().also { memory -> _state.update { it.copy(settings = memory.settings, items = memory.items, answers = memory.answers, loaded = true) } }
     }
 
     /**
@@ -133,7 +135,7 @@ object Downloads {
     internal suspend fun change(context: Context, block: (DownloadsMemory) -> DownloadsMemory): Boolean = lock.withLock {
         val next = block(memory(context)).capped()
         val saved = store?.save(next) == true
-        _state.update { it.copy(settings = next.settings, items = next.items, progress = it.progress.filterKeys { key -> next.items.any { item -> item.key == key && item.active } }) }
+        _state.update { it.copy(settings = next.settings, items = next.items, answers = next.answers, progress = it.progress.filterKeys { key -> next.items.any { item -> item.key == key && item.active } }) }
         saved
     }
 
@@ -149,6 +151,12 @@ object Downloads {
             change(app) { it.queue(songs, kind, height, audio, playlist?.let { title -> DownloadPlaylist(key(), title) }, System.currentTimeMillis(), card, ::key) }
             DownloadService.start(app)
         }
+    }
+
+    /** [yes] to "Is this the song?" for a friend's [song] and the copy at [path], kept for good ([CardAnswer]). */
+    fun answer(context: Context, song: CardSong, path: String, yes: Boolean) {
+        val app = context.applicationContext
+        scope.launch { change(app) { it.answered(song, path, yes) } }
     }
 
     private fun key(): String = "d" + UUID.randomUUID().toString().replace("-", "").take(KEY_CHARS)
