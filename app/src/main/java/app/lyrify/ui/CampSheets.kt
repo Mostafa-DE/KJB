@@ -65,6 +65,7 @@ import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
+import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.rebased
 import app.lyrify.library.Song
@@ -122,8 +123,8 @@ internal val CampSheetSaver: Saver<CampSheet?, String> = Saver(
 
 /**
  * The [sheet] asked for, acting on the Camp; [onSheet] moves to another or closes (null). A start that sends songs shows
- * "Send only songs you're allowed to share." first, once (item 113). What a start, a leave or an end says outlives the
- * sheet (the activity's scope).
+ * "Send only songs you're allowed to share." first, once (item 113; Huddle's `sendNoteSeen`, shared with a sent song
+ * file). What a start, a leave or an end says outlives the sheet (the activity's scope).
  */
 @Composable
 internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
@@ -163,7 +164,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             destructive = false,
             onConfirm = {
                 noted = null
-                noteSeen = true
+                lifecycle.launch { store.update { it.copy(huddle = it.huddle.copy(sendNoteSeen = true)) } }
                 start(ids, rules)
             },
             onDismiss = { noted = null },
@@ -177,7 +178,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             val (able, unable) = campFriends(huddle)
             StartCampSheet(able, unable, ui?.let { shownTitle(it, read.library) }.takeIf { ui?.song != null }, read.camp, onDismiss = close) { ids, rules ->
                 close()
-                if (rules.autoSend && !noteSeen) noted = ids to rules else start(ids, rules)
+                if (rules.autoSend && !read.huddle.sendNoteSeen) noted = ids to rules else start(ids, rules)
             }
         }
         CampSheet.Settings -> {
@@ -307,13 +308,6 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
         )
     }
 }
-
-/**
- * "Send only songs you're allowed to share." was shown (item 113): once a run of KJB until lane A2's setting is here.
- * TODO(4.2 integration): read and set A2's `settings.huddle.sendNoteSeen` instead, so the note shows once for a sent
- * song file and a Camp alike.
- */
-private var noteSeen = false
 
 /**
  * Start a Camp (flow 1): the song it starts with ([song]; none, and it asks for one first), Invite with every friend whose
@@ -689,7 +683,8 @@ internal fun CampAnswerSheets(view: CampView) {
     }
     if (sheets.open != null) return
     val state = view.state
-    val hash = view.duplicates.keys.firstOrNull { it !in later && camp.files.playable(it) != null } ?: return
+    // Once the host's copy is saved (spec 2.6), not while it arrives or a full disk only streams it (kjbfile://).
+    val hash = view.duplicates.keys.firstOrNull { it !in later && camp.files.playable(it)?.path?.startsWith("${SongFiles.SCHEME}://") == false } ?: return
     val other = view.duplicates.getValue(hash)
     val title = state?.let { listOfNotNull(it.song?.takeIf { _ -> it.hash == hash }) + it.next.filter { next -> next.hash == hash }.map { next -> next.song } }?.firstOrNull()?.title
         ?: other.path.substringAfterLast('/')

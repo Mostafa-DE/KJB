@@ -174,8 +174,9 @@ object HuddleGraph {
                 override suspend fun huddle(): HuddleState = made.state.first()
             }
             camp = Camp(campLink, songs, scope, log = log).also(made::plug)
-            // Notifications of what friends send while KJB is not in front, and this phone's wake-up address kept told.
-            push = HuddlePush(made, FirebaseTokens(app), PhoneNotices(app), scope, log).also { notifications ->
+            // Notifications of what friends send while KJB is not in front, and this phone's wake-up address kept told. Plugged
+            // after songs, so a friend's ask for your copy is kept or sent by the time its notice is weighed.
+            push = HuddlePush(made, FirebaseTokens(app), PhoneNotices(app), scope, log, asks = songs.asks::value).also { notifications ->
                 made.plug(notifications)
                 scope.launch { notifications.keepAddress() }
             }

@@ -152,6 +152,7 @@ import app.lyrify.library.albumKey
 import app.lyrify.library.displayTitle
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.lyrics.LrcLine
+import app.lyrify.player.CampPart
 import app.lyrify.player.PlayerConnection
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
@@ -690,8 +691,6 @@ fun PlayerView() {
     val inCamp = campPlayer(campView)
     var campSheet by rememberSaveable(stateSaver = CampSheetSaver) { mutableStateOf<CampSheet?>(null) }
     val steer = rememberCampSteer(campView, ui) { campSheet = CampSheet.Next }
-    // TODO(4.2 integration): km1's Keep this mood (its "⋯" row and its chip, v4.2/km1-keep-mood) does nothing on a live
-    // Camp queue: hide both while inCamp, as the Camp's row hides Shuffle and Repeat.
     val startsCamp = rememberHuddleState()?.friends?.isNotEmpty() == true && book == false && !inCamp && !campRejoin(campView)
     // Book mode (BooksScreen.kt): the chapter playing, and the chapter sheet.
     val bookNow = rememberBookNow(ui)
@@ -1323,7 +1322,8 @@ enum class PlayerMenuRow(val part: PlayerMenuPart) {
  * has lyrics), Send to a friend (Huddle), More like this, Keep this mood (or Stop keeping this mood, 4.2) and Move
  * to trash, as on its sheet (a file another app opened has none of them); Go to album and Go to artist when the song
  * has their pages ([album], [artist]); Make a tone when [tone] ([makesTone]), and Cut right after it when [cut]
- * ([cutsSong]); Bookmarks, the list, right after Bookmark while what plays has [bookmarks].
+ * ([cutsSong]); Bookmarks, the list, right after Bookmark while what plays has [bookmarks]. Keep this mood only where it
+ * can keep one ([mood]): not on the live Camp's own queue, which keeps the Camp's order ([app.lyrify.player.QueueBook.moodOn]).
  */
 fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean, cut: Boolean, bookmarks: Boolean = false, mood: Boolean = true): List<PlayerMenuRow> = PlayerMenuRow.entries.filter { row ->
     when (row) {
@@ -1332,7 +1332,8 @@ fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean
         PlayerMenuRow.ARTIST -> artist
         PlayerMenuRow.TONE -> tone
         PlayerMenuRow.CUT -> cut
-        PlayerMenuRow.SHARE, PlayerMenuRow.SEND, PlayerMenuRow.MOVE_TO_TRASH, PlayerMenuRow.MORE_LIKE, PlayerMenuRow.KEEP_MOOD -> song
+        PlayerMenuRow.KEEP_MOOD -> song && mood
+        PlayerMenuRow.SHARE, PlayerMenuRow.SEND, PlayerMenuRow.MOVE_TO_TRASH, PlayerMenuRow.MORE_LIKE -> song
         else -> true
     }
 }
@@ -1407,7 +1408,16 @@ private fun PlayerMenuSheet(
     val album = song?.let(::albumKey)
     val pages = song?.let { ui.library?.artistsOf(it) }.orEmpty().map { it.name }
     val artist = artistTap(pages, { nav.open(Page.Artist(it)) }, onArtists)
-    val rows = playerMenuRows(song != null, album != null, artist != null, tone, cut, bookmarks = rememberPlayingMarks(ui).isNotEmpty())
+    val liveCamp by CampPart.liveCamp.collectAsStateWithLifecycle()
+    val rows = playerMenuRows(
+        song != null,
+        album != null,
+        artist != null,
+        tone,
+        cut,
+        bookmarks = rememberPlayingMarks(ui).isNotEmpty(),
+        mood = !(ui.queue.source.kind == SourceKind.CAMP && ui.queue.source.key == liveCamp),
+    )
     LyrifySheet(onDismiss = onDismiss, spacing = 8.dp, padding = 12.dp) {
         song?.let {
             SongSheetHeader(it, title, pages, onArtist = { name -> onDismiss(); nav.open(Page.Artist(name)) }, onAlbum = album?.let { at -> pick { nav.open(Page.Album(at)) } }, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp))

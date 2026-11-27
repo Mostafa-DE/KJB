@@ -62,7 +62,8 @@ sealed interface PushNotice {
 
     /**
      * "<name> asks for <title> again" (spec 3.4): the friend [friendId]'s song file expired before they had it, and they
-     * ask for [song] again (a RESEND); its tap opens what you and they sent each other.
+     * ask for [song] again (a RESEND); or, [copy], "<name> asks for your copy of <title>" (item 140, a WANT kept for you
+     * to choose). Its tap opens what you and they sent each other.
      */
     data class SongAsked(val friendId: String, val name: String, val song: CardSong, val copy: Boolean = false) : PushNotice {
         override val channel: PushChannel get() = HuddlePush.SONGS
@@ -95,12 +96,14 @@ interface PushTokens {
 }
 
 /**
- * Wake-ups and notifications (spec 4, lane A5). A friend's KJB sends a card, a Camp invite or a RESEND with this phone's
- * Firebase address ([Friend.push]), and huddle-server has Google wake the phone with an empty message ([isWake]); KJB
- * then syncs once ([HuddleWakeWorker]) and shows what the sealed messages it read hold, from this part plugged into
+ * Wake-ups and notifications (spec 4, lane A5). A friend's KJB sends a card, a Camp invite, a RESEND or a WANT with this
+ * phone's Firebase address ([Friend.push]), and huddle-server has Google wake the phone with an empty message ([isWake]);
+ * KJB then syncs once ([HuddleWakeWorker]) and shows what the sealed messages it read hold, from this part plugged into
  * Huddle ([received]).
  *
  * - Only while KJB is not in front ([inFront]); in front, Huddle's pages show it. A Camp's end takes its invite away always.
+ * - A WANT only when the song files ([SongFiles], plugged before this part) kept it for you to choose ([asks]: with "Ask
+ *   me before sending" on, or a copy that could not go now); one sent at once, or not here, needs nothing of you.
  * - The address ([keepAddress]): made once Huddle has a friend (Firebase is not started before), told to every friend in
  *   a profile ([Huddle.setPush]) and to each new one at the join. A friend who goes knows it, so Huddle lets it go
  *   ([HuddleState.push] null) and a new one is made ([PushTokens.deleteToken]) and told to the friends left.
@@ -176,6 +179,10 @@ class HuddlePush(
             message is Message.CampSignal && message.type == CampSignalType.INVITE ->
                 notices.show(PushNotice.CampStarted(friend.id, friend.shownName, message.campId ?: return, message.song ?: return))
             message is Message.CampSignal && message.type == CampSignalType.RESEND -> notices.show(PushNotice.SongAsked(friend.id, friend.shownName, message.song ?: return))
+            message is Message.CampSignal && message.type == CampSignalType.WANT -> {
+                val song = message.song ?: return
+                if (asks().any { it.friendId == friend.id && it.fileId == null && it.song == song }) notices.show(PushNotice.SongAsked(friend.id, friend.shownName, song, copy = true))
+            }
         }
     }
 
@@ -320,7 +327,7 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
                 notice.friendId,
                 notice.name,
                 "asked:${notice.friendId}:${notice.song.title}",
-                context.getString(R.string.huddle_file_asks, notice.name, notice.song.title),
+                context.getString(if (notice.copy) R.string.huddle_file_wants else R.string.huddle_file_asks, notice.name, notice.song.title),
                 notice.song.artist,
                 null,
             )
