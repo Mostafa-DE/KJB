@@ -489,8 +489,9 @@ private fun FolderPage(ui: LibraryUi, library: Library, path: String) {
     val songs = remember(folder, own) { own + folder.folders.flatMap { it.allSongs } }
     val source = QueueSource(SourceKind.FOLDER, path, folder.name)
     val reduced = LocalReducedMotion.current
-    // The strip goes by the folder's own songs, the rows under its subfolders.
-    SongListFrame(ui, songs, source, loaded = sorted != null, index = rememberSongIndex(own, sort.key, ui.settings.library), topBar = { under, backdrop ->
+    // The strip goes by the folder's own songs, the rows under its subfolders; by the subfolders when it has no songs of its
+    // own, as the Folders tab does.
+    SongListFrame(ui, songs, source, loaded = sorted != null, index = if (folder.songs.isEmpty()) rememberListIndex(folder.rows) { IndexKey.Name(it.names.first()) } else rememberSongIndex(own, sort.key, ui.settings.library), topBar = { under, backdrop ->
         CollectionTopBar(folder.name, under, backdrop, ui, heart = FavouriteCollection(CollectionKind.FOLDER, path), alwaysTitle = true) {
             // Audiobooks: Mark as book and Not a book for the folder's own files (BooksScreen.kt), above Hide folder.
             FolderMenu(folder, onHidden = { nav.back() }) { close -> BookFolderRow(folder, library, close) }
@@ -845,23 +846,26 @@ internal fun FavouritesPage(ui: LibraryUi, library: Library, root: Boolean) {
         }
     }
     SongPageFrame(ui, songs, QueueSource(SourceKind.FAVOURITES, "favourites", ""), topBar = { under, backdrop -> CollectionTopBar(title, under || heroUnder, backdrop, ui, root = root) }, loaded = words.isBlank() || found != null) { list, padding ->
-        val bottom = PaddingValues(bottom = padding.calculateBottomPadding() + 16.dp)
+        // A long list of songs has the strip or the handle, as every page of songs does (item 146).
+        val index = rememberSongIndex(songs, order.key, ui.settings.library)
         if (tabs.isEmpty()) {
-            LazyColumn(Modifier.fillMaxSize(), state = rows, contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
-                item(key = "hero", contentType = "hero") { Column(rowMotion(reduced)) { hero(list) } }
-                if (shown != null && shown != FavouritesTab.SONGS) {
-                    item(key = "heading", contentType = "heading") { Box(rowMotion(reduced)) { ListHeading(stringResource(shown.words), favourites.count(shown)) } }
-                }
-                when (shown) {
-                    null -> item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_favorite), stringResource(R.string.lib_fav_empty_title), rowMotion(reduced), text = stringResource(R.string.lib_fav_empty)) }
-                    FavouritesTab.SONGS -> {
-                        item(key = "find", contentType = "find") { FindInListField(words, { words = it }, rowMotion(reduced)) }
-                        if (words.isNotBlank() && found?.isEmpty() == true) {
-                            item(key = "no match", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_search_off), stringResource(R.string.songs_no_match), rowMotion(reduced), action = stringResource(R.string.search_clear), onAction = { words = "" }) }
-                        }
-                        songRows(list, keys = entries.map { it.key }, reorder = reorder)
+            IndexedList(index.takeIf { shown == FavouritesTab.SONGS }, rows, padding) { end ->
+                LazyColumn(Modifier.fillMaxSize(), state = rows, contentPadding = PaddingValues(top = padding.calculateTopPadding(), end = end, bottom = padding.calculateBottomPadding() + 16.dp)) {
+                    item(key = "hero", contentType = "hero") { Column(rowMotion(reduced)) { hero(list) } }
+                    if (shown != null && shown != FavouritesTab.SONGS) {
+                        item(key = "heading", contentType = "heading") { Box(rowMotion(reduced)) { ListHeading(stringResource(shown.words), favourites.count(shown)) } }
                     }
-                    else -> favouriteRows(shown, favourites, library, reduced)
+                    when (shown) {
+                        null -> item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_favorite), stringResource(R.string.lib_fav_empty_title), rowMotion(reduced), text = stringResource(R.string.lib_fav_empty)) }
+                        FavouritesTab.SONGS -> {
+                            item(key = "find", contentType = "find") { FindInListField(words, { words = it }, rowMotion(reduced)) }
+                            if (words.isNotBlank() && found?.isEmpty() == true) {
+                                item(key = "no match", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_search_off), stringResource(R.string.songs_no_match), rowMotion(reduced), action = stringResource(R.string.search_clear), onAction = { words = "" }) }
+                            }
+                            songRows(list, keys = entries.map { it.key }, reorder = reorder)
+                        }
+                        else -> favouriteRows(shown, favourites, library, reduced)
+                    }
                 }
             }
         } else {
@@ -872,16 +876,19 @@ internal fun FavouritesPage(ui: LibraryUi, library: Library, root: Boolean) {
                 tabs = { PagerTabs(pager, tabs.map { stringResource(R.string.lib_tab_count, stringResource(it.words), formatCount(favourites.count(it))) }) },
             ) {
                 TabPages(pager, Modifier.fillMaxSize(), swipe = !list.selection.active) { tab ->
-                    LazyColumn(Modifier.fillMaxSize(), state = if (tab == FavouritesTab.SONGS) rows else rememberLazyListState(), contentPadding = bottom) {
-                        when (tab) {
-                            FavouritesTab.SONGS -> {
-                                item(key = "find", contentType = "find") { FindInListField(words, { words = it }, rowMotion(reduced)) }
-                                if (words.isNotBlank() && found?.isEmpty() == true) {
-                                    item(key = "no match", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_search_off), stringResource(R.string.songs_no_match), rowMotion(reduced), action = stringResource(R.string.search_clear), onAction = { words = "" }) }
+                    val state = if (tab == FavouritesTab.SONGS) rows else rememberLazyListState()
+                    IndexedList(index.takeIf { tab == FavouritesTab.SONGS }, state, PaddingValues(bottom = padding.calculateBottomPadding())) { end ->
+                        LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(end = end, bottom = padding.calculateBottomPadding() + 16.dp)) {
+                            when (tab) {
+                                FavouritesTab.SONGS -> {
+                                    item(key = "find", contentType = "find") { FindInListField(words, { words = it }, rowMotion(reduced)) }
+                                    if (words.isNotBlank() && found?.isEmpty() == true) {
+                                        item(key = "no match", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_search_off), stringResource(R.string.songs_no_match), rowMotion(reduced), action = stringResource(R.string.search_clear), onAction = { words = "" }) }
+                                    }
+                                    songRows(list, keys = entries.map { it.key }, reorder = reorder)
                                 }
-                                songRows(list, keys = entries.map { it.key }, reorder = reorder)
+                                else -> favouriteRows(tab, favourites, library, reduced)
                             }
-                            else -> favouriteRows(tab, favourites, library, reduced)
                         }
                     }
                 }

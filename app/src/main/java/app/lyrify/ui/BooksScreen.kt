@@ -181,29 +181,32 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
     val grid = rememberLazyGridState()
     ReselectToTop(reselect) { grid.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(BOOK_CARD_MIN),
-        state = grid,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (inLibrary) recapCard(LibraryTab.BOOKS)
-        if (inLibrary) huddleFriends(LibraryTab.BOOKS)
-        if (going != null) {
-            item(key = "continue heading", span = { GridItemSpan(maxLineSpan) }, contentType = "heading") {
-                Box(rowMotion(reduced)) { BooksHeading(stringResource(R.string.books_continue)) }
+    // Played first, in no order of letters: a long shelf has the handle (item 146), as Albums beside it has the strip.
+    IndexedList(rememberListIndex(books) { null }, grid, padding) { end ->
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(BOOK_CARD_MIN),
+            state = grid,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding + end, top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (inLibrary) recapCard(LibraryTab.BOOKS)
+            if (inLibrary) huddleFriends(LibraryTab.BOOKS)
+            if (going != null) {
+                item(key = "continue heading", span = { GridItemSpan(maxLineSpan) }, contentType = "heading") {
+                    Box(rowMotion(reduced)) { BooksHeading(stringResource(R.string.books_continue)) }
+                }
+                item(key = "continue", span = { GridItemSpan(maxLineSpan) }, contentType = "continue") {
+                    ContinueCard(going, bookStatus(going, state), rowMotion(reduced)) { play(connection, going, state, nav) }
+                }
             }
-            item(key = "continue", span = { GridItemSpan(maxLineSpan) }, contentType = "continue") {
-                ContinueCard(going, bookStatus(going, state), rowMotion(reduced)) { play(connection, going, state, nav) }
+            item(key = "books heading", span = { GridItemSpan(maxLineSpan) }, contentType = "heading") {
+                Box(rowMotion(reduced)) { BooksHeading(stringResource(R.string.library_tab_books)) }
             }
-        }
-        item(key = "books heading", span = { GridItemSpan(maxLineSpan) }, contentType = "heading") {
-            Box(rowMotion(reduced)) { BooksHeading(stringResource(R.string.library_tab_books)) }
-        }
-        items(books, key = { "book ${it.id}" }, contentType = { "book" }) { book ->
-            BookCard(book, bookStatus(book, state), rowMotion(reduced), onLongPress = { acting = book }) { play(connection, book, state, nav) }
+            items(books, key = { "book ${it.id}" }, contentType = { "book" }) { book ->
+                BookCard(book, bookStatus(book, state), rowMotion(reduced), onLongPress = { acting = book }) { play(connection, book, state, nav) }
+            }
         }
     }
     acting?.let { book -> BookActionsSheet(book, state) { acting = null } }

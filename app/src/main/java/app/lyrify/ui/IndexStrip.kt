@@ -149,8 +149,8 @@ class ListIndex internal constructor(val stops: List<IndexStop>, val size: Int, 
 /**
  * The index of [rows] in their order, each filed by [key] (null: under no stop), with a heading before each row
  * [headed] says has one (the Songs tab's). "New" is by [now]'s day in [zone]. A list of names has # and A to Z always
- * and the other scripts it has, the other way round when it runs Z to A; one of years or dates has the stops its rows
- * have, in the list's order.
+ * and the other scripts it has, in its own order of them, the other way round when it runs Z to A; one of years or
+ * dates has the stops its rows have, in the list's order.
  */
 fun <T> listIndex(rows: List<T>, now: Long, zone: ZoneId, headed: (Int) -> Boolean = { false }, key: (T) -> IndexKey?): ListIndex {
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
@@ -175,12 +175,14 @@ fun <T> listIndex(rows: List<T>, now: Long, zone: ZoneId, headed: (Int) -> Boole
             if (mark is StopMark.Year) (keys[at] as? IndexKey.Added)?.at?.let { firstAt[mark] = it }
         }
     }
-    val named = marks.filterNotNull().filter { it is StopMark.Letter || it is StopMark.Script }
-    val order = if (named.isEmpty()) {
-        first.keys.toList()
-    } else {
-        val all = NAME_STOPS.filter { it !is StopMark.Script || it in first }
-        if (NAME_STOPS.indexOf(named.first()) > NAME_STOPS.indexOf(named.last())) all.reversed() else all
+    val letters = marks.filterIsInstance<StopMark.Letter>()
+    // The other scripts in the list's own order of them: the phone's collation sorts them among themselves (Arabic first on
+    // an Arabic phone), always after Z ([nameOrder]).
+    val scripts = first.keys.filterIsInstance<StopMark.Script>()
+    val order = when {
+        letters.isEmpty() && scripts.isEmpty() -> first.keys.toList()
+        letters.isNotEmpty() && LATIN_STOPS.indexOf(letters.first()) > LATIN_STOPS.indexOf(letters.last()) -> scripts + LATIN_STOPS.reversed()
+        else -> LATIN_STOPS + scripts
     }
     val stops = order.map { IndexStop(it, first[it], firstAt[it]) }
     val stopOfMark = stops.withIndex().associate { it.value.mark to it.index }
@@ -194,8 +196,8 @@ fun <T> listIndex(rows: List<T>, now: Long, zone: ZoneId, headed: (Int) -> Boole
     return ListIndex(stops, size, rows.size, rowOf, stopOf)
 }
 
-/** The stops of a list of names, in their order: # first, A to Z, then the other scripts. */
-private val NAME_STOPS: List<StopMark> = listOf(StopMark.Letter("#")) + ('A'..'Z').map { StopMark.Letter(it.toString()) } + StripScript.entries.map { StopMark.Script(it) }
+/** The stops every list of names has, in their order: # first, then A to Z. */
+private val LATIN_STOPS: List<StopMark> = listOf(StopMark.Letter("#")) + ('A'..'Z').map { StopMark.Letter(it.toString()) }
 
 /** Latin letters with no plain letter inside them, filed under the one they sort with. */
 private val LATIN_PLAIN = mapOf("Ø" to "O", "Æ" to "A", "Œ" to "O", "Ð" to "D", "Þ" to "T", "Ł" to "L", "ß" to "S")
@@ -520,6 +522,8 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, modifier:
     val alpha by animateFloatAsState(if (awake) 1f else 0f, motion(tween(if (awake) Motion.SHORT_MS else Motion.ARRIVE_MS), reduced), label = "handle")
     val fraction by remember(strip) { derivedStateOf { handleFraction(strip.first(), strip.total(), strip.shown()) } }
     val row by remember(index, strip, after) { derivedStateOf { index.row(listItem(strip.first(), strip.total(), after, index.size)) + 1 } }
+    // Read here, so TalkBack's words follow the list, as the strip's do.
+    val rowWords = stringResource(R.string.index_row_state, row, index.rows)
     val jumps = remember(strip) { Channel<Int>(Channel.CONFLATED) }
     LaunchedEffect(jumps) { for (item in jumps) strip.scrollTo(item) }
     val thumbAt = remember { Kept<LayoutCoordinates?>(null) }
@@ -563,6 +567,7 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, modifier:
                 )
                 .semantics {
                     contentDescription = handleWords
+                    stateDescription = rowWords
                     progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
                     setProgress { value ->
                         jumps.trySend(handleItem(value, strip.total(), strip.shown()))

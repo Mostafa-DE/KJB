@@ -71,6 +71,15 @@ class IndexStripTest {
     }
 
     @Test
+    fun `the other scripts' stops come in the list's own order of them, as the phone's collation sorts them, and a list of other scripts only still runs A to Z`() {
+        // An Arabic phone's collation puts Arabic before Greek among the scripts after Z.
+        assertEquals(listOf(StopMark.Letter("#")) + latin + StopMark.Script(StripScript.ARABIC) + StopMark.Script(StripScript.GREEK), named(listOf("Amber Doors", "ليل طويل", "Θάλασσα")).stops.map { it.mark })
+        assertEquals(listOf(StopMark.Letter("#")) + latin + StopMark.Script(StripScript.ARABIC) + StopMark.Script(StripScript.GREEK), named(listOf("ليل طويل", "Θάλασσα")).stops.map { it.mark })
+        // Z to A, the scripts first, as the list has them.
+        assertEquals(listOf(StopMark.Script(StripScript.GREEK), StopMark.Script(StripScript.ARABIC)) + latin.reversed() + StopMark.Letter("#"), named(listOf("Θάλασσα", "ليل طويل", "Zephyr", "Amber Doors")).stops.map { it.mark })
+    }
+
+    @Test
     fun `by year the stops are the decades in the list's order, songs without a year last, and the bubble says the decade`() {
         val years = listOf(2024, 2019, 2011, 1999, 1990, null)
         val index = listIndex(years, now, zone) { IndexKey.Year(it) }
@@ -161,6 +170,24 @@ class IndexStripTest {
         assertTrue("${pages.size}", pages.size >= 11)
         pages.forEach { (file, line) -> assertTrue("$file: $line", "index = " in line) }
         assertTrue(File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().contains("IndexedList("))
+    }
+
+    @Test
+    fun `Favourites' songs and Books have the strip or the handle too, and a folder of subfolders only goes by them`() {
+        val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
+        val favourites = collections.substring(collections.indexOf("internal fun FavouritesPage("), collections.indexOf("if (sorting) ListSortSheet(SongList.FAVOURITES"))
+        // Both of its lists of songs: the one page, and the Songs tab among the others.
+        assertEquals(2, Regex("""IndexedList\(""").findAll(favourites).count())
+        assertTrue(File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().contains("IndexedList(rememberListIndex(books) { null }, grid, padding)"))
+        val folder = collections.substring(collections.indexOf("private fun FolderPage("), collections.indexOf("private fun GenrePage("))
+        assertTrue(folder.contains("if (folder.songs.isEmpty()) rememberListIndex(folder.rows) { IndexKey.Name(it.names.first()) }"))
+    }
+
+    @Test
+    fun `TalkBack hears which row the handle is at, as it hears the strip's stop`() {
+        val strip = File("src/main/java/app/lyrify/ui/IndexStrip.kt").readText()
+        val handle = strip.substring(strip.indexOf("private fun ListHandle("), strip.indexOf("private fun StripBubble("))
+        assertTrue(handle.contains("stateDescription = rowWords"))
     }
 
     @Test
