@@ -255,13 +255,15 @@ class Suggestions(
     suspend fun weekly(): WeeklyMix? = withContext(compute) { lock.withLock { week() } }
 
     /**
-     * This week's mix on its day, once, for "Your weekly mix is ready": null on another day, before it is made, or once
-     * given (also for another run of KJB).
+     * "Your weekly mix is ready": this week's mix handed to [tell] once it is made, then marked told (also for another
+     * run of KJB); null before it is made or once told. Its day missed (the phone off, say), it is told later in its
+     * week; a [tell] that fails leaves it untold, for the next try.
      */
-    suspend fun weeklyNews(): WeeklyMix.Made? = withContext(compute) {
+    suspend fun weeklyNews(tell: (WeeklyMix.Made) -> Unit): WeeklyMix.Made? = withContext(compute) {
         lock.withLock {
             val mix = week() as? WeeklyMix.Made ?: return@withLock null
-            val kept = thisWeek?.takeIf { !it.told && mix.made == dayOf(clock(), zone()).date } ?: return@withLock null
+            val kept = thisWeek?.takeIf { !it.told } ?: return@withLock null
+            tell(mix)
             thisWeek = kept.copy(told = true).also { saveMix(weeklyFile, it) }
             mix
         }
@@ -288,7 +290,9 @@ class Suggestions(
         }
         thisWeek = mix
         val picks = picksOf(mix, library, taste, held, zone)
-        val played = picks.count { pick -> taste.songs[pick.song.path]?.lastCountedAt?.let { it >= start } == true }
+        // From the plays just read, not the taste, which may be a minute behind them.
+        val since = plays.filter { it.counted && it.startedAt >= start }.mapNotNullTo(HashSet()) { library.resolver.find(it.song)?.path }
+        val played = picks.count { it.song.path in since }
         return WeeklyMix.Made(made, made.plusWeeks(1), mix.quiet, picks, played)
     }
 

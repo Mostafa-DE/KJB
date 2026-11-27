@@ -59,6 +59,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -332,7 +333,8 @@ private fun RowScope.ShelfTile(
                         modifier = Modifier.size(maxWidth).clip(RoundedCornerShape(20.dp)).background(brand.suggestionContainer).clearAndSetSemantics {},
                     ) {
                         Icon(painterResource(icon), contentDescription = null, tint = brand.suggestion, modifier = Modifier.size(28.dp))
-                        Text(waiting, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = brand.suggestion, maxLines = 1)
+                        // Two lines at the largest font on a narrow phone, where "20 of 20" is wider than the tile.
+                        Text(waiting, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = brand.suggestion, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (new) {
@@ -753,7 +755,8 @@ private fun SuggestionSettingsRows(onOpen: (Page) -> Unit) {
                     DayOfWeek.entries.forEach { day ->
                         MenuRow(weekdayText(today.with(TemporalAdjusters.nextOrSame(day))), null, {
                             days = false
-                            change { it.copy(weeklyDay = day) }
+                            // A new day makes a new mix at once: a hide of the old one goes with it.
+                            change { it.copy(weeklyDay = day, weeklyHiddenUntil = null) }
                         }, selected = day == settings.weeklyDay)
                     }
                 }

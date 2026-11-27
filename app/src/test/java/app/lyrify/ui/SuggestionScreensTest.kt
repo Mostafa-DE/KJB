@@ -94,5 +94,7 @@ class SuggestionScreensTest {
         assertTrue(shelf.contains("settings.weeklyMix && settings.weeklyHiddenUntil"))
         val repeat = shelf.substringAfter("R.string.suggest_on_repeat)").substringBefore("\n        }\n")
         assertFalse(repeat.contains("onHide"))
+        // Grok review: a new mix day makes a new mix at once, so a hide of the old one goes with it.
+        assertTrue(File("src/main/java/app/lyrify/ui/SuggestionScreens.kt").readText().contains("change { it.copy(weeklyDay = day, weeklyHiddenUntil = null) }"))
     }
 }

@@ -415,7 +415,10 @@ private fun RecapPage(month: String, onBack: () -> Unit, onOpen: (Page) -> Unit)
 /** The months with a recap, read for the recap page as the card reads them. */
 private const val RECAPS_KEY = "recaps"
 
-/** One of a recap's facts, half the card's width: its kicker in coral, its [value] big, and its [line]; one TalkBack stop. */
+/**
+ * One of a recap's facts, two to a row (the whole row when it is the last one left alone): its kicker in coral, its
+ * [value] big, and its [line]; one TalkBack stop.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FlowRowScope.RecapFact(@DrawableRes icon: Int, kicker: String, value: String, line: String) {

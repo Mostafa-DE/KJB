@@ -183,7 +183,8 @@ class SuggestionsTest {
         assertEquals(LocalDate.of(2026, 11, 19), made.made)
         assertEquals(0, made.played)
         log.plays += LoggedPlay(made.picks[0].song.ref, now - 60_000, 60_000, true, PlayStart(StartedBy.PICKED, SourceKind.SONGS, false, null), 180, PlayEnded(PlayEnd.FINISHED, made.picks[0].song.durationMs))
-        now += 120_000
+        // Grok review: counted at once, within the minute the taste is kept, not only once it is built again.
+        now += 10_000
         assertEquals(1, service.weekly().made().played)
     }
 
@@ -217,14 +218,21 @@ class SuggestionsTest {
     }
 
     @Test
-    fun `the mix is ready news once, on its day only`() = runBlocking {
-        assertNull(weekly(file = null).weeklyNews())
-        settings.now.value = Settings(suggestions = SuggestionSettings(weeklyDay = DayOfWeek.SUNDAY))
+    fun `the mix is ready news once a week, also when its day was missed, and only once it was told`() = runBlocking {
         val file = File(folder.root, "weekly-news.json")
-        assertEquals(LocalDate.of(2026, 11, 22), weekly(file).weeklyNews()?.made)
+        // Monday's mix not told by Sunday (the phone was off, say): told now (Grok review).
+        val told = ArrayList<LocalDate>()
+        assertEquals(monday, weekly(file).weeklyNews { told += it.made }?.made)
+        assertEquals(listOf(monday), told)
         // Said once, also for another run of KJB.
-        assertNull(weekly(file).weeklyNews())
+        assertNull(weekly(file).weeklyNews { told += it.made })
+        assertEquals(listOf(monday), told)
         assertTrue(weekly(file).weekly() is WeeklyMix.Made)
+        // A note that could not be shown is not marked told: the next run tells it.
+        settings.now.value = Settings(suggestions = SuggestionSettings(weeklyDay = DayOfWeek.SUNDAY))
+        val other = File(folder.root, "weekly-news-2.json")
+        runCatching { weekly(other).weeklyNews { error("no notification") } }
+        assertEquals(LocalDate.of(2026, 11, 22), weekly(other).weeklyNews { }?.made)
     }
 
     // The cache
