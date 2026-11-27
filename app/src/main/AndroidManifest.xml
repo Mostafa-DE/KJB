@@ -130,6 +130,12 @@
         <intent>
             <action android:name="android.content.pm.action.CONFIRM_INSTALL" />
         </intent>
+        <!-- Selected lyrics: your phone's text menu lists the apps that take text (a translator) only when KJB can see
+             them (ui/LyricsSelection.kt). -->
+        <intent>
+            <action android:name="android.intent.action.PROCESS_TEXT" />
+            <data android:mimeType="text/plain" />
+        </intent>
     </queries>
 
     <!-- largeHeap: was for the AI lyrics engine, which now runs in the AI add-on (its own process, its own large heap).
