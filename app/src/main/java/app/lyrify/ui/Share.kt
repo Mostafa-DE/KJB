@@ -139,12 +139,14 @@ private fun words(lyrics: String): List<String> {
     } else {
         lyrics.removePrefix("\uFEFF").lines().filterNot { HEADER_TAG.matches(it.trim()) }.map { it.replace(LINE_TIMES, "") }
     }
-    val lines = raw.map { it.replace(WORD_TIME, "").replace(SPACES, " ").trim() }
-    return lines.fold(ArrayList<String>()) { kept, line ->
-        if (line.isNotEmpty() || kept.lastOrNull()?.isNotEmpty() == true) kept += line
-        kept
-    }.dropLastWhile(String::isEmpty)
+    return verses(raw.map { it.replace(WORD_TIME, "").replace(SPACES, " ").trim() })
 }
+
+/** Trimmed [lines] with one blank line at most between verses and none at the ends: "As text", Copy all lyrics and Quote. */
+internal fun verses(lines: List<String>): List<String> = lines.fold(ArrayList<String>()) { kept, line ->
+    if (line.isNotEmpty() || kept.lastOrNull()?.isNotEmpty() == true) kept += line
+    kept
+}.dropLastWhile(String::isEmpty)
 
 private val HEADER_TAG = Regex("""^\[[a-zA-Z#]+:.*]$""")
 private val LINE_TIMES = Regex("""^\s*(?:\[\d{1,4}:\d{1,2}(?:[.:]\d{1,3})?]\s*)+""")

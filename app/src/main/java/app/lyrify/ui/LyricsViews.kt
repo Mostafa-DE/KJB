@@ -174,6 +174,30 @@ data class LineTap(val seekMs: Long, val play: Boolean)
 
 fun lineTap(line: LrcLine, playing: Boolean): LineTap = LineTap(line.timeMs, play = !playing)
 
+/** Quote's words from the [selected] text, as the card shows them ([verses]); null for a selection without words. */
+fun quoteOf(selected: CharSequence): String? = verses(selected.lines().map(String::trim)).joinToString("\n").takeIf(String::isNotEmpty)
+
+/**
+ * The size (sp) Quote's card draws [quote] at: large for a line or two, smaller as it grows, each line break counting
+ * as [QUOTE_LINE_CHARS] letters, since it takes a line of the card. A quote too long even at [QUOTE_SMALLEST_SP] ends
+ * in an ellipsis on the card.
+ */
+fun quoteSize(quote: String): Int {
+    val weight = quote.length + QUOTE_LINE_CHARS * quote.count { it == '\n' }
+    return when {
+        weight <= 60 -> QUOTE_LARGEST_SP
+        weight <= 140 -> 22
+        weight <= 280 -> 18
+        else -> QUOTE_SMALLEST_SP
+    }
+}
+
+const val QUOTE_LARGEST_SP: Int = 28
+const val QUOTE_SMALLEST_SP: Int = 15
+
+/** What a line break on Quote's card counts as, in letters ([quoteSize]). */
+private const val QUOTE_LINE_CHARS = 24
+
 // The song's lyrics
 
 /** The `.lrc` next to the song at [path]; null without one, or for a link, a folder or a file too large to be lyrics ([readSidecar]). Blocking. */
