@@ -3,7 +3,10 @@ package app.lyrify.ui
 import android.widget.TextView
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -45,17 +48,17 @@ class LyricsSelectionDeviceTest {
         compose.setContent {
             LyrifyTheme {
                 CompositionLocalProvider(LocalToasts provides remember { ToastState() }) {
-                    SyncedLyrics(lines, positionMs = 0, enabled = true, style = PanelLine, frame = PanelFrame, ui = ui) { taps++ }
+                    SyncedLyrics(lines, positionMs = 0, enabled = true, style = PanelLine, frame = PanelFrame, ui = ui, entry = null) { taps++ }
                 }
             }
         }
         compose.waitForIdle()
     }
 
-    /** The lines as text to select, when shown: found by their words, as Compose's own lines are no TextView. */
-    private fun selectable(): TextView? {
+    /** The lines as text to select, when shown: found by their [words], as Compose's own lines are no TextView. */
+    private fun selectable(words: String = FIRST): TextView? {
         var found: TextView? = null
-        onView(withSubstring(FIRST)).check { view, _ -> found = view as? TextView }
+        onView(withSubstring(words)).check { view, _ -> found = view as? TextView }
         return found
     }
 
@@ -84,6 +87,27 @@ class LyricsSelectionDeviceTest {
             assertTrue(text!!.hasSelection())
             assertTrue(text.text.substring(text.selectionStart, text.selectionEnd).trim() in FIRST)
         }
+    }
+
+    @Test
+    fun aHeldLinesTextGoesBackToTheLinesThatFollowTheSongWhenTheNextSongStarts() {
+        val next = lines.map { it.copy(text = it.text.replace("Paper lantern", "Harbour glass")) }
+        var song by mutableStateOf(lines)
+        compose.setContent {
+            LyrifyTheme {
+                CompositionLocalProvider(LocalToasts provides remember { ToastState() }) {
+                    SyncedLyrics(song, positionMs = 0, enabled = true, style = PanelLine, frame = PanelFrame, ui = ui(), entry = null) { taps++ }
+                }
+            }
+        }
+        compose.waitForIdle()
+        holdFirstLine()
+        assertNotNull(selectable())
+        compose.runOnIdle { song = next }
+        compose.waitForIdle()
+        // The next song's lines follow it, not held as text.
+        compose.onNodeWithText(next.first().text).assertExists()
+        assertNull(selectable(next.first().text))
     }
 
     @Test
