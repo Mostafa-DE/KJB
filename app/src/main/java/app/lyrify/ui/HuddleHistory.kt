@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -42,6 +43,7 @@ import app.lyrify.R
 import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FriendPlay
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Sent
 import app.lyrify.library.Song
@@ -278,6 +280,13 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
     val today = rememberToday()
     val written by huddle.playsWritten.collectAsStateWithLifecycle()
     val plays = rememberPages(list, written) { from, limit -> huddle.friendPlays(friendId, from, limit) }
+    val resources = LocalResources.current
+    val toasts = LocalToasts.current
+    val scope = rememberCoroutineScope()
+    val files = remember(context) { HuddleGraph.files(context) }
+    val wants by files.wants.collectAsStateWithLifecycle()
+    val incoming by files.incoming.collectAsStateWithLifecycle()
+    val wifiOnly = rememberSettings().huddle.wifiOnly
     var youtube by rememberSaveable(stateSaver = CardSongSaver) { mutableStateOf<CardSong?>(null) }
     // "Is this the song?" for a loose match: the play and the song it may be; not kept across a turn of the phone.
     var asking by remember { mutableStateOf<Pair<FriendPlay, Song>?>(null) }
@@ -321,9 +330,12 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                     items(onDay, key = { play -> "play ${play.at} ${play.song} ${play.favourite}" }, contentType = { "play" }) { play ->
                         val match = remember(matcher, play.song) { matcher?.match(play.song) }
                         val time = DateFormat.getTimeFormat(context).format(Date(play.at))
+                        // Get <name>'s copy of a song not here (item 140), from a friend here on KJB 4.2 or later.
+                        val copy = friend?.takeIf { match == Match.Missing }?.let { copyState(it, play.song, wants, incoming.values) }
+                        val status = copy?.takeIf { it != CopyState.Offer }?.let { copyWords(it, name, wifiOnly) }
                         NavRow(
                             title = play.song.title,
-                            sub = listOfNotNull(play.song.artist, time).joinToString(" · "),
+                            sub = listOfNotNull(play.song.artist, time, status).joinToString(" · "),
                             lengthMs = play.song.durationMs,
                             description = listOfNotNull(
                                 play.song.title,
@@ -335,6 +347,14 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                                     is Match.Maybe -> stringResource(R.string.huddle_maybe)
                                     Match.Missing -> stringResource(R.string.huddle_not_found)
                                     is Match.Found, null -> null
+                                },
+                                status,
+                                // What a tap does: their phone's copy, or YouTube.
+                                when {
+                                    match != Match.Missing -> null
+                                    copy?.offered == true -> stringResource(R.string.huddle_get_copy, name)
+                                    copy == null || copy == CopyState.NotHere -> stringResource(R.string.huddle_find_youtube)
+                                    else -> null
                                 },
                             ).joinToString(", "),
                             lead = { FriendArt((match as? Match.Found)?.song ?: (match as? Match.Maybe)?.song, color, 48.dp, RoundedCornerShape(12.dp)) },
@@ -348,7 +368,14 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                             when (match) {
                                 is Match.Found -> playIt(context, match.song, play, name, player)
                                 is Match.Maybe -> asking = play to match.song
-                                Match.Missing -> youtube = play.song
+                                // Their phone's copy while it can be asked for; YouTube for a past friend's, an older KJB's,
+                                // or one not on their phone either.
+                                Match.Missing -> when {
+                                    copy?.offered == true -> scope.launch { if (files.getCopy(friendId, play.song)) toasts.show(resources.getString(R.string.huddle_copy_asked, name)) else toasts.say(resources, R.string.huddle_no_answer) }
+                                    copy == null || copy == CopyState.NotHere -> youtube = play.song
+                                    // Asked for, or on its way: its line says so.
+                                    else -> Unit
+                                }
                                 // Not matched yet (the library is being read): nothing to play or ask for.
                                 null -> Unit
                             }

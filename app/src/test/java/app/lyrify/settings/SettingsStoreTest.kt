@@ -126,7 +126,7 @@ class SettingsStoreTest {
         ),
         widget = WidgetSettings(theme = WidgetTheme.SYSTEM, transparency = 35, cover = false, controls = setOf(WidgetControl.SHUFFLE, WidgetControl.ADD)),
         camp = CampSettings(CampControl.EVERYONE, membersAdd = true, autoSend = false, lateMs = mapOf("bluetooth:Harbour Buds" to 180, "wired" to 20)),
-        huddle = HuddleSettings(wifiOnly = true, sendNoteSeen = true, sendFile = true),
+        huddle = HuddleSettings(wifiOnly = true, sendNoteSeen = true, sendFile = true, askFirst = true),
     )
 
     // Defaults
@@ -814,5 +814,14 @@ class SettingsStoreTest {
         assertEquals(HuddleSettings(wifiOnly = false, sendNoteSeen = false, sendFile = false), Settings().huddle)
         assertEquals(HuddleSettings(), SettingsJson.decode("""{"version":4,"playback":{}}""")?.huddle)
         assertEquals(HuddleSettings(wifiOnly = true), SettingsJson.decode("""{"huddle":{"wifiOnly":true,"sendFile":"yes"}}""")?.huddle)
+    }
+
+    @Test
+    fun `Ask me before sending starts off, so a friend's ask for a song is sent at once, and is stored`() {
+        // Item 140: auto-send by default, the switch for control.
+        assertFalse(Settings().huddle.askFirst)
+        assertFalse(SettingsJson.decode("""{"huddle":{"wifiOnly":true}}""")?.huddle?.askFirst == true)
+        assertEquals(HuddleSettings(askFirst = true), SettingsJson.decode("""{"huddle":{"askFirst":true}}""")?.huddle)
+        assertTrue(""""askFirst":true""" in SettingsJson.encode(Settings(huddle = HuddleSettings(askFirst = true))))
     }
 }

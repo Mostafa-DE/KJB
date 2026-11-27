@@ -295,6 +295,7 @@ private fun ReceivedSheet(
     val huddle = rememberHuddle()
     val files = remember(context) { HuddleGraph.files(context) }
     val incoming by files.incoming.collectAsStateWithLifecycle()
+    val wants by files.wants.collectAsStateWithLifecycle()
     val wifiOnly = rememberSettings().huddle.wifiOnly
     val state = rememberHuddleState() ?: return
     val written by huddle.cardsWritten.collectAsStateWithLifecycle()
@@ -358,8 +359,10 @@ private fun ReceivedSheet(
         val song = card.songs.first()
         val match = found?.firstOrNull()
         val unsure = match is Match.Maybe && said[0] == null
-        // The song's own file, when it came with the card (spec 3.3): on its way, saved, or not to be had.
-        val arriving = card.file?.let { incoming[it.fileId] }?.takeIf { match !is Match.Found }
+        // Get <name>'s copy (item 140), from a friend here on KJB 4.2 or later: asked, not on their phone, or their file.
+        val copy = friend?.takeIf { answerable }?.let { copyState(it, song, wants, incoming.values) }
+        // Their file, asked for or come with the card (spec 3.3): on its way, saved, or not to be had.
+        val arriving = (if (copy != null) (copy as? CopyState.File)?.file else card.file?.let { incoming[it.fileId] })?.takeIf { match !is Match.Found }
         LyrifySheet(
             onDismiss = onDismiss,
             spacing = 10.dp,
@@ -381,27 +384,35 @@ private fun ReceivedSheet(
                         )
                         LyrifyButton(stringResource(R.string.huddle_maybe_no), onClick = { say(0, match.song, false) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY)
                     }
-                    // Expired before it came (item 110): Ask <name> to send it again, which wakes their phone, or YouTube.
-                    arriving?.stage == FileStage.EXPIRED && answerable -> {
-                        LyrifyButton(
-                            stringResource(R.string.huddle_file_ask_again, from),
-                            onClick = { scope.launch { if (files.askAgain(arriving.fileId)) toasts.show(resources.getString(R.string.huddle_file_asked, from)) else toasts.say(resources, R.string.huddle_no_answer) } },
-                            modifier = Modifier.fillMaxWidth(),
-                            icon = R.drawable.ic_send,
-                        )
-                        LyrifyButton(stringResource(R.string.huddle_youtube), onClick = { onYouTube(song) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_search)
-                    }
+                    // Expired before it came (item 110): Ask <name> to send it again, which wakes their phone.
+                    arriving?.stage == FileStage.EXPIRED && answerable -> LyrifyButton(
+                        stringResource(R.string.huddle_file_ask_again, from),
+                        onClick = { scope.launch { if (files.askAgain(arriving.fileId)) toasts.show(resources.getString(R.string.huddle_file_asked, from)) else toasts.say(resources, R.string.huddle_no_answer) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = R.drawable.ic_send,
+                    )
                     // On its way, or saved and not in the library yet: nothing to play until it is.
-                    arriving?.stage in setOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED) -> LyrifyButton(stringResource(R.string.huddle_play), onClick = {}, modifier = Modifier.fillMaxWidth(), enabled = false)
+                    arriving?.stage in setOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED) ->
+                        LyrifyButton(stringResource(R.string.huddle_play), onClick = {}, modifier = Modifier.fillMaxWidth(), enabled = false)
+                    // Not here: their phone sends its copy (item 140), again after one that failed or found no room, or an ask
+                    // with no answer yet.
+                    match != null && copy?.offered == true -> LyrifyButton(
+                        stringResource(R.string.huddle_get_copy, from),
+                        onClick = { scope.launch { if (files.getCopy(kept.friend, song)) toasts.show(resources.getString(R.string.huddle_copy_asked, from)) else toasts.say(resources, R.string.huddle_no_answer) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = R.drawable.ic_download,
+                    )
+                    // Not on their phone either, a friend on an older KJB (Ask <name> in any chat), or a past friend's card: YouTube is left.
                     match != null -> {
-                        if (answerable) LyrifyButton(stringResource(R.string.huddle_ask, from), onClick = askAll, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_send)
-                        LyrifyButton(stringResource(R.string.huddle_youtube), onClick = { onYouTube(song) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_search)
+                        if (answerable && copy == null) LyrifyButton(stringResource(R.string.huddle_ask, from), onClick = askAll, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_send)
+                        LyrifyButton(stringResource(R.string.huddle_find_youtube), onClick = { onYouTube(song) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_search)
                     }
                     else -> LyrifyButton(stringResource(R.string.huddle_play), onClick = {}, modifier = Modifier.fillMaxWidth(), enabled = false)
                 }
             },
         ) {
-            SentBy(card.kind, sender, color, kept.at, to = from.takeIf { mine })
+            // Find on YouTube, the last resort, in the card's "⋯" while the song is not here (item 140).
+            SentBy(card.kind, sender, color, kept.at, to = from.takeIf { mine }, onYouTube = { onYouTube(song) }.takeIf { match != null && match !is Match.Found })
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp)) {
                 Box(Modifier.rotate(-4f).shadow(14.dp, RoundedCornerShape(26.dp), ambientColor = LocalChromeColors.current.shadowStrong, spotColor = LocalChromeColors.current.shadowStrong)) {
                     FriendArt((match as? Match.Found)?.song ?: (match as? Match.Maybe)?.song, color, RECEIVED_COVER, RoundedCornerShape(26.dp))
@@ -441,20 +452,8 @@ private fun ReceivedSheet(
                         Text(localSong(match.song), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                arriving != null -> Text(
-                    when (arriving.stage) {
-                        FileStage.WAITING -> stringResource(if (wifiOnly) R.string.huddle_file_wifi else R.string.huddle_file_waiting)
-                        FileStage.RECEIVING -> stringResource(R.string.huddle_file_getting, arriving.got * 100 / FileSeal.records(arriving.file.size).coerceAtLeast(1))
-                        FileStage.SAVED -> stringResource(R.string.huddle_file_saved)
-                        FileStage.EXPIRED -> stringResource(R.string.huddle_file_expired)
-                        FileStage.FAILED -> stringResource(R.string.huddle_file_failed)
-                        FileStage.NO_ROOM -> stringResource(R.string.huddle_file_no_room)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                arriving != null -> Text(copyWords(CopyState.File(arriving), from, wifiOnly), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                match != null && match !is Match.Found && copy != null -> Text(copyWords(copy, from, wifiOnly), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 match != null && match !is Match.Found && answerable -> Text(stringResource(R.string.huddle_missing, from), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }
         }
@@ -477,7 +476,22 @@ private fun ReceivedSheet(
         if (missing.isNotEmpty()) Text(pluralStringResource(R.plurals.huddle_missing_some, missing.size, missing.size), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Column {
             card.songs.forEachIndexed { at, song ->
-                CardSongRow(song, match = found?.getOrNull(at), said = said[at], onAsk = { asking = at }, onGetIt = { onYouTube(song) })
+                // Get it: their phone's copy (item 140) while it can be asked for, else YouTube; nothing while it is asked or on its way.
+                val copy = friend?.takeIf { answerable }?.let { copyState(it, song, wants, incoming.values) }
+                CardSongRow(
+                    song,
+                    match = found?.getOrNull(at),
+                    said = said[at],
+                    status = copy?.takeIf { it != CopyState.Offer }?.let { copyWords(it, from, wifiOnly) },
+                    onAsk = { asking = at },
+                    getIt = when {
+                        copy?.offered == true -> R.string.huddle_get_it to {
+                            scope.launch { if (files.getCopy(kept.friend, song)) toasts.show(resources.getString(R.string.huddle_copy_asked, from)) else toasts.say(resources, R.string.huddle_no_answer) }
+                        }
+                        copy == null || copy == CopyState.NotHere -> R.string.huddle_find_youtube to { onYouTube(song) }
+                        else -> null
+                    },
+                )
             }
         }
     }
@@ -506,26 +520,41 @@ private fun ReceivedSheet(
 
 /**
  * Who sent a card ("Wren sent you a song", on their face), or to whom you sent it ([to]: "You sent Wren a song", on
- * yours), and when: the top of the card opened, a heading for TalkBack.
+ * yours), and when: the top of the card opened, a heading for TalkBack. With [onYouTube], the card's "⋯" holds Find on
+ * YouTube (item 140).
  */
 @Composable
-private fun SentBy(kind: CardKind, from: String, color: Color, at: Long, to: String? = null) {
+private fun SentBy(kind: CardKind, from: String, color: Color, at: Long, to: String? = null, onYouTube: (() -> Unit)? = null) {
     val context = LocalContext.current
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { heading() }) {
-        FriendFace(from, color, 40.dp, gap = LocalChromeColors.current.sheet)
-        Column(Modifier.weight(1f)) {
-            Text(
-                stringResource(
-                    when (kind) {
-                        CardKind.SONG -> if (to == null) R.string.huddle_sent_song else R.string.huddle_you_sent_song
-                        CardKind.ALBUM -> if (to == null) R.string.huddle_sent_album else R.string.huddle_you_sent_album
-                        CardKind.PLAYLIST -> if (to == null) R.string.huddle_sent_playlist else R.string.huddle_you_sent_playlist
-                    },
-                    to ?: from,
-                ),
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-            )
-            Text(whenSent(context, at, System.currentTimeMillis()), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }) {
+            FriendFace(from, color, 40.dp, gap = LocalChromeColors.current.sheet)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(
+                        when (kind) {
+                            CardKind.SONG -> if (to == null) R.string.huddle_sent_song else R.string.huddle_you_sent_song
+                            CardKind.ALBUM -> if (to == null) R.string.huddle_sent_album else R.string.huddle_you_sent_album
+                            CardKind.PLAYLIST -> if (to == null) R.string.huddle_sent_playlist else R.string.huddle_you_sent_playlist
+                        },
+                        to ?: from,
+                    ),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                )
+                Text(whenSent(context, at, System.currentTimeMillis()), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        onYouTube?.let { find ->
+            var open by remember { mutableStateOf(false) }
+            Box {
+                ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.menu_more), { open = true }, glass = false)
+                LyrifyMenu(expanded = open, onDismiss = { open = false }) {
+                    MenuRow(stringResource(R.string.huddle_find_youtube), R.drawable.ic_search, onClick = {
+                        open = false
+                        find()
+                    })
+                }
+            }
         }
     }
 }
@@ -538,12 +567,32 @@ internal fun youTubeQuery(song: CardSong): String = listOfNotNull(song.artist, s
 internal fun localSong(song: Song): String = listOfNotNull(song.title, song.artist, song.album, rowLength(song.durationMs)).joinToString(" · ")
 
 /**
- * A song of an album or playlist a friend sent: how it was found here (an icon, read by TalkBack with the song), its title
- * and artist, its length under them, and what to do: "Is this it?" for a loose match not answered yet, Get it for one
- * not here.
+ * What a friend's song you do not have says of their copy ([copy], item 140; their [name]): how to get it, asked, not on
+ * their phone, or where their file is (waiting for Wi-Fi with [wifiOnly] on).
  */
 @Composable
-private fun CardSongRow(song: CardSong, match: Match?, said: Boolean?, onAsk: () -> Unit, onGetIt: () -> Unit) {
+internal fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String = when (copy) {
+    CopyState.Offer -> stringResource(R.string.huddle_copy_missing, name)
+    CopyState.Asked -> stringResource(R.string.huddle_copy_asked, name)
+    CopyState.NotHere -> stringResource(R.string.huddle_copy_not_here, name)
+    is CopyState.File -> when (copy.file.stage) {
+        FileStage.WAITING -> stringResource(if (wifiOnly) R.string.huddle_file_wifi else R.string.huddle_file_waiting)
+        FileStage.RECEIVING -> stringResource(R.string.huddle_file_getting, copy.file.got * 100 / FileSeal.records(copy.file.file.size).coerceAtLeast(1))
+        FileStage.SAVED -> stringResource(R.string.huddle_file_saved)
+        FileStage.EXPIRED -> stringResource(R.string.huddle_file_expired)
+        FileStage.FAILED -> stringResource(R.string.huddle_file_failed)
+        FileStage.NO_ROOM -> stringResource(R.string.huddle_file_no_room)
+    }
+}
+
+/**
+ * A song of an album or playlist a friend sent: how it was found here (an icon, read by TalkBack with the song), its title
+ * and artist, its length under them with where their copy is ([status], item 140), and what to do: "Is this it?" for a
+ * loose match not answered yet, or [getIt]'s words and tap for one not here: Get it from their phone (again while an ask
+ * has no answer), Find on YouTube where their phone cannot help, none while their copy is on its way.
+ */
+@Composable
+private fun CardSongRow(song: CardSong, match: Match?, said: Boolean?, status: String?, onAsk: () -> Unit, getIt: Pair<Int, () -> Unit>?) {
     val colors = MaterialTheme.colorScheme
     val here = match is Match.Found || (match is Match.Maybe && said == true)
     val unsure = match is Match.Maybe && said == null
@@ -555,7 +604,7 @@ private fun CardSongRow(song: CardSong, match: Match?, said: Boolean?, onAsk: ()
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
         val line = listOfNotNull(song.title, song.artist).joinToString(" · ")
-        val description = listOfNotNull(line, lengthWords(song.durationMs).ifEmpty { null }, words).joinToString(", ")
+        val description = listOfNotNull(line, lengthWords(song.durationMs).ifEmpty { null }, words, status?.takeIf { match != null && !here }).joinToString(", ")
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -565,11 +614,12 @@ private fun CardSongRow(song: CardSong, match: Match?, said: Boolean?, onAsk: ()
             Column {
                 Text(line, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 SongLength(song.durationMs)
+                if (match != null && !here) status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
             }
         }
         when {
             unsure -> LyrifyButton(stringResource(R.string.huddle_maybe_title), onClick = onAsk, kind = ButtonKind.GHOST, compact = true)
-            match != null && !here -> LyrifyButton(stringResource(R.string.huddle_get_it), onClick = onGetIt, kind = ButtonKind.GHOST, compact = true)
+            match != null && !here && getIt != null -> LyrifyButton(stringResource(getIt.first), onClick = getIt.second, kind = ButtonKind.GHOST, compact = true)
         }
     }
 }
@@ -581,9 +631,12 @@ sealed interface HuddleSheet {
     @Serializable @SerialName("peek")
     data class Peek(val friend: String) : HuddleSheet
 
-    /** A friend's "⋯": Send a song, Stop sharing, Rename, Remove ([FriendMenuSheet]). */
+    /**
+     * A friend's "⋯": Send a song, Stop sharing, Rename, Remove ([FriendMenuSheet]); from their song you do not have
+     * ([song]), Find on YouTube first (item 140).
+     */
     @Serializable @SerialName("menu")
-    data class Menu(val friend: String) : HuddleSheet
+    data class Menu(val friend: String, val song: CardSong? = null) : HuddleSheet
 
     /** Invite a friend: the ticket ([InviteTicketSheet]). */
     @Serializable @SerialName("ticket")
@@ -659,7 +712,11 @@ internal fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: LedgerState, onPlayer
     when (sheet) {
         null -> Unit
         is HuddleSheet.Peek -> PeekSheet(checkNotNull(friend), state, onPlayer, onPage, onSheet, onYouTube = { youtube = it })
-        is HuddleSheet.Menu -> FriendMenuSheet(checkNotNull(friend), onPage, onSheet)
+        is HuddleSheet.Menu -> FriendMenuSheet(checkNotNull(friend), sheet.song, onPage, onSheet) { song ->
+            // Back from the search, their song again.
+            onSheet(HuddleSheet.Peek(sheet.friend))
+            youtube = song
+        }
         HuddleSheet.Ticket -> InviteTicketSheet(card = null, onDismiss = close)
         HuddleSheet.Privately -> PrivatelySheet(state, onDismiss = close)
         is HuddleSheet.SendTo -> {
@@ -741,6 +798,10 @@ private fun PeekSheet(friend: Friend, state: HuddleState, onPlayer: () -> Unit, 
     val colors = MaterialTheme.colorScheme
     val now by rememberNow(PEEK_TICK_MS)
     val matcher = rememberCardMatcher()
+    val files = remember(context) { HuddleGraph.files(context) }
+    val wants by files.wants.collectAsStateWithLifecycle()
+    val incoming by files.incoming.collectAsStateWithLifecycle()
+    val wifiOnly = rememberSettings().huddle.wifiOnly
     val current = friendsNow(state, now).firstOrNull { it.friend.id == friend.id }
     val play = current?.play
     val playing = current?.playing == true
@@ -748,6 +809,8 @@ private fun PeekSheet(friend: Friend, state: HuddleState, onPlayer: () -> Unit, 
     // The answer to "Is this the song?" for a loose match of this play.
     var said by rememberSaveable(play?.at) { mutableStateOf<Boolean?>(null) }
     val offer = peekOffer(found, said)
+    // Get <name>'s copy of their song you do not have (item 140); null for a friend on a KJB before 4.2.
+    val copy = play?.takeIf { offer == PeekOffer.Missing }?.let { copyState(friend, it.song, wants, incoming.values) }
     val song = (offer as? PeekOffer.Play)?.song
     val name = friend.shownName
     val color = friendColor(friend.id)
@@ -774,7 +837,7 @@ private fun PeekSheet(friend: Friend, state: HuddleState, onPlayer: () -> Unit, 
                             )
                         }
                     }
-                    ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.huddle_friend_more, name), { onSheet(HuddleSheet.Menu(friend.id)) }, glass = false)
+                    ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.huddle_friend_more, name), { onSheet(HuddleSheet.Menu(friend.id, play?.song?.takeIf { offer == PeekOffer.Missing })) }, glass = false)
                 }
                 if (play != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 14.dp, end = 12.dp).semantics(mergeDescendants = true) {}) {
@@ -856,12 +919,29 @@ private fun PeekSheet(friend: Friend, state: HuddleState, onPlayer: () -> Unit, 
                     playIt(context, song, play, name, onPlayer)
                 }
             }
-            // Only once it is known not to be here: before the library is matched, nothing to ask for.
+            // Only once it is known not to be here: before the library is matched, nothing to ask for. Their phone sends its
+            // copy (item 140); a KJB before 4.2 is asked in any chat. YouTube is the last resort, in their "⋯" too.
             if (play != null && offer == PeekOffer.Missing) {
-                PeekTile(R.drawable.ic_send, stringResource(R.string.huddle_ask, name)) { scope.launch { toasts.say(resources, shareMessage(context, resources.getString(R.string.huddle_ask_message, songBy(resources, play.song)))) } }
-                PeekTile(R.drawable.ic_search, stringResource(R.string.huddle_youtube)) { onYouTube(play.song) }
+                when {
+                    copy == null -> {
+                        PeekTile(R.drawable.ic_send, stringResource(R.string.huddle_ask, name)) { scope.launch { toasts.say(resources, shareMessage(context, resources.getString(R.string.huddle_ask_message, songBy(resources, play.song)))) } }
+                        PeekTile(R.drawable.ic_search, stringResource(R.string.huddle_find_youtube)) { onYouTube(play.song) }
+                    }
+                    copy.offered -> PeekTile(R.drawable.ic_download, stringResource(R.string.huddle_get_copy, name), hot = color) {
+                        scope.launch { if (files.getCopy(friend.id, play.song)) toasts.show(resources.getString(R.string.huddle_copy_asked, name)) else toasts.say(resources, R.string.huddle_no_answer) }
+                    }
+                    copy == CopyState.NotHere -> PeekTile(R.drawable.ic_search, stringResource(R.string.huddle_find_youtube)) { onYouTube(play.song) }
+                }
             }
             PeekTile(R.drawable.ic_send, stringResource(if (play == null) R.string.huddle_send_song else R.string.huddle_send_back)) { onSheet(HuddleSheet.SendTo(friend.id)) }
+        }
+        copy?.let {
+            Text(
+                copyWords(it, name, wifiOnly),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 8.dp),
+            )
         }
         if (play != null && song != null && playing) {
             Text(
@@ -916,9 +996,10 @@ internal fun RowScope.PeekTile(@DrawableRes icon: Int, text: String, modifier: M
  * A friend's "⋯" (the mockup's 5.1): their face and name, since when you are friends and whether they see what you play,
  * then Send a song, "You and <name>" (the history, [onPage]), Stop sharing with them (or Share with them again; songs go
  * both ways either way), Rename (on this phone only) and Remove (asked first). A friend under a stand-in name says so.
+ * Over their [song] you do not have, Find on YouTube comes first ([onYouTube], the last resort, item 140).
  */
 @Composable
-private fun FriendMenuSheet(friend: Friend, onPage: ((Page) -> Unit)?, onSheet: (HuddleSheet?) -> Unit) {
+private fun FriendMenuSheet(friend: Friend, song: CardSong?, onPage: ((Page) -> Unit)?, onSheet: (HuddleSheet?) -> Unit, onYouTube: (CardSong) -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current
@@ -942,6 +1023,7 @@ private fun FriendMenuSheet(friend: Friend, onPage: ((Page) -> Unit)?, onSheet: 
                 friend.taken?.let { Text(stringResource(R.string.huddle_taken_note, it, friend.name), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
+        song?.let { ActionRow(R.drawable.ic_search, stringResource(R.string.huddle_find_youtube), supporting = it.title) { onYouTube(it) } }
         ActionRow(R.drawable.ic_send, stringResource(R.string.huddle_send_song_to, name)) { onSheet(HuddleSheet.SendTo(friend.id)) }
         onPage?.let { open ->
             ActionRow(R.drawable.ic_swap_horiz, stringResource(R.string.huddle_thread_title, name), supporting = stringResource(R.string.huddle_thread_row_text), chevron = true) {

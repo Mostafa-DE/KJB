@@ -88,18 +88,22 @@ import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleBackup
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.Match
+import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.NowState
 import app.lyrify.huddle.PendingInvite
 import app.lyrify.huddle.Received
+import app.lyrify.huddle.Want
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
@@ -239,6 +243,43 @@ fun peekOffer(match: Match?, said: Boolean?): PeekOffer = when (match) {
         false -> PeekOffer.Missing
     }
     Match.Missing -> PeekOffer.Missing
+}
+
+/** Where "Get <name>'s copy" stands for a friend's song you do not have (item 140), as [copyState] reads it. */
+sealed interface CopyState {
+    /** Get <name>'s copy: their phone answers. */
+    data object Offer : CopyState
+
+    /** Asked, and their phone has not answered yet. */
+    data object Asked : CopyState
+
+    /** Not on their phone: Find on YouTube is what is left. */
+    data object NotHere : CopyState
+
+    /** Their copy: on its way, saved, or not to be had ([IncomingFile.stage]). */
+    data class File(val file: IncomingFile) : CopyState
+
+    /**
+     * Whether Get <name>'s copy is offered: never asked, asked with no answer yet (Not now on their phone tells nothing),
+     * or their copy failed, found no room or expired.
+     */
+    val offered: Boolean get() = this == Offer || this == Asked || (this is File && file.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.EXPIRED))
+}
+
+/**
+ * Where "Get <name>'s copy" stands for [friend]'s [song]: the newer of their copy of it ([incoming], from a card or
+ * asked for) and the last ask ([wants]), else Get <name>'s copy. Null for a friend on a KJB before 4.2 ([Friend.level]),
+ * whose phone cannot answer: Ask <name> and YouTube, as before.
+ */
+fun copyState(friend: Friend, song: CardSong, wants: List<Want>, incoming: Collection<IncomingFile>): CopyState? {
+    if (friend.level < Messages.LEVEL) return null
+    val want = wants.lastOrNull { it.friendId == friend.id && it.song == song }
+    val file = incoming.filter { it.friendId == friend.id && it.song == song }.maxByOrNull { it.at }
+    return when {
+        want != null && (file == null || want.at > file.at) -> if (want.notHere) CopyState.NotHere else CopyState.Asked
+        file != null -> CopyState.File(file)
+        else -> CopyState.Offer
+    }
 }
 
 /** How much of a card you have: all of it, some of an album's or playlist's songs, maybe (a loose match), or none. */
@@ -545,13 +586,14 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                     }
                 }
             }
-            // A friend's "Ask <name> to send it again" for a song file that expired (item 110): Send, if the song is still here.
-            items(asks.filter { it.friendId in names }, key = { "ask ${it.friendId} ${it.fileId}" }, contentType = { "banner" }) { ask ->
+            // A friend's "Ask <name> to send it again" for a song file that expired (item 110), or their "Get <name>'s copy"
+            // with Ask me before sending on (item 140): Send, if the song is here.
+            items(asks.filter { it.friendId in names }, key = { "ask ${it.friendId} ${it.fileId} ${it.song}" }, contentType = { "banner" }) { ask ->
                 val name = names.getValue(ask.friendId)
                 val have by produceState<Boolean?>(null, ask) { value = files.canSend(ask) }
                 LyrifyCard(Modifier.padding(horizontal = ScreenPadding).fillMaxWidth(), color = LocalBrandColors.current.highlightContainer, contentColor = LocalBrandColors.current.onHighlightContainer) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(stringResource(R.string.huddle_file_asks, name, ask.song.title), style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(if (ask.fileId == null) R.string.huddle_file_wants else R.string.huddle_file_asks, name, ask.song.title), style = MaterialTheme.typography.bodyLarge)
                         if (have == false) Text(stringResource(R.string.huddle_file_gone), style = MaterialTheme.typography.bodyMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (have == true) {

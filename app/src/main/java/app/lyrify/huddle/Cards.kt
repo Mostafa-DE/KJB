@@ -75,9 +75,10 @@ data class CampSong(val song: CardSong, val hash: String)
 
 /**
  * What a Camp's signal says (spec 2.3): each type with its own extras ([Message.CampSignal]). [HAND_OVER]: the host who
- * leaves hands the Camp to the member it goes to (spec Amendment 1).
+ * leaves hands the Camp to the member it goes to (spec Amendment 1). Of no Camp: [RESEND]; [WANT], "Get <name>'s copy"
+ * (item 140), a friend asks this phone for its copy of a song, and [NOT_HERE], the answer when it has none.
  */
-enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER }
+enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE }
 
 /** What a member's control asks the host's player to do, while everyone controls ([CampSignalType.CONTROL]). */
 enum class CampAction { PLAY, PAUSE, SEEK, NEXT, PREVIOUS }
@@ -155,9 +156,9 @@ sealed interface Message {
 
     /**
      * A Camp's signal (spec 2.3, server kind `signal`, kept until acknowledged): its [type] in the Camp [campId] (none for
-     * a [CampSignalType.RESEND]), with the extras its type takes: an INVITE's [song] and [startedAt]; an ASK_SKIP's
-     * [seq]; an ADD's [song] and [hash]; a NEED's [hash]; a CONTROL's [action] and [positionMs]; a RESEND's [fileId],
-     * [song] and [hash]. One without the extras its type takes does not open.
+     * a [CampSignalType.RESEND], a WANT or a NOT_HERE), with the extras its type takes: an INVITE's [song] and [startedAt];
+     * an ASK_SKIP's [seq]; an ADD's [song] and [hash]; a NEED's [hash]; a CONTROL's [action] and [positionMs]; a RESEND's
+     * [fileId], [song] and [hash]; a WANT's and a NOT_HERE's [song]. One without the extras its type takes does not open.
      */
     data class CampSignal(
         override val id: String,
@@ -352,8 +353,8 @@ object Messages {
                 val signal = root[CAMP_KEY] as? JsonObject ?: return null
                 // A type a newer KJB tells: not this version's.
                 val type = CampSignalType.entries.firstOrNull { it.name.lowercase() == signal.text(TYPE_KEY) } ?: return null
-                // Every signal but a RESEND is of a Camp.
-                val campId = if (type == CampSignalType.RESEND) null else signal.text(CAMP_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null
+                // Every signal but a RESEND, a WANT and a NOT_HERE is of a Camp.
+                val campId = if (type == CampSignalType.RESEND || type == CampSignalType.WANT || type == CampSignalType.NOT_HERE) null else signal.text(CAMP_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null
                 val song = (signal[SONG_KEY] as? JsonObject)?.let(::songOf)
                 val hash = signal.text(HASH_KEY)?.takeIf(HASH::matches)
                 // Only the extras its type takes, each one it takes there.
@@ -373,6 +374,7 @@ object Messages {
                         id, at, null, type, song = song ?: return null, hash = hash ?: return null,
                         fileId = signal.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null,
                     )
+                    CampSignalType.WANT, CampSignalType.NOT_HERE -> Message.CampSignal(id, at, null, type, song = song ?: return null)
                 }
             }
             else -> null
