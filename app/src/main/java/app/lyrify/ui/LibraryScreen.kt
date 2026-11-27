@@ -286,13 +286,15 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
     val change = rememberSettingsChange()
     val plays = rememberPlays(settings.songSort.needsPlays)
     val now = remember(library) { System.currentTimeMillis() }
-    // A sort by plays waits for them: never shown first in the order of a list without any. Its headings are worked out
-    // with it, off the main thread too (PW1).
-    val listed by produceState<Pair<List<Song>, List<Triple<ListSection, Int, List<Song>>>>?>(null, library, ledger, settings, plays) {
+    // A sort by plays waits for them: never shown first in the order of a list without any. Its headings and the index
+    // strip's stops are worked out with it, off the main thread too (PW1).
+    val listed by produceState<Triple<List<Song>, List<Triple<ListSection, Int, List<Song>>>, ListIndex>?>(null, library, ledger, settings, plays) {
         val known = plays ?: return@produceState
         value = withContext(Dispatchers.Default) {
             val songs = songsTab(library.songs, { ledger.entries[it.path]?.status }, settings, known)
-            songs to sectionsOf(songs, settings, now, ZoneId.systemDefault(), known)
+            val sections = sectionsOf(songs, settings, now, ZoneId.systemDefault(), known)
+            val heads = sections.filter { it.first != ListSection.None }.mapTo(HashSet()) { it.second }
+            Triple(songs, sections, listIndex(songs, now, ZoneId.systemDefault(), headed = { it in heads }) { songIndexKey(it, settings.songSort, settings) })
         }
     }
     val songs = listed?.first.orEmpty()
@@ -302,7 +304,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val source = SongsTabSource
     val reduced = LocalReducedMotion.current
-    SongListFrame(ui, songs, source, topBar, state, loaded = listed != null) { list ->
+    SongListFrame(ui, songs, source, topBar, state, loaded = listed != null, index = listed?.third) { list ->
         recapCard(LibraryTab.SONGS)
         // Huddle's friends and the newest card a friend sent, on the tab Library opens on (plan part 3).
         huddleFriends(LibraryTab.SONGS)
@@ -454,38 +456,50 @@ private fun AlbumsTab(ui: LibraryUi, library: Library, padding: PaddingValues, r
     var sorting by rememberSaveable { mutableStateOf(false) }
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        state = state,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        recapCard(LibraryTab.ALBUMS)
-        huddleFriends(LibraryTab.ALBUMS)
-        item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
-            Box(rowMotion(reduced)) {
-                ListHeader(
-                    library.albums.size + if (library.unknownAlbum.isEmpty()) 0 else 1,
-                    R.plurals.lib_noun_albums,
-                    onShuffle = { playback.shuffle(songs.map { it.ref }, source) },
-                    onPlay = { playback.play(songs.map { it.ref }, 0, source) },
-                    songs = songs.size,
-                    sort = sortChip(order.words, order.ways, reversed),
-                    onSort = { sorting = true },
-                    gutter = 0.dp,
-                )
+    val index = rememberListIndex(albums, order) { album ->
+        when (order) {
+            SortAlbums.TITLE -> IndexKey.Name(album.title)
+            SortAlbums.ARTIST -> album.artist?.let { IndexKey.Name(it) }
+            SortAlbums.YEAR -> IndexKey.Year(album.year)
+            SortAlbums.RECENTLY_ADDED -> IndexKey.Added(album.songs.mapNotNull { it.addedAt }.maxOrNull())
+            SortAlbums.PLAY_COUNT, SortAlbums.LAST_PLAYED, SortAlbums.DURATION -> null
+        }
+    }
+    // "Unknown album" comes after the albums the strip goes by.
+    IndexedList(index, state, padding, after = if (library.unknownAlbum.isEmpty()) 0 else 1) { end ->
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            state = state,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding + end, top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            recapCard(LibraryTab.ALBUMS)
+            huddleFriends(LibraryTab.ALBUMS)
+            item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+                Box(rowMotion(reduced)) {
+                    ListHeader(
+                        library.albums.size + if (library.unknownAlbum.isEmpty()) 0 else 1,
+                        R.plurals.lib_noun_albums,
+                        onShuffle = { playback.shuffle(songs.map { it.ref }, source) },
+                        onPlay = { playback.play(songs.map { it.ref }, 0, source) },
+                        songs = songs.size,
+                        sort = sortChip(order.words, order.ways, reversed),
+                        onSort = { sorting = true },
+                        gutter = 0.dp,
+                    )
+                }
             }
-        }
-        item(key = "same", span = { GridItemSpan(maxLineSpan) }, contentType = "same") { SameNamesLine(NameKind.ALBUM, library, rowMotion(reduced)) }
-        items(albums, key = { it.key }, contentType = { "album" }) { album ->
-            AlbumCard(album.title, album.artist, album.songs.firstOrNull(), rowMotion(reduced), favourite = FavouriteTarget.album(album.key)) { nav.open(Page.Album(album.key)) }
-        }
-        if (library.unknownAlbum.isNotEmpty()) {
-            item(key = "unknown", contentType = "album") {
-                val count = library.unknownAlbum.size
-                AlbumCard(stringResource(R.string.lib_unknown_album), pluralStringResource(R.plurals.lib_songs, count, count), null, rowMotion(reduced)) { nav.open(Page.UnknownAlbum) }
+            item(key = "same", span = { GridItemSpan(maxLineSpan) }, contentType = "same") { SameNamesLine(NameKind.ALBUM, library, rowMotion(reduced)) }
+            items(albums, key = { it.key }, contentType = { "album" }) { album ->
+                AlbumCard(album.title, album.artist, album.songs.firstOrNull(), rowMotion(reduced), favourite = FavouriteTarget.album(album.key)) { nav.open(Page.Album(album.key)) }
+            }
+            if (library.unknownAlbum.isNotEmpty()) {
+                item(key = "unknown", contentType = "album") {
+                    val count = library.unknownAlbum.size
+                    AlbumCard(stringResource(R.string.lib_unknown_album), pluralStringResource(R.plurals.lib_songs, count, count), null, rowMotion(reduced)) { nav.open(Page.UnknownAlbum) }
+                }
             }
         }
     }
@@ -555,26 +569,35 @@ private fun ArtistsTab(ui: LibraryUi, library: Library, padding: PaddingValues, 
     var sorting by rememberSaveable { mutableStateOf(false) }
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
-    LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
-        recapCard(LibraryTab.ARTISTS)
-        huddleFriends(LibraryTab.ARTISTS)
-        item(key = "header", contentType = "header") {
-            Box(rowMotion(reduced)) {
-                ListHeader(
-                    library.artists.size,
-                    R.plurals.lib_noun_artists,
-                    onShuffle = { playback.shuffle(songs.map { it.ref }, source) },
-                    onPlay = { playback.play(songs.map { it.ref }, 0, source) },
-                    songs = songs.size,
-                    sort = sortChip(order.words, order.ways, reversed),
-                    onSort = { sorting = true },
-                )
-            }
+    val index = rememberListIndex(artists, order) { artist ->
+        when (order) {
+            SortArtists.NAME -> IndexKey.Name(artist.name)
+            SortArtists.RECENTLY_ADDED -> IndexKey.Added(artist.songs.mapNotNull { it.addedAt }.maxOrNull())
+            SortArtists.MOST_SONGS, SortArtists.PLAY_COUNT, SortArtists.LAST_PLAYED -> null
         }
-        item(key = "same", contentType = "same") { SameNamesLine(NameKind.ARTIST, library, rowMotion(reduced).padding(horizontal = ScreenPadding)) }
-        // Prefixed: an artist named "header" or "same" would take a fixed row's key, and two rows with one key crash the list.
-        items(artists, key = { "artist ${it.name}" }, contentType = { "row" }) { artist ->
-            NavRow(artist.name, artistLine(artist), rowMotion(reduced), favourite = FavouriteTarget.artist(artist.name), lead = { ArtistAvatar(artist) }) { nav.open(Page.Artist(artist.name)) }
+    }
+    IndexedList(index, state, padding) { end ->
+        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), end = end, bottom = padding.calculateBottomPadding() + 16.dp)) {
+            recapCard(LibraryTab.ARTISTS)
+            huddleFriends(LibraryTab.ARTISTS)
+            item(key = "header", contentType = "header") {
+                Box(rowMotion(reduced)) {
+                    ListHeader(
+                        library.artists.size,
+                        R.plurals.lib_noun_artists,
+                        onShuffle = { playback.shuffle(songs.map { it.ref }, source) },
+                        onPlay = { playback.play(songs.map { it.ref }, 0, source) },
+                        songs = songs.size,
+                        sort = sortChip(order.words, order.ways, reversed),
+                        onSort = { sorting = true },
+                    )
+                }
+            }
+            item(key = "same", contentType = "same") { SameNamesLine(NameKind.ARTIST, library, rowMotion(reduced).padding(horizontal = ScreenPadding)) }
+            // Prefixed: an artist named "header" or "same" would take a fixed row's key, and two rows with one key crash the list.
+            items(artists, key = { "artist ${it.name}" }, contentType = { "row" }) { artist ->
+                NavRow(artist.name, artistLine(artist), rowMotion(reduced), favourite = FavouriteTarget.artist(artist.name), lead = { ArtistAvatar(artist) }) { nav.open(Page.Artist(artist.name)) }
+            }
         }
     }
     if (sorting) {
@@ -608,13 +631,15 @@ private fun FoldersTab(library: Library, padding: PaddingValues, reselect: Int) 
     val state = rememberLazyListState()
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
-    LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
-        recapCard(LibraryTab.FOLDERS)
-        huddleFriends(LibraryTab.FOLDERS)
-        item(key = "header", contentType = "header") {
-            Box(rowMotion(reduced)) { ListHeader(rows.size, R.plurals.lib_noun_folders, { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
+    IndexedList(rememberListIndex(rows) { IndexKey.Name(it.names.first()) }, state, padding) { end ->
+        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), end = end, bottom = padding.calculateBottomPadding() + 16.dp)) {
+            recapCard(LibraryTab.FOLDERS)
+            huddleFriends(LibraryTab.FOLDERS)
+            item(key = "header", contentType = "header") {
+                Box(rowMotion(reduced)) { ListHeader(rows.size, R.plurals.lib_noun_folders, { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
+            }
+            folderRows(rows, reduced)
         }
-        folderRows(rows, reduced)
     }
 }
 
@@ -671,31 +696,34 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
     val state = rememberLazyListState()
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
-    LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
-        if (inLibrary) recapCard(LibraryTab.PLAYLISTS)
-        if (inLibrary) huddleFriends(LibraryTab.PLAYLISTS)
-        item(key = "header", contentType = "header") {
-            Box(rowMotion(reduced)) { ListHeader(playlists.size + BuiltInList.entries.size, R.plurals.lib_noun_playlists, { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
-        }
-        item(key = "queues", contentType = "row") {
-            NavRow(stringResource(R.string.lib_queues), queues?.let { pluralStringResource(R.plurals.lib_queues_count, it, it) }, rowMotion(reduced), lead = { Tile(R.drawable.ic_queues, brand.highlightContainer, brand.onHighlightContainer) }) {
-                nav.open(Page.Queues)
+    // New playlist comes after the playlists the strip goes by.
+    IndexedList(rememberListIndex(playlists) { IndexKey.Name(it.name) }, state, padding, after = 1) { end ->
+        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), end = end, bottom = padding.calculateBottomPadding() + 16.dp)) {
+            if (inLibrary) recapCard(LibraryTab.PLAYLISTS)
+            if (inLibrary) huddleFriends(LibraryTab.PLAYLISTS)
+            item(key = "header", contentType = "header") {
+                Box(rowMotion(reduced)) { ListHeader(playlists.size + BuiltInList.entries.size, R.plurals.lib_noun_playlists, { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
             }
-        }
-        item(key = "built heading", contentType = "heading") { Box(rowMotion(reduced)) { ListHeading(stringResource(R.string.lib_built_for_you)) } }
-        item(key = "favourites", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.FAVOURITES, favourites.size) } }
-        item(key = "most", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.MOST_PLAYED, most) } }
-        item(key = "played", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.RECENTLY_PLAYED, played) } }
-        item(key = "added", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.RECENTLY_ADDED, added) } }
-        item(key = "unplayed", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.NOT_PLAYED, unplayed) } }
-        item(key = "yours heading", contentType = "heading") { Box(rowMotion(reduced)) { ListHeading(stringResource(R.string.lib_your_playlists)) } }
-        items(playlists, key = { "playlist ${it.id}" }, contentType = { "row" }) { playlist ->
-            val count = library.listed(playlist.songs).size
-            NavRow(playlist.name, pluralStringResource(R.plurals.lib_songs, count, count), rowMotion(reduced), favourite = FavouriteTarget.playlist(playlist.id), lead = { PlaylistTile(playlist) }) {
-                nav.open(Page.Playlist(playlist.id))
+            item(key = "queues", contentType = "row") {
+                NavRow(stringResource(R.string.lib_queues), queues?.let { pluralStringResource(R.plurals.lib_queues_count, it, it) }, rowMotion(reduced), lead = { Tile(R.drawable.ic_queues, brand.highlightContainer, brand.onHighlightContainer) }) {
+                    nav.open(Page.Queues)
+                }
             }
+            item(key = "built heading", contentType = "heading") { Box(rowMotion(reduced)) { ListHeading(stringResource(R.string.lib_built_for_you)) } }
+            item(key = "favourites", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.FAVOURITES, favourites.size) } }
+            item(key = "most", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.MOST_PLAYED, most) } }
+            item(key = "played", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.RECENTLY_PLAYED, played) } }
+            item(key = "added", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.RECENTLY_ADDED, added) } }
+            item(key = "unplayed", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.NOT_PLAYED, unplayed) } }
+            item(key = "yours heading", contentType = "heading") { Box(rowMotion(reduced)) { ListHeading(stringResource(R.string.lib_your_playlists)) } }
+            items(playlists, key = { "playlist ${it.id}" }, contentType = { "row" }) { playlist ->
+                val count = library.listed(playlist.songs).size
+                NavRow(playlist.name, pluralStringResource(R.plurals.lib_songs, count, count), rowMotion(reduced), favourite = FavouriteTarget.playlist(playlist.id), lead = { PlaylistTile(playlist) }) {
+                    nav.open(Page.Playlist(playlist.id))
+                }
+            }
+            item(key = "new", contentType = "new") { Box(rowMotion(reduced)) { NewRow(stringResource(R.string.lib_new_playlist)) { sheets.show(OpenSheet.NewPlaylist(emptyList())) } } }
         }
-        item(key = "new", contentType = "new") { Box(rowMotion(reduced)) { NewRow(stringResource(R.string.lib_new_playlist)) { sheets.show(OpenSheet.NewPlaylist(emptyList())) } } }
     }
 }
 
@@ -752,14 +780,16 @@ private fun GenresTab(library: Library, padding: PaddingValues, reselect: Int) {
     val state = rememberLazyListState()
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
-    LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
-        recapCard(LibraryTab.GENRES)
-        huddleFriends(LibraryTab.GENRES)
-        item(key = "header", contentType = "header") {
-            Box(rowMotion(reduced)) { ListHeader(library.genres.size, R.plurals.lib_noun_genres, { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
-        }
-        items(library.genres, key = { "genre ${it.name}" }, contentType = { "row" }) { genre ->
-            NavRow(genre.name, pluralStringResource(R.plurals.lib_songs, genre.songs.size, genre.songs.size), rowMotion(reduced), lead = { Tile(R.drawable.ic_category) }) { nav.open(Page.Genre(genre.name)) }
+    IndexedList(rememberListIndex(library.genres) { IndexKey.Name(it.name) }, state, padding) { end ->
+        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), end = end, bottom = padding.calculateBottomPadding() + 16.dp)) {
+            recapCard(LibraryTab.GENRES)
+            huddleFriends(LibraryTab.GENRES)
+            item(key = "header", contentType = "header") {
+                Box(rowMotion(reduced)) { ListHeader(library.genres.size, R.plurals.lib_noun_genres, { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
+            }
+            items(library.genres, key = { "genre ${it.name}" }, contentType = { "row" }) { genre ->
+                NavRow(genre.name, pluralStringResource(R.plurals.lib_songs, genre.songs.size, genre.songs.size), rowMotion(reduced), lead = { Tile(R.drawable.ic_category) }) { nav.open(Page.Genre(genre.name)) }
+            }
         }
     }
 }
@@ -780,7 +810,7 @@ fun SongsPage(page: Page.Songs) {
     }
     val source = QueueSource(SourceKind.SONGS, "status:${page.group}:${page.status}", title)
     val reduced = LocalReducedMotion.current
-    SongListFrame(ui, songs, source, topBar = { under, backdrop -> BackTopBar(title, under, backdrop) { nav.back() } }, loaded = library != null) { list ->
+    SongListFrame(ui, songs, source, topBar = { under, backdrop -> BackTopBar(title, under, backdrop) { nav.back() } }, loaded = library != null, index = rememberSongIndex(songs, SortSongs.TITLE, ui.settings.library)) { list ->
         item(key = "header", contentType = "header") { Box(rowMotion(reduced)) { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, onAddAll = list::addAll) } }
         if (library != null && songs.isEmpty()) item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_search_off), stringResource(R.string.songs_no_match), rowMotion(reduced)) }
         songRows(list)

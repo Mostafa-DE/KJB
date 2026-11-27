@@ -37,9 +37,11 @@ class ImportScreensTest {
         val settings = File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText()
         val backup = File("src/main/java/app/lyrify/ui/BackupScreens.kt").readText()
 
-        val restore = settings.indexOf("R.string.set_restore, onClick = backup.restore")
-        val import = settings.indexOf("R.string.import_row, stringResource(R.string.import_row_detail), onClick = backup.importFromApp")
+        val restore = settings.indexOf("SettingItem.RESTORE, onClick = backup.restore")
+        val import = settings.indexOf("SettingItem.IMPORT, stringResource(R.string.import_row_detail), onClick = backup.importFromApp")
         assertTrue(restore in 0 until import)
+        // The row is drawn from its item (SettingsSearch.kt), which holds its title.
+        assertEquals(R.string.import_row, SettingItem.IMPORT.title)
         assertTrue(backup.contains("importFromApp = importFromApp"))
         assertEquals("Import from app", strings().getValue("import_row"))
     }

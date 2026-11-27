@@ -714,14 +714,14 @@ private fun DownloadsSettings(scope: CoroutineScope, updating: Boolean, onUpdati
     val settings = ui.settings
     fun change(block: (DownloadSettings) -> DownloadSettings) = Downloads.settings(context, block)
     GroupedRows {
-        SettingValueRow(R.drawable.ic_music_note, R.string.set_dl_quality, stringResource(qualityLabel(settings.audioQuality)), first = true) { sheet = DownloadsSheet.QUALITY }
-        SettingSwitchRow(R.drawable.ic_lyrics, R.string.set_dl_language, R.string.set_dl_language_detail, settings.originalLanguage) { on -> change { it.copy(originalLanguage = on) } }
-        SettingValueRow(R.drawable.ic_folder_open, R.string.set_dl_audio_folder, settings.audioFolder) { sheet = DownloadsSheet.AUDIO_FOLDER }
-        SettingValueRow(R.drawable.ic_movie, R.string.set_dl_video_folder, settings.videoFolder) { sheet = DownloadsSheet.VIDEO_FOLDER }
-        SettingSwitchRow(R.drawable.ic_content_copy, R.string.set_dl_copies, R.string.set_dl_copies_detail, settings.warnDuplicates) { on -> change { it.copy(warnDuplicates = on) } }
-        SettingSwitchRow(R.drawable.ic_content_paste, R.string.set_dl_clipboard, R.string.set_dl_clipboard_detail, settings.checkClipboard) { on -> change { it.copy(checkClipboard = on) } }
+        SettingValueRow(SettingItem.DL_QUALITY, stringResource(qualityLabel(settings.audioQuality)), first = true) { sheet = DownloadsSheet.QUALITY }
+        SettingSwitchRow(SettingItem.DL_LANGUAGE, R.string.set_dl_language_detail, settings.originalLanguage) { on -> change { it.copy(originalLanguage = on) } }
+        SettingValueRow(SettingItem.DL_AUDIO_FOLDER, settings.audioFolder) { sheet = DownloadsSheet.AUDIO_FOLDER }
+        SettingValueRow(SettingItem.DL_VIDEO_FOLDER, settings.videoFolder) { sheet = DownloadsSheet.VIDEO_FOLDER }
+        SettingSwitchRow(SettingItem.DL_COPIES, R.string.set_dl_copies_detail, settings.warnDuplicates) { on -> change { it.copy(warnDuplicates = on) } }
+        SettingSwitchRow(SettingItem.DL_CLIPBOARD, R.string.set_dl_clipboard_detail, settings.checkClipboard) { on -> change { it.copy(checkClipboard = on) } }
         val update = version?.let { stringResource(R.string.set_dl_update_value, it) } ?: stringResource(R.string.set_dl_update_none)
-        SettingValueRow(R.drawable.ic_system_update, R.string.set_dl_update, update) {
+        SettingValueRow(SettingItem.DL_UPDATE, update) {
             if (!updating) {
                 onUpdating(true)
                 scope.launch {
@@ -746,13 +746,14 @@ private fun DownloadsSettings(scope: CoroutineScope, updating: Boolean, onUpdati
 
 /** A Settings row that opens a sheet, with its value under its title. */
 @Composable
-private fun SettingValueRow(@DrawableRes icon: Int, @StringRes title: Int, value: String, first: Boolean = false, onClick: () -> Unit) {
+private fun SettingValueRow(item: SettingItem, value: String, first: Boolean = false, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     GroupedRow(
-        icon,
-        stringResource(title),
+        item.icon,
+        stringResource(item.title),
         tile = colors.surfaceContainerHighest,
         onTile = colors.onSurfaceVariant,
+        modifier = Modifier.foundMark(item),
         first = first,
         supporting = { Text(value, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         onClick = onClick,
@@ -762,14 +763,14 @@ private fun SettingValueRow(@DrawableRes icon: Int, @StringRes title: Int, value
 
 /** A Settings row with a switch: one TalkBack stop with its name, its line and its state. */
 @Composable
-private fun SettingSwitchRow(@DrawableRes icon: Int, @StringRes title: Int, @StringRes detail: Int, checked: Boolean, onSwitch: (Boolean) -> Unit) {
+private fun SettingSwitchRow(item: SettingItem, @StringRes detail: Int, checked: Boolean, onSwitch: (Boolean) -> Unit) {
     val colors = MaterialTheme.colorScheme
     GroupedRow(
-        icon,
-        stringResource(title),
+        item.icon,
+        stringResource(item.title),
         tile = colors.surfaceContainerHighest,
         onTile = colors.onSurfaceVariant,
-        modifier = Modifier.toggleable(checked, role = Role.Switch, onValueChange = onSwitch),
+        modifier = Modifier.foundMark(item).toggleable(checked, role = Role.Switch, onValueChange = onSwitch),
         supporting = { Text(stringResource(detail), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         trailing = { LyrifySwitch(checked) },
     )

@@ -15,6 +15,9 @@
     <string name="set_section_collapse">Collapse</string>
     <string name="settings_not_saved">Couldn\'t save that setting. Try again.</string>
     <string name="settings_done">Done</string>
+    <!-- The search box at the top (item 90) -->
+    <string name="set_search">Search settings</string>
+    <string name="set_search_none">No setting matches</string>
 
     <!-- Playback -->
     <string name="set_remember">Remember my place</string>

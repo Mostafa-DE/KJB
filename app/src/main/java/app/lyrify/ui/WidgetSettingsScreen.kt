@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +30,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,10 +76,17 @@ import kotlin.math.roundToInt
  * screen draws it, at the size picked under it; its theme, its transparency, the cover, and which buttons Advanced and
  * Large show, each saying when it has no room on this phone and steps aside ([stepsAside]); and the jumps' seconds, which
  * are the player's own (Settings > Playback > Skip amounts). Every KJB widget on the home screen takes each change at once.
+ * Settings' search opens it at its transparency or its cover ([found]), brought into view and lit up once ([foundMark]).
  */
 @Composable
-fun WidgetSettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Unit, onOpen: (Page) -> Unit, onBack: () -> Unit) {
+fun WidgetSettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Unit, onOpen: (Page) -> Unit, found: SettingItem? = null, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
+    // Once: not again after a turn of the phone.
+    var going by rememberSaveable { mutableStateOf(found) }
+    val lit = remember(going) { going?.let { FoundSetting(it) { going = null } } }
+    val list = rememberLazyListState()
+    // The transparency is the list's third item, the cover its fourth.
+    LaunchedEffect(lit) { lit?.let { list.scrollToItem(if (it.item == SettingItem.WIDGET_COVER) 3 else 2) } }
     val context = LocalContext.current
     val look = settings.widget
     var size by rememberSaveable { mutableStateOf(GlowLayout.ADVANCED) }
@@ -99,7 +108,7 @@ fun WidgetSettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) 
             )
         },
     ) { padding ->
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
+        LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
             item(contentType = "preview") {
                 Column(Modifier.padding(horizontal = ScreenPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     WidgetPreview(size, look, screen)
@@ -123,40 +132,44 @@ fun WidgetSettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) 
                 }
             }
             item(contentType = "transparency") {
-                Column(Modifier.padding(horizontal = ScreenPadding)) {
-                    val shown = sliding?.roundToInt() ?: look.transparency
-                    val title = stringResource(R.string.widget_transparency)
-                    val value = stringResource(R.string.widget_percent, shown)
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, top = 18.dp)) {
-                        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        Text(value, style = MaterialTheme.typography.titleMedium)
+                CompositionLocalProvider(LocalFoundSetting provides lit) {
+                    Column(Modifier.padding(horizontal = ScreenPadding).foundMark(SettingItem.WIDGET_TRANSPARENCY)) {
+                        val shown = sliding?.roundToInt() ?: look.transparency
+                        val title = stringResource(R.string.widget_transparency)
+                        val value = stringResource(R.string.widget_percent, shown)
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, top = 18.dp)) {
+                            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            Text(value, style = MaterialTheme.typography.titleMedium)
+                        }
+                        Slider(
+                            value = shown.toFloat(),
+                            onValueChange = { sliding = it },
+                            onValueChangeFinished = {
+                                sliding?.let { moved -> setLook { it.copy(transparency = moved.roundToInt().coerceIn(0, 100)) } }
+                                sliding = null
+                            },
+                            valueRange = 0f..100f,
+                            steps = TRANSPARENCY_STEPS,
+                            colors = sliderColors(),
+                            modifier = Modifier.semantics {
+                                contentDescription = title
+                                stateDescription = value
+                            },
+                        )
+                        Text(
+                            stringResource(R.string.widget_transparency_detail),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
                     }
-                    Slider(
-                        value = shown.toFloat(),
-                        onValueChange = { sliding = it },
-                        onValueChangeFinished = {
-                            sliding?.let { moved -> setLook { it.copy(transparency = moved.roundToInt().coerceIn(0, 100)) } }
-                            sliding = null
-                        },
-                        valueRange = 0f..100f,
-                        steps = TRANSPARENCY_STEPS,
-                        colors = sliderColors(),
-                        modifier = Modifier.semantics {
-                            contentDescription = title
-                            stateDescription = value
-                        },
-                    )
-                    Text(
-                        stringResource(R.string.widget_transparency_detail),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp),
-                    )
                 }
             }
             item(contentType = "cover") {
-                GroupedRows(Modifier.padding(top = 18.dp)) {
-                    SwitchRow(R.drawable.ic_photo_library, R.string.widget_cover, stringResource(R.string.widget_cover_detail), look.cover, first = true) { on -> setLook { it.copy(cover = on) } }
+                CompositionLocalProvider(LocalFoundSetting provides lit) {
+                    GroupedRows(Modifier.padding(top = 18.dp)) {
+                        SwitchRow(SettingItem.WIDGET_COVER, stringResource(R.string.widget_cover_detail), look.cover, first = true) { on -> setLook { it.copy(cover = on) } }
+                    }
                 }
             }
             item(contentType = "buttons") {
@@ -203,7 +216,7 @@ fun WidgetSettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) 
             item(contentType = "skips") {
                 GroupedRows(Modifier.padding(top = 18.dp)) {
                     // The player's own setting: the widget's jumps and the number in their icons follow it.
-                    ValueRow(R.drawable.ic_forward_10, R.string.set_skips, stringResource(R.string.set_skips_value, settings.playback.skipBackSeconds, settings.playback.skipForwardSeconds), first = true) {
+                    ValueRow(SettingItem.SKIPS, stringResource(R.string.set_skips_value, settings.playback.skipBackSeconds, settings.playback.skipForwardSeconds), first = true) {
                         onOpen(Page.Settings(SettingsSection.PLAYBACK))
                     }
                 }

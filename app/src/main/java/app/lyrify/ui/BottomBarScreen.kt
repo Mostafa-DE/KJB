@@ -8,12 +8,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -30,11 +38,18 @@ import app.lyrify.settings.Settings
  * Settings > Display > Bottom bar (KJB 3.1, user 2026-11-18): its look, Standard or Slim; which items it holds and in
  * what order, up to six, Library always, Downloads and Books offered only while the phone has them ([LocalDockBar]), each
  * moved with arrows and switched on or off as Settings > Library tabs does; and Hide while scrolling. An item the phone
- * can't offer now is not listed and keeps its place and switch for when it can.
+ * can't offer now is not listed and keeps its place and switch for when it can. Settings' search opens it at Hide while
+ * scrolling ([found]), the row brought into view and lit up once ([foundMark]).
  */
 @Composable
-fun BottomBarScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Unit, onBack: () -> Unit) {
+fun BottomBarScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Unit, found: SettingItem? = null, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
+    // Once: not again after a turn of the phone.
+    var going by rememberSaveable { mutableStateOf(found) }
+    val lit = remember(going) { going?.let { FoundSetting(it) { going = null } } }
+    val list = rememberLazyListState()
+    // Hide while scrolling is the list's third item.
+    LaunchedEffect(lit) { if (lit != null) list.scrollToItem(2) }
     val offered = LocalDockBar.current::offers
     val display = settings.display
     val listed = display.dock.filter { offered(it.tab) }
@@ -49,7 +64,7 @@ fun BottomBarScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Un
             )
         },
     ) { padding ->
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
+        LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
             item(contentType = "look") {
                 Column {
                     BarSectionTitle(R.string.set_bar_look, first = true)
@@ -78,9 +93,11 @@ fun BottomBarScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Un
                 }
             }
             item(contentType = "hide") {
-                GroupedRows(Modifier.padding(top = 18.dp)) {
-                    SwitchRow(R.drawable.ic_keyboard_arrow_down, R.string.set_bar_hide, stringResource(R.string.set_bar_hide_detail), display.hideDockOnScroll, first = true) { on ->
-                        onChange { it.copy(display = it.display.copy(hideDockOnScroll = on)) }
+                CompositionLocalProvider(LocalFoundSetting provides lit) {
+                    GroupedRows(Modifier.padding(top = 18.dp)) {
+                        SwitchRow(SettingItem.BAR_HIDE, stringResource(R.string.set_bar_hide_detail), display.hideDockOnScroll, first = true) { on ->
+                            onChange { it.copy(display = it.display.copy(hideDockOnScroll = on)) }
+                        }
                     }
                 }
             }

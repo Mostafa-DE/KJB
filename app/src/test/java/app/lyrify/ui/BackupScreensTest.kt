@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import app.lyrify.R
 import app.lyrify.backup.BackupFixtures
 import app.lyrify.backup.RestoreResult
 import app.lyrify.backup.Section
@@ -19,10 +20,12 @@ class BackupScreensTest {
 
         listOf(
             "section(SettingsSection.BACKUP, sections)",
-            "R.string.set_backup_now, first = true, onClick = backup.backUpNow",
-            "R.string.set_restore, onClick = backup.restore",
-            "R.string.set_auto_backup, stringResource(R.string.set_auto_backup_detail), settings.backup.automatic, onSwitch = backup.setAutomatic",
+            "SettingItem.BACKUP_NOW, first = true, onClick = backup.backUpNow",
+            "SettingItem.RESTORE, onClick = backup.restore",
+            "SettingItem.AUTO_BACKUP, stringResource(R.string.set_auto_backup_detail), settings.backup.automatic, onSwitch = backup.setAutomatic",
         ).forEach { assertTrue(it, settings.contains(it)) }
+        // The rows are drawn from their items (SettingsSearch.kt), which hold their titles.
+        assertEquals(listOf(R.string.set_backup_now, R.string.set_restore, R.string.set_auto_backup), listOf(SettingItem.BACKUP_NOW, SettingItem.RESTORE, SettingItem.AUTO_BACKUP).map { it.title })
         assertTrue(shell.contains("rememberBackupActions {"))
         assertEquals("Back up now", setting("set_backup_now"))
         assertEquals("Restore", setting("set_restore"))

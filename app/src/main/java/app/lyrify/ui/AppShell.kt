@@ -436,8 +436,8 @@ private fun PageContent(
         Page.TagHistory -> TagHistoryPage()
         is Page.Settings -> SettingsScreen(settings, onSettings, grants, ai, aiActions, backup, versionName, onOpen = nav::open, section = page.section) { back() }
         Page.LibraryTabs -> LibraryTabsScreen(settings, onSettings) { back() }
-        Page.BottomBar -> BottomBarScreen(settings, onSettings) { back() }
-        Page.WidgetSettings -> WidgetSettingsScreen(settings, onSettings, onOpen = nav::open) { back() }
+        is Page.BottomBar -> BottomBarScreen(settings, onSettings, page.found) { back() }
+        is Page.WidgetSettings -> WidgetSettingsScreen(settings, onSettings, onOpen = nav::open, found = page.found) { back() }
         Page.Licences -> LicencesPage()
         is Page.Licence -> LicencePage(page)
     }

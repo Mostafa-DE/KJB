@@ -559,7 +559,7 @@ class WidgetTest {
 
     @Test
     fun `the widget's destinations are the player and, from its Reconfigure, Settings' widget page`() {
-        assertEquals(Page.WidgetSettings, destinationPage(DESTINATION_WIDGET_SETTINGS))
+        assertEquals(Page.WidgetSettings(), destinationPage(DESTINATION_WIDGET_SETTINGS))
         assertNull(destinationView(DESTINATION_WIDGET_SETTINGS))
         assertEquals(FullScreen.Player, destinationView(DESTINATION_PLAYER))
         assertNull(destinationView(DESTINATION_AI))

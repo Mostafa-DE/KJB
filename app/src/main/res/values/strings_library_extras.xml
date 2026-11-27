@@ -45,4 +45,20 @@
     <string name="lib_hidden_sentence">Hidden songs stay on your phone and keep their plays, but no list, search, shuffle or stats shows them.</string>
     <string name="lib_hidden_empty_title">No hidden songs</string>
     <string name="lib_hidden_empty">Hide a song from its ⋯ menu and it waits here until you unhide it.</string>
+    <!-- The index strip down a long list (items 143 and 146): its stops, its bubble and what TalkBack says. -->
+    <string name="index_strip">Jump to a letter</string>
+    <string name="index_handle">Fast scroll</string>
+    <string name="index_greek">Greek</string>
+    <string name="index_cyrillic">Cyrillic</string>
+    <string name="index_arabic">Arabic</string>
+    <string name="index_korean">Korean</string>
+    <string name="index_japanese">Japanese</string>
+    <string name="index_han">Han</string>
+    <string name="index_decade">%1$ds</string>
+    <string name="index_short_year">’%1$02d</string>
+    <string name="index_no_year_short">?</string>
+    <string name="index_new">New</string>
+    <string name="index_new_caption">Last 30 days</string>
+    <string name="index_row_of">of %1$d</string>
+    <string name="index_row_state">%1$d of %2$d</string>
 </resources>

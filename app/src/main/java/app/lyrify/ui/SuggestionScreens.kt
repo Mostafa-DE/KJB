@@ -246,7 +246,8 @@ private fun ForYouPage(ui: LibraryUi, library: Library) {
     var menu by rememberSaveable { mutableStateOf(false) }
     val card = ui.settings.suggestions.forYouCard
     val title = stringResource(R.string.suggest_for_you)
-    SongListFrame(ui, songs, forYouSource(), loaded = listed != null, topBar = { under, backdrop ->
+    // Picks in their own order: a long list of them has the handle.
+    SongListFrame(ui, songs, forYouSource(), loaded = listed != null, index = rememberSongIndex(songs, null, ui.settings.library), topBar = { under, backdrop ->
         BackTopBar(title, under, backdrop, actions = {
             Box {
                 ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.suggest_for_you_more), { menu = true })
@@ -314,7 +315,7 @@ private fun MoreLikePage(ui: LibraryUi, library: Library, page: Page.MoreLike) {
     }
     val title = stringResource(R.string.suggest_like_title, name)
     val source = QueueSource(SourceKind.SUGGESTIONS, "more-like ${page.seed} ${page.key}", title)
-    SongListFrame(ui, songs, source, loaded = found != null, topBar = { under, backdrop -> BackTopBar(stringResource(R.string.suggest_more_like), under, backdrop) { nav.back() } }) { list ->
+    SongListFrame(ui, songs, source, loaded = found != null, index = rememberSongIndex(songs, null, ui.settings.library), topBar = { under, backdrop -> BackTopBar(stringResource(R.string.suggest_more_like), under, backdrop) { nav.back() } }) { list ->
         item(key = "seed", contentType = "seed") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) {
                 when (seed) {
@@ -390,14 +391,14 @@ private fun SuggestionSettingsRows(onOpen: (Page) -> Unit) {
     val change = { block: (SuggestionSettings) -> SuggestionSettings -> scope.launch { store.update { it.copy(suggestions = block(it.suggestions)) } } }
     val colors = MaterialTheme.colorScheme
     GroupedRows {
-        SwitchRow(R.drawable.ic_explore, R.string.suggest_autoplay, stringResource(R.string.set_autoplay_detail), settings.autoplay, first = true) { on -> change { it.copy(autoplay = on) } }
-        GroupedRow(R.drawable.ic_shuffle, stringResource(R.string.set_smart_shuffle), colors.surfaceContainerHighest, colors.onSurfaceVariant, supporting = { Text(stringResource(R.string.set_smart_shuffle_detail)) })
-        GroupedRow(R.drawable.ic_tune, stringResource(R.string.set_adventure), colors.surfaceContainerHighest, colors.onSurfaceVariant, supporting = { Text(stringResource(R.string.set_adventure_detail)) })
+        SwitchRow(SettingItem.AUTOPLAY, stringResource(R.string.set_autoplay_detail), settings.autoplay, first = true) { on -> change { it.copy(autoplay = on) } }
+        GroupedRow(SettingItem.SMART_SHUFFLE.icon, stringResource(SettingItem.SMART_SHUFFLE.title), colors.surfaceContainerHighest, colors.onSurfaceVariant, Modifier.foundMark(SettingItem.SMART_SHUFFLE), supporting = { Text(stringResource(R.string.set_smart_shuffle_detail)) })
+        GroupedRow(SettingItem.ADVENTURE.icon, stringResource(SettingItem.ADVENTURE.title), colors.surfaceContainerHighest, colors.onSurfaceVariant, Modifier.foundMark(SettingItem.ADVENTURE), supporting = { Text(stringResource(R.string.set_adventure_detail)) })
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
             AdventureChoice(settings.adventure)
             Text(mixWords(settings.adventure), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
-        SwitchRow(R.drawable.ic_explore, R.string.set_reasons, stringResource(R.string.set_reasons_detail), settings.showReasons) { on -> change { it.copy(showReasons = on) } }
+        SwitchRow(SettingItem.REASONS, stringResource(R.string.set_reasons_detail), settings.showReasons) { on -> change { it.copy(showReasons = on) } }
         val context = LocalContext.current
         val sound by produceState<Pair<Int, Int>?>(null) { value = SoundAnalysis.progress(context) }
         val number = remember { NumberFormat.getIntegerInstance() }
@@ -418,8 +419,8 @@ private fun SuggestionSettingsRows(onOpen: (Page) -> Unit) {
                 snoozed.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.set_not_now_value, it, it) },
             ).joinToString(" · ")
         }
-        ValueRow(R.drawable.ic_block, R.string.set_never, value) { onOpen(Page.NeverSuggest) }
-        ValueRow(R.drawable.ic_bar_chart, R.string.set_health, stringResource(R.string.health_sentence)) { onOpen(Page.SuggestionsHealth) }
+        ValueRow(SettingItem.NEVER, value) { onOpen(Page.NeverSuggest) }
+        ValueRow(SettingItem.HEALTH, stringResource(R.string.health_sentence)) { onOpen(Page.SuggestionsHealth) }
     }
 }
 
