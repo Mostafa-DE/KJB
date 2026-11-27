@@ -403,8 +403,7 @@ private fun SuggestionSettingsRows(onOpen: (Page) -> Unit) {
         val sound by produceState<Pair<Int, Int>?>(null) { value = SoundAnalysis.progress(context) }
         val number = remember { NumberFormat.getIntegerInstance() }
         SwitchRow(
-            R.drawable.ic_graphic_eq,
-            R.string.set_sound_pause,
+            SettingItem.SOUND_PAUSE,
             sound?.let { (done, all) -> pluralStringResource(R.plurals.set_sound_progress, all, number.format(done), number.format(all)) } ?: stringResource(R.string.set_sound_counting),
             settings.soundPaused,
         ) { on -> change { it.copy(soundPaused = on) } }

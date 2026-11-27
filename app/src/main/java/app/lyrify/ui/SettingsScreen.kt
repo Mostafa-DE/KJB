@@ -4,7 +4,6 @@ import androidx.compose.ui.text.font.FontWeight
 import android.os.Build
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
-import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -279,7 +278,7 @@ fun SettingsScreen(
                 }
                 // A friend's "Get <name>'s copy" (item 140): sent at once, or an ask on the Huddle page first.
                 val askFirst = settings.huddle.askFirst
-                SwitchRow(R.drawable.ic_send, R.string.set_huddle_ask, stringResource(if (askFirst) R.string.set_huddle_ask_on else R.string.set_huddle_ask_off), askFirst) { on ->
+                SwitchRow(SettingItem.HUDDLE_ASK, stringResource(if (askFirst) R.string.set_huddle_ask_on else R.string.set_huddle_ask_off), askFirst) { on ->
                     onChange { it.copy(huddle = it.huddle.copy(askFirst = on)) }
                 }
             }
@@ -567,21 +566,6 @@ internal fun SwitchRow(
         modifier = Modifier.foundMark(item).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onSwitch),
         supporting = detail?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         trailing = { LyrifySwitch(checked, enabled = enabled) },
-    )
-}
-
-/** Merge 12 stub (INT15): the two rows 4.2/int added before Settings' search, until they get their [SettingItem]. */
-@Composable
-internal fun SwitchRow(@DrawableRes icon: Int, @StringRes title: Int, detail: String?, checked: Boolean, onSwitch: (Boolean) -> Unit) {
-    val (tile, onTile) = neutralTile()
-    GroupedRow(
-        icon,
-        stringResource(title),
-        tile = tile,
-        onTile = onTile,
-        modifier = Modifier.toggleable(checked, role = Role.Switch, onValueChange = onSwitch),
-        supporting = detail?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
-        trailing = { LyrifySwitch(checked) },
     )
 }
 
