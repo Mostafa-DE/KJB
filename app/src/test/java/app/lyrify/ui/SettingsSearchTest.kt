@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import app.lyrify.settings.SettingsSection
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -60,9 +61,27 @@ class SettingsSearchTest {
     }
 
     @Test
-    fun `the rows on Settings' own pages are found too, and open their page`() {
-        assertEquals(listOf(Page.BottomBar, Page.WidgetSettings), SettingItem.entries.mapNotNull { it.page })
-        assertTrue(File("src/main/java/app/lyrify/ui/BottomBarScreen.kt").readText().contains("SettingItem.BAR_HIDE"))
-        assertTrue(File("src/main/java/app/lyrify/ui/WidgetSettingsScreen.kt").readText().contains("SettingItem.WIDGET_COVER"))
+    fun `the rows on Settings' own pages are found too, and open their page at the row, lit up`() {
+        assertEquals(
+            listOf(Page.BottomBar(SettingItem.BAR_HIDE), Page.WidgetSettings(SettingItem.WIDGET_TRANSPARENCY), Page.WidgetSettings(SettingItem.WIDGET_COVER)),
+            SettingItem.entries.mapNotNull { item -> item.page?.invoke(item) },
+        )
+        val bar = File("src/main/java/app/lyrify/ui/BottomBarScreen.kt").readText()
+        val widget = File("src/main/java/app/lyrify/ui/WidgetSettingsScreen.kt").readText()
+        assertTrue(bar.contains("SettingItem.BAR_HIDE"))
+        assertTrue(widget.contains("SettingItem.WIDGET_COVER"))
+        assertTrue(widget.contains(".foundMark(SettingItem.WIDGET_TRANSPARENCY)"))
+        // Each page lights up the row it was opened at, after bringing its item into view.
+        listOf(bar, widget).forEach { page ->
+            assertTrue(page.contains("CompositionLocalProvider(LocalFoundSetting provides"))
+            assertTrue(page.contains("list.scrollToItem("))
+        }
+        assertTrue(File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText().contains("item.page?.let { return onOpen(it(item)) }"))
+    }
+
+    @Test
+    fun `a row whose line follows its switch is found by its title, never by a line it isn't showing`() {
+        assertNull(SettingItem.LOCK.words)
+        assertNull(SettingItem.HUDDLE_WIFI.words)
     }
 }

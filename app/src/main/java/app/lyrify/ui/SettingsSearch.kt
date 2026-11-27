@@ -37,9 +37,9 @@ import kotlinx.coroutines.delay
 /**
  * Every row of Settings, in the order Settings draws them: its [section] (none: Advanced), its [icon] and [title], the
  * line search reads besides the title ([words]: the row's own line, or its sheet's sentence, when it has one that never
- * changes), and for a row on one of Settings' own pages, that [page], which the search opens.
+ * changes), and for a row on one of Settings' own pages, that [page], which the search opens at the row.
  */
-enum class SettingItem(val section: SettingsSection?, @DrawableRes val icon: Int, @StringRes val title: Int, @StringRes val words: Int? = null, val page: Page? = null) {
+enum class SettingItem(val section: SettingsSection?, @DrawableRes val icon: Int, @StringRes val title: Int, @StringRes val words: Int? = null, val page: ((SettingItem) -> Page)? = null) {
     REMEMBER(SettingsSection.PLAYBACK, R.drawable.ic_resume, R.string.set_remember, R.string.set_remember_sheet),
     HEADSET(SettingsSection.PLAYBACK, R.drawable.ic_headphones, R.string.set_headset, R.string.set_headset_detail),
     AUTOSTART(SettingsSection.PLAYBACK, R.drawable.ic_bluetooth, R.string.set_autostart, R.string.connect_sheet),
@@ -77,7 +77,7 @@ enum class SettingItem(val section: SettingsSection?, @DrawableRes val icon: Int
     DL_COPIES(SettingsSection.DOWNLOADS, R.drawable.ic_content_copy, R.string.set_dl_copies, R.string.set_dl_copies_detail),
     DL_CLIPBOARD(SettingsSection.DOWNLOADS, R.drawable.ic_content_paste, R.string.set_dl_clipboard, R.string.set_dl_clipboard_detail),
     DL_UPDATE(SettingsSection.DOWNLOADS, R.drawable.ic_system_update, R.string.set_dl_update),
-    HUDDLE_WIFI(SettingsSection.HUDDLE, R.drawable.ic_wifi, R.string.set_huddle_wifi, R.string.set_huddle_wifi_off),
+    HUDDLE_WIFI(SettingsSection.HUDDLE, R.drawable.ic_wifi, R.string.set_huddle_wifi),
     BACKUP_NOW(SettingsSection.BACKUP, R.drawable.ic_backup, R.string.set_backup_now),
     RESTORE(SettingsSection.BACKUP, R.drawable.ic_settings_backup_restore, R.string.set_restore),
     IMPORT(SettingsSection.BACKUP, R.drawable.ic_download, R.string.import_row, R.string.import_row_detail),
@@ -91,8 +91,9 @@ enum class SettingItem(val section: SettingsSection?, @DrawableRes val icon: Int
     NOTIFICATION_BUTTONS(null, R.drawable.ic_notifications, R.string.set_nbtn, R.string.set_nbtn_sheet),
     BOOST(null, R.drawable.ic_volume_up, R.string.set_boost, R.string.set_boost_sheet),
     ALBUMS_GAPLESS(null, R.drawable.ic_album, R.string.set_albums_gapless, R.string.set_albums_gapless_detail),
-    BAR_HIDE(SettingsSection.DISPLAY, R.drawable.ic_keyboard_arrow_down, R.string.set_bar_hide, R.string.set_bar_hide_detail, Page.BottomBar),
-    WIDGET_COVER(SettingsSection.DISPLAY, R.drawable.ic_photo_library, R.string.widget_cover, R.string.widget_cover_detail, Page.WidgetSettings),
+    BAR_HIDE(SettingsSection.DISPLAY, R.drawable.ic_keyboard_arrow_down, R.string.set_bar_hide, R.string.set_bar_hide_detail, Page::BottomBar),
+    WIDGET_TRANSPARENCY(SettingsSection.DISPLAY, R.drawable.ic_widgets, R.string.widget_transparency, R.string.widget_transparency_detail, Page::WidgetSettings),
+    WIDGET_COVER(SettingsSection.DISPLAY, R.drawable.ic_photo_library, R.string.widget_cover, R.string.widget_cover_detail, Page::WidgetSettings),
 }
 
 /** A row as search reads it: its [title] and [line] as shown, and the name of its [section]. */

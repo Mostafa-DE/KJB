@@ -154,8 +154,7 @@ fun SettingsScreen(
     fun go(item: SettingItem) {
         words = ""
         keyboard?.hide()
-        val page = item.page
-        if (page != null) return onOpen(page)
+        item.page?.let { return onOpen(it(item)) }
         val section = item.section
         if (section == null) advanced = true else shownHere = shownHere + (section to true)
         found = FoundSetting(item) { found = null }
@@ -248,9 +247,9 @@ fun SettingsScreen(
                 ) { on -> onChange { it.copy(display = it.display.copy(pureBlack = on)) } }
                 // The bar the user makes (KJB 3.1): its look and how many icons it holds now.
                 val icons = LocalDockBar.current.items.size
-                ValueRow(SettingItem.BAR, pluralStringResource(R.plurals.set_bar_value, icons, stringResource(display.dockStyle.label), icons)) { onOpen(Page.BottomBar) }
+                ValueRow(SettingItem.BAR, pluralStringResource(R.plurals.set_bar_value, icons, stringResource(display.dockStyle.label), icons)) { onOpen(Page.BottomBar()) }
                 // Every KJB widget's look (4.1.1): its theme, and how see-through it is.
-                ValueRow(SettingItem.WIDGET, widgetValue(settings.widget)) { onOpen(Page.WidgetSettings) }
+                ValueRow(SettingItem.WIDGET, widgetValue(settings.widget)) { onOpen(Page.WidgetSettings()) }
             }
             section(SettingsSection.LYRICS, sections) {
                 GrantRow(SettingItem.NOTIFICATIONS, R.string.set_notifications_detail, grants.access.notifications, R.string.setup_done, R.string.settings_turn_on, grants.onOpenNotificationAccess, first = true)
