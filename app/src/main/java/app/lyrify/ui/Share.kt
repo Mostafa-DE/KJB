@@ -139,12 +139,14 @@ private fun words(lyrics: String): List<String> {
     } else {
         lyrics.removePrefix("\uFEFF").lines().filterNot { HEADER_TAG.matches(it.trim()) }.map { it.replace(LINE_TIMES, "") }
     }
-    val lines = raw.map { it.replace(WORD_TIME, "").replace(SPACES, " ").trim() }
-    return lines.fold(ArrayList<String>()) { kept, line ->
-        if (line.isNotEmpty() || kept.lastOrNull()?.isNotEmpty() == true) kept += line
-        kept
-    }.dropLastWhile(String::isEmpty)
+    return verses(raw.map { it.replace(WORD_TIME, "").replace(SPACES, " ").trim() })
 }
+
+/** Trimmed [lines] with one blank line at most between verses and none at the ends: "As text", Copy all lyrics and Quote. */
+internal fun verses(lines: List<String>): List<String> = lines.fold(ArrayList<String>()) { kept, line ->
+    if (line.isNotEmpty() || kept.lastOrNull()?.isNotEmpty() == true) kept += line
+    kept
+}.dropLastWhile(String::isEmpty)
 
 private val HEADER_TAG = Regex("""^\[[a-zA-Z#]+:.*]$""")
 private val LINE_TIMES = Regex("""^\s*(?:\[\d{1,4}:\d{1,2}(?:[.:]\d{1,3})?]\s*)+""")
@@ -266,13 +268,20 @@ suspend fun shareSongs(context: Context, songs: List<Song>, title: (Song) -> Str
     return launchShare(songs.size) { context.startActivity(shareSheet(songsShare(shared) { count -> context.resources.getQuantityString(R.plurals.lib_songs, count, count) }, context.packageName)) }
 }
 
-/** "As text": the song's `.lrc` as words ([lyricsText]), else the plain lyrics the player shows (LRCLIB's or the song's own). */
+/**
+ * "As text"'s words for the song at [path] ([lyricsText]): its `.lrc`, else the plain lyrics the player shows (LRCLIB's
+ * or the song's own, by its ledger [entry]); null without words. Share's "As text" and the lyrics' Copy all lyrics.
+ */
+suspend fun lyricsTextOf(context: Context, path: String, title: String, artist: String?, entry: LedgerEntry?): String? {
+    val lrc = withContext(Dispatchers.IO) { readLrc(path) }
+    return lrc?.let { lyricsText(title, artist, it) }
+        ?: (plainRecord(entry)?.let { plainText(context, it) } ?: path.takeIf { plainInTags(entry) }?.let { withContext(Dispatchers.IO) { tagPlainText(it) } })
+            ?.let { lyricsText(title, artist, it) }
+}
+
+/** "As text": the song's `.lrc` as words, else the plain lyrics the player shows ([lyricsTextOf]). */
 suspend fun shareLyricsText(context: Context, song: Song, title: String, entry: LedgerEntry?): Shared {
-    val lrc = withContext(Dispatchers.IO) { readLrc(song.path) }
-    val text = lrc?.let { lyricsText(title, song.artist, it) }
-        ?: (plainRecord(entry)?.let { plainText(context, it) } ?: song.path.takeIf { plainInTags(entry) }?.let { withContext(Dispatchers.IO) { tagPlainText(it) } })
-            ?.let { lyricsText(title, song.artist, it) }
-        ?: return Shared.NoLyrics
+    val text = lyricsTextOf(context, song.path, title, song.artist, entry) ?: return Shared.NoLyrics
     return launchShare(1) { context.startActivity(shareSheet(lyricsTextShare(title, text), context.packageName)) }
 }
 

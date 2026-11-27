@@ -24,6 +24,15 @@
     <string name="lyrics_done">Done</string>
     <string name="lyrics_not_saved">Your choice could not be saved.</string>
 
+    <!-- Selected lyrics: KJB's items in your phone's text menu (ui/LyricsSelection.kt), and the hold on a synced line as
+         TalkBack says it ("double-tap and hold to Select words"). -->
+    <string name="lyrics_select">Select words</string>
+    <string name="lyrics_quote">Quote</string>
+    <string name="lyrics_copy_all">Copy all lyrics</string>
+    <string name="lyrics_copied">Lyrics copied</string>
+    <!-- Quote's picture: the line above the words, beside KJB's mark. -->
+    <string name="lyrics_quote_kicker">Lyrics</string>
+
     <!-- The synced lyrics editor -->
     <string name="sync_close">Close</string>
     <string name="sync_save">Save</string>

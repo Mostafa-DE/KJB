@@ -1816,12 +1816,12 @@ private fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit, 
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (val shown = lyrics) {
-                is PanelLyrics.Synced -> SyncedLyrics(shown.lines, ui.positionAt(now), enabled, PanelLine, PanelFrame) { line ->
+                is PanelLyrics.Synced -> SyncedLyrics(shown.lines, ui.positionAt(now), enabled, PanelLine, PanelFrame, ui = ui, entry = entry) { line ->
                     val tap = lineTap(line, ui.playing)
                     onSeek(tap.seekMs)
                     if (tap.play) onPlay()
                 }
-                is PanelLyrics.Plain -> StillLyrics(shown.lines, PanelStill, PaddingValues(start = 22.dp, end = 22.dp, bottom = 64.dp))
+                is PanelLyrics.Plain -> StillLyrics(shown.lines, PanelStill, PaddingValues(start = 22.dp, end = 22.dp, bottom = 64.dp), ui, entry, enabled)
                 PanelLyrics.Finding -> PanelState(stringResource(R.string.player_finding_lyrics), sweeping = true, action = null)
                 PanelLyrics.None -> PanelState(stringResource(R.string.player_no_lyrics)) { onRoute(PlayerRoute.SEARCH_LYRICS) }
                 PanelLyrics.Book -> PanelState(stringResource(R.string.book_no_lyrics), action = null)

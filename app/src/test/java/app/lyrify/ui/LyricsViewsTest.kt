@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.content.Intent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.FontWeight
@@ -21,6 +22,9 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.w3c.dom.Element
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * Lyrics on the player, as pure rules: the side the player remembers, "Aa", the lookup's plain lyrics standing in for a
@@ -327,5 +331,45 @@ class LyricsViewsTest {
             // The anchor sits below the top fade, so the line playing is never faded.
             assertTrue(frame.anchor * shortest > LYRICS_FADE.value)
         }
+    }
+
+    // Quote and Copy all lyrics (the lyrics' own text menu, item 123)
+
+    @Test
+    fun `a quote is the words selected, each line trimmed, one blank line at most between verses and none at the ends`() {
+        val selected = "  Paper lanterns over the bay  \n\n\n  we counted every one \n\n"
+        assertEquals("Paper lanterns over the bay\n\nwe counted every one", quoteOf(selected))
+        // Part of a line is quoted as it was selected.
+        assertEquals("lanterns over", quoteOf("lanterns over "))
+        // Right-to-left words keep their order and marks.
+        assertEquals("\u0645\u0631\u062D\u0628\u0627 \u064A\u0627 \u0635\u062F\u064A\u0642\u064A", quoteOf(" \u0645\u0631\u062D\u0628\u0627 \u064A\u0627 \u0635\u062F\u064A\u0642\u064A\n"))
+    }
+
+    @Test
+    fun `a selection of only spaces and line breaks is no quote`() {
+        assertNull(quoteOf(""))
+        assertNull(quoteOf(" \n \n\t"))
+    }
+
+    @Test
+    fun `a short quote is drawn large on the card and a long one smaller, never below the smallest size`() {
+        val line = "Paper lanterns over the bay"
+        val sizes = listOf(line, List(3) { line }.joinToString("\n"), List(8) { line }.joinToString("\n"), List(40) { line }.joinToString("\n")).map(::quoteSize)
+        assertEquals(sizes.sortedDescending(), sizes)
+        assertTrue(sizes.first() > sizes.last())
+        assertEquals(QUOTE_LARGEST_SP, quoteSize(line))
+        assertEquals(QUOTE_SMALLEST_SP, quoteSize(List(40) { line }.joinToString("\n")))
+        // Many short lines count as more than their letters: each line break takes a line of the card.
+        assertTrue(quoteSize(List(6) { "oh" }.joinToString("\n")) < quoteSize("oh ".repeat(6).trim()))
+    }
+
+    @Test
+    fun `your phone's translator is offered for selected lyrics, as KJB's manifest lets it see the apps that process text`() {
+        // Since Android 11 the text menu lists only the PROCESS_TEXT apps KJB can see (package visibility).
+        val intents = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/AndroidManifest.xml")).getElementsByTagName("queries").let { queries ->
+            (0 until queries.length).flatMap { q -> (queries.item(q) as Element).getElementsByTagName("intent").let { found -> (0 until found.length).map { found.item(it) as Element } } }
+        }
+        val processText = intents.filter { intent -> (intent.getElementsByTagName("action").item(0) as Element?)?.getAttribute("android:name") == Intent.ACTION_PROCESS_TEXT }
+        assertEquals(listOf("text/plain"), processText.map { (it.getElementsByTagName("data").item(0) as Element?)?.getAttribute("android:mimeType") })
     }
 }
