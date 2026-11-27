@@ -1,16 +1,24 @@
 package app.lyrify.ui
 
+import android.Manifest
 import android.content.Context
+import android.os.Build
 import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,11 +28,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,17 +51,22 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.library.Library
 import app.lyrify.library.SongRef
@@ -61,6 +76,9 @@ import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsSection
 import app.lyrify.settings.SuggestionSettings
 import app.lyrify.sound.SoundAnalysis
+import app.lyrify.stats.ON_REPEAT_FROM
+import app.lyrify.stats.OnRepeat
+import app.lyrify.stats.StatsGraph
 import app.lyrify.suggestions.Basis
 import app.lyrify.suggestions.HealthNow
 import app.lyrify.suggestions.MoreLike
@@ -68,8 +86,14 @@ import app.lyrify.suggestions.Pick
 import app.lyrify.suggestions.Seed
 import app.lyrify.suggestions.Suggestions
 import app.lyrify.suggestions.SuggestionsGraph
+import app.lyrify.suggestions.WEEKLY_FIRST_PLAYS
+import app.lyrify.suggestions.WeeklyMix
 import java.text.NumberFormat
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.launch
 
@@ -104,75 +128,263 @@ private fun rememberForYou(library: Library?, settings: SuggestionSettings?): Li
     }.value
 }
 
+/** The Weekly mix plays as one list, "From Weekly mix". */
+@Composable
+private fun weeklySource(): QueueSource = QueueSource(SourceKind.SUGGESTIONS, WEEKLY_KEY, stringResource(R.string.suggest_weekly))
+
+private const val WEEKLY_KEY = "weekly-mix"
+
+/** On Repeat plays as a list of its own, as Insights' top songs do: the user's own plays, not a suggestion. */
+@Composable
+private fun onRepeatSource(): QueueSource = QueueSource(SourceKind.PICKED, ON_REPEAT_KEY, stringResource(R.string.suggest_on_repeat))
+
+private const val ON_REPEAT_KEY = "on-repeat"
+
 /**
- * For you's card at the top of Library (the mockup's): a mosaic, the first songs' names, Play, Shuffle and Hide (until
- * tomorrow's mix); a tap on it opens For you. Nothing while there is no mix, or the card is off or hidden.
+ * This week's mix; null while it is worked out. Read again on each play logged (how many of its songs were played),
+ * as the day turns (a new mix on the mix day), and as the songs held out or the mix day change.
  */
 @Composable
-internal fun ForYouCard(ui: LibraryUi) {
+internal fun rememberWeekly(library: Library?, settings: SuggestionSettings?): WeeklyMix? {
+    val suggestions = rememberSuggestions()
+    val context = LocalContext.current
+    val written by remember(context) { StatsGraph.counter(context).written }.collectAsState()
+    val today = rememberToday()
+    return produceState<WeeklyMix?>(null, library, settings?.never, settings?.notNow, settings?.adventure, settings?.weeklyDay, written, today) {
+        if (library != null) value = suggestions.weekly()
+    }.value
+}
+
+/**
+ * On Repeat today, its songs under their paths in [library] now, a hidden one left out as Most played leaves it; null
+ * while it is worked out. The same all day, so it is read again only as the day turns or the library changes.
+ */
+@Composable
+internal fun rememberOnRepeat(library: Library?): OnRepeat? {
+    val context = LocalContext.current
+    val today = rememberToday()
+    return produceState<OnRepeat?>(null, library, today) {
+        val shown = library ?: return@produceState
+        val repeat = Lyrify.plays(context).onRepeat(System.currentTimeMillis(), ZoneId.systemDefault())
+        value = repeat.copy(songs = repeat.songs.mapNotNull { played -> shown.resolver.find(played.song)?.takeIf(shown::shows)?.let { played.copy(song = it.ref) } })
+    }.value
+}
+
+/** [day]'s weekday in the phone's language: "Monday". */
+@Composable
+internal fun weekdayText(day: LocalDate): String =
+    DateUtils.formatDateTime(LocalContext.current, day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), DateUtils.FORMAT_SHOW_WEEKDAY)
+
+/**
+ * Built for you at the top of Library (KJB 4.2, the approved mockup recap/preview-recap-v1.html, option B): For you, the
+ * Weekly mix and On Repeat side by side, each a third of the row so the three fit any phone without scrolling sideways,
+ * each always in its own place. A tile opens its list and its Play plays it. For you's Play and Hide (a long press, or
+ * TalkBack's action) hide it until tomorrow's mix, the Weekly mix's until the next mix, as For you's card did; before the
+ * first mix it counts up to it. On Repeat stays, counting up to its first 5 songs. For you is left out while it is off
+ * (its page's menu) or has no mix, the Weekly mix while it is off (Settings > Suggestions) or hidden.
+ */
+@Composable
+internal fun BuiltForYouShelf(ui: LibraryUi) {
     val nav = LocalNavigator.current
     val toasts = LocalToasts.current
     val resources = LocalResources.current
     val store = rememberSettingsStore()
-    // The card goes once hidden; what hides it, and Hide's message, outlive it (as LibraryHiding.kt's rows do).
+    // A tile goes once hidden; what hides it, and Hide's message, outlive it (as LibraryHiding.kt's rows do).
     val scope = LocalLifecycleOwner.current.lifecycleScope
     val playback = rememberPlayback()
     val settings = ui.settings.suggestions
     val picks = rememberForYou(ui.library, settings).orEmpty()
-    val hidden = settings.forYouHiddenUntil?.let { System.currentTimeMillis() < it } == true
-    if (!settings.forYouCard || hidden || picks.isEmpty()) return
-    val refs = picks.map { it.song.ref }
-    val source = forYouSource()
-    val colors = MaterialTheme.colorScheme
-    Column(Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(colors.surfaceContainerLow)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.fillMaxWidth().clickable { nav.open(Page.ForYou) }.padding(12.dp),
-        ) {
-            MosaicTile(refs, size = 64.dp)
-            Column(Modifier.weight(1f)) {
-                SuggestedMark(stringResource(R.string.suggest_for_you))
-                val names = picks.take(CARD_NAMES).joinToString(", ") { ui.title(it.song) }
-                Text(
-                    if (picks.size > CARD_NAMES) stringResource(R.string.suggest_for_you_card, names, picks.size - CARD_NAMES) else stringResource(R.string.suggest_for_you_card_few, names),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+    val weekly = rememberWeekly(ui.library, settings)
+    val repeat = rememberOnRepeat(ui.library)
+    val today = rememberToday()
+    val now = System.currentTimeMillis()
+    val forYouSource = forYouSource()
+    val weeklySource = weeklySource()
+    val onRepeatSource = onRepeatSource()
+    Column {
+        ListHeading(stringResource(R.string.lib_built_for_you))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(horizontal = ScreenPadding).fillMaxWidth()) {
+            if (settings.forYouCard && settings.forYouHiddenUntil?.let { now < it } != true && picks.isNotEmpty()) {
+                val refs = picks.map { it.song.ref }
+                ShelfTile(
+                    stringResource(R.string.suggest_for_you),
+                    R.drawable.ic_explore,
+                    stringResource(R.string.suggest_for_you_tile),
+                    refs,
+                    onOpen = { nav.open(Page.ForYou) },
+                    // Play hides the tile until tomorrow too: its mix is playing (user 2026-11-22).
+                    onPlay = {
+                        playback.play(refs, 0, forYouSource)
+                        scope.launch { store.update { it.copy(suggestions = it.suggestions.hiddenTillTomorrow(ZonedDateTime.now())) } }
+                    },
+                    onHide = {
+                        scope.launch {
+                            store.update { it.copy(suggestions = it.suggestions.hiddenTillTomorrow(ZonedDateTime.now())) }
+                            toasts.show(Toast(resources.getString(R.string.suggest_hidden_till_tomorrow), R.drawable.ic_explore))
+                        }
+                    },
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            when (val mix = weekly?.takeIf { settings.weeklyMix && settings.weeklyHiddenUntil?.let { now < it } != true }) {
+                is WeeklyMix.Made -> {
+                    val refs = mix.picks.map { it.song.ref }
+                    ShelfTile(
+                        stringResource(R.string.suggest_weekly),
+                        R.drawable.ic_calendar_month,
+                        when {
+                            mix.made != today -> pluralStringResource(R.plurals.suggest_weekly_played, mix.picks.size, mix.played, mix.picks.size)
+                            mix.quiet -> stringResource(R.string.suggest_weekly_quiet_tile)
+                            else -> pluralStringResource(R.plurals.suggest_weekly_new, mix.picks.size, mix.picks.size)
+                        },
+                        refs,
+                        new = mix.made == today,
+                        onOpen = { nav.open(Page.WeeklyMix) },
+                        onPlay = {
+                            playback.play(refs, 0, weeklySource)
+                            scope.launch { store.update { it.copy(suggestions = it.suggestions.hiddenTillNextMix(mix.next, ZoneId.systemDefault())) } }
+                        },
+                        onHide = {
+                            scope.launch {
+                                store.update { it.copy(suggestions = it.suggestions.hiddenTillNextMix(mix.next, ZoneId.systemDefault())) }
+                                toasts.show(Toast(resources.getString(R.string.suggest_hidden_till_next_mix), R.drawable.ic_calendar_month))
+                            }
+                        },
+                    )
+                }
+                is WeeklyMix.Waiting -> ShelfTile(
+                    stringResource(R.string.suggest_weekly),
+                    R.drawable.ic_calendar_month,
+                    stringResource(R.string.suggest_weekly_first, weekdayText(mix.next)),
+                    emptyList(),
+                    waiting = stringResource(R.string.suggest_of, mix.plays.coerceAtMost(WEEKLY_FIRST_PLAYS), WEEKLY_FIRST_PLAYS),
+                    onOpen = { nav.open(Page.WeeklyMix) },
+                )
+                null -> Spacer(Modifier.weight(1f))
+            }
+            when {
+                repeat == null -> Spacer(Modifier.weight(1f))
+                repeat.ready -> {
+                    val refs = repeat.songs.map { it.song }
+                    ShelfTile(
+                        stringResource(R.string.suggest_on_repeat),
+                        R.drawable.ic_repeat,
+                        stringResource(R.string.suggest_last_30_days),
+                        refs,
+                        onOpen = { nav.open(Page.OnRepeat) },
+                        onPlay = { playback.play(refs, 0, onRepeatSource) },
+                    )
+                }
+                else -> ShelfTile(
+                    stringResource(R.string.suggest_on_repeat),
+                    R.drawable.ic_repeat,
+                    stringResource(R.string.suggest_on_repeat_filling),
+                    emptyList(),
+                    waiting = stringResource(R.string.suggest_of, repeat.songs.size, ON_REPEAT_FROM),
+                    onOpen = { nav.open(Page.OnRepeat) },
                 )
             }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
-            // Play and Shuffle hide the card until tomorrow too: its mix is playing (user 2026-11-22).
-            LyrifyButton(stringResource(R.string.lib_play), {
-                playback.play(refs, 0, source)
-                scope.launch { store.update { it.copy(suggestions = it.suggestions.hiddenTillTomorrow(ZonedDateTime.now())) } }
-            }, icon = R.drawable.ic_play_arrow_fill, compact = true)
-            LyrifyButton(stringResource(R.string.lib_shuffle), {
-                playback.shuffle(refs, source)
-                scope.launch { store.update { it.copy(suggestions = it.suggestions.hiddenTillTomorrow(ZonedDateTime.now())) } }
-            }, kind = ButtonKind.SECONDARY, icon = R.drawable.ic_shuffle, compact = true)
-            Spacer(Modifier.weight(1f))
-            LyrifyButton(stringResource(R.string.suggest_hide), {
-                scope.launch {
-                    store.update { it.copy(suggestions = it.suggestions.hiddenTillTomorrow(ZonedDateTime.now())) }
-                    toasts.show(Toast(resources.getString(R.string.suggest_hidden_till_tomorrow), R.drawable.ic_explore))
-                }
-            }, kind = ButtonKind.GHOST, compact = true)
         }
     }
 }
 
-/** The card names this many songs, then "and 17 more". */
-private const val CARD_NAMES = 3
+/**
+ * A tile of Built for you, a third of its row (as an album card, its art fills its width): a 2x2 mosaic of [songs]'
+ * covers with [new]'s pill and its Play ([onPlay]) on them, or while the list fills up its icon and [waiting] ("8 of
+ * 20") on suggestions' teal; then its [name] after its icon, and its [line]. A tap opens it ([onOpen]); with [onHide] a
+ * long press offers Hide, which TalkBack has as an action. One TalkBack stop with its words, its Play another.
+ */
+@Composable
+private fun RowScope.ShelfTile(
+    name: String,
+    @DrawableRes icon: Int,
+    line: String,
+    songs: List<SongRef>,
+    waiting: String? = null,
+    new: Boolean = false,
+    onOpen: () -> Unit,
+    onPlay: (() -> Unit)? = null,
+    onHide: (() -> Unit)? = null,
+) {
+    val brand = LocalBrandColors.current
+    val hide = stringResource(R.string.suggest_hide)
+    val words = listOfNotNull(name, stringResource(R.string.suggest_new).takeIf { new }, waiting, line).joinToString(", ")
+    var menu by remember { mutableStateOf(false) }
+    Box(Modifier.weight(1f)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .combinedClickable(role = Role.Button, onLongClick = onHide?.let { { menu = true } }, onClick = onOpen)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = words
+                    if (onHide != null) customActions = listOf(CustomAccessibilityAction(hide) { onHide(); true })
+                }
+                .padding(bottom = 8.dp),
+        ) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if (waiting == null) {
+                    MosaicTile(songs, size = maxWidth, corner = 20.dp)
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                        modifier = Modifier.size(maxWidth).clip(RoundedCornerShape(20.dp)).background(brand.suggestionContainer).clearAndSetSemantics {},
+                    ) {
+                        Icon(painterResource(icon), contentDescription = null, tint = brand.suggestion, modifier = Modifier.size(28.dp))
+                        // Two lines at the largest font on a narrow phone, where "20 of 20" is wider than the tile.
+                        Text(waiting, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = brand.suggestion, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (new) {
+                    Text(
+                        stringResource(R.string.suggest_new),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = brand.suggestionContainer,
+                        maxLines = 1,
+                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp).background(brand.suggestion, CircleShape).padding(horizontal = 8.dp, vertical = 2.dp).clearAndSetSemantics {},
+                    )
+                }
+                if (onPlay != null) {
+                    RoundButton(
+                        R.drawable.ic_play_arrow_fill,
+                        stringResource(R.string.insights_play_song, name),
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
+                        size = 40.dp,
+                        iconSize = 22.dp,
+                        container = brand.suggestion,
+                        tint = brand.suggestionContainer,
+                        onClick = onPlay,
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 8.dp).clearAndSetSemantics {}) {
+                Icon(painterResource(icon), contentDescription = null, tint = brand.suggestion, modifier = Modifier.size(16.dp))
+                Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
+        }
+        LyrifyMenu(expanded = menu, onDismiss = { menu = false }) {
+            MenuRow(hide, R.drawable.ic_visibility_off, {
+                menu = false
+                onHide?.invoke()
+            })
+        }
+    }
+}
 
 /**
- * The For you card hidden until the next day's mix ([SuggestionSettings.forYouHiddenUntil]: the next midnight in [now]'s
- * zone): its Hide, and its Play and Shuffle, which play the mix the card stood for.
+ * For you's tile hidden until the next day's mix ([SuggestionSettings.forYouHiddenUntil]: the next midnight in [now]'s
+ * zone): its Hide, and its Play, which plays the mix the tile stood for.
  */
 internal fun SuggestionSettings.hiddenTillTomorrow(now: ZonedDateTime): SuggestionSettings =
     copy(forYouHiddenUntil = now.toLocalDate().plusDays(1).atStartOfDay(now.zone).toInstant().toEpochMilli())
+
+/** The Weekly mix's tile hidden until the next mix ([SuggestionSettings.weeklyHiddenUntil]: midnight of [next] in [zone]): its Hide, and its Play. */
+internal fun SuggestionSettings.hiddenTillNextMix(next: LocalDate, zone: ZoneId): SuggestionSettings =
+    copy(weeklyHiddenUntil = next.atStartOfDay(zone).toInstant().toEpochMilli())
 
 /**
  * For you on the Insights page, one item of its list right under your time (agreed with lane in1, which calls it), as
@@ -214,7 +426,7 @@ fun ForYouInsights(modifier: Modifier = Modifier) {
     }
 }
 
-/** For you or More like this. */
+/** For you, More like this, the Weekly mix or On Repeat. */
 @Composable
 fun SuggestionPage(page: Page.SuggestionPages) {
     val ui = rememberLibraryUi() ?: return
@@ -222,6 +434,8 @@ fun SuggestionPage(page: Page.SuggestionPages) {
     when (page) {
         Page.ForYou -> ForYouPage(ui, library)
         is Page.MoreLike -> MoreLikePage(ui, library, page)
+        Page.WeeklyMix -> WeeklyMixPage(ui, library)
+        Page.OnRepeat -> OnRepeatPage(ui, library)
     }
 }
 
@@ -278,6 +492,136 @@ private fun ForYouPage(ui: LibraryUi, library: Library) {
             item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_explore), title, text = stringResource(R.string.suggest_for_you_empty)) }
         }
         songRows(list, place = { SheetPlace.Suggestion }, reason = { reasons[it.path] })
+    }
+}
+
+// The Weekly mix and On Repeat (KJB 4.2)
+
+/**
+ * The Weekly mix's page (the mockup's): the day it was made, its size and length, Play, Shuffle and Add all, how it is
+ * made (or, after a quiet week, that it leans on songs loved before), then its songs each with its reason; ⋯ on a song
+ * has Not now, Never suggest this, More like this and Why this?. Before the first mix: when it comes and the plays so
+ * far. The page's ⋯ opens Settings > Suggestions, where its day is.
+ */
+@Composable
+private fun WeeklyMixPage(ui: LibraryUi, library: Library) {
+    val nav = LocalNavigator.current
+    val context = LocalContext.current
+    val weekly = rememberWeekly(library, ui.settings.suggestions)
+    val picks = (weekly as? WeeklyMix.Made)?.picks.orEmpty()
+    val songs = picks.map { it.song }
+    val reasons = reasonsOf(context, picks, ui)
+    var menu by rememberSaveable { mutableStateOf(false) }
+    val title = stringResource(R.string.suggest_weekly)
+    SongListFrame(ui, songs, weeklySource(), loaded = weekly != null, topBar = { under, backdrop ->
+        BackTopBar(title, under, backdrop, actions = {
+            Box {
+                ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.suggest_weekly_more), { menu = true })
+                LyrifyMenu(expanded = menu, onDismiss = { menu = false }) {
+                    MenuRow(stringResource(R.string.suggest_weekly_change_day), R.drawable.ic_calendar_month, {
+                        menu = false
+                        nav.open(Page.Settings(SettingsSection.SUGGESTIONS))
+                    })
+                }
+            }
+        }) { nav.back() }
+    }) { list ->
+        when (weekly) {
+            is WeeklyMix.Made -> {
+                item(key = "meta", contentType = "meta") {
+                    val minutes = TimeUnit.MILLISECONDS.toMinutes(songs.sumOf { it.durationMs.coerceAtLeast(0) }).toInt()
+                    Text(
+                        listOf(
+                            DateUtils.formatDateTime(context, weekly.made.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY),
+                            pluralStringResource(R.plurals.lib_songs, songs.size, songs.size),
+                            pluralStringResource(R.plurals.lib_minutes, minutes, minutes),
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = ScreenPadding + 4.dp, vertical = 4.dp),
+                    )
+                }
+                item(key = "header", contentType = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, onAddAll = list::addAll) }
+                item(key = "note", contentType = "note") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(start = ScreenPadding + 4.dp, end = ScreenPadding, top = 4.dp, bottom = 8.dp)) {
+                        Icon(painterResource(R.drawable.ic_explore), contentDescription = null, tint = LocalBrandColors.current.suggestion, modifier = Modifier.padding(top = 1.dp).size(18.dp))
+                        Text(
+                            if (weekly.quiet) stringResource(R.string.suggest_weekly_quiet_note) else stringResource(R.string.suggest_weekly_note, weekdayText(weekly.made)),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                songRows(list, place = { SheetPlace.Suggestion }, reason = { reasons[it.path] })
+            }
+            is WeeklyMix.Waiting -> item(key = "empty", contentType = "empty") {
+                EmptyState(
+                    EmptyArt.Icon(R.drawable.ic_calendar_month),
+                    stringResource(R.string.suggest_weekly_first_title, weekdayText(weekly.next)),
+                    text = pluralStringResource(R.plurals.suggest_weekly_first_text, WEEKLY_FIRST_PLAYS, WEEKLY_FIRST_PLAYS, weekly.plays),
+                )
+            }
+            null -> Unit
+        }
+    }
+}
+
+/**
+ * On Repeat's page (the mockup's): the last 30 days, its size and length, Play, Shuffle and Add all, what it holds, then
+ * its songs, the most played first, each with how often it was played. Until it has 5 songs it counts up; with nothing
+ * played in those days it says so and opens Most played.
+ */
+@Composable
+private fun OnRepeatPage(ui: LibraryUi, library: Library) {
+    val nav = LocalNavigator.current
+    val repeat = rememberOnRepeat(library)
+    val counted = repeat?.takeIf { it.ready }?.songs.orEmpty().mapNotNull { played -> library.song(played.song.path)?.let { it to played.count } }
+    val songs = counted.map { it.first }
+    val plays = counted.associate { (song, count) -> song.path to count }
+    val title = stringResource(R.string.suggest_on_repeat)
+    SongListFrame(ui, songs, onRepeatSource(), loaded = repeat != null, topBar = { under, backdrop -> BackTopBar(title, under, backdrop) { nav.back() } }) { list ->
+        when {
+            repeat == null -> Unit
+            repeat.ready -> {
+                item(key = "meta", contentType = "meta") {
+                    val minutes = TimeUnit.MILLISECONDS.toMinutes(songs.sumOf { it.durationMs.coerceAtLeast(0) }).toInt()
+                    Text(
+                        listOf(
+                            stringResource(R.string.suggest_last_30_days),
+                            pluralStringResource(R.plurals.lib_songs, songs.size, songs.size),
+                            pluralStringResource(R.plurals.lib_minutes, minutes, minutes),
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = ScreenPadding + 4.dp, vertical = 4.dp),
+                    )
+                }
+                item(key = "header", contentType = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, onAddAll = list::addAll) }
+                item(key = "note", contentType = "note") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(start = ScreenPadding + 4.dp, end = ScreenPadding, top = 4.dp, bottom = 8.dp)) {
+                        Icon(painterResource(R.drawable.ic_repeat), contentDescription = null, tint = LocalBrandColors.current.suggestion, modifier = Modifier.padding(top = 1.dp).size(18.dp))
+                        Text(stringResource(R.string.suggest_on_repeat_note), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                songRows(list, note = { song -> plays[song.path]?.let { playsNote(it) } })
+            }
+            repeat.played -> item(key = "empty", contentType = "empty") {
+                EmptyState(
+                    EmptyArt.Icon(R.drawable.ic_repeat),
+                    stringResource(R.string.suggest_on_repeat_waiting_title),
+                    text = pluralStringResource(R.plurals.suggest_on_repeat_waiting_text, ON_REPEAT_FROM, ON_REPEAT_FROM, repeat.songs.size),
+                )
+            }
+            else -> item(key = "empty", contentType = "empty") {
+                EmptyState(
+                    EmptyArt.Icon(R.drawable.ic_repeat),
+                    stringResource(R.string.suggest_on_repeat_none_title),
+                    text = stringResource(R.string.suggest_on_repeat_none_text),
+                    action = stringResource(R.string.suggest_open_most_played),
+                    onAction = { nav.open(Page.BuiltIn(BuiltInList.MOST_PLAYED)) },
+                )
+            }
+        }
     }
 }
 
@@ -374,8 +718,9 @@ internal fun MoreLikeButton(onClick: () -> Unit) {
 // Settings
 
 /**
- * Settings > Suggestions, after Playback: Autoplay, where Smart shuffle is, How adventurous, Show reasons, the sound
- * analysis's progress with its Pause switch (KJB 4.2), the never list and Suggestions health.
+ * Settings > Suggestions, after Playback: Autoplay, where Smart shuffle is, How adventurous, Show reasons, the weekly
+ * mix (on or off, its day and its notification, KJB 4.2), the sound analysis's progress with its Pause switch (KJB
+ * 4.2), the never list and Suggestions health.
  */
 internal fun LazyListScope.suggestionSettings(sections: SettingsSections, onOpen: (Page) -> Unit) {
     item(key = SettingsSection.SUGGESTIONS.name, contentType = "section") {
@@ -400,6 +745,29 @@ private fun SuggestionSettingsRows(onOpen: (Page) -> Unit) {
         }
         SwitchRow(SettingItem.REASONS, stringResource(R.string.set_reasons_detail), settings.showReasons) { on -> change { it.copy(showReasons = on) } }
         val context = LocalContext.current
+        // The weekly mix (KJB 4.2): on or off, its day, and its one notification, off unless turned on.
+        SwitchRow(R.drawable.ic_calendar_month, R.string.set_weekly, stringResource(R.string.set_weekly_detail), settings.weeklyMix) { on -> change { it.copy(weeklyMix = on) } }
+        if (settings.weeklyMix) {
+            var days by remember { mutableStateOf(false) }
+            val today = rememberToday()
+            Box {
+                ValueRow(R.drawable.ic_schedule, R.string.set_weekly_day, weekdayText(today.with(TemporalAdjusters.nextOrSame(settings.weeklyDay)))) { days = true }
+                LyrifyMenu(expanded = days, onDismiss = { days = false }) {
+                    DayOfWeek.entries.forEach { day ->
+                        MenuRow(weekdayText(today.with(TemporalAdjusters.nextOrSame(day))), null, {
+                            days = false
+                            // A new day makes a new mix at once: a hide of the old one goes with it.
+                            change { it.copy(weeklyDay = day, weeklyHiddenUntil = null) }
+                        }, selected = day == settings.weeklyDay)
+                    }
+                }
+            }
+            val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+            SwitchRow(R.drawable.ic_notifications, R.string.set_weekly_notify, stringResource(R.string.set_weekly_notify_detail), settings.weeklyNotify) { on ->
+                change { it.copy(weeklyNotify = on) }
+                if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsAllowed(context)) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
         val sound by produceState<Pair<Int, Int>?>(null) { value = SoundAnalysis.progress(context) }
         val number = remember { NumberFormat.getIntegerInstance() }
         SwitchRow(

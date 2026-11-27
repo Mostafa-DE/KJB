@@ -3,11 +3,16 @@ package app.lyrify.ui
 import android.content.Context
 import android.text.format.DateFormat
 import android.text.format.DateUtils
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -74,6 +79,7 @@ import app.lyrify.stats.InsightsCards
 import app.lyrify.stats.InsightsPage
 import app.lyrify.stats.ListeningPeriod
 import app.lyrify.stats.PagePeriod
+import app.lyrify.stats.RECAP_MIN_PLAYS
 import app.lyrify.stats.SongPlays
 import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.Top
@@ -84,6 +90,7 @@ import app.lyrify.stats.whenPlayed
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Date
 
@@ -101,8 +108,9 @@ fun ListeningPage(page: Page.ListeningPages, root: Boolean = false) {
     val back: () -> Unit = { nav.back() }
     when (page) {
         Page.Listening -> InsightsPage(back.takeUnless { root }, nav::open)
-        is Page.TopList -> TopListPage(page.kind, back, nav::open)
+        is Page.TopList -> TopListPage(page.kind, page.month, back, nav::open)
         Page.InsightsLeftOut -> LeftOutPage(back)
+        is Page.MonthRecap -> RecapPage(page.month, back, nav::open)
     }
 }
 
@@ -314,17 +322,18 @@ private fun rangeText(period: PagePeriod): String {
     return stringResource(R.string.stats_row_line, days, against)
 }
 
-/** "View all" of one top list, for the period Insights shows. */
+/** "View all" of one top list, for the period Insights shows, or for a month's recap ([month], "2026-10"). */
 @Composable
-private fun TopListPage(kind: TopKind, onBack: () -> Unit, onOpen: (Page) -> Unit) {
-    val page = rememberPage(shownPeriod)
+private fun TopListPage(kind: TopKind, month: String?, onBack: () -> Unit, onOpen: (Page) -> Unit) {
+    val recap = remember(month) { month?.let { runCatching { YearMonth.parse(it) }.getOrNull() } }
+    val page = if (recap != null) rememberStats(recap) { context -> StatsGraph.stats(context).page(recap, System.currentTimeMillis(), phoneCalendar()) } else rememberPage(shownPeriod)
     val settings = rememberSettings()
     val sheets = rememberSongSheets()
     val tops = page?.let { topsOf(it.cards, kind) }.orEmpty()
     ListeningFrame(stringResource(kind.title), onBack) { padding ->
         val reduced = LocalReducedMotion.current
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp)) {
-            item(key = "head", contentType = "head") { Box(rowMotion(reduced)) { TopHead(stringResource(shownPeriod.named), tops.size) } }
+            item(key = "head", contentType = "head") { Box(rowMotion(reduced)) { TopHead(recap?.let { monthText(it) } ?: stringResource(shownPeriod.named), tops.size) } }
             if (page != null && tops.isEmpty()) {
                 item(key = "empty", contentType = "empty") {
                     EmptyState(EmptyArt.Icon(R.drawable.ic_bar_chart), stringResource(R.string.stats_empty_title), rowMotion(reduced), text = stringResource(R.string.stats_empty_text))
@@ -337,6 +346,87 @@ private fun TopListPage(kind: TopKind, onBack: () -> Unit, onOpen: (Page) -> Uni
         }
     }
     SongSheetsHost(sheets)
+}
+
+/**
+ * A month's recap (KJB 4.2, the approved mockup recap/preview-recap-v1.html, option A), opened by Library's recap card:
+ * Your time with Play the story at its top, the top songs (Play your top 25) and artists as Insights draws them, whose
+ * View all are the month's, then a few facts: the biggest day, your hour, the artists new to you and the longest run,
+ * each when the month has it. A month without a recap (under [RECAP_MIN_PLAYS] plays, or none) says so, and points to
+ * Insights. All of it worked out on the phone.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RecapPage(month: String, onBack: () -> Unit, onOpen: (Page) -> Unit) {
+    val shown = remember(month) { runCatching { YearMonth.parse(month) }.getOrNull() }
+    val page = rememberStats(month) { context -> shown?.let { StatsGraph.stats(context).page(it, System.currentTimeMillis(), phoneCalendar()) } }
+    val recaps = rememberStats(RECAPS_KEY) { context -> StatsGraph.stats(context).recaps(System.currentTimeMillis(), ZoneId.systemDefault()) }
+    val settings = rememberSettings()
+    val sheets = rememberSongSheets()
+    var picture by rememberSaveable { mutableStateOf<Picture?>(null) }
+    val name = shown?.let { monthText(it) }.orEmpty()
+    ListeningFrame(stringResource(R.string.insights_recap_title, name), onBack) { padding ->
+        val reduced = LocalReducedMotion.current
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 28.dp)) {
+            val cards = page?.cards ?: return@LazyColumn
+            val months = recaps ?: return@LazyColumn
+            if (shown !in months) {
+                item(key = "none", contentType = "empty") {
+                    val plays = cards.time?.totals?.plays ?: 0
+                    EmptyState(
+                        EmptyArt.Icon(R.drawable.ic_bar_chart),
+                        stringResource(R.string.insights_recap_none_title, name),
+                        rowMotion(reduced),
+                        text = if (plays > 0) pluralStringResource(R.plurals.insights_recap_quiet_text, plays, plays, name, RECAP_MIN_PLAYS) else stringResource(R.string.insights_recap_none_text, name),
+                        action = stringResource(R.string.insights_open),
+                        onAction = { onOpen(Page.Listening) },
+                    )
+                }
+                return@LazyColumn
+            }
+            // The top lists' View all show this month, not the period Insights shows.
+            val openMonth = { open: Page -> onOpen(if (open is Page.TopList) open.copy(month = month) else open) }
+            cards.time?.let { time -> item(key = "time", contentType = "time") { Box(rowMotion(reduced)) { YourTime(time, page.period) { picture = Picture.SUMMARY } } } }
+            cards.songs?.takeIf { it.rows.isNotEmpty() }?.let { songs -> item(key = "songs", contentType = "songs") { Box(rowMotion(reduced).padding(top = 12.dp)) { TopSongs(songs, settings, openMonth, sheets::openSong) } } }
+            cards.artists?.takeIf { it.rows.isNotEmpty() }?.let { artists -> item(key = "artists", contentType = "artists") { Box(rowMotion(reduced).padding(top = 12.dp)) { TopArtists(artists, page.period, openMonth) } } }
+            item(key = "facts", contentType = "facts") {
+                InsightsCard(rowMotion(reduced).padding(top = 12.dp)) {
+                    CardHead(stringResource(R.string.insights_recap_facts))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), maxItemsInEachRow = 2) {
+                        cards.days?.busiest?.let { RecapFact(R.drawable.ic_auto_awesome, stringResource(R.string.insights_fact_day), dayText(it.day, weekday = true), heardText(it.heardMs)) }
+                        cards.clock?.let { RecapFact(R.drawable.ic_schedule, stringResource(R.string.insights_fact_hour), hourLabel(it.peak), stringResource(R.string.insights_fact_hour_line)) }
+                        cards.found?.artists?.size?.takeIf { it > 0 }?.let { RecapFact(R.drawable.ic_explore, stringResource(R.string.insights_found_title), pluralStringResource(R.plurals.insights_fact_new_artists, it, it), stringResource(R.string.insights_fact_new_line)) }
+                        cards.days?.longest?.let { RecapFact(R.drawable.ic_local_fire_department, stringResource(R.string.insights_fact_run), pluralStringResource(R.plurals.insights_fact_run_days, it.days, it.days), stringResource(R.string.insights_fact_run_line)) }
+                    }
+                }
+            }
+            item(key = "private", contentType = "private") {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = rowMotion(reduced).padding(start = ScreenPadding + 8.dp, end = ScreenPadding + 8.dp, top = 20.dp)) {
+                    Icon(painterResource(R.drawable.ic_lock), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 1.dp).size(18.dp))
+                    Text(stringResource(R.string.insights_private), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+    picture?.let { kind -> page?.let { PictureSheet(kind, it, settings) { picture = null } } }
+    SongSheetsHost(sheets)
+}
+
+/** The months with a recap, read for the recap page as the card reads them. */
+private const val RECAPS_KEY = "recaps"
+
+/**
+ * One of a recap's facts, two to a row (the whole row when it is the last one left alone): its kicker in coral, its
+ * [value] big, and its [line]; one TalkBack stop.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FlowRowScope.RecapFact(@DrawableRes icon: Int, kicker: String, value: String, line: String) {
+    Column(Modifier.weight(1f).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(18.dp)).padding(10.dp).semantics(mergeDescendants = true) {}) {
+        FactKicker(icon, kicker, LocalBrandColors.current.highlight)
+        Text(value, style = FigureValue, color = MaterialTheme.colorScheme.onSurface)
+        Text(line, style = FigureLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 /**

@@ -412,6 +412,26 @@ class InsightsViewTest {
     }
 
     @Test
+    fun `the recap card opens the month's page, which plays the story from its top and reuses Insights' cards (read from the source)`() {
+        val ui = File("src/main/java/app/lyrify/ui")
+        // The card and its rule stay (opened or closed, it goes for good); a tap opens the page, not the story.
+        val card = File(ui, "InsightsMilestones.kt").readText().substringAfter("private fun RecapStartCard(").substringBefore("\n}\n")
+        assertTrue(card.contains("nav.open(Page.MonthRecap(month.toString()))"))
+        assertFalse(card.contains("FullScreen.Story"))
+        // Your time on a month that is over plays that month's story; on a period going on, the story so far, as before.
+        val time = File(ui, "InsightsTime.kt").readText().substringAfter("internal fun YourTime(").substringBefore("\n}\n")
+        assertTrue(time.contains("FullScreen.Story(month = java.time.YearMonth.from(period.firstDay).toString())"))
+        assertTrue(time.contains("R.string.insights_recap_play_story"))
+        // The page: Your time, the top songs and artists as Insights draws them, a few facts, and a month with no recap says why.
+        val listening = File(ui, "ListeningScreen.kt").readText()
+        assertTrue(listening.contains("is Page.MonthRecap -> RecapPage("))
+        val page = listening.substringAfter("private fun RecapPage(").substringBefore("\n}\n")
+        listOf("YourTime(", "TopSongs(", "TopArtists(", "R.string.insights_recap_facts", "RECAP_MIN_PLAYS", "R.string.insights_open").forEach { assertTrue(it, page.contains(it)) }
+        // Its top lists' View all are the month's.
+        assertTrue(page.contains("copy(month = month)"))
+    }
+
+    @Test
     fun `Books and podcasts show the book's and the episode's covers, and the record's parts are the page's own`() {
         val ui = File("src/main/java/app/lyrify/ui")
         val milestones = File(ui, "InsightsMilestones.kt").readText()

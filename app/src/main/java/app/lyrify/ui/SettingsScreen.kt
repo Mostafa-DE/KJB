@@ -4,6 +4,7 @@ import androidx.compose.ui.text.font.FontWeight
 import android.os.Build
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -566,6 +567,36 @@ internal fun SwitchRow(
         modifier = Modifier.foundMark(item).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onSwitch),
         supporting = detail?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         trailing = { LyrifySwitch(checked, enabled = enabled) },
+    )
+}
+
+/** Merge 14 stub (INT16): rp1's weekly mix rows, made before Settings' search, until they get their [SettingItem]. */
+@Composable
+internal fun SwitchRow(@DrawableRes icon: Int, @StringRes title: Int, detail: String?, checked: Boolean, onSwitch: (Boolean) -> Unit) {
+    val (tile, onTile) = neutralTile()
+    GroupedRow(
+        icon,
+        stringResource(title),
+        tile = tile,
+        onTile = onTile,
+        modifier = Modifier.toggleable(checked, role = Role.Switch, onValueChange = onSwitch),
+        supporting = detail?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+        trailing = { LyrifySwitch(checked) },
+    )
+}
+
+/** Merge 14 stub (INT16): rp1's Mix day row, until it gets its [SettingItem]. */
+@Composable
+internal fun ValueRow(@DrawableRes icon: Int, @StringRes title: Int, value: String, onClick: () -> Unit) {
+    val (tile, onTile) = neutralTile()
+    GroupedRow(
+        icon,
+        stringResource(title),
+        tile = tile,
+        onTile = onTile,
+        supporting = { Text(value, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        onClick = onClick,
+        trailing = { Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, modifier = Modifier.size(20.dp)) },
     )
 }
 

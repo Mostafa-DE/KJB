@@ -43,6 +43,29 @@
     <!-- The monthly recap's card on the start screen, and the pictures to share. -->
     <string name="insights_recap_title">Your %1$s</string>
     <string name="insights_recap_ready">Your month in music is ready</string>
+    <!-- A month's recap page (KJB 4.2): the card opens it, the story plays from its top. -->
+    <string name="insights_recap_play_story">Play the story</string>
+    <string name="insights_recap_facts">A few facts</string>
+    <string name="insights_fact_day">Your biggest day</string>
+    <string name="insights_fact_hour">Your hour</string>
+    <string name="insights_fact_hour_line">Most of your listening started around then</string>
+    <plurals name="insights_fact_new_artists">
+        <item quantity="one">%d artist</item>
+        <item quantity="other">%d artists</item>
+    </plurals>
+    <string name="insights_fact_new_line">Heard for the first time this month</string>
+    <string name="insights_fact_run">Longest run</string>
+    <plurals name="insights_fact_run_days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
+    <string name="insights_fact_run_line">Days in a row with music</string>
+    <string name="insights_recap_none_title">No recap for %1$s</string>
+    <plurals name="insights_recap_quiet_text">
+        <item quantity="one">You played %1$d song in %2$s. A recap needs at least %3$d plays.</item>
+        <item quantity="other">You played %1$d songs in %2$s. A recap needs at least %3$d plays.</item>
+    </plurals>
+    <string name="insights_recap_none_text">Nothing was played in %1$s, so there is no recap. Earlier months stay in Insights.</string>
     <string name="insights_close">Close</string>
     <string name="insights_share">Share as a picture</string>
     <string name="insights_share_failed">Couldn\'t make the picture</string>

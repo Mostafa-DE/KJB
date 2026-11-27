@@ -183,7 +183,7 @@ class ListeningScreenTest {
     }
 
     @Test
-    fun `the recap card sits first on every Library tab, only in Library itself, and plays the month's story`() {
+    fun `the recap card sits first on every Library tab, only in Library itself, and opens the month's recap page`() {
         val library = source("LibraryScreen.kt") + source("BooksScreen.kt")
         val lines = library.lines()
         LibraryTab.entries.forEach { tab ->
@@ -205,8 +205,9 @@ class ListeningScreenTest {
         // The months are read again when a song is left out of Insights or let back in (IN4): a month whose plays all left
         // has no recap, so no card.
         assertTrue(card.contains("produceState<List<YearMonth>?>(null, month, read.library.leftOutOfInsights) {"))
-        // Changed on purpose (IN2U): a tap plays the month's story; the recap pages are stories now.
-        assertTrue(card.contains("nav.show(FullScreen.Story(month = month.toString()))"))
+        // Changed on purpose (IN2U): a tap played the month's story; again in KJB 4.2 (rp1, item 148): it opens the month's
+        // recap page, which plays the story from its top.
+        assertTrue(card.contains("nav.open(Page.MonthRecap(month.toString()))"))
         // On its own bar item Insights has no back arrow.
         assertTrue(source("AppShell.kt").contains("DockTab.INSIGHTS -> ListeningPage(Page.Listening, root = true)"))
     }

@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.text.format.DateUtils
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -84,6 +85,7 @@ import app.lyrify.settings.SortSongs
 import app.lyrify.stats.SongPlays
 import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.sinceOf
+import app.lyrify.suggestions.WeeklyMix
 import app.lyrify.tags.NameKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -308,7 +310,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
         recapCard(LibraryTab.SONGS)
         // Huddle's friends and the newest card a friend sent, on the tab Library opens on (plan part 3).
         huddleFriends(LibraryTab.SONGS)
-        item(key = "for you", contentType = "for you") { Box(rowMotion(reduced)) { ForYouCard(ui) } }
+        item(key = "built for you", contentType = "built for you") { Box(rowMotion(reduced)) { BuiltForYouShelf(ui) } }
         item(key = "favourites", contentType = "favourites") { Box(rowMotion(reduced)) { FavouritesRowView(ui, library) } }
         item(key = "header", contentType = "header") {
             Box(rowMotion(reduced)) { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, sort = songsOrder(settings), onSort = { sorting = true }) }
@@ -663,8 +665,8 @@ internal fun LazyListScope.folderRows(rows: List<FolderRow>, reduced: Boolean) {
 
 /**
  * Playlists, in Library's Playlists tab and on the Playlists tab's root: the pinned Queues row ("4 queues"), Built for
- * you (Favourites, Most played, Recently played, Recently added, Not played), then the user's playlists by name and New
- * playlist.
+ * you (Favourites, the Weekly mix while it is on, On Repeat, Most played, Recently played, Recently added, Not played),
+ * then the user's playlists by name and New playlist.
  */
 @Composable
 private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues, reselect: Int, sheets: SongSheets, inLibrary: Boolean) {
@@ -691,6 +693,8 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
     val unplayed by produceState(0, library, written, ui.settings.library, today) {
         value = withContext(Dispatchers.Default) { notPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.NOT_PLAYED), System.currentTimeMillis(), ZoneId.systemDefault())).size }
     }
+    val weekly = rememberWeekly(library, ui.settings.suggestions)
+    val repeat = rememberOnRepeat(library)
     val queues = queuesCount(ui.queues)
     val source = QueueSource(SourceKind.SONGS, "tab:playlists", stringResource(R.string.library_tab_playlists))
     val state = rememberLazyListState()
@@ -702,7 +706,8 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
             if (inLibrary) recapCard(LibraryTab.PLAYLISTS)
             if (inLibrary) huddleFriends(LibraryTab.PLAYLISTS)
             item(key = "header", contentType = "header") {
-                Box(rowMotion(reduced)) { ListHeader(playlists.size + BuiltInList.entries.size, R.plurals.lib_noun_playlists, { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
+                // The lists Built for you shows: the built-in ones, On Repeat, and the Weekly mix while it is on.
+                Box(rowMotion(reduced)) { ListHeader(playlists.size + BuiltInList.entries.size + if (ui.settings.suggestions.weeklyMix) 2 else 1, R.plurals.lib_noun_playlists, { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
             }
             item(key = "queues", contentType = "row") {
                 NavRow(stringResource(R.string.lib_queues), queues?.let { pluralStringResource(R.plurals.lib_queues_count, it, it) }, rowMotion(reduced), lead = { Tile(R.drawable.ic_queues, brand.highlightContainer, brand.onHighlightContainer) }) {
@@ -711,6 +716,36 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
             }
             item(key = "built heading", contentType = "heading") { Box(rowMotion(reduced)) { ListHeading(stringResource(R.string.lib_built_for_you)) } }
             item(key = "favourites", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.FAVOURITES, favourites.size) } }
+            if (ui.settings.suggestions.weeklyMix) {
+                item(key = "weekly", contentType = "built in") {
+                    NavRow(
+                        stringResource(R.string.suggest_weekly),
+                        when (weekly) {
+                            is WeeklyMix.Made -> listOf(
+                                pluralStringResource(R.plurals.lib_songs, weekly.picks.size, weekly.picks.size),
+                                DateUtils.formatDateTime(context, weekly.made.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY),
+                            ).joinToString(" · ")
+                            is WeeklyMix.Waiting -> stringResource(R.string.suggest_weekly_first, weekdayText(weekly.next))
+                            null -> null
+                        },
+                        rowMotion(reduced),
+                        lead = { Tile(R.drawable.ic_calendar_month, brand.suggestionContainer, brand.suggestion) },
+                    ) { nav.open(Page.WeeklyMix) }
+                }
+            }
+            item(key = "on repeat", contentType = "built in") {
+                NavRow(
+                    stringResource(R.string.suggest_on_repeat),
+                    when {
+                        repeat == null -> null
+                        repeat.ready -> listOf(pluralStringResource(R.plurals.lib_songs, repeat.songs.size, repeat.songs.size), stringResource(R.string.suggest_last_30_days)).joinToString(" · ")
+                        repeat.played -> pluralStringResource(R.plurals.suggest_so_far, repeat.songs.size, repeat.songs.size)
+                        else -> stringResource(R.string.suggest_on_repeat_none_title)
+                    },
+                    rowMotion(reduced),
+                    lead = { Tile(R.drawable.ic_repeat, brand.suggestionContainer, brand.suggestion) },
+                ) { nav.open(Page.OnRepeat) }
+            }
             item(key = "most", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.MOST_PLAYED, most) } }
             item(key = "played", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.RECENTLY_PLAYED, played) } }
             item(key = "added", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.RECENTLY_ADDED, added) } }

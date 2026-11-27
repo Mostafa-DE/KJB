@@ -705,6 +705,21 @@ class NavTest {
     }
 
     @Test
+    fun `the weekly mix, On Repeat and a month's recap open in Library or Playlists, where they were tapped, and outlive a turn of the phone`() {
+        // "Your weekly mix is ready" opens the mix, on Library.
+        assertEquals(Page.WeeklyMix, destinationPage(DESTINATION_WEEKLY_MIX))
+        assertEquals(DockTab.LIBRARY, NavState.start(DockTab.LIBRARY).open(destinationPage(DESTINATION_WEEKLY_MIX)!!).tab)
+        assertEquals(DockTab.PLAYLISTS, NavState.start(DockTab.PLAYLISTS).open(Page.OnRepeat).tab)
+        // The recap card's page, and its top songs' View all, inside Library.
+        val recap = NavState.start(DockTab.LIBRARY).open(Page.MonthRecap("2026-10")).open(Page.TopList(TopKind.SONGS, month = "2026-10"))
+        assertEquals(DockTab.LIBRARY, recap.tab)
+        assertEquals(listOf(Page.MonthRecap("2026-10"), Page.TopList(TopKind.SONGS, "2026-10")), recap.pages)
+        assertEquals(recap, NavState.decode(recap.encode()))
+        val mixes = NavState.start(DockTab.PLAYLISTS).open(Page.WeeklyMix).open(Page.OnRepeat)
+        assertEquals(mixes, NavState.decode(mixes.encode()))
+    }
+
+    @Test
     fun `a tap on the player's notification shows the player over the tab it finds`() {
         assertEquals(FullScreen.Player, destinationView(DESTINATION_PLAYER))
         assertNull(destinationView(DESTINATION_AI))

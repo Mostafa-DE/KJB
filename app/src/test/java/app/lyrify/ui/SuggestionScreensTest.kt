@@ -13,6 +13,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -55,24 +56,45 @@ class SuggestionScreensTest {
     }
 
     @Test
-    fun `the For you card goes until the next day's mix once its Play, Shuffle or Hide is tapped, and For you's page and Insights stay`() {
+    fun `For you's tile goes until the next day's mix once its Play or Hide is tapped, and For you's page and Insights stay`() {
         // Until the next midnight where the phone is, as Hide had it.
         assertEquals(
             ZonedDateTime.of(2026, 11, 23, 0, 0, 0, 0, ZoneId.of("Asia/Amman")).toInstant().toEpochMilli(),
             SuggestionSettings().hiddenTillTomorrow(ZonedDateTime.of(2026, 11, 22, 21, 30, 0, 0, ZoneId.of("Asia/Amman"))).forYouHiddenUntil,
         )
         val screens = File("src/main/java/app/lyrify/ui/SuggestionScreens.kt").readText()
-        // Play, Shuffle and Hide on the card each hide it so, on a scope that outlives the card it hides.
-        val card = screens.substringAfter("internal fun ForYouCard(").substringBefore("\n}\n")
-        listOf("playback.play(refs, 0, source)", "playback.shuffle(refs, source)", "R.string.suggest_hide").forEach { button ->
-            assertTrue(button, card.substringAfter(button).substringBefore("LyrifyButton(").contains("hiddenTillTomorrow(ZonedDateTime.now())"))
-        }
-        assertTrue(card.contains("val scope = LocalLifecycleOwner.current.lifecycleScope"))
-        // For you's page and Insights' For you show either way: the page only clears it as its menu turns the card on or off.
+        // Built for you's For you tile: its Play and its Hide each hide it so, on a scope that outlives the tile.
+        val shelf = screens.substringAfter("internal fun BuiltForYouShelf(").substringBefore("\n}\n")
+        val forYou = shelf.substringAfter("R.string.suggest_for_you)").substringBefore("ShelfTile(")
+        assertEquals(2, Regex("""hiddenTillTomorrow\(ZonedDateTime.now\(\)\)""").findAll(forYou).count())
+        assertTrue(forYou.contains("playback.play(refs, 0, forYouSource)"))
+        assertTrue(shelf.contains("val scope = LocalLifecycleOwner.current.lifecycleScope"))
+        // For you's page and Insights' For you show either way: the page only clears it as its menu turns the tile on or off.
         assertFalse(screens.substringAfter("fun ForYouInsights(").substringBefore("\n}\n").contains("forYouHiddenUntil"))
         assertEquals(
             listOf("forYouHiddenUntil = null"),
             Regex("""forYouHiddenUntil[^,)]*""").findAll(screens.substringAfter("private fun ForYouPage(").substringBefore("\n}\n")).map { it.value }.toList(),
         )
+        // Library's Songs tab has the shelf where the For you card was.
+        val library = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText()
+        assertTrue(library.contains("BuiltForYouShelf(ui)"))
+        assertFalse(screens.contains("fun ForYouCard("))
+    }
+
+    @Test
+    fun `the Weekly mix tile goes until the next mix once its Play or Hide is tapped, and On Repeat's tile has no Hide`() {
+        assertEquals(
+            ZonedDateTime.of(2026, 11, 30, 0, 0, 0, 0, ZoneId.of("Asia/Amman")).toInstant().toEpochMilli(),
+            SuggestionSettings().hiddenTillNextMix(LocalDate.of(2026, 11, 30), ZoneId.of("Asia/Amman")).weeklyHiddenUntil,
+        )
+        val shelf = File("src/main/java/app/lyrify/ui/SuggestionScreens.kt").readText().substringAfter("internal fun BuiltForYouShelf(").substringBefore("\n}\n")
+        val weekly = shelf.substringAfter("R.string.suggest_weekly)").substringBefore("ShelfTile(")
+        assertEquals(2, Regex("""hiddenTillNextMix\(""").findAll(weekly).count())
+        // The Weekly mix shows only while it is on and not hidden; On Repeat always, counting up until it has 5 songs.
+        assertTrue(shelf.contains("settings.weeklyMix && settings.weeklyHiddenUntil"))
+        val repeat = shelf.substringAfter("R.string.suggest_on_repeat)").substringBefore("\n        }\n")
+        assertFalse(repeat.contains("onHide"))
+        // Grok review: a new mix day makes a new mix at once, so a hide of the old one goes with it.
+        assertTrue(File("src/main/java/app/lyrify/ui/SuggestionScreens.kt").readText().contains("change { it.copy(weeklyDay = day, weeklyHiddenUntil = null) }"))
     }
 }

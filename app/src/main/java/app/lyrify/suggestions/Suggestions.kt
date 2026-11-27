@@ -67,9 +67,12 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.max
 import kotlin.random.Random
 
 // Suggestions for the whole app: the taste kept up to date from the play log (only the new plays read), the songs the
@@ -104,9 +107,25 @@ data class WhyNow(val why: Why, val mix: Mix)
 /** Suggestions health and when it was worked out (wall-clock millis). */
 data class HealthNow(val health: Health, val at: Long)
 
+/** The weekly mix (KJB 4.2) as it stands this week: none yet, or made. */
+sealed interface WeeklyMix {
+    /** When the next mix is made: the next mix day. */
+    val next: LocalDate
+
+    /** No mix yet: [plays] counted so far of the [WEEKLY_FIRST_PLAYS] the first one needs ahead of its day, [next]. */
+    data class Waiting(val plays: Int, override val next: LocalDate) : WeeklyMix
+
+    /**
+     * The mix [made] on the mix day, its songs with their reasons ([picks], those held out since left out), [quiet] when
+     * the week before it had few plays, and how many of its songs were [played] since it was made.
+     */
+    data class Made(val made: LocalDate, override val next: LocalDate, val quiet: Boolean, val picks: List<Pick>, val played: Int) : WeeklyMix
+}
+
 /**
  * Suggestions over [log], [library] (null while it is read), the favourite songs with the date each became one
- * ([favourites]; 0 unknown) and the user's [settings]; today's For you kept in [forYouFile] (none in tests: memory only).
+ * ([favourites]; 0 unknown) and the user's [settings]; today's For you kept in [forYouFile] and this week's mix in
+ * [weeklyFile] (none in tests: memory only).
  * The other sources ([interactions], [similar], [friends]) add small boosts and give nothing when missing or failing.
  * Keep this mood also reads the [playlists] (each one's songs, by its id), the script of a song's [lyrics] when known, and
  * each song's [sound] from the sound analysis (by path; none until it has run).
@@ -133,6 +152,7 @@ class Suggestions(
     private val playlists: suspend () -> Map<String, List<SongRef>> = { emptyMap() },
     private val lyrics: (Song) -> Script? = { null },
     private val sound: suspend () -> Map<String, SoundPoint> = { emptyMap() },
+    private val weeklyFile: File? = null,
 ) {
     private val lock = Mutex()
     private var plays: List<LoggedPlay> = emptyList()
@@ -140,7 +160,8 @@ class Suggestions(
     private var playsChanged = false
     private var built: Taste? = null
     private var builtFrom: Pair<Library, Map<String, Long>>? = null
-    private var today: TodayMix? = null
+    private var today: KeptMix? = null
+    private var thisWeek: KeptMix? = null
     private var checked: HealthNow? = null
     private var alike: Pair<Taste, Likeness>? = null
 
@@ -215,42 +236,98 @@ class Suggestions(
             val settings = held()
             val held = settings.heldPaths(now, library)
             val day = dayOf(now, zone).date.toString()
-            val mix = today?.takeIf { it.day == day } ?: loadMix()?.takeIf { it.day == day } ?: run {
+            val mix = today?.takeIf { it.day == day } ?: loadMix(forYouFile)?.takeIf { it.day == day } ?: run {
                 val picks = forYou(taste, library, mixOf(settings.adventure, taste.outcomes), taste.recentPaths + held, random, zone)
-                TodayMix(day, picks.map { StoredPick(it.song.ref.path, it.song.ref.mediaStoreId, it.bucket) }).also(::saveMix)
+                KeptMix(day, picks.map { StoredPick(it.song.ref.path, it.song.ref.mediaStoreId, it.bucket) }).also { saveMix(forYouFile, it) }
             }
             today = mix
-            val songs = mix.songs.mapNotNull { stored ->
-                library.resolver.find(SongRef(stored.path, stored.id))?.takeIf { music(library, it) && it.path !in held }?.let { it to stored.bucket }
-            }
-            songs.mapIndexed { i, (song, bucket) -> Pick(song, bucket, reasonFor(song, bucket, taste, library, zone, songs.getOrNull(i - 1)?.first)) }
+            picksOf(mix, library, taste, held, zone)
         }
     }
 
-    private fun loadMix(): TodayMix? {
-        val file = forYouFile?.takeIf { it.isFile } ?: return null
+    /**
+     * This week's mix (KJB 4.2): made once on the mix day (Settings > Suggestions) and kept all week, whatever is played;
+     * songs held out since leave it at once, each song with its reason as the taste gives it now. None yet while fewer
+     * than [WEEKLY_FIRST_PLAYS] plays counted before that day. After a quiet week (under [QUIET_WEEK_PLAYS] plays in the 7
+     * days before it) it leans on the songs loved before, and played lately or not, they may come back. Null while the
+     * library is read.
+     */
+    suspend fun weekly(): WeeklyMix? = withContext(compute) { lock.withLock { week() } }
+
+    /**
+     * "Your weekly mix is ready": this week's mix handed to [tell] once it is made, then marked told (also for another
+     * run of KJB); null before it is made or once told. Its day missed (the phone off, say), it is told later in its
+     * week; a [tell] that fails leaves it untold, for the next try.
+     */
+    suspend fun weeklyNews(tell: (WeeklyMix.Made) -> Unit): WeeklyMix.Made? = withContext(compute) {
+        lock.withLock {
+            val mix = week() as? WeeklyMix.Made ?: return@withLock null
+            val kept = thisWeek?.takeIf { !it.told } ?: return@withLock null
+            tell(mix)
+            thisWeek = kept.copy(told = true).also { saveMix(weeklyFile, it) }
+            mix
+        }
+    }
+
+    /** [weekly] under the lock. */
+    private suspend fun week(): WeeklyMix? {
+        val (library, taste) = current() ?: return null
+        val zone = zone()
+        val now = clock()
+        val settings = held()
+        val held = settings.heldPaths(now, library)
+        val made = dayOf(now, zone).date.with(TemporalAdjusters.previousOrSame(settings.weeklyDay))
+        val start = made.atStartOfDay(zone).toInstant().toEpochMilli()
+        val mix = thisWeek?.takeIf { it.day == made.toString() } ?: loadMix(weeklyFile)?.takeIf { it.day == made.toString() } ?: run {
+            if (plays.count { it.counted && it.startedAt < start } < WEEKLY_FIRST_PLAYS) return WeeklyMix.Waiting(plays.count { it.counted }, made.plusWeeks(1))
+            val weekBefore = made.minusWeeks(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val quiet = plays.count { it.counted && it.startedAt in weekBefore until start } < QUIET_WEEK_PLAYS
+            val usual = mixOf(settings.adventure, taste.outcomes)
+            // About half to rediscover or new (For you has about a third); after a quiet week, mostly songs loved before.
+            val share = if (quiet) Mix(QUIET_EXPLORE, QUIET_DISCOVER) else usual.copy(explore = max(usual.explore, WEEKLY_EXPLORE))
+            val picks = forYou(taste, library, share, if (quiet) held else taste.recentPaths + held, random, zone, WEEKLY_SONGS)
+            KeptMix(made.toString(), picks.map { StoredPick(it.song.ref.path, it.song.ref.mediaStoreId, it.bucket) }, quiet).also { saveMix(weeklyFile, it) }
+        }
+        thisWeek = mix
+        val picks = picksOf(mix, library, taste, held, zone)
+        // From the plays just read, not the taste, which may be a minute behind them.
+        val since = plays.filter { it.counted && it.startedAt >= start }.mapNotNullTo(HashSet()) { library.resolver.find(it.song)?.path }
+        val played = picks.count { it.song.path in since }
+        return WeeklyMix.Made(made, made.plusWeeks(1), mix.quiet, picks, played)
+    }
+
+    /** [mix]'s songs still in [library]'s music and not [held] out, each with its reason as [taste] gives it now. */
+    private fun picksOf(mix: KeptMix, library: Library, taste: Taste, held: Set<String>, zone: ZoneId): List<Pick> {
+        val songs = mix.songs.mapNotNull { stored ->
+            library.resolver.find(SongRef(stored.path, stored.id))?.takeIf { music(library, it) && it.path !in held }?.let { it to stored.bucket }
+        }
+        return songs.mapIndexed { i, (song, bucket) -> Pick(song, bucket, reasonFor(song, bucket, taste, library, zone, songs.getOrNull(i - 1)?.first)) }
+    }
+
+    private fun loadMix(file: File?): KeptMix? {
+        val kept = file?.takeIf { it.isFile } ?: return null
         return try {
-            json.decodeFromString(TodayMix.serializer(), file.readText())
+            json.decodeFromString(KeptMix.serializer(), kept.readText())
         } catch (e: IOException) {
-            warn("suggestions: For you not read (${e.javaClass.simpleName})")
+            warn("suggestions: a mix not read (${e.javaClass.simpleName})")
             null
         } catch (e: SerializationException) {
-            warn("suggestions: For you unreadable (${e.javaClass.simpleName})")
+            warn("suggestions: a mix unreadable (${e.javaClass.simpleName})")
             null
         }
     }
 
-    /** Written aside, then moved over the file; a failure keeps the mix in memory for this run. */
-    private fun saveMix(mix: TodayMix) {
-        val file = forYouFile ?: return
+    /** Written aside, then moved over [file]; a failure keeps the mix in memory for this run. */
+    private fun saveMix(file: File?, mix: KeptMix) {
+        if (file == null) return
         val aside = File(file.path + TMP)
         try {
             file.parentFile?.mkdirs()
-            aside.writeText(json.encodeToString(TodayMix.serializer(), mix))
+            aside.writeText(json.encodeToString(KeptMix.serializer(), mix))
             Files.move(aside.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (e: IOException) {
             aside.delete()
-            warn("suggestions: For you not written (${e.javaClass.simpleName})")
+            warn("suggestions: a mix not written (${e.javaClass.simpleName})")
         }
     }
 
@@ -400,9 +477,12 @@ class Suggestions(
         }
     }
 
-    /** Today's For you as kept: the day it is for, and its songs by path with their id hint and bucket. */
+    /**
+     * For you or the weekly mix as kept: the day it is for (the weekly mix's: the day it was made), its songs by path with
+     * their id hint and bucket, whether it was made after a [quiet] week, and whether its news was [told].
+     */
     @Serializable
-    private data class TodayMix(val day: String, val songs: List<StoredPick>)
+    private data class KeptMix(val day: String, val songs: List<StoredPick>, val quiet: Boolean = false, val told: Boolean = false)
 
     @Serializable
     private data class StoredPick(val path: String, val id: Long? = null, val bucket: Bucket)
@@ -420,6 +500,11 @@ class Suggestions(
 
         /** Keep this mood looks at this many songs before its picks, for the artist and album rules. */
         const val MOOD_BEFORE: Int = 10
+
+        /** The weekly mix's share of rediscoveries and new songs at least; after a quiet week, its own mix. */
+        const val WEEKLY_EXPLORE: Double = 0.5
+        const val QUIET_EXPLORE: Double = 0.6
+        const val QUIET_DISCOVER: Double = 0.15
 
         /** A song played this long before a mood session began was heard lately: its early skip says less. */
         const val HEARD_LATELY_MS: Long = 7 * 86_400_000L
@@ -450,7 +535,10 @@ object SuggestionsGraph {
 
     private const val LRC_MAX_BYTES: Long = 262_144
 
-    /** Suggestions over `plays.db`, the library, Favourites and the settings; today's For you in app-private `files/for-you.json`. */
+    /**
+     * Suggestions over `plays.db`, the library, Favourites and the settings; today's For you in app-private
+     * `files/for-you.json`, this week's mix in `files/weekly-mix.json`.
+     */
     @Synchronized
     fun suggestions(context: Context): Suggestions = suggestions ?: run {
         val app = context.applicationContext
@@ -469,6 +557,7 @@ object SuggestionsGraph {
             playlists = { playlists.state.first().playlists.associate { it.id to it.songs } },
             lyrics = lyricsScripts(),
             sound = { SoundAnalysis.points(app) },
+            weeklyFile = File(app.filesDir, "weekly-mix.json"),
         )
     }.also { suggestions = it }
 }

@@ -14,7 +14,9 @@ import app.lyrify.settings.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
 import java.time.Instant
@@ -403,6 +405,45 @@ class ListeningTest {
         assertEquals(listOf(alder.ref to 3, birch.ref to 2, ember.ref to 1, salt.ref to 1), stats.mostPlayed(50).map { it.song to it.count })
     }
 
+    // On Repeat (KJB 4.2): the 30 days before today, as of [lateToday] from midnight on 23 October 2026 in Berlin.
+
+    private val thirtyDays: Long = at("2026-10-23T00:00+02:00[Europe/Berlin]")
+    private val midnight: Long = at("2026-11-22T00:00+01:00[Europe/Berlin]")
+
+    @Test
+    fun `On Repeat has the songs played 3 times or more in the 30 days before today, the most first, today's plays from tomorrow`() = runBlocking {
+        val stats = stats(
+            *(1..5).map { play(alder, midnight - it * DAY) }.toTypedArray(),
+            play(birch, thirtyDays),
+            play(birch, thirtyDays + 10 * DAY),
+            play(birch, midnight - 1),
+            // Twice in the 30 days, and three more times today: not yet.
+            play(ember, midnight - 2 * DAY),
+            play(ember, midnight - 3 * DAY),
+            *(1..3).map { play(ember, midnight + it * HOUR) }.toTypedArray(),
+            // Four times the day before the 30 days, and heard but never counted inside them.
+            *(1..4).map { play(salt, thirtyDays - it * HOUR) }.toTypedArray(),
+            *(1..3).map { play(salt, midnight - it * DAY, heardMs = 20_000, counted = false) }.toTypedArray(),
+        )
+        val repeat = stats.onRepeat(lateToday, berlin)
+        assertEquals(listOf(alder.ref to 5, birch.ref to 3), repeat.songs.map { it.song to it.count })
+        assertTrue(repeat.played)
+        // It shows from 5 songs.
+        assertFalse(repeat.ready)
+    }
+
+    @Test
+    fun `On Repeat holds 25 songs at most, shows from 5, and knows when nothing was played lately`() = runBlocking {
+        val many = (1..30).map { song("Music/Loose/Repeat $it.mp3", id = 100L + it) }
+        val plays = many.flatMapIndexed { i, song -> (0..(3 + i % 4)).map { k -> play(song, midnight - (k + 1) * DAY - i * 60_000) } }
+        val repeat = PlayStats(FakePlayLog(plays), { Library.of(many, Settings()) }, Dispatchers.Unconfined).onRepeat(lateToday, berlin)
+        assertEquals(25, repeat.songs.size)
+        assertTrue(repeat.ready)
+        assertEquals(repeat.songs.sortedByDescending { it.count }.map { it.count }, repeat.songs.map { it.count })
+        assertEquals(OnRepeat(emptyList(), played = true), stats(play(ember, midnight - DAY)).onRepeat(lateToday, berlin))
+        assertEquals(OnRepeat(emptyList(), played = false), stats(play(ember, thirtyDays - DAY)).onRepeat(lateToday, berlin))
+    }
+
     @Test
     fun `Recently played over a period has the songs with a play that counted in it, by that play, the latest first`() = runBlocking {
         val stats = stats(
@@ -506,6 +547,7 @@ class ListeningTest {
         const val T0: Long = 1_800_000_000_000L
         const val MINUTE: Long = 60_000
         const val HOUR: Long = 3_600_000
+        const val DAY: Long = 86_400_000
     }
 
     @Test

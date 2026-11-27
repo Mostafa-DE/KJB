@@ -96,7 +96,7 @@ import kotlinx.coroutines.flow.first
  * Your time, the hero (the mockup's): on the dark violet ground with drifting coral, violet and teal glows, the period's
  * time in big type counting up, how it compares with the period before (else about how much a day), a bar for each day
  * or month growing in (the period before as a dashed line, the step of today glowing), the plays, songs, artists and
- * albums with how many more or fewer, then Play your story and Share.
+ * albums with how many more or fewer, then Play your story (a month's recap: its story) and Share.
  */
 @Composable
 internal fun YourTime(time: TimeCard, period: PagePeriod, onShare: () -> Unit) {
@@ -179,14 +179,19 @@ internal fun YourTime(time: TimeCard, period: PagePeriod, onShare: () -> Unit) {
         }
         DarkGround {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 14.dp)) {
+                // A month that is over (its recap page, KJB 4.2) plays its own story; a period going on, its story so far.
                 LyrifyButton(
-                    when (period.kind) {
-                        ListeningPeriod.WEEK -> stringResource(R.string.insights_play_week)
-                        ListeningPeriod.MONTH -> stringResource(R.string.insights_play_so_far, monthText(java.time.YearMonth.from(period.firstDay)))
-                        ListeningPeriod.YEAR -> stringResource(R.string.insights_play_so_far, period.firstDay.year.toString())
-                        ListeningPeriod.ALL_TIME -> stringResource(R.string.insights_play_all)
+                    if (!period.going) {
+                        stringResource(R.string.insights_recap_play_story)
+                    } else {
+                        when (period.kind) {
+                            ListeningPeriod.WEEK -> stringResource(R.string.insights_play_week)
+                            ListeningPeriod.MONTH -> stringResource(R.string.insights_play_so_far, monthText(java.time.YearMonth.from(period.firstDay)))
+                            ListeningPeriod.YEAR -> stringResource(R.string.insights_play_so_far, period.firstDay.year.toString())
+                            ListeningPeriod.ALL_TIME -> stringResource(R.string.insights_play_all)
+                        }
                     },
-                    onClick = { nav.show(FullScreen.Story(period = period.kind)) },
+                    onClick = { nav.show(if (period.going) FullScreen.Story(period = period.kind) else FullScreen.Story(month = java.time.YearMonth.from(period.firstDay).toString())) },
                     modifier = Modifier.weight(1f),
                     icon = R.drawable.ic_play_arrow_fill,
                 )
@@ -403,8 +408,9 @@ private fun DayFact(@DrawableRes icon: Int, kicker: String, days: Int, line: Str
     }
 }
 
+/** A fact's kicker: its icon and words in [color] (the days card's facts, and a recap's). */
 @Composable
-private fun FactKicker(@DrawableRes icon: Int, text: String, color: Color, modifier: Modifier = Modifier, iconMotion: Modifier = Modifier) {
+internal fun FactKicker(@DrawableRes icon: Int, text: String, color: Color, modifier: Modifier = Modifier, iconMotion: Modifier = Modifier) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = modifier) {
         Icon(painterResource(icon), contentDescription = null, tint = color, modifier = iconMotion.size(16.dp))
         Text(text, style = FigureLabel.copy(fontWeight = FontWeight(650)), color = color)

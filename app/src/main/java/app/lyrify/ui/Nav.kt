@@ -114,9 +114,13 @@ sealed interface Page {
     @Serializable @SerialName("listening")
     data object Listening : ListeningPages
 
-    /** "View all" of a top list. */
+    /** "View all" of a top list: the period Insights shows, or a month's recap ([month], "2026-10"). */
     @Serializable @SerialName("topList")
-    data class TopList(val kind: TopKind) : ListeningPages
+    data class TopList(val kind: TopKind, val month: String? = null) : ListeningPages
+
+    /** A month's recap page (KJB 4.2), opened by Library's recap card: [month] as "2026-10". */
+    @Serializable @SerialName("monthRecap")
+    data class MonthRecap(val month: String) : ListeningPages
 
     /** Leave songs out of Insights, from its menu (ListeningScreen.kt, IN3). */
     @Serializable @SerialName("insightsLeftOut")
@@ -135,6 +139,14 @@ sealed interface Page {
     /** More like this, from a song (its path), an album (its key) or an artist (their name). */
     @Serializable @SerialName("moreLike")
     data class MoreLike(val seed: SeedKind, val key: String) : SuggestionPages
+
+    /** This week's mix (KJB 4.2). */
+    @Serializable @SerialName("weeklyMix")
+    data object WeeklyMix : SuggestionPages
+
+    /** On Repeat: the songs played most in the last 30 days (KJB 4.2). */
+    @Serializable @SerialName("onRepeat")
+    data object OnRepeat : SuggestionPages
 
     /** "View all" of one group of results for [query] (SearchScreen.kt, L2). */
     @Serializable @SerialName("searchAll")
@@ -501,6 +513,9 @@ const val DESTINATION_DOWNLOADS: String = "downloads"
 /** The notification of a Covers & tags check (tags/CheckService.kt) opens Tools > Covers & tags. */
 const val DESTINATION_COVERS_TAGS: String = "covers-tags"
 
+/** "Your weekly mix is ready" (suggestions/WeeklyWork.kt) opens the mix. */
+const val DESTINATION_WEEKLY_MIX: String = "weekly-mix"
+
 /** The home-screen widget's Queue button: this, then the id of the queue playing ([queueDestination]). */
 private const val DESTINATION_QUEUE: String = "queue/"
 
@@ -522,6 +537,7 @@ fun destinationPage(destination: String?): Page? = when (destination) {
     DESTINATION_WIDGET_SETTINGS -> Page.WidgetSettings()
     DESTINATION_DOWNLOADS -> Page.Downloads
     DESTINATION_COVERS_TAGS -> Page.CoversTags
+    DESTINATION_WEEKLY_MIX -> Page.WeeklyMix
     else -> destination?.removePrefix(DESTINATION_QUEUE)?.takeIf { it != destination && it.isNotEmpty() }?.let { Page.Queue(it) }
         ?: destination?.removePrefix(DESTINATION_HUDDLE)?.takeIf { it != destination && it.isNotEmpty() }?.let { Page.HuddleThread(it) }
 }

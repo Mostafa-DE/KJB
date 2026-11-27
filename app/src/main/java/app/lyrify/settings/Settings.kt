@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import java.time.DayOfWeek
 import java.time.YearMonth
 
 /**
@@ -392,6 +393,14 @@ data class SuggestionSettings(
     val notNow: List<HeldSong> = emptyList(),
     /** "Pause sound analysis" (KJB 4.2): the sound analysis neither downloads its models nor runs; what it did stays. */
     val soundPaused: Boolean = false,
+    /** "Weekly mix" (KJB 4.2): a new mix of 30 songs once a week, on Library and in Playlists. */
+    val weeklyMix: Boolean = true,
+    /** "Mix day": the weekly mix is made on this day and stays all week. */
+    val weeklyDay: DayOfWeek = DayOfWeek.MONDAY,
+    /** "Tell me when it's ready": one quiet notification on the mix day; off unless the user turns it on. */
+    val weeklyNotify: Boolean = false,
+    /** The Weekly mix tile's Play and Hide: hidden until this moment (the next mix), wall-clock millis; null while it shows. */
+    val weeklyHiddenUntil: Long? = null,
 )
 
 /**
@@ -590,6 +599,10 @@ object SettingsJson {
                         "forYouHiddenUntil" to it.forYouHiddenUntil?.let(::JsonPrimitive),
                         "never" to JsonArray(it.never.map(::heldSong)),
                         "notNow" to JsonArray(it.notNow.map(::heldSong)),
+                        "weeklyMix" to it.weeklyMix,
+                        "weeklyDay" to it.weeklyDay.name,
+                        "weeklyNotify" to it.weeklyNotify,
+                        "weeklyHiddenUntil" to it.weeklyHiddenUntil?.let(::JsonPrimitive),
                     )
                 },
                 "camp" to settings.camp.let {
@@ -717,6 +730,10 @@ object SettingsJson {
                     forYouHiddenUntil = (it["forYouHiddenUntil"] as? JsonPrimitive)?.takeUnless { at -> at.isString }?.longOrNull,
                     never = (it["never"] as? JsonArray)?.let(::heldSongs) ?: d.suggestions.never,
                     notNow = (it["notNow"] as? JsonArray)?.let(::heldSongs) ?: d.suggestions.notNow,
+                    weeklyMix = it.flag("weeklyMix", d.suggestions.weeklyMix),
+                    weeklyDay = it.choice("weeklyDay", d.suggestions.weeklyDay),
+                    weeklyNotify = it.flag("weeklyNotify", d.suggestions.weeklyNotify),
+                    weeklyHiddenUntil = (it["weeklyHiddenUntil"] as? JsonPrimitive)?.takeUnless { at -> at.isString }?.longOrNull,
                 )
             } ?: d.suggestions,
             widget = root.section("widget")?.let {

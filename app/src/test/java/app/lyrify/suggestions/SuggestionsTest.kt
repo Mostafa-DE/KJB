@@ -35,6 +35,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.random.Random
@@ -142,6 +144,95 @@ class SuggestionsTest {
         val picks = suggestions().forYou()
         assertTrue(picks.isNotEmpty())
         assertFalse(picks.any { it.song == songs[5] || it.song == songs[6] })
+    }
+
+    // The weekly mix (KJB 4.2): now is Sunday 22 November, so the week's Monday is the 16th.
+
+    private val monday = LocalDate.of(2026, 11, 16)
+
+    /** The mix made, as an assertion: none, or none yet, fails the test. */
+    private fun WeeklyMix?.made(): WeeklyMix.Made = (this as? WeeklyMix.Made) ?: throw AssertionError("expected a mix made, was $this")
+
+    private fun weekly(file: File? = File(folder.root, "weekly-mix.json"), plays: PlayLogStore = log) =
+        Suggestions(plays, { library }, { emptyMap() }, settings, null, clock = { now }, zone = { amman }, compute = Dispatchers.Unconfined, random = Random(7), weeklyFile = file)
+
+    @Test
+    fun `the weekly mix is made on the mix day, 30 songs with reasons, and stays the same all week whatever is played`() = runBlocking {
+        val first = weekly().weekly().made()
+        assertEquals(monday, first.made)
+        assertEquals(monday.plusWeeks(1), first.next)
+        assertFalse(first.quiet)
+        assertEquals(WEEKLY_SONGS, first.picks.size)
+        // About half to rediscover or new to you (For you has about a third).
+        assertTrue(first.picks.count { it.bucket != Bucket.FAMILIAR } >= WEEKLY_SONGS / 2 - 3)
+        log.plays += play(40, now + 60_000)
+        now += 3_600_000
+        // Kept on the phone: another run of KJB reads the same mix.
+        assertEquals(first.picks.map { it.song }, weekly().weekly().made().picks.map { it.song })
+        now += day
+        val next = weekly().weekly().made()
+        assertEquals(monday.plusWeeks(1), next.made)
+        assertNotEquals(first.picks.map { it.song }, next.picks.map { it.song })
+    }
+
+    @Test
+    fun `the mix day is the one in Settings, and a song played since the mix was made counts as played`() = runBlocking {
+        settings.now.value = Settings(suggestions = SuggestionSettings(weeklyDay = DayOfWeek.THURSDAY))
+        val service = weekly(file = null)
+        val made = service.weekly().made()
+        assertEquals(LocalDate.of(2026, 11, 19), made.made)
+        assertEquals(0, made.played)
+        log.plays += LoggedPlay(made.picks[0].song.ref, now - 60_000, 60_000, true, PlayStart(StartedBy.PICKED, SourceKind.SONGS, false, null), 180, PlayEnded(PlayEnd.FINISHED, made.picks[0].song.durationMs))
+        // Grok review: counted at once, within the minute the taste is kept, not only once it is built again.
+        now += 10_000
+        assertEquals(1, service.weekly().made().played)
+    }
+
+    @Test
+    fun `before 20 plays counted ahead of the mix day there is no mix yet, only how many so far and when the first comes`() = runBlocking {
+        val few = FakePlayLog((0 until 8).map { n -> play(n, now - (n + 1) * day) })
+        assertEquals(WeeklyMix.Waiting(8, monday.plusWeeks(1)), weekly(file = null, plays = few).weekly())
+        // Plays after the mix day wait for the next one.
+        val late = FakePlayLog((0 until 25).map { n -> play(n, now - 3 * 3_600_000 + n * 60_000) })
+        assertEquals(WeeklyMix.Waiting(25, monday.plusWeeks(1)), weekly(file = null, plays = late).weekly())
+    }
+
+    @Test
+    fun `after a quiet week the mix still comes, full, and leans on the songs loved before`() = runBlocking {
+        // 30 songs played 4 times each three months ago, and only 2 plays in the week before the mix day.
+        val quiet = FakePlayLog((0 until 30).flatMap { n -> (0 until 4).map { k -> play(n, now - (90 + k) * day - n * 60_000) } } + listOf(play(40, now - 8 * day), play(41, now - 9 * day)))
+        val mix = weekly(file = null, plays = quiet).weekly().made()
+        assertTrue(mix.quiet)
+        assertEquals(WEEKLY_SONGS, mix.picks.size)
+        assertTrue(mix.picks.count { it.bucket == Bucket.REDISCOVER } > mix.picks.size / 2)
+    }
+
+    @Test
+    fun `a song held out leaves this week's mix at once`() = runBlocking {
+        val service = weekly(file = null)
+        val first = service.weekly().made()
+        assertTrue(service.never(first.picks[2].song.ref))
+        val after = service.weekly().made()
+        assertEquals(first.picks.size - 1, after.picks.size)
+        assertFalse(after.picks.any { it.song == first.picks[2].song })
+    }
+
+    @Test
+    fun `the mix is ready news once a week, also when its day was missed, and only once it was told`() = runBlocking {
+        val file = File(folder.root, "weekly-news.json")
+        // Monday's mix not told by Sunday (the phone was off, say): told now (Grok review).
+        val told = ArrayList<LocalDate>()
+        assertEquals(monday, weekly(file).weeklyNews { told += it.made }?.made)
+        assertEquals(listOf(monday), told)
+        // Said once, also for another run of KJB.
+        assertNull(weekly(file).weeklyNews { told += it.made })
+        assertEquals(listOf(monday), told)
+        assertTrue(weekly(file).weekly() is WeeklyMix.Made)
+        // A note that could not be shown is not marked told: the next run tells it.
+        settings.now.value = Settings(suggestions = SuggestionSettings(weeklyDay = DayOfWeek.SUNDAY))
+        val other = File(folder.root, "weekly-news-2.json")
+        runCatching { weekly(other).weeklyNews { error("no notification") } }
+        assertEquals(LocalDate.of(2026, 11, 22), weekly(other).weeklyNews { }?.made)
     }
 
     // The cache
