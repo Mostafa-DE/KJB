@@ -21,7 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.getBoundsInRoot
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -44,6 +44,7 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -73,13 +74,14 @@ class IndexStripLayoutTest {
     private val songs = ('A'..'Z').flatMap { letter -> (1..12).map { made("$letter made-up song $it") } }
 
     @Test
-    fun aLongSongPagesTilesKeepTheFullWidthAndOnlyItsHeaderAndRowsMakeRoomForTheStrip() {
+    fun aLongSongPageKeepsItsTilesAndHeaderWholeAndItsStripWaitsForTheRows() {
         val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+        val state = LazyListState()
         backEdges(32.dp)
         compose.setContent {
             Shell {
                 val index = remember { listIndex(songs, 0L, ZoneOffset.UTC) { IndexKey.Name(it.title) } }
-                SongListFrame(ui, songs, QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }, index = index) { list ->
+                SongListFrame(ui, songs, QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }, state = state, index = index) { list ->
                     item(key = "tiles") { Box(Modifier.fillMaxWidth().height(120.dp).testTag(TILES)) }
                     item(key = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, sort = "Title") }
                     songRows(list)
@@ -87,17 +89,20 @@ class IndexStripLayoutTest {
             }
         }
         compose.waitForIdle()
-        val root = compose.onRoot().getBoundsInRoot()
+        // On 4.2 r1 every item of the list gave way to the strip and Back's edge: the tiles here were 58 dp narrower, and
+        // the header dropped its words. They keep the width they have on a short list.
+        assertEquals(412f, compose.onNodeWithTag(TILES).getBoundsInRoot().right.value, 1f)
+        assertEquals(412f - 16f, compose.onAllNodesWithContentDescription("Title", substring = true).onFirst().getBoundsInRoot().right.value, 1f)
+        // Over the tiles and the header the strip would cover them: it shows once the rows reach the list's top.
+        compose.onNodeWithContentDescription(stripWords).assertDoesNotExist()
+        compose.runOnIdle { runBlocking { state.scrollToItem(2) } }
+        compose.waitForIdle()
         val strip = compose.onNodeWithContentDescription(stripWords).getBoundsInRoot()
         // Past Back's 32 dp edge, as item 146 has it.
         assertEquals(412f - 32f, strip.right.value, 1f)
-        // On 4.2 r1 every item of the list gave way to the strip and Back's edge: the tiles here were 58 dp narrower.
-        assertEquals(root.right.value, compose.onNodeWithTag(TILES).getBoundsInRoot().right.value, 1f)
-        // The rows' "⋯" and the header's sort chip end before the strip, never under it.
+        // The rows' "⋯" end before the strip, never under it.
         val more = compose.onAllNodesWithContentDescription(compose.activity.getString(R.string.lib_more_for, "A made-up song 1")).onFirst().getBoundsInRoot()
         assertTrue("⋯ ends at ${more.right}, the strip starts at ${strip.left}", more.right <= strip.left)
-        val sort = compose.onAllNodesWithContentDescription("Title", substring = true).onFirst().getBoundsInRoot()
-        assertTrue("the sort chip ends at ${sort.right}, the strip starts at ${strip.left}", sort.right <= strip.left)
     }
 
     @Test
@@ -123,8 +128,10 @@ class IndexStripLayoutTest {
             }
         }
         compose.waitForIdle()
-        val strip = compose.onNodeWithContentDescription(stripWords).getBoundsInRoot()
         assertEquals(412f, compose.onNodeWithTag(TILES).getBoundsInRoot().right.value, 1f)
+        compose.runOnIdle { runBlocking { state.scrollToItem(1) } }
+        compose.waitForIdle()
+        val strip = compose.onNodeWithContentDescription(stripWords).getBoundsInRoot()
         val chevronEnd = compose.onAllNodesWithContentDescription("A made-up song 2", substring = true).onFirst().getBoundsInRoot()
         assertTrue("the row ends at ${chevronEnd.right}, the strip starts at ${strip.left}", chevronEnd.right <= strip.left)
 
@@ -137,12 +144,12 @@ class IndexStripLayoutTest {
         compose.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.2f) }
         compose.runOnIdle { assertTrue("${state.firstVisibleItemIndex}", state.firstVisibleItemIndex > 0) }
 
-        // A touch at the strip's foot jumps to Z.
+        // A touch at the strip's foot jumps to Z (the list's end, so its first Z row shows, not at the top).
         compose.onNodeWithContentDescription(stripWords).performTouchInput {
             down(Offset(centerX, height - 2f))
             up()
         }
-        compose.runOnIdle { assertEquals(names.indexOf("Z made-up song 1") + 1, state.firstVisibleItemIndex) }
+        compose.runOnIdle { assertTrue(state.layoutInfo.visibleItemsInfo.any { it.key == "Z made-up song 1" }) }
 
         // The dock over the list's foot, right under the strip too, still takes its taps.
         compose.onNodeWithTag(DOCK).performTouchInput { click(Offset(width - 45f * density, centerY)) }
