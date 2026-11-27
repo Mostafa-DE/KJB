@@ -513,7 +513,7 @@ private fun WeeklyMixPage(ui: LibraryUi, library: Library) {
     val reasons = reasonsOf(context, picks, ui)
     var menu by rememberSaveable { mutableStateOf(false) }
     val title = stringResource(R.string.suggest_weekly)
-    SongListFrame(ui, songs, weeklySource(), loaded = weekly != null, topBar = { under, backdrop ->
+    SongListFrame(ui, songs, weeklySource(), loaded = weekly != null, index = rememberSongIndex(songs, null, ui.settings.library), topBar = { under, backdrop ->
         BackTopBar(title, under, backdrop, actions = {
             Box {
                 ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.suggest_weekly_more), { menu = true })
@@ -579,7 +579,7 @@ private fun OnRepeatPage(ui: LibraryUi, library: Library) {
     val songs = counted.map { it.first }
     val plays = counted.associate { (song, count) -> song.path to count }
     val title = stringResource(R.string.suggest_on_repeat)
-    SongListFrame(ui, songs, onRepeatSource(), loaded = repeat != null, topBar = { under, backdrop -> BackTopBar(title, under, backdrop) { nav.back() } }) { list ->
+    SongListFrame(ui, songs, onRepeatSource(), loaded = repeat != null, index = rememberSongIndex(songs, null, ui.settings.library), topBar = { under, backdrop -> BackTopBar(title, under, backdrop) { nav.back() } }) { list ->
         when {
             repeat == null -> Unit
             repeat.ready -> {
@@ -746,12 +746,12 @@ private fun SuggestionSettingsRows(onOpen: (Page) -> Unit) {
         SwitchRow(SettingItem.REASONS, stringResource(R.string.set_reasons_detail), settings.showReasons) { on -> change { it.copy(showReasons = on) } }
         val context = LocalContext.current
         // The weekly mix (KJB 4.2): on or off, its day, and its one notification, off unless turned on.
-        SwitchRow(R.drawable.ic_calendar_month, R.string.set_weekly, stringResource(R.string.set_weekly_detail), settings.weeklyMix) { on -> change { it.copy(weeklyMix = on) } }
+        SwitchRow(SettingItem.WEEKLY_MIX, stringResource(R.string.set_weekly_detail), settings.weeklyMix) { on -> change { it.copy(weeklyMix = on) } }
         if (settings.weeklyMix) {
             var days by remember { mutableStateOf(false) }
             val today = rememberToday()
             Box {
-                ValueRow(R.drawable.ic_schedule, R.string.set_weekly_day, weekdayText(today.with(TemporalAdjusters.nextOrSame(settings.weeklyDay)))) { days = true }
+                ValueRow(SettingItem.WEEKLY_DAY, weekdayText(today.with(TemporalAdjusters.nextOrSame(settings.weeklyDay)))) { days = true }
                 LyrifyMenu(expanded = days, onDismiss = { days = false }) {
                     DayOfWeek.entries.forEach { day ->
                         MenuRow(weekdayText(today.with(TemporalAdjusters.nextOrSame(day))), null, {
@@ -763,7 +763,7 @@ private fun SuggestionSettingsRows(onOpen: (Page) -> Unit) {
                 }
             }
             val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-            SwitchRow(R.drawable.ic_notifications, R.string.set_weekly_notify, stringResource(R.string.set_weekly_notify_detail), settings.weeklyNotify) { on ->
+            SwitchRow(SettingItem.WEEKLY_NOTIFY, stringResource(R.string.set_weekly_notify_detail), settings.weeklyNotify) { on ->
                 change { it.copy(weeklyNotify = on) }
                 if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsAllowed(context)) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
