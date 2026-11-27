@@ -186,12 +186,13 @@ class SongAnalysis(val embedding: FloatArray, val av: FloatArray, val frontMs: L
 
 /**
  * The models for [model] (MusiCNN and the heads always, EffNet too unless [model] is MusiCNN), each opened by [session]
- * from its file name, kept open from the first song to [close]. Not thread safe: one song at a time.
+ * from its file name, kept open from the first song to [close] (EffNet only until [analyse] is asked for MusiCNN). Not
+ * thread safe: one song at a time.
  */
 class SoundAnalyser(val model: SoundModel, session: (String) -> OrtSession) : AutoCloseable {
     private val opened = ArrayList<AutoCloseable>()
     private val musicnn: SoundEmbedder
-    private val effnet: SoundEmbedder?
+    private var effnet: SoundEmbedder?
     private val heads: SoundHeads
     private val mel = MoodMel()
 
@@ -208,9 +209,17 @@ class SoundAnalyser(val model: SoundModel, session: (String) -> OrtSession) : Au
 
     /**
      * [source] (closed here), with [backbone]'s embedding: null when it is shorter than [MoodExcerpts.MIN_SEC]. EffNet
-     * only when this analyser opened it.
+     * only when this analyser opened it, and until it is first asked for MusiCNN: a run that moved to MusiCNN alone (a
+     * phone too slow for EffNet) does not hold EffNet to its end.
      */
     fun analyse(source: MixSource, backbone: SoundModel = model): SongAnalysis? {
+        if (backbone == SoundModel.MUSICNN) {
+            effnet?.let {
+                opened -= it
+                it.close()
+            }
+            effnet = null
+        }
         val started = System.nanoTime()
         val mono = source.use(::mono16)
         val cuts = MoodExcerpts.of(mono.size)

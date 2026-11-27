@@ -14,6 +14,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -210,6 +211,18 @@ class SoundTest {
                 assertArrayEquals(model.name, expected, song.embedding, 1e-3f)
                 assertTrue(tone.closed)
             }
+        }
+    }
+
+    @Test
+    fun `once a run moves to MusiCNN alone, EffNet is closed at once and not asked for again`() {
+        val opened = mutableMapOf<String, OrtSession>()
+        SoundAnalyser(SoundModel.EFFNET) { file -> standIn(file).also { opened[file] = it } }.use { analyser ->
+            assertEquals(SoundModel.MUSICNN.dim, checkNotNull(analyser.analyse(Tone(60.0), SoundModel.MUSICNN)).embedding.size)
+            // A closed session refuses to run before it looks at its inputs.
+            assertThrows(IllegalStateException::class.java) { opened.getValue(SoundModel.EFFNET.file).run(emptyMap()) }
+            assertThrows(IllegalStateException::class.java) { analyser.analyse(Tone(60.0), SoundModel.EFFNET) }
+            assertEquals(SoundModel.MUSICNN.dim, checkNotNull(analyser.analyse(Tone(60.0), SoundModel.MUSICNN)).embedding.size)
         }
     }
 
