@@ -1325,7 +1325,7 @@ enum class PlayerMenuRow(val part: PlayerMenuPart) {
  * has their pages ([album], [artist]); Make a tone when [tone] ([makesTone]), and Cut right after it when [cut]
  * ([cutsSong]); Bookmarks, the list, right after Bookmark while what plays has [bookmarks].
  */
-fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean, cut: Boolean, bookmarks: Boolean = false): List<PlayerMenuRow> = PlayerMenuRow.entries.filter { row ->
+fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean, cut: Boolean, bookmarks: Boolean = false, mood: Boolean = true): List<PlayerMenuRow> = PlayerMenuRow.entries.filter { row ->
     when (row) {
         PlayerMenuRow.BOOKMARKS -> bookmarks
         PlayerMenuRow.ALBUM -> album

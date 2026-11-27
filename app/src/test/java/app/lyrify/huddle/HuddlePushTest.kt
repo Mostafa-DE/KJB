@@ -80,13 +80,14 @@ class HuddlePushTest {
 
     private class Phone(val huddle: Huddle, val state: MemoryHuddle, val push: HuddlePush, val tokens: FakeTokens, val shown: Shown)
 
-    private fun TestScope.phone(name: String): Phone {
+    /** A phone named [name] whose song files keep [asks] (SongFiles.asks): none unless a test says. */
+    private fun TestScope.phone(name: String, asks: () -> List<ResendAsk> = { emptyList() }): Phone {
         server.clock = { now + testScheduler.currentTime }
         val state = MemoryHuddle(HuddleState(name = name))
         val huddle = Huddle(state, server, host, listOf(host), { now + testScheduler.currentTime }, random, backgroundScope, JdbcHuddleLog().also(histories::add))
         val tokens = FakeTokens()
         val shown = Shown()
-        val push = HuddlePush(huddle, tokens, shown, backgroundScope)
+        val push = HuddlePush(huddle, tokens, shown, backgroundScope, asks = asks)
         huddle.plug(push)
         return Phone(huddle, state, push, tokens, shown)
     }
@@ -283,6 +284,42 @@ class HuddlePushTest {
         juniper.huddle.post(wrenOnJuniper.id, wake = true) { id, at -> Message.CampSignal(id, at, null, CampSignalType.RESEND, song = bell, hash = hash, fileId = "Zm9vYmFyYmF6cXV4MTIzNA") }
         wren.huddle.sync()
         assertEquals("in front, the Huddle page shows it", 1, wren.shown.notices.size)
+    }
+
+    @Test
+    fun `a friend's Get your copy kept for you to choose shows on the songs channel, one sent at once or not here shows nothing`() = runTest {
+        // 4.2 integration (gc1's Ask me before sending, a5's notices): SongFiles has kept the ask, or not, before this part hears it.
+        val kept = ArrayList<ResendAsk>()
+        val wren = phone("Wren") { kept }
+        val juniper = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        juniper.huddle.post(wrenOnJuniper.id, wake = true) { id, at -> Message.CampSignal(id, at, null, CampSignalType.WANT, song = bell) }
+        wren.huddle.sync()
+        assertTrue("sent at once, or not here: nothing to choose", wren.shown.notices.isEmpty())
+
+        kept += ResendAsk(juniperOnWren.id, lantern, hash = null, fileId = null, at = now)
+        juniper.huddle.post(wrenOnJuniper.id, wake = true) { id, at -> Message.CampSignal(id, at, null, CampSignalType.WANT, song = lantern) }
+        wren.huddle.sync()
+        val asked = PushNotice.SongAsked(juniperOnWren.id, "Juniper", lantern, copy = true)
+        assertEquals(listOf<PushNotice>(asked), wren.shown.notices)
+        assertEquals(HuddlePush.SONGS, asked.channel)
+        // An ask to send a song file again is not one for your copy, even of the same song.
+        kept += ResendAsk(juniperOnWren.id, bell, hash = "audio-mp3:" + "a1".repeat(32), fileId = "Zm9vYmFyYmF6cXV4MTIzNA", at = now)
+        juniper.huddle.post(wrenOnJuniper.id, wake = true) { id, at -> Message.CampSignal(id, at, null, CampSignalType.WANT, song = bell) }
+        wren.huddle.sync()
+        assertEquals(1, wren.shown.notices.size)
+
+        wren.push.inFront()
+        juniper.huddle.post(wrenOnJuniper.id, wake = true) { id, at -> Message.CampSignal(id, at, null, CampSignalType.WANT, song = lantern) }
+        wren.huddle.sync()
+        assertEquals("in front, the Huddle page shows it", 1, wren.shown.notices.size)
+    }
+
+    @Test
+    fun `the graph plugs the song files before the notices, so a friend's ask is kept or sent by the time its notice is weighed`() {
+        val graph = java.io.File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText()
+        assertTrue(graph.indexOf("made.plug(songs)") in 0 until graph.indexOf("made.plug(notifications)"))
+        assertTrue(graph.contains("asks = songs.asks::value"))
     }
 
     @Test

@@ -260,6 +260,18 @@ class PlayerScreenTest {
     }
 
     @Test
+    fun `the player's menu has no Keep this mood while the live Camp's own queue plays, where it would do nothing`() {
+        // 4.2 integration (a4's seam, int12's moodOn): Speed follows More like this at once, as Shuffle and Repeat go from the Camp's row.
+        val camp = playerMenuRows(song = true, album = false, artist = true, tone = false, cut = false, mood = false)
+        assertFalse(PlayerMenuRow.KEEP_MOOD in camp)
+        assertEquals(PlayerMenuRow.SPEED, camp[camp.indexOf(PlayerMenuRow.MORE_LIKE) + 1])
+        assertTrue(PlayerMenuRow.KEEP_MOOD in playerMenuRows(song = true, album = false, artist = false, tone = false, cut = false))
+        // The sheet asks the queue playing against the live Camp, as Queues.moodOn does: a host's own queue keeps its tile.
+        val sheet = java.io.File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("private fun PlayerMenuSheet(")
+        assertTrue(sheet.contains("mood = !(ui.queue.source.kind == SourceKind.CAMP && ui.queue.source.key == liveCamp)"))
+    }
+
+    @Test
     fun `the player's menu has Cut right after Make a tone, for a song of the library KJB can cut and no book's part`() {
         val rows = playerMenuRows(song = true, album = false, artist = false, tone = true, cut = true)
         assertEquals(PlayerMenuRow.CUT, rows[rows.indexOf(PlayerMenuRow.TONE) + 1])

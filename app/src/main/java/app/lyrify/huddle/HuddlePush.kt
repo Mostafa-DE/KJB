@@ -64,7 +64,7 @@ sealed interface PushNotice {
      * "<name> asks for <title> again" (spec 3.4): the friend [friendId]'s song file expired before they had it, and they
      * ask for [song] again (a RESEND); its tap opens what you and they sent each other.
      */
-    data class SongAsked(val friendId: String, val name: String, val song: CardSong) : PushNotice {
+    data class SongAsked(val friendId: String, val name: String, val song: CardSong, val copy: Boolean = false) : PushNotice {
         override val channel: PushChannel get() = HuddlePush.SONGS
     }
 
@@ -113,6 +113,7 @@ class HuddlePush(
     private val notices: PushNotices,
     private val scope: CoroutineScope,
     private val log: (String) -> Unit = {},
+    private val asks: () -> List<ResendAsk> = { emptyList() },
 ) : HuddleFeatures {
     /** How many holds of [inFront] are open. */
     private val fronts = AtomicInteger(0)

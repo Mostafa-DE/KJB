@@ -237,4 +237,22 @@ class CampScreenTest {
         assertFalse(answers.contains("camp.settled(hash)\n            sheets.show("))
         assertTrue(answers.indexOf("var later by rememberSaveable(campPlayer(view) || campRejoin(view))") in 0 until answers.indexOf("if (asking != null)"))
     }
+
+    @Test
+    fun `the first send's note is Huddle's own setting, so it shows once for a sent song file and a Camp alike, past a restart`() {
+        // 4.2 integration (a4's seam): A2's settings.huddle.sendNoteSeen, read before a start and set by its Got it.
+        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText()
+        assertFalse(sheets.contains("private var noteSeen"))
+        assertTrue(sheets.contains("if (rules.autoSend && !read.huddle.sendNoteSeen) noted = ids to rules else start(ids, rules)"))
+        val confirm = sheets.substringAfter("title = stringResource(R.string.camp_note_title),").substringBefore("onDismiss")
+        assertTrue(confirm.contains("store.update { it.copy(huddle = it.huddle.copy(sendNoteSeen = true)) }"))
+    }
+
+    @Test
+    fun `Delete mine or Keep both waits until the host's copy is saved, never while it streams or only plays from memory`() {
+        // 4.2 integration (a4's seam on A2's SongFiles.playable; spec 2.6 "once the host's copy is saved"): playable also
+        // answers a song still arriving, or one a full disk only streams, by its kjbfile:// address.
+        val answers = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().substringAfter("internal fun CampAnswerSheets(")
+        assertTrue(answers.contains("camp.files.playable(it)?.path?.startsWith(\"\${SongFiles.SCHEME}://\") == false"))
+    }
 }
