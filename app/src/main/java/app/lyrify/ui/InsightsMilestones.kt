@@ -546,8 +546,9 @@ internal fun monthText(month: YearMonth, today: YearMonth = YearMonth.now(), sho
 /**
  * The start screen's recap card (plan Q1.2), the first row of Library's [tab], shown only on the tab Library opens on
  * (the first in its order, or "Open here first"): from the first open of a month, "Your October" while that month has
- * a recap and the user has not opened or closed it. A tap plays its story; the X, a swipe or TalkBack's action closes
- * it. Either way it is gone for good, and the story stays on Insights' stories row.
+ * a recap and the user has not opened or closed it. A tap opens its page (KJB 4.2), which plays the story from its top;
+ * the X, a swipe or TalkBack's action closes it. Either way it is gone for good, and the story stays on Insights' stories
+ * row.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -576,7 +577,7 @@ private fun RecapStartCard(tab: LibraryTab, modifier: Modifier) {
             Modifier.semantics { customActions = listOf(CustomAccessibilityAction(close) { done(); true }) },
             onClick = {
                 done()
-                nav.show(FullScreen.Story(month = month.toString()))
+                nav.open(Page.MonthRecap(month.toString()))
             },
         ) {
             Row(

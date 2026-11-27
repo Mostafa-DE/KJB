@@ -37,6 +37,7 @@ import app.lyrify.sound.SoundAnalysis
 import app.lyrify.stats.PlayEvents
 import app.lyrify.stats.PlaysQuery
 import app.lyrify.stats.StatsGraph
+import app.lyrify.suggestions.WeeklyMixWorker
 import app.lyrify.tags.TagsGraph
 import app.lyrify.ui.CheckAnswers
 import app.lyrify.ui.songImageLoader
@@ -98,6 +99,8 @@ class LyrifyApplication : Application(), Configuration.Provider {
         SimilarWorker.follow(this, Lyrify.background)
         // So does the sound analysis, Keep this mood's (KJB 4.2): its Pause switch in Settings > Suggestions (off by default).
         SoundAnalysis.follow(this, Lyrify.background)
+        // "Your weekly mix is ready" follows its switch in Settings > Suggestions (off by default).
+        WeeklyMixWorker.follow(this, Lyrify.background)
     }
 }
 

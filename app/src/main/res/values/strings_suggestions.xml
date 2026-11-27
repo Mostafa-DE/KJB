@@ -99,14 +99,57 @@
 
     <!-- For you. -->
     <string name="suggest_for_you">For you</string>
-    <string name="suggest_for_you_card">%1$s and %2$d more. New every morning.</string>
-    <string name="suggest_for_you_card_few">%1$s. New every morning.</string>
+    <string name="suggest_for_you_tile">New every morning</string>
     <string name="suggest_hide">Hide</string>
     <string name="suggest_hidden_till_tomorrow">Hidden until tomorrow\'s mix</string>
     <string name="suggest_for_you_more">More for For you</string>
-    <string name="suggest_card_hide">Hide the For you card</string>
-    <string name="suggest_card_show">Show the For you card</string>
+    <string name="suggest_card_hide">Hide For you on Library</string>
+    <string name="suggest_card_show">Show For you on Library</string>
     <string name="suggest_for_you_empty">Play some songs and KJB will have a mix for you.</string>
+
+    <!-- Built for you on Library (KJB 4.2): For you, the Weekly mix and On Repeat as three tiles. -->
+    <string name="suggest_new">New</string>
+    <string name="suggest_of">%1$d of %2$d</string>
+    <string name="suggest_weekly">Weekly mix</string>
+    <plurals name="suggest_weekly_new">
+        <item quantity="one">New today, %d song</item>
+        <item quantity="other">New today, %d songs</item>
+    </plurals>
+    <string name="suggest_weekly_quiet_tile">A quiet week: older favourites</string>
+    <string name="suggest_weekly_played">%1$d of %2$d played</string>
+    <string name="suggest_weekly_first">Your first one comes %1$s</string>
+    <string name="suggest_hidden_till_next_mix">Hidden until the next mix</string>
+    <string name="suggest_on_repeat">On Repeat</string>
+    <string name="suggest_last_30_days">Last 30 days</string>
+    <string name="suggest_on_repeat_filling">Fills up as you replay</string>
+
+    <!-- The Weekly mix's page. -->
+    <string name="suggest_weekly_more">More for Weekly mix</string>
+    <string name="suggest_weekly_change_day">Change the mix day</string>
+    <string name="suggest_weekly_note">New every %1$s. About half songs you know well, half to rediscover or new to you. Made on this phone from your plays.</string>
+    <string name="suggest_weekly_quiet_note">A quiet week. Last week had few plays, so this mix leans on songs you loved before.</string>
+    <string name="suggest_weekly_first_title">Your first weekly mix comes %1$s</string>
+    <string name="suggest_weekly_first_text">Play about %1$d songs before then, and KJB makes a mix from what you play: songs you know, and some to discover. %2$d so far.</string>
+
+    <!-- On Repeat's page. -->
+    <string name="suggest_on_repeat_note">Songs played 3 times or more in the last 30 days, most played first. Updated every day.</string>
+    <string name="suggest_on_repeat_waiting_title">Not much on repeat yet</string>
+    <string name="suggest_on_repeat_waiting_text">Songs you play 3 times or more in 30 days gather here. On Repeat fills up from %1$d songs. %2$d so far.</string>
+    <string name="suggest_on_repeat_none_title">Nothing played lately</string>
+    <string name="suggest_on_repeat_none_text">Nothing was played in the last 30 days. Your all-time most played songs are in Most played.</string>
+    <string name="suggest_open_most_played">Open Most played</string>
+    <plurals name="suggest_so_far">
+        <item quantity="one">%d song so far</item>
+        <item quantity="other">%d songs so far</item>
+    </plurals>
+
+    <!-- "Your weekly mix is ready", off unless turned on. -->
+    <string name="weekly_channel">Weekly mix</string>
+    <string name="weekly_ready">Your weekly mix is ready</string>
+    <plurals name="weekly_ready_text">
+        <item quantity="one">%d song, made on this phone from your plays</item>
+        <item quantity="other">%d songs, made on this phone from your plays</item>
+    </plurals>
 
     <!-- More like this. -->
     <string name="suggest_like_title">Like %1$s</string>
@@ -126,6 +169,11 @@
     <string name="set_adventure_detail">Where your mix starts</string>
     <string name="set_reasons">Show reasons</string>
     <string name="set_reasons_detail">A line under each suggestion</string>
+    <string name="set_weekly">Weekly mix</string>
+    <string name="set_weekly_detail">A new mix of 30 songs each week</string>
+    <string name="set_weekly_day">Mix day</string>
+    <string name="set_weekly_notify">Tell me when it\'s ready</string>
+    <string name="set_weekly_notify_detail">One quiet notification on the mix day</string>
     <string name="set_sound_pause">Pause sound analysis</string>
     <plurals name="set_sound_progress">
         <item quantity="one">Sound analysis: %1$s of %2$s song. Runs while your phone charges.</item>
