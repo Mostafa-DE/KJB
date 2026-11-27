@@ -374,6 +374,8 @@ fun SyncedLyrics(
     style: TextStyle,
     frame: LyricsFrame,
     tones: LineTones = themeTones(),
+    ui: PlayerUi? = null,
+    entry: LedgerEntry? = null,
     onLine: (LrcLine) -> Unit,
 ) {
     val look = rememberLyricsLook()
@@ -527,7 +529,7 @@ internal val FullFrame = LyricsFrame(sides = 16.dp, top = 0.38f, anchor = 0.4f, 
 
 /** Plain lyrics as still text, with the "Aa" choices. */
 @Composable
-fun StillLyrics(lines: List<String>, style: TextStyle, padding: PaddingValues) {
+fun StillLyrics(lines: List<String>, style: TextStyle, padding: PaddingValues, ui: PlayerUi, entry: LedgerEntry?, enabled: Boolean = true) {
     val look = rememberLyricsLook()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding)) {
         lines.forEach { Text(it, style = look.style(style, playing = false, still = true), textAlign = look.align, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) }
@@ -652,7 +654,7 @@ fun FullLyricsView() {
                         connection.seekTo(tap.seekMs)
                         if (tap.play) connection.play()
                     }
-                    is PanelLyrics.Plain -> StillLyrics(lyrics.lines, FullStill, padding)
+                    is PanelLyrics.Plain -> StillLyrics(lyrics.lines, FullStill, padding, ui, LocalLyrics.current.ledger.entries[path])
                     PanelLyrics.Finding -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
                         BrandGlyph(width = 28.dp, sweeping = true)
                         Text(stringResource(R.string.player_finding_lyrics), style = LyricsStateTitle)

@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.content.Intent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.FontWeight
@@ -21,6 +22,9 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.w3c.dom.Element
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * Lyrics on the player, as pure rules: the side the player remembers, "Aa", the lookup's plain lyrics standing in for a
@@ -357,5 +361,15 @@ class LyricsViewsTest {
         assertEquals(QUOTE_SMALLEST_SP, quoteSize(List(40) { line }.joinToString("\n")))
         // Many short lines count as more than their letters: each line break takes a line of the card.
         assertTrue(quoteSize(List(6) { "oh" }.joinToString("\n")) < quoteSize("oh ".repeat(6).trim()))
+    }
+
+    @Test
+    fun `your phone's translator is offered for selected lyrics, as KJB's manifest lets it see the apps that process text`() {
+        // Since Android 11 the text menu lists only the PROCESS_TEXT apps KJB can see (package visibility).
+        val intents = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/AndroidManifest.xml")).getElementsByTagName("queries").let { queries ->
+            (0 until queries.length).flatMap { q -> (queries.item(q) as Element).getElementsByTagName("intent").let { found -> (0 until found.length).map { found.item(it) as Element } } }
+        }
+        val processText = intents.filter { intent -> (intent.getElementsByTagName("action").item(0) as Element?)?.getAttribute("android:name") == Intent.ACTION_PROCESS_TEXT }
+        assertEquals(listOf("text/plain"), processText.map { (it.getElementsByTagName("data").item(0) as Element?)?.getAttribute("android:mimeType") })
     }
 }
