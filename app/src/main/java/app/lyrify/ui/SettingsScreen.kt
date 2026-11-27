@@ -4,7 +4,6 @@ import androidx.compose.ui.text.font.FontWeight
 import android.os.Build
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
-import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -35,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -98,7 +99,9 @@ private enum class SettingsSheet { REMEMBER, PLAY_SHARE, SKIPS, LEVELLING, CROSS
  * Tools > Settings: every option in its section (Playback, Library, Display, Lyrics, AI, Downloads, Backup, About), each
  * opened and closed by its title ([SettingsSection]), engine detail under a collapsed Advanced. Each row stores its value
  * in [settings] through [onChange], also for features still to come; the grants open the phone's own switches; AI lyrics
- * keeps its own switch ([ai], [aiActions]). A link into a [section] opens it and starts there.
+ * keeps its own switch ([ai], [aiActions]). A link into a [section] opens it and starts there. The search box under the
+ * top bar (item 90) lists the rows its words find ([findSettings]); a tap goes to one, its section or Advanced opened,
+ * and lights it up ([foundMark]), or opens the page of Settings it is on.
  */
 @Composable
 fun SettingsScreen(
@@ -114,11 +117,16 @@ fun SettingsScreen(
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
+    var words by rememberSaveable { mutableStateOf("") }
+    // Back clears the search first.
+    BackHandler(enabled = words.isNotEmpty()) { words = "" }
+    var found by remember { mutableStateOf<FoundSetting?>(null) }
+    val keyboard = LocalSoftwareKeyboardController.current
     var sheet by rememberSaveable { mutableStateOf<SettingsSheet?>(null) }
     var advanced by rememberSaveable { mutableStateOf(false) }
     // A tap on a title shows at once, and the stored choice follows; the section a link names opens on this visit only.
     var shownHere by rememberSaveable { mutableStateOf(section?.let { mapOf(it to true) }.orEmpty()) }
-    val sections = SettingsSections({ shownHere[it] ?: settings.nav.opens(it) }) { tapped, open ->
+    val sections = SettingsSections({ shownHere[it] ?: settings.nav.opens(it) }, found) { tapped, open ->
         shownHere = shownHere + (tapped to open)
         onChange { it.copy(nav = it.nav.copy(settingsSections = it.nav.settingsSections + (tapped to open))) }
     }
@@ -143,114 +151,149 @@ fun SettingsScreen(
     val updates by remember(context) { Updates.checker(context).state }.collectAsStateWithLifecycle()
     val checkNow = rememberCheckNow()
     val tour = LocalTour.current
+    fun go(item: SettingItem) {
+        words = ""
+        keyboard?.hide()
+        val page = item.page
+        if (page != null) return onOpen(page)
+        val section = item.section
+        if (section == null) advanced = true else shownHere = shownHere + (section to true)
+        found = FoundSetting(item) { found = null }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            LyrifyTopBar(
-                title = { Text(stringResource(R.string.settings_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigation = { ChromeIconButton(R.drawable.ic_arrow_back, stringResource(R.string.check_back), onBack) },
-            )
+            Column(Modifier.background(LocalChromeColors.current.topBar)) {
+                LyrifyTopBar(
+                    title = { Text(stringResource(R.string.settings_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigation = { ChromeIconButton(R.drawable.ic_arrow_back, stringResource(R.string.check_back), onBack) },
+                )
+                LyrifySearchField(
+                    words,
+                    { words = it },
+                    stringResource(R.string.set_search),
+                    Modifier.fillMaxWidth().padding(start = ScreenPadding, end = ScreenPadding, bottom = 8.dp),
+                    onSearch = { keyboard?.hide() },
+                ) {
+                    if (words.isNotEmpty()) ChromeIconButton(R.drawable.ic_close, stringResource(R.string.search_clear), { words = "" }, glass = false, size = 36.dp)
+                }
+            }
         },
         // Messages dock at the bottom, above the gesture area.
         bottomBar = { ToastSlot(Modifier.navigationBarsPadding().padding(horizontal = ScreenPadding), padding = PaddingValues(bottom = 12.dp)) },
     ) { padding ->
+        if (words.isNotBlank()) {
+            // The rows this phone shows, as they read.
+            val shown = SettingItem.entries.filter {
+                when (it) {
+                    SettingItem.AUTOSTART -> connect
+                    SettingItem.AI_DOWNLOAD -> ai.supported
+                    SettingItem.TOUR -> tour != null
+                    else -> true
+                }
+            }
+            SettingsResults(words, shown, padding, ::go)
+            return@Scaffold
+        }
+        // A row search went to: the list goes to its section (or Advanced, after the sections), and the row comes into
+        // view and lights up once its section has opened round it.
+        LaunchedEffect(found) { found?.let { list.scrollToItem(it.item.section?.ordinal ?: SettingsSection.entries.size) } }
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
             section(SettingsSection.PLAYBACK, sections, first = true) {
-                ValueRow(R.drawable.ic_resume, R.string.set_remember, stringResource(playback.rememberPlace.label), first = true) { sheet = SettingsSheet.REMEMBER }
-                SwitchRow(R.drawable.ic_headphones, R.string.set_headset, stringResource(R.string.set_headset_detail), playback.headsetButtons) { on -> setPlayback { it.copy(headsetButtons = on) } }
+                ValueRow(SettingItem.REMEMBER, stringResource(playback.rememberPlace.label), first = true) { sheet = SettingsSheet.REMEMBER }
+                SwitchRow(SettingItem.HEADSET, stringResource(R.string.set_headset_detail), playback.headsetButtons) { on -> setPlayback { it.copy(headsetButtons = on) } }
                 if (connect) {
-                    ValueRow(R.drawable.ic_bluetooth, R.string.set_autostart, connectNames(playback.connectDevices) ?: stringResource(R.string.set_autostart_off)) {
+                    ValueRow(SettingItem.AUTOSTART, connectNames(playback.connectDevices) ?: stringResource(R.string.set_autostart_off)) {
                         sheet = SettingsSheet.START_WHEN_CONNECTED
                     }
                 }
-                SwitchRow(R.drawable.ic_timer_off, R.string.set_clips, stringResource(R.string.set_clips_detail), playback.skipShortClips) { on -> setPlayback { it.copy(skipShortClips = on) } }
-                ValueRow(R.drawable.ic_bar_chart, R.string.set_playpct, stringResource(R.string.set_playpct_value, playback.countPlayAfterPercent)) { sheet = SettingsSheet.PLAY_SHARE }
-                ValueRow(R.drawable.ic_forward_10, R.string.set_skips, stringResource(R.string.set_skips_value, playback.skipBackSeconds, playback.skipForwardSeconds)) { sheet = SettingsSheet.SKIPS }
-                ValueRow(R.drawable.ic_volume_up, R.string.set_levelling, stringResource(settings.audio.levelling.label)) { sheet = SettingsSheet.LEVELLING }
-                ValueRow(R.drawable.ic_swap_horiz, R.string.set_crossfade, crossfadeText(settings.audio.crossfadeSeconds)) { sheet = SettingsSheet.CROSSFADE }
+                SwitchRow(SettingItem.CLIPS, stringResource(R.string.set_clips_detail), playback.skipShortClips) { on -> setPlayback { it.copy(skipShortClips = on) } }
+                ValueRow(SettingItem.PLAY_SHARE, stringResource(R.string.set_playpct_value, playback.countPlayAfterPercent)) { sheet = SettingsSheet.PLAY_SHARE }
+                ValueRow(SettingItem.SKIPS, stringResource(R.string.set_skips_value, playback.skipBackSeconds, playback.skipForwardSeconds)) { sheet = SettingsSheet.SKIPS }
+                ValueRow(SettingItem.LEVELLING, stringResource(settings.audio.levelling.label)) { sheet = SettingsSheet.LEVELLING }
+                ValueRow(SettingItem.CROSSFADE, crossfadeText(settings.audio.crossfadeSeconds)) { sheet = SettingsSheet.CROSSFADE }
             }
             suggestionSettings(sections, onOpen)
             section(SettingsSection.LIBRARY, sections) {
                 val shown = library.tabs.count { it.shown }
-                ValueRow(R.drawable.ic_tab, R.string.set_tabs, pluralStringResource(R.plurals.set_tabs_value, shown, shown), first = true) { onOpen(Page.LibraryTabs) }
+                ValueRow(SettingItem.TABS, pluralStringResource(R.plurals.set_tabs_value, shown, shown), first = true) { onOpen(Page.LibraryTabs) }
                 val skipped = library.foldersToSkip.size
-                ValueRow(R.drawable.ic_folder_off, R.string.set_skip, if (skipped > 0) pluralStringResource(R.plurals.set_skip_value, skipped, skipped) else stringResource(R.string.set_skip_none)) {
+                ValueRow(SettingItem.SKIP_FOLDERS, if (skipped > 0) pluralStringResource(R.plurals.set_skip_value, skipped, skipped) else stringResource(R.string.set_skip_none)) {
                     onOpen(Page.FoldersToSkip)
                 }
                 val hidden = library.hiddenSongs.size
-                ValueRow(R.drawable.ic_visibility_off, R.string.set_hidden, if (hidden > 0) pluralStringResource(R.plurals.set_hidden_value, hidden, hidden) else stringResource(R.string.set_hidden_none)) {
+                ValueRow(SettingItem.HIDDEN, if (hidden > 0) pluralStringResource(R.plurals.set_hidden_value, hidden, hidden) else stringResource(R.string.set_hidden_none)) {
                     onOpen(Page.HiddenSongs)
                 }
-                ValueRow(R.drawable.ic_person, R.string.set_artists, splitArtistsValue(library.artistSplit)) { onOpen(Page.SplitArtists) }
-                SwitchRow(R.drawable.ic_description, R.string.set_filenames, stringResource(R.string.set_filenames_detail), library.showFileNames) { on ->
+                ValueRow(SettingItem.SPLIT_ARTISTS, splitArtistsValue(library.artistSplit)) { onOpen(Page.SplitArtists) }
+                SwitchRow(SettingItem.FILE_NAMES, stringResource(R.string.set_filenames_detail), library.showFileNames) { on ->
                     onChange { it.copy(library = it.library.copy(showFileNames = on)) }
                 }
                 // Its background lookups follow the switch (similar/SimilarWork.kt).
-                SwitchRow(R.drawable.ic_travel_explore, R.string.set_similar, stringResource(R.string.set_similar_detail), library.findSimilarOnline) { on ->
+                SwitchRow(SettingItem.SIMILAR, stringResource(R.string.set_similar_detail), library.findSimilarOnline) { on ->
                     onChange { it.copy(library = it.library.copy(findSimilarOnline = on)) }
                 }
             }
             section(SettingsSection.DISPLAY, sections) {
                 val display = settings.display
-                ValueRow(R.drawable.ic_dark_mode, R.string.set_theme, stringResource(display.theme.label), first = true) { sheet = SettingsSheet.THEME }
+                ValueRow(SettingItem.THEME, stringResource(display.theme.label), first = true) { sheet = SettingsSheet.THEME }
                 // Pure black darkens a dark theme only: with Light chosen it waits, switched off.
                 val light = display.theme == ThemeChoice.LIGHT
                 SwitchRow(
-                    R.drawable.ic_contrast,
-                    R.string.set_pure_black,
+                    SettingItem.PURE_BLACK,
                     stringResource(if (light) R.string.set_pure_black_light else R.string.set_pure_black_detail),
                     display.pureBlack && !light,
                     enabled = !light,
                 ) { on -> onChange { it.copy(display = it.display.copy(pureBlack = on)) } }
                 // The bar the user makes (KJB 3.1): its look and how many icons it holds now.
                 val icons = LocalDockBar.current.items.size
-                ValueRow(R.drawable.ic_smartphone, R.string.set_bar, pluralStringResource(R.plurals.set_bar_value, icons, stringResource(display.dockStyle.label), icons)) { onOpen(Page.BottomBar) }
+                ValueRow(SettingItem.BAR, pluralStringResource(R.plurals.set_bar_value, icons, stringResource(display.dockStyle.label), icons)) { onOpen(Page.BottomBar) }
                 // Every KJB widget's look (4.1.1): its theme, and how see-through it is.
-                ValueRow(R.drawable.ic_widgets, R.string.set_widget, widgetValue(settings.widget)) { onOpen(Page.WidgetSettings) }
+                ValueRow(SettingItem.WIDGET, widgetValue(settings.widget)) { onOpen(Page.WidgetSettings) }
             }
             section(SettingsSection.LYRICS, sections) {
-                GrantRow(R.drawable.ic_notifications, R.string.setup_notifications_title, R.string.set_notifications_detail, grants.access.notifications, R.string.setup_done, R.string.settings_turn_on, grants.onOpenNotificationAccess, first = true)
-                GrantRow(R.drawable.ic_folder_open, R.string.setup_files_title, R.string.settings_files, grants.access.allFiles, R.string.setup_done, R.string.settings_turn_on, grants.onOpenAllFilesAccess)
-                GrantRow(R.drawable.ic_battery_full, R.string.setup_battery_title, R.string.settings_battery, grants.unrestricted, R.string.settings_unrestricted, R.string.open_app_info, grants.onOpenAppInfo)
+                GrantRow(SettingItem.NOTIFICATIONS, R.string.set_notifications_detail, grants.access.notifications, R.string.setup_done, R.string.settings_turn_on, grants.onOpenNotificationAccess, first = true)
+                GrantRow(SettingItem.FILES, R.string.settings_files, grants.access.allFiles, R.string.setup_done, R.string.settings_turn_on, grants.onOpenAllFilesAccess)
+                GrantRow(SettingItem.BATTERY, R.string.settings_battery, grants.unrestricted, R.string.settings_unrestricted, R.string.open_app_info, grants.onOpenAppInfo)
                 val locked = settings.lyrics.showWhenLocked
-                SwitchRow(R.drawable.ic_lock, R.string.set_lock, stringResource(if (locked) R.string.set_lock_on else R.string.set_lock_off), locked, onSwitch = showWhenLocked)
+                SwitchRow(SettingItem.LOCK, stringResource(if (locked) R.string.set_lock_on else R.string.set_lock_off), locked, onSwitch = showWhenLocked)
             }
             section(SettingsSection.AI, sections) {
                 SwitchRow(
-                    R.drawable.ic_auto_awesome,
-                    R.string.set_ai,
+                    SettingItem.AI,
                     if (ai.supported) null else stringResource(if (ai.chip == null) R.string.tools_ai_no_chip else R.string.tools_ai_update),
                     ai.enabled,
                     enabled = ai.supported && !ai.stopping,
                     first = true,
                     onSwitch = aiActions.onSwitch,
                 )
-                if (ai.supported) ValueRow(R.drawable.ic_download, R.string.set_ai_download, aiDownloadText(ai.models)) { onOpen(Page.Ai) }
+                if (ai.supported) ValueRow(SettingItem.AI_DOWNLOAD, aiDownloadText(ai.models)) { onOpen(Page.Ai) }
             }
             downloadsSettings(sections)
             section(SettingsSection.HUDDLE, sections) {
                 // Huddle's song files follow the switch (huddle/HuddleGraph.kt): the downloads still to come move to it.
                 val wifiOnly = settings.huddle.wifiOnly
-                SwitchRow(R.drawable.ic_wifi, R.string.set_huddle_wifi, stringResource(if (wifiOnly) R.string.set_huddle_wifi_on else R.string.set_huddle_wifi_off), wifiOnly, first = true) { on ->
+                SwitchRow(SettingItem.HUDDLE_WIFI, stringResource(if (wifiOnly) R.string.set_huddle_wifi_on else R.string.set_huddle_wifi_off), wifiOnly, first = true) { on ->
                     onChange { it.copy(huddle = it.huddle.copy(wifiOnly = on)) }
                 }
             }
             section(SettingsSection.BACKUP, sections) {
-                ActionRow(R.drawable.ic_backup, R.string.set_backup_now, first = true, onClick = backup.backUpNow)
-                ActionRow(R.drawable.ic_settings_backup_restore, R.string.set_restore, onClick = backup.restore)
-                ValueRow(R.drawable.ic_download, R.string.import_row, stringResource(R.string.import_row_detail), onClick = backup.importFromApp)
-                SwitchRow(R.drawable.ic_schedule, R.string.set_auto_backup, stringResource(R.string.set_auto_backup_detail), settings.backup.automatic, onSwitch = backup.setAutomatic)
+                ActionRow(SettingItem.BACKUP_NOW, first = true, onClick = backup.backUpNow)
+                ActionRow(SettingItem.RESTORE, onClick = backup.restore)
+                ValueRow(SettingItem.IMPORT, stringResource(R.string.import_row_detail), onClick = backup.importFromApp)
+                SwitchRow(SettingItem.AUTO_BACKUP, stringResource(R.string.set_auto_backup_detail), settings.backup.automatic, onSwitch = backup.setAutomatic)
             }
             section(SettingsSection.ABOUT, sections) {
                 // Show tour: Settings closes and the tour starts from its first step; setup and the grants stay as they are.
                 if (tour != null) {
                     val brand = LocalBrandColors.current
                     GroupedRow(
-                        R.drawable.ic_explore,
-                        stringResource(R.string.tour_show),
+                        SettingItem.TOUR.icon,
+                        stringResource(SettingItem.TOUR.title),
                         tile = brand.highlightContainer,
                         onTile = brand.onHighlightContainer,
+                        modifier = foundMark(SettingItem.TOUR),
                         first = true,
                         supporting = { Text(stringResource(R.string.tour_show_line)) },
                         onClick = {
@@ -263,9 +306,9 @@ fun SettingsScreen(
                 // The version beside the app's own mark, the Note arm K on black.
                 GroupedRow(R.drawable.ic_brand_k, stringResource(R.string.version_label, versionName), tile = BrandBlack, onTile = Color.Unspecified, first = tour == null)
                 // The update check and the crash reports (AboutSheets.kt): nothing leaves the phone but the hourly check's one request.
-                ValueRow(R.drawable.ic_refresh, R.string.set_updates_now, updateLine(updates), onClick = checkNow)
-                ValueRow(R.drawable.ic_error, R.string.set_crashes, crashLine(sheet)) { sheet = SettingsSheet.CRASHES }
-                ActionRow(R.drawable.ic_description, R.string.set_licences) { onOpen(Page.Licences) }
+                ValueRow(SettingItem.UPDATES, updateLine(updates), onClick = checkNow)
+                ValueRow(SettingItem.CRASHES, crashLine(sheet)) { sheet = SettingsSheet.CRASHES }
+                ActionRow(SettingItem.LICENCES) { onOpen(Page.Licences) }
             }
             item(key = "advanced", contentType = "advanced") {
                 // No motion of its own: it follows a section above as that opens or closes.
@@ -279,13 +322,13 @@ fun SettingsScreen(
                         modifier = Modifier.toggleable(advanced, role = Role.DropdownList) { advanced = it },
                         trailing = { Icon(painterResource(if (advanced) R.drawable.ic_expand_less else R.drawable.ic_expand_more), contentDescription = null, modifier = Modifier.size(20.dp)) },
                     )
-                    if (advanced) {
+                    if (advanced) CompositionLocalProvider(LocalFoundSetting provides found) {
                         val engine = settings.advanced
-                        SwitchRow(R.drawable.ic_graphic_eq, R.string.set_gapless, stringResource(R.string.set_gapless_detail), engine.gaplessPlayback) { on -> setAdvanced { it.copy(gaplessPlayback = on) } }
-                        SwitchRow(R.drawable.ic_battery_full, R.string.set_offload, stringResource(R.string.set_offload_detail), engine.audioOffload) { on -> setAdvanced { it.copy(audioOffload = on) } }
-                        ValueRow(R.drawable.ic_notifications, R.string.set_nbtn, stringResource(engine.notificationButtons.label)) { sheet = SettingsSheet.NOTIFICATION_BUTTONS }
-                        ValueRow(R.drawable.ic_volume_up, R.string.set_boost, stringResource(R.string.set_boost_value, engine.levellingBoostDb)) { sheet = SettingsSheet.BOOST }
-                        SwitchRow(R.drawable.ic_album, R.string.set_albums_gapless, stringResource(R.string.set_albums_gapless_detail), engine.keepAlbumsGapless) { on ->
+                        SwitchRow(SettingItem.GAPLESS, stringResource(R.string.set_gapless_detail), engine.gaplessPlayback) { on -> setAdvanced { it.copy(gaplessPlayback = on) } }
+                        SwitchRow(SettingItem.OFFLOAD, stringResource(R.string.set_offload_detail), engine.audioOffload) { on -> setAdvanced { it.copy(audioOffload = on) } }
+                        ValueRow(SettingItem.NOTIFICATION_BUTTONS, stringResource(engine.notificationButtons.label)) { sheet = SettingsSheet.NOTIFICATION_BUTTONS }
+                        ValueRow(SettingItem.BOOST, stringResource(R.string.set_boost_value, engine.levellingBoostDb)) { sheet = SettingsSheet.BOOST }
+                        SwitchRow(SettingItem.ALBUMS_GAPLESS, stringResource(R.string.set_albums_gapless_detail), engine.keepAlbumsGapless) { on ->
                             setAdvanced { it.copy(keepAlbumsGapless = on) }
                         }
                     }
@@ -430,9 +473,9 @@ private fun LazyListScope.section(section: SettingsSection, sections: SettingsSe
     }
 }
 
-/** Settings' sections on this visit: whether each shows its rows ([open]), and [toggle] for a tap on its title. */
+/** Settings' sections on this visit: whether each shows its rows ([open]), the row search went to ([found]), and [toggle] for a tap on its title. */
 @Stable
-internal class SettingsSections(val open: (SettingsSection) -> Boolean, private val onToggle: (section: SettingsSection, open: Boolean) -> Unit) {
+internal class SettingsSections(val open: (SettingsSection) -> Boolean, val found: FoundSetting? = null, private val onToggle: (section: SettingsSection, open: Boolean) -> Unit) {
     /** Shows [section]'s rows when they are hidden, else hides them. */
     fun toggle(section: SettingsSection) = onToggle(section, !open(section))
 }
@@ -473,24 +516,25 @@ internal fun SettingsSectionCard(section: SettingsSection, sections: SettingsSec
             Text(stringResource(section.title), style = SectionLabel, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f))
             Icon(painterResource(R.drawable.ic_expand_more), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = turn })
         }
-        AnimatedVisibility(open, enter = expandIn(reduced), exit = shrinkOut(reduced)) { rows() }
+        AnimatedVisibility(open, enter = expandIn(reduced), exit = shrinkOut(reduced)) { CompositionLocalProvider(LocalFoundSetting provides sections.found) { rows() } }
     }
 }
 
 private val SectionTitleShape = RoundedCornerShape(12.dp)
 
 @Composable
-private fun neutralTile(): Pair<Color, Color> = MaterialTheme.colorScheme.let { it.surfaceContainerHighest to it.onSurfaceVariant }
+internal fun neutralTile(): Pair<Color, Color> = MaterialTheme.colorScheme.let { it.surfaceContainerHighest to it.onSurfaceVariant }
 
 /** A row that opens a sheet or a page, with its value under its title. */
 @Composable
-internal fun ValueRow(@DrawableRes icon: Int, @StringRes title: Int, value: String, first: Boolean = false, onClick: () -> Unit) {
+internal fun ValueRow(item: SettingItem, value: String, first: Boolean = false, onClick: () -> Unit) {
     val (tile, onTile) = neutralTile()
     GroupedRow(
-        icon,
-        stringResource(title),
+        item.icon,
+        stringResource(item.title),
         tile = tile,
         onTile = onTile,
+        modifier = foundMark(item),
         first = first,
         supporting = { Text(value, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         onClick = onClick,
@@ -501,8 +545,7 @@ internal fun ValueRow(@DrawableRes icon: Int, @StringRes title: Int, value: Stri
 /** A row with a switch: one TalkBack stop with its name, its line and its state. */
 @Composable
 internal fun SwitchRow(
-    @DrawableRes icon: Int,
-    @StringRes title: Int,
+    item: SettingItem,
     detail: String?,
     checked: Boolean,
     enabled: Boolean = true,
@@ -511,12 +554,12 @@ internal fun SwitchRow(
 ) {
     val (tile, onTile) = neutralTile()
     GroupedRow(
-        icon,
-        stringResource(title),
+        item.icon,
+        stringResource(item.title),
         tile = tile,
         onTile = onTile,
         first = first,
-        modifier = Modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onSwitch),
+        modifier = foundMark(item).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onSwitch),
         supporting = detail?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         trailing = { LyrifySwitch(checked, enabled = enabled) },
     )
@@ -524,16 +567,15 @@ internal fun SwitchRow(
 
 /** A row that does one thing when tapped. */
 @Composable
-private fun ActionRow(@DrawableRes icon: Int, @StringRes text: Int, first: Boolean = false, onClick: () -> Unit) {
+private fun ActionRow(item: SettingItem, first: Boolean = false, onClick: () -> Unit) {
     val (tile, onTile) = neutralTile()
-    GroupedRow(icon, stringResource(text), tile = tile, onTile = onTile, first = first, onClick = onClick)
+    GroupedRow(item.icon, stringResource(item.title), tile = tile, onTile = onTile, modifier = foundMark(item), first = first, onClick = onClick)
 }
 
 /** A grant: its icon, title and setting, then [onLabel] with a check while it is on, else a button that opens it. */
 @Composable
 private fun GrantRow(
-    @DrawableRes icon: Int,
-    @StringRes title: Int,
+    item: SettingItem,
     @StringRes setting: Int,
     on: Boolean,
     @StringRes onLabel: Int,
@@ -544,10 +586,11 @@ private fun GrantRow(
     val colors = MaterialTheme.colorScheme
     val highlight = LocalBrandColors.current.highlight
     GroupedRow(
-        icon,
-        stringResource(title),
+        item.icon,
+        stringResource(item.title),
         tile = if (on) colors.surfaceContainerHighest else colors.errorContainer,
         onTile = if (on) colors.onSurfaceVariant else colors.onErrorContainer,
+        modifier = foundMark(item),
         first = first,
         supporting = { Text(stringResource(setting)) },
         trailing = {
@@ -644,7 +687,7 @@ internal fun ChoiceRow(label: String, detail: String, selected: Boolean, onClick
 // Values as words
 
 @get:StringRes
-private val SettingsSection.title: Int
+internal val SettingsSection.title: Int
     get() = when (this) {
         SettingsSection.PLAYBACK -> R.string.settings_playback
         SettingsSection.SUGGESTIONS -> R.string.settings_suggestions

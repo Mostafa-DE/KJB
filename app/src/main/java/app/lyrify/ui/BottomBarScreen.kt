@@ -79,7 +79,7 @@ fun BottomBarScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Un
             }
             item(contentType = "hide") {
                 GroupedRows(Modifier.padding(top = 18.dp)) {
-                    SwitchRow(R.drawable.ic_keyboard_arrow_down, R.string.set_bar_hide, stringResource(R.string.set_bar_hide_detail), display.hideDockOnScroll, first = true) { on ->
+                    SwitchRow(SettingItem.BAR_HIDE, stringResource(R.string.set_bar_hide_detail), display.hideDockOnScroll, first = true) { on ->
                         onChange { it.copy(display = it.display.copy(hideDockOnScroll = on)) }
                     }
                 }

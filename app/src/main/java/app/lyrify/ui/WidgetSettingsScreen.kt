@@ -156,7 +156,7 @@ fun WidgetSettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) 
             }
             item(contentType = "cover") {
                 GroupedRows(Modifier.padding(top = 18.dp)) {
-                    SwitchRow(R.drawable.ic_photo_library, R.string.widget_cover, stringResource(R.string.widget_cover_detail), look.cover, first = true) { on -> setLook { it.copy(cover = on) } }
+                    SwitchRow(SettingItem.WIDGET_COVER, stringResource(R.string.widget_cover_detail), look.cover, first = true) { on -> setLook { it.copy(cover = on) } }
                 }
             }
             item(contentType = "buttons") {
@@ -203,7 +203,7 @@ fun WidgetSettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) 
             item(contentType = "skips") {
                 GroupedRows(Modifier.padding(top = 18.dp)) {
                     // The player's own setting: the widget's jumps and the number in their icons follow it.
-                    ValueRow(R.drawable.ic_forward_10, R.string.set_skips, stringResource(R.string.set_skips_value, settings.playback.skipBackSeconds, settings.playback.skipForwardSeconds), first = true) {
+                    ValueRow(SettingItem.SKIPS, stringResource(R.string.set_skips_value, settings.playback.skipBackSeconds, settings.playback.skipForwardSeconds), first = true) {
                         onOpen(Page.Settings(SettingsSection.PLAYBACK))
                     }
                 }

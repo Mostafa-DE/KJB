@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import app.lyrify.R
 import app.lyrify.settings.SettingsSection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,7 +24,9 @@ class SettingsSectionsTest {
         val library = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText()
         assertTrue(library.contains("nav.open(Page.Settings(SettingsSection.LYRICS))"))
         val lyrics = screen.substring(screen.indexOf("section(SettingsSection.LYRICS"), screen.indexOf("section(SettingsSection.AI"))
-        assertTrue(lyrics.contains("R.string.setup_files_title"))
+        // The row is drawn from its item (SettingsSearch.kt), whose title is All files access.
+        assertTrue(lyrics.contains("SettingItem.FILES"))
+        assertEquals(R.string.setup_files_title, SettingItem.FILES.title)
         assertEquals("Turn on All files access in Settings.", strings("strings_library.xml").getValue("lib_unreadable"))
     }
 
