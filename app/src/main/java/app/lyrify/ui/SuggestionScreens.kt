@@ -388,8 +388,8 @@ private fun SuggestionSettingsRows(onOpen: (Page) -> Unit) {
     val colors = MaterialTheme.colorScheme
     GroupedRows {
         SwitchRow(SettingItem.AUTOPLAY, stringResource(R.string.set_autoplay_detail), settings.autoplay, first = true) { on -> change { it.copy(autoplay = on) } }
-        GroupedRow(SettingItem.SMART_SHUFFLE.icon, stringResource(SettingItem.SMART_SHUFFLE.title), colors.surfaceContainerHighest, colors.onSurfaceVariant, foundMark(SettingItem.SMART_SHUFFLE), supporting = { Text(stringResource(R.string.set_smart_shuffle_detail)) })
-        GroupedRow(SettingItem.ADVENTURE.icon, stringResource(SettingItem.ADVENTURE.title), colors.surfaceContainerHighest, colors.onSurfaceVariant, foundMark(SettingItem.ADVENTURE), supporting = { Text(stringResource(R.string.set_adventure_detail)) })
+        GroupedRow(SettingItem.SMART_SHUFFLE.icon, stringResource(SettingItem.SMART_SHUFFLE.title), colors.surfaceContainerHighest, colors.onSurfaceVariant, Modifier.foundMark(SettingItem.SMART_SHUFFLE), supporting = { Text(stringResource(R.string.set_smart_shuffle_detail)) })
+        GroupedRow(SettingItem.ADVENTURE.icon, stringResource(SettingItem.ADVENTURE.title), colors.surfaceContainerHighest, colors.onSurfaceVariant, Modifier.foundMark(SettingItem.ADVENTURE), supporting = { Text(stringResource(R.string.set_adventure_detail)) })
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
             AdventureChoice(settings.adventure)
             Text(mixWords(settings.adventure), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)

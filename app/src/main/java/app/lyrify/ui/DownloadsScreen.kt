@@ -753,7 +753,7 @@ private fun SettingValueRow(item: SettingItem, value: String, first: Boolean = f
         stringResource(item.title),
         tile = colors.surfaceContainerHighest,
         onTile = colors.onSurfaceVariant,
-        modifier = foundMark(item),
+        modifier = Modifier.foundMark(item),
         first = first,
         supporting = { Text(value, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         onClick = onClick,
@@ -770,7 +770,7 @@ private fun SettingSwitchRow(item: SettingItem, @StringRes detail: Int, checked:
         stringResource(item.title),
         tile = colors.surfaceContainerHighest,
         onTile = colors.onSurfaceVariant,
-        modifier = foundMark(item).toggleable(checked, role = Role.Switch, onValueChange = onSwitch),
+        modifier = Modifier.foundMark(item).toggleable(checked, role = Role.Switch, onValueChange = onSwitch),
         supporting = { Text(stringResource(detail), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         trailing = { LyrifySwitch(checked) },
     )

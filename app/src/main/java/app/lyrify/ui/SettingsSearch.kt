@@ -156,8 +156,8 @@ internal val LocalFoundSetting = compositionLocalOf<FoundSetting?> { null }
  * Settings' search went to ([LocalFoundSetting]); nothing otherwise.
  */
 @Composable
-internal fun foundMark(item: SettingItem): Modifier {
-    val found = LocalFoundSetting.current?.takeIf { it.item == item } ?: return Modifier
+internal fun Modifier.foundMark(item: SettingItem): Modifier {
+    val found = LocalFoundSetting.current?.takeIf { it.item == item } ?: return this
     val requester = remember { BringIntoViewRequester() }
     val glow = remember(found) { Animatable(0f) }
     val tint = LocalBrandColors.current.highlightContainer
@@ -170,7 +170,7 @@ internal fun foundMark(item: SettingItem): Modifier {
         glow.animateTo(0f, motion(tween(FOUND_FADE_MS), reduced))
         found.done()
     }
-    return Modifier.bringIntoViewRequester(requester).drawBehind { drawRect(tint.copy(alpha = glow.value)) }
+    return bringIntoViewRequester(requester).drawBehind { drawRect(tint.copy(alpha = glow.value)) }
 }
 
 /** How long a found row stays lit, and how long it fades. */

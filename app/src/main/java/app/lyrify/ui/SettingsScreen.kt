@@ -293,7 +293,7 @@ fun SettingsScreen(
                         stringResource(SettingItem.TOUR.title),
                         tile = brand.highlightContainer,
                         onTile = brand.onHighlightContainer,
-                        modifier = foundMark(SettingItem.TOUR),
+                        modifier = Modifier.foundMark(SettingItem.TOUR),
                         first = true,
                         supporting = { Text(stringResource(R.string.tour_show_line)) },
                         onClick = {
@@ -534,7 +534,7 @@ internal fun ValueRow(item: SettingItem, value: String, first: Boolean = false, 
         stringResource(item.title),
         tile = tile,
         onTile = onTile,
-        modifier = foundMark(item),
+        modifier = Modifier.foundMark(item),
         first = first,
         supporting = { Text(value, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         onClick = onClick,
@@ -559,7 +559,7 @@ internal fun SwitchRow(
         tile = tile,
         onTile = onTile,
         first = first,
-        modifier = foundMark(item).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onSwitch),
+        modifier = Modifier.foundMark(item).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onSwitch),
         supporting = detail?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         trailing = { LyrifySwitch(checked, enabled = enabled) },
     )
@@ -569,7 +569,7 @@ internal fun SwitchRow(
 @Composable
 private fun ActionRow(item: SettingItem, first: Boolean = false, onClick: () -> Unit) {
     val (tile, onTile) = neutralTile()
-    GroupedRow(item.icon, stringResource(item.title), tile = tile, onTile = onTile, modifier = foundMark(item), first = first, onClick = onClick)
+    GroupedRow(item.icon, stringResource(item.title), tile = tile, onTile = onTile, modifier = Modifier.foundMark(item), first = first, onClick = onClick)
 }
 
 /** A grant: its icon, title and setting, then [onLabel] with a check while it is on, else a button that opens it. */
@@ -590,7 +590,7 @@ private fun GrantRow(
         stringResource(item.title),
         tile = if (on) colors.surfaceContainerHighest else colors.errorContainer,
         onTile = if (on) colors.onSurfaceVariant else colors.onErrorContainer,
-        modifier = foundMark(item),
+        modifier = Modifier.foundMark(item),
         first = first,
         supporting = { Text(stringResource(setting)) },
         trailing = {
