@@ -33,6 +33,7 @@ import app.lyrify.player.PlayerGraph
 import app.lyrify.settings.SettingsRepository
 import app.lyrify.settings.SettingsStore
 import app.lyrify.similar.SimilarWorker
+import app.lyrify.sound.SoundAnalysis
 import app.lyrify.stats.PlayEvents
 import app.lyrify.stats.PlaysQuery
 import app.lyrify.stats.StatsGraph
@@ -95,6 +96,8 @@ class LyrifyApplication : Application(), Configuration.Provider {
         Lyrify.background.launch { TagsGraph.readCoverVersions(this@LyrifyApplication) }
         // Similar artists' background lookups follow their switch in Settings (on by default).
         SimilarWorker.follow(this, Lyrify.background)
+        // So does the sound analysis, Keep this mood's (KJB 4.2): its Pause switch in Settings > Suggestions (off by default).
+        SoundAnalysis.follow(this, Lyrify.background)
     }
 }
 

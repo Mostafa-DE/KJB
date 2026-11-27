@@ -2,10 +2,12 @@ package app.lyrify.suggestions
 
 import app.lyrify.library.Library
 import app.lyrify.library.Song
+import app.lyrify.sound.SoundPoint
 import java.util.Locale
 import java.util.Optional
 import kotlin.math.E
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -13,14 +15,14 @@ import kotlin.math.sqrt
 // Keep this mood's similarity (KJB 4.2; council of 2026-11-26, version A): how alike two songs are from what KJB already
 // has on the phone, block by block. The user's own co-listening and playlists (a personalised PageRank), the playlists
 // and folders two songs share, genres (read in any case and form, the parent family, filled from MusicBrainz artist
-// genres), artists (the same, or similar on ListenBrainz), years, the script of the words, ReplayGain loudness, and an
-// empty slot for a sound model's embedding (version B), so one plugs in without a rewrite. Pure; not thread-safe: one
-// caller at a time (Suggestions holds its lock).
+// genres), artists (the same, or similar on ListenBrainz), years, the script of the words and ReplayGain loudness. And
+// version B ([SoundLikeness], KJB 4.2 sa1): how alike two songs sound, from the sound analysis (sound/), with version A
+// as a part of it. Pure; not thread-safe: one caller at a time (Suggestions holds its lock).
 
 /**
  * The blocks of [Likeness], each with its [weight] in the whole and what it counts as when it cannot tell ([unknown]):
  * below a match, so what is unknown never looks alike. Null leaves the block out for that pair: one most songs lack
- * (the script of a title without letters, loudness untagged, the embedding until a sound model fills it).
+ * (the script of a title without letters, loudness untagged).
  */
 enum class Block(val weight: Double, val unknown: Double?) {
     /** The user's own co-listening and playlists: a personalised PageRank from one song, scaled by its best. */
@@ -43,9 +45,6 @@ enum class Block(val weight: Double, val unknown: Double?) {
 
     /** ReplayGain track gain, when both songs are tagged. */
     LOUDNESS(0.08, null),
-
-    /** A sound model's embedding (version B): empty until one fills it, then the strongest block. */
-    EMBEDDING(0.40, null),
 }
 
 /**
@@ -150,8 +149,7 @@ private val FAMILIES: Map<String, String> = buildMap {
  * Version A's similarity over [library]'s songs ([Block] has the blocks): [follows] (the next-song table) and
  * [playlists] (each playlist's song paths, by its id) make the graph; [similar] (similar artists in the library, by
  * the liked artist's name) and [artistGenres] (MusicBrainz genres, by the library's artist name) fill in; [lyrics]
- * gives a song's lyrics' script when known, [loudnessDb] its ReplayGain track gain when tagged, [embedding] a sound
- * model's vector (none yet).
+ * gives a song's lyrics' script when known, [loudnessDb] its ReplayGain track gain when tagged.
  */
 @Suppress("LongParameterList")
 class Likeness(
@@ -162,7 +160,6 @@ class Likeness(
     private val artistGenres: Map<String, List<String>> = emptyMap(),
     private val lyrics: (Song) -> Script? = { null },
     private val loudnessDb: (Song) -> Float? = { null },
-    private val embedding: (Song) -> FloatArray? = { null },
 ) : Similarity {
     private val graph = Graph(follows, playlists)
     private val listsOf: Map<String, List<Int>> = buildMap<String, MutableList<Int>> {
@@ -231,7 +228,6 @@ class Likeness(
         Block.ERA -> if (a.year != null && b.year != null) max(0.0, 1 - abs(a.year - b.year).toDouble() / ERA_YEARS) else null
         Block.SCRIPT -> script(a)?.let { one -> script(b)?.let { if (it == one) 1.0 else 0.0 } }
         Block.LOUDNESS -> loudnessDb(a)?.let { one -> loudnessDb(b)?.let { max(0.0, 1 - abs(one - it) / LOUDNESS_DB) } }
-        Block.EMBEDDING -> embedding(a)?.let { one -> embedding(b)?.let { cosine(one, it) } }
     }
 
     private fun lists(a: Song, b: Song): Double {
@@ -271,6 +267,33 @@ class Likeness(
         const val SAME_FOLDER = 0.7
         const val RANKS_KEPT = 64
         const val LOAD = 0.75f
+    }
+}
+
+/** Which similarity a mood's pick came from, as its offer is logged: version A ([Likeness]) or B ([SoundLikeness]). */
+enum class SimKind { METADATA, SOUND }
+
+/**
+ * Version B: how alike two songs sound (lyrify-bench handoff/sg-research/council-mood.md), 0.45 their sound's cosine
+ * (the sound analysis's 64 dimensions; opposite counts as not alike, never below), 0.20 how close their valence and
+ * arousal are (exp(-d^2/2) over the z-scores, as the md0 mood test's sim B), and 0.35 version A ([likeness]) for what
+ * sound cannot tell (the user's own co-listening, the script of the words). A song the analysis has not reached
+ * ([sound] none) is as alike as version A says, as an unknown block drops out of A.
+ */
+class SoundLikeness(private val likeness: Likeness, private val sound: (Song) -> SoundPoint?) : Similarity {
+    override fun sim(a: Song, b: Song): Double {
+        val metadata = likeness.sim(a, b)
+        val one = sound(a) ?: return metadata
+        val other = sound(b) ?: return metadata
+        val valence = one.valence - other.valence
+        val arousal = one.arousal - other.arousal
+        return SOUND * (cosine(one.vector, other.vector) ?: 0.0) + MOOD * exp(-(valence * valence + arousal * arousal) / 2) + METADATA * metadata
+    }
+
+    private companion object {
+        const val SOUND = 0.45
+        const val MOOD = 0.20
+        const val METADATA = 0.35
     }
 }
 

@@ -390,6 +390,8 @@ data class SuggestionSettings(
     val never: List<HeldSong> = emptyList(),
     /** "Not now": songs left out of suggestions until their [HeldSong.at]. */
     val notNow: List<HeldSong> = emptyList(),
+    /** "Pause sound analysis" (KJB 4.2): the sound analysis neither downloads its models nor runs; what it did stays. */
+    val soundPaused: Boolean = false,
 )
 
 /**
@@ -584,6 +586,7 @@ object SettingsJson {
                         "adventure" to it.adventure.name,
                         "showReasons" to it.showReasons,
                         "forYouCard" to it.forYouCard,
+                        "soundPaused" to it.soundPaused,
                         "forYouHiddenUntil" to it.forYouHiddenUntil?.let(::JsonPrimitive),
                         "never" to JsonArray(it.never.map(::heldSong)),
                         "notNow" to JsonArray(it.notNow.map(::heldSong)),
@@ -710,6 +713,7 @@ object SettingsJson {
                     adventure = it.choice("adventure", d.suggestions.adventure),
                     showReasons = it.flag("showReasons", d.suggestions.showReasons),
                     forYouCard = it.flag("forYouCard", d.suggestions.forYouCard),
+                    soundPaused = it.flag("soundPaused", d.suggestions.soundPaused),
                     forYouHiddenUntil = (it["forYouHiddenUntil"] as? JsonPrimitive)?.takeUnless { at -> at.isString }?.longOrNull,
                     never = (it["never"] as? JsonArray)?.let(::heldSongs) ?: d.suggestions.never,
                     notNow = (it["notNow"] as? JsonArray)?.let(::heldSongs) ?: d.suggestions.notNow,

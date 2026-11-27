@@ -12,6 +12,7 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import app.lyrify.settings.HeldSong
 import app.lyrify.settings.Settings
+import app.lyrify.sound.SoundPoint
 import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
 import app.lyrify.stats.FakePlayLog
@@ -340,6 +341,26 @@ class SuggestionsTest {
         keeper.heard(skipped, moved.at(second.uid, now))
         assertEquals("early_skip", log.offers.single { it.song == first.song.path }.outcome)
         assertEquals("replaced", log.offers.single { it.song == third.song.path }.outcome)
+    }
+
+    @Test
+    fun `with the seed analysed, the mood's offers take turns between metadata and sound, each logged with its side`() = runBlocking {
+        val points = songs.associate { it.path to SoundPoint(floatArrayOf(1f, (it.path.length % 5).toFloat()), 0.0, 0.0) }
+        val service = Suggestions(log, { library }, { emptyMap() }, settings, null, clock = { now }, zone = { amman }, compute = Dispatchers.Unconfined, random = Random(7), sound = { points })
+        val book = queueOf(1, 2, 3).moodOn()
+        MoodKeeper(service, log, clock = { now }, random = Random(1)).follow(book)!!(book)
+        val sides = log.offers.sortedBy { it.slot }.map { it.sim }
+        assertEquals(3, sides.size)
+        assertTrue(sides.toString(), sides == listOf("sound", "metadata", "sound") || sides == listOf("metadata", "sound", "metadata"))
+    }
+
+    @Test
+    fun `with the seed not analysed, every offer is metadata's`() = runBlocking {
+        val points = songs.drop(2).associate { it.path to SoundPoint(floatArrayOf(1f), 0.0, 0.0) }
+        val service = Suggestions(log, { library }, { emptyMap() }, settings, null, clock = { now }, zone = { amman }, compute = Dispatchers.Unconfined, random = Random(7), sound = { points })
+        val book = queueOf(1, 2, 3).moodOn()
+        MoodKeeper(service, log, clock = { now }, random = Random(1)).follow(book)!!(book)
+        assertEquals(listOf("metadata", "metadata", "metadata"), log.offers.map { it.sim })
     }
 
     @Test

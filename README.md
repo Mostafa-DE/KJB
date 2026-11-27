@@ -40,6 +40,10 @@ in an app store.
   Smart shuffle (the Shuffle button's third step) mixes suggestions in, For you has 20 songs a day, and More like this
   starts from any song, album or artist. Each one says why; Not now and Never suggest this keep a song out. KJB also
   learns slowly, in the background, which artists are like the ones you play (see "What leaves your phone").
+- Keep this mood (the player's menu, or a song's): the queue goes on with songs of the same mood, learning from what
+  you keep and skip. KJB listens to each song once, on your phone, while it charges and you are not using it, to know
+  how songs sound (Settings > Suggestions shows how far it is, with a Pause switch). Its sound models download once,
+  about 21 MB, over Wi-Fi only; on a phone too slow for the larger model it uses the smaller one alone.
 - Insights (Tools > Insights): your week, month, year and all time against the time before, your top songs, artists
   and albums, when and how you listen, where you listen (speaker, headphones, Bluetooth, the car) and your top
   playlists, milestones, a monthly recap, a story to play through and pictures to share. Leave songs out of Insights
@@ -141,6 +145,8 @@ gets covers from the Cover Art Archive and archive.org.
 - While you use KJB, it asks github.com every hour if there is a new version. KJB updates and the add-ons download from
   KJB's release page on GitHub.
 - The AI add-on downloads its models once, from Qualcomm AI Hub, GitHub and Hugging Face. The AI itself runs offline.
+- Keep this mood's sound analysis downloads its models once, over Wi-Fi, from KJB's release page on GitHub. It listens
+  to your songs on your phone; nothing about them leaves it.
 - The Downloads add-on goes online for the links you share: it gets each one from that link's own site. Its
   downloader, yt-dlp, gets its updates from yt-dlp's releases on GitHub.
 - Search YouTube in Downloads sends the words you search for to YouTube, through the Downloads add-on. KJB then gets
@@ -148,8 +154,9 @@ gets covers from the Cover Art Archive and archive.org.
 - Crash reports stay on your phone: the last 10, without song names, paths or lyrics. Nothing is sent unless you share
   one.
 - No account, no ads, no analytics. ONNX Runtime's telemetry is switched off.
-- Backups hold no songs, no `.lrc` files and no Bluetooth addresses. Without a backup passphrase they hold your Huddle
-  friends and their keys as they are, so anyone with the file can read them.
+- Backups hold no songs, no `.lrc` files, no Bluetooth addresses and no sound analysis (after a restore it runs again,
+  once, while the phone charges). Without a backup passphrase they hold your Huddle friends and their keys as they
+  are, so anyone with the file can read them.
 - The app's log (logcat) holds counts, status codes and error types only: never titles, artists, paths, web addresses
   or lyrics. See "Logs".
 
@@ -261,7 +268,9 @@ echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # if ANDROID_HOME is not s
 
 Toolchain: AGP 9.4.1, Gradle 9.8.2, Kotlin 2.4.21, Compose BOM 2026.09.00, Media3 1.11.1, Glance 1.2.0,
 WorkManager 2.12.0, compileSdk 37, targetSdk 36, minSdk 30. Network requests use `HttpURLConnection`. The AI add-on
-runs on ONNX Runtime 1.30.0 with Qualcomm's QNN execution provider 2.6.0 and the QNN runtime 2.50.0.
+runs on ONNX Runtime 1.30.0 with Qualcomm's QNN execution provider 2.6.0 and the QNN runtime 2.50.0; KJB runs the same
+ONNX Runtime on the CPU for the sound analysis. Its models come from the GitHub release named by `soundModelsUrl` in
+`app/build.gradle.kts` (`-PsoundModelsUrl=` points a test build at another release).
 
 ## Logs
 
@@ -299,6 +308,10 @@ Program grant you additional permission to convey the resulting work.
   [Kyant0/taglib](https://github.com/Kyant0/taglib) (Apache 2.0).
 - Playback is [Media3](https://github.com/androidx/media); the AI add-on uses [ONNX Runtime](https://onnxruntime.ai),
   Qualcomm AI Hub's Whisper, UVR's MDX-Net and wav2vec2 models (see `NOTICE`).
+- Keep this mood's sound analysis runs [Essentia](https://essentia.upf.edu/models.html)'s Discogs-EffNet and
+  MSD-MusiCNN models with the DEAM and emoMusic heads, by the Music Technology Group, Universitat Pompeu Fabra, under
+  [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): non-commercial use only (see `NOTICE`), on
+  ONNX Runtime.
 - The Downloads add-on uses [yt-dlp](https://github.com/yt-dlp/yt-dlp) and FFmpeg.
 - Icons: Material Symbols. Font: Bricolage Grotesque (SIL Open Font License 1.1).
 

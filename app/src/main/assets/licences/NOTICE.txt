@@ -124,6 +124,25 @@ Third-party software built into the app (tags)
 - LLVM libc++ (https://libcxx.llvm.org), the Android NDK's C++ library, linked into libtaglib.so, Apache License 2.0
   with LLVM Exceptions, The LLVM Project.
 
+Third-party software built into the app (sound analysis, for Keep this mood)
+
+- ONNX Runtime 1.30.0 (com.microsoft.onnxruntime:onnxruntime-android, https://github.com/microsoft/onnxruntime), MIT
+  License, Copyright (c) Microsoft Corporation, the same build the AI add-on ships; its CPU library only. Its telemetry
+  is switched off. Its third-party notices (ThirdPartyNotices.txt at v1.30.0) ship in the app.
+- Microsoft 1DS C++ SDK (https://github.com/microsoft/cpp_client_telemetry), inside ONNX Runtime's Java library
+  (its META-INF/LICENSE-1DS), Apache License 2.0, Copyright Microsoft Corporation.
+
+Sound analysis models (downloaded by the app, not part of it)
+
+- Essentia's Discogs-EffNet (discogs-effnet-bsdynamic-1), MSD-MusiCNN (msd-musicnn-1), and the DEAM and emoMusic
+  arousal and valence heads (deam-msd-musicnn-2, emomusic-msd-musicnn-2), by the Music Technology Group, Universitat
+  Pompeu Fabra (https://essentia.upf.edu/models.html), Creative Commons Attribution-NonCommercial-ShareAlike 4.0
+  International (CC BY-NC-SA 4.0, https://creativecommons.org/licenses/by-nc-sa/4.0/; full text in the app). The
+  official ONNX files, unchanged, attached to KJB's GitHub release, from which KJB downloads them over Wi-Fi. Non-commercial
+  use only: KJB is free; a KJB that is sold would need the Music Technology Group's own licence, which it offers on
+  request. The models folder's own LICENSE file (https://essentia.upf.edu/models/LICENSE) is headed "Attribution-
+  NonCommercial-NoDerivatives 4.0" while it links the BY-NC-SA legal code; KJB changes nothing in the files either way.
+
 AI models (downloaded by the app, not part of it)
 
 - Whisper-Large-V3-Turbo by OpenAI, as quantized (w8a16) and compiled for Snapdragon NPUs by Qualcomm AI Hub

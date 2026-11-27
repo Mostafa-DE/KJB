@@ -123,6 +123,7 @@ class SettingsStoreTest {
             forYouHiddenUntil = NOW + 3_600_000,
             never = listOf(HeldSong(SongRef("/storage/emulated/0/Music/Odds/Glass Steps.mp3", 13), NOW - 86_400_000)),
             notNow = listOf(HeldSong(SongRef("/storage/emulated/0/Music/Singles/Copper Moon.mp3"), NOW + 30 * 86_400_000L)),
+            soundPaused = true,
         ),
         widget = WidgetSettings(theme = WidgetTheme.SYSTEM, transparency = 35, cover = false, controls = setOf(WidgetControl.SHUFFLE, WidgetControl.ADD)),
         camp = CampSettings(CampControl.EVERYONE, membersAdd = true, autoSend = false, lateMs = mapOf("bluetooth:Harbour Buds" to 180, "wired" to 20)),

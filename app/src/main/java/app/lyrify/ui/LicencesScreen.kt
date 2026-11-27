@@ -64,7 +64,7 @@ data class Shipped(val name: String, val parts: String, val licence: String, val
 /** KJB itself: the additional permission under GPL section 7 that ends LICENSE, then the GPL. */
 val KJB_LICENCE: Shipped = Shipped("KJB", "This app", "GPL 3.0", "KJB contributors", listOf("kjb-additional-permission.txt", "gpl-3.0.txt"))
 
-/** Third-party software in the APK. */
+/** Third-party software in the APK, and the models KJB downloads for the sound analysis (not in the APK, CC BY-NC-SA). */
 val THIRD_PARTY: List<Shipped> = listOf(
     Shipped(
         "AndroidX",
@@ -143,6 +143,17 @@ val THIRD_PARTY: List<Shipped> = listOf(
     Shipped("Material Symbols", "The app's icons", APACHE, "Google LLC", listOf(APACHE_TEXT)),
     Shipped("Bricolage Grotesque", "The app's title font", "OFL 1.1", "The Bricolage Grotesque Project Authors", listOf("ofl-1.1.txt")),
     Shipped("Roboto Flex", "The app's text font", "OFL 1.1", "The Roboto Flex Project Authors", listOf("ofl-1.1-roboto-flex.txt")),
+    Shipped(
+        "ONNX Runtime for sound analysis",
+        "com.microsoft.onnxruntime: onnxruntime-android 1.30.0 (libonnxruntime.so, libonnxruntime4j_jni.so), with its third-party notices",
+        "MIT", "Microsoft Corporation", listOf("mit-onnxruntime.txt", "onnxruntime-notices.txt"),
+    ),
+    Shipped("Microsoft 1DS SDK for sound analysis", "Inside ONNX Runtime's Java library (META-INF/LICENSE-1DS)", APACHE, "Microsoft Corporation", listOf(APACHE_TEXT)),
+    Shipped(
+        "Essentia sound models",
+        "Discogs-EffNet, MSD-MusiCNN and the DEAM and emoMusic heads, downloaded once for the sound analysis, not in the APK",
+        "CC BY-NC-SA 4.0", "Music Technology Group, Universitat Pompeu Fabra", listOf("cc-by-nc-sa-4.0.txt"),
+    ),
 )
 
 /**

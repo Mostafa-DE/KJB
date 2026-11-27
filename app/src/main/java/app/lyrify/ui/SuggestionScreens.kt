@@ -60,6 +60,7 @@ import app.lyrify.player.SourceKind
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsSection
 import app.lyrify.settings.SuggestionSettings
+import app.lyrify.sound.SoundAnalysis
 import app.lyrify.suggestions.Basis
 import app.lyrify.suggestions.HealthNow
 import app.lyrify.suggestions.MoreLike
@@ -371,7 +372,10 @@ internal fun MoreLikeButton(onClick: () -> Unit) {
 
 // Settings
 
-/** Settings > Suggestions, after Playback: Autoplay, where Smart shuffle is, How adventurous, Show reasons, the never list and Suggestions health. */
+/**
+ * Settings > Suggestions, after Playback: Autoplay, where Smart shuffle is, How adventurous, Show reasons, the sound
+ * analysis's progress with its Pause switch (KJB 4.2), the never list and Suggestions health.
+ */
 internal fun LazyListScope.suggestionSettings(sections: SettingsSections, onOpen: (Page) -> Unit) {
     item(key = SettingsSection.SUGGESTIONS.name, contentType = "section") {
         SettingsSectionCard(SettingsSection.SUGGESTIONS, sections) { SuggestionSettingsRows(onOpen) }
@@ -394,6 +398,15 @@ private fun SuggestionSettingsRows(onOpen: (Page) -> Unit) {
             Text(mixWords(settings.adventure), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
         SwitchRow(R.drawable.ic_explore, R.string.set_reasons, stringResource(R.string.set_reasons_detail), settings.showReasons) { on -> change { it.copy(showReasons = on) } }
+        val context = LocalContext.current
+        val sound by produceState<Pair<Int, Int>?>(null) { value = SoundAnalysis.progress(context) }
+        val number = remember { NumberFormat.getIntegerInstance() }
+        SwitchRow(
+            R.drawable.ic_graphic_eq,
+            R.string.set_sound_pause,
+            sound?.let { (done, all) -> pluralStringResource(R.plurals.set_sound_progress, all, number.format(done), number.format(all)) } ?: stringResource(R.string.set_sound_counting),
+            settings.soundPaused,
+        ) { on -> change { it.copy(soundPaused = on) } }
         val now = System.currentTimeMillis()
         val snoozed = settings.notNow.count { it.at > now }
         val never = settings.never.size

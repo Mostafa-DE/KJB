@@ -457,5 +457,12 @@
                 android:value="androidx.startup"
                 tools:node="remove" />
         </provider>
+
+        <!-- onnxruntime-android's ContentProvider that starts its 1DS telemetry client: removed, as in the AI add-on, and
+             telemetry is also switched off in code (sound/Sound.kt). ONNX Runtime runs the sound analysis (sound/). -->
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+            tools:node="remove" />
     </application>
 </manifest>

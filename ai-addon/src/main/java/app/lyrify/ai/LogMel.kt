@@ -2,8 +2,6 @@ package app.lyrify.ai
 
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.exp
-import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
@@ -67,63 +65,5 @@ class LogMel(val nMels: Int = N_MELS) {
         const val N_FRAMES = N_SAMPLES / HOP
         const val N_BINS = N_FFT / 2 + 1
         private const val MEL_FLOOR = 1e-10
-    }
-}
-
-/**
- * transformers' `mel_filter_bank(num_frequency_bins=201, num_mel_filters=nMels, min_frequency=0, max_frequency=8000,
- * sampling_rate=16000, norm="slaney", mel_scale="slaney")`, stored sparsely (each triangle covers a few bins).
- */
-class MelFilters(nMels: Int, nFft: Int, sampleRate: Int) {
-    private val first = IntArray(nMels)
-    private val weights: Array<DoubleArray>
-
-    init {
-        val bins = nFft / 2 + 1
-        val melMax = hertzToMel(sampleRate / 2.0)
-        val melFreqs = linspace(hertzToMel(0.0), melMax, nMels + 2)
-        val filterFreqs = DoubleArray(nMels + 2) { melToHertz(melFreqs[it]) }
-        val fftFreqs = linspace(0.0, (sampleRate / 2).toDouble(), bins)
-        weights = Array(nMels) { m ->
-            val dense = DoubleArray(bins) { k ->
-                val down = (fftFreqs[k] - filterFreqs[m]) / (filterFreqs[m + 1] - filterFreqs[m])
-                val up = (filterFreqs[m + 2] - fftFreqs[k]) / (filterFreqs[m + 2] - filterFreqs[m + 1])
-                max(0.0, min(down, up)) * 2.0 / (filterFreqs[m + 2] - filterFreqs[m])
-            }
-            val lo = dense.indexOfFirst { it > 0.0 }.let { if (it < 0) 0 else it }
-            val hi = dense.indexOfLast { it > 0.0 }
-            first[m] = lo
-            if (hi < lo) DoubleArray(0) else dense.copyOfRange(lo, hi + 1)
-        }
-    }
-
-    /** The full weight of filter [m] at FFT bin [k] (0 outside its triangle). */
-    fun weight(m: Int, k: Int): Double = weights[m].getOrElse(k - first[m]) { 0.0 }
-
-    fun apply(m: Int, power: DoubleArray): Double {
-        val w = weights[m]
-        val lo = first[m]
-        var sum = 0.0
-        for (i in w.indices) sum += w[i] * power[lo + i]
-        return sum
-    }
-
-    companion object {
-        private const val MIN_LOG_HERTZ = 1000.0
-        private const val MIN_LOG_MEL = 15.0
-        /** Mels per natural-log unit of Hz above 1 kHz. */
-        private val LOG_STEP = 27.0 / ln(6.4)
-
-        fun hertzToMel(hz: Double): Double =
-            if (hz >= MIN_LOG_HERTZ) MIN_LOG_MEL + ln(hz / MIN_LOG_HERTZ) * LOG_STEP else 3.0 * hz / 200.0
-
-        fun melToHertz(mel: Double): Double =
-            if (mel >= MIN_LOG_MEL) MIN_LOG_HERTZ * exp((mel - MIN_LOG_MEL) / LOG_STEP) else 200.0 * mel / 3.0
-
-        /** numpy.linspace: start + i * step, with the last value exactly [stop]. */
-        fun linspace(start: Double, stop: Double, n: Int): DoubleArray {
-            val step = (stop - start) / (n - 1)
-            return DoubleArray(n) { if (it == n - 1) stop else start + it * step }
-        }
     }
 }
