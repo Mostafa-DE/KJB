@@ -246,8 +246,14 @@ class HuddleStoreTest {
 
     @Test
     fun `the section holds no name, title, note, mailbox or key in the clear`() = runBlocking {
+        // A fixed seed, so the salt and the box (random base64) are the same each run: a short name like "Kai" turned up in
+        // them now and then by chance (INT13), while a name sealed in the clear shows on every run.
+        val random = SecureRandom.getInstance("SHA1PRNG").apply { setSeed(7L) }
         val key = HuddleBackup.newKey("correct horse".toCharArray(), random, rounds = 1_000)
         val section = HuddleBackup.seal(full.copy(backupKey = key), history(cards, plays), random)!!
+        val again = SecureRandom.getInstance("SHA1PRNG").apply { setSeed(7L) }
+        val sameKey = HuddleBackup.newKey("correct horse".toCharArray(), again, rounds = 1_000)
+        assertEquals("the same seed seals the same section", section, HuddleBackup.seal(full.copy(backupKey = sameKey), history(cards, plays), again))
         listOf("Wren", "Juniper", "Kai", "out-f1", "in-f1", "ok-f1", "ik-f1", "private-key-1", "owner-id-1", key.key, "correct horse", "Paper Lantern", "Kit Calloway", "Sunday drive", "for the coast", "for the drive")
             .forEach { assertFalse(it, section.contains(it)) }
     }
