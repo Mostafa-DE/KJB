@@ -76,7 +76,10 @@ import app.lyrify.R
 import app.lyrify.data.LedgerEntry
 import app.lyrify.player.PlayerUi
 import app.lyrify.settings.LibrarySettings
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // The lyrics' own text menu (user feedback 2026-11-25, items 94 and 123): selected lyrics get your phone's text menu,
 // Copy, Share, Select all and its translator (Android's PROCESS_TEXT, offered when a translator app is installed;
@@ -100,7 +103,7 @@ private data class Quote(val words: String, val path: String, val title: String,
  * lyrics ([entry], the song's ledger entry, finds the words as "As text" does). Not [enabled]: nothing to select (the
  * panel turning away). The edges dissolve when [fade]s, as the synced lines' do. A [held] synced line opens where its
  * words showed, with the held word selected; then the text is done ([onDone]) once nothing is selected and no Quote is
- * open, or on a tap. TalkBack: Quote and Copy all lyrics are actions of the text.
+ * open, on a tap, or when the next song's lyrics come. TalkBack: Quote and Copy all lyrics are actions of the text.
  */
 @Composable
 internal fun SelectableLyrics(
@@ -138,15 +141,18 @@ internal fun SelectableLyrics(
         val from = minOf(text.selectionStart, text.selectionEnd).coerceAtLeast(0)
         quoteOf(text.text.subSequence(from, maxOf(text.selectionStart, text.selectionEnd).coerceAtLeast(from)))?.also { quote = Quote(it, path, title, artist) } != null
     }
+    // The menu closing ends a held line's text, and this scope with it: started at once, the words are copied all the same.
     val copyAll by rememberUpdatedState {
-        scope.launch {
-            val all = lyricsTextOf(context, path, title, artist, entry)
-            if (all == null) {
-                toasts.say(resources, Shared.NoLyrics)
-            } else {
-                copy(context.applicationContext, resources.getString(R.string.lyrics_copy_all), all)
-                // Android 13 and later show their own note when something is copied.
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) toasts.say(resources, R.string.lyrics_copied)
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) {
+                val all = lyricsTextOf(context, path, title, artist, entry)
+                if (all == null) {
+                    toasts.say(resources, Shared.NoLyrics)
+                } else {
+                    copy(context.applicationContext, resources.getString(R.string.lyrics_copy_all), all)
+                    // Android 13 and later show their own note when something is copied.
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) toasts.say(resources, R.string.lyrics_copied)
+                }
             }
         }
     }
@@ -241,6 +247,8 @@ internal fun SelectableLyrics(
             }
             val words = lines.joinToString("\n")
             if (text.text.toString() != words) {
+                // The next song's lyrics: a held line's text is done, after Quote's card if one is open over it.
+                if (held != null && text.text.isNotEmpty() && quote == null) scroll.post { done?.invoke() }
                 val gapPx = with(density) { gap.roundToPx() }
                 val spans = SpannableString(words)
                 var start = 0

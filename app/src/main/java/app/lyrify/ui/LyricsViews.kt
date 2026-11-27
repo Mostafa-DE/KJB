@@ -367,8 +367,8 @@ fun followed(follow: LyricsFollow, from: LinePlace, to: Int, lines: List<LrcLine
  * word; word times in the file are not shown. Each line fades to its colour. The list follows the song with a smooth
  * scroll that keeps the line playing at the frame's anchor ([followLine]): after a seek or a tap on a line at once, but
  * never while a finger is on it, and for [LEAVE_ALONE_MS] after the user scrolls ([LyricsFollow]). With reduced motion
- * the list moves at once and the colours switch. With the song [ui] plays (the player, full lyrics; not the lock screen),
- * a hold on a line selects its words: the lines become text in place ([SelectableLyrics], [entry] for Copy all lyrics),
+ * the list moves at once and the colours switch. With the song [ui] plays (the player, full lyrics; null on the lock
+ * screen, where nothing is selected), a hold on a line selects its words: the lines become text in place ([SelectableLyrics], [entry] for Copy all lyrics),
  * the word held selected with your phone's text menu, still until nothing is selected; a tap still goes to a line.
  */
 @Composable
@@ -379,8 +379,8 @@ fun SyncedLyrics(
     style: TextStyle,
     frame: LyricsFrame,
     tones: LineTones = themeTones(),
-    ui: PlayerUi? = null,
-    entry: LedgerEntry? = null,
+    ui: PlayerUi?,
+    entry: LedgerEntry?,
     onLine: (LrcLine) -> Unit,
 ) {
     val look = rememberLyricsLook()
@@ -395,8 +395,9 @@ fun SyncedLyrics(
     val taps = remember { Kept(true) }
     // Where the last finger landed on the lines, for the word a hold selects; null once it lifts.
     val landed = remember { Kept<Offset?>(null) }
-    // The line held to select its words; null while the lines follow the song.
-    var held by remember(lines) { mutableStateOf<HeldLine?>(null) }
+    // The line held to select its words; null while the lines follow the song. The next song's lines end it
+    // ([SelectableLyrics]), after Quote's card if one is open.
+    var held by remember { mutableStateOf<HeldLine?>(null) }
     val holding = rememberUpdatedState(held != null)
     BoxWithConstraints(
         Modifier
@@ -718,7 +719,7 @@ fun FullLyricsView() {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val padding = PaddingValues(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 120.dp)
                 when (lyrics) {
-                    is PanelLyrics.Synced -> SyncedLyrics(lyrics.lines, ui.positionAt(now), enabled = true, FullLine, FullFrame) { line ->
+                    is PanelLyrics.Synced -> SyncedLyrics(lyrics.lines, ui.positionAt(now), enabled = true, FullLine, FullFrame, ui = ui, entry = LocalLyrics.current.ledger.entries[path]) { line ->
                         val tap = lineTap(line, ui.playing)
                         connection.seekTo(tap.seekMs)
                         if (tap.play) connection.play()
