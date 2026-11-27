@@ -233,7 +233,7 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
                         stringResource(R.string.suggest_weekly),
                         R.drawable.ic_calendar_month,
                         when {
-                            mix.made != today -> stringResource(R.string.suggest_weekly_played, mix.played, mix.picks.size)
+                            mix.made != today -> pluralStringResource(R.plurals.suggest_weekly_played, mix.picks.size, mix.played, mix.picks.size)
                             mix.quiet -> stringResource(R.string.suggest_weekly_quiet_tile)
                             else -> pluralStringResource(R.plurals.suggest_weekly_new, mix.picks.size, mix.picks.size)
                         },
@@ -555,7 +555,7 @@ private fun WeeklyMixPage(ui: LibraryUi, library: Library) {
                 EmptyState(
                     EmptyArt.Icon(R.drawable.ic_calendar_month),
                     stringResource(R.string.suggest_weekly_first_title, weekdayText(weekly.next)),
-                    text = stringResource(R.string.suggest_weekly_first_text, WEEKLY_FIRST_PLAYS, weekly.plays),
+                    text = pluralStringResource(R.plurals.suggest_weekly_first_text, WEEKLY_FIRST_PLAYS, WEEKLY_FIRST_PLAYS, weekly.plays),
                 )
             }
             null -> Unit
@@ -606,7 +606,7 @@ private fun OnRepeatPage(ui: LibraryUi, library: Library) {
                 EmptyState(
                     EmptyArt.Icon(R.drawable.ic_repeat),
                     stringResource(R.string.suggest_on_repeat_waiting_title),
-                    text = stringResource(R.string.suggest_on_repeat_waiting_text, ON_REPEAT_FROM, repeat.songs.size),
+                    text = pluralStringResource(R.plurals.suggest_on_repeat_waiting_text, ON_REPEAT_FROM, ON_REPEAT_FROM, repeat.songs.size),
                 )
             }
             else -> item(key = "empty", contentType = "empty") {

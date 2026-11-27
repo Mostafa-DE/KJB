@@ -116,7 +116,10 @@
         <item quantity="other">New today, %d songs</item>
     </plurals>
     <string name="suggest_weekly_quiet_tile">A quiet week: older favourites</string>
-    <string name="suggest_weekly_played">%1$d of %2$d played</string>
+    <plurals name="suggest_weekly_played">
+        <item quantity="one">%1$d of %2$d played</item>
+        <item quantity="other">%1$d of %2$d played</item>
+    </plurals>
     <string name="suggest_weekly_first">Your first one comes %1$s</string>
     <string name="suggest_hidden_till_next_mix">Hidden until the next mix</string>
     <string name="suggest_on_repeat">On Repeat</string>
@@ -129,12 +132,18 @@
     <string name="suggest_weekly_note">New every %1$s. About half songs you know well, half to rediscover or new to you. Made on this phone from your plays.</string>
     <string name="suggest_weekly_quiet_note">A quiet week. Last week had few plays, so this mix leans on songs you loved before.</string>
     <string name="suggest_weekly_first_title">Your first weekly mix comes %1$s</string>
-    <string name="suggest_weekly_first_text">Play about %1$d songs before then, and KJB makes a mix from what you play: songs you know, and some to discover. %2$d so far.</string>
+    <plurals name="suggest_weekly_first_text">
+        <item quantity="one">Play about %1$d song before then, and KJB makes a mix from what you play: songs you know, and some to discover. %2$d so far.</item>
+        <item quantity="other">Play about %1$d songs before then, and KJB makes a mix from what you play: songs you know, and some to discover. %2$d so far.</item>
+    </plurals>
 
     <!-- On Repeat's page. -->
     <string name="suggest_on_repeat_note">Songs played 3 times or more in the last 30 days, most played first. Updated every day.</string>
     <string name="suggest_on_repeat_waiting_title">Not much on repeat yet</string>
-    <string name="suggest_on_repeat_waiting_text">Songs you play 3 times or more in 30 days gather here. On Repeat fills up from %1$d songs. %2$d so far.</string>
+    <plurals name="suggest_on_repeat_waiting_text">
+        <item quantity="one">Songs you play 3 times or more in 30 days gather here. On Repeat fills up from %1$d song. %2$d so far.</item>
+        <item quantity="other">Songs you play 3 times or more in 30 days gather here. On Repeat fills up from %1$d songs. %2$d so far.</item>
+    </plurals>
     <string name="suggest_on_repeat_none_title">Nothing played lately</string>
     <string name="suggest_on_repeat_none_text">Nothing was played in the last 30 days. Your all-time most played songs are in Most played.</string>
     <string name="suggest_open_most_played">Open Most played</string>
