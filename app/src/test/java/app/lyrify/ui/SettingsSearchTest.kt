@@ -98,4 +98,21 @@ class SettingsSearchTest {
         assertEquals(listOf(SettingItem.SOUND_PAUSE), findSettings("sound", rows))
         assertEquals(listOf(SettingItem.HUDDLE_ASK), findSettings("ask", rows))
     }
+
+    @Test
+    fun `the Weekly mix's rows are found by their titles and lines, its day by its title, and its day and note only while the mix is on`() {
+        val weekly = listOf(SettingItem.WEEKLY_MIX, SettingItem.WEEKLY_DAY, SettingItem.WEEKLY_NOTIFY)
+        weekly.forEach { assertEquals(it.name, SettingsSection.SUGGESTIONS, it.section) }
+        assertEquals(listOf(R.string.set_weekly, R.string.set_weekly_day, R.string.set_weekly_notify), weekly.map { it.title })
+        assertEquals(listOf(R.string.set_weekly_detail, null, R.string.set_weekly_notify_detail), weekly.map { it.words })
+        val rows = listOf(
+            text(SettingItem.WEEKLY_MIX, "Weekly mix", "A new mix of 30 songs each week", section = "Suggestions"),
+            text(SettingItem.WEEKLY_DAY, "Mix day", section = "Suggestions"),
+            text(SettingItem.WEEKLY_NOTIFY, "Tell me when it's ready", "One quiet notification on the mix day", section = "Suggestions"),
+        )
+        assertEquals(weekly, findSettings("mix", rows))
+        assertEquals(listOf(SettingItem.WEEKLY_NOTIFY), findSettings("notification", rows))
+        // Mix day and Tell me when it's ready are drawn only while the Weekly mix is on, so search lists them only then.
+        assertTrue(File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText().contains("SettingItem.WEEKLY_DAY, SettingItem.WEEKLY_NOTIFY -> settings.suggestions.weeklyMix"))
+    }
 }
