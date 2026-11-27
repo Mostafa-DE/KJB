@@ -179,6 +179,21 @@ class PlayStats(
     }
 
     /**
+     * On Repeat from Insights' copy of the plays heard here, as a period's Most played counts them: the days before
+     * today's in [zone], so it is the same all day.
+     */
+    override suspend fun onRepeat(now: Long, zone: ZoneId): OnRepeat {
+        val heard = logs()?.plays.orEmpty()
+        return withContext(compute) {
+            val today = dateOf(now, zone)
+            val from = startOf(today.minusDays(ON_REPEAT_DAYS), zone)
+            val until = startOf(today, zone)
+            val played = listeningOf(songPlaysOf(heard.filter { it.startedAt in from until until }), library()).songs.filterNot { it.item.isPodcast }
+            OnRepeat(played.filter { it.plays >= ON_REPEAT_MIN_PLAYS }.take(ON_REPEAT_MAX).map(::songPlays), played.any { it.plays > 0 })
+        }
+    }
+
+    /**
      * Each song's totals for Most played and Recently played: all time, the log's own (an import's plays too); from
      * [since] on, those Insights count, from their copy of the plays heard here (an import's and the skips left out).
      */

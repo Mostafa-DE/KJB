@@ -25,9 +25,25 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import java.time.ZoneId
 
 /** One song's plays: how many, the last one (wall-clock millis), and how long it was heard in all. */
 data class SongPlays(val song: SongRef, val count: Int, val lastPlayedAt: Long?, val heardMs: Long)
+
+/**
+ * On Repeat (KJB 4.2): its [songs], each played [ON_REPEAT_MIN_PLAYS] times or more in the [ON_REPEAT_DAYS] days before
+ * today, the most played first, at most [ON_REPEAT_MAX]; and whether anything was [played] in those days. The same all
+ * day: today's plays count from tomorrow.
+ */
+data class OnRepeat(val songs: List<SongPlays>, val played: Boolean) {
+    /** On Repeat shows from [ON_REPEAT_FROM] songs; until then it counts up. */
+    val ready: Boolean get() = songs.size >= ON_REPEAT_FROM
+}
+
+const val ON_REPEAT_DAYS: Long = 30
+const val ON_REPEAT_MIN_PLAYS: Int = 3
+const val ON_REPEAT_FROM: Int = 5
+const val ON_REPEAT_MAX: Int = 25
 
 /**
  * What the library asks of the play counter: the "Most played" and "Recently played" lists and Song info's plays line.
@@ -48,6 +64,9 @@ interface PlaysQuery {
      * where a counter keeps no plays per song.
      */
     suspend fun everySong(): Map<String, SongPlays> = emptyMap()
+
+    /** On Repeat as of [now], by the days of the phone's calendar ([zone]); none where a counter keeps no plays by date. */
+    suspend fun onRepeat(now: Long, zone: ZoneId): OnRepeat = OnRepeat(emptyList(), played = false)
 }
 
 /** No song has been played: tests. */

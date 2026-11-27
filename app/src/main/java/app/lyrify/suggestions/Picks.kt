@@ -428,6 +428,15 @@ fun forYou(taste: Taste, library: Library, mix: Mix, avoid: Set<String>, random:
 
 const val FOR_YOU_SONGS: Int = 20
 
+/** The weekly mix's songs (KJB 4.2). */
+const val WEEKLY_SONGS: Int = 30
+
+/** The first weekly mix comes once this many plays counted before its day. */
+const val WEEKLY_FIRST_PLAYS: Int = 20
+
+/** A week with fewer plays than this is quiet: the next mix leans on the songs loved before. */
+const val QUIET_WEEK_PLAYS: Int = 5
+
 /** Autoplay leans this much more toward a song by an artist of the queue, and [LIKE_GENRE] toward one of its genres. */
 private const val LIKE_ARTIST = 2.0
 private const val LIKE_GENRE = 1.0

@@ -16,6 +16,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.time.DayOfWeek
 import java.time.YearMonth
 import org.junit.rules.TemporaryFolder
 import java.io.File
@@ -124,6 +125,10 @@ class SettingsStoreTest {
             never = listOf(HeldSong(SongRef("/storage/emulated/0/Music/Odds/Glass Steps.mp3", 13), NOW - 86_400_000)),
             notNow = listOf(HeldSong(SongRef("/storage/emulated/0/Music/Singles/Copper Moon.mp3"), NOW + 30 * 86_400_000L)),
             soundPaused = true,
+            weeklyMix = false,
+            weeklyDay = DayOfWeek.THURSDAY,
+            weeklyNotify = true,
+            weeklyHiddenUntil = NOW + 7 * 86_400_000L,
         ),
         widget = WidgetSettings(theme = WidgetTheme.SYSTEM, transparency = 35, cover = false, controls = setOf(WidgetControl.SHUFFLE, WidgetControl.ADD)),
         camp = CampSettings(CampControl.EVERYONE, membersAdd = true, autoSend = false, lateMs = mapOf("bluetooth:Harbour Buds" to 180, "wired" to 20)),
@@ -768,6 +773,15 @@ class SettingsStoreTest {
         assertEquals(SuggestionSettings(), SettingsJson.decode("""{"version":4,"playback":{"headsetButtons":false}}""")?.suggestions)
         val phone = Settings(suggestions = SuggestionSettings(autoplay = false, adventure = Adventure.FAMILIAR))
         assertEquals(phone.suggestions, SettingsJson.decode("""{"playback":{}}""", phone)?.suggestions)
+    }
+
+    @Test
+    fun `the weekly mix is on, made on Monday and silent at first, and a day it cannot read stays Monday`() {
+        val fresh = SuggestionSettings()
+        assertEquals(listOf(true, false, null), listOf(fresh.weeklyMix, fresh.weeklyNotify, fresh.weeklyHiddenUntil))
+        assertEquals(DayOfWeek.MONDAY, fresh.weeklyDay)
+        val read = SettingsJson.decode("""{"suggestions":{"weeklyDay":"FUNDAY","weeklyNotify":"yes","weeklyHiddenUntil":"later"}}""")?.suggestions
+        assertEquals(fresh, read)
     }
 
     // The widget (4.1.1)
