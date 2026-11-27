@@ -56,8 +56,8 @@ youtubedlAndroid = "0.18.1"
 # it there, as the phone's SQLite runs it in PlaysDbDeviceTest. 3.50.3.0 (Maven Central, 2025-07).
 sqliteJdbc = "3.50.3.0"
 # Robolectric for the unit tests that draw a real screen on the laptop (fx1: the index strip as the phone lays it out
-# and as touches reach it). 4.17, the version already used on this machine.
-robolectric = "4.17"
+# and as touches reach it). 4.18.1, the latest stable on Maven Central on 2026-11-27 (lint's NewerVersionAvailable).
+robolectric = "4.18.1"
 # Huddle's live link (huddle/HuddleSocket.kt, KJB 4.2 spec 1): OkHttp's WebSocket client, 5.5.1, the latest stable on
 # Maven Central (2026-10-22). The rest of Huddle stays on HttpURLConnection. MockWebServer 3 (no JUnit dependency), the
 # same release, stands in for huddle-server's /ws in the app's unit tests.
