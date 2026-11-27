@@ -57,6 +57,10 @@ in an app store.
   KJB's Huddle server locked, so only your friends' phones can read it (see "What leaves your phone").
 - Send a song's own file too, 150 MB at most: it comes to your friend's KJB in the background and is saved in their
   kjb music folder (Music/kjb when they have none). Settings > Huddle can keep those downloads to Wi-Fi.
+- When KJB is closed, a notification tells you a friend sent you a song, asks for one again or started a Camp (Join or
+  Not now). Your phone is woken with an empty message, and KJB then fetches what came, locked, from its own server.
+  Three notification channels (Camp invites, Songs from friends, Sending and receiving songs) can each be turned off
+  in your phone's settings.
 
 **Lyrics**
 
@@ -128,6 +132,10 @@ gets covers from the Cover Art Archive and archive.org.
   your friends' KJB it is you (so a friend's new invite never makes them a friend twice), and any song you invite with.
 - A song file you send is locked on your phone with a key only your friends get, kept on KJB's storage for 3 days at
   most, and deleted once your friends have it. The storage sees its size, never the song.
+- KJB uses Google's Firebase to wake your phone when a friend sends you something. Google delivers an empty wake-up and
+  sees that one came, never from whom or what: KJB then fetches the message from its own server, locked. Your
+  friends' KJB knows your phone's Firebase address, locked, and gets a new one when a friend leaves. Without Google
+  Play services there are no wake-ups; KJB gets what came when you open it.
 - While you use KJB, it asks github.com every hour if there is a new version. KJB updates and the add-ons download from
   KJB's release page on GitHub.
 - The AI add-on downloads its models once, from Qualcomm AI Hub, GitHub and Hugging Face. The AI itself runs offline.
@@ -157,6 +165,7 @@ gets covers from the Cover Art Archive and archive.org.
 | Internet, network state | LRCLIB, Covers & tags, similar artists, Huddle, the hourly update check, and downloading updates and add-ons from GitHub. Network state also tells Downloads whether a VPN is on | Granted at install |
 | Use the add-ons | So KJB can talk to KJB AI and KJB Downloads. Android grants it only to apps signed with KJB's key | Granted at install |
 | Foreground services, wake lock | Playing music with the screen off; the overnight AI run, the model download and Downloads | Granted at install |
+| Notifications | A friend's song or Camp invite while KJB is closed, songs sent between friends, and the progress of the AI and Downloads | Asked once when your first friend joins, and when the AI or a download starts |
 | Companion device presence | "Start when connected": Android tells KJB when a Bluetooth device you picked connects | Granted at install; does nothing until you pick a device |
 | Run at startup | WorkManager reschedules the AI run, the download and the similar artists' lookups after a restart | Granted at install |
 
@@ -243,6 +252,10 @@ echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # if ANDROID_HOME is not s
 - Unit test coverage: `./gradlew createDebugUnitTestCoverageReport`, then open
   `app/build/reports/coverage/test/debug/index.html`.
 - Huddle's server is in `huddle-server/`, a TypeScript app with its own README; no APK needs it to build.
+- Huddle's wake-ups need Firebase's values in `local.properties`, which is never committed: `kjb.firebase.appId`,
+  `kjb.firebase.projectId`, `kjb.firebase.apiKey` and `kjb.firebase.senderId`, copied from the Firebase project's
+  `google-services.json` (`mobilesdk_app_id`, `project_id`, `current_key`, `project_number`). A debug build uses
+  `kjb.firebase.debug.*` (the `app.lyrify.debug` app's) where set. Without them KJB builds and runs with no wake-ups.
 
 Toolchain: AGP 9.4.1, Gradle 9.8.2, Kotlin 2.4.21, Compose BOM 2026.09.00, Media3 1.11.1, Glance 1.2.0,
 WorkManager 2.12.0, compileSdk 37, targetSdk 36, minSdk 30. Network requests use `HttpURLConnection`. The AI add-on

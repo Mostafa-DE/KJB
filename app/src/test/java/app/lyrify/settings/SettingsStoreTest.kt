@@ -374,6 +374,16 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun `Huddle's ask for notifications is remembered, and a file from before 4_2 has not asked`() {
+        fun nav(json: String) = SettingsJson.decode("""{"nav":$json}""")?.nav
+
+        assertTrue(nav("""{"huddleNotificationsAsked":true}""")?.huddleNotificationsAsked == true)
+        assertFalse(nav("""{"lastTab":"TOOLS"}""")?.huddleNotificationsAsked ?: true)
+        val asked = Settings(nav = NavSettings(huddleNotificationsAsked = true))
+        assertTrue(SettingsJson.decode(SettingsJson.encode(asked))!!.nav.huddleNotificationsAsked)
+    }
+
+    @Test
     fun `the month whose recap card was opened or closed reads back, none from a file before Insights or a damaged one`() {
         fun nav(json: String) = SettingsJson.decode("""{"nav":$json}""")?.nav
 

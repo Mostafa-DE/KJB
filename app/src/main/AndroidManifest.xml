@@ -421,6 +421,29 @@
                 android:resource="@xml/share_paths" />
         </provider>
 
+        <!-- huddle: wake-ups (huddle/HuddlePush.kt, KJB 4.2 spec 4). Firebase starts in KJB's own code, from BuildConfig, once
+             Huddle has a friend or a wake-up comes: no FirebaseInitProvider at every process start, and no address made
+             by itself (auto-init off: KJB asks for it with a friend, and again each time it comes to the front). The
+             service gets Google's empty wake-ups and new addresses; Not now on
+             a Camp invite comes through KJB's own pending intent. Neither is exported. -->
+        <provider
+            android:name="com.google.firebase.provider.FirebaseInitProvider"
+            android:authorities="${applicationId}.firebaseinitprovider"
+            tools:node="remove" />
+        <meta-data
+            android:name="firebase_messaging_auto_init_enabled"
+            android:value="false" />
+        <service
+            android:name=".huddle.HuddlePushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <receiver
+            android:name=".huddle.CampNotNowReceiver"
+            android:exported="false" />
+
         <!-- WorkManager starts on its first use (LyrifyApplication is its Configuration.Provider), off the main thread
              when that is the similar artists' schedule, instead of on the main thread before every process start's
              first line of KJB (PW1). The other initializers stay. -->

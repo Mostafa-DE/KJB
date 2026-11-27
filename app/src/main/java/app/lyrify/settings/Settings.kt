@@ -308,6 +308,11 @@ data class NavSettings(
     val notificationsDenied: Boolean = false,
     /** How often a request for notifications came back no: the second no is for good. */
     val notificationDenials: Int = 0,
+    /**
+     * Android 13's question for notifications was asked for Huddle (KJB 4.2, huddle/HuddlePush.kt): once, when the first
+     * friend joins, or at the first start of 4.2 with friends. Missing in older files, so it reads false.
+     */
+    val huddleNotificationsAsked: Boolean = false,
     /** Settings' sections the user opened (true) or closed (false) by tapping their titles; the others are as at first. */
     val settingsSections: Map<SettingsSection, Boolean> = emptyMap(),
     /** The month whose recap card the user opened or closed (Insights, KJB 3.2): the start screen shows it no more. */
@@ -549,6 +554,7 @@ object SettingsJson {
                         "tourSeen" to it.tourSeen,
                         "notificationsDenied" to it.notificationsDenied,
                         "notificationDenials" to it.notificationDenials,
+                        "huddleNotificationsAsked" to it.huddleNotificationsAsked,
                         "settingsSections" to JsonObject(it.settingsSections.entries.associate { (section, open) -> section.name to JsonPrimitive(open) }),
                         "recapSeen" to it.recapSeen?.toString(),
                     )
@@ -682,6 +688,7 @@ object SettingsJson {
                     tourSeen = it.flag("tourSeen", d.nav.tourSeen),
                     notificationsDenied = it.flag("notificationsDenied", d.nav.notificationsDenied),
                     notificationDenials = it.number("notificationDenials", d.nav.notificationDenials) { count -> count >= 0 },
+                    huddleNotificationsAsked = it.flag("huddleNotificationsAsked", d.nav.huddleNotificationsAsked),
                     settingsSections = (it["settingsSections"] as? JsonObject)?.let(::settingsSections) ?: d.nav.settingsSections,
                     recapSeen = it["recapSeen"]?.text()?.let { month -> runCatching { YearMonth.parse(month) }.getOrNull() } ?: d.nav.recapSeen,
                 )

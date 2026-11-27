@@ -53,6 +53,17 @@ val dlAddonBytes = findProperty("dlAddonBytes")?.toString() ?: "55932694" // the
 val huddleHost = findProperty("huddleHost")?.toString() ?: "kjb-huddle.up.railway.app"
 val huddleDomain = "huddle.kjb.mostafade.com"
 
+/**
+ * Firebase for Huddle's wake-ups (huddle/HuddlePush.kt, KJB 4.2 spec 4), from the git-ignored local.properties, never
+ * committed: `kjb.firebase.appId`, `.projectId`, `.apiKey` and `.senderId` (google-services.json's mobilesdk_app_id,
+ * project_id, current_key and project_number for app.lyrify). A debug build reads `kjb.firebase.debug.*` (the
+ * app.lyrify.debug app's) where set, else the same. None set: a build without wake-ups, KJB syncs when it opens.
+ */
+val localProperties = Properties().apply { rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) } }
+
+fun firebase(key: String, debug: Boolean): String =
+    (localProperties.getProperty("kjb.firebase.debug.$key")?.takeIf { debug } ?: localProperties.getProperty("kjb.firebase.$key")).orEmpty()
+
 android {
     namespace = "app.lyrify"
     compileSdk = 37
@@ -123,6 +134,10 @@ android {
             buildConfigField("String", "DL_ADDON_PACKAGE", "\"app.lyrify.dl.debug\"")
             buildConfigField("String", "DL_CERT_SHA256", "\"${certPins.getValue("debug")}\"")
             manifestPlaceholders["dlAddonPackage"] = "app.lyrify.dl.debug"
+            buildConfigField("String", "FIREBASE_APP_ID", "\"${firebase("appId", debug = true)}\"")
+            buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${firebase("projectId", debug = true)}\"")
+            buildConfigField("String", "FIREBASE_API_KEY", "\"${firebase("apiKey", debug = true)}\"")
+            buildConfigField("String", "FIREBASE_SENDER_ID", "\"${firebase("senderId", debug = true)}\"")
         }
         release {
             isMinifyEnabled = true
@@ -140,6 +155,10 @@ android {
             buildConfigField("String", "DL_ADDON_PACKAGE", "\"app.lyrify.dl\"")
             buildConfigField("String", "DL_CERT_SHA256", "\"${certPins.getValue("release")}\"")
             manifestPlaceholders["dlAddonPackage"] = "app.lyrify.dl"
+            buildConfigField("String", "FIREBASE_APP_ID", "\"${firebase("appId", debug = false)}\"")
+            buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${firebase("projectId", debug = false)}\"")
+            buildConfigField("String", "FIREBASE_API_KEY", "\"${firebase("apiKey", debug = false)}\"")
+            buildConfigField("String", "FIREBASE_SENDER_ID", "\"${firebase("senderId", debug = false)}\"")
         }
         // The Baseline Profile plugin's two copies of release, for the phone only (baselineprofile/): nonMinifiedRelease
         // records the profile, benchmarkRelease measures it. The plugin forces them non-debuggable and profileable, and
@@ -352,6 +371,9 @@ dependencies {
     implementation(libs.androidx.profileinstaller)
     // Huddle's live link to its server (huddle/HuddleSocket.kt).
     implementation(libs.okhttp)
+    // Huddle's wake-ups (huddle/HuddlePush.kt).
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
     // The rules that :baselineprofile records on the phone, saved in src/release/generated/baselineProfiles/.
     baselineProfile(project(":baselineprofile"))
 

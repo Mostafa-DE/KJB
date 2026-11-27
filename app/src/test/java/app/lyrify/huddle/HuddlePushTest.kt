@@ -1,0 +1,314 @@
+package app.lyrify.huddle
+
+import android.app.NotificationManager
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.security.SecureRandom
+
+/**
+ * KJB 4.2's wake-ups and notifications (spec 4, lane A5) between made-up phones on one fake server: what shows only while
+ * KJB is not in front, on which channel, the wake-up address told to friends and changed when a friend goes, and a
+ * wake-up that carries nothing but makes KJB read its sealed messages.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class HuddlePushTest {
+    private val server = FakeServer()
+    private val host = "kjb-huddle.up.railway.app"
+    private val now = 1_700_000_000_000L
+    private val random = SecureRandom()
+    private val histories = ArrayList<JdbcHuddleLog>()
+    private val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
+
+    @After
+    fun close() = histories.forEach(JdbcHuddleLog::close)
+
+    /**
+     * Firebase as a phone sees it: one address until it is deleted, then a new one. [slow]: an address takes a moment to
+     * come back once made, as Google's does; [failDeletes]: that many deletes fail first (no network).
+     */
+    private class FakeTokens : PushTokens {
+        var made = 0
+        var deletes = 0
+        var current: String? = null
+        var slow = false
+        var failDeletes = 0
+        override var started = false
+
+        override suspend fun token(): String {
+            started = true
+            val token = current ?: address(++made).also { current = it }
+            if (slow) delay(10)
+            return token
+        }
+
+        override suspend fun deleteToken(): Boolean {
+            started = true
+            if (failDeletes > 0) {
+                failDeletes--
+                return false
+            }
+            deletes++
+            current = null
+            return true
+        }
+    }
+
+    /** The notifications a phone shows, and the Camps whose invite went. */
+    private class Shown : PushNotices {
+        val notices = ArrayList<PushNotice>()
+        val over = ArrayList<String>()
+
+        override fun show(notice: PushNotice) {
+            notices += notice
+        }
+
+        override fun campOver(campId: String) {
+            over += campId
+        }
+    }
+
+    private class Phone(val huddle: Huddle, val state: MemoryHuddle, val push: HuddlePush, val tokens: FakeTokens, val shown: Shown)
+
+    private fun TestScope.phone(name: String): Phone {
+        server.clock = { now + testScheduler.currentTime }
+        val state = MemoryHuddle(HuddleState(name = name))
+        val huddle = Huddle(state, server, host, listOf(host), { now + testScheduler.currentTime }, random, backgroundScope, JdbcHuddleLog().also(histories::add))
+        val tokens = FakeTokens()
+        val shown = Shown()
+        val push = HuddlePush(huddle, tokens, shown, backgroundScope)
+        huddle.plug(push)
+        return Phone(huddle, state, push, tokens, shown)
+    }
+
+    /** [a] invites [b], [b] accepts, [a] sees the join: the friend each is to the other. */
+    private suspend fun friends(a: Phone, b: Phone): Pair<Friend, Friend> {
+        val link = (a.huddle.invite(null) as Invited.Link).text
+        val accepted = b.huddle.accept(checkNotNull(b.huddle.parse(link))) as Accepted.Joined
+        assertTrue(a.huddle.sync())
+        return a.state.now.friends.single { it.joinId == accepted.friend.joinId } to accepted.friend
+    }
+
+    private val song = Card(CardKind.SONG, listOf(lantern), note = "for the drive")
+
+    @Test
+    fun `a friend's card shows a notification only while KJB is not in front, and a play or a now never does`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val front = wren.push.inFront()
+        runCurrent()
+        juniper.huddle.send(wrenOnJuniper.id, song)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        wren.huddle.sync()
+        assertTrue("in front, the card shows in KJB only", wren.shown.notices.isEmpty())
+
+        front.cancel()
+        runCurrent()
+        juniper.huddle.played(bell, now + testScheduler.currentTime)
+        juniper.huddle.listening(NowState.PLAYING, 0, now + testScheduler.currentTime) { bell to false }
+        val album = Card(CardKind.ALBUM, listOf(lantern, bell), name = "Harbour Glass")
+        val id = juniper.huddle.send(wrenOnJuniper.id, album)
+        advanceTimeBy(Huddle.UNDO_MS + Huddle.NOW_GAP_MS + 1)
+        wren.huddle.sync()
+        assertEquals(listOf(PushNotice.CardSent(juniperOnWren.id, "Juniper", checkNotNull(id), album)), wren.shown.notices)
+        wren.huddle.sync()
+        assertEquals("each card once", 1, wren.shown.notices.size)
+    }
+
+    @Test
+    fun `KJB is in front from the moment it comes there, so a card the first sync reads shows no notification`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val (_, wrenOnJuniper) = friends(wren, juniper)
+        juniper.huddle.send(wrenOnJuniper.id, song)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        // As HuddleHost does: the hold and the sync start together, the sync may read before the hold's coroutine runs.
+        val front = wren.push.inFront()
+        wren.huddle.sync()
+        assertTrue(wren.shown.notices.isEmpty())
+        front.cancel()
+    }
+
+    @Test
+    fun `a Camp's song file is the Camp's, never a song sent to you`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val (_, wrenOnJuniper) = friends(wren, juniper)
+        val file = SongFile("audio-mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", host, 8_400_000, 9, now + 3 * 86_400_000L, key = "k".repeat(43), token = "t".repeat(43), campId = campId)
+        juniper.huddle.send(wrenOnJuniper.id, Card(CardKind.SONG, listOf(lantern), file = file))
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        wren.huddle.sync()
+        assertTrue(wren.shown.notices.isEmpty())
+    }
+
+    @Test
+    fun `a Camp invite asks to join on the Camp channel, and the Camp's end takes it away, in front or not`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        juniper.huddle.post(wrenOnJuniper.id, wake = true) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.INVITE, song = lantern, startedAt = at) }
+        wren.huddle.sync()
+        val invite = PushNotice.CampStarted(juniperOnWren.id, "Juniper", campId, lantern)
+        assertEquals(listOf(invite), wren.shown.notices)
+        assertEquals(HuddlePush.CAMP, invite.channel)
+
+        wren.push.inFront()
+        runCurrent()
+        juniper.huddle.post(wrenOnJuniper.id) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.END) }
+        wren.huddle.sync()
+        assertEquals(listOf(campId), wren.shown.over)
+        assertEquals(1, wren.shown.notices.size)
+    }
+
+    @Test
+    fun `Huddle's three channels, Camp invites alert, songs from friends as usual, transfers quietly`() {
+        assertEquals(
+            listOf("huddle_camp" to NotificationManager.IMPORTANCE_HIGH, "huddle_songs" to NotificationManager.IMPORTANCE_DEFAULT, "huddle_transfers" to NotificationManager.IMPORTANCE_LOW),
+            HuddlePush.CHANNELS.map { it.id to it.importance },
+        )
+        assertEquals(listOf(HuddlePush.CAMP, HuddlePush.SONGS, HuddlePush.TRANSFERS), HuddlePush.CHANNELS)
+        assertEquals(3, HuddlePush.CHANNELS.map { it.title }.distinct().size)
+        assertEquals(HuddlePush.SONGS, PushNotice.CardSent("f", "Juniper", "c", song).channel)
+    }
+
+    @Test
+    fun `the wake-up address is made once Huddle has a friend, told to friends, and changed when a friend goes`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val robin = phone("Robin")
+        backgroundScope.launch { wren.push.keepAddress() }
+        runCurrent()
+        assertFalse("no friend, no Firebase", wren.tokens.started)
+        assertNull(wren.state.now.push)
+
+        val (juniperOnWren, _) = friends(wren, juniper)
+        friends(wren, robin)
+        runCurrent()
+        assertEquals(address(1), wren.state.now.push)
+        juniper.huddle.sync()
+        robin.huddle.sync()
+        assertEquals(address(1), juniper.state.now.friends.single().push)
+        assertEquals(address(1), robin.state.now.friends.single().push)
+
+        // Juniper is removed: they know the old address, so it goes and a new one is told to the friends left.
+        assertTrue(wren.huddle.remove(juniperOnWren.id))
+        runCurrent()
+        assertEquals("once at the start, once for the friend gone", 2, wren.tokens.deletes)
+        assertEquals(address(2), wren.state.now.push)
+        robin.huddle.sync()
+        assertEquals(address(2), robin.state.now.friends.single().push)
+
+        // A friend made later learns it at the join, either way round.
+        val sky = phone("Sky")
+        friends(sky, wren)
+        // The joiner's profile goes in the background, as its join's answer.
+        runCurrent()
+        sky.huddle.sync()
+        assertEquals(address(2), sky.state.now.friends.single().push)
+        val ash = phone("Ash")
+        friends(wren, ash)
+        ash.huddle.sync()
+        assertEquals(address(2), ash.state.now.friends.single().push)
+
+        // KJB back in front asks again: Firebase's own change while KJB was away is told too.
+        wren.tokens.current = address(3)
+        wren.push.inFront()
+        runCurrent()
+        assertEquals(address(3), wren.state.now.push)
+    }
+
+    @Test
+    fun `the address is made once when KJB starts and comes to the front together, never one already deleted`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        friends(wren, juniper)
+        wren.tokens.slow = true
+        // As a start of KJB with friends and no address (a restored backup): the graph's keeper and HuddleHost's hold at once.
+        backgroundScope.launch { wren.push.keepAddress() }
+        wren.push.inFront()
+        advanceTimeBy(1_000)
+        assertEquals("one address made", 1, wren.tokens.made)
+        assertEquals(1, wren.tokens.deletes)
+        assertEquals(address(1), wren.state.now.push)
+    }
+
+    @Test
+    fun `a delete that fails when a friend goes is tried again, so the friend gone never keeps a live address`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val robin = phone("Robin")
+        backgroundScope.launch { wren.push.keepAddress() }
+        val (juniperOnWren, _) = friends(wren, juniper)
+        friends(wren, robin)
+        runCurrent()
+        // KJB stays in front: its next hold would try again, but none comes.
+        wren.push.inFront()
+        runCurrent()
+        assertEquals(address(1), wren.state.now.push)
+
+        wren.tokens.failDeletes = 1
+        assertTrue(wren.huddle.remove(juniperOnWren.id))
+        runCurrent()
+        assertNull(wren.state.now.push)
+        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        assertEquals(address(2), wren.state.now.push)
+        robin.huddle.sync()
+        assertEquals(address(2), robin.state.now.friends.single().push)
+    }
+
+    @Test
+    fun `a friend asking for a song's file again shows on the songs channel while KJB is not in front`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val hash = "audio-mp3:" + "a1".repeat(32)
+        juniper.huddle.post(wrenOnJuniper.id, wake = true) { id, at -> Message.CampSignal(id, at, null, CampSignalType.RESEND, song = lantern, hash = hash, fileId = "Zm9vYmFyYmF6cXV4MTIzNA") }
+        wren.huddle.sync()
+        val asked = PushNotice.SongAsked(juniperOnWren.id, "Juniper", lantern)
+        assertEquals(listOf<PushNotice>(asked), wren.shown.notices)
+        assertEquals(HuddlePush.SONGS, asked.channel)
+
+        wren.push.inFront()
+        juniper.huddle.post(wrenOnJuniper.id, wake = true) { id, at -> Message.CampSignal(id, at, null, CampSignalType.RESEND, song = bell, hash = hash, fileId = "Zm9vYmFyYmF6cXV4MTIzNA") }
+        wren.huddle.sync()
+        assertEquals("in front, the Huddle page shows it", 1, wren.shown.notices.size)
+    }
+
+    @Test
+    fun `a wake-up carries nothing, it only makes KJB read its sealed messages, which the notification is built from`() = runTest {
+        assertTrue(HuddlePush.isWake(mapOf("w" to "1")))
+        assertFalse(HuddlePush.isWake(emptyMap()))
+        assertFalse("anything more is not KJB's", HuddlePush.isWake(mapOf("w" to "1", "title" to "Paper Lantern")))
+        assertFalse(HuddlePush.isWake(mapOf("w" to "2")))
+
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        backgroundScope.launch { wren.push.keepAddress() }
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        runCurrent()
+        juniper.huddle.sync()
+        val id = juniper.huddle.send(wrenOnJuniper.id, song)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        assertEquals("the card woke Wren's phone", listOf(address(1)), server.woken)
+        assertTrue(wren.shown.notices.isEmpty())
+        // The phone's wake-up: one sync, then the card is shown as it was sealed.
+        assertTrue(wren.huddle.sync())
+        assertEquals(listOf(PushNotice.CardSent(juniperOnWren.id, "Juniper", checkNotNull(id), song)), wren.shown.notices)
+    }
+
+    companion object {
+        /** A made-up wake-up address, as Firebase's look; [n] makes another. */
+        fun address(n: Int): String = "cXk$n:APA91b" + "Qx_7-z".repeat(25)
+    }
+}

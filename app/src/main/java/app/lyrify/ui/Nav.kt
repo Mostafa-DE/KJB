@@ -510,6 +510,12 @@ fun queueDestination(id: String): String = DESTINATION_QUEUE + id
 /** The widget's Reconfigure on the home screen opens Settings > Widget (widget/Widgets.kt, 4.1.1). */
 const val DESTINATION_WIDGET_SETTINGS: String = "widget-settings"
 
+/** A Huddle notification of a friend's card (huddle/HuddlePush.kt): this, then the friend's id ([huddleDestination]). */
+private const val DESTINATION_HUDDLE: String = "huddle/"
+
+/** Where a notification of a card from the friend [friendId] opens KJB: what you and they sent each other. */
+fun huddleDestination(friendId: String): String = DESTINATION_HUDDLE + friendId
+
 /** The page [destination] names; null for none, or one this version does not know. */
 fun destinationPage(destination: String?): Page? = when (destination) {
     DESTINATION_AI -> Page.Ai
@@ -517,6 +523,7 @@ fun destinationPage(destination: String?): Page? = when (destination) {
     DESTINATION_DOWNLOADS -> Page.Downloads
     DESTINATION_COVERS_TAGS -> Page.CoversTags
     else -> destination?.removePrefix(DESTINATION_QUEUE)?.takeIf { it != destination && it.isNotEmpty() }?.let { Page.Queue(it) }
+        ?: destination?.removePrefix(DESTINATION_HUDDLE)?.takeIf { it != destination && it.isNotEmpty() }?.let { Page.HuddleThread(it) }
 }
 
 /** A tap on the home-screen widget opens the player (widget/, A3; anywhere on it from 4.1.1). */

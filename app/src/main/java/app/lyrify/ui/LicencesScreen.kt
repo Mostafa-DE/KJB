@@ -106,6 +106,21 @@ val THIRD_PARTY: List<Shipped> = listOf(
         "Mozilla's list of domain suffixes, compiled by OkHttp into its assets/PublicSuffixDatabase.list",
         "MPL 2.0", "The Public Suffix List contributors", listOf("mpl-2.0.txt"),
     ),
+    Shipped(
+        "Firebase",
+        "com.google.firebase 35.2.0 (BoM): firebase-messaging 26.0.2, firebase-common, firebase-components, " +
+            "firebase-installations, firebase-datatransport, firebase-encoders, firebase-annotations; " +
+            "com.google.android.datatransport 5.0.0: transport-api, transport-backend-cct, transport-runtime. Huddle's wake-ups",
+        APACHE, "Google LLC", listOf(APACHE_TEXT),
+    ),
+    Shipped(
+        "Google Play services",
+        "com.google.android.gms: play-services-base 18.9.0, play-services-basement, play-services-cloud-messaging 17.4.0, " +
+            "play-services-stats, play-services-tasks; com.google.firebase: firebase-iid-interop, " +
+            "firebase-measurement-connector. Brought in by Firebase",
+        "Android SDK License", "Google LLC", listOf("android-sdk-license.txt"),
+    ),
+    Shipped("javax.inject", "javax.inject: javax.inject 1, brought in by Firebase", APACHE, "The JSR-330 Expert Group", listOf(APACHE_TEXT)),
     Shipped("Guava", "com.google.guava: guava 33.3.1-android, failureaccess 1.0.2, brought in by Media3", APACHE, "The Guava Authors", listOf(APACHE_TEXT)),
     Shipped("Accompanist", "com.google.accompanist: accompanist-drawablepainter 0.37.3, brought in by Coil", APACHE, AOSP, listOf(APACHE_TEXT)),
     Shipped(

@@ -155,8 +155,9 @@ class VectorIconsTest {
             File(root).walkTopDown().filter { it.isFile && it.extension == "kt" }.flatMap { SMALL_ICON.findAll(it.readText()).map { call -> call.groupValues[1] } }.toList()
         }
         // The AI's night run, the model download, the debug build's AI notice, the player's media notification, the
-        // downloads' two (the one under way and how each ended), the Covers & tags check's, and Huddle's song files.
-        assertEquals(List(8) { "R.drawable.ic_stat_kjb" }, calls)
+        // downloads' two (the one under way and how each ended), the Covers & tags check's, Huddle's song files, and
+        // Huddle's four (a Camp invite, a friend's card and its friend's summary, a wake-up's sync on Android 11).
+        assertEquals(List(12) { "R.drawable.ic_stat_kjb" }, calls)
     }
 
     @Test
