@@ -188,9 +188,10 @@ class PageSongs(
 
 /**
  * A page of songs under its own top bar ([topBar], or the selection's while it selects): the list, its selection and
- * its sheets. [content] adds the list's items, the header and the rows ([songRows]) among them. [loaded] false: [songs]
- * is empty only because the list is still being read. [sheet] is the page's own sheet on its songs (an album's or an
- * artist's "⋯"), always in the composition.
+ * its sheets. [content] adds the list's items, the header and the rows ([songRows]) among them, the rows last; [index]
+ * is theirs for the index strip of a long list ([IndexedList]). [loaded] false: [songs] is empty only because the list
+ * is still being read. [sheet] is the page's own sheet on its songs (an album's or an artist's "⋯"), always in the
+ * composition.
  */
 @Composable
 fun SongListFrame(
@@ -200,12 +201,15 @@ fun SongListFrame(
     topBar: @Composable (under: Boolean, backdrop: GlassBackdrop) -> Unit,
     state: LazyListState = rememberLazyListState(),
     loaded: Boolean = true,
+    index: ListIndex? = null,
     sheet: @Composable (PageSongs) -> Unit = {},
     content: LazyListScope.(PageSongs) -> Unit,
 ) {
     SongPageFrame(ui, songs, source, topBar, loaded, sheet) { list, padding ->
-        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
-            content(list)
+        IndexedList(index, state, padding) { end ->
+            LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), end = end, bottom = padding.calculateBottomPadding() + 16.dp)) {
+                content(list)
+            }
         }
     }
 }

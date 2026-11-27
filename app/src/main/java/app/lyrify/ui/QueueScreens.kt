@@ -730,39 +730,45 @@ private fun OneQueuePage(id: String) {
         }
         val playing = id == book.currentId
         // Under the top bar, not behind it: the pinned buttons sit right under the bar, nothing showing above them.
-        LazyColumn(Modifier.padding(top = padding.calculateTopPadding()), state = list, contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 16.dp)) {
-            item(key = "head", contentType = "head") {
-                Column(Modifier.fillMaxWidth().padding(start = ScreenPadding, end = ScreenPadding, top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (playing) StatusPill(stringResource(R.string.queues_playing), tone = null, icon = R.drawable.ic_graphic_eq)
-                    Text(queueLabel(context, book, queue), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
-                    Text(pluralStringResource(R.plurals.queue_songs, queue.items.size, queue.items.size), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(place(context, queue, ui), style = MaterialTheme.typography.bodyMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // A long queue has the handle (item 146) below the pinned buttons, its bubble counting songs: Autoplay's card
+        // among them is not one.
+        val shownSongs = reorder.shown(queue)
+        val cut = if (playing) autoplayCut(queue, shownSongs) else null
+        IndexedList(rememberListIndex(shownSongs, cut, headed = { it == cut }) { null }, list, PaddingValues(top = padding.calculateTopPadding() + with(LocalDensity.current) { buttonsHeight.toDp() }, bottom = padding.calculateBottomPadding()), after = if (cut == shownSongs.size) 1 else 0) { end ->
+            LazyColumn(Modifier.padding(top = padding.calculateTopPadding()), state = list, contentPadding = PaddingValues(end = end, bottom = padding.calculateBottomPadding() + 16.dp)) {
+                item(key = "head", contentType = "head") {
+                    Column(Modifier.fillMaxWidth().padding(start = ScreenPadding, end = ScreenPadding, top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (playing) StatusPill(stringResource(R.string.queues_playing), tone = null, icon = R.drawable.ic_graphic_eq)
+                        Text(queueLabel(context, book, queue), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
+                        Text(pluralStringResource(R.plurals.queue_songs, queue.items.size, queue.items.size), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(place(context, queue, ui), style = MaterialTheme.typography.bodyMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-            }
-            stickyHeader(key = "buttons", contentType = "buttons") {
-                // A hairline under the pinned buttons only while songs run under them, as Onboarding's pinned bar.
-                val line by animateColorAsState(if (fold.edge) MaterialTheme.colorScheme.outlineVariant else Color.Transparent, motion(tween(Motion.FADE_IN_MS), reduced), label = "queue buttons edge")
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .onSizeChanged { buttonsHeight = it.height }
-                        .background(pageSurface)
-                        .drawBehind { drawRect(line, Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx())) }
-                        .padding(horizontal = ScreenPadding, vertical = 10.dp),
-                ) {
-                    QueueButtons(
-                        playing = playing,
-                        on = playing && ui?.playing == true,
-                        onResume = { if (playing) connection.playPause() else connection.resume(id) },
-                        onFromStart = { connection.playFromStart(id) },
-                    )
+                stickyHeader(key = "buttons", contentType = "buttons") {
+                    // A hairline under the pinned buttons only while songs run under them, as Onboarding's pinned bar.
+                    val line by animateColorAsState(if (fold.edge) MaterialTheme.colorScheme.outlineVariant else Color.Transparent, motion(tween(Motion.FADE_IN_MS), reduced), label = "queue buttons edge")
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { buttonsHeight = it.height }
+                            .background(pageSurface)
+                            .drawBehind { drawRect(line, Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx())) }
+                            .padding(horizontal = ScreenPadding, vertical = 10.dp),
+                    ) {
+                        QueueButtons(
+                            playing = playing,
+                            on = playing && ui?.playing == true,
+                            onResume = { if (playing) connection.playPause() else connection.resume(id) },
+                            onFromStart = { connection.playFromStart(id) },
+                        )
+                    }
                 }
+                queueSongs(queue, playing, library, names, connection, reorder, pageSurface, onOpen = nav::open, onHold = { song, never, taken ->
+                    scope.launch { toasts.hold(context, suggestions, song, never, taken) }
+                }, onRemoved = { undo ->
+                    scope.launch { if (toasts.show(Toast(resources.getString(R.string.queue_removed), R.drawable.ic_playlist_remove, action = undo?.let { resources.getString(R.string.player_undo) }))) undo?.undo() }
+                })
             }
-            queueSongs(queue, playing, library, names, connection, reorder, pageSurface, onOpen = nav::open, onHold = { song, never, taken ->
-                scope.launch { toasts.hold(context, suggestions, song, never, taken) }
-            }, onRemoved = { undo ->
-                scope.launch { if (toasts.show(Toast(resources.getString(R.string.queue_removed), R.drawable.ic_playlist_remove, action = undo?.let { resources.getString(R.string.player_undo) }))) undo?.undo() }
-            })
         }
     }
     QueueDialogs(dialog, queue, book, connection, onDone = { dialog = null }, onDeleting = { leaving = it })

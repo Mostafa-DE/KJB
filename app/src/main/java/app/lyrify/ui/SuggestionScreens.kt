@@ -245,7 +245,8 @@ private fun ForYouPage(ui: LibraryUi, library: Library) {
     var menu by rememberSaveable { mutableStateOf(false) }
     val card = ui.settings.suggestions.forYouCard
     val title = stringResource(R.string.suggest_for_you)
-    SongListFrame(ui, songs, forYouSource(), loaded = listed != null, topBar = { under, backdrop ->
+    // Picks in their own order: a long list of them has the handle.
+    SongListFrame(ui, songs, forYouSource(), loaded = listed != null, index = rememberSongIndex(songs, null, ui.settings.library), topBar = { under, backdrop ->
         BackTopBar(title, under, backdrop, actions = {
             Box {
                 ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.suggest_for_you_more), { menu = true })
@@ -313,7 +314,7 @@ private fun MoreLikePage(ui: LibraryUi, library: Library, page: Page.MoreLike) {
     }
     val title = stringResource(R.string.suggest_like_title, name)
     val source = QueueSource(SourceKind.SUGGESTIONS, "more-like ${page.seed} ${page.key}", title)
-    SongListFrame(ui, songs, source, loaded = found != null, topBar = { under, backdrop -> BackTopBar(stringResource(R.string.suggest_more_like), under, backdrop) { nav.back() } }) { list ->
+    SongListFrame(ui, songs, source, loaded = found != null, index = rememberSongIndex(songs, null, ui.settings.library), topBar = { under, backdrop -> BackTopBar(stringResource(R.string.suggest_more_like), under, backdrop) { nav.back() } }) { list ->
         item(key = "seed", contentType = "seed") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) {
                 when (seed) {

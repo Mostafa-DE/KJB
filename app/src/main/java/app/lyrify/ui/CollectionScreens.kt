@@ -298,7 +298,7 @@ private fun AlbumPage(ui: LibraryUi, library: Library, key: String) {
     val songs = sorted.orEmpty()
     val source = QueueSource(SourceKind.ALBUM, key, album.title)
     val reduced = LocalReducedMotion.current
-    SongListFrame(ui, songs, source, loaded = sorted != null, topBar = { under, backdrop ->
+    SongListFrame(ui, songs, source, loaded = sorted != null, index = rememberSongIndex(songs, sort.key, ui.settings.library), topBar = { under, backdrop ->
         CollectionTopBar(album.title, under, backdrop, ui, heart = FavouriteCollection(CollectionKind.ALBUM, key)) {
             Box {
                 ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.lib_more_album), { menu = true })
@@ -340,7 +340,7 @@ private fun ArtistPage(ui: LibraryUi, library: Library, name: String) {
     val songs = sorted.orEmpty()
     val source = QueueSource(SourceKind.ARTIST, name, name)
     val reduced = LocalReducedMotion.current
-    SongListFrame(ui, songs, source, loaded = sorted != null, topBar = { under, backdrop ->
+    SongListFrame(ui, songs, source, loaded = sorted != null, index = rememberSongIndex(songs, sort.key, ui.settings.library), topBar = { under, backdrop ->
         CollectionTopBar(name, under, backdrop, ui, heart = FavouriteCollection(CollectionKind.ARTIST, name)) {
             ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.lib_more_artist), { menu = true })
         }
@@ -489,7 +489,8 @@ private fun FolderPage(ui: LibraryUi, library: Library, path: String) {
     val songs = remember(folder, own) { own + folder.folders.flatMap { it.allSongs } }
     val source = QueueSource(SourceKind.FOLDER, path, folder.name)
     val reduced = LocalReducedMotion.current
-    SongListFrame(ui, songs, source, loaded = sorted != null, topBar = { under, backdrop ->
+    // The strip goes by the folder's own songs, the rows under its subfolders.
+    SongListFrame(ui, songs, source, loaded = sorted != null, index = rememberSongIndex(own, sort.key, ui.settings.library), topBar = { under, backdrop ->
         CollectionTopBar(folder.name, under, backdrop, ui, heart = FavouriteCollection(CollectionKind.FOLDER, path), alwaysTitle = true) {
             // Audiobooks: Mark as book and Not a book for the folder's own files (BooksScreen.kt), above Hide folder.
             FolderMenu(folder, onHidden = { nav.back() }) { close -> BookFolderRow(folder, library, close) }
@@ -523,7 +524,7 @@ private fun GenrePage(ui: LibraryUi, library: Library, name: String) {
     val sorted = rememberInOrder(genre.songs, sort, ui.settings.library) { it }
     val songs = sorted.orEmpty()
     val reduced = LocalReducedMotion.current
-    SongListFrame(ui, songs, QueueSource(SourceKind.GENRE, name, name), loaded = sorted != null, topBar = { under, backdrop ->
+    SongListFrame(ui, songs, QueueSource(SourceKind.GENRE, name, name), loaded = sorted != null, index = rememberSongIndex(songs, sort.key, ui.settings.library), topBar = { under, backdrop ->
         CollectionTopBar(name, under, backdrop, ui, alwaysTitle = true)
     }) { list ->
         item(key = "header", contentType = "header") {
@@ -543,7 +544,7 @@ private fun UnknownAlbumPage(ui: LibraryUi, library: Library) {
     val sorted = rememberInOrder(library.unknownAlbum, sort, ui.settings.library) { it }
     val songs = sorted.orEmpty()
     val reduced = LocalReducedMotion.current
-    SongListFrame(ui, songs, QueueSource(SourceKind.ALBUM, "", title), loaded = sorted != null, topBar = { under, backdrop ->
+    SongListFrame(ui, songs, QueueSource(SourceKind.ALBUM, "", title), loaded = sorted != null, index = rememberSongIndex(songs, sort.key, ui.settings.library), topBar = { under, backdrop ->
         CollectionTopBar(title, under, backdrop, ui, alwaysTitle = true)
     }) { list ->
         item(key = "header", contentType = "header") {
@@ -593,7 +594,7 @@ internal fun PlaylistPage(ui: LibraryUi, library: Library, id: String) {
     val reduced = LocalReducedMotion.current
     val rows = rememberLazyListState()
     val reorder = rememberSongReorder(rows, ordered, { entries.map { it.place } }) { shown -> actions.arrange(playlist, shown) }
-    SongListFrame(ui, songs, QueueSource(SourceKind.PLAYLIST, id, playlist.name), state = rows, loaded = sorted != null, topBar = { under, backdrop ->
+    SongListFrame(ui, songs, QueueSource(SourceKind.PLAYLIST, id, playlist.name), state = rows, loaded = sorted != null, index = rememberSongIndex(songs, order.key, ui.settings.library), topBar = { under, backdrop ->
         CollectionTopBar(playlist.name, under, backdrop, ui, heart = FavouriteCollection(CollectionKind.PLAYLIST, id)) {
             Box {
                 ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.lib_more_playlist), { menu = true })
@@ -707,7 +708,7 @@ private fun BuiltInPage(ui: LibraryUi, library: Library, list: BuiltInList) {
         else -> SourceKind.RECENTLY_ADDED
     }
     val reduced = LocalReducedMotion.current
-    SongListFrame(ui, songs, QueueSource(kind, list.name, ""), topBar = { under, backdrop -> CollectionTopBar(title, under, backdrop, ui) }, loaded = rows != null && shown != null) { songList ->
+    SongListFrame(ui, songs, QueueSource(kind, list.name, ""), topBar = { under, backdrop -> CollectionTopBar(title, under, backdrop, ui) }, loaded = rows != null && shown != null, index = rememberSongIndex(songs, order.key, ui.settings.library)) { songList ->
         item(key = "hero", contentType = "hero") {
             Box(rowMotion(reduced)) {
                 FavouritesHead(title, songsMeta(songs, hours = true), list) {
