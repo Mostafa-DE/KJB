@@ -31,9 +31,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -303,12 +305,20 @@ private class StripList(
 )
 
 /**
- * A LazyColumn on [state] (drawn by [list], given the room to leave at its end) with the index strip over its end
- * once it is long ([isLongList]) and [index] is worked out: between the page's bars ([padding]), clear of Back's edge
- * ([stripEnd]). The rows [index] has are the list's last items but [after].
+ * The room a long list's rows and its header leave at their end for the strip or the handle ([IndexedList]), Back's
+ * edge with it; 0 dp anywhere else. [SongRow], [NavRow], [ListHeader] and a queue's rows end there instead of at their
+ * own margin, as the mockup's rows and header do (scroll/preview-fastscroll-v1.html, --re). The rest of the list (Built
+ * for you's tiles, cards, a page's hero) keeps its full width, so a long list looks as a short one does.
+ */
+val LocalStripRoom = compositionLocalOf { 0.dp }
+
+/**
+ * A LazyColumn on [state] (drawn by [list]) with the index strip over its end once it is long ([isLongList]) and
+ * [index] is worked out: between the page's bars ([padding]), clear of Back's edge ([stripEnd]). Its rows make room for
+ * the strip ([LocalStripRoom]). The rows [index] has are the list's last items but [after].
  */
 @Composable
-fun IndexedList(index: ListIndex?, state: LazyListState, padding: PaddingValues, after: Int = 0, list: @Composable (end: Dp) -> Unit) {
+fun IndexedList(index: ListIndex?, state: LazyListState, padding: PaddingValues, after: Int = 0, list: @Composable () -> Unit) {
     val strip = remember(state) {
         StripList(
             first = { state.firstVisibleItemIndex },
@@ -320,12 +330,12 @@ fun IndexedList(index: ListIndex?, state: LazyListState, padding: PaddingValues,
             scrollTo = { state.scrollToItem(it) },
         )
     }
-    IndexedList(index, strip, padding, after, list)
+    IndexedList(index, strip, padding, after) { room -> CompositionLocalProvider(LocalStripRoom provides room, list) }
 }
 
-/** [IndexedList] over a LazyVerticalGrid on [state] (the Albums tab). */
+/** [IndexedList] over a LazyVerticalGrid on [state] (the Albums tab), all of whose cards make room: [grid] ends its padding at [end]. */
 @Composable
-fun IndexedList(index: ListIndex?, state: LazyGridState, padding: PaddingValues, after: Int = 0, list: @Composable (end: Dp) -> Unit) {
+fun IndexedList(index: ListIndex?, state: LazyGridState, padding: PaddingValues, after: Int = 0, grid: @Composable (end: Dp) -> Unit) {
     val strip = remember(state) {
         StripList(
             first = { state.firstVisibleItemIndex },
@@ -337,11 +347,11 @@ fun IndexedList(index: ListIndex?, state: LazyGridState, padding: PaddingValues,
             scrollTo = { state.scrollToItem(it) },
         )
     }
-    IndexedList(index, strip, padding, after, list)
+    IndexedList(index, strip, padding, after, grid)
 }
 
 @Composable
-private fun IndexedList(index: ListIndex?, strip: StripList, padding: PaddingValues, after: Int, list: @Composable (end: Dp) -> Unit) {
+private fun IndexedList(index: ListIndex?, strip: StripList, padding: PaddingValues, after: Int, list: @Composable (room: Dp) -> Unit) {
     val long by remember(strip) { derivedStateOf { isLongList(strip.total(), strip.shown(), strip.span(), strip.viewport()) } }
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
@@ -352,7 +362,7 @@ private fun IndexedList(index: ListIndex?, strip: StripList, padding: PaddingVal
     val inset = with(density) { stripEnd(endOf(gestures), endOf(bars), endOf(cutout)).toDp() }
     val shown = index?.takeIf { long }
     Box(Modifier.fillMaxSize()) {
-        // The rows end a little sooner on a long list, so no row's "⋯" sits under the strip or the handle.
+        // A long list's rows end sooner, so no row's "⋯" sits under the strip or the handle.
         list(
             when {
                 shown == null -> 0.dp

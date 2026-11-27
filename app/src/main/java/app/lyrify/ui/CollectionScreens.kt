@@ -849,8 +849,8 @@ internal fun FavouritesPage(ui: LibraryUi, library: Library, root: Boolean) {
         // A long list of songs has the strip or the handle, as every page of songs does (item 146).
         val index = rememberSongIndex(songs, order.key, ui.settings.library)
         if (tabs.isEmpty()) {
-            IndexedList(index.takeIf { shown == FavouritesTab.SONGS }, rows, padding) { end ->
-                LazyColumn(Modifier.fillMaxSize(), state = rows, contentPadding = PaddingValues(top = padding.calculateTopPadding(), end = end, bottom = padding.calculateBottomPadding() + 16.dp)) {
+            IndexedList(index.takeIf { shown == FavouritesTab.SONGS }, rows, padding) {
+                LazyColumn(Modifier.fillMaxSize(), state = rows, contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
                     item(key = "hero", contentType = "hero") { Column(rowMotion(reduced)) { hero(list) } }
                     if (shown != null && shown != FavouritesTab.SONGS) {
                         item(key = "heading", contentType = "heading") { Box(rowMotion(reduced)) { ListHeading(stringResource(shown.words), favourites.count(shown)) } }
@@ -877,8 +877,8 @@ internal fun FavouritesPage(ui: LibraryUi, library: Library, root: Boolean) {
             ) {
                 TabPages(pager, Modifier.fillMaxSize(), swipe = !list.selection.active) { tab ->
                     val state = if (tab == FavouritesTab.SONGS) rows else rememberLazyListState()
-                    IndexedList(index.takeIf { tab == FavouritesTab.SONGS }, state, PaddingValues(bottom = padding.calculateBottomPadding())) { end ->
-                        LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(end = end, bottom = padding.calculateBottomPadding() + 16.dp)) {
+                    IndexedList(index.takeIf { tab == FavouritesTab.SONGS }, state, PaddingValues(bottom = padding.calculateBottomPadding())) {
+                        LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 16.dp)) {
                             when (tab) {
                                 FavouritesTab.SONGS -> {
                                     item(key = "find", contentType = "find") { FindInListField(words, { words = it }, rowMotion(reduced)) }

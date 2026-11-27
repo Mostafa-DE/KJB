@@ -187,7 +187,7 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
             columns = GridCells.Adaptive(BOOK_CARD_MIN),
             state = grid,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding + end, top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp),
+            contentPadding = PaddingValues(start = ScreenPadding, end = maxOf(ScreenPadding, end), top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

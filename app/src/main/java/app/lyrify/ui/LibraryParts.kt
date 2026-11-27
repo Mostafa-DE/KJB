@@ -206,8 +206,8 @@ fun SongListFrame(
     content: LazyListScope.(PageSongs) -> Unit,
 ) {
     SongPageFrame(ui, songs, source, topBar, loaded, sheet) { list, padding ->
-        IndexedList(index, state, padding) { end ->
-            LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), end = end, bottom = padding.calculateBottomPadding() + 16.dp)) {
+        IndexedList(index, state, padding) {
+            LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
                 content(list)
             }
         }
@@ -348,7 +348,8 @@ fun ListHeader(
     besideSort: @Composable () -> Unit = {},
 ) {
     val any = songs > 0
-    SubcomposeLayout(Modifier.fillMaxWidth().padding(horizontal = gutter).heightIn(min = LIST_HEADER_HEIGHT)) { constraints ->
+    // On a long list the sort chip ends where the index strip's room starts ([LocalStripRoom]), as the rows do.
+    SubcomposeLayout(Modifier.fillMaxWidth().padding(start = gutter, end = maxOf(gutter, LocalStripRoom.current)).heightIn(min = LIST_HEADER_HEIGHT)) { constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         fun measure(slot: String, content: @Composable () -> Unit) = subcompose(slot, content).map { it.measure(loose) }
         val gap = 8.dp.roundToPx()
@@ -559,7 +560,8 @@ fun SongRow(
         label = "row title",
     )
     // The fill is the whole row's, inset from its sides and ends ([rowFill]), so neighbours selected read as two rows.
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier.fillMaxWidth().drawBehind { drawRowFill(fill) }.padding(start = 8.dp, end = 4.dp)) {
+    // On a long list the row ends where the index strip's room starts ([LocalStripRoom]).
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier.fillMaxWidth().drawBehind { drawRowFill(fill) }.padding(start = 8.dp, end = maxOf(4.dp, LocalStripRoom.current))) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -736,7 +738,8 @@ fun NavRow(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp)
+            // On a long list the row ends where the index strip's room starts ([LocalStripRoom]).
+            .padding(start = 8.dp, end = maxOf(8.dp, LocalStripRoom.current))
             .clip(RoundedCornerShape(16.dp))
             .doubleTapFavourite(favourite)
             .clickable(role = Role.Button, onClick = onClick)
