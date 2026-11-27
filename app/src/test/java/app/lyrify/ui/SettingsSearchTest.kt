@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import app.lyrify.R
 import app.lyrify.settings.SettingsSection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -51,7 +52,7 @@ class SettingsSearchTest {
         val used = Regex("""SettingItem\.([A-Z_]+)""").findAll(drawn).map { it.groupValues[1] }.toList().fold(emptyList<String>()) { rows, name -> if (rows.lastOrNull() == name) rows else rows + name }
         assertEquals(SettingItem.entries.filter { it.page == null }.map { it.name }, used)
         // No row in Settings names its title or icon on its own.
-        assertTrue(Regex("""(ValueRow|SwitchRow|ActionRow|GrantRow|SettingValueRow|SettingSwitchRow)\(R\.""").findAll(drawn).none())
+        assertTrue(Regex("""(ValueRow|SwitchRow|ActionRow|GrantRow|SettingValueRow|SettingSwitchRow)\(\s*R\.""").findAll(drawn).none())
         // Each item belongs to its section's rows, and Advanced's to none.
         SettingItem.entries.filter { it.page == null }.forEach { item ->
             val section = item.section
@@ -83,5 +84,18 @@ class SettingsSearchTest {
     fun `a row whose line follows its switch is found by its title, never by a line it isn't showing`() {
         assertNull(SettingItem.LOCK.words)
         assertNull(SettingItem.HUDDLE_WIFI.words)
+    }
+
+    @Test
+    fun `Huddle's Ask me before sending and Pause sound analysis are rows search finds, by their titles, as their lines change`() {
+        assertEquals(SettingsSection.HUDDLE, SettingItem.HUDDLE_ASK.section)
+        assertEquals(R.string.set_huddle_ask, SettingItem.HUDDLE_ASK.title)
+        assertNull(SettingItem.HUDDLE_ASK.words)
+        assertEquals(SettingsSection.SUGGESTIONS, SettingItem.SOUND_PAUSE.section)
+        assertEquals(R.string.set_sound_pause, SettingItem.SOUND_PAUSE.title)
+        assertNull(SettingItem.SOUND_PAUSE.words)
+        val rows = listOf(text(SettingItem.SOUND_PAUSE, "Pause sound analysis", section = "Suggestions"), text(SettingItem.HUDDLE_ASK, "Ask me before sending", section = "Huddle"))
+        assertEquals(listOf(SettingItem.SOUND_PAUSE), findSettings("sound", rows))
+        assertEquals(listOf(SettingItem.HUDDLE_ASK), findSettings("ask", rows))
     }
 }
