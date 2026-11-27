@@ -612,7 +612,7 @@ class CampTest {
         runCurrent()
         val ask = net.signals(CampSignalType.ASK_SKIP).single().message as Message.CampSignal
         assertEquals(net["kit"].view.state!!.seq, ask.seq)
-        assertEquals(CampAsk("f-kit", "kit", ask.seq!!), net["wren"].view.asking)
+        assertEquals(CampAsk("f-kit", "kit", ask.seq!!, CampSong(lantern, "h-lantern")), net["wren"].view.asking)
         assertEquals(listOf<CampSaid>(CampSaid.AsksToSkip("kit")), net["wren"].said)
         advanceTimeBy(10_500)
         assertNull(net["wren"].view.asking)
@@ -957,6 +957,125 @@ class CampTest {
         advanceTimeBy(3_000)
         val last = net.states("kit").last()
         assertTrue(campPlace(last, last.serverMs)!!.positionMs >= 150_000)
+    }
+
+    @Test
+    fun `the host changes who controls, adding and sending while the Camp runs, members hear it at once, and only the host can`() = runTest {
+        val net = camped()
+        val host = net["wren"]
+        host.camp.changeRules(CampSettings(CampControl.EVERYONE, membersAdd = true, autoSend = false))
+        // The host's own Camp screen shows it before the state goes.
+        assertEquals(CampControl.EVERYONE, host.view.state!!.control)
+        assertTrue(host.view.state!!.membersAdd)
+        assertFalse(host.view.state!!.autoSend)
+        advanceTimeBy(200)
+        val heard = net.states("kit").last()
+        assertEquals(CampControl.EVERYONE, heard.control)
+        assertTrue(heard.membersAdd)
+        assertFalse(heard.autoSend)
+        assertEquals(CampControl.EVERYONE, net["kit"].view.state!!.control)
+        // Everyone controls now: a member's Next goes through to the host's player.
+        net["kit"].camp.control(CampAction.NEXT)
+        runCurrent()
+        assertEquals(listOf(CampAction.NEXT to null), host.player.controls)
+        // A member cannot change them.
+        net["kit"].camp.changeRules(CampSettings())
+        advanceTimeBy(200)
+        assertEquals(CampControl.EVERYONE, net["kit"].view.state!!.control)
+        assertEquals(CampControl.EVERYONE, net.states("aya").last().control)
+        // Back to Only I control: a member's control is not heard.
+        host.camp.changeRules(CampSettings())
+        advanceTimeBy(200)
+        net["kit"].camp.control(CampAction.NEXT)
+        runCurrent()
+        assertEquals(1, host.player.controls.size)
+    }
+
+    @Test
+    fun `the host's Camp queue knows who added each song a member added, until the next Camp`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
+        val kit = net["kit"]
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        net["wren"].player.mine = mapOf("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
+        assertTrue(kit.camp.add(tinRoof))
+        runCurrent()
+        // By the song's hash (a handed-over timeline's rows) and by the host's own copy (its own queue's rows), whatever
+        // tags the member's copy has.
+        assertEquals(mapOf("h-tin" to "kit", "/storage/emulated/0/Music/Mine/Tin Roof.mp3" to "kit"), net["wren"].view.addedBy)
+        net["wren"].camp.end()
+        runCurrent()
+        net["wren"].player.now = playing
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        assertEquals(emptyMap<String, String>(), net["wren"].view.addedBy)
+    }
+
+    @Test
+    fun `a member's other version of a Camp song is listed once, and goes from the list once they chose Delete mine or Keep both`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        net["wren"].player.now = playing
+        net["wren"].camp.start(listOf("f-kit"), CampSettings())
+        runCurrent()
+        val kit = net["kit"]
+        val theirs = SongRef("/storage/emulated/0/Music/Paper Lantern (Live).mp3")
+        kit.player.others = mapOf("h-lantern" to theirs)
+        kit.camp.join(camp(net))
+        advanceTimeBy(2_000)
+        assertEquals(mapOf("h-lantern" to theirs), kit.view.duplicates)
+        kit.camp.settled("h-lantern")
+        assertEquals(emptyMap<String, SongRef>(), kit.view.duplicates)
+        // The next states do not list it again.
+        advanceTimeBy(16_000)
+        assertEquals(emptyMap<String, SongRef>(), kit.view.duplicates)
+    }
+
+    @Test
+    fun `an ask to skip is for the song asked about, gone once another plays, so Skip no longer skips`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val host = net["wren"]
+        net["kit"].camp.askSkip()
+        runCurrent()
+        assertEquals(CampSong(lantern, "h-lantern"), host.view.asking!!.song)
+        // The host's song moves on by itself before it answers.
+        host.player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")))
+        host.camp.changed()
+        advanceTimeBy(200)
+        assertNull(host.view.asking)
+        host.camp.answerSkip(true)
+        assertTrue(host.player.controls.isEmpty())
+        // The song ends with no new state yet (5 s left when asked): Skip does not skip the next one either.
+        host.player.now = playing.copy(positionMs = 195_000)
+        host.camp.changed()
+        advanceTimeBy(200)
+        net["kit"].camp.askSkip()
+        runCurrent()
+        advanceTimeBy(6_000)
+        assertNotNull(host.view.asking)
+        host.camp.answerSkip(true)
+        assertTrue(host.player.controls.isEmpty())
+        assertNull(host.view.asking)
+    }
+
+    @Test
+    fun `Listen on my own, Play just for me and Ask to skip say whether they did anything, never before a join or after the end`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val kit = net["kit"]
+        // Rook was never invited.
+        assertFalse(net["rook"].camp.stepOut(StepOut.OWN))
+        assertFalse(net["rook"].camp.askSkip())
+        assertTrue(kit.camp.askSkip())
+        assertTrue(kit.camp.stepOut(StepOut.PAUSED))
+        // Play just for me while paused: own music, which Play then keeps (no rejoin).
+        assertTrue(kit.camp.stepOut(StepOut.OWN))
+        kit.camp.played()
+        runCurrent()
+        assertEquals(CampPhase.STEPPED_OUT, kit.view.phase)
+        assertEquals(StepOut.OWN, kit.view.away)
+        net["wren"].camp.end()
+        runCurrent()
+        assertEquals(CampPhase.ENDED, kit.view.phase)
+        assertFalse(kit.camp.stepOut(StepOut.OWN))
+        assertFalse(kit.camp.askSkip())
     }
 
     private companion object {

@@ -21,13 +21,14 @@ import app.lyrify.books.BookStore
 import app.lyrify.books.asBook
 import app.lyrify.books.resumeIntoBook
 import app.lyrify.books.toChapter
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibraryState
-import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.ui.campAsks
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -35,6 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -87,6 +89,9 @@ data class PlayerUi(
         return moved.coerceIn(0, durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
     }
 }
+
+/** A list's tap made while this phone's Camp plays ([PlayerConnection.campPick]): [songs] from [start], made from [source]. */
+data class CampPicked(val songs: List<SongRef>, val start: Int, val source: QueueSource)
 
 /**
  * What the screens show for KJB's own player: the queue playing from the model, the song from the library (else the tags
@@ -194,6 +199,14 @@ class PlayerConnection(
     /** A queue just moved to Recent. */
     val toRecent: SharedFlow<Unit> get() = core.toRecent
 
+    private val _campPick = MutableStateFlow<CampPicked?>(null)
+
+    /**
+     * A list's tap while this phone's Camp plays ([campAsks]): it waits for the Camp's sheet (Add to the Camp, Play it now
+     * in the Camp, Play just for me or Cancel; ui/CampSheets.kt), which plays it or lets it go ([picked]). Null when none waits.
+     */
+    val campPick: StateFlow<CampPicked?> = _campPick.asStateFlow()
+
     /** Returns once the queues are read and nothing is loaded ([PlayerCore.awaitNothingLoaded]). */
     suspend fun awaitNothingLoaded() = core.awaitNothingLoaded()
 
@@ -260,7 +273,20 @@ class PlayerConnection(
     // The lists' commands
 
     override fun play(songs: List<SongRef>, start: Int, source: QueueSource) {
+        if (campAsks(HuddleGraph.camp(context).view.value, source)) {
+            _campPick.value = CampPicked(songs, start, source)
+            return
+        }
         switchAsBook { it.play(songs, start, source, core.now()) }
+        send { it.play() }
+    }
+
+    /** The tap waiting for the Camp's sheet ([campPick]) plays after all ([play]), or goes (Add to the Camp, Cancel). */
+    fun picked(play: Boolean) {
+        val pick = _campPick.value ?: return
+        _campPick.value = null
+        if (!play) return
+        switchAsBook { it.play(pick.songs, pick.start, pick.source, core.now()) }
         send { it.play() }
     }
 

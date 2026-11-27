@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.os.SystemClock
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.Color
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
+import app.lyrify.huddle.CampAction
 import app.lyrify.books.BOOK_SKIP_MS
 import app.lyrify.books.BookNow
 import app.lyrify.library.LibraryGraph
@@ -203,19 +205,22 @@ internal fun PointerInputChange.takeMoveX(): Float {
 
 /**
  * Back N s, Previous, Play/Pause, Next, Forward N s: the seek buttons smaller, showing the chosen amounts. In a [book],
- * 30 s each way, and Previous and Next go by chapter (BooksScreen.kt), with the chapter icons ([stepIcons]).
+ * 30 s each way, and Previous and Next go by chapter (BooksScreen.kt), with the chapter icons ([stepIcons]). In a Camp,
+ * [steer] takes Previous, Next and the seeks where the Camp says (CampScreen.kt); Play/Pause stays this phone's own.
  */
 @Composable
-internal fun MainRow(ui: PlayerUi, settings: Settings, connection: PlayerConnection, book: BookNow? = null) {
+internal fun MainRow(ui: PlayerUi, settings: Settings, connection: PlayerConnection, book: BookNow? = null, steer: ((CampAction, Long?) -> Unit)? = null) {
     val back = if (book != null) BOOK_SKIP_S else settings.playback.skipBackSeconds
     val forward = if (book != null) BOOK_SKIP_S else settings.playback.skipForwardSeconds
     val icons = stepIcons(book != null)
     Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        SeekJump(seekIcon(back = true, back), pluralStringResource(R.plurals.player_back_seconds, back, back)) { connection.seekBy(-back * 1_000L) }
+        SeekJump(seekIcon(back = true, back), pluralStringResource(R.plurals.player_back_seconds, back, back)) {
+            if (steer != null) steer(CampAction.SEEK, (ui.positionAt(SystemClock.elapsedRealtime()) - back * 1_000L).coerceAtLeast(0)) else connection.seekBy(-back * 1_000L)
+        }
         if (book != null) {
             RoundButton(icons.first, stringResource(R.string.book_previous_chapter), size = 56.dp, iconSize = 38.dp) { chapterStep(connection, ui, book, forward = false) }
         } else {
-            RoundButton(icons.first, stringResource(R.string.player_previous), size = 56.dp, iconSize = 38.dp, onClick = connection::previous)
+            RoundButton(icons.first, stringResource(R.string.player_previous), size = 56.dp, iconSize = 38.dp) { if (steer != null) steer(CampAction.PREVIOUS, null) else connection.previous() }
         }
         val chrome = LocalChromeColors.current
         val label = stringResource(if (ui.playing) R.string.player_pause else R.string.player_play)
@@ -234,9 +239,11 @@ internal fun MainRow(ui: PlayerUi, settings: Settings, connection: PlayerConnect
         if (book != null) {
             RoundButton(icons.second, stringResource(R.string.book_next_chapter), size = 56.dp, iconSize = 38.dp) { chapterStep(connection, ui, book, forward = true) }
         } else {
-            RoundButton(icons.second, stringResource(R.string.player_next), size = 56.dp, iconSize = 38.dp, onClick = connection::next)
+            RoundButton(icons.second, stringResource(R.string.player_next), size = 56.dp, iconSize = 38.dp) { if (steer != null) steer(CampAction.NEXT, null) else connection.next() }
         }
-        SeekJump(seekIcon(back = false, forward), pluralStringResource(R.plurals.player_forward_seconds, forward, forward)) { connection.seekBy(forward * 1_000L) }
+        SeekJump(seekIcon(back = false, forward), pluralStringResource(R.plurals.player_forward_seconds, forward, forward)) {
+            if (steer != null) steer(CampAction.SEEK, ui.positionAt(SystemClock.elapsedRealtime()) + forward * 1_000L) else connection.seekBy(forward * 1_000L)
+        }
     }
 }
 

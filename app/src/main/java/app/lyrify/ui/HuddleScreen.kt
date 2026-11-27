@@ -585,6 +585,9 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                     }
                 }
             }
+            if (shown.friends.isNotEmpty()) {
+                item(key = "camp", contentType = "camp") { CampCardHost(Modifier.padding(horizontal = ScreenPadding), start = true) }
+            }
             item(key = "listening", contentType = "heading") {
                 HuddleHeading(stringResource(R.string.huddle_listening_now), listening.size.takeIf { it > 0 }?.toString()) {
                     if (shown.friends.isNotEmpty()) LyrifyButton(stringResource(R.string.huddle_row_invite), onClick = { sheet = HuddleSheet.Ticket }, kind = ButtonKind.SECONDARY, icon = R.drawable.ic_add, compact = true)

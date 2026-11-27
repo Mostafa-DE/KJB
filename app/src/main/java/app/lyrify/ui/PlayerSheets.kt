@@ -554,7 +554,7 @@ internal fun sliderColors() = LocalBrandColors.current.let { brand ->
 
 /** A switch row inside a sheet: one TalkBack stop with its name, its line and its state. */
 @Composable
-private fun SheetSwitch(@DrawableRes icon: Int, title: String, detail: String, checked: Boolean, onSwitch: (Boolean) -> Unit) {
+internal fun SheetSwitch(@DrawableRes icon: Int, title: String, detail: String, checked: Boolean, onSwitch: (Boolean) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         verticalAlignment = Alignment.CenterVertically,

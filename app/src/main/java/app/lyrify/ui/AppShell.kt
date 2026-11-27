@@ -311,15 +311,19 @@ fun AppShell(
                     hidden = hides && hide.hidden,
                     selection = nav.selectionBar,
                     bar = {
-                        NowBar(
-                            shows = bar,
-                            ledger = ledger,
-                            other = otherPlayback,
-                            onOpen = { nav.show(if (bar is NowBarShows.Own) FullScreen.Player else FullScreen.CompanionNow) },
-                            onPlayPause = barPlayPause(bar, own::playPause, otherPlayback, other?.let { session -> session::playPause }),
-                            progress = { own.progress },
-                            friend = { NowBarFriend(it.title, it.artist) },
-                        )
+                        // A Camp's Rejoin and Filling in bars sit on the Now bar (CampScreen.kt).
+                        Column {
+                            CampBars()
+                            NowBar(
+                                shows = bar,
+                                ledger = ledger,
+                                other = otherPlayback,
+                                onOpen = { nav.show(if (bar is NowBarShows.Own) FullScreen.Player else FullScreen.CompanionNow) },
+                                onPlayPause = barPlayPause(bar, own::playPause, otherPlayback, other?.let { session -> session::playPause }),
+                                progress = { own.progress },
+                                friend = { NowBarFriend(it.title, it.artist) },
+                            )
+                        }
                     },
                     dock = { Dock(items, state.tab, display.dockStyle, dot = dot, onSelect = nav::select, live = huddleLive.value.playing.isNotEmpty()) },
                 )
@@ -376,6 +380,8 @@ fun AppShell(
         RemoveLyricsDialog(removal)
         // The sync editor's "Synced lyrics saved" and its Undo (P3).
         LyricsUndoOffers()
+        // A Camp: what it says once, the host's answer to Ask to skip, a song tapped in a Camp, another version of its song.
+        CampHost()
     }
     // A page that left its stack forgets its saved scroll and fields.
     var kept by remember { mutableStateOf(state) }

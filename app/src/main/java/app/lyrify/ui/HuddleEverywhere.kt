@@ -115,6 +115,8 @@ private fun HuddleFriends(tab: LibraryTab, modifier: Modifier, bleed: Dp = 0.dp)
     val now by rememberNow()
     val matcher = rememberCardMatcher()
     Column(modifier.fillMaxWidth()) {
+        // A Camp: a friend's invite, your own, or the one you are in (CampScreen.kt).
+        CampCardHost(Modifier.padding(start = ScreenPadding - bleed, end = ScreenPadding - bleed, top = 6.dp))
         FriendsRow(
             state,
             now,

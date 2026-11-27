@@ -107,6 +107,15 @@ val FriendColors: List<Color> = listOf(
 /** Your own face: the brand's ink violet, apart from every friend's. */
 val OwnFaceColor: Color = Color(0xFF4B3AA8)
 
+/**
+ * A Camp's warm inks (the approved mockup handoff/camp/preview-camp-v1.html), on [HuddleCardGround] in both themes: the
+ * Rejoin bar's ember it fades from, the peach of its words and the card's kicker, and the sync pill's green and amber.
+ */
+val CampEmber: Color = Color(0xFF4A2219)
+val CampEmberInk: Color = Color(0xFFFFD6A0)
+val SyncGreen: Color = Color(0xFFA9EBC4)
+val SyncAmber: Color = Color(0xFFFFD27A)
+
 /** The gold of a live ring, a spark, confetti and the join screen's note, with [OnHuddleGold] on it. */
 val HuddleGold: Color = Color(0xFFFFB547)
 val OnHuddleGold: Color = Color(0xFF2A1A00)

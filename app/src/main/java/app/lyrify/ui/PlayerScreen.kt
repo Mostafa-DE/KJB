@@ -98,6 +98,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -134,6 +135,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
+import app.lyrify.huddle.CampAction
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookState
 import app.lyrify.books.bookNow
@@ -682,6 +684,15 @@ fun PlayerView() {
     }
     val queue = remember(scope) { QueueDrag(scope) }
     val reduced = LocalReducedMotion.current
+    // A Camp (CampScreen.kt): the Campfire header and the Camp's row while it plays here; Next, Previous and seeks go
+    // where the Camp says ([rememberCampSteer]).
+    val campView = rememberCampView()
+    val inCamp = campPlayer(campView)
+    var campSheet by rememberSaveable(stateSaver = CampSheetSaver) { mutableStateOf<CampSheet?>(null) }
+    val steer = rememberCampSteer(campView, ui) { campSheet = CampSheet.Next }
+    // TODO(4.2 integration): km1's Keep this mood (its "⋯" row and its chip, v4.2/km1-keep-mood) does nothing on a live
+    // Camp queue: hide both while inCamp, as the Camp's row hides Shuffle and Repeat.
+    val startsCamp = rememberHuddleState()?.friends?.isNotEmpty() == true && book == false && !inCamp && !campRejoin(campView)
     // Book mode (BooksScreen.kt): the chapter playing, and the chapter sheet.
     val bookNow = rememberBookNow(ui)
     var chapterSheet by remember { mutableStateOf(false) }
@@ -713,7 +724,8 @@ fun PlayerView() {
                     .statusBarsPadding()
                     .navigationBarsPadding(),
             ) {
-                PlayerTopBar(ui, shownTitle(ui, settings.library), lyricsShare, tone = makesTone(book), cut = cutsSong(ui.song, book), onClose = close, onRoute = route)
+                if (inCamp) CampHeader(campView, onClose = close, onSettings = { campSheet = CampSheet.Settings }) else PlayerTopBar(ui, shownTitle(ui, settings.library), lyricsShare, tone = makesTone(book), cut = cutsSong(ui.song, book), onClose = close, onRoute = route, onCamp = if (startsCamp) ({ campSheet = CampSheet.Start }) else null)
+                CampBars()
                 Column(Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 4.dp)) {
                     FlipArea(
                         ui = ui,
@@ -725,12 +737,24 @@ fun PlayerView() {
                             if (lyrics) StatsGraph.interactions(context).lyrics(ui.item.song.path)
                             scope.launch { store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) } }
                         },
-                        onSeek = connection::seekTo,
+                        onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) },
                         onPlay = connection::play,
                         // In a book the swipe goes by chapter, as the buttons under it do.
                         book = bookNow,
-                        onNext = { if (bookNow != null) chapterStep(connection, ui, bookNow, forward = true) else connection.next() },
-                        onPrevious = { if (bookNow != null) chapterStep(connection, ui, bookNow, forward = false) else connection.previous() },
+                        onNext = {
+                            when {
+                                steer != null -> steer(CampAction.NEXT, null)
+                                bookNow != null -> chapterStep(connection, ui, bookNow, forward = true)
+                                else -> connection.next()
+                            }
+                        },
+                        onPrevious = {
+                            when {
+                                steer != null -> steer(CampAction.PREVIOUS, null)
+                                bookNow != null -> chapterStep(connection, ui, bookNow, forward = false)
+                                else -> connection.previous()
+                            }
+                        },
                         onRoute = route,
                         modifier = Modifier.weight(1f),
                     )
@@ -741,10 +765,10 @@ fun PlayerView() {
                     PlayerChips(ui, extras)
                     Spacer(Modifier.height(LINKS_GAP))
                     PartHandles(ui, extras)
-                    ProgressBar(ui, onSeek = connection::seekTo, marks = { BarMarks(ui); ChapterTicks(ui) })
+                    ProgressBar(ui, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
                     QueueSwipe(ui, settings.library, queue) {
-                        MainRow(ui, settings, connection, bookNow)
-                        SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
+                        MainRow(ui, settings, connection, bookNow, steer = steer)
+                        if (inCamp) CampRow(campView, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onSettings = { campSheet = CampSheet.Settings }, onEnd = { campSheet = CampSheet.End }) else SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
                     }
                 }
             }
@@ -756,6 +780,7 @@ fun PlayerView() {
     if (chapterSheet) ChapterSheet(ui) { chapterSheet = false }
     lyricsRoute?.let { PlayerLyricsSheet(it, ui) { lyricsRoute = null } }
     PlayerExtrasHost(extras, ui)
+    CampSheetsHost(campSheet) { campSheet = it }
 }
 
 /**
@@ -1314,11 +1339,11 @@ fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean
 
 /**
  * The chevron, "From Album · Name", and "⋯", which opens the player's menu as a sheet ([PlayerMenuSheet]). Go to artist
- * for a song of several artists asks which one under the "⋯" ([ArtistsMenu]). Dragged down, as anywhere on it, the
- * player follows ([PlayerFrame]).
+ * for a song of several artists asks which one under the "⋯" ([ArtistsMenu]). Outside a Camp, Start a Camp's campfire
+ * before "⋯" ([onCamp], button B). Dragged down, as anywhere on it, the player follows ([PlayerFrame]).
  */
 @Composable
-private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?, tone: Boolean, cut: Boolean, onClose: () -> Unit, onRoute: (PlayerRoute) -> Unit) {
+private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?, tone: Boolean, cut: Boolean, onClose: () -> Unit, onRoute: (PlayerRoute) -> Unit, onCamp: (() -> Unit)?) {
     val context = LocalContext.current
     val nav = LocalNavigator.current
     var menu by remember { mutableStateOf(false) }
@@ -1346,6 +1371,7 @@ private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
         )
+        onCamp?.let { CampfireButton(it) }
         Box {
             ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.player_more), { menu = true })
             ArtistsMenu(artists, { artists = null }) { nav.open(Page.Artist(it)) }
@@ -1926,7 +1952,7 @@ private val SourceStyle = body(13f, 18)
 private val MetaStyle = body(15f, 22)
 
 /** The player's top bar: the chevron, "From ...", and "⋯". */
-private val PLAYER_BAR = 64.dp
+internal val PLAYER_BAR = 64.dp
 
 /** The Next strip at the player's foot (.uphint): a slim hint, a handle over one small line. */
 private val NEXT_STRIP = 26.dp
