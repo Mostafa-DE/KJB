@@ -348,8 +348,7 @@ fun ListHeader(
     besideSort: @Composable () -> Unit = {},
 ) {
     val any = songs > 0
-    // On a long list the sort chip ends where the index strip's room starts ([LocalStripRoom]), as the rows do.
-    SubcomposeLayout(Modifier.fillMaxWidth().padding(start = gutter, end = maxOf(gutter, LocalStripRoom.current)).heightIn(min = LIST_HEADER_HEIGHT)) { constraints ->
+    SubcomposeLayout(Modifier.fillMaxWidth().padding(horizontal = gutter).heightIn(min = LIST_HEADER_HEIGHT)) { constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         fun measure(slot: String, content: @Composable () -> Unit) = subcompose(slot, content).map { it.measure(loose) }
         val gap = 8.dp.roundToPx()

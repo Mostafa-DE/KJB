@@ -2,9 +2,12 @@ package app.lyrify.ui
 
 import android.text.format.DateUtils
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -306,16 +309,17 @@ private class StripList(
 
 /**
  * The room a long list's rows and its header leave at their end for the strip or the handle ([IndexedList]), Back's
- * edge with it; 0 dp anywhere else. [SongRow], [NavRow], [ListHeader] and a queue's rows end there instead of at their
- * own margin, as the mockup's rows and header do (scroll/preview-fastscroll-v1.html, --re). The rest of the list (Built
- * for you's tiles, cards, a page's hero) keeps its full width, so a long list looks as a short one does.
+ * edge with it; 0 dp anywhere else. [SongRow], [NavRow] and a queue's rows end there instead of at their own margin, as
+ * the mockup's rows do (scroll/preview-fastscroll-v1.html, --re). The rest of the list (Built for you's tiles, cards, a
+ * page's hero, the header) keeps its full width, so a long list looks as a short one does.
  */
 val LocalStripRoom = compositionLocalOf { 0.dp }
 
 /**
  * A LazyColumn on [state] (drawn by [list]) with the index strip over its end once it is long ([isLongList]) and
- * [index] is worked out: between the page's bars ([padding]), clear of Back's edge ([stripEnd]). Its rows make room for
- * the strip ([LocalStripRoom]). The rows [index] has are the list's last items but [after].
+ * [index] is worked out: between the page's bars ([padding]), clear of Back's edge ([stripEnd]), from the time the rows
+ * reach the list's top. Its rows make room for the strip ([LocalStripRoom]). The rows [index] has are the list's last
+ * items but [after].
  */
 @Composable
 fun IndexedList(index: ListIndex?, state: LazyListState, padding: PaddingValues, after: Int = 0, list: @Composable () -> Unit) {
@@ -361,6 +365,9 @@ private fun IndexedList(index: ListIndex?, strip: StripList, padding: PaddingVal
     fun endOf(insets: WindowInsets) = if (direction == LayoutDirection.Ltr) insets.getRight(density, direction) else insets.getLeft(density, direction)
     val inset = with(density) { stripEnd(endOf(gestures), endOf(bars), endOf(cutout)).toDp() }
     val shown = index?.takeIf { long }
+    // Over the tiles, the hero or the header above the rows the strip would cover them: it waits for the rows.
+    val atRows by remember(strip, index, after) { derivedStateOf { index != null && listItem(strip.first(), strip.total(), after, index.size) >= 0 } }
+    val reduced = LocalReducedMotion.current
     Box(Modifier.fillMaxSize()) {
         // A long list's rows end sooner, so no row's "⋯" sits under the strip or the handle.
         list(
@@ -372,7 +379,11 @@ private fun IndexedList(index: ListIndex?, strip: StripList, padding: PaddingVal
         )
         if (shown != null) {
             val area = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding() + STRIP_PAD, bottom = padding.calculateBottomPadding() + STRIP_PAD, end = inset)
-            if (shown.stops.isEmpty()) ListHandle(shown, strip, after, area) else LetterStrip(shown, strip, after, area)
+            if (shown.stops.isEmpty()) {
+                ListHandle(shown, strip, after, area)
+            } else {
+                AnimatedVisibility(atRows, enter = fadeIn(motion(tween(Motion.QUICK_MS), reduced)), exit = fadeOut(motion(tween(Motion.QUICK_MS), reduced))) { LetterStrip(shown, strip, after, area) }
+            }
         }
     }
 }
