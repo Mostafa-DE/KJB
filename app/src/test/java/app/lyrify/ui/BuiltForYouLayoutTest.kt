@@ -4,11 +4,13 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -16,6 +18,10 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.lyrify.data.LedgerState
 import app.lyrify.library.Library
@@ -69,6 +75,27 @@ class BuiltForYouLayoutTest {
         compose.waitUntil(10_000) { tileShown("Weekly mix") && tileShown("On Repeat") }
         assertEquals(listOf(16f, 16f + 96f + 12f), listOf(tile("Weekly mix").left.value, tile("On Repeat").left.value))
         assertEquals(listOf(96f, 96f), listOf("Weekly mix", "On Repeat").map { tile(it).let { bounds -> (bounds.right - bounds.left).value } })
+    }
+
+    @Test
+    fun atALargeFontATilesTitleTakesTwoLinesOfTheTilesWholeWidthInsteadOfBeingCut() {
+        var expected = 0f
+        compose.setContent {
+            Shell {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                    // The art, then the title and the line each on up to two lines of the tile's 96 dp, 8 dp above and below.
+                    val measurer = rememberTextMeasurer()
+                    val width = Constraints(maxWidth = with(LocalDensity.current) { 96.dp.roundToPx() })
+                    val title = measurer.measure("On Repeat", MaterialTheme.typography.titleSmall, TextOverflow.Ellipsis, maxLines = 2, constraints = width)
+                    val line = measurer.measure("Fills up as you replay", MaterialTheme.typography.bodySmall, TextOverflow.Ellipsis, maxLines = 2, constraints = width)
+                    expected = 96f + 8f + 8f + with(LocalDensity.current) { (title.size.height + line.size.height).toDp().value }
+                    BuiltForYouShelf(ui(onRepeatOnly))
+                }
+            }
+        }
+        compose.waitUntil(10_000) { tileShown("On Repeat") }
+        // On 4.2 r3's build "On Repeat" was cut to "On R..." on one line beside its icon.
+        assertEquals(expected, tile("On Repeat").let { (it.bottom - it.top).value }, 1f)
     }
 
     @Test
