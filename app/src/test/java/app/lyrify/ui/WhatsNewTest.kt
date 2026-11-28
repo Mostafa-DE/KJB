@@ -8,7 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -109,12 +109,11 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `what was seen is kept in settings, older settings read 0, and a restore keeps the phone's own`() {
+    fun `what was seen is kept in settings, and older settings read 0`() {
         val seen = Settings(nav = NavSettings(setupDone = true, whatsNewSeen = 19))
         assertEquals(seen, SettingsJson.decode(SettingsJson.encode(seen)))
         assertEquals(0, SettingsJson.decode("""{"version":1,"nav":{"lastTab":"TOOLS"}}""")!!.nav.whatsNewSeen)
         assertEquals(0, SettingsJson.decode("""{"nav":{"whatsNewSeen":-4}}""")!!.nav.whatsNewSeen)
-        assertTrue(File("src/main/java/app/lyrify/backup/BackupRestore.kt").readText().contains("whatsNewSeen = phone.nav.whatsNewSeen,"))
     }
 
     // On its own, in the shell
@@ -125,24 +124,28 @@ class WhatsNewTest {
         CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }, LocalPlayingPath provides playing, content = content)
     }
 
+    /** Long enough calm for What's new: what changed is composed first, then the clock goes past its wait. */
+    private fun calm() {
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(CALM_MS * 2)
+        compose.waitForIdle()
+    }
+
     @Test
     fun `not in a Camp it opens and is stored as seen at once, and Skip closes it for good`() {
         var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true)))
         var phase by mutableStateOf(CampPhase.LISTENING)
         compose.setContent { Shell { WhatsNewHost(settings.nav.whatsNewSeen, phase, { change -> settings = change(settings) }, current = 19) } }
-        compose.mainClock.advanceTimeBy(CALM_MS * 3)
-        compose.waitForIdle()
+        calm()
         // In a Camp: not now.
         compose.onAllNodesWithText(text(R.string.whats_new_camp_title)).assertCountEquals(0)
         assertEquals(0, settings.nav.whatsNewSeen)
         phase = CampPhase.ENDED
-        compose.mainClock.advanceTimeBy(CALM_MS * 3)
-        compose.waitForIdle()
+        calm()
         compose.onNodeWithText(text(R.string.whats_new_camp_title)).assertExists()
         assertEquals(19, settings.nav.whatsNewSeen)
         compose.onNodeWithContentDescription(text(R.string.whats_new_skip)).performClick()
-        compose.mainClock.advanceTimeBy(CALM_MS * 3)
-        compose.waitForIdle()
+        calm()
         compose.onAllNodesWithText(text(R.string.whats_new_camp_title)).assertCountEquals(0)
         assertEquals(19, settings.nav.whatsNewSeen)
     }

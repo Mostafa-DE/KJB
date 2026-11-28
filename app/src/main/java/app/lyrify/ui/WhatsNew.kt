@@ -2,12 +2,49 @@ package app.lyrify.ui
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import app.lyrify.BuildConfig
 import app.lyrify.R
 import app.lyrify.huddle.CampPhase
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // What's new (KJB 4.2, lane fx9; the owner's mockup whats-new-v1): once after an update, a sheet of cards about what
 // came in the releases since the one last seen, newest first, each with Try it where there is a place to try it. Settings
@@ -24,7 +61,7 @@ data class WhatsNewCard(@StringRes val title: Int, @StringRes val text: Int, @Dr
 @Immutable
 data class Release(val versionCode: Int, val name: String, val cards: List<WhatsNewCard>)
 
-/** Every release's cards, the newest first. */
+/** Every release's cards, the newest first. KJB 4.2 is versionCode 19 (4.1.0 is 18). */
 val RELEASES: List<Release> = listOf(
     Release(
         19,
@@ -39,16 +76,138 @@ val RELEASES: List<Release> = listOf(
     ),
 )
 
-fun whatsNewFirstSeen(seen: Int, setupDone: Boolean, current: Int): Int? = null
+// The rules, pure so they are tested on the JVM
 
-fun whatsNewDue(seen: Int, current: Int, releases: List<Release> = RELEASES): List<Release> = emptyList()
+/**
+ * What a phone stores as seen at KJB's first start of this version ([current]): a new install, its setup not finished
+ * ([setupDone]) and nothing [seen] stored, has seen this version's cards, so it is shown none. Null for every other
+ * phone: one updated from 4.1 or before finished setup there (settings.json is kept by an update and never comes back
+ * from Android's backup), so its cards show.
+ */
+fun whatsNewFirstSeen(seen: Int, setupDone: Boolean, current: Int): Int? = current.takeIf { seen == 0 && !setupDone }
 
-fun whatsNewOpens(due: Boolean, camp: CampPhase, touring: Boolean, focused: Boolean): Boolean = false
+/** The [releases] whose cards show after the one last [seen], up to this version ([current]), the newest first. */
+fun whatsNewDue(seen: Int, current: Int, releases: List<Release> = RELEASES): List<Release> =
+    releases.filter { it.versionCode in seen + 1..current }.sortedByDescending { it.versionCode }
 
+/**
+ * Whether What's new opens now: it is [due] and KJB is calm: not in a Camp ([camp]: joining, listening, stepped out or
+ * hosting), not on the tour ([touring]), and its window has the focus ([focused]; a sheet, a dialog or Android's own
+ * question over KJB takes it).
+ */
+fun whatsNewOpens(due: Boolean, camp: CampPhase, touring: Boolean, focused: Boolean): Boolean =
+    due && camp !in setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT, CampPhase.HOSTING) && !touring && focused
+
+// In the composition
+
+/**
+ * What's new by itself (the shell places it): once releases since the one last [seen] are due ([whatsNewDue], up to
+ * [current]) and KJB has been calm for [CALM_MS] ([whatsNewOpens]; [camp]: the Camp's phase), it opens and is stored as
+ * seen at once ([onSettings]), however it is closed. Not calm, it waits for the next calm moment, or the next start.
+ */
 @Composable
-fun WhatsNewHost(seen: Int, camp: CampPhase, onSettings: ((Settings) -> Settings) -> Unit, current: Int = BuildConfig.VERSION_CODE) = Unit
+fun WhatsNewHost(seen: Int, camp: CampPhase, onSettings: ((Settings) -> Settings) -> Unit, current: Int = BuildConfig.VERSION_CODE) {
+    // The version seen before the sheet opened, while it shows: kept across a turn of the phone, as settings say seen.
+    var after by rememberSaveable { mutableStateOf<Int?>(null) }
+    val opens = after == null && whatsNewOpens(whatsNewDue(seen, current).isNotEmpty(), camp, LocalTour.current?.state != null, LocalWindowInfo.current.isWindowFocused)
+    LaunchedEffect(opens) {
+        if (!opens) return@LaunchedEffect
+        delay(CALM_MS)
+        after = seen
+        onSettings { it.copy(nav = it.nav.copy(whatsNewSeen = current)) }
+    }
+    after?.let { from -> WhatsNewSheet(whatsNewDue(from, current)) { after = null } }
+}
 
+/**
+ * The cards of [releases] in one sheet (the mockup's): "New in KJB 4.2" (the card's own release) and Skip, the cards
+ * turned by a swipe or Next, each an art panel, a title and its lines, a dot for each card ("Card 2 of 5" for TalkBack
+ * as they turn), then Try it where the card has a place to try it now ([TryIt.needsSong]: a song in KJB's player), and
+ * Next, or Done on the last. Skip, Done, Back, a tap outside or a drag down close it ([onDismiss]); Try it closes it and
+ * goes there.
+ */
 @Composable
-fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) = Unit
+fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
+    val cards = releases.flatMap { release -> release.cards.map { release to it } }
+    val pager = rememberPagerState { cards.size }
+    val scope = rememberCoroutineScope()
+    val nav = LocalNavigator.current
+    val colors = MaterialTheme.colorScheme
+    val (release, card) = cards[pager.currentPage]
+    val tryIt = card.tryIt?.takeIf { !it.needsSong || LocalPlayingPath.current != null }
+    val last = pager.currentPage == cards.lastIndex
+    val skip = stringResource(R.string.whats_new_skip)
+    val count = stringResource(R.string.whats_new_card_count, pager.currentPage + 1, cards.size)
+    LyrifySheet(
+        onDismiss = onDismiss,
+        padding = 0.dp,
+        footer = {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                if (tryIt != null) {
+                    LyrifyButton(
+                        stringResource(R.string.whats_new_try),
+                        onClick = {
+                            onDismiss()
+                            when (tryIt) {
+                                TryIt.HUDDLE -> nav.open(Page.Huddle)
+                                TryIt.PLAYER -> nav.show(FullScreen.Player)
+                                TryIt.LYRICS -> {
+                                    nav.show(FullScreen.Player)
+                                    nav.show(FullScreen.FullLyrics)
+                                }
+                                TryIt.FOR_YOU -> nav.open(Page.ForYou)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        kind = ButtonKind.SECONDARY,
+                    )
+                }
+                LyrifyButton(
+                    stringResource(if (last) R.string.tour_done else R.string.tour_next),
+                    onClick = { if (last) onDismiss() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 20.dp, end = 8.dp)) {
+            Text(stringResource(R.string.whats_new_eyebrow, release.name).uppercase(), style = CardKicker, color = colors.primary, modifier = Modifier.weight(1f))
+            LyrifyButton(
+                stringResource(R.string.tour_skip),
+                onClick = onDismiss,
+                modifier = Modifier.semantics { contentDescription = skip },
+                kind = ButtonKind.GHOST,
+                compact = true,
+                contentColor = colors.onSurfaceVariant,
+            )
+        }
+        // Every card measured, so the sheet keeps the tallest one's height as they turn.
+        HorizontalPager(pager, contentPadding = PaddingValues(horizontal = 20.dp), pageSpacing = 20.dp, beyondViewportPageCount = cards.size, verticalAlignment = Alignment.Top) { page ->
+            val shown = cards[page].second
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(168.dp)
+                        .background(Brush.linearGradient(listOf(colors.primaryContainer, colors.tertiaryContainer)), RoundedCornerShape(24.dp)),
+                ) {
+                    Icon(painterResource(shown.icon), contentDescription = null, tint = colors.onPrimaryContainer, modifier = Modifier.size(64.dp))
+                }
+                Text(stringResource(shown.title), style = display(22, 28, tracking = -0.01, weight = 650), modifier = Modifier.padding(top = 12.dp).semantics { heading() })
+                Text(stringResource(shown.text), style = body(15f, 22), color = colors.onSurfaceVariant)
+            }
+        }
+        StepDots(
+            pager.currentPage + 1,
+            cards.size,
+            Modifier.align(Alignment.CenterHorizontally).clearAndSetSemantics {
+                contentDescription = count
+                liveRegion = LiveRegionMode.Polite
+            },
+        )
+    }
+}
 
+/** How long KJB stays calm before What's new opens by itself: a sheet or dialog about to show comes first. */
 const val CALM_MS: Long = 1_000

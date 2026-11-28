@@ -93,7 +93,7 @@ data class Grants(
 )
 
 /** The sheet open over Settings. */
-private enum class SettingsSheet { REMEMBER, PLAY_SHARE, SKIPS, LEVELLING, CROSSFADE, NOTIFICATION_BUTTONS, BOOST, START_WHEN_CONNECTED, THEME, CRASHES }
+private enum class SettingsSheet { REMEMBER, PLAY_SHARE, SKIPS, LEVELLING, CROSSFADE, NOTIFICATION_BUTTONS, BOOST, START_WHEN_CONNECTED, THEME, CRASHES, WHATS_NEW }
 
 /**
  * Tools > Settings: every option in its section (Playback, Library, Display, Lyrics, AI, Downloads, Backup, About), each
@@ -308,8 +308,10 @@ fun SettingsScreen(
                         trailing = { Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, modifier = Modifier.size(20.dp)) },
                     )
                 }
+                // What's new (WhatsNew.kt): every release's cards, the newest first, as after an update.
+                ValueRow(SettingItem.WHATS_NEW, stringResource(R.string.whats_new_show_line, RELEASES.first().name), first = tour == null) { sheet = SettingsSheet.WHATS_NEW }
                 // The version beside the app's own mark, the Note arm K on black.
-                GroupedRow(R.drawable.ic_brand_k, stringResource(R.string.version_label, versionName), tile = BrandBlack, onTile = Color.Unspecified, first = tour == null)
+                GroupedRow(R.drawable.ic_brand_k, stringResource(R.string.version_label, versionName), tile = BrandBlack, onTile = Color.Unspecified)
                 // The update check and the crash reports (AboutSheets.kt): nothing leaves the phone but the hourly check's one request.
                 ValueRow(SettingItem.UPDATES, updateLine(updates), onClick = checkNow)
                 ValueRow(SettingItem.CRASHES, crashLine(sheet)) { sheet = SettingsSheet.CRASHES }
@@ -379,6 +381,7 @@ fun SettingsScreen(
         }
         SettingsSheet.START_WHEN_CONNECTED -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) StartWhenConnectedSheet(playback.connectDevices, close)
         SettingsSheet.CRASHES -> CrashReportsSheet(close)
+        SettingsSheet.WHATS_NEW -> WhatsNewSheet(RELEASES, close)
         null -> Unit
     }
 }
