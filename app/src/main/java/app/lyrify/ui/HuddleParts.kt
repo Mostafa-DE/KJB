@@ -86,9 +86,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.FileStage
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.KeptCard
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Received
@@ -437,20 +440,25 @@ internal fun NewMark() {
     )
 }
 
-/** Whether a friend's song is here: in your library (teal, as suggestions'), maybe, or not (coral). [some]: "3 of 12" for a list. */
+/**
+ * Whether a friend's song is here: in your library (teal, as suggestions'), maybe, or not (coral). [some]: "3 of 12" for a
+ * list. [file]: the song's own file and its words ([copyWords]), said instead of Not in your library: on its way or saved
+ * (as maybe), or not to be had (coral).
+ */
 @Composable
-internal fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<Int, Int>? = null) {
+internal fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<Int, Int>? = null, file: Pair<FileStage, String>? = null) {
     val brand = LocalBrandColors.current
     val colors = MaterialTheme.colorScheme
-    val have = haveOf(match, some)
+    val have = haveOf(match, some, file?.first)
     val (ground, ink, icon) = when (have) {
         Have.ALL -> Triple(brand.suggestionContainer, brand.suggestion, R.drawable.ic_check)
         Have.SOME, Have.MAYBE -> Triple(colors.surfaceContainerHighest, colors.onSurface, R.drawable.ic_help)
-        Have.NONE -> Triple(brand.highlightContainer, brand.onHighlightContainer, R.drawable.ic_close)
+        Have.COMING -> Triple(colors.surfaceContainerHighest, colors.onSurface, R.drawable.ic_download)
+        Have.NONE, Have.LOST -> Triple(brand.highlightContainer, brand.onHighlightContainer, R.drawable.ic_close)
     }
     @StringRes val words = when (have) {
         Have.ALL -> R.string.huddle_found
-        Have.SOME -> null
+        Have.SOME, Have.COMING, Have.LOST -> null
         Have.MAYBE -> R.string.huddle_maybe
         Have.NONE -> R.string.huddle_not_found
     }
@@ -461,10 +469,12 @@ internal fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<I
     ) {
         Icon(painterResource(icon), contentDescription = null, tint = ink, modifier = Modifier.size(14.dp))
         Text(
-            words?.let { stringResource(it) } ?: stringResource(R.string.huddle_found_some, some?.first ?: 0, some?.second ?: 0),
+            words?.let { stringResource(it) } ?: file?.second ?: stringResource(R.string.huddle_found_some, some?.first ?: 0, some?.second ?: 0),
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
             color = ink,
-            maxLines = 1,
+            // A file's words are longer: whole on as many lines as they take at a large font (360 dp, font 1.5; a postcard's
+            // narrow column takes three).
+            maxLines = if (file == null) 1 else Int.MAX_VALUE,
             overflow = TextOverflow.Ellipsis,
         )
     }
@@ -547,6 +557,7 @@ internal fun Postcard(
     onPlay: () -> Unit,
     undelivered: Boolean = false,
     lengthMs: Long = 0,
+    file: Pair<FileStage, String>? = null,
 ) {
     val paper = if (LocalDarkTheme.current) DarkPaper else LightPaper
     val colors = MaterialTheme.colorScheme
@@ -611,7 +622,7 @@ internal fun Postcard(
                         Text(stringResource(R.string.huddle_not_delivered), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = colors.error, maxLines = 1)
                     }
                 } else {
-                    HaveChip(have, Modifier.padding(top = 2.dp), some)
+                    HaveChip(have, Modifier.padding(top = 2.dp), some, file)
                 }
             }
             val playLabel = stringResource(R.string.huddle_play_card, title)
@@ -633,10 +644,14 @@ internal fun Postcard(
 /**
  * A card [kept] in the history as a postcard ([Postcard]), its songs matched in this library ([matcher], null while it is
  * read): with [name]'s face in [color] and "From <name>", or for one you sent "From you" (and Not delivered when it never
- * got there); New until a friend's is opened. The Huddle page's Sent to you, its View all and "You and <name>" show them.
+ * got there); New until a friend's is opened, and where the song's own file is while it is not here (fx8). The Huddle
+ * page's Sent to you, its View all and "You and <name>" show them.
  */
 @Composable
 internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: CardMatcher?, tilt: Float, onOpen: () -> Unit, onPlay: () -> Unit) {
+    val context = LocalContext.current
+    val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
+    val wifiOnly = rememberSettings().huddle.wifiOnly
     val card = kept.card
     val matches = remember(matcher, card) { matcher?.let { found -> card.songs.map(found::match) } }
     Postcard(
@@ -654,6 +669,7 @@ internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: C
         onPlay = onPlay,
         undelivered = (kept as? Sent)?.delivered == false,
         lengthMs = if (card.kind == CardKind.SONG) card.songs.first().durationMs else 0,
+        file = (kept as? Received)?.card?.file?.let { incoming[it.fileId] }?.let { it.stage to copyWords(CopyState.File(it), name, wifiOnly) },
     )
 }
 

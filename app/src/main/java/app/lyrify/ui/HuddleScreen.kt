@@ -150,6 +150,12 @@ fun sendOrder(friends: List<Friend>): List<Friend> {
 }
 
 /**
+ * Whether a song sent to [friend] goes without its file though one was to go ([sendsFile]: Send the song file too on, for
+ * one song not too big): a friend on a KJB before 4.2 takes none (fx8, the trace's addendum), which Send to a friend says.
+ */
+fun withoutFile(friend: Friend, sendsFile: Boolean): Boolean = sendsFile && friend.level < Messages.LEVEL
+
+/**
  * A friend on the Huddle page, by the name you see: the song they play or paused (as if begun when it would have, so
  * Play along finds their place), else their latest play; whether it plays now, or is paused; and that song's [cover]
  * while it plays or is paused, when their KJB sent one.
@@ -276,11 +282,17 @@ fun copyState(friend: Friend, song: CardSong, wants: List<Want>, incoming: Colle
     }
 }
 
-/** How much of a card you have: all of it, some of an album's or playlist's songs, maybe (a loose match), or none. */
-enum class Have { ALL, SOME, MAYBE, NONE }
+/**
+ * How much of a card you have: all of it, some of an album's or playlist's songs, maybe (a loose match), or none; or, for a
+ * song not here, its own file on its way or saved ([COMING]), or one that cannot come ([LOST]).
+ */
+enum class Have { ALL, SOME, MAYBE, NONE, COMING, LOST }
 
-/** How much of a card you have: a song by its [match]; an album or a playlist by its songs found, [some] (found to all). */
-fun haveOf(match: Match?, some: Pair<Int, Int>?): Have = when {
+/**
+ * How much of a card you have: a song by its [match], else by its own [file]'s stage (spec 3.3, fx8) while there is one;
+ * an album or a playlist by its songs found, [some] (found to all).
+ */
+fun haveOf(match: Match?, some: Pair<Int, Int>?, file: FileStage? = null): Have = when {
     some != null -> when (some.first) {
         0 -> Have.NONE
         some.second -> Have.ALL
@@ -288,6 +300,8 @@ fun haveOf(match: Match?, some: Pair<Int, Int>?): Have = when {
     }
     match is Match.Found -> Have.ALL
     match is Match.Maybe -> Have.MAYBE
+    file in setOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED) -> Have.COMING
+    file != null -> Have.LOST
     else -> Have.NONE
 }
 

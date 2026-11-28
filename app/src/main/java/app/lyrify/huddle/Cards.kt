@@ -689,10 +689,11 @@ sealed interface Match {
 
 /**
  * Friends' songs in this phone's library ([songs]), made off the main thread once per library read, once per download
- * saved for a friend's song ([downloads], KJB Downloads' list: [DownloadItem.card]) and once per answer to "Is this the
- * song?" ([answers], kept beside it). Several composables each hold one.
+ * saved for a friend's song ([downloads], KJB Downloads' list: [DownloadItem.card]), once per answer to "Is this the
+ * song?" ([answers], kept beside it) and once per song file a friend sent that was saved ([received], fx8). Several
+ * composables each hold one.
  */
-class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList(), answers: List<CardAnswer> = emptyList()) {
+class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList(), answers: List<CardAnswer> = emptyList(), received: List<IncomingFile> = emptyList()) {
     private val matcher = SongMatcher(songs)
 
     /**
@@ -702,12 +703,15 @@ class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList()
     private val kjb = SongMatcher(songs.filter { SongFiles.inKjbFolder(it.path) })
 
     /**
-     * Each friend's song saved from its Search on YouTube, with that file when the library has it; saved twice, the newer
-     * one still here. A Yes to "Is this the song?" on a copy still here comes before it (item 142).
+     * Each friend's song saved from its Search on YouTube, or from the song file they sent (fx8: the saved file is the
+     * card's, whatever its tags), with that file when the library has it; saved twice, the newer one still here, and the
+     * friend's own file before a YouTube save, being the song itself. A Yes to "Is this the song?" on a copy still here
+     * comes before it (item 142).
      */
     private val saved: Map<CardSong, Song> = run {
         val files = songs.associateBy { it.path }
         downloads.asReversed().mapNotNull { item -> item.card?.let { card -> (item.state as? DownloadState.Done)?.let { files[it.path] }?.let { card to it } } }.toMap() +
+            received.mapNotNull { file -> file.saved?.let(files::get)?.let { file.song to it } } +
             answers.asReversed().filter { it.yes }.mapNotNull { answer -> files[answer.path]?.let { answer.song to it } }
     }
 
@@ -810,8 +814,9 @@ class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList()
 }
 
 /**
- * One [CardMatcher] for each read of the library and each change to what it takes from KJB Downloads (the songs saved
- * for friends' songs, and the answers to "Is this the song?"; a download's progress or the list being read makes none),
+ * One [CardMatcher] for each read of the library, each change to what it takes from KJB Downloads (the songs saved
+ * for friends' songs, and the answers to "Is this the song?"; a download's progress or the list being read makes none)
+ * and each song file a friend sent being saved ([received], Huddle's; one still on its way makes none, fx8),
  * built on [compute], the newest replacing one still building (fx5, item 16; perf audit findings 1 and 2: every sheet and
  * page built its own, 0.1 to 0.3 s at 7,000 songs, and a second once Downloads' list came). HuddleGraph shares it.
  */
@@ -819,10 +824,12 @@ class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList()
 fun cardMatchers(
     libraries: Flow<LibraryState>,
     downloads: Flow<DownloadsUi>,
+    received: Flow<List<IncomingFile>>,
     compute: CoroutineDispatcher = Dispatchers.Default,
-    build: (List<Song>, List<DownloadItem>, List<CardAnswer>) -> CardMatcher = ::CardMatcher,
+    build: (List<Song>, List<DownloadItem>, List<CardAnswer>, List<IncomingFile>) -> CardMatcher = ::CardMatcher,
 ): Flow<CardMatcher> = combine(
     libraries.mapNotNull { (it as? LibraryState.Ready)?.library?.songs }.distinctUntilChanged { old, new -> old === new },
     downloads.map { ui -> ui.items.filter { it.card != null && it.state is DownloadState.Done } to ui.answers }.distinctUntilChanged(),
-) { songs, links -> songs to links }
-    .mapLatest { (songs, links) -> withContext(compute) { build(songs, links.first, links.second) } }
+    received.map { files -> files.filter { it.saved != null } }.distinctUntilChanged { old, new -> old.map { it.song to it.saved } == new.map { it.song to it.saved } },
+) { songs, links, saved -> Triple(songs, links, saved) }
+    .mapLatest { (songs, links, saved) -> withContext(compute) { build(songs, links.first, links.second, saved) } }

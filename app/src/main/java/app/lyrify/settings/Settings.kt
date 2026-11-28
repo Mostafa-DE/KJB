@@ -428,8 +428,11 @@ data class HuddleSettings(
     val sendNoteSeen: Boolean = false,
     /** "Camp songs download to your phone" was shown, at the first Camp this phone joined (fx5). */
     val joinNoteSeen: Boolean = false,
-    /** Send to a friend's "Send the song file too", as last chosen: off at first. */
-    val sendFile: Boolean = false,
+    /**
+     * Send to a friend's "Send the song file too", as last chosen: on at first, so a song sent is one the friend can play
+     * (lead, 2026-11-28, after the owner's r5; spec 3.6 had it off).
+     */
+    val sendFile: Boolean = true,
     /** "Ask me before sending" (item 140): off, so a friend's "Get <name>'s copy" is sent at once. */
     val askFirst: Boolean = false,
 )
@@ -491,10 +494,12 @@ enum class WidgetControl(val optional: Boolean = true) { LOVE, QUEUE, ADD, SHUFF
  * Most played (v4): a file without them opens each list as it was, Recently played on all time (a backup's on the
  * phone's chip, where it has one). So did a Camp's host defaults and "My speaker is late" (4.2): a file without them reads
  * the defaults. So did Huddle's song files (4.2): a file without them reads any network, the note unseen and the song
- * file not sent.
+ * file sent. Version 5 made "Send the song file too" on by default: every file before wrote off, its default then, so off
+ * there is no choice and reads as a missing one does (on for `settings.json`, the phone's own for a backup); from version
+ * 5 off is kept.
  */
 object SettingsJson {
-    const val VERSION: Int = 4
+    const val VERSION: Int = 5
 
     fun encode(settings: Settings): String = Json.encodeToString(
         JsonObject.serializer(),
@@ -759,7 +764,7 @@ object SettingsJson {
                     wifiOnly = it.flag("wifiOnly", d.huddle.wifiOnly),
                     sendNoteSeen = it.flag("sendNoteSeen", d.huddle.sendNoteSeen),
                     joinNoteSeen = it.flag("joinNoteSeen", d.huddle.joinNoteSeen),
-                    sendFile = it.flag("sendFile", d.huddle.sendFile),
+                    sendFile = sendFile(it, version, d.huddle.sendFile),
                     askFirst = it.flag("askFirst", d.huddle.askFirst),
                 )
             } ?: d.huddle,
@@ -909,6 +914,18 @@ object SettingsJson {
             else -> null
         }
         return if (stored == written) base else stored
+    }
+
+    /** The version from which "Send the song file too" off is the user's choice, on the default. */
+    private const val SEND_FILE_ON: Int = 5
+
+    /**
+     * "Send the song file too" as stored: before [SEND_FILE_ON] every file wrote off, its default then, so off there was no
+     * choice and reads as [base] (today's default, on, for `settings.json`; the phone's own for a backup), as a missing one does.
+     */
+    private fun sendFile(huddle: JsonObject, version: Int, base: Boolean): Boolean {
+        val stored = huddle.flag("sendFile", base)
+        return if (version < SEND_FILE_ON && !stored) base else stored
     }
 
     /** The picked devices: entries with a whole positive id and a name, the first one of each id. */

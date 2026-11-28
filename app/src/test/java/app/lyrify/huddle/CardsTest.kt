@@ -257,6 +257,28 @@ class CardsTest {
         assertEquals(Match.Found(again), CardMatcher(listOf(video, again), both).match(rooms))
     }
 
+    // A friend's song file, received and saved (spec 3.3, fx8)
+
+    /** The friend's song file for [song], as Huddle keeps it: saved at [saved], or still at [stage]. */
+    private fun received(song: CardSong, saved: String?, stage: FileStage = FileStage.SAVED, fileId: String = "Zm9vYmFyYmF6cXV4MTIzNA") =
+        IncomingFile(fileId, "f-kit", song, SongFile("audio:mp3:" + "a1".repeat(32), "mp3", fileId, "kjb-huddle.up.railway.app", 1_000, 1, 9_000_000), stage, saved = saved)
+
+    @Test
+    fun `a song file a friend sent plays from their card once saved, whatever its tags say`() {
+        // The owner's r5: tags the library reads otherwise never matched the card, and nothing linked the saved file to it.
+        val file = song("Music/kjb/Kit Calloway - Paper Lantern.mp3", title = "Track 01", artist = null, durationMs = 199_000)
+
+        assertEquals(Match.Found(file), CardMatcher(listOf(file), received = listOf(received(lantern, file.path))).match(lantern))
+        // Only for that song.
+        assertEquals(Match.Missing, CardMatcher(listOf(file), received = listOf(received(lantern, file.path))).match(bell))
+        // Still to come, or saved where the library has nothing (not scanned yet, a skipped folder, deleted since): by its tags.
+        assertEquals(Match.Missing, CardMatcher(listOf(file), received = listOf(received(lantern, null, FileStage.RECEIVING))).match(lantern))
+        assertEquals(Match.Missing, CardMatcher(emptyList(), received = listOf(received(lantern, file.path))).match(lantern))
+        // Received twice: the newer one, last on Huddle's list.
+        val again = song("Music/kjb/Kit Calloway - Paper Lantern (1).mp3", title = "Track 01", artist = null, durationMs = 199_000)
+        assertEquals(Match.Found(again), CardMatcher(listOf(file, again), received = listOf(received(lantern, file.path), received(lantern, again.path, fileId = "b2"))).match(lantern))
+    }
+
     @Test
     fun `a video's title and tags still find the friend's song, asking first, whatever YouTube added to them`() {
         fun asks(title: String, artist: String?, durationMs: Long = 214_000) {
@@ -683,11 +705,12 @@ class CardsTest {
         // fx5 (item 16, perf audit findings 1 and 2): every sheet built its own matcher, a second one once Downloads came.
         val libraries = MutableStateFlow<LibraryState>(LibraryState.Loading)
         val downloads = MutableStateFlow(DownloadsUi())
+        val files = MutableStateFlow(emptyList<IncomingFile>())
         var builds = 0
         val made = mutableListOf<CardMatcher>()
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val job = launch(dispatcher) {
-            cardMatchers(libraries, downloads, dispatcher) { songs, items, answers -> builds++; CardMatcher(songs, items, answers) }.collect { made += it }
+            cardMatchers(libraries, downloads, files, dispatcher) { songs, items, answers, received -> builds++; CardMatcher(songs, items, answers, received) }.collect { made += it }
         }
         assertEquals("nothing before the library is read", 0, builds)
         val library = Library.of(listOf(song("Music/Made up/Tide.mp3", title = "Made-up Tide")), Settings())
@@ -704,6 +727,12 @@ class CardsTest {
         libraries.value = LibraryState.Ready(library)
         assertEquals(2, builds)
         assertEquals(2, made.size)
+        // A friend's song file on its way changes nothing a matcher uses; saved, it does (fx8).
+        files.value = listOf(received(lantern, null, FileStage.RECEIVING))
+        files.value = listOf(received(lantern, null, FileStage.RECEIVING).copy(got = 1))
+        assertEquals(2, builds)
+        files.value = listOf(received(lantern, "/storage/emulated/0/Music/Made up/Tide.mp3"))
+        assertEquals(3, builds)
         job.cancel()
     }
 }
