@@ -80,23 +80,18 @@ class IndexStripTest {
     }
 
     @Test
-    fun `by year the stops are the decades in the list's order, songs without a year last, and the bubble says the decade`() {
-        val years = listOf(2024, 2019, 2011, 1999, 1990, null)
-        val index = listIndex(years, now, zone) { IndexKey.Year(it) }
-        assertEquals(listOf(StopMark.Decade(2020), StopMark.Decade(2010), StopMark.Decade(1990), StopMark.NoYear), index.stops.map { it.mark })
-        assertEquals(listOf(0, 1, 3, 5), index.stops.map { it.item })
-        assertEquals(listOf(0, 1, 1, 2, 2, 3), (0 until index.size).map { index.stop(it) })
-    }
-
-    @Test
-    fun `by date added the last 30 days are New, then a stop per year, each knowing its first song's month`() {
-        val added = listOf(day(2026, 11, 26), day(2026, 10, 28), day(2026, 10, 27), day(2026, 3, 5), day(2025, 12, 31), day(2025, 1, 2), null)
-        val index = listIndex(added, now, zone) { IndexKey.Added(it) }
-        assertEquals(listOf(StopMark.New, StopMark.Year(2026), StopMark.Year(2025)), index.stops.map { it.mark })
-        assertEquals(listOf(0, 2, 4), index.stops.map { it.item })
-        assertEquals(listOf(null, day(2026, 10, 27), day(2025, 12, 31)), index.stops.map { it.at })
-        // A song with no date added keeps the stop before it.
-        assertEquals(2, index.stop(6))
+    fun `a list by year or by date added has no stops, so it gets the handle, and keeps each row's year or date for its bubble`() {
+        // Its stops were "'90", "New" and "'26" on r3, which the owner could not read (fx4).
+        val years = listOf(2024, 2019, null)
+        val byYear = listIndex(years, now, zone, headed = { it == 1 }) { IndexKey.Year(it) }
+        assertTrue(byYear.stops.isEmpty())
+        assertEquals(listOf(IndexKey.Year(2024), IndexKey.Year(2019), IndexKey.Year(null)), (0 until byYear.rows).map { byYear.key(it) })
+        val added = listOf(day(2026, 11, 26), day(2025, 1, 2), null)
+        val byDate = listIndex(added, now, zone) { IndexKey.Added(it) }
+        assertTrue(byDate.stops.isEmpty())
+        assertEquals(listOf(IndexKey.Added(day(2026, 11, 26)), IndexKey.Added(day(2025, 1, 2)), IndexKey.Added(null)), (0 until byDate.rows).map { byDate.key(it) })
+        // A list in its own order has none.
+        assertNull(listIndex(listOf("x"), now, zone) { null }.key(0))
     }
 
     @Test
@@ -184,10 +179,11 @@ class IndexStripTest {
     }
 
     @Test
-    fun `TalkBack hears which row the handle is at, as it hears the strip's stop`() {
+    fun `TalkBack hears where the handle is, the same words its bubble shows, as it hears the strip's stop`() {
         val strip = File("src/main/java/app/lyrify/ui/IndexStrip.kt").readText()
         val handle = strip.substring(strip.indexOf("private fun ListHandle("), strip.indexOf("private fun StripBubble("))
-        assertTrue(handle.contains("stateDescription = rowWords"))
+        assertTrue(handle.contains("stateDescription = where"))
+        assertTrue(handle.contains("StripBubble(where, null"))
     }
 
     @Test

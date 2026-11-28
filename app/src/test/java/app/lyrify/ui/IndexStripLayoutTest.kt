@@ -27,9 +27,11 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Dp
@@ -55,6 +57,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.LocalDateTime
 import java.time.ZoneOffset
 
 /**
@@ -73,6 +76,7 @@ class IndexStripLayoutTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val stripWords get() = compose.activity.getString(R.string.index_strip)
+    private val handleWords get() = compose.activity.getString(R.string.index_handle)
 
     /** 12 made-up songs for each letter, A to Z. */
     private val songs = ('A'..'Z').flatMap { letter -> (1..12).map { made("$letter made-up song $it") } }
@@ -360,6 +364,100 @@ class IndexStripLayoutTest {
     }
 
     @Test
+    fun theHandleIsAThumbOnThePanelAndOnlyItsDragShowsABubbleSayingWhereTheListIs() {
+        // The owner's second r3 shot: loose orange words beside a row's "..." made no sense (fx4).
+        val names = songs.map { it.title }
+        val state = LazyListState()
+        backEdges(32.dp)
+        compose.setContent {
+            Shell {
+                // A list in its own order (a playlist's, or by plays): the handle.
+                val index = remember { listIndex(names, 0L, ZoneOffset.UTC) { null } }
+                IndexedList(index, state, PaddingValues(top = 100.dp, bottom = 150.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(top = 100.dp, bottom = 150.dp)) {
+                        items(names, key = { it }) { name -> NavRow(name, "Made-up artist", lead = {}, trailing = null) {} }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            repeat(4) { moveBy(Offset(0f, -20.dp.toPx())) }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        val root = compose.onRoot().getBoundsInRoot()
+        val thumb = compose.onNodeWithContentDescription(handleWords).getBoundsInRoot()
+        // A thumb a finger can take, 48 dp or more each way, at the screen's edge and between the bars.
+        assertTrue("$thumb", (thumb.right - thumb.left).value >= 48f && (thumb.bottom - thumb.top).value >= 48f)
+        assertEquals(root.right.value, thumb.right.value, 1f)
+        assertTrue("$thumb", thumb.top.value >= 107f && thumb.bottom.value <= root.bottom.value - 157f)
+        // Drawn as the strip's panel: a 26 dp pill at the edge, square there, rounded on its inner side.
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val px = compose.activity.resources.displayMetrics.density
+        fun at(x: Float, y: Float) = image.getPixel((x * px).toInt(), (y * px).toInt())
+        val middle = (thumb.top.value + thumb.bottom.value) / 2
+        val panel = at(root.right.value - 1f, middle)
+        assertTrue("the thumb's fill is the list's", panel != at(330f, middle))
+        assertEquals("the thumb's inner side", panel, at(root.right.value - 24f, middle))
+        assertTrue("the thumb's inner corner", panel != at(root.right.value - 25f, middle - 27f))
+        // No words while the list only scrolls.
+        assertEquals(0, compose.onAllNodesWithText("of 312", substring = true).fetchSemanticsNodes().size)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(300)
+        // A finger on the thumb: one bubble, its words in full.
+        compose.onNodeWithContentDescription(handleWords).performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 150.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("${state.firstVisibleItemIndex + 1} of 312").assertExists()
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun aListByDateAddedHasTheThumbAndItsBubbleSaysTheMonthAndYear() {
+        // On r3 its strip said "New" and "'26".
+        val names = songs.map { it.title }
+        val nov = LocalDateTime.of(2026, 11, 15, 12, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+        val mar = LocalDateTime.of(2025, 3, 15, 12, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+        val state = LazyListState()
+        backEdges(32.dp)
+        compose.setContent {
+            Shell {
+                val index = remember { listIndex(names, nov, ZoneOffset.UTC) { IndexKey.Added(if (names.indexOf(it) < 156) nov else mar) } }
+                IndexedList(index, state, PaddingValues(0.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state) {
+                        items(names, key = { it }) { name -> NavRow(name, "Made-up artist", lead = {}, trailing = null) {} }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            moveBy(Offset(0f, -40.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithContentDescription(handleWords).performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 2.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Nov 2026").assertExists()
+        compose.onRoot().performTouchInput { moveBy(Offset(0f, 2_000.dp.toPx())) }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Mar 2025").assertExists()
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
     fun theHandleKeepsOffAPagesHeaderToo() {
         val names = songs.map { it.title }
         val state = LazyListState()
@@ -431,7 +529,7 @@ class IndexStripLayoutTest {
         compose.mainClock.advanceTimeBy(1_300)
         assertEquals(1, exclusions().size)
         val first = state.firstVisibleItemIndex
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.index_handle)).performTouchInput {
+        compose.onNodeWithContentDescription(handleWords).performTouchInput {
             down(center)
             moveBy(Offset(0f, 120.dp.toPx()))
         }

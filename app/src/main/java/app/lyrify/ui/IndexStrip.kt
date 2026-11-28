@@ -146,6 +146,9 @@ class ListIndex internal constructor(val stops: List<IndexStop>, val size: Int, 
 
     /** The stop of the [item] of the rows' items (a row without one keeps the stop before it); -1 above the rows or before any stop. */
     fun stop(item: Int): Int = stopOf.getOrElse(item) { -1 }
+
+    /** The key [row] was filed by, for the handle's bubble (red-step stub). */
+    fun key(row: Int): IndexKey? = null
 }
 
 /**
