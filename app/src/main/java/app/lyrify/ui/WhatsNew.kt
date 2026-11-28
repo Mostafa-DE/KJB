@@ -79,12 +79,13 @@ val RELEASES: List<Release> = listOf(
 // The rules, pure so they are tested on the JVM
 
 /**
- * What a phone stores as seen at KJB's first start of this version ([current]): a new install, its setup not finished
- * ([setupDone]) and nothing [seen] stored, has seen this version's cards, so it is shown none. Null for every other
- * phone: one updated from 4.1 or before finished setup there (settings.json is kept by an update and never comes back
- * from Android's backup), so its cards show.
+ * What a phone stores as seen at KJB's first start of this version ([current]): a new install, nothing [seen] stored,
+ * its setup not finished ([setupDone]) and showing ([setupShows]: a new install has no All files access), has seen this
+ * version's cards, so it is shown none. Null for every other phone: one updated from 3.0 to 4.1 finished setup there,
+ * and one from 2.0 skips it with both grants (settings.json is kept by an update and never comes back from Android's
+ * backup), so its cards show.
  */
-fun whatsNewFirstSeen(seen: Int, setupDone: Boolean, setupShows: Boolean, current: Int): Int? = current.takeIf { seen == 0 && !setupDone }
+fun whatsNewFirstSeen(seen: Int, setupDone: Boolean, setupShows: Boolean, current: Int): Int? = current.takeIf { seen == 0 && !setupDone && setupShows }
 
 /** The [releases] whose cards show after the one last [seen], up to this version ([current]), the newest first. */
 fun whatsNewDue(seen: Int, current: Int, releases: List<Release> = RELEASES): List<Release> =
@@ -92,8 +93,8 @@ fun whatsNewDue(seen: Int, current: Int, releases: List<Release> = RELEASES): Li
 
 /**
  * Whether What's new opens now: it is [due] and KJB is calm: not in a Camp ([camp]: joining, listening, stepped out or
- * hosting), not on the tour ([touring]), and its window has the focus ([focused]; a sheet, a dialog or Android's own
- * question over KJB takes it).
+ * hosting), no tour showing or still to come ([touring]), and its window has the focus ([focused]; a sheet, a dialog or
+ * Android's own question over KJB takes it).
  */
 fun whatsNewOpens(due: Boolean, camp: CampPhase, touring: Boolean, focused: Boolean): Boolean =
     due && camp !in setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT, CampPhase.HOSTING) && !touring && focused
@@ -102,14 +103,16 @@ fun whatsNewOpens(due: Boolean, camp: CampPhase, touring: Boolean, focused: Bool
 
 /**
  * What's new by itself (the shell places it): once releases since the one last [seen] are due ([whatsNewDue], up to
- * [current]) and KJB has been calm for [CALM_MS] ([whatsNewOpens]; [camp]: the Camp's phase), it opens and is stored as
- * seen at once ([onSettings]), however it is closed. Not calm, it waits for the next calm moment, or the next start.
+ * [current]) and KJB has been calm for [CALM_MS] ([whatsNewOpens]; [camp]: the Camp's phase; a tour not [tourSeen] yet
+ * comes first, once the library is read), it opens and is stored as seen at once ([onSettings]), however it is closed.
+ * Not calm, it waits for the next calm moment, or the next start.
  */
 @Composable
 fun WhatsNewHost(seen: Int, tourSeen: Boolean, camp: CampPhase, onSettings: ((Settings) -> Settings) -> Unit, current: Int = BuildConfig.VERSION_CODE) {
     // The version seen before the sheet opened, while it shows: kept across a turn of the phone, as settings say seen.
     var after by rememberSaveable { mutableStateOf<Int?>(null) }
-    val opens = after == null && whatsNewOpens(whatsNewDue(seen, current).isNotEmpty(), camp, LocalTour.current?.state != null, LocalWindowInfo.current.isWindowFocused)
+    val tour = LocalTour.current
+    val opens = after == null && whatsNewOpens(whatsNewDue(seen, current).isNotEmpty(), camp, tour != null && (tour.state != null || !tourSeen && !tour.ended), LocalWindowInfo.current.isWindowFocused)
     LaunchedEffect(opens) {
         if (!opens) return@LaunchedEffect
         delay(CALM_MS)
@@ -151,10 +154,7 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
                             when (tryIt) {
                                 TryIt.HUDDLE -> nav.open(Page.Huddle, keepOrigin = true)
                                 TryIt.PLAYER -> nav.show(FullScreen.Player)
-                                TryIt.LYRICS -> {
-                                    nav.show(FullScreen.Player)
-                                    nav.show(FullScreen.FullLyrics)
-                                }
+                                TryIt.LYRICS -> nav.show(FullScreen.FullLyrics)
                                 TryIt.FOR_YOU -> nav.open(Page.ForYou, keepOrigin = true)
                             }
                         },
@@ -181,10 +181,10 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
                 contentColor = colors.onSurfaceVariant,
             )
         }
-        // Every card measured, so the sheet keeps the tallest one's height as they turn.
+        // Every card measured, so the sheet keeps the tallest one's height as they turn; TalkBack reaches the one shown only.
         HorizontalPager(pager, contentPadding = PaddingValues(horizontal = 20.dp), pageSpacing = 20.dp, beyondViewportPageCount = cards.size, verticalAlignment = Alignment.Top) { page ->
             val shown = cards[page].second
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = if (page == pager.currentPage) Modifier else Modifier.clearAndSetSemantics {}) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
