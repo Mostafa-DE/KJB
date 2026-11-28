@@ -83,8 +83,9 @@ data class Deleted(val book: QueueBook, val queue: Queue, val saved: Boolean, va
 data class Cleared(val book: QueueBook, val gone: List<Deleted>)
 
 /**
- * [item] left queue [queueId] from [at], and from [unshuffledAt] of its order before Shuffle while it was shuffled;
- * [queueGone] when it was the last one and the queue went with it.
+ * [item] left queue [queueId] from [at], and from [unshuffledAt] of the order Shuffle off restores (the queue's own
+ * while not shuffled; null for a song added while shuffled, which that order leaves out); [queueGone] when it was the
+ * last one and the queue went with it.
  */
 data class Removed(val book: QueueBook, val queueId: String, val item: QueueItem, val at: Int, val queueGone: Boolean, val unshuffledAt: Int? = null)
 
@@ -248,17 +249,18 @@ data class QueueBook(
             it.copy(items = items, index = index, positionMs = if (current) 0 else it.positionMs, unshuffled = it.unshuffled?.minus(uid))
         }
         val moved = if (current && queueId == currentId) book.copy(jumps = jumps + 1) else book
-        return Removed(moved, queueId, item, at, queueGone = false, unshuffledAt = queue.unshuffled?.indexOf(uid)?.takeIf { it >= 0 })
+        return Removed(moved, queueId, item, at, queueGone = false, unshuffledAt = if (queue.unshuffled == null) at else queue.unshuffled.indexOf(uid).takeIf { it >= 0 })
     }
 
     /**
-     * Undo of a remove: [item] back at [at], and while the queue is shuffled at [unshuffledAt] of the order Shuffle off
-     * restores ([Removed.unshuffledAt]); the song current since stays current.
+     * Undo of a remove: [item] back at [unshuffledAt] of the order Shuffle off restores ([Removed.unshuffledAt]), in the
+     * queue while it is not shuffled, else in that order and at [at] in the queue, whether or not Shuffle was turned on or
+     * off since; the song current since stays current.
      */
     fun putBack(queueId: String, item: QueueItem, at: Int, unshuffledAt: Int? = null): QueueBook {
         val queue = queue(queueId) ?: return this
         if (queue.items.any { it.uid == item.uid }) return this
-        val place = at.coerceIn(0, queue.items.size)
+        val place = (if (queue.unshuffled == null) unshuffledAt ?: at else at).coerceIn(0, queue.items.size)
         val items = queue.items.take(place) + item + queue.items.drop(place)
         return edit(queueId) {
             it.copy(
