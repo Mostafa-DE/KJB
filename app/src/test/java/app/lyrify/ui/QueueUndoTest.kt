@@ -141,7 +141,7 @@ class QueueUndoTest {
     @Test
     fun theMessageAndItsUndoOutliveTheQueuesOwnPage() {
         var open by mutableStateOf(true)
-        val before = queue(current = 0, positionMs = 0) { if (open) QueuePage(Page.Queue(PlayerGraph.core(compose.activity).book.value.currentId!!)) }
+        val before = queue(current = 0, positionMs = 0) { id -> if (open) QueuePage(Page.Queue(id)) }
         swipe("Lantern Moss 3.mp3")
         open = false
         compose.waitForIdle()
@@ -149,19 +149,24 @@ class QueueUndoTest {
         assertEquals(before, book())
     }
 
-    /** The Queue sheet, or [sheet], over the shell's message slot, with [songs] playing from [current], [positionMs] in. */
-    private fun queue(current: Int, positionMs: Long, sheet: @Composable () -> Unit = { QueueSheet(onClose = {}) }): Queue {
+    /**
+     * The Queue sheet, or [sheet] (given the queue's id), over the shell's message slot, with [songs] playing from
+     * [current], [positionMs] in.
+     */
+    private fun queue(current: Int, positionMs: Long, sheet: @Composable (id: String) -> Unit = { QueueSheet(onClose = {}) }): Queue {
         val core = PlayerGraph.core(compose.activity)
         // The queues are read off the main thread, and handed back through the main looper.
         compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
         compose.runOnUiThread { core.change { QueueBook().play(songs, current, source, now = 1).book.let { book -> book.copy(queues = book.queues.map { it.copy(positionMs = positionMs) }) } } }
+        // Read before composing: the content gets it as a value, not a read of the book's StateFlow.
+        val id = book().id
         compose.setContent {
             val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
             val toasts = remember { ToastState() }
             CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalToasts provides toasts) {
                 Box {
                     ToastSlot()
-                    sheet()
+                    sheet(id)
                 }
             }
         }
