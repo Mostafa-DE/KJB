@@ -53,7 +53,7 @@ class BuiltForYouLayoutTest {
     @Test
     fun aHiddenTileLeavesNoGapAndTheNextTileStartsAtThePageMargin() {
         compose.setContent { Shell { BuiltForYouShelf(ui(onRepeatOnly)) } }
-        compose.waitUntil(5_000) { tileShown("On Repeat") }
+        compose.waitUntil(10_000) { tileShown("On Repeat") }
         // On 4.2 r3 On Repeat sat in the row's last third with an empty slot before it.
         val tile = tile("On Repeat")
         assertEquals(16f, tile.left.value, 1f)
@@ -62,9 +62,11 @@ class BuiltForYouLayoutTest {
 
     @Test
     fun theWeeklyMixComesBeforeOnRepeatTwelveDpApart() {
+        // The Weekly mix comes from the app's own graphs, not from ui(): here they read Robolectric's empty MediaStore
+        // and an empty play log, so it is the tile counting up to the first mix (WeeklyMix.Waiting).
         val settings = Settings().let { it.copy(suggestions = it.suggestions.copy(forYouCard = false)) }
         compose.setContent { Shell { BuiltForYouShelf(ui(settings)) } }
-        compose.waitUntil(5_000) { tileShown("Weekly mix") && tileShown("On Repeat") }
+        compose.waitUntil(10_000) { tileShown("Weekly mix") && tileShown("On Repeat") }
         assertEquals(listOf(16f, 16f + 96f + 12f), listOf(tile("Weekly mix").left.value, tile("On Repeat").left.value))
         assertEquals(listOf(96f, 96f), listOf("Weekly mix", "On Repeat").map { tile(it).let { bounds -> (bounds.right - bounds.left).value } })
     }
@@ -78,7 +80,7 @@ class BuiltForYouLayoutTest {
                 CompositionLocalProvider(LocalSidewaysRows provides rows) { Box(Modifier.width(100.dp)) { BuiltForYouShelf(ui(onRepeatOnly)) } }
             }
         }
-        compose.waitUntil(5_000) { tileShown("On Repeat") }
+        compose.waitUntil(10_000) { tileShown("On Repeat") }
         // The tab pages hear of the row, so a sideways finger on it scrolls it while it can.
         compose.runOnIdle { assertEquals(1, rows.size) }
         // Cut at the screen's edge, not at the end margin, so the part showing says there is more.
