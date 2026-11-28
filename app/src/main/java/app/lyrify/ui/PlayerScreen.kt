@@ -291,7 +291,7 @@ fun systemBottomTop(height: Float, navigation: Float, gestures: Float): Float = 
 
 /**
  * What the queue's swipe makes of a finger [dx], [dy] dp from where it landed, [landedY] px down the window, on the
- * player's bottom part (from just above Previous and Play down to the Next strip): one that landed at or below
+ * player's bottom part (from just above Previous and Play down to the queue's handle): one that landed at or below
  * [systemTop] ([systemBottomTop]) is Android's, never the queue's; up first past [SWIPE_LOCK_DP] it drags the queue up
  * ([SheetDrag.TAKE]); down or sideways it is left to the player's drag down and the buttons; until then, wait.
  */
@@ -328,8 +328,8 @@ fun queueSettlesOpen(offset: Float, closed: Float, velocity: Float, fling: Float
 }
 
 /**
- * The song the Next strip names: the one after the song playing in [queue], or with [Repeat.ALL] the first again after
- * the last; none at the end otherwise, nor in a queue of one song.
+ * The song the queue's handle names to TalkBack: the one after the song playing in [queue], or with [Repeat.ALL] the
+ * first again after the last; none at the end otherwise, nor in a queue of one song.
  */
 fun upNext(queue: Queue, repeat: Repeat): QueueItem? =
     queue.items.getOrNull(queue.index + 1) ?: queue.items.firstOrNull()?.takeIf { repeat == Repeat.ALL && queue.items.size > 1 }
@@ -769,8 +769,8 @@ fun PlayerView() {
                     TitleAndLinks(ui, settings.library, bookNow) { chapterSheet = true }
                     // A friend playing this song, or its artist, now (Huddle).
                     ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
-                    // Not in a Camp (fx5): at a large font on a 360 dp phone the Camp's row takes two lines of words, and the
-                    // cover keeps its size by the room this line leaves.
+                    // Not in a Camp (fx5). Left out it takes no room, as for a song that is no suggestion out of a Camp, so
+                    // the cover and everything under it sit where they do for such a song (fx10).
                     if (!inCamp) SuggestedLine(ui, settings.suggestions.showReasons)
                     PlayerChips(ui, extras)
                     Spacer(Modifier.height(LINKS_GAP))
@@ -798,11 +798,12 @@ fun PlayerView() {
 }
 
 /**
- * The player's bottom part, from just above Previous and Play down to the slim Next strip under the second row (user
- * feedback 2026-11-25, items 87, 120 and 121): a finger landing on it that goes up first ([queueSwipe]) brings the queue
- * up with it pixel for pixel ([QueueDrag.follow], user feedback 2026-11-26 item 134), and let go it settles open or shut
- * ([QueueDrag.lift]), as YouTube Music's does; a tap on the strip opens it too, and the Queue button stays its twin.
- * Android's Home gesture is never KJB's: the strip sits above both the navigation bar and the system gestures' bottom
+ * The player's bottom part, from just above Previous and Play down to the queue's handle under the second row (user
+ * feedback 2026-11-25, items 87, 120 and 121; the dash alone since fx10, the next song said to TalkBack only): a finger
+ * landing on it that goes up first ([queueSwipe]) brings the queue up with it pixel for pixel ([QueueDrag.follow], user
+ * feedback 2026-11-26 item 134), and let go it settles open or shut ([QueueDrag.lift]), as YouTube Music's does; a tap
+ * on the handle opens it too, and the Queue button stays its twin.
+ * Android's Home gesture is never KJB's: the handle sits above both the navigation bar and the system gestures' bottom
  * insets, nothing is excluded from Android's gestures, and a finger landing in that area ([systemBottomTop]) is left
  * alone, with gestures or 3 buttons alike. A drag down, or sideways, stays the player's drag ([PlayerFrame]) and the
  * buttons'.
@@ -853,35 +854,22 @@ internal fun QueueSwipe(ui: PlayerUi, names: LibrarySettings, queue: QueueDrag, 
             },
     ) {
         controls()
-        val next = upNext(ui.queue, ui.repeat)
-        val title = next?.let { playingTitle(it, live = null, ui.library, names) }
-        val colors = MaterialTheme.colorScheme
+        val title = upNext(ui.queue, ui.repeat)?.let { playingTitle(it, live = null, ui.library, names) }
         val label = if (title != null) stringResource(R.string.player_next_open, title) else stringResource(R.string.player_queue_open)
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxWidth()
                 // Above Android's gesture area where it is taller than the navigation bar the player already keeps clear of.
                 .windowInsetsPadding(WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Bottom))
                 .padding(bottom = 6.dp)
                 .clip(RoundedCornerShape(12.dp))
+                // Slimmer than 48 dp to see; Compose still takes a touch 48 dp tall around it, the buttons above keeping theirs.
                 .clickable(role = Role.Button, onClick = queue::open)
                 .semantics { contentDescription = label }
-                .height(NEXT_STRIP)
-                .padding(horizontal = 24.dp),
+                .height(QUEUE_HANDLE),
         ) {
-            Box(Modifier.size(32.dp, 3.dp).background(colors.outline.copy(alpha = 0.55f), CircleShape))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                Icon(painterResource(R.drawable.ic_expand_less), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                Text(
-                    if (title != null) fromLine(stringResource(R.string.player_next_strip, title), title, colors.onSurface) else AnnotatedString(stringResource(R.string.player_queue)),
-                    style = NextStyle,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Box(Modifier.size(32.dp, 3.dp).background(MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), CircleShape))
         }
     }
 }
@@ -909,7 +897,7 @@ internal fun QueuePanel(queue: QueueDrag, content: @Composable () -> Unit) {
     val navigation = WindowInsets.navigationBars
     val gestures = WindowInsets.mandatorySystemGestures
     val place = remember { Kept<LayoutCoordinates?>(null) }
-    // What TalkBack had on the player (the Next strip, the Queue button) leaves its tree as the queue shows.
+    // What TalkBack had on the player (the queue's handle, the Queue button) leaves its tree as the queue shows.
     val handle = remember { FocusRequester() }
     LaunchedEffect(Unit) { handle.requestFocus() }
     Box(
@@ -1231,7 +1219,7 @@ internal class QueueDrag(private val scope: CoroutineScope) : DownDrag() {
         settle(queueSettlesOpen(at, most, velocity, fling), velocity)
     }
 
-    /** Opens it (the Next strip tapped, the Queue button). */
+    /** Opens it (the queue's handle tapped, the Queue button). */
     fun open() = settle(open = true, velocity = 0f)
 
     /** Shuts it (back, a tap on the dim around it, a song's page opened from it). */
@@ -2004,17 +1992,14 @@ private val MetaStyle = body(15f, 22)
 /** The player's top bar: the chevron, "From ...", and "⋯". */
 internal val PLAYER_BAR = 64.dp
 
-/** The Next strip at the player's foot (.uphint): a slim hint, a handle over one small line. */
-private val NEXT_STRIP = 26.dp
+/** The queue's handle at the player's foot: the dash alone (fx10, the owner's 4.2 r7), the next song for TalkBack only. */
+private val QUEUE_HANDLE = 16.dp
 
 /** How much the player shrinks back behind the queue open (.pbody, 6%). */
 internal const val QUEUE_BEHIND_SHRINK = 0.06f
 
 /** The queue's panel's room from the status bar, the screen's sides and the navigation bar (.qpanel, 8 px). */
 private val QUEUE_GAP = 8.dp
-
-/** The Next strip's line (.uphint .nx, 12/16, Medium). */
-private val NextStyle = body(12f, 16, 500)
 
 /** The backdrop's height, as a share of the player's: by there the glow has faded into the page. */
 private const val BACKDROP_SHARE = 0.6f

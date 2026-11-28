@@ -54,8 +54,7 @@
     <string name="player_menu_go_to">Go to</string>
     <string name="player_menu_playback">Playback</string>
     <string name="player_menu_edit">Edit</string>
-    <!-- The slim strip at the bottom of the player; a swipe up from there, or a tap, opens the queue. -->
-    <string name="player_next_strip">Next: %1$s</string>
+    <!-- TalkBack on the queue's handle at the bottom of the player; a swipe up from there, or a tap, opens the queue. -->
     <string name="player_next_open">Open the queue. Next: %1$s. Or swipe up.</string>
     <string name="player_queue_open">Open the queue. Or swipe up.</string>
     <string name="player_no_effects">Your phone has no sound effects panel.</string>
