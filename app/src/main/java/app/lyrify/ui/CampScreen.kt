@@ -127,7 +127,7 @@ sealed interface CampSync {
     /** The song playing is not on this phone: "Getting <host>'s copy". */
     data object Getting : CampSync
 
-    /** The song playing only streams, never saved, on a phone almost full (fx12): "Not saved, phone almost full". */
+    /** The song playing only streams, never saved, on a phone almost full (fx12): "Not saved, no room". */
     data object Streaming : CampSync
 
     data object Filling : CampSync

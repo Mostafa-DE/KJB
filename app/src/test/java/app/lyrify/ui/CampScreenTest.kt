@@ -247,7 +247,8 @@ class CampScreenTest {
         assertEquals("a weak connection still shows", CampSync.Weak, campSync(member().copy(weak = true), me, missing = false, streams = true))
         assertEquals("a pause still shows", CampSync.PausedHere, campSync(member(CampPhase.STEPPED_OUT, StepOut.PAUSED), me, missing = false, streams = true))
         val words = File("src/main/res/values/strings_huddle.xml").readText().substringAfter("name=\"camp_sync_streaming\">").substringBefore("</string>")
-        assertEquals("Not saved, phone almost full", words)
+        // Short enough to stay whole beside one face at 360 dp and font 1.5, as "Getting Kit's copy" does (renders).
+        assertEquals("Not saved, no room", words)
         val streamed = SongRef("${SongFiles.SCHEME}://file-1")
         assertEquals(R.string.camp_not_saved, campWaitWords(streamed, emptyMap(), mapOf("file-1" to "h-lantern")))
         assertEquals("a song file still arriving waits", R.string.camp_wait_download, campWaitWords(streamed, emptyMap(), mapOf("file-2" to "h-bell")))
