@@ -433,7 +433,8 @@ class CampNotNowReceiver : BroadcastReceiver() {
 
 /**
  * A friend's ask for your copy of a song, its notification's Send or Not now (fx13): answered as the Huddle page's
- * ([SongFiles.reply], on the song files' own scope while the broadcast is held open), and the notification goes.
+ * ([SongFiles.reply], on the song files' own scope while the broadcast is held open); the notification goes once it is,
+ * and stays to be tried again when it could not go.
  */
 class SongAskReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -443,9 +444,9 @@ class SongAskReceiver : BroadcastReceiver() {
         } catch (_: SerializationException) {
             return
         }
-        PhoneNotices(context).answered(friendId, song)
         val pending = goAsync()
-        HuddleGraph.files(context).reply(friendId, song, intent.getBooleanExtra(EXTRA_SEND, false)).invokeOnCompletion { pending.finish() }
+        HuddleGraph.files(context).reply(friendId, song, intent.getBooleanExtra(EXTRA_SEND, false)) { answered -> if (answered) PhoneNotices(context).answered(friendId, song) }
+            .invokeOnCompletion { pending.finish() }
     }
 
     companion object {

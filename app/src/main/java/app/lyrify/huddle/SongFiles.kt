@@ -850,10 +850,10 @@ class SongFiles(
                 change { book ->
                     val had = book.incoming.firstOrNull { it.fileId == file.fileId }
                     // The friend's copy asked for ([getCopy]) came: from now on the card follows its file. Their phone grants
-                    // the same file again for a newer ask: that ask is answered too, and a copy that failed or found no room
-                    // is fetched again.
+                    // the same file again for a newer ask: that ask is answered too, and a copy that failed, found no room or
+                    // was left on the server is fetched again.
                     if (had != null && book.wants.none { it.friendId == friend.id && it.song == song && it.at > had.at }) return@change book
-                    added = had == null || had.stage == FileStage.FAILED || had.stage == FileStage.NO_ROOM
+                    added = had == null || had.stage == FileStage.FAILED || had.stage == FileStage.NO_ROOM || had.stage == FileStage.HELD
                     val wants = book.wants.filterNot { it.friendId == friend.id && it.song == song }
                     if (!added) return@change book.copy(wants = wants)
                     // Download songs friends send me off: left on the server till Download, unless it was asked for (fx13).
@@ -1124,17 +1124,24 @@ class SongFiles(
 
     /**
      * The notification's Send ([send]) or Not now for the friend [friendId]'s ask for this phone's copy of [song] (fx13), as
-     * the Huddle page's: on this part's scope, so it outlives the notification's receiver. Nothing for one answered already.
+     * the Huddle page's: on this part's scope, so it outlives the notification's receiver. [done] hears whether the ask is
+     * answered now (one answered already in KJB is), so its notification goes, or stays to be tried again.
      */
-    fun reply(friendId: String, song: CardSong, send: Boolean, done: (Boolean) -> Unit = {}): Job = scope.launch {
-        val ask = book().asks.firstOrNull { it.friendId == friendId && it.fileId == null && it.song == song } ?: return@launch
-        if (send) sendAgain(ask) else dismiss(ask)
+    fun reply(friendId: String, song: CardSong, send: Boolean, done: (Boolean) -> Unit): Job = scope.launch {
+        val ask = book().asks.firstOrNull { it.friendId == friendId && it.fileId == null && it.song == song }
+        done(ask == null || if (send) sendAgain(ask) else dismiss(ask))
     }
 
-    /** Not now: [ask] goes; a friend's Get <name>'s copy hears it, so their card says so (fx13). */
+    /**
+     * Not now: [ask] goes; a friend's Get <name>'s copy hears it first, so their card says so (fx13). False, the ask kept,
+     * when that could not reach them.
+     */
     suspend fun dismiss(ask: ResendAsk): Boolean {
+        if (ask.fileId == null) {
+            val answer = friends.post(ask.friendId, wake = false) { id, at -> Message.CampSignal(id, at, campId = null, type = CampSignalType.NOT_NOW, song = ask.song) }
+            if (answer != PostAnswer.POSTED && answer != PostAnswer.WAKE_GONE) return false
+        }
         change { book -> book.copy(asks = book.asks - ask) }
-        if (ask.fileId == null) friends.post(ask.friendId, wake = false) { id, at -> Message.CampSignal(id, at, campId = null, type = CampSignalType.NOT_NOW, song = ask.song) }
         return true
     }
 

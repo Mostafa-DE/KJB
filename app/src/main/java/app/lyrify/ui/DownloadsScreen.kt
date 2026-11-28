@@ -1138,7 +1138,7 @@ private fun openDownloads(context: Context) {
     context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(EXTRA_DESTINATION, DESTINATION_DOWNLOADS))
 }
 
-// The search sheet: the page's Search YouTube, and Huddle's Search on YouTube
+// The search sheet: the page's Search YouTube
 
 /**
  * YouTube searches in the Downloads add-on for the search sheet ([DlLookup.search]), one at a time: a new one lets go of

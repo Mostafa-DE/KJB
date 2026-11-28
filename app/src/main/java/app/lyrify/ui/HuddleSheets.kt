@@ -525,8 +525,10 @@ internal fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String
         FileStage.EXPIRED -> stringResource(R.string.huddle_file_expired)
         FileStage.FAILED -> stringResource(R.string.huddle_file_failed)
         FileStage.NO_ROOM -> stringResource(R.string.huddle_file_no_room)
-        // Left on the server till its end (fx13): the days left, at least one.
-        FileStage.HELD -> ((copy.file.file.expiresAt - System.currentTimeMillis() + DAY_MS - 1) / DAY_MS).toInt().coerceAtLeast(1).let { pluralStringResource(R.plurals.huddle_file_held, it, it) }
+        // Left on the server till its end (fx13): the days left, or expired once past it, before KJB starts again says so.
+        FileStage.HELD -> ((copy.file.file.expiresAt - System.currentTimeMillis() + DAY_MS - 1) / DAY_MS).toInt().let { days ->
+            if (days < 1) stringResource(R.string.huddle_file_expired) else pluralStringResource(R.plurals.huddle_file_held, days, days)
+        }
     }
 }
 
@@ -730,7 +732,8 @@ internal fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, 
         is PeekOffer.Play, PeekOffer.Missing -> Unit
     }
     // Their phone sends its copy (item 140): at first, and again after one that failed or found no room.
-    val get: () -> Unit = { scope.launch { if (!files.getCopy(friend.id, song)) toasts.say(resources, R.string.huddle_no_answer) } }
+    // Asked for, it is done even if the sheet closes meanwhile, as Remove is.
+    val get: () -> Unit = { scope.launch { withContext(NonCancellable) { if (!files.getCopy(friend.id, song)) toasts.say(resources, R.string.huddle_no_answer) } } }
     // What it says, and what a tap does: nothing while it waits on them, or on the file.
     val (words, act) = when {
         offer is PeekOffer.Play -> stringResource(R.string.huddle_play) to { onPlay(offer.song) }
@@ -745,12 +748,12 @@ internal fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, 
                 FileStage.WAITING -> stringResource(if (wifiOnly) R.string.huddle_file_wifi else R.string.huddle_get_getting) to null
                 FileStage.RECEIVING -> stringResource(R.string.huddle_get_percent, file.got * 100 / FileSeal.records(file.file.size).coerceAtLeast(1)) to null
                 FileStage.SAVED -> stringResource(R.string.huddle_file_saved) to null
-                FileStage.HELD -> stringResource(R.string.huddle_download) to { scope.launch { files.download(file.fileId) } }
+                FileStage.HELD -> stringResource(R.string.huddle_download) to { scope.launch { withContext(NonCancellable) { files.download(file.fileId) } } }
                 FileStage.FAILED -> stringResource(R.string.huddle_get_failed) to get
                 FileStage.NO_ROOM -> stringResource(R.string.huddle_get_no_room) to get
                 // Expired before it came (item 110): Ask <name> to send it again, which wakes their phone.
                 FileStage.EXPIRED -> stringResource(R.string.huddle_file_ask_again, name) to {
-                    scope.launch { if (files.askAgain(file.fileId)) toasts.show(resources.getString(R.string.huddle_file_asked, name)) else toasts.say(resources, R.string.huddle_no_answer) }
+                    scope.launch { withContext(NonCancellable) { if (files.askAgain(file.fileId)) toasts.show(resources.getString(R.string.huddle_file_asked, name)) else toasts.say(resources, R.string.huddle_no_answer) } }
                 }
             }
         }

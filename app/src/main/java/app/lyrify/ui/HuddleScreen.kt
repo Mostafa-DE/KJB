@@ -612,7 +612,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                                     scope.launch { if (files.sendAgain(ask)) toasts.show(resources.getString(R.string.huddle_sent, name)) else toasts.say(resources, R.string.huddle_file_not_sent) }
                                 }, compact = true, icon = R.drawable.ic_send)
                             }
-                            LyrifyButton(stringResource(R.string.huddle_file_not_now), onClick = { scope.launch { files.dismiss(ask) } }, compact = true, kind = ButtonKind.SECONDARY)
+                            LyrifyButton(stringResource(R.string.huddle_file_not_now), onClick = { scope.launch { if (!files.dismiss(ask)) toasts.say(resources, R.string.huddle_no_answer) } }, compact = true, kind = ButtonKind.SECONDARY)
                         }
                     }
                 }

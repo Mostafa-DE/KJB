@@ -210,7 +210,6 @@
     <string name="huddle_send_back">Send back</string>
 
     <!-- A friend's song, from their face or card. -->
-    <string name="huddle_send_song">Send a song</string>
     <string name="huddle_their_favourite">One of %1$s\'s favourites</string>
     <!-- Its rows into the history (fx13): the cards between you, the friend's plays. -->
     <string name="huddle_shared_title">Shared between you</string>
