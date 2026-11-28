@@ -222,11 +222,9 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
             if (settings.forYouCard && settings.forYouHiddenUntil?.let { now < it } != true && picks.isNotEmpty()) {
                 item(key = "for you", contentType = "tile") {
                     val refs = picks.map { it.song.ref }
-                    ShelfTile(
+                    ShelfCard(
                         stringResource(R.string.suggest_for_you),
-                        R.drawable.ic_explore,
                         stringResource(R.string.suggest_for_you_tile),
-                        refs,
                         onOpen = { nav.open(Page.ForYou) },
                         // Play hides the tile until tomorrow too: its mix is playing (user 2026-11-22).
                         onPlay = {
@@ -239,21 +237,19 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
                                 toasts.show(Toast(resources.getString(R.string.suggest_hidden_till_tomorrow), R.drawable.ic_explore))
                             }
                         },
-                    )
+                    ) { MosaicTile(refs, corner = SHELF_CORNER) }
                 }
             }
             when (val mix = weekly?.takeIf { settings.weeklyMix && settings.weeklyHiddenUntil?.let { now < it } != true }) {
                 is WeeklyMix.Made -> item(key = "weekly mix", contentType = "tile") {
                     val refs = mix.picks.map { it.song.ref }
-                    ShelfTile(
+                    ShelfCard(
                         stringResource(R.string.suggest_weekly),
-                        R.drawable.ic_calendar_month,
                         when {
                             mix.made != today -> pluralStringResource(R.plurals.suggest_weekly_played, mix.picks.size, mix.played, mix.picks.size)
                             mix.quiet -> stringResource(R.string.suggest_weekly_quiet_tile)
                             else -> pluralStringResource(R.plurals.suggest_weekly_new, mix.picks.size, mix.picks.size)
                         },
-                        refs,
                         new = mix.made == today,
                         onOpen = { nav.open(Page.WeeklyMix) },
                         onPlay = {
@@ -266,17 +262,16 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
                                 toasts.show(Toast(resources.getString(R.string.suggest_hidden_till_next_mix), R.drawable.ic_calendar_month))
                             }
                         },
-                    )
+                    ) { MosaicTile(refs, corner = SHELF_CORNER) }
                 }
                 is WeeklyMix.Waiting -> item(key = "weekly mix", contentType = "tile") {
-                    ShelfTile(
+                    val count = stringResource(R.string.suggest_of, mix.plays.coerceAtMost(WEEKLY_FIRST_PLAYS), WEEKLY_FIRST_PLAYS)
+                    ShelfCard(
                         stringResource(R.string.suggest_weekly),
-                        R.drawable.ic_calendar_month,
                         stringResource(R.string.suggest_weekly_first, weekdayText(mix.next)),
-                        emptyList(),
-                        waiting = stringResource(R.string.suggest_of, mix.plays.coerceAtMost(WEEKLY_FIRST_PLAYS), WEEKLY_FIRST_PLAYS),
+                        waiting = count,
                         onOpen = { nav.open(Page.WeeklyMix) },
-                    )
+                    ) { ShelfCount(R.drawable.ic_calendar_month, count) }
                 }
                 null -> {}
             }
@@ -284,23 +279,20 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
                 item(key = "on repeat", contentType = "tile") {
                     if (repeat.ready) {
                         val refs = repeat.songs.map { it.song }
-                        ShelfTile(
+                        ShelfCard(
                             stringResource(R.string.suggest_on_repeat),
-                            R.drawable.ic_repeat,
                             stringResource(R.string.suggest_last_30_days),
-                            refs,
                             onOpen = { nav.open(Page.OnRepeat) },
                             onPlay = { playback.play(refs, 0, onRepeatSource) },
-                        )
+                        ) { MosaicTile(refs, corner = SHELF_CORNER) }
                     } else {
-                        ShelfTile(
+                        val count = stringResource(R.string.suggest_of, repeat.songs.size, ON_REPEAT_FROM)
+                        ShelfCard(
                             stringResource(R.string.suggest_on_repeat),
-                            R.drawable.ic_repeat,
                             stringResource(R.string.suggest_on_repeat_filling),
-                            emptyList(),
-                            waiting = stringResource(R.string.suggest_of, repeat.songs.size, ON_REPEAT_FROM),
+                            waiting = count,
                             onOpen = { nav.open(Page.OnRepeat) },
-                        )
+                        ) { ShelfCount(R.drawable.ic_repeat, count) }
                     }
                 }
             }
@@ -315,16 +307,15 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
  * offers Hide, which TalkBack has as an action. One TalkBack stop with its words, its Play another.
  */
 @Composable
-private fun LazyItemScope.ShelfTile(
+internal fun LazyItemScope.ShelfCard(
     name: String,
-    @DrawableRes icon: Int,
     line: String,
-    songs: List<SongRef>,
     waiting: String? = null,
     new: Boolean = false,
     onOpen: () -> Unit,
     onPlay: (() -> Unit)? = null,
     onHide: (() -> Unit)? = null,
+    art: @Composable () -> Unit,
 ) {
     val brand = LocalBrandColors.current
     val hide = stringResource(R.string.suggest_hide)
@@ -344,19 +335,7 @@ private fun LazyItemScope.ShelfTile(
                 .padding(bottom = 4.dp),
         ) {
             Box {
-                if (waiting == null) {
-                    MosaicTile(songs, size = SHELF_TILE, corner = 16.dp)
-                } else {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                        modifier = Modifier.size(SHELF_TILE).clip(RoundedCornerShape(16.dp)).background(brand.suggestionContainer).clearAndSetSemantics {},
-                    ) {
-                        Icon(painterResource(icon), contentDescription = null, tint = brand.suggestion, modifier = Modifier.size(24.dp))
-                        // Two lines at the largest font, where "20 of 20" is wider than the tile.
-                        Text(waiting, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = brand.suggestion, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+                art()
                 if (new) {
                     Text(
                         stringResource(R.string.suggest_new),
@@ -394,8 +373,15 @@ private fun LazyItemScope.ShelfTile(
     }
 }
 
+@Composable
+private fun ShelfCount(@DrawableRes icon: Int, count: String) {
+    Box(Modifier.size(SHELF_TILE)) { Text(count) }
+}
+
 /** A Built for you tile's width and its art's side (the owner's r3 and r4 feedback: smaller tiles, side by side). */
 private val SHELF_TILE = 80.dp
+
+private val SHELF_CORNER = 10.dp
 
 /**
  * For you's tile hidden until the next day's mix ([SuggestionSettings.forYouHiddenUntil]: the next midnight in [now]'s

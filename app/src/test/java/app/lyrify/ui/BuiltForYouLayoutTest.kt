@@ -4,25 +4,33 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -32,6 +40,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -39,11 +48,14 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 
 /**
- * Built for you on Library as the owner's 4.2 r3 screenshot asked (fx3): the tiles sit side by side from the page's
- * start margin, 80 dp wide (fx5, the owner's 4.2 r4 Library: smaller still) and 12 dp apart, with no room kept for a tile that is hidden, and the row scrolls sideways
- * to the screen's edge, telling the tab pages so. Made-up names only.
+ * Built for you on Library as compact cards (fx7, the owner after 4.2 r5: the section still took too much of the page):
+ * one row that scrolls sideways from the page's start margin, each card 64 dp tall at font 1.0 with its 48 dp cover on
+ * the left and its title and line on one line each, Favourites the last card, no room kept for a hidden one, the whole
+ * section at most 112 dp. The cover plays, the rest opens, both 48 dp or more; TalkBack has one stop with Play as an
+ * action. Made-up names only.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -54,49 +66,123 @@ class BuiltForYouLayoutTest {
 
     private val songs = (1..30).map { made("Made-up song $it") }
 
-    /** For you off and the Weekly mix off, as on the owner's phone with the mix hidden: On Repeat alone. */
+    private val nav = Navigator(NavState.start(DockTab.LIBRARY))
+
+    /** For you off and the Weekly mix off, as on the owner's phone with the mix hidden: On Repeat and Favourites. */
     private val onRepeatOnly = Settings().let { it.copy(suggestions = it.suggestions.copy(forYouCard = false, weeklyMix = false)) }
 
+    /** For you off: the Weekly mix, On Repeat and Favourites. */
+    private val weeklyOn = Settings().let { it.copy(suggestions = it.suggestions.copy(forYouCard = false)) }
+
     @Test
-    fun aHiddenTileLeavesNoGapAndTheNextTileStartsAtThePageMargin() {
+    fun aHiddenCardLeavesNoGapAndTheNextCardStartsAtThePageMargin() {
         compose.setContent { Shell { BuiltForYouShelf(ui(onRepeatOnly)) } }
-        compose.waitUntil(10_000) { tileShown("On Repeat") }
-        // On 4.2 r3 On Repeat sat in the row's last third with an empty slot before it.
-        val tile = tile("On Repeat")
-        assertEquals(16f, tile.left.value, 1f)
-        assertEquals(80f, (tile.right - tile.left).value, 1f)
+        compose.waitUntil(10_000) { cardShown("On Repeat") }
+        assertEquals(16f, card("On Repeat").left.value, 1f)
     }
 
     @Test
-    fun theWeeklyMixComesBeforeOnRepeatTwelveDpApart() {
-        // The Weekly mix comes from the app's own graphs, not from ui(): here they read Robolectric's empty MediaStore
-        // and an empty play log, so it is the tile counting up to the first mix (WeeklyMix.Waiting).
-        val settings = Settings().let { it.copy(suggestions = it.suggestions.copy(forYouCard = false)) }
-        compose.setContent { Shell { BuiltForYouShelf(ui(settings)) } }
-        compose.waitUntil(10_000) { tileShown("Weekly mix") && tileShown("On Repeat") }
-        assertEquals(listOf(16f, 16f + 80f + 12f), listOf(tile("Weekly mix").left.value, tile("On Repeat").left.value))
-        assertEquals(listOf(80f, 80f), listOf("Weekly mix", "On Repeat").map { tile(it).let { bounds -> (bounds.right - bounds.left).value } })
+    fun atFontOneACardIs64DpTallAndSizedToItsWordsBetween168And220DpWide() {
+        compose.setContent { Shell { BuiltForYouShelf(ui(onRepeatOnly)) } }
+        compose.waitUntil(10_000) { cardShown("On Repeat") && cardShown("Favourites") }
+        // 4.2 r5's tile was 80 dp wide and 126 dp tall, its name and line under its art.
+        for (name in listOf("On Repeat", "Favourites")) {
+            val card = card(name)
+            assertEquals("$name's height", 64f, (card.bottom - card.top).value, 1f)
+            assertTrue("$name's width ${card.right - card.left}", (card.right - card.left).value in 168f..220f)
+        }
     }
 
     @Test
-    fun atALargeFontATilesTitleTakesTwoLinesOfTheTilesWholeWidthInsteadOfBeingCut() {
+    fun atFontOnePointFiveACardGrowsToFitItsTitleAndLineOnOneLineEach() {
         var expected = 0f
         compose.setContent {
             Shell {
-                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
-                    // The art, then the title on up to two lines and the line on one, of the tile's 80 dp, 6 dp above and 4 below.
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.5f)) {
+                    // 8 dp above and below the taller of the 48 dp cover and the title and line on one line each.
                     val measurer = rememberTextMeasurer()
-                    val width = Constraints(maxWidth = with(LocalDensity.current) { 80.dp.roundToPx() })
-                    val title = measurer.measure("On Repeat", MaterialTheme.typography.titleSmall, TextOverflow.Ellipsis, maxLines = 2, constraints = width)
-                    val line = measurer.measure("Fills up as you replay", MaterialTheme.typography.bodySmall, TextOverflow.Ellipsis, maxLines = 1, constraints = width)
-                    expected = 80f + 6f + 4f + with(LocalDensity.current) { (title.size.height + line.size.height).toDp().value }
+                    val title = measurer.measure("On Repeat", MaterialTheme.typography.titleSmall, TextOverflow.Ellipsis, maxLines = 1)
+                    val line = measurer.measure("Fills up as you replay", MaterialTheme.typography.bodySmall, TextOverflow.Ellipsis, maxLines = 1)
+                    expected = 16f + maxOf(48f, with(LocalDensity.current) { (title.size.height + line.size.height).toDp().value })
                     BuiltForYouShelf(ui(onRepeatOnly))
                 }
             }
         }
-        compose.waitUntil(10_000) { tileShown("On Repeat") }
-        // On 4.2 r3's build "On Repeat" was cut to "On R..." on one line beside its icon.
-        assertEquals(expected, tile("On Repeat").let { (it.bottom - it.top).value }, 1f)
+        compose.waitUntil(10_000) { cardShown("On Repeat") }
+        assertTrue("taller than at font 1.0", expected > 64f)
+        assertEquals(expected, card("On Repeat").let { (it.bottom - it.top).value }, 1f)
+    }
+
+    @Test
+    fun theWholeSectionIsAtMost112DpTallAtFontOne() {
+        compose.setContent { Shell { Box(Modifier.testTag("section")) { BuiltForYouShelf(ui(onRepeatOnly)) } } }
+        compose.waitUntil(10_000) { cardShown("On Repeat") }
+        // 4.2 r5: the heading and the tiles, 182 dp, then Favourites' own 64 dp row under them.
+        val section = compose.onNodeWithTag("section").getBoundsInRoot()
+        assertTrue("${section.bottom - section.top}", (section.bottom - section.top).value <= 112f)
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h915dp-xxhdpi")
+    fun favouritesIsTheLastCardAfterTheMixesTwelveDpApartAndOpensItsListAndItsOldRowIsGone() {
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, weeklyOn)), weeklyOn, PlaylistsState(favouriteSongs = songs.take(3).map { it.ref }), queues = emptyList(), ledger = LedgerState())
+        compose.setContent { Shell { BuiltForYouShelf(ui) } }
+        compose.waitUntil(10_000) { cardShown("Weekly mix") && cardShown("On Repeat") && cardShown("Favourites") }
+        val (weekly, repeat, favourites) = listOf("Weekly mix", "On Repeat", "Favourites").map(::card)
+        assertEquals(16f, weekly.left.value, 1f)
+        assertEquals(listOf(weekly.right.value + 12f, repeat.right.value + 12f), listOf(repeat.left.value, favourites.left.value))
+        // Its line as its row had it: how many songs, or "None yet".
+        assertTrue(compose.onNode(cardNode("Favourites")).fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single().endsWith(", 3 songs"))
+        compose.onNode(cardNode("Favourites")).performClick()
+        compose.runOnIdle { assertEquals(Page.BuiltIn(BuiltInList.FAVOURITES), nav.state.pages.last()) }
+        // Songs has no Favourites row of its own any more.
+        val songsTab = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun SongsTab(").substringBefore("\n}\n")
+        assertFalse("item(key = \"favourites\"" in songsTab)
+    }
+
+    @Test
+    fun aCardsCoverPlaysAndTheRestOpensBothAFingerWideAndTalkBackHasOneStopWithPlayAsAnAction() {
+        var plays = 0
+        var opens = 0
+        compose.setContent {
+            Shell {
+                LazyRow {
+                    item {
+                        ShelfCard("Made-up mix", "Every morning", onOpen = { opens++ }, onPlay = { plays++ }, onHide = {}) { MosaicTile(songs.take(4).map { it.ref }) }
+                    }
+                }
+            }
+        }
+        val card = compose.onNode(cardNode("Made-up mix")).fetchSemanticsNode()
+        val play = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).fetchSemanticsNode()
+        val cover = play.touchBoundsInRoot
+        val whole = card.boundsInRoot
+        // A finger's 48 dp each way: the cover, and the card beside it.
+        with(compose.density) {
+            assertTrue("cover $cover", cover.width.toDp().value >= 48f && cover.height.toDp().value >= 48f)
+            assertTrue("rest ${whole.right - cover.right}", (whole.right - cover.right).toDp().value >= 48f && whole.height.toDp().value >= 48f)
+        }
+        compose.onRoot().performTouchInput { click(cover.center) }
+        compose.runOnIdle { assertEquals(listOf(1, 0), listOf(plays, opens)) }
+        compose.onRoot().performTouchInput { click(Offset((cover.right + whole.right) / 2, whole.center.y)) }
+        compose.runOnIdle { assertEquals(listOf(1, 1), listOf(plays, opens)) }
+        // TalkBack: the card's words, with Play and Hide as its actions; the cover is no stop of its own.
+        assertEquals(listOf("Made-up mix, Every morning"), card.config[SemanticsProperties.ContentDescription])
+        assertEquals(
+            listOf(compose.activity.getString(R.string.insights_play_song, "Made-up mix"), compose.activity.getString(R.string.suggest_hide)),
+            card.config[SemanticsActions.CustomActions].map { it.label },
+        )
+    }
+
+    @Test
+    fun theCardsWiderThanTheScreenScrollSidewaysToFavouritesAtTheEndMargin() {
+        compose.setContent { Shell { BuiltForYouShelf(ui(weeklyOn)) } }
+        compose.waitUntil(10_000) { cardShown("Weekly mix") && cardShown("On Repeat") }
+        // The Weekly mix, On Repeat and Favourites are wider than the 412 dp screen.
+        assertTrue(!cardShown("Favourites") || card("Favourites").right.value > 412f - 16f)
+        repeat(4) { compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).performTouchInput { swipeLeft() } }
+        compose.waitForIdle()
+        assertEquals(412f - 16f, card("Favourites").right.value, 1f)
     }
 
     @Test
@@ -104,53 +190,34 @@ class BuiltForYouLayoutTest {
         val rows = HashMap<ScrollableState, Rect>()
         compose.setContent {
             Shell {
-                // A screen narrower than the row: 16 + 80 + 16 dp.
+                // A screen narrower than one card.
                 CompositionLocalProvider(LocalSidewaysRows provides rows) { Box(Modifier.width(90.dp)) { BuiltForYouShelf(ui(onRepeatOnly)) } }
             }
         }
-        compose.waitUntil(10_000) { tileShown("On Repeat") }
+        compose.waitUntil(10_000) { cardShown("On Repeat") }
         // The tab pages hear of the row, so a sideways finger on it scrolls it while it can.
         compose.runOnIdle { assertEquals(1, rows.size) }
         // Cut at the screen's edge, not at the end margin, so the part showing says there is more.
-        assertEquals(90f, tile("On Repeat").right.value, 1f)
-        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).performTouchInput { swipeLeft() }
+        assertEquals(90f, card("On Repeat").right.value, 1f)
+        repeat(8) { compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).performTouchInput { swipeLeft() } }
         compose.waitForIdle()
-        // Scrolled to its end: the tile's end 16 dp in from the edge.
-        assertEquals(90f - 16f, tile("On Repeat").right.value, 1f)
-    }
-
-    @Test
-    fun aTilesLineTakesOneLineAndForYousSaysEveryMorningWhichFitsIt() {
-        // fx5: "New every morning" took two lines on r4; "Every morning" fits the tile's one line.
-        val words = compose.activity.getString(app.lyrify.R.string.suggest_for_you_tile)
-        assertEquals("Every morning", words)
-        var cut = true
-        compose.setContent {
-            // In KJB's own type, as the tile is.
-            LyrifyTheme {
-                val measurer = rememberTextMeasurer()
-                val width = Constraints(maxWidth = with(LocalDensity.current) { 80.dp.roundToPx() })
-                cut = measurer.measure(words, MaterialTheme.typography.bodySmall, TextOverflow.Ellipsis, maxLines = 1, constraints = width).isLineEllipsized(0)
-            }
-        }
-        compose.waitForIdle()
-        assertTrue("\"$words\" fits one line of 80 dp", !cut)
+        // Scrolled to its end: the last card's end 16 dp in from the edge.
+        assertEquals(90f - 16f, card("Favourites").right.value, 1f)
     }
 
     private fun ui(settings: Settings) = LibraryUi(LibraryState.Ready(Library.of(songs, settings)), settings, PlaylistsState(), queues = emptyList(), ledger = LedgerState())
 
-    /** A tile by its name: its TalkBack words start with it ("On Repeat, 0 of 5, ..."). */
-    private fun tileNode(name: String) = SemanticsMatcher("$name's tile") { node ->
+    /** A card by its name: its TalkBack words start with it ("On Repeat, 0 of 5, ..."). */
+    private fun cardNode(name: String) = SemanticsMatcher("$name's card") { node ->
         node.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()?.startsWith("$name, ") == true
     }
 
-    private fun tileShown(name: String) = compose.onAllNodes(tileNode(name)).fetchSemanticsNodes().isNotEmpty()
+    private fun cardShown(name: String) = compose.onAllNodes(cardNode(name)).fetchSemanticsNodes().isNotEmpty()
 
-    private fun tile(name: String) = compose.onNode(tileNode(name)).getBoundsInRoot()
+    private fun card(name: String) = compose.onNode(cardNode(name)).getBoundsInRoot()
 
     @Composable
     private fun Shell(content: @Composable () -> Unit) {
-        val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
         val toasts = remember { ToastState() }
         CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides toasts, content = content)
     }
