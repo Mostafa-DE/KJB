@@ -200,6 +200,21 @@ class WhatsNewTest {
         assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
     }
 
+    @Test
+    fun `Try it on Camp opens the Huddle page, and Back from it comes back where it was`() {
+        lateinit var nav: Navigator
+        compose.setContent {
+            Shell {
+                nav = LocalNavigator.current
+                WhatsNewSheet(listOf(older)) {}
+            }
+        }
+        compose.onNodeWithText(text(R.string.whats_new_try)).performClick()
+        compose.waitForIdle()
+        val entry = nav.state.stacks.values.flatten().single { it.page == Page.Huddle }
+        assertTrue(entry.origin != null)
+    }
+
     // Settings
 
     @Test

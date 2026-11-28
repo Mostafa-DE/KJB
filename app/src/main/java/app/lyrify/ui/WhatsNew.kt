@@ -124,7 +124,7 @@ fun WhatsNewHost(seen: Int, camp: CampPhase, onSettings: ((Settings) -> Settings
  * turned by a swipe or Next, each an art panel, a title and its lines, a dot for each card ("Card 2 of 5" for TalkBack
  * as they turn), then Try it where the card has a place to try it now ([TryIt.needsSong]: a song in KJB's player), and
  * Next, or Done on the last. Skip, Done, Back, a tap outside or a drag down close it ([onDismiss]); Try it closes it and
- * goes there.
+ * goes there, Back coming back to where it was.
  */
 @Composable
 fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
@@ -149,13 +149,13 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
                         onClick = {
                             onDismiss()
                             when (tryIt) {
-                                TryIt.HUDDLE -> nav.open(Page.Huddle)
+                                TryIt.HUDDLE -> nav.open(Page.Huddle, keepOrigin = true)
                                 TryIt.PLAYER -> nav.show(FullScreen.Player)
                                 TryIt.LYRICS -> {
                                     nav.show(FullScreen.Player)
                                     nav.show(FullScreen.FullLyrics)
                                 }
-                                TryIt.FOR_YOU -> nav.open(Page.ForYou)
+                                TryIt.FOR_YOU -> nav.open(Page.ForYou, keepOrigin = true)
                             }
                         },
                         modifier = Modifier.weight(1f),
