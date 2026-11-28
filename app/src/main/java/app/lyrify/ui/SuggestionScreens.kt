@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
@@ -31,12 +32,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -52,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -62,9 +65,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -181,13 +184,13 @@ internal fun weekdayText(day: LocalDate): String =
     DateUtils.formatDateTime(LocalContext.current, day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), DateUtils.FORMAT_SHOW_WEEKDAY)
 
 /**
- * Built for you at the top of Library (KJB 4.2, the approved mockup recap/preview-recap-v1.html, option B; the owner's r3
- * screenshot for its size): For you, the Weekly mix and On Repeat side by side in a row that scrolls sideways, each tile
- * [SHELF_TILE] wide from the page's start margin, a tile that is left out leaving no room. A tile opens its list and its
- * Play plays it. For you's Play and Hide (a long press, or TalkBack's action) hide it until tomorrow's mix, the Weekly
+ * Built for you at the top of Library (KJB 4.2, the approved mockup recap/preview-recap-v1.html, option B; compact cards
+ * since fx7, the owner after r5): For you, the Weekly mix, On Repeat and Favourites as [ShelfCard]s in a row that scrolls
+ * sideways from the page's start margin, a card that is left out leaving no room. A card opens its list and its art
+ * plays it. For you's Play and Hide (a long press, or TalkBack's action) hide it until tomorrow's mix, the Weekly
  * mix's until the next mix, as For you's card did; before the first mix it counts up to it. On Repeat stays, counting up
- * to its first 5 songs. For you is left out while it is off (its page's menu) or has no mix, the Weekly mix while it is
- * off (Settings > Suggestions) or hidden.
+ * to its first 5 songs. Favourites stays, with how many songs it has ([favouritesRow]). For you is left out while it is
+ * off (its page's menu) or has no mix, the Weekly mix while it is off (Settings > Suggestions) or hidden.
  */
 @Composable
 internal fun BuiltForYouShelf(ui: LibraryUi) {
@@ -195,7 +198,7 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
     val toasts = LocalToasts.current
     val resources = LocalResources.current
     val store = rememberSettingsStore()
-    // A tile goes once hidden; what hides it, and Hide's message, outlive it (as LibraryHiding.kt's rows do).
+    // A card goes once hidden; what hides it, and Hide's message, outlive it (as LibraryHiding.kt's rows do).
     val scope = LocalLifecycleOwner.current.lifecycleScope
     val playback = rememberPlayback()
     val settings = ui.settings.suggestions
@@ -211,8 +214,11 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
     val list = rememberLazyListState()
     val rows = LocalSidewaysRows.current
     DisposableEffect(rows, list) { onDispose { rows?.remove(list) } }
-    Column {
-        ListHeading(stringResource(R.string.lib_built_for_you), top = 0.dp)
+    // Favourites shows at once and the mixes as they are worked out, before it: at its start the row stays at its start,
+    // instead of keeping the card it showed first in view (a lazy row's way with keys).
+    SideEffect { if (!list.canScrollBackward) list.requestScrollToItem(0) }
+    Column(Modifier.padding(bottom = 4.dp)) {
+        ListHeading(stringResource(R.string.lib_built_for_you), top = 0.dp, height = 36.dp)
         LazyRow(
             Modifier.onGloballyPositioned { rows?.set(list, it.boundsInWindow()) },
             state = list,
@@ -220,15 +226,13 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (settings.forYouCard && settings.forYouHiddenUntil?.let { now < it } != true && picks.isNotEmpty()) {
-                item(key = "for you", contentType = "tile") {
+                item(key = "for you", contentType = "card") {
                     val refs = picks.map { it.song.ref }
-                    ShelfTile(
+                    ShelfCard(
                         stringResource(R.string.suggest_for_you),
-                        R.drawable.ic_explore,
                         stringResource(R.string.suggest_for_you_tile),
-                        refs,
                         onOpen = { nav.open(Page.ForYou) },
-                        // Play hides the tile until tomorrow too: its mix is playing (user 2026-11-22).
+                        // Play hides the card until tomorrow too: its mix is playing (user 2026-11-22).
                         onPlay = {
                             playback.play(refs, 0, forYouSource)
                             scope.launch { store.update { it.copy(suggestions = it.suggestions.hiddenTillTomorrow(ZonedDateTime.now())) } }
@@ -239,21 +243,19 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
                                 toasts.show(Toast(resources.getString(R.string.suggest_hidden_till_tomorrow), R.drawable.ic_explore))
                             }
                         },
-                    )
+                    ) { MosaicTile(refs, corner = SHELF_CORNER) }
                 }
             }
             when (val mix = weekly?.takeIf { settings.weeklyMix && settings.weeklyHiddenUntil?.let { now < it } != true }) {
-                is WeeklyMix.Made -> item(key = "weekly mix", contentType = "tile") {
+                is WeeklyMix.Made -> item(key = "weekly mix", contentType = "card") {
                     val refs = mix.picks.map { it.song.ref }
-                    ShelfTile(
+                    ShelfCard(
                         stringResource(R.string.suggest_weekly),
-                        R.drawable.ic_calendar_month,
                         when {
                             mix.made != today -> pluralStringResource(R.plurals.suggest_weekly_played, mix.picks.size, mix.played, mix.picks.size)
                             mix.quiet -> stringResource(R.string.suggest_weekly_quiet_tile)
                             else -> pluralStringResource(R.plurals.suggest_weekly_new, mix.picks.size, mix.picks.size)
                         },
-                        refs,
                         new = mix.made == today,
                         onOpen = { nav.open(Page.WeeklyMix) },
                         onPlay = {
@@ -266,124 +268,123 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
                                 toasts.show(Toast(resources.getString(R.string.suggest_hidden_till_next_mix), R.drawable.ic_calendar_month))
                             }
                         },
-                    )
+                    ) { MosaicTile(refs, corner = SHELF_CORNER) }
                 }
-                is WeeklyMix.Waiting -> item(key = "weekly mix", contentType = "tile") {
-                    ShelfTile(
+                is WeeklyMix.Waiting -> item(key = "weekly mix", contentType = "card") {
+                    val count = stringResource(R.string.suggest_of, mix.plays.coerceAtMost(WEEKLY_FIRST_PLAYS), WEEKLY_FIRST_PLAYS)
+                    ShelfCard(
                         stringResource(R.string.suggest_weekly),
-                        R.drawable.ic_calendar_month,
                         stringResource(R.string.suggest_weekly_first, weekdayText(mix.next)),
-                        emptyList(),
-                        waiting = stringResource(R.string.suggest_of, mix.plays.coerceAtMost(WEEKLY_FIRST_PLAYS), WEEKLY_FIRST_PLAYS),
+                        waiting = count,
                         onOpen = { nav.open(Page.WeeklyMix) },
-                    )
+                    ) { ShelfCount(R.drawable.ic_calendar_month, count) }
                 }
                 null -> {}
             }
             if (repeat != null) {
-                item(key = "on repeat", contentType = "tile") {
+                item(key = "on repeat", contentType = "card") {
                     if (repeat.ready) {
                         val refs = repeat.songs.map { it.song }
-                        ShelfTile(
+                        ShelfCard(
                             stringResource(R.string.suggest_on_repeat),
-                            R.drawable.ic_repeat,
                             stringResource(R.string.suggest_last_30_days),
-                            refs,
                             onOpen = { nav.open(Page.OnRepeat) },
                             onPlay = { playback.play(refs, 0, onRepeatSource) },
-                        )
+                        ) { MosaicTile(refs, corner = SHELF_CORNER) }
                     } else {
-                        ShelfTile(
+                        val count = stringResource(R.string.suggest_of, repeat.songs.size, ON_REPEAT_FROM)
+                        ShelfCard(
                             stringResource(R.string.suggest_on_repeat),
-                            R.drawable.ic_repeat,
                             stringResource(R.string.suggest_on_repeat_filling),
-                            emptyList(),
-                            waiting = stringResource(R.string.suggest_of, repeat.songs.size, ON_REPEAT_FROM),
+                            waiting = count,
                             onOpen = { nav.open(Page.OnRepeat) },
-                        )
+                        ) { ShelfCount(R.drawable.ic_repeat, count) }
                     }
                 }
+            }
+            item(key = "favourites", contentType = "card") {
+                val row = favouritesRow(remember(ui.library, ui.playlists) { ui.library?.listed(ui.playlists.favouriteSongs).orEmpty().size })
+                ShelfCard(stringResource(R.string.lib_favourites), row.line.text(), onOpen = { nav.open(row.page) }) { BuiltInTile(BuiltInList.FAVOURITES, corner = SHELF_CORNER) }
             }
         }
     }
 }
 
 /**
- * A tile of Built for you, [SHELF_TILE] wide: a 2x2 mosaic of [songs]' covers with [new]'s pill and its Play ([onPlay])
- * on them, or while the list fills up its icon and [waiting] ("8 of 20") on suggestions' teal; then its [name] and its
- * [line] on one (fx5: the owner's r4 asked for smaller still), the name on two only where one would cut it. A tap opens it ([onOpen]); with [onHide] a long press
- * offers Hide, which TalkBack has as an action. One TalkBack stop with its words, its Play another.
+ * A card of Built for you (fx7, the owner after r5: the section still took too much of Library): its 48 dp [art] with
+ * [new]'s pill and, with [onPlay], a small Play on it, then its [name] and its [line] on one line each; 64 dp tall at
+ * font 1.0, taller at a larger font, as wide as its words from 168 to 220 dp. A tap on the art plays it ([onPlay]),
+ * anywhere else opens it ([onOpen]); with [onHide] a long press offers Hide. One TalkBack stop with its words ([waiting]:
+ * "8 of 20" while its list fills up), Play and Hide its actions.
  */
 @Composable
-private fun LazyItemScope.ShelfTile(
+internal fun LazyItemScope.ShelfCard(
     name: String,
-    @DrawableRes icon: Int,
     line: String,
-    songs: List<SongRef>,
     waiting: String? = null,
     new: Boolean = false,
     onOpen: () -> Unit,
     onPlay: (() -> Unit)? = null,
     onHide: (() -> Unit)? = null,
+    art: @Composable () -> Unit,
 ) {
     val brand = LocalBrandColors.current
     val hide = stringResource(R.string.suggest_hide)
+    val play = stringResource(R.string.insights_play_song, name)
     val words = listOfNotNull(name, stringResource(R.string.suggest_new).takeIf { new }, waiting, line).joinToString(", ")
     var menu by remember { mutableStateOf(false) }
-    Box(rowMotion(LocalReducedMotion.current).width(SHELF_TILE)) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                // Rounded at the art's corners; nearly square at the foot, so the line's first letter is never cut (fx5).
-                .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
+    Box(rowMotion(LocalReducedMotion.current)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .widthIn(min = 168.dp, max = 220.dp)
+                .heightIn(min = 64.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
                 .combinedClickable(role = Role.Button, onLongClick = onHide?.let { { menu = true } }, onClick = onOpen)
                 .semantics(mergeDescendants = true) {
                     contentDescription = words
-                    if (onHide != null) customActions = listOf(CustomAccessibilityAction(hide) { onHide(); true })
+                    customActions = listOfNotNull(
+                        onPlay?.let { CustomAccessibilityAction(play) { it(); true } },
+                        onHide?.let { CustomAccessibilityAction(hide) { it(); true } },
+                    )
                 }
-                .padding(bottom = 4.dp),
+                .padding(start = 8.dp, top = 8.dp, end = 12.dp, bottom = 8.dp),
         ) {
-            Box {
-                if (waiting == null) {
-                    MosaicTile(songs, size = SHELF_TILE, corner = 16.dp)
+            // The art is Play's 48 dp target, a long press on it Hide's as on the rest; TalkBack has Play as the card's
+            // action instead of a stop of its own.
+            Box(
+                if (onPlay == null) {
+                    Modifier.size(48.dp)
                 } else {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                        modifier = Modifier.size(SHELF_TILE).clip(RoundedCornerShape(16.dp)).background(brand.suggestionContainer).clearAndSetSemantics {},
-                    ) {
-                        Icon(painterResource(icon), contentDescription = null, tint = brand.suggestion, modifier = Modifier.size(24.dp))
-                        // Two lines at the largest font, where "20 of 20" is wider than the tile.
-                        Text(waiting, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = brand.suggestion, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+                    Modifier.size(48.dp).clip(RoundedCornerShape(SHELF_CORNER)).combinedClickable(role = Role.Button, onLongClick = onHide?.let { { menu = true } }, onClick = onPlay).semantics { hideFromAccessibility() }
+                },
+            ) {
+                art()
                 if (new) {
+                    // In labelSmall's size at any font, as the art's picture is (the card's own words grow).
                     Text(
                         stringResource(R.string.suggest_new),
                         style = MaterialTheme.typography.labelSmall,
+                        fontSize = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.fontSize.value.dp.toSp() },
+                        lineHeight = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.lineHeight.value.dp.toSp() },
                         fontWeight = FontWeight.SemiBold,
                         color = brand.suggestionContainer,
                         maxLines = 1,
-                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp).background(brand.suggestion, CircleShape).padding(horizontal = 8.dp, vertical = 2.dp).clearAndSetSemantics {},
+                        modifier = Modifier.align(Alignment.TopStart).padding(2.dp).background(brand.suggestion, CircleShape).padding(horizontal = 5.dp).clearAndSetSemantics {},
                     )
                 }
                 if (onPlay != null) {
-                    // 28 dp drawn (fx5) in a 48 dp touch area, which the tile's corner holds.
-                    RoundButton(
-                        R.drawable.ic_play_arrow_fill,
-                        stringResource(R.string.insights_play_song, name),
-                        modifier = Modifier.align(Alignment.BottomEnd).minimumInteractiveComponentSize(),
-                        size = 28.dp,
-                        iconSize = 16.dp,
-                        container = brand.suggestion,
-                        tint = brand.suggestionContainer,
-                        onClick = onPlay,
-                    )
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.align(Alignment.BottomEnd).padding(2.dp).size(20.dp).background(brand.suggestion, CircleShape)) {
+                        Icon(painterResource(R.drawable.ic_play_arrow_fill), contentDescription = null, tint = brand.suggestionContainer, modifier = Modifier.size(14.dp))
+                    }
                 }
             }
-            // The name on one line, on two only at a large font where it would be cut; the line always on one.
-            Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp).clearAndSetSemantics {})
-            Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
+            Column {
+                Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
+                Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
+            }
         }
         LyrifyMenu(expanded = menu, onDismiss = { menu = false }) {
             MenuRow(hide, R.drawable.ic_visibility_off, {
@@ -394,17 +395,45 @@ private fun LazyItemScope.ShelfTile(
     }
 }
 
-/** A Built for you tile's width and its art's side (the owner's r3 and r4 feedback: smaller tiles, side by side). */
-private val SHELF_TILE = 80.dp
+/**
+ * A Built for you card's art while its list fills up: its [icon] and [count] ("8 of 20") on suggestions' teal, the count
+ * in labelSmall's size at any font, as the art's picture is, or as much smaller as it must be to fit.
+ */
+@Composable
+private fun ShelfCount(@DrawableRes icon: Int, count: String) {
+    val brand = LocalBrandColors.current
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(SHELF_CORNER)).background(brand.suggestionContainer).padding(horizontal = 2.dp).clearAndSetSemantics {},
+    ) {
+        Icon(painterResource(icon), contentDescription = null, tint = brand.suggestion, modifier = Modifier.size(16.dp))
+        Text(
+            count,
+            style = MaterialTheme.typography.labelSmall,
+            lineHeight = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.lineHeight.value.dp.toSp() },
+            fontWeight = FontWeight.SemiBold,
+            color = brand.suggestion,
+            maxLines = 1,
+            autoSize = with(LocalDensity.current) { TextAutoSize.StepBased(minFontSize = SHELF_COUNT_SMALLEST.toSp(), maxFontSize = MaterialTheme.typography.labelSmall.fontSize.value.dp.toSp()) },
+        )
+    }
+}
+
+/** A Built for you card's art's corners, inside the card's 16 dp. */
+private val SHELF_CORNER = 10.dp
+
+/** The smallest "20 of 20" on a card's art, where the count is wider than labelSmall's size lets it be. */
+private val SHELF_COUNT_SMALLEST = 7.dp
 
 /**
- * For you's tile hidden until the next day's mix ([SuggestionSettings.forYouHiddenUntil]: the next midnight in [now]'s
- * zone): its Hide, and its Play, which plays the mix the tile stood for.
+ * For you's card hidden until the next day's mix ([SuggestionSettings.forYouHiddenUntil]: the next midnight in [now]'s
+ * zone): its Hide, and its Play, which plays the mix the card stood for.
  */
 internal fun SuggestionSettings.hiddenTillTomorrow(now: ZonedDateTime): SuggestionSettings =
     copy(forYouHiddenUntil = now.toLocalDate().plusDays(1).atStartOfDay(now.zone).toInstant().toEpochMilli())
 
-/** The Weekly mix's tile hidden until the next mix ([SuggestionSettings.weeklyHiddenUntil]: midnight of [next] in [zone]): its Hide, and its Play. */
+/** The Weekly mix's card hidden until the next mix ([SuggestionSettings.weeklyHiddenUntil]: midnight of [next] in [zone]): its Hide, and its Play. */
 internal fun SuggestionSettings.hiddenTillNextMix(next: LocalDate, zone: ZoneId): SuggestionSettings =
     copy(weeklyHiddenUntil = next.atStartOfDay(zone).toInstant().toEpochMilli())
 

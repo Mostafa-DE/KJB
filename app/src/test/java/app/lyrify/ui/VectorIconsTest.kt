@@ -209,8 +209,8 @@ class VectorIconsTest {
         assertTrue("Said.AddedToQueue, is Said.AlreadyIn -> R.drawable.ic_queues" in ui.getValue("SongActions.kt"))
         // Companion Now's line for getting lyrics for the queue playing.
         assertTrue("if (sweep.paused) R.drawable.ic_pause else R.drawable.ic_queues" in ui.getValue("CompanionNowScreen.kt"))
-        // A playlist with no covers yet keeps the playlists' icon.
-        assertTrue(Regex("""0 -> Tile\(R\.drawable\.ic_queue_music, size = size\)""").containsMatchIn(ui.getValue("LibraryParts.kt")))
+        // A playlist with no covers yet keeps the playlists' icon, in the mosaic's size and corner (fx7).
+        assertTrue(Regex("""0 -> Tile\(R\.drawable\.ic_queue_music, size = size, corner = corner\)""").containsMatchIn(ui.getValue("LibraryParts.kt")))
     }
 
     @Test

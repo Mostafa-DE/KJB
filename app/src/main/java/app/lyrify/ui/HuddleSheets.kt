@@ -170,10 +170,12 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
             Text(stringResource(R.string.huddle_name_text), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         LyrifyField(note, { note = it.take(Messages.NOTE_MAX) }, Modifier.fillMaxWidth(), label = stringResource(R.string.huddle_note))
-        // A song's own file, to friends whose KJB takes one (spec 3.1).
+        // A song's own file, to friends whose KJB takes one (spec 3.1); one before 4.2 gets the card alone, and says so
+        // (fx8), the switch shown or not.
         val fileable = kind == CardKind.SONG && songs.size == 1 && friends.any { it.level >= Messages.LEVEL }
         val tooBig = first.sizeBytes > Messages.FILE_MAX_BYTES
-        val withFile = fileable && !tooBig && settings.huddle.sendFile
+        val sendsFile = kind == CardKind.SONG && songs.size == 1 && !tooBig && settings.huddle.sendFile
+        val withFile = fileable && sendsFile
         if (fileable) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
@@ -204,8 +206,8 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
             friends.forEach { friend ->
                 NavRow(
                     title = friend.shownName,
-                    sub = null,
-                    description = stringResource(R.string.huddle_send_to, friend.shownName),
+                    sub = if (withoutFile(friend, sendsFile)) stringResource(R.string.camp_invite_old) else null,
+                    description = listOfNotNull(stringResource(R.string.huddle_send_to, friend.shownName), stringResource(R.string.camp_invite_old).takeIf { withoutFile(friend, sendsFile) }).joinToString(", "),
                     lead = { FriendFace(friend.shownName, friendColor(friend.id), 44.dp) },
                     trailing = { Icon(painterResource(R.drawable.ic_send), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
                 ) {
@@ -215,7 +217,7 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
                         onDismiss()
                         lifecycle.launch {
                             if (!named()) return@launch
-                            val toast = Toast(resources.getString(R.string.huddle_sent, friend.shownName), R.drawable.ic_send, action = resources.getString(R.string.player_undo))
+                            val toast = Toast(resources.getString(if (withoutFile(friend, sendsFile)) R.string.huddle_sent_no_file else R.string.huddle_sent, friend.shownName), R.drawable.ic_send, action = resources.getString(R.string.player_undo))
                             if (withFile && friend.level >= Messages.LEVEL) {
                                 // Nothing goes until the toast is gone: Undo sends nothing.
                                 if (toasts.show(toast)) return@launch
@@ -441,7 +443,10 @@ private fun ReceivedSheet(
                 song.artist?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.weight(1f, fill = false)) }
                 SongLength(song.durationMs)
             }
-            if (match != null) HaveChip(if (match is Match.Maybe && said[0] == false) Match.Missing else match, Modifier.align(Alignment.CenterHorizontally))
+            // Its file's words on the chip, not Not in your library, while it comes, once saved, or why it cannot come (fx8).
+            if (match != null || arriving != null) {
+                HaveChip(if (match is Match.Maybe && said[0] == false) Match.Missing else match, Modifier.align(Alignment.CenterHorizontally), file = arriving?.let { it.stage to copyWords(CopyState.File(it), from, wifiOnly) })
+            }
             when {
                 match is Match.Maybe && unsure -> Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -454,7 +459,8 @@ private fun ReceivedSheet(
                         Text(localSong(match.song), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                arriving != null -> Text(copyWords(CopyState.File(arriving), from, wifiOnly), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                // Said on the chip.
+                arriving != null -> Unit
                 match != null && match !is Match.Found && copy != null -> Text(copyWords(copy, from, wifiOnly), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 match != null && match !is Match.Found && answerable -> Text(stringResource(R.string.huddle_missing, from), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }

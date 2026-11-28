@@ -225,6 +225,8 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         AddonInstalls.installer(context).resume()
         // Downloads Android paused (its daily limit for long work) or KJB's process left go on.
         Downloads.resume(context)
+        // Friends' song files too: one whose save waited for All files access goes on now (fx8).
+        scope.launch { HuddleGraph.files(context).resume() }
         onPauseOrDispose { }
     }
 
