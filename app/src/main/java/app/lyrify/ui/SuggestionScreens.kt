@@ -309,9 +309,9 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
 
 /**
  * A tile of Built for you, [SHELF_TILE] wide: a 2x2 mosaic of [songs]' covers with [new]'s pill and its Play ([onPlay])
- * on them, or while the list fills up its icon and [waiting] ("8 of 20") on suggestions' teal; then its [name] after its
- * icon on one line, and its [line] on up to two. A tap opens it ([onOpen]); with [onHide] a long press offers Hide, which
- * TalkBack has as an action. One TalkBack stop with its words, its Play another.
+ * on them, or while the list fills up its icon and [waiting] ("8 of 20") on suggestions' teal; then its [name] and its
+ * [line], each on up to two lines so neither is cut at 96 dp. A tap opens it ([onOpen]); with [onHide] a long press
+ * offers Hide, which TalkBack has as an action. One TalkBack stop with its words, its Play another.
  */
 @Composable
 private fun LazyItemScope.ShelfTile(
@@ -379,10 +379,7 @@ private fun LazyItemScope.ShelfTile(
                     )
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 8.dp).clearAndSetSemantics {}) {
-                Icon(painterResource(icon), contentDescription = null, tint = brand.suggestion, modifier = Modifier.size(16.dp))
-                Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp).clearAndSetSemantics {})
             Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
         }
         LyrifyMenu(expanded = menu, onDismiss = { menu = false }) {
