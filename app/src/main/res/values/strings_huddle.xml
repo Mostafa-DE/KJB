@@ -323,9 +323,6 @@
     <string name="camp_start">Start a Camp</string>
     <string name="camp_yours">Your Camp</string>
     <string name="camp_with">Camp with %1$s</string>
-    <string name="camp_control_you">Only you control</string>
-    <string name="camp_control_host">Only %1$s controls</string>
-    <string name="camp_control_all">Everyone controls</string>
     <!-- The host's sync pill: "Live · 3 in sync". -->
     <string name="camp_sync_live">Live · %1$d in sync</string>
     <string name="camp_sync_in">In sync</string>
@@ -344,8 +341,6 @@
     <string name="camp_settings">Camp settings</string>
     <string name="camp_queue_title">Camp queue</string>
     <string name="camp_add_song">Add a song</string>
-    <string name="camp_short">Camp</string>
-    <string name="camp_end">End</string>
     <string name="camp_leave">Leave</string>
     <string name="camp_rejoin_line">Camp with %1$s is playing</string>
     <string name="camp_rejoin_yours">Your Camp is playing</string>

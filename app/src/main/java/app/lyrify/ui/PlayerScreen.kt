@@ -81,6 +81,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -760,14 +761,16 @@ fun PlayerView() {
                     TitleAndLinks(ui, settings.library, bookNow, lyricsShare, route) { chapterSheet = true }
                     // A friend playing this song, or its artist, now (Huddle).
                     ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
-                    SuggestedLine(ui, settings.suggestions.showReasons)
+                    // Not in a Camp (fx5): at a large font on a 360 dp phone the Camp's row takes two lines of words, and the
+                    // cover keeps its size by the room this line leaves.
+                    if (!inCamp) SuggestedLine(ui, settings.suggestions.showReasons)
                     PlayerChips(ui, extras)
                     Spacer(Modifier.height(LINKS_GAP))
                     PartHandles(ui, extras)
                     ProgressBar(ui, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
                     QueueSwipe(ui, settings.library, queue) {
                         MainRow(ui, settings, connection, bookNow, steer = steer)
-                        if (inCamp) CampRow(campView, ui, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onAddTo = { song -> extras.songSheets.show(OpenSheet.AddTo(listOf(song), null, shownTitle(ui, settings.library))) }, onEnd = { campSheet = CampSheet.End }) else SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
+                        if (inCamp) CampRow(campView, ui, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onAddTo = { song -> extras.songSheets.show(OpenSheet.AddTo(listOf(song), null, shownTitle(ui, settings.library))) }) else SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
                     }
                 }
             }
@@ -1754,7 +1757,10 @@ private fun fromLine(text: String, name: String, nameColor: Color): AnnotatedStr
     if (at >= 0) addStyle(SpanStyle(color = nameColor, fontWeight = FontWeight.SemiBold), at, at + name.length)
 }
 
-/** The "Lyrics" chip on the cover's corner: the visible twin of a tap on the cover. */
+/**
+ * The "Lyrics" chip on the cover's corner: the visible twin of a tap on the cover. One line, as wide as its word, even on
+ * a cover too small for it (fx5: over the Camp's small cover on 4.2 r4 it broke into "Lyri / cs").
+ */
 @Composable
 private fun FlipChip(modifier: Modifier, enabled: Boolean, onFlip: () -> Unit) {
     val chrome = LocalChromeColors.current
@@ -1763,6 +1769,7 @@ private fun FlipChip(modifier: Modifier, enabled: Boolean, onFlip: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
+            .wrapContentWidth(Alignment.End, unbounded = true)
             .heightIn(min = 36.dp)
             .shadow(6.dp, CircleShape, ambientColor = chrome.shadow, spotColor = chrome.shadow)
             .clip(CircleShape)
@@ -1773,7 +1780,7 @@ private fun FlipChip(modifier: Modifier, enabled: Boolean, onFlip: () -> Unit) {
             .padding(start = 10.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
     ) {
         Icon(painterResource(R.drawable.ic_lyrics), contentDescription = null, tint = LocalBrandColors.current.highlight, modifier = Modifier.size(18.dp))
-        Text(stringResource(R.string.player_lyrics_chip), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Text(stringResource(R.string.player_lyrics_chip), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 

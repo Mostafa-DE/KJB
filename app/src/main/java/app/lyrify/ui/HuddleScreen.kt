@@ -194,7 +194,7 @@ data class FriendOn(val friend: FriendNow, val sameSong: Boolean)
 fun friendsOn(state: HuddleState, now: Long, title: String, artist: String?, camp: Set<String> = emptySet()): List<FriendOn> {
     val song = TrackNames.normalize(title)
     val by = artist?.let(TrackNames::normalize)?.takeIf(String::isNotEmpty)
-    return friendsNow(state, now).filter { it.playing }.mapNotNull { friend ->
+    return friendsNow(state, now).filter { it.playing && it.friend.id !in camp }.mapNotNull { friend ->
         val play = friend.play ?: return@mapNotNull null
         when {
             play.song.artist?.let(TrackNames::normalize)?.takeIf(String::isNotEmpty) != by -> null

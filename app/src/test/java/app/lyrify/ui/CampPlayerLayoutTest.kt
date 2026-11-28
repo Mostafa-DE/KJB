@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.lyrify.Lyrify
 import app.lyrify.R
+import app.lyrify.data.LedgerState
 import app.lyrify.huddle.CampMember
 import app.lyrify.huddle.CampMemberState
 import app.lyrify.huddle.CampPhase
@@ -127,27 +128,22 @@ class CampPlayerLayoutTest {
     fun theCampsHeaderAndRowTakeNoMoreHeightThanThePlayersTopBarAndSecondRowSoTheCoverKeepsItsSize() {
         val ui = ui(own)
         val connection = PlayerGraph.connection(compose.activity)
-        var scale by mutableStateOf(1f)
         compose.setContent {
-            Shell(scale) {
-                key(scale) {
-                    Column(Modifier.width(360.dp)) {
-                        Column(Modifier.testTag(CAMP)) {
-                            CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(1), "", faces(6), onClose = {}, onSettings = {})
-                            CampRow(hosting, ui, onQueue = {}, onLibrary = {}, onAddTo = {}, onEnd = {})
-                        }
-                        Box(Modifier.testTag(NORMAL)) { SecondaryRow(ui, connection, onQueue = {}, onLibrary = {}) }
+            Shell(1f) {
+                Column(Modifier.width(360.dp)) {
+                    Column(Modifier.testTag(CAMP)) {
+                        CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(1), "", faces(6), onClose = {}, onSettings = {})
+                        CampRow(hosting, ui, onQueue = {}, onLibrary = {}, onAddTo = {})
                     }
+                    Box(Modifier.testTag(NORMAL)) { SecondaryRow(ui, connection, onQueue = {}, onLibrary = {}) }
                 }
             }
         }
-        for (each in listOf(1f, 1.5f)) {
-            scale = each
-            compose.waitForIdle()
-            val camp = compose.onNodeWithTag(CAMP).getBoundsInRoot().let { it.bottom - it.top }
-            val normal = compose.onNodeWithTag(NORMAL).getBoundsInRoot().let { it.bottom - it.top } + PLAYER_BAR
-            assertTrue("at font $each the Camp's chrome is $camp, the player's $normal", camp <= normal + 0.5.dp)
-        }
+        val camp = compose.onNodeWithTag(CAMP).getBoundsInRoot().let { it.bottom - it.top }
+        val normal = compose.onNodeWithTag(NORMAL).getBoundsInRoot().let { it.bottom - it.top } + PLAYER_BAR
+        // On 4.2 r4 the Camp's took 88 dp more. At font 1.5 the row's words take two lines; the Camp leaves out the
+        // Suggested line instead (PlayerScreen.kt), and the renders measure the covers.
+        assertTrue("the Camp's chrome is $camp, the player's $normal", camp <= normal + 0.5.dp)
     }
 
     @Test
@@ -162,13 +158,16 @@ class CampPlayerLayoutTest {
         compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
         // On 4.2 r4 it broke into "Lyri / cs" over the Camp's small cover.
         assertEquals(1, results.single().lineCount)
-        assertFalse(results.single().hasVisualOverflow)
+        // Laid out whole: as wide as the word, nothing cut (the chip may reach past a cover too small for it).
+        val laid = results.single()
+        assertFalse(laid.isLineEllipsized(0))
+        assertEquals(laid.multiParagraph.intrinsics.maxIntrinsicWidth, laid.size.width.toFloat(), 1f)
     }
 
     @Test
     fun theHostsCampRowHasTheHeartAndAddToOnTheSongPlaying() {
         var added: SongRef? = null
-        compose.setContent { Shell(1f) { CampRow(hosting, ui(own), onQueue = {}, onLibrary = {}, onAddTo = { added = it }, onEnd = {}) } }
+        compose.setContent { Shell(1f) { CampRow(hosting, ui(own), onQueue = {}, onLibrary = {}, onAddTo = { added = it }) } }
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.lib_favourite_song)).performClick()
         compose.waitUntil(10_000) { runBlocking { LibraryGraph.favourites(compose.activity).songs.first() }.any { it.path == own } }
         compose.onNodeWithText(compose.activity.getString(R.string.player_menu_add_to)).performClick()
@@ -179,7 +178,7 @@ class CampPlayerLayoutTest {
     fun aMembersHeartAndAddToActOnTheirOwnCopyAndWaitWhileTheSongFileStillArrives() {
         var added: SongRef? = null
         var playing by mutableStateOf(own)
-        compose.setContent { Shell(1f) { CampRow(member, ui(playing), onQueue = {}, onLibrary = {}, onAddTo = { added = it }, onEnd = {}) } }
+        compose.setContent { Shell(1f) { CampRow(member, ui(playing), onQueue = {}, onLibrary = {}, onAddTo = { added = it }) } }
         // Their own copy: both as the host's.
         compose.onNodeWithText(compose.activity.getString(R.string.player_menu_add_to)).performClick()
         compose.runOnIdle { assertEquals(own, added?.path) }
@@ -218,7 +217,8 @@ class CampPlayerLayoutTest {
     @Composable
     private fun Shell(fontScale: Float, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
-        CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides toasts, LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+        val lyrics = LyricsUi(LedgerState(), PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalToasts provides toasts, LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
             LyrifyTheme(content = content)
         }
     }

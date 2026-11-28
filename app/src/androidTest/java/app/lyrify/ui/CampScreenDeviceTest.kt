@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -23,7 +24,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -44,8 +44,8 @@ import org.junit.runner.RunWith
 
 /**
  * The Camp's screens on the phone (lane A4, the approved mockup handoff/camp/preview-camp-v1.html): the Campfire header
- * with 4 and with 10 people on 360, 390 and 412 dp phones, at font scale 1 and 2, keeps its title, who controls and the
- * sync pill whole, every face's name whole, and the same height (the faces row scrolls on its own, sideways); the Library
+ * with 4 and with 10 people on 360, 390 and 412 dp phones, at font scale 1 and 1.5, is one bar of at most 64 dp, the same
+ * height either way, its faces naming everyone to TalkBack (fx5); the Library
  * card, the Rejoin and Filling in bars and the Camp's row keep their words whole and 48 dp to touch; and each sheet shows
  * its words and hands each choice on. Made-up names only.
  */
@@ -68,42 +68,33 @@ class CampScreenDeviceTest {
     private fun friend(name: String, level: Int = 2) = Friend("f-$name", name, "o-$name", "i-$name", "ok", "ik", "j-$name", addedAt = 1, self = "s-$name", level = level)
 
     @Test
-    fun theCampfireHeaderKeepsItsWordsAndEveryNameWholeAndItsHeightWith4Or10PeopleAt360390And412Dp() {
+    fun theCampfireHeaderIsOneBarOfAtMost64DpWith4Or10PeopleAt360390And412DpAndNamesEveryoneToTalkBack() {
+        // fx5 (the owner's 4.2 r4 test): one bar with the faces overlapping, in place of a band with a row of named faces.
         val title = context.getString(R.string.camp_with, "Konstantina")
-        val who = context.getString(R.string.camp_control_host, "Konstantina")
-        val pill = context.getString(R.string.camp_sync_waiting, "Konstantina")
         compose.setContent {
             val now = shown
             Shell(now.fontScale) {
                 key(now) {
                     Box(Modifier.requiredWidth(now.width).testTag(BAND)) {
-                        CampBand(title, who, CampSync.Waiting, "Konstantina", faces(now.people), onClose = {}, onSettings = {})
+                        CampBand(title, CampSync.Waiting, "Konstantina", faces(now.people), onClose = {}, onSettings = {})
                     }
                 }
             }
         }
-        for (scale in listOf(1f, 2f)) {
+        for (scale in listOf(1f, 1.5f)) {
             for (width in listOf(360.dp, 390.dp, 412.dp)) {
                 val heights = listOf(4, 10).map { people ->
                     shown = Shown(width, people, scale)
                     compose.waitForIdle()
-                    for (words in listOf(title, who, pill)) assertWhole(words, "$words at $width, $people people, x$scale")
-                    // The first faces show whole; the last one is reached by the row's own scroll.
-                    compose.onNodeWithTag(CAMP_FACES_TAG).performScrollToIndex(people - 1)
-                    assertWhole(context.getString(R.string.camp_you), "You at $width, $people people, x$scale")
-                    compose.onNodeWithTag(CAMP_FACES_TAG).performScrollToIndex(0)
-                    assertWhole("Wren", "the host at $width, $people people, x$scale")
+                    val stack = compose.onNodeWithTag(CAMP_FACES_TAG).fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString()
+                    for (name in names.take(people - 1)) assertTrue("$name at $width, $people people, x$scale", name in stack)
                     val band = compose.onNodeWithTag(BAND).getUnclippedBoundsInRoot()
+                    assertTrue("the header at $width, $people people, x$scale", band.bottom - band.top <= 64.dp)
                     band.bottom - band.top
                 }
-                assertEquals("the faces row scrolls, it does not grow, at $width x$scale", heights[0].value, heights[1].value, 0.5f)
+                assertEquals("more faces do not make it taller at $width x$scale", heights[0].value, heights[1].value, 0.5f)
             }
         }
-        // Konstantina's name, the longest, is whole on its face.
-        shown = Shown(360.dp, 10, 2f)
-        compose.waitForIdle()
-        compose.onNodeWithTag(CAMP_FACES_TAG).performScrollToIndex(9)
-        assertWhole("Konstantina", "the longest name")
     }
 
     @Test

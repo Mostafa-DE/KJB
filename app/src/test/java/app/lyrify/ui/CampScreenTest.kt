@@ -258,6 +258,8 @@ class CampScreenTest {
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("if (inCamp) CampHeader("))
         assertTrue(player.contains("if (inCamp) CampRow("))
+        // fx5: the Suggested line leaves its room to the cover in a Camp.
+        assertTrue(player.contains("if (!inCamp) SuggestedLine("))
         assertTrue(player.contains("CampfireButton("))
         // The Library card sits above the friends row, the bars above the Now bar.
         assertTrue(File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText().contains("CampCardHost("))

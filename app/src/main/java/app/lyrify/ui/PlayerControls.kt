@@ -64,6 +64,7 @@ import app.lyrify.huddle.CampAction
 import app.lyrify.books.BOOK_SKIP_MS
 import app.lyrify.books.BookNow
 import app.lyrify.library.LibraryGraph
+import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerConnection
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.Repeat
@@ -348,13 +349,10 @@ fun secondaryButtons(book: Boolean, chapters: Boolean): List<PlayerButton> = lis
  */
 @Composable
 internal fun SecondaryRow(ui: PlayerUi, connection: PlayerConnection, onQueue: () -> Unit, onLibrary: () -> Unit, book: BookNow? = null, onChapters: () -> Unit = {}) {
-    val context = LocalContext.current
     val toasts = LocalToasts.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
-    val favourites = remember(context) { LibraryGraph.favourites(context) }
-    val favouriteSongs by favourites.songs.collectAsStateWithLifecycle(initialValue = emptyList())
-    val favourite = favouriteSongs.any { it.path == ui.item.song.path }
+    val (favourite, heart) = rememberHeart(ui.item.song)
     val step = ui.queue.shuffleStep
     val suggestions = rememberSuggestions()
     // The Shuffle button's last message: a newer tap cancels it, so a step already left is never announced, nor undone.
@@ -378,17 +376,7 @@ internal fun SecondaryRow(ui: PlayerUi, connection: PlayerConnection, onQueue: (
                 }
                 PlayerButton.CHAPTERS -> RoundButton(R.drawable.ic_format_list_numbered, stringResource(R.string.books_chapters), onClick = onChapters)
                 PlayerButton.QUEUE -> RoundButton(R.drawable.ic_queues, stringResource(R.string.player_queue), onClick = onQueue)
-                PlayerButton.FAVOURITE -> ToggleButton(if (favourite) R.drawable.ic_favorite_fill else R.drawable.ic_favorite, stringResource(heartLabel(favourite)), on = favourite, bar = false) {
-                    val song = listOf(ui.item.song)
-                    scope.launch {
-                        if (!favourites.setSongs(song, !favourite)) {
-                            toasts.show(Toast(resources.getString(R.string.player_favourite_failed), R.drawable.ic_sync_problem, Tone.ERROR))
-                            return@launch
-                        }
-                        val undo = toasts.show(Toast(resources.getString(if (favourite) R.string.player_unfavourited else R.string.player_favourited), R.drawable.ic_favorite, action = resources.getString(R.string.player_undo)))
-                        if (undo) favourites.setSongs(song, favourite)
-                    }
-                }
+                PlayerButton.FAVOURITE -> ToggleButton(if (favourite) R.drawable.ic_favorite_fill else R.drawable.ic_favorite, stringResource(heartLabel(favourite)), on = favourite, bar = false, onClick = heart)
                 PlayerButton.LIBRARY -> RoundButton(DockTab.LIBRARY.icon, stringResource(DockTab.LIBRARY.label), onClick = onLibrary)
                 PlayerButton.REPEAT -> ToggleButton(if (repeat == Repeat.ONE) R.drawable.ic_repeat_one else R.drawable.ic_repeat, stringResource(repeatLabel(repeat)), on = repeat != Repeat.OFF) {
                     val next = connection.cycleRepeat()
@@ -396,6 +384,31 @@ internal fun SecondaryRow(ui: PlayerUi, connection: PlayerConnection, onQueue: (
                 }
                 PlayerButton.ROOM -> Spacer(Modifier.size(TOUCH))
             }
+        }
+    }
+}
+
+/**
+ * The heart of [song]: whether it is a favourite, and its tap, which turns that over and says so with Undo ("Added to
+ * Favourites"). The player's second row's, and the Camp's row's on this phone's own copy (CampScreen.kt, fx5).
+ */
+@Composable
+internal fun rememberHeart(song: SongRef): Pair<Boolean, () -> Unit> {
+    val context = LocalContext.current
+    val toasts = LocalToasts.current
+    val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
+    val favourites = remember(context) { LibraryGraph.favourites(context) }
+    val favouriteSongs by favourites.songs.collectAsStateWithLifecycle(initialValue = emptyList())
+    val favourite = favouriteSongs.any { it.path == song.path }
+    return favourite to {
+        scope.launch {
+            if (!favourites.setSongs(listOf(song), !favourite)) {
+                toasts.show(Toast(resources.getString(R.string.player_favourite_failed), R.drawable.ic_sync_problem, Tone.ERROR))
+                return@launch
+            }
+            val undo = toasts.show(Toast(resources.getString(if (favourite) R.string.player_unfavourited else R.string.player_favourited), R.drawable.ic_favorite, action = resources.getString(R.string.player_undo)))
+            if (undo) favourites.setSongs(listOf(song), favourite)
         }
     }
 }

@@ -321,7 +321,7 @@ fun NowBarFriend(title: String, artist: String?) {
 /**
  * The player's friends (the mockup's 1.3) under the song's title: "Wren is playing this too", or "Omar is playing Kestrel
  * too", with their face, for the first friend playing now your song [title] by [artist] or another of that artist's; a
- * tap opens their song. Nothing while nobody is.
+ * tap opens their song. Nothing while nobody is, nor for someone in this phone's Camp.
  */
 @Composable
 internal fun PlayerFriendChip(title: String, artist: String?) {
@@ -330,7 +330,8 @@ internal fun PlayerFriendChip(title: String, artist: String?) {
     HuddleSheetsHost(sheet, LocalLyrics.current.ledger, { nav.show(FullScreen.Player) }, nav::open) { sheet = it }
     val state = rememberHuddleState() ?: return
     val now by rememberNow()
-    val on = friendsOn(state, now, title, artist).firstOrNull() ?: return
+    // Not someone in this phone's Camp: they play it with you (fx5).
+    val on = friendsOn(state, now, title, artist, campMemberIds(rememberCampView(), state)).firstOrNull() ?: return
     val friend = on.friend.friend
     val name = friend.shownName
     val color = friendColor(friend.id)
@@ -359,13 +360,13 @@ internal fun PlayerFriendChip(title: String, artist: String?) {
 
 /**
  * Friends playing this very song now, as faces stuck on the corner of the player's cover (the mockup's 1.3), two at most,
- * their live rings turning. Decorative: the line under the title says so.
+ * their live rings turning; never someone in this phone's Camp. Decorative: the line under the title says so.
  */
 @Composable
 internal fun CoverFriends(title: String, artist: String?, modifier: Modifier) {
     val state = rememberHuddleState() ?: return
     val now by rememberNow()
-    val same = friendsOn(state, now, title, artist).filter { it.sameSong }.take(2)
+    val same = friendsOn(state, now, title, artist, campMemberIds(rememberCampView(), state)).filter { it.sameSong }.take(2)
     if (same.isEmpty()) return
     Row(modifier) {
         same.forEachIndexed { at, on ->
