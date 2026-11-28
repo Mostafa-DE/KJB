@@ -33,7 +33,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -191,13 +190,14 @@ object HuddleGraph {
 
     /**
      * This library's matcher for friends' songs ([CardMatcher.match]), one per process (fx5, item 16): made off the main
-     * thread as the library is read and as KJB Downloads' saved card songs or answers change ([cardMatchers]), so a sheet
-     * or page opened after the first has it on its first frame; null until then. Downloads' list is read here once.
+     * thread as the library is read, as KJB Downloads' saved card songs or answers change and as a friend's song file is
+     * saved (fx8) ([cardMatchers]), so a sheet or page opened after the first has it on its first frame; null until then.
+     * Downloads' list is read here once.
      */
     @Synchronized
     fun matcher(context: Context): StateFlow<CardMatcher?> = matcher ?: run {
         Downloads.load(context)
-        cardMatchers(LibraryGraph.repository(context).state, Downloads.state, flowOf(emptyList())).stateIn(scope, SharingStarted.Eagerly, null)
+        cardMatchers(LibraryGraph.repository(context).state, Downloads.state, files(context).incoming.map { it.values.toList() }).stateIn(scope, SharingStarted.Eagerly, null)
     }.also { matcher = it }
 
     /** The Camp (huddle/Camp.kt), plugged into Huddle as it is made. */
