@@ -603,6 +603,8 @@ class HuddleScreenTest {
         val sheet = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("internal fun SendToFriendSheet(").substringBefore("internal fun ReceivedHost(")
         assertTrue(sheet.contains("val sendsFile = kind == CardKind.SONG && songs.size == 1 && !tooBig && settings.huddle.sendFile"))
         assertTrue(sheet.contains("sub = if (withoutFile(friend, sendsFile)) stringResource(R.string.camp_invite_old) else null,"))
+        // TalkBack hears it too (the Grok review, round 2): the row's description replaces its words.
+        assertTrue(sheet.contains("description = listOfNotNull(stringResource(R.string.huddle_send_to, friend.shownName), stringResource(R.string.camp_invite_old).takeIf { withoutFile(friend, sendsFile) }).joinToString(\", \"),"))
         assertTrue(sheet.contains("resources.getString(if (withoutFile(friend, sendsFile)) R.string.huddle_sent_no_file else R.string.huddle_sent, friend.shownName)"))
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
         assertTrue(strings.contains("""<string name="huddle_sent_no_file">Sent to %1${'$'}s, no file</string>"""))
