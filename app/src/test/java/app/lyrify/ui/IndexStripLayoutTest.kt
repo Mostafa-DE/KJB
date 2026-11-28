@@ -66,8 +66,9 @@ import java.time.ZoneOffset
 /**
  * The index strip as a phone with gesture navigation lays it out and touches reach it (fx1 and fx2, the owner's 4.2 r1
  * and r2 screenshots): no row, tile or header leaves room for it, so every page keeps the width it has on a short list.
- * The strip floats over the list at the screen's edge, hidden at rest and out of the way of taps; it shows while the
- * list scrolls or a finger is on it, hides a little after, and keeps Back's swipe off the part a finger is near. It is a
+ * The strip floats over the list at the screen's edge, hidden at rest and out of the way of taps; it shows while a finger
+ * moves the list (a drag and its fling) or is on the strip, never for a move of the app's own, hides a little after, and
+ * keeps Back's swipe off the part a finger is near (fx11, the owner's r8 screenshot). It is a
  * panel between the bars and belongs to the rows: while any of a page's header shows it stays hidden (fx4, the owner's r3
  * screenshot). Made-up names only.
  */
@@ -296,7 +297,7 @@ class IndexStripLayoutTest {
         // Its last 4 dp, past the rows' own margin: drawn on only by the strip's panel.
         val edge = DpRect(strip.right - 4.dp, strip.top, strip.right, strip.bottom)
         compose.mainClock.autoAdvance = false
-        // A finger drags the list and holds still, so it stops with no fling when the finger lifts.
+        // A finger drags the list and holds still, so the list stops when the finger lifts, with no fling.
         compose.onRoot().performTouchInput {
             down(Offset(width * 0.4f, height * 0.6f))
             repeat(4) { moveBy(Offset(0f, -20.dp.toPx())) }
@@ -304,9 +305,13 @@ class IndexStripLayoutTest {
         compose.mainClock.advanceTimeBy(500)
         assertTrue("ink while the list is dragged", ink(edge) > 40)
         assertEquals(1, exclusions().size)
-        compose.onRoot().performTouchInput { up() }
+        // The panel fully drawn, to tell it from its fade.
+        val full = pixels(edge)
+        compose.onRoot().performTouchInput {
+            advanceEventTime(300)
+            up()
+        }
         compose.mainClock.advanceTimeBy(200)
-        assertTrue("ink just after", ink(edge) > 40)
 
         // Shown, it takes no more than its panel: the part of a "⋯" left of it still opens the song's menu.
         val first = state.firstVisibleItemIndex
@@ -323,8 +328,10 @@ class IndexStripLayoutTest {
 
         // A second after the list stopped it fades out; then it takes no touch and keeps no part of Back's edge, and the
         // "⋯" under where it was opens the song's menu.
-        compose.mainClock.advanceTimeBy(1_000 + 280 + 40 - 300)
-        assertEquals("ink a second after the list stopped", 0, ink(edge))
+        compose.mainClock.advanceTimeBy(900 - 300)
+        assertTrue("fully drawn 0.9 s after the list stopped", full == pixels(edge))
+        compose.mainClock.advanceTimeBy(100 + 280 + 40)
+        assertEquals("ink a second after the list stopped and its fade", 0, ink(edge))
         assertEquals(emptyList<Rect>(), exclusions())
         compose.onRoot().performTouchInput { click(Offset(412.dp.toPx() - 8.dp.toPx(), ((more.top + more.bottom) / 2).toPx())) }
         compose.mainClock.advanceTimeBy(100)
@@ -352,11 +359,12 @@ class IndexStripLayoutTest {
         compose.onRoot().performTouchInput { moveBy(Offset(0f, (per * 15).dp.toPx())) }
         compose.mainClock.advanceTimeBy(200)
         assertEquals("song ${songs.first { it.title == "U made-up song 1" }.path}", state.layoutInfo.visibleItemsInfo.first().key)
+        val held = pixels(edge)
         compose.onRoot().performTouchInput { up() }
-        compose.mainClock.advanceTimeBy(1_100)
-        assertTrue("ink 1.1 s after the finger left the strip", ink(edge) > 40)
-        compose.mainClock.advanceTimeBy(100 + 280 + 40)
-        assertEquals("ink once faded", 0, ink(edge))
+        compose.mainClock.advanceTimeBy(1_150)
+        assertTrue("fully drawn 1.15 s after the finger left the strip", held == pixels(edge))
+        compose.mainClock.advanceTimeBy(50 + 280 + 40)
+        assertEquals("ink 1.2 s after the finger left the strip and its fade", 0, ink(edge))
         assertEquals(emptyList<Rect>(), exclusions())
         compose.mainClock.autoAdvance = true
     }
