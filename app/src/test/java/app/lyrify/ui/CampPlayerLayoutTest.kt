@@ -8,6 +8,8 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.click
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.HuddleGraph
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -370,7 +372,8 @@ class CampPlayerLayoutTest {
 
     @Test
     fun theCampRowIsIconsOnlyEachAsLargeAndAsHighAsThePlayersSecondRow() {
-        val ui = ui(own)
+        // A song no other test makes a favourite: the app's favourites outlive a test.
+        val ui = ui("/storage/emulated/0/Music/Made up/Juniper Glass.mp3")
         val connection = PlayerGraph.connection(compose.activity)
         compose.setContent {
             Shell(1f) {
@@ -426,6 +429,11 @@ class CampPlayerLayoutTest {
                 repeat(10) { moveBy(Offset(0f, -40.dp.toPx())) }
                 up()
             }
+            compose.waitForIdle()
+            queuePane().assertExists().performSemanticsAction(SemanticsActions.Dismiss)
+            compose.waitForIdle()
+            // Just under the dash, outside what is drawn but within the 48 dp to touch, a tap opens it too.
+            compose.onRoot().performTouchInput { click(Offset(((shown.left + shown.right) / 2).toPx(), (shown.bottom + 4.dp).toPx())) }
             compose.waitForIdle()
             queuePane().assertExists().performSemanticsAction(SemanticsActions.Dismiss)
             compose.waitForIdle()
