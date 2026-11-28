@@ -354,9 +354,9 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
 
 /**
  * The Campfire header's band ([CampHeader]), one bar no taller than the player's top bar: the chevron, the campfire and
- * [title] over the sync pill and [who] can change songs (only when it fits whole), everyone else's face overlapping, 28 dp each, four at most then "+N" (only a sign: there
- * is no members' view to open), and settings. The title takes one line, cut short if it must; TalkBack reads it whole,
- * and every name in the faces.
+ * [title] over the sync pill and [who] can change songs (only when it fits whole), everyone else's face overlapping,
+ * 28 dp each, four at most then "+N", fewer before the words are cut (only a sign: there is no members' view to open),
+ * and settings. TalkBack reads the title, the pill and who whole, and every name in the faces.
  */
 @Composable
 internal fun CampBand(title: String, sync: CampSync, who: String, hostName: String, faces: List<CampFace>, onClose: () -> Unit, onSettings: () -> Unit) {
@@ -381,51 +381,64 @@ internal fun CampBand(title: String, sync: CampSync, who: String, hostName: Stri
                 .padding(horizontal = 4.dp),
         ) {
             PlayerCloseButton(onClose)
-            Column(Modifier.weight(1f).padding(horizontal = 4.dp, vertical = 2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
-                    Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = HuddleGold, modifier = Modifier.size(16.dp))
-                    Text(title, style = CampTitle, color = BrandLilac, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                // The pill, then who can change songs (fx5, item 11) only when the whole phrase fits beside it: one cut
-                // mid-word reads worse than none. TalkBack reads it either way; Camp settings start with it too.
-                SubcomposeLayout(Modifier.semantics(mergeDescendants = true) { contentDescription = who }) { constraints ->
-                    val loose = constraints.copy(minWidth = 0, minHeight = 0)
-                    val pill = subcompose("pill") { SyncPill(sync, hostName) }.map { it.measure(loose) }
-                    val words = subcompose("who") {
-                        Text(who, style = MaterialTheme.typography.bodySmall, color = BrandLilac.copy(alpha = 0.8f), maxLines = 1, softWrap = false, modifier = Modifier.clearAndSetSemantics { testTag = CAMP_WHO_TAG })
-                    }.map { it.measure(Constraints()) }
-                    val gap = 6.dp.roundToPx()
-                    val start = pill.sumOf { it.width } + gap
-                    val shown = words.takeIf { start + it.sumOf { word -> word.width } <= constraints.maxWidth }.orEmpty()
-                    val height = (pill + shown).maxOfOrNull { it.height } ?: 0
-                    layout(if (shown.isEmpty()) start - gap else start + shown.sumOf { it.width }, height) {
-                        pill.forEach { it.placeRelative(0, (height - it.height) / 2) }
-                        shown.forEach { it.placeRelative(start, (height - it.height) / 2) }
+            // Measured first (fx5): the faces give way, down to one and "+N", before the title or the pill is cut; only then
+            // may the title end in "..." (never the pill). Who can change songs shows only when the whole phrase fits beside
+            // the pill: one cut mid-word reads worse than none. TalkBack reads it either way; Camp settings start with it.
+            SubcomposeLayout(Modifier.weight(1f).padding(horizontal = 4.dp, vertical = 2.dp)) { constraints ->
+                val heading = subcompose("title") {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
+                        Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = HuddleGold, modifier = Modifier.size(16.dp))
+                        Text(title, style = CampTitle, color = BrandLilac, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                }
-            }
-            if (others.isNotEmpty()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(-STACK_OVERLAP),
-                    modifier = Modifier.testTag(CAMP_FACES_TAG).padding(start = 4.dp).clearAndSetSemantics {
-                        contentDescription = others.joinToString { face ->
-                            when {
-                                face.away -> resources.getString(R.string.camp_face, face.name, resources.getString(R.string.camp_away))
-                                face.host -> resources.getString(R.string.camp_face, face.name, resources.getString(R.string.camp_host))
-                                else -> face.name
+                }.single()
+                val pill = subcompose("pill") { Box(Modifier.semantics(mergeDescendants = true) { contentDescription = who }) { SyncPill(sync, hostName) } }.single()
+                val gap = 4.dp.roundToPx()
+                val need = maxOf(heading.maxIntrinsicWidth(constraints.maxHeight), pill.maxIntrinsicWidth(constraints.maxHeight))
+                // The stack of [shown] faces, each over the one before, and "+N" for the rest.
+                fun stackWidth(shown: Int) = if (others.isEmpty()) 0 else gap + STACK_FACE.roundToPx() + (shown - 1 + if (others.size > shown) 1 else 0) * (STACK_FACE - STACK_OVERLAP).roundToPx()
+                val shown = (minOf(STACK_FACES, others.size) downTo 1).firstOrNull { need + stackWidth(it) <= constraints.maxWidth } ?: 1
+                val faces = subcompose("faces") {
+                    if (others.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(-STACK_OVERLAP),
+                            modifier = Modifier.testTag(CAMP_FACES_TAG).clearAndSetSemantics {
+                                contentDescription = others.joinToString { face ->
+                                    when {
+                                        face.away -> resources.getString(R.string.camp_face, face.name, resources.getString(R.string.camp_away))
+                                        face.host -> resources.getString(R.string.camp_face, face.name, resources.getString(R.string.camp_host))
+                                        else -> face.name
+                                    }
+                                }
+                            },
+                        ) {
+                            others.take(shown).forEach { face ->
+                                FriendFace(face.name, friendColor(face.key), STACK_FACE, ring = if (face.away) FaceRing.AWAY else FaceRing.LIVE, gap = HuddleCardGround)
+                            }
+                            if (others.size > shown) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(STACK_FACE).background(lerp(HuddleCardGround, BrandLilac, 0.24f), CircleShape)) {
+                                    Text(stringResource(R.string.insights_plus, (others.size - shown).toString()), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = BrandLilac, maxLines = 1)
+                                }
                             }
                         }
-                    },
-                ) {
-                    others.take(STACK_FACES).forEach { face ->
-                        FriendFace(face.name, friendColor(face.key), STACK_FACE, ring = if (face.away) FaceRing.AWAY else FaceRing.LIVE, gap = HuddleCardGround)
                     }
-                    if (others.size > STACK_FACES) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(STACK_FACE).background(lerp(HuddleCardGround, BrandLilac, 0.24f), CircleShape)) {
-                            Text(stringResource(R.string.insights_plus, (others.size - STACK_FACES).toString()), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = BrandLilac, maxLines = 1)
-                        }
-                    }
+                }.map { it.measure(Constraints()) }
+                val room = (constraints.maxWidth - (faces.sumOf { it.width }.takeIf { it > 0 }?.plus(gap) ?: 0)).coerceAtLeast(0)
+                val words = subcompose("who") {
+                    Text(who, style = MaterialTheme.typography.bodySmall, color = BrandLilac.copy(alpha = 0.8f), maxLines = 1, softWrap = false, modifier = Modifier.clearAndSetSemantics { testTag = CAMP_WHO_TAG })
+                }.single().measure(Constraints())
+                val text = Constraints(maxWidth = room)
+                val top = heading.measure(text)
+                val line = pill.measure(text)
+                val wordsGap = 6.dp.roundToPx()
+                val phrase = words.takeIf { line.width + wordsGap + it.width <= room }
+                val height = maxOf(top.height + line.height, faces.maxOfOrNull { it.height } ?: 0).coerceAtLeast(constraints.minHeight)
+                layout(constraints.maxWidth, height) {
+                    val y = (height - top.height - line.height) / 2
+                    top.placeRelative(0, y)
+                    line.placeRelative(0, y + top.height)
+                    phrase?.placeRelative(line.width + wordsGap, y + top.height + (line.height - phrase.height) / 2)
+                    faces.forEach { it.placeRelative(constraints.maxWidth - it.width, (height - it.height) / 2) }
                 }
             }
             ChromeIconButton(R.drawable.ic_settings, stringResource(R.string.camp_settings), onSettings)
