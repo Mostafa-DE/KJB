@@ -642,19 +642,28 @@ class SongFilesTest {
         val files = owner.files(backgroundScope)
         val want = Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern)
 
+        val answered = ArrayList<Boolean>()
         files.received(wren, want)
-        files.reply(wren.id, lantern, send = true).join()
+        files.reply(wren.id, lantern, send = true, done = answered::add).join()
         assertTrue(files.asks.value.isEmpty())
         assertEquals(listOf("create"), server.calls)
 
         files.received(wren, want.copy(id = "w2"))
-        files.reply(wren.id, lantern, send = false).join()
+        files.reply(wren.id, lantern, send = false, done = answered::add).join()
         assertTrue(files.asks.value.isEmpty())
         assertEquals(listOf("create"), server.calls)
         assertEquals(listOf(CampSignalType.NOT_NOW), owner.friends.posts.map { (it.third as Message.CampSignal).type })
-        // An ask already answered in KJB: nothing more.
-        files.reply(wren.id, lantern, send = false).join()
+        // An ask already answered in KJB: nothing more, and its notification may go.
+        files.reply(wren.id, lantern, send = false, done = answered::add).join()
         assertEquals(1, owner.friends.posts.size)
+        // A Not now that could not reach the friend keeps the ask, and its notification (Grok review).
+        files.received(wren, want.copy(id = "w3"))
+        owner.friends.answer = PostAnswer.NO_ANSWER
+        files.reply(wren.id, lantern, send = false, done = answered::add).join()
+        assertEquals(1, files.asks.value.size)
+        assertFalse(files.dismiss(files.asks.value.single()))
+        assertEquals(1, files.asks.value.size)
+        assertEquals(listOf(true, true, true, false), answered)
     }
 
     @Test
@@ -745,6 +754,17 @@ class SongFilesTest {
         files.received(juniper, Message.Share("m2", 2_000, other))
         assertEquals(FileStage.WAITING, files.incoming.value.getValue(otherId).stage)
         assertEquals(listOf(fileId to true, otherId to true), receiver.phone.receives)
+        // Left on the server, then asked for with Get <name>'s copy: the same file granted again comes at once (Grok review).
+        val (askedId, asked) = sent(server, Random(33).nextBytes(10_000), backgroundScope)
+        files.received(juniper, Message.Share("m4", 2_000, asked))
+        assertEquals(FileStage.HELD, files.incoming.value.getValue(askedId).stage)
+        now = 2_500
+        assertTrue(files.getCopy(juniper.id, asked.songs.single()))
+        files.received(juniper, Message.Share("m5", 2_500, asked))
+        assertEquals(FileStage.WAITING, files.incoming.value.getValue(askedId).stage)
+        assertTrue(files.wants.value.isEmpty())
+        assertEquals(askedId to true, receiver.phone.receives.last())
+        receiver.phone.receives.removeAt(receiver.phone.receives.lastIndex)
 
         // One left on the server past its end: expired once KJB starts again.
         val (heldId, held) = sent(server, Random(32).nextBytes(10_000), backgroundScope)
@@ -1048,6 +1068,7 @@ class SongFilesTest {
     private class FakeFriends(private val list: List<Friend>) : FileFriends {
         val cards = ArrayList<Pair<String, Card>>()
         val posts = ArrayList<Triple<String, Boolean, Message>>()
+        var answer = PostAnswer.POSTED
 
         override suspend fun friends(): List<Friend> = list
 
@@ -1058,7 +1079,7 @@ class SongFilesTest {
 
         override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer {
             posts += Triple(friendId, wake, make("p${posts.size}", 1_000))
-            return PostAnswer.POSTED
+            return answer
         }
     }
 

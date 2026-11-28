@@ -1126,15 +1126,16 @@ class SongFiles(
      * The notification's Send ([send]) or Not now for the friend [friendId]'s ask for this phone's copy of [song] (fx13), as
      * the Huddle page's: on this part's scope, so it outlives the notification's receiver. Nothing for one answered already.
      */
-    fun reply(friendId: String, song: CardSong, send: Boolean): Job = scope.launch {
+    fun reply(friendId: String, song: CardSong, send: Boolean, done: (Boolean) -> Unit = {}): Job = scope.launch {
         val ask = book().asks.firstOrNull { it.friendId == friendId && it.fileId == null && it.song == song } ?: return@launch
         if (send) sendAgain(ask) else dismiss(ask)
     }
 
     /** Not now: [ask] goes; a friend's Get <name>'s copy hears it, so their card says so (fx13). */
-    suspend fun dismiss(ask: ResendAsk) {
+    suspend fun dismiss(ask: ResendAsk): Boolean {
         change { book -> book.copy(asks = book.asks - ask) }
         if (ask.fileId == null) friends.post(ask.friendId, wake = false) { id, at -> Message.CampSignal(id, at, campId = null, type = CampSignalType.NOT_NOW, song = ask.song) }
+        return true
     }
 
     /** Settings' Wi-Fi only switched to [on]: the downloads still to come wait for it, or not, from now on. */
