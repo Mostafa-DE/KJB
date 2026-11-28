@@ -403,6 +403,8 @@ internal fun CampSettingsSheet(
     val late = sliding ?: lateMs
     LyrifySheet(onDismiss = onDismiss, spacing = 12.dp) {
         Text(stringResource(R.string.camp_settings), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        // Who can change songs, as the header says (fx5, item 11).
+        Text(stringResource(campControlWords(rules.control, hosting)), style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
         Text(stringResource(if (hosting) R.string.camp_settings_host else R.string.camp_settings_member), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         if (controls) {
             LyrifyButton(

@@ -324,7 +324,7 @@
     <string name="camp_yours">Your Camp</string>
     <string name="camp_with">Camp with %1$s</string>
     <!-- The host's sync pill: "Live · 3 in sync". -->
-    <string name="camp_sync_live" tools:ignore="PluralsCandidate">Live · %1$d listening</string>
+    <string name="camp_sync_live" tools:ignore="PluralsCandidate">Live · %1$d in Camp</string>
     <string name="camp_sync_in">In sync</string>
     <string name="camp_sync_joining">Joining</string>
     <string name="camp_sync_paused_here">Paused here</string>
@@ -393,8 +393,6 @@
     <string name="camp_control_host">Only the host can change songs</string>
     <string name="camp_control_all">Everyone can change songs</string>
     <string name="camp_sync_with">Live · with %1$s</string>
-    <string name="camp_on_listening" tools:ignore="PluralsCandidate">Your Camp is on · %1$d listening</string>
-    <string name="camp_on_with">Your Camp is on · with %1$s</string>
     <string name="camp_on_count" tools:ignore="PluralsCandidate">Your Camp is on · %1$d in Camp</string>
     <!-- Camp settings. -->
     <string name="camp_settings_host">Yours to change while the Camp runs.</string>

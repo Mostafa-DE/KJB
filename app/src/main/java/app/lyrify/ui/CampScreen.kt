@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import android.os.SystemClock
 import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -103,8 +104,8 @@ fun campRejoin(view: CampView): Boolean = view.away == StepOut.OWN && (view.phas
 
 /** The pill under the Camp's title: live for the host, with how many listen; else where this phone is with the Camp. */
 sealed interface CampSync {
-    /** The host's: "Live · 3 listening", the host counted ([listening]); "Live · with Aya" when one guest listens ([with]). */
-    data class Live(val listening: Int, val with: String? = null) : CampSync
+    /** The host's: "Live · 3 in Camp", the host counted ([count]); "Live · with Aya" for one guest ([with]). */
+    data class Live(val count: Int, val with: String? = null) : CampSync
 
     data object InSync : CampSync
 
@@ -127,13 +128,21 @@ sealed interface CampSync {
 }
 
 /**
- * Who listens in the host's Camp [view] (fx5, items 9 and 13): everyone but the members away, the host counted, and the
- * one guest's name ([campFaces]) when only one listens with the host. The header's pill and Library's card both count
- * with it, from the same Camp state.
+ * Who is in the host's Camp [view] (fx5, items 9 and 13): everyone, the host and members stepped out counted, and the one
+ * guest's name ([campFaces]) when there is only one. The header's pill and Library's card both count with it, from the
+ * same Camp state; on 4.2 r4 both counted only members listening, so a guest's own pause made the card say "0 listening".
  */
-fun campListening(view: CampView, huddle: HuddleState): CampSync.Live {
-    val guests = campFaces(view, huddle).filter { !it.host && !it.away }
+fun campCount(view: CampView, huddle: HuddleState): CampSync.Live {
+    val guests = campFaces(view, huddle).filterNot { it.host }
     return CampSync.Live(guests.size + 1, guests.singleOrNull()?.name)
+}
+
+/** Who can change songs in a Camp of [control], for the header and Camp settings (fx5, item 11): you ([hosting]), the host, or everyone. */
+@StringRes
+fun campControlWords(control: CampControl?, hosting: Boolean): Int = when {
+    control == CampControl.EVERYONE -> R.string.camp_control_all
+    hosting -> R.string.camp_control_you
+    else -> R.string.camp_control_host
 }
 
 /** The sync pill for [view]: [missing], the Camp's song playing now is not on this phone yet. */
@@ -141,7 +150,7 @@ fun campSync(view: CampView, huddle: HuddleState, missing: Boolean): CampSync = 
     view.phase == CampPhase.JOINING -> CampSync.Joining
     view.away == StepOut.PAUSED -> CampSync.PausedHere
     view.state?.playing == false -> CampSync.PausedForEveryone
-    view.phase == CampPhase.HOSTING -> campListening(view, huddle)
+    view.phase == CampPhase.HOSTING -> campCount(view, huddle)
     view.waiting -> CampSync.Waiting
     view.filling -> CampSync.Filling
     missing -> CampSync.Getting
@@ -193,7 +202,7 @@ sealed interface CampCard {
 
 /** The card for [view] at [now] (the server's clock, near enough the phone's): an invite only while under 6 hours old (spec 5). */
 fun campCard(view: CampView, now: Long, huddle: HuddleState): CampCard? = when (view.phase) {
-    CampPhase.HOSTING -> CampCard.Hosting(view.state?.song, campListening(view, huddle))
+    CampPhase.HOSTING -> CampCard.Hosting(view.state?.song, campCount(view, huddle))
     CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT -> CampCard.In(view.hostName.orEmpty(), view.state?.song)
     else -> view.invites.filter { now - it.startedAt < INVITE_SHOWN_MS }.maxByOrNull { it.startedAt }?.let { CampCard.Invited(it, again = view.phase == CampPhase.LEFT && it.campId == view.campId) }
 }
@@ -320,13 +329,7 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
     CampBand(
         title = if (hosting) stringResource(R.string.camp_yours) else stringResource(R.string.camp_with, host),
         sync = campSync(view, huddle, missing),
-        who = stringResource(
-            when {
-                view.state?.control == CampControl.EVERYONE -> R.string.camp_control_all
-                hosting -> R.string.camp_control_you
-                else -> R.string.camp_control_host
-            },
-        ),
+        who = stringResource(campControlWords(view.state?.control, hosting)),
         hostName = host,
         faces = campFaces(view, huddle),
         onClose = onClose,
@@ -410,7 +413,7 @@ internal fun CampBand(title: String, sync: CampSync, who: String, hostName: Stri
 @Composable
 internal fun SyncPill(sync: CampSync, hostName: String) {
     val words = when (sync) {
-        is CampSync.Live -> sync.with?.let { stringResource(R.string.camp_sync_with, it) } ?: stringResource(R.string.camp_sync_live, sync.listening)
+        is CampSync.Live -> sync.with?.let { stringResource(R.string.camp_sync_with, it) } ?: stringResource(R.string.camp_sync_live, sync.count)
         CampSync.InSync -> stringResource(R.string.camp_sync_in)
         CampSync.Joining -> stringResource(R.string.camp_sync_joining)
         CampSync.PausedHere -> stringResource(R.string.camp_sync_paused_here)
@@ -597,7 +600,7 @@ internal fun CampCardHost(modifier: Modifier, start: Boolean = false) {
             onDismiss = { camp.notNow(card.invite.campId) }.takeUnless { card.again },
         ) { join(card.invite.campId) }
         is CampCard.Hosting -> CampCardRow(
-            card.live.with?.let { stringResource(R.string.camp_on_with, it) } ?: stringResource(R.string.camp_on_listening, card.live.listening),
+            stringResource(R.string.camp_on_count, card.live.count),
             card.song,
             stringResource(R.string.camp_open),
             modifier,
