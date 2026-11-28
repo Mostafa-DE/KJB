@@ -49,6 +49,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -341,7 +344,7 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
 
 /**
  * The Campfire header's band ([CampHeader]), one bar no taller than the player's top bar: the chevron, the campfire and
- * [title] over the sync pill and [who] can change songs, everyone else's face overlapping, 28 dp each, four at most then "+N" (only a sign: there
+ * [title] over the sync pill and [who] can change songs (only when it fits whole), everyone else's face overlapping, 28 dp each, four at most then "+N" (only a sign: there
  * is no members' view to open), and settings. The title takes one line, cut short if it must; TalkBack reads it whole,
  * and every name in the faces.
  */
@@ -373,10 +376,22 @@ internal fun CampBand(title: String, sync: CampSync, who: String, hostName: Stri
                     Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = HuddleGold, modifier = Modifier.size(16.dp))
                     Text(title, style = CampTitle, color = BrandLilac, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                // The pill, then who can change songs (fx5, item 11), on one line cut at its end; TalkBack reads it whole.
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.semantics(mergeDescendants = true) {}) {
-                    SyncPill(sync, hostName)
-                    Text(who, style = MaterialTheme.typography.bodySmall, color = BrandLilac.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                // The pill, then who can change songs (fx5, item 11) only when the whole phrase fits beside it: one cut
+                // mid-word reads worse than none. TalkBack reads it either way; Camp settings start with it too.
+                SubcomposeLayout(Modifier.semantics(mergeDescendants = true) { contentDescription = who }) { constraints ->
+                    val loose = constraints.copy(minWidth = 0, minHeight = 0)
+                    val pill = subcompose("pill") { SyncPill(sync, hostName) }.map { it.measure(loose) }
+                    val words = subcompose("who") {
+                        Text(who, style = MaterialTheme.typography.bodySmall, color = BrandLilac.copy(alpha = 0.8f), maxLines = 1, softWrap = false, modifier = Modifier.clearAndSetSemantics { testTag = CAMP_WHO_TAG })
+                    }.map { it.measure(Constraints()) }
+                    val gap = 6.dp.roundToPx()
+                    val start = pill.sumOf { it.width } + gap
+                    val shown = words.takeIf { start + it.sumOf { word -> word.width } <= constraints.maxWidth }.orEmpty()
+                    val height = (pill + shown).maxOfOrNull { it.height } ?: 0
+                    layout(if (shown.isEmpty()) start - gap else start + shown.sumOf { it.width }, height) {
+                        pill.forEach { it.placeRelative(0, (height - it.height) / 2) }
+                        shown.forEach { it.placeRelative(start, (height - it.height) / 2) }
+                    }
                 }
             }
             if (others.isNotEmpty()) {
