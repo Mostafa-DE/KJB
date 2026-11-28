@@ -940,6 +940,74 @@ class SongFilesTest {
     }
 
     @Test
+    fun `Save just before the Camp moves on never acks the stream, so the save still comes`() = runBlocking {
+        // Grok review of fx14: played() looked for the save's entry in the book, which a fetch writes a moment later.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val sender = Side("sender", server, listOf(wren))
+            val song = sender.song(Random(33).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99))
+            sender.phone.library += song
+            sender.files(scope).send(song.ref, listOf(wren.id), campId = "k".repeat(22))
+            val file = sender.friends.cards.single().second.file!!
+            sender.files(scope).upload(file.fileId)
+
+            val receiver = Side("receiver", server, listOf(juniper))
+            val files = receiver.files(scope, windowRecords = 64)
+            files.fetch(file, keep = false)
+            withTimeout(5_000) {
+                while (files.playable(file.hash) == null) kotlinx.coroutines.delay(10)
+            }
+            val stream = files.source(file.fileId)!!
+            val read = ByteArray(stream.size.toInt())
+            var at = 0
+            while (at < read.size) at += stream.read(at.toLong(), read, at, minOf(10_000, read.size - at))
+            assertTrue(files.keep(file.hash))
+            files.played(file.hash)
+            withTimeout(5_000) {
+                while (files.incoming.value[file.fileId]?.stage.let { it == null || it == FileStage.WAITING || it == FileStage.RECEIVING }) kotlinx.coroutines.delay(10)
+            }
+            assertEquals(FileStage.SAVED, files.incoming.value.getValue(file.fileId).stage)
+            assertEquals("the save's ack only", 1, server.calls.count { it == "ack ${file.fileId}" })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a temporary copy being saved stays playable though its window can fetch no more, till the saved song is here`() = runBlocking {
+        // Grok review of fx14: the save's ack lets the server go before the book says SAVED; the window's next fetch then
+        // failed and the Camp filled in for the rest of the song just saved.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val sender = Side("sender", server, listOf(wren))
+            val song = sender.song(Random(34).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99))
+            sender.phone.library += song
+            sender.files(scope).send(song.ref, listOf(wren.id), campId = "k".repeat(22))
+            val file = sender.friends.cards.single().second.file!!
+            sender.files(scope).upload(file.fileId)
+
+            val receiver = Side("receiver", server, listOf(juniper))
+            val files = receiver.files(scope, windowRecords = 8)
+            files.fetch(file, keep = false)
+            withTimeout(5_000) {
+                while (files.playable(file.hash) == null) kotlinx.coroutines.delay(10)
+            }
+            // The save under way (no network for it), then the window fails.
+            server.getsLeft = 0
+            assertTrue(files.keep(file.hash))
+            withTimeout(5_000) {
+                while (files.incoming.value[file.fileId] == null) kotlinx.coroutines.delay(10)
+            }
+            (files.source(file.fileId) as Arrival).failed = true
+            assertEquals(SongRef("kjbfile://${file.fileId}"), files.playable(file.hash))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `the player reads a partial file, waiting for a record it lacks and asking for it first`() {
         val bytes = Random(14).nextBytes(4 * FileSeal.RECORD_BYTES + 10)
         val part = File(folder.newFolder("arrival"), "x.mp3")

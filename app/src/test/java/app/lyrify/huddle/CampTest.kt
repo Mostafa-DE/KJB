@@ -775,6 +775,11 @@ class CampTest {
         assertTrue(kit.camp.join(camp(net)))
         assertNull(kit.view.keep)
         assertTrue(kit.view.temporary.isEmpty())
+        // A card from before the first state (whether the host lets members keep songs not known yet): temporary (Grok).
+        net.keeps["kit"] = true
+        kit.camp.received(friendOf("wren"), share(file.copy(hash = "h-reed", fileId = "r".repeat(22))))
+        assertEquals(false, kit.files.fetched.last().second)
+        assertEquals(setOf("h-reed"), kit.view.temporary)
         // The host answers nothing: its own songs play from its phone.
         net["wren"].camp.keep(false)
         assertNull(net["wren"].view.keep)

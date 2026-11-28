@@ -509,6 +509,20 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun theSaveQuestionGoesWhenTheCampMovesToAnotherSong() {
+        // Grok review of fx14: it stayed up and its Save acted on whatever played then.
+        stream("file-9", "h-lantern")
+        camp(member.copy(temporary = setOf("h-lantern")))
+        var playing by mutableStateOf("${SongFiles.SCHEME}://file-9")
+        compose.setContent { Shell(1f) { CampRow(rememberCampView(), ui(playing), onQueue = {}, onLibrary = {}, onMore = {}, onEnd = {}) } }
+        val ask = compose.activity.getString(R.string.camp_save_ask)
+        compose.onAllNodes(hasContentDescription(ask)).onFirst().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(ask)).fetchSemanticsNodes().size == 1 }
+        playing = "${SongFiles.SCHEME}://file-8"
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(ask)).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
     fun aMembersMoreOnATemporaryCopyAsksToSaveItAndOpensOnTheSavedSong() {
         stream("file-9", "h-lantern")
         camp(member.copy(temporary = setOf("h-lantern")))
