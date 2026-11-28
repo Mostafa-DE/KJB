@@ -84,7 +84,7 @@ val RELEASES: List<Release> = listOf(
  * phone: one updated from 4.1 or before finished setup there (settings.json is kept by an update and never comes back
  * from Android's backup), so its cards show.
  */
-fun whatsNewFirstSeen(seen: Int, setupDone: Boolean, current: Int): Int? = current.takeIf { seen == 0 && !setupDone }
+fun whatsNewFirstSeen(seen: Int, setupDone: Boolean, setupShows: Boolean, current: Int): Int? = current.takeIf { seen == 0 && !setupDone }
 
 /** The [releases] whose cards show after the one last [seen], up to this version ([current]), the newest first. */
 fun whatsNewDue(seen: Int, current: Int, releases: List<Release> = RELEASES): List<Release> =
@@ -106,7 +106,7 @@ fun whatsNewOpens(due: Boolean, camp: CampPhase, touring: Boolean, focused: Bool
  * seen at once ([onSettings]), however it is closed. Not calm, it waits for the next calm moment, or the next start.
  */
 @Composable
-fun WhatsNewHost(seen: Int, camp: CampPhase, onSettings: ((Settings) -> Settings) -> Unit, current: Int = BuildConfig.VERSION_CODE) {
+fun WhatsNewHost(seen: Int, tourSeen: Boolean, camp: CampPhase, onSettings: ((Settings) -> Settings) -> Unit, current: Int = BuildConfig.VERSION_CODE) {
     // The version seen before the sheet opened, while it shows: kept across a turn of the phone, as settings say seen.
     var after by rememberSaveable { mutableStateOf<Int?>(null) }
     val opens = after == null && whatsNewOpens(whatsNewDue(seen, current).isNotEmpty(), camp, LocalTour.current?.state != null, LocalWindowInfo.current.isWindowFocused)

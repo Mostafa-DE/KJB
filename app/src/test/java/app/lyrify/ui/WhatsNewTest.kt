@@ -56,12 +56,12 @@ class WhatsNewTest {
     fun `a new install stores its own version as seen and shows nothing, a phone updated from 18 shows 4_2's cards`() {
         // A new install: nothing stored, setup not finished yet.
         val fresh = SettingsJson.decode("{}")!!.nav
-        val stored = whatsNewFirstSeen(fresh.whatsNewSeen, fresh.setupDone, current = 19)
+        val stored = whatsNewFirstSeen(fresh.whatsNewSeen, fresh.setupDone, setupShows = true, current = 19)
         assertEquals(19, stored)
         assertEquals(emptyList<Release>(), whatsNewDue(stored!!, current = 19, listOf(older)))
         // A 4.1 phone (versionCode 18): its setup finished, nothing stored for What's new.
         val updated = SettingsJson.decode("""{"version":4,"nav":{"lastTab":"TOOLS","setupDone":true,"tourSeen":true}}""")!!.nav
-        assertNull(whatsNewFirstSeen(updated.whatsNewSeen, updated.setupDone, current = 19))
+        assertNull(whatsNewFirstSeen(updated.whatsNewSeen, updated.setupDone, setupShows = false, current = 19))
         assertEquals(listOf(older), whatsNewDue(updated.whatsNewSeen, current = 19, listOf(older)))
         // A 4.1 test build installed new stored 18 itself: 4.2 shows all the same.
         assertEquals(listOf(older), whatsNewDue(18, current = 19, listOf(older)))
@@ -70,10 +70,17 @@ class WhatsNewTest {
     @Test
     fun `seen once, it never shows again, and a release not out yet never shows by itself`() {
         assertEquals(emptyList<Release>(), whatsNewDue(19, current = 19, listOf(older)))
-        assertNull(whatsNewFirstSeen(19, setupDone = true, current = 19))
-        assertNull(whatsNewFirstSeen(19, setupDone = false, current = 20))
+        assertNull(whatsNewFirstSeen(19, setupDone = true, setupShows = false, current = 19))
+        assertNull(whatsNewFirstSeen(19, setupDone = false, setupShows = true, current = 20))
         // 4.2's cards wait on a 4.1 build (18) for the release that brings them.
         assertEquals(emptyList<Release>(), whatsNewDue(0, current = 18, listOf(older)))
+    }
+
+    @Test
+    fun `a phone updated from 2_0 with both grants skips setup without having finished it, and still sees 4_2's cards`() {
+        val old = SettingsJson.decode("""{"version":1,"nav":{"lastTab":"TOOLS"}}""")!!.nav
+        assertFalse(setupShows(Access(notifications = true, allFiles = true), old.setupDone, was = null))
+        assertNull(whatsNewFirstSeen(old.whatsNewSeen, old.setupDone, setupShows = false, current = 19))
     }
 
     @Test
@@ -135,7 +142,7 @@ class WhatsNewTest {
     fun `not in a Camp it opens and is stored as seen at once, and Skip closes it for good`() {
         var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true)))
         var phase by mutableStateOf(CampPhase.LISTENING)
-        compose.setContent { Shell { WhatsNewHost(settings.nav.whatsNewSeen, phase, { change -> settings = change(settings) }, current = 19) } }
+        compose.setContent { Shell { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, phase, { change -> settings = change(settings) }, current = 19) } }
         calm()
         // In a Camp: not now.
         compose.onAllNodesWithText(text(R.string.whats_new_camp_title)).assertCountEquals(0)
@@ -150,7 +157,53 @@ class WhatsNewTest {
         assertEquals(19, settings.nav.whatsNewSeen)
     }
 
+    @Test
+    fun `while the tour is still to come or showing it waits, and opens once the tour has ended`() {
+        var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true)))
+        val tour = Tour()
+        compose.setContent {
+            CompositionLocalProvider(LocalTour provides tour) {
+                Shell { WhatsNewHost(settings.nav.whatsNewSeen, settings.nav.tourSeen, CampPhase.NONE, { change -> settings = change(settings) }, current = 19) }
+            }
+        }
+        // Not seen yet, waiting for the library: the tour comes first.
+        calm()
+        compose.onAllNodesWithText(text(R.string.whats_new_camp_title)).assertCountEquals(0)
+        compose.runOnUiThread { tour.start(listOf(TourStop.TABS)) }
+        calm()
+        compose.onAllNodesWithText(text(R.string.whats_new_camp_title)).assertCountEquals(0)
+        compose.runOnUiThread { tour.skip() }
+        calm()
+        compose.onNodeWithText(text(R.string.whats_new_camp_title)).assertExists()
+        assertEquals(19, settings.nav.whatsNewSeen)
+    }
+
     // The sheet
+
+    @Test
+    fun `TalkBack reaches only the card shown, the others measured but silent`() {
+        compose.setContent { Shell { WhatsNewSheet(listOf(older)) {} } }
+        compose.onNodeWithText(text(R.string.whats_new_camp_title)).assertExists()
+        compose.onAllNodesWithText(text(R.string.whats_new_mood_title)).assertCountEquals(0)
+        compose.onNodeWithText(text(R.string.tour_next)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.whats_new_mood_title)).assertExists()
+        compose.onAllNodesWithText(text(R.string.whats_new_camp_title)).assertCountEquals(0)
+    }
+
+    @Test
+    fun `Try it on the lyrics card shows the lyrics alone, so one Back comes back`() {
+        lateinit var nav: Navigator
+        compose.setContent {
+            Shell(playing = "Music/Made up/Made-up Wren.mp3") {
+                nav = LocalNavigator.current
+                WhatsNewSheet(listOf(Release(19, "4.2", listOf(WhatsNewCard(R.string.whats_new_lyrics_title, R.string.whats_new_lyrics_text, R.drawable.ic_lyrics, TryIt.LYRICS))))) {}
+            }
+        }
+        compose.onNodeWithText(text(R.string.whats_new_try)).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf<FullScreen>(FullScreen.FullLyrics), nav.state.views)
+    }
 
     @Test
     fun `Next walks the cards and turns into Done on the last, which closes the sheet`() {
