@@ -9,7 +9,15 @@ import app.lyrify.downloads.DownloadFailure
 import app.lyrify.downloads.DownloadItem
 import app.lyrify.downloads.DownloadState
 import app.lyrify.downloads.DownloadsMemory
+import app.lyrify.downloads.DownloadsUi
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.song
+import app.lyrify.settings.Settings
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertArrayEquals
@@ -669,5 +677,33 @@ class CardsTest {
         val video = song("Music/KJB Downloads/a.mp3", title = "Paper Lantern (Official Video)", artist = "Kit Calloway", durationMs = 203_000)
         val other = song("Music/KJB Downloads/b.mp3", title = "Paper Lantern [HD]", artist = "Kit Calloway", durationMs = 260_000)
         assertEquals(Match.Maybe(other), CardMatcher(listOf(video, other), answers = listOf(CardAnswer(lantern, video.path, yes = false))).match(lantern))
+    }
+    @Test
+    fun `one matcher per library read and per change to the saved card songs or answers, none again for the same ones`() = runTest {
+        // fx5 (item 16, perf audit findings 1 and 2): every sheet built its own matcher, a second one once Downloads came.
+        val libraries = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        val downloads = MutableStateFlow(DownloadsUi())
+        var builds = 0
+        val made = mutableListOf<CardMatcher>()
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val job = launch(dispatcher) {
+            cardMatchers(libraries, downloads, dispatcher) { songs, items, answers -> builds++; CardMatcher(songs, items, answers) }.collect { made += it }
+        }
+        assertEquals("nothing before the library is read", 0, builds)
+        val library = Library.of(listOf(song("Music/Made up/Tide.mp3", title = "Made-up Tide")), Settings())
+        libraries.value = LibraryState.Ready(library)
+        assertEquals(1, builds)
+        // A download's progress or the list being read changes nothing a matcher uses: no build.
+        downloads.value = DownloadsUi(loaded = true)
+        downloads.value = DownloadsUi(loaded = true, backgroundLimit = true)
+        assertEquals(1, builds)
+        // An answer to "Is this the song?" does.
+        downloads.value = DownloadsUi(loaded = true, answers = listOf(CardAnswer(CardSong("Made-up Tide", null, null, 0), "/storage/emulated/0/Music/Made up/Tide.mp3", true)))
+        assertEquals(2, builds)
+        // A new library read does too; the same one again does not.
+        libraries.value = LibraryState.Ready(library)
+        assertEquals(2, builds)
+        assertEquals(2, made.size)
+        job.cancel()
     }
 }

@@ -132,7 +132,7 @@ class SettingsStoreTest {
         ),
         widget = WidgetSettings(theme = WidgetTheme.SYSTEM, transparency = 35, cover = false, controls = setOf(WidgetControl.SHUFFLE, WidgetControl.ADD)),
         camp = CampSettings(CampControl.EVERYONE, membersAdd = true, autoSend = false, lateMs = mapOf("bluetooth:Harbour Buds" to 180, "wired" to 20)),
-        huddle = HuddleSettings(wifiOnly = true, sendNoteSeen = true, sendFile = true, askFirst = true),
+        huddle = HuddleSettings(wifiOnly = true, sendNoteSeen = true, joinNoteSeen = true, sendFile = true, askFirst = true),
     )
 
     // Defaults

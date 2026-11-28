@@ -8,10 +8,16 @@ import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
+import app.lyrify.huddle.NowState
+import app.lyrify.huddle.SongFile
+import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
+import app.lyrify.library.SongRef
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import org.junit.Assert.assertEquals
@@ -73,17 +79,20 @@ class CampScreenTest {
     @Test
     fun `the sync pill says live and how many listen for the host, else where this phone is with the Camp`() {
         val two = state(members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit"), CampMember("aya", CampMemberState.STEPPED_OUT, "s-aya"), CampMember("moss", CampMemberState.LISTENING)))
-        assertEquals(CampSync.Live(2), campSync(host(two), missing = false))
-        assertEquals(CampSync.PausedHere, campSync(host(away = StepOut.PAUSED), missing = false))
-        assertEquals(CampSync.PausedForEveryone, campSync(host(state(playing = false)), missing = false))
-        assertEquals(CampSync.InSync, campSync(member(), missing = false))
-        assertEquals(CampSync.Joining, campSync(member(CampPhase.JOINING), missing = true))
-        assertEquals(CampSync.PausedHere, campSync(member(CampPhase.STEPPED_OUT, StepOut.PAUSED), missing = false))
-        assertEquals(CampSync.PausedForEveryone, campSync(member(state = state(playing = false)), missing = false))
-        assertEquals(CampSync.Waiting, campSync(member().copy(waiting = true), missing = false))
-        assertEquals(CampSync.Filling, campSync(member().copy(filling = true), missing = true))
-        assertEquals(CampSync.Getting, campSync(member(), missing = true))
-        assertEquals(CampSync.Weak, campSync(member().copy(weak = true), missing = false))
+        // fx5 (items 9, 13): everyone in the Camp, the host and those stepped out counted; "with <name>" for one guest.
+        assertEquals(CampSync.Live(4), campSync(host(two), me, missing = false))
+        assertEquals(CampSync.Live(3), campSync(host(state(members = listOf(CampMember("aya", CampMemberState.LISTENING, "s-aya"), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit")))), me, missing = false))
+        assertEquals(CampSync.Live(1), campSync(host(), me, missing = false))
+        assertEquals(CampSync.PausedHere, campSync(host(away = StepOut.PAUSED), me, missing = false))
+        assertEquals(CampSync.PausedForEveryone, campSync(host(state(playing = false)), me, missing = false))
+        assertEquals(CampSync.InSync, campSync(member(), me, missing = false))
+        assertEquals(CampSync.Joining, campSync(member(CampPhase.JOINING), me, missing = true))
+        assertEquals(CampSync.PausedHere, campSync(member(CampPhase.STEPPED_OUT, StepOut.PAUSED), me, missing = false))
+        assertEquals(CampSync.PausedForEveryone, campSync(member(state = state(playing = false)), me, missing = false))
+        assertEquals(CampSync.Waiting, campSync(member().copy(waiting = true), me, missing = false))
+        assertEquals(CampSync.Filling, campSync(member().copy(filling = true), me, missing = true))
+        assertEquals(CampSync.Getting, campSync(member(), me, missing = true))
+        assertEquals(CampSync.Weak, campSync(member().copy(weak = true), me, missing = false))
     }
 
     @Test
@@ -141,15 +150,20 @@ class CampScreenTest {
         val now = 50_000_000L
         val invite = CampInvite("camp-1", "f-kit", "kit", lantern, now - 60_000)
         val old = CampInvite("camp-0", "f-aya", "Aya B", bell, now - 6 * 3_600_000L)
-        assertEquals(CampCard.Invited(invite, again = false), campCard(CampView(CampPhase.INVITED, invites = listOf(old, invite)), now))
-        assertNull("6 hours on, the invite is old", campCard(CampView(CampPhase.INVITED, invites = listOf(old)), now))
-        assertEquals(CampCard.Invited(invite, again = true), campCard(CampView(CampPhase.LEFT, "camp-1", invites = listOf(invite)), now))
+        assertEquals(CampCard.Invited(invite, again = false), campCard(CampView(CampPhase.INVITED, invites = listOf(old, invite)), now, me))
+        assertNull("6 hours on, the invite is old", campCard(CampView(CampPhase.INVITED, invites = listOf(old)), now, me))
+        assertEquals(CampCard.Invited(invite, again = true), campCard(CampView(CampPhase.LEFT, "camp-1", invites = listOf(invite)), now, me))
         // A Camp that ended or a Not now took its invite away: no card.
-        assertNull(campCard(CampView(CampPhase.ENDED, "camp-1"), now))
+        assertNull(campCard(CampView(CampPhase.ENDED, "camp-1"), now, me))
+        // fx5 (items 12, 13): the owner's r4 card said "0 listening" with aya in the Camp. The host and one guest who
+        // stepped out are 2 in the Camp, on the card and in the header alike (one function).
+        val stepped = state(members = listOf(CampMember("aya", CampMemberState.STEPPED_OUT, "s-aya")))
+        assertEquals(CampCard.Hosting(lantern, CampSync.Live(2, "Aya B")), campCard(host(stepped), now, me))
+        assertEquals(CampSync.Live(2, "Aya B"), campSync(host(stepped), me, missing = false))
         val listening = state(members = listOf(CampMember("kit", CampMemberState.LISTENING), CampMember("aya", CampMemberState.STEPPED_OUT)))
-        assertEquals(CampCard.Hosting(lantern, 1), campCard(host(listening), now))
-        assertEquals(CampCard.In("kit", lantern), campCard(member(invite = invite), now))
-        assertEquals(CampCard.In("kit", lantern), campCard(member(CampPhase.STEPPED_OUT, StepOut.OWN), now))
+        assertEquals(CampCard.Hosting(lantern, CampSync.Live(3)), campCard(host(listening), now, me))
+        assertEquals(CampCard.In("kit", lantern), campCard(member(invite = invite), now, me))
+        assertEquals(CampCard.In("kit", lantern), campCard(member(CampPhase.STEPPED_OUT, StepOut.OWN), now, me))
     }
 
     private fun member(invite: CampInvite) = member().copy(invites = listOf(invite))
@@ -189,6 +203,90 @@ class CampScreenTest {
     }
 
     @Test
+    fun `inside a Camp the player says nobody in it is playing this too, and still names a friend outside it`() {
+        // The owner's 4.2 r4 screenshot: "aya is playing this too" and aya's face on the cover, with aya in the Camp.
+        val now = 50_000_000L
+        val live = me.copy(
+            friends = me.friends + friend("moss"),
+            live = listOf("f-kit", "f-aya", "f-moss").associateWith { Message.Now("n-$it", now - 60_000, lantern, NowState.PLAYING, 30_000) },
+        )
+        val members = listOf(CampMember("Aya B", CampMemberState.LISTENING, "s-aya"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))
+        // A member's phone: the host and the other members; Moss is not in the Camp.
+        val asMember = campMemberIds(member(state = state(members = members)), live)
+        assertTrue(asMember.containsAll(listOf("f-kit", "f-aya")))
+        assertEquals(listOf("f-moss"), friendsOn(live, now, lantern.title, lantern.artist, asMember).map { it.friend.friend.id })
+        // The host's phone: its members.
+        val asHost = campMemberIds(host(state(members = listOf(CampMember("Aya B", CampMemberState.STEPPED_OUT, "s-aya")))), live)
+        assertEquals(listOf("f-kit", "f-moss"), friendsOn(live, now, lantern.title, lantern.artist, asHost).map { it.friend.friend.id }.sorted())
+        // Joining, the host is in it already; out of a Camp, nobody is left out.
+        assertTrue("f-kit" in campMemberIds(member(CampPhase.JOINING, state = state()).copy(state = null), live))
+        for (phase in listOf(CampPhase.NONE, CampPhase.INVITED, CampPhase.LEFT, CampPhase.ENDED)) assertEquals(emptySet<String>(), campMemberIds(member(phase), live))
+        assertEquals(3, friendsOn(live, now, lantern.title, lantern.artist).size)
+    }
+
+    @Test
+    fun `the Camp's heart and Add to act on this phone's own copy, and wait while a song file still arrives`() {
+        val own = SongRef("/storage/emulated/0/Music/Made up/Paper Lantern.mp3")
+        assertEquals(own, campOwnSong(own, emptyMap()))
+        val arriving = SongRef("${SongFiles.SCHEME}://file-1")
+        val file = SongFile("h-lantern", "mp3", "file-1", "huddle.example", 4_000_000, parts = 1, expiresAt = 9_999, key = "key", token = "token")
+        val saved = "/storage/emulated/0/Music/kjb/Kit Calloway - Paper Lantern.mp3"
+        assertNull(campOwnSong(arriving, emptyMap()))
+        assertNull(campOwnSong(arriving, mapOf("file-1" to IncomingFile("file-1", null, lantern, file, FileStage.RECEIVING))))
+        // Saved while the player still reads the arriving file: the saved copy.
+        assertEquals(SongRef(saved), campOwnSong(arriving, mapOf("file-1" to IncomingFile("file-1", null, lantern, file, FileStage.SAVED, saved = saved))))
+    }
+
+    @Test
+    fun `a member is told once, at their first Camp, that its songs come to their phone`() {
+        assertTrue(campJoinNote(member(CampPhase.JOINING), seen = false))
+        assertTrue(campJoinNote(member(), seen = false))
+        assertFalse(campJoinNote(member(), seen = true))
+        assertFalse("the host plays its own songs", campJoinNote(host(), seen = false))
+        for (phase in listOf(CampPhase.NONE, CampPhase.INVITED, CampPhase.LEFT, CampPhase.ENDED)) assertFalse(campJoinNote(member(phase), seen = false))
+    }
+
+    @Test
+    fun `the Camp's More shows only what is safe while the Camp plays, Add to, Share, Send and Song info`() {
+        // fx5 (item 8): Share and Send to a friend leave the title line; in a Camp they are in More, as in the player's "⋯".
+        assertEquals(
+            listOf(PlayerMenuRow.ADD_TO, PlayerMenuRow.SHARE, PlayerMenuRow.SEND, PlayerMenuRow.SONG_INFO),
+            playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true, bookmarks = true, camp = true),
+        )
+        assertTrue(PlayerMenuRow.SPEED in playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true))
+    }
+
+    @Test
+    fun `the player's title line has no Share or Send, and every friend's face in a Camp leaves Camp members out`() {
+        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
+        val title = player.substringAfter("internal fun TitleAndLinks(").substringBefore("\n}\n")
+        assertFalse(title.contains("R.drawable.ic_share"))
+        assertFalse(title.contains("R.drawable.ic_send"))
+        // fx5 (items 1 and 14): the pill, the cover's faces and the Now bar's face.
+        val everywhere = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText()
+        assertEquals(3, Regex("friendsOn\\(state, now, title, artist, campMemberIds\\(rememberCampView\\(\\), state\\)\\)").findAll(everywhere).count())
+    }
+
+    @Test
+    fun `a member's Leave on the Camp's row outlives the row, so the host hears it`() {
+        // Grok review of fx5: camp.leave() makes this phone LEFT before it posts LEAVE, which takes the row away; a launch on
+        // the row's own scope was cancelled with it and the host never heard. The activity's scope, as Camp settings' Leave.
+        val row = File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().substringAfter("internal fun CampRow(").substringBefore("\n}\n")
+        assertTrue(row.contains("lifecycle.launch {\n                    camp.leave()"))
+        // More's sheet acts on this phone's own copy, as the library knows it (Share and Send need it).
+        assertTrue(File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().contains("ui.copy(item = ui.item.copy(song = own), song = ui.library?.resolver?.find(own) ?: ui.song)"))
+    }
+
+    @Test
+    fun `the cover's double tap acts on this phone's own copy, and while a Camp song still arrives says why instead`() {
+        // fx5 (the lead, after r3): it favourited the temporary kjbfile:// address. The same choice as the Camp's heart.
+        val cover = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("internal fun CoverFace(").substringBefore("\n}\n")
+        assertTrue(cover.contains("campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable("))
+        // The app's double taps say the reason, with no favourite kept.
+        assertTrue(File("src/main/java/app/lyrify/ui/SongActions.kt").readText().contains("is FavouriteTarget.Unavailable -> Outcome(Said.Unavailable(target.reason))"))
+    }
+
+    @Test
     fun `the Camp's words are in strings_huddle, its own block, with the names the mockup uses`() {
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
         for (words in listOf(
@@ -208,6 +306,8 @@ class CampScreenTest {
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("if (inCamp) CampHeader("))
         assertTrue(player.contains("if (inCamp) CampRow("))
+        // fx5: the Suggested line leaves its room to the cover in a Camp.
+        assertTrue(player.contains("if (!inCamp) SuggestedLine("))
         assertTrue(player.contains("CampfireButton("))
         // The Library card sits above the friends row, the bars above the Now bar.
         assertTrue(File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText().contains("CampCardHost("))

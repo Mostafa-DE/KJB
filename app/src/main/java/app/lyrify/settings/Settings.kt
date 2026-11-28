@@ -426,6 +426,8 @@ data class HuddleSettings(
     val wifiOnly: Boolean = false,
     /** "Send only songs you are allowed to share." was shown, at the first song file sent (item 113). */
     val sendNoteSeen: Boolean = false,
+    /** "Camp songs download to your phone" was shown, at the first Camp this phone joined (fx5). */
+    val joinNoteSeen: Boolean = false,
     /** Send to a friend's "Send the song file too", as last chosen: off at first. */
     val sendFile: Boolean = false,
     /** "Ask me before sending" (item 140): off, so a friend's "Get <name>'s copy" is sent at once. */
@@ -613,7 +615,7 @@ object SettingsJson {
                         "lateMs" to JsonObject(it.lateMs.mapValues { (_, late) -> JsonPrimitive(late) }),
                     )
                 },
-                "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst) },
+                "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "joinNoteSeen" to it.joinNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst) },
             ),
         ),
     )
@@ -756,6 +758,7 @@ object SettingsJson {
                 HuddleSettings(
                     wifiOnly = it.flag("wifiOnly", d.huddle.wifiOnly),
                     sendNoteSeen = it.flag("sendNoteSeen", d.huddle.sendNoteSeen),
+                    joinNoteSeen = it.flag("joinNoteSeen", d.huddle.joinNoteSeen),
                     sendFile = it.flag("sendFile", d.huddle.sendFile),
                     askFirst = it.flag("askFirst", d.huddle.askFirst),
                 )

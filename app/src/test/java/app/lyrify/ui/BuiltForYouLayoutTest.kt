@@ -32,6 +32,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,7 +42,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Built for you on Library as the owner's 4.2 r3 screenshot asked (fx3): the tiles sit side by side from the page's
- * start margin, 96 dp wide and 12 dp apart, with no room kept for a tile that is hidden, and the row scrolls sideways
+ * start margin, 80 dp wide (fx5, the owner's 4.2 r4 Library: smaller still) and 12 dp apart, with no room kept for a tile that is hidden, and the row scrolls sideways
  * to the screen's edge, telling the tab pages so. Made-up names only.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -63,7 +64,7 @@ class BuiltForYouLayoutTest {
         // On 4.2 r3 On Repeat sat in the row's last third with an empty slot before it.
         val tile = tile("On Repeat")
         assertEquals(16f, tile.left.value, 1f)
-        assertEquals(96f, (tile.right - tile.left).value, 1f)
+        assertEquals(80f, (tile.right - tile.left).value, 1f)
     }
 
     @Test
@@ -73,8 +74,8 @@ class BuiltForYouLayoutTest {
         val settings = Settings().let { it.copy(suggestions = it.suggestions.copy(forYouCard = false)) }
         compose.setContent { Shell { BuiltForYouShelf(ui(settings)) } }
         compose.waitUntil(10_000) { tileShown("Weekly mix") && tileShown("On Repeat") }
-        assertEquals(listOf(16f, 16f + 96f + 12f), listOf(tile("Weekly mix").left.value, tile("On Repeat").left.value))
-        assertEquals(listOf(96f, 96f), listOf("Weekly mix", "On Repeat").map { tile(it).let { bounds -> (bounds.right - bounds.left).value } })
+        assertEquals(listOf(16f, 16f + 80f + 12f), listOf(tile("Weekly mix").left.value, tile("On Repeat").left.value))
+        assertEquals(listOf(80f, 80f), listOf("Weekly mix", "On Repeat").map { tile(it).let { bounds -> (bounds.right - bounds.left).value } })
     }
 
     @Test
@@ -83,12 +84,12 @@ class BuiltForYouLayoutTest {
         compose.setContent {
             Shell {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
-                    // The art, then the title and the line each on up to two lines of the tile's 96 dp, 8 dp above and below.
+                    // The art, then the title on up to two lines and the line on one, of the tile's 80 dp, 6 dp above and 4 below.
                     val measurer = rememberTextMeasurer()
-                    val width = Constraints(maxWidth = with(LocalDensity.current) { 96.dp.roundToPx() })
+                    val width = Constraints(maxWidth = with(LocalDensity.current) { 80.dp.roundToPx() })
                     val title = measurer.measure("On Repeat", MaterialTheme.typography.titleSmall, TextOverflow.Ellipsis, maxLines = 2, constraints = width)
-                    val line = measurer.measure("Fills up as you replay", MaterialTheme.typography.bodySmall, TextOverflow.Ellipsis, maxLines = 2, constraints = width)
-                    expected = 96f + 8f + 8f + with(LocalDensity.current) { (title.size.height + line.size.height).toDp().value }
+                    val line = measurer.measure("Fills up as you replay", MaterialTheme.typography.bodySmall, TextOverflow.Ellipsis, maxLines = 1, constraints = width)
+                    expected = 80f + 6f + 4f + with(LocalDensity.current) { (title.size.height + line.size.height).toDp().value }
                     BuiltForYouShelf(ui(onRepeatOnly))
                 }
             }
@@ -103,19 +104,37 @@ class BuiltForYouLayoutTest {
         val rows = HashMap<ScrollableState, Rect>()
         compose.setContent {
             Shell {
-                // A screen narrower than the row: 16 + 96 + 16 dp.
-                CompositionLocalProvider(LocalSidewaysRows provides rows) { Box(Modifier.width(100.dp)) { BuiltForYouShelf(ui(onRepeatOnly)) } }
+                // A screen narrower than the row: 16 + 80 + 16 dp.
+                CompositionLocalProvider(LocalSidewaysRows provides rows) { Box(Modifier.width(90.dp)) { BuiltForYouShelf(ui(onRepeatOnly)) } }
             }
         }
         compose.waitUntil(10_000) { tileShown("On Repeat") }
         // The tab pages hear of the row, so a sideways finger on it scrolls it while it can.
         compose.runOnIdle { assertEquals(1, rows.size) }
         // Cut at the screen's edge, not at the end margin, so the part showing says there is more.
-        assertEquals(100f, tile("On Repeat").right.value, 1f)
+        assertEquals(90f, tile("On Repeat").right.value, 1f)
         compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).performTouchInput { swipeLeft() }
         compose.waitForIdle()
         // Scrolled to its end: the tile's end 16 dp in from the edge.
-        assertEquals(100f - 16f, tile("On Repeat").right.value, 1f)
+        assertEquals(90f - 16f, tile("On Repeat").right.value, 1f)
+    }
+
+    @Test
+    fun aTilesLineTakesOneLineAndForYousSaysEveryMorningWhichFitsIt() {
+        // fx5: "New every morning" took two lines on r4; "Every morning" fits the tile's one line.
+        val words = compose.activity.getString(app.lyrify.R.string.suggest_for_you_tile)
+        assertEquals("Every morning", words)
+        var cut = true
+        compose.setContent {
+            // In KJB's own type, as the tile is.
+            LyrifyTheme {
+                val measurer = rememberTextMeasurer()
+                val width = Constraints(maxWidth = with(LocalDensity.current) { 80.dp.roundToPx() })
+                cut = measurer.measure(words, MaterialTheme.typography.bodySmall, TextOverflow.Ellipsis, maxLines = 1, constraints = width).isLineEllipsized(0)
+            }
+        }
+        compose.waitForIdle()
+        assertTrue("\"$words\" fits one line of 80 dp", !cut)
     }
 
     private fun ui(settings: Settings) = LibraryUi(LibraryState.Ready(Library.of(songs, settings)), settings, PlaylistsState(), queues = emptyList(), ledger = LedgerState())

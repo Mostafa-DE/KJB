@@ -177,6 +177,18 @@ class DoubleTapTest {
     }
 
     @Test
+    fun `a double tap on a Camp song still arriving pops no heart and hands on why, never a favourite of its temporary address`() {
+        // fx5 (the lead, after r3): as the Camp's heart while the download is not finished: nothing kept, the reason said.
+        val arriving = FavouriteTarget.Unavailable("Available once the song finishes downloading")
+        var turned = 0
+        taps.tapped(arriving, 1_000, row) { turned++ }
+        assertTrue(touch(1_200))
+        assertEquals(listOf<FavouriteTarget>(arriving), favourited)
+        assertEquals(emptyList<HeartPop>(), taps.pops)
+        assertEquals(1, turned)
+    }
+
+    @Test
     fun `with TalkBack on nothing changes, as no tap is recorded and no touch is taken`() {
         taps.enabled = false
         taps.tapped(lantern, 1_000, row)

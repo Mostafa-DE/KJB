@@ -12,6 +12,7 @@ import app.lyrify.Lyrify
 import app.lyrify.USER_AGENT
 import app.lyrify.auto.CarCovers
 import app.lyrify.auto.coverUri
+import app.lyrify.downloads.Downloads
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.logFailures
@@ -27,10 +28,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -127,6 +131,7 @@ object HuddleGraph {
     private var camp: Camp? = null
     private var files: SongFiles? = null
     private var push: HuddlePush? = null
+    private var matcher: StateFlow<CardMatcher?>? = null
 
     /** The hosts KJB reads invite links of: Huddle's Railway address (AndroidManifest.xml) and the user's own domain (plan Q3.2), pasted only until 4.1. */
     val hosts: List<String> = listOf(BuildConfig.HUDDLE_HOST, BuildConfig.HUDDLE_DOMAIN)
@@ -182,6 +187,17 @@ object HuddleGraph {
             }
         }
     }.also { huddle = it }
+
+    /**
+     * This library's matcher for friends' songs ([CardMatcher.match]), one per process (fx5, item 16): made off the main
+     * thread as the library is read and as KJB Downloads' saved card songs or answers change ([cardMatchers]), so a sheet
+     * or page opened after the first has it on its first frame; null until then. Downloads' list is read here once.
+     */
+    @Synchronized
+    fun matcher(context: Context): StateFlow<CardMatcher?> = matcher ?: run {
+        Downloads.load(context)
+        cardMatchers(LibraryGraph.repository(context).state, Downloads.state).stateIn(scope, SharingStarted.Eagerly, null)
+    }.also { matcher = it }
 
     /** The Camp (huddle/Camp.kt), plugged into Huddle as it is made. */
     @Synchronized

@@ -13,9 +13,21 @@ import app.lyrify.backup.SongMatcher
 import app.lyrify.downloads.CardAnswer
 import app.lyrify.downloads.DownloadItem
 import app.lyrify.downloads.DownloadState
+import app.lyrify.downloads.DownloadsUi
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.lyrics.TrackNames
 import app.lyrify.player.coverSample
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -796,3 +808,21 @@ class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList()
         const val LIVE_KEY: String = "|live"
     }
 }
+
+/**
+ * One [CardMatcher] for each read of the library and each change to what it takes from KJB Downloads (the songs saved
+ * for friends' songs, and the answers to "Is this the song?"; a download's progress or the list being read makes none),
+ * built on [compute], the newest replacing one still building (fx5, item 16; perf audit findings 1 and 2: every sheet and
+ * page built its own, 0.1 to 0.3 s at 7,000 songs, and a second once Downloads' list came). HuddleGraph shares it.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+fun cardMatchers(
+    libraries: Flow<LibraryState>,
+    downloads: Flow<DownloadsUi>,
+    compute: CoroutineDispatcher = Dispatchers.Default,
+    build: (List<Song>, List<DownloadItem>, List<CardAnswer>) -> CardMatcher = ::CardMatcher,
+): Flow<CardMatcher> = combine(
+    libraries.mapNotNull { (it as? LibraryState.Ready)?.library?.songs }.distinctUntilChanged { old, new -> old === new },
+    downloads.map { ui -> ui.items.filter { it.card != null && it.state is DownloadState.Done } to ui.answers }.distinctUntilChanged(),
+) { songs, links -> songs to links }
+    .mapLatest { (songs, links) -> withContext(compute) { build(songs, links.first, links.second) } }

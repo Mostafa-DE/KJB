@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -211,7 +212,7 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
     val rows = LocalSidewaysRows.current
     DisposableEffect(rows, list) { onDispose { rows?.remove(list) } }
     Column {
-        ListHeading(stringResource(R.string.lib_built_for_you))
+        ListHeading(stringResource(R.string.lib_built_for_you), top = 0.dp)
         LazyRow(
             Modifier.onGloballyPositioned { rows?.set(list, it.boundsInWindow()) },
             state = list,
@@ -310,7 +311,7 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
 /**
  * A tile of Built for you, [SHELF_TILE] wide: a 2x2 mosaic of [songs]' covers with [new]'s pill and its Play ([onPlay])
  * on them, or while the list fills up its icon and [waiting] ("8 of 20") on suggestions' teal; then its [name] and its
- * [line], each on up to two lines so neither is cut at 96 dp. A tap opens it ([onOpen]); with [onHide] a long press
+ * [line] on one (fx5: the owner's r4 asked for smaller still), the name on two only where one would cut it. A tap opens it ([onOpen]); with [onHide] a long press
  * offers Hide, which TalkBack has as an action. One TalkBack stop with its words, its Play another.
  */
 @Composable
@@ -333,13 +334,14 @@ private fun LazyItemScope.ShelfTile(
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                // Rounded at the art's corners; nearly square at the foot, so the line's first letter is never cut (fx5).
+                .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
                 .combinedClickable(role = Role.Button, onLongClick = onHide?.let { { menu = true } }, onClick = onOpen)
                 .semantics(mergeDescendants = true) {
                     contentDescription = words
                     if (onHide != null) customActions = listOf(CustomAccessibilityAction(hide) { onHide(); true })
                 }
-                .padding(bottom = 8.dp),
+                .padding(bottom = 4.dp),
         ) {
             Box {
                 if (waiting == null) {
@@ -366,21 +368,22 @@ private fun LazyItemScope.ShelfTile(
                     )
                 }
                 if (onPlay != null) {
-                    // 36 dp drawn; Compose widens its touch to 48 dp, which the 6 dp around it in the corner holds.
+                    // 28 dp drawn (fx5) in a 48 dp touch area, which the tile's corner holds.
                     RoundButton(
                         R.drawable.ic_play_arrow_fill,
                         stringResource(R.string.insights_play_song, name),
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
-                        size = 36.dp,
-                        iconSize = 20.dp,
+                        modifier = Modifier.align(Alignment.BottomEnd).minimumInteractiveComponentSize(),
+                        size = 28.dp,
+                        iconSize = 16.dp,
                         container = brand.suggestion,
                         tint = brand.suggestionContainer,
                         onClick = onPlay,
                     )
                 }
             }
-            Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp).clearAndSetSemantics {})
-            Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
+            // The name on one line, on two only at a large font where it would be cut; the line always on one.
+            Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp).clearAndSetSemantics {})
+            Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
         }
         LyrifyMenu(expanded = menu, onDismiss = { menu = false }) {
             MenuRow(hide, R.drawable.ic_visibility_off, {
@@ -391,8 +394,8 @@ private fun LazyItemScope.ShelfTile(
     }
 }
 
-/** A Built for you tile's width and its art's side (the owner's r3 feedback: smaller tiles, side by side). */
-private val SHELF_TILE = 96.dp
+/** A Built for you tile's width and its art's side (the owner's r3 and r4 feedback: smaller tiles, side by side). */
+private val SHELF_TILE = 80.dp
 
 /**
  * For you's tile hidden until the next day's mix ([SuggestionSettings.forYouHiddenUntil]: the next midnight in [now]'s

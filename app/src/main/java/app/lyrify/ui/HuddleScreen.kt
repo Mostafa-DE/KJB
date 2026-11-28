@@ -81,9 +81,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
 import app.lyrify.data.LedgerState
-import app.lyrify.downloads.DownloadItem
-import app.lyrify.downloads.DownloadState
-import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
@@ -104,8 +101,6 @@ import app.lyrify.huddle.NowState
 import app.lyrify.huddle.PendingInvite
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.Want
-import app.lyrify.library.LibraryGraph
-import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.lyrics.TrackNames
 import app.lyrify.settings.DockTab
@@ -115,7 +110,6 @@ import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.map
@@ -189,12 +183,12 @@ data class FriendOn(val friend: FriendNow, val sameSong: Boolean)
 /**
  * The friends playing now the song [title] by [artist] (case, accents and punctuation aside, [TrackNames.normalize]), then
  * those on another song of that artist: the player's and the Now bar's faces. A song without an artist meets only the
- * same song without one.
+ * same song without one. Those in this phone's Camp ([camp], [campMemberIds]) are left out: they play it with you.
  */
-fun friendsOn(state: HuddleState, now: Long, title: String, artist: String?): List<FriendOn> {
+fun friendsOn(state: HuddleState, now: Long, title: String, artist: String?, camp: Set<String> = emptySet()): List<FriendOn> {
     val song = TrackNames.normalize(title)
     val by = artist?.let(TrackNames::normalize)?.takeIf(String::isNotEmpty)
-    return friendsNow(state, now).filter { it.playing }.mapNotNull { friend ->
+    return friendsNow(state, now).filter { it.playing && it.friend.id !in camp }.mapNotNull { friend ->
         val play = friend.play ?: return@mapNotNull null
         when {
             play.song.artist?.let(TrackNames::normalize)?.takeIf(String::isNotEmpty) != by -> null
@@ -392,22 +386,15 @@ internal fun rememberNow(everyMs: Long = TICK_MS): State<Long> {
 }
 
 /**
- * This library's matcher for friends' songs ([CardMatcher.match]): made off the main thread once per library read, once
- * per song saved for a friend's song (KJB Downloads' list, only those, so a download's progress makes none) and once per
- * answer to "Is this the song?" kept beside them; null until then. Every card, row and sheet that matches keys on it, so
- * it looks again as soon as any changes.
+ * This library's matcher for friends' songs ([CardMatcher.match]): the app's one ([HuddleGraph.matcher], fx5), made off
+ * the main thread once per library read and once per change to the songs saved for friends' songs or the answers to "Is
+ * this the song?"; null only until the first is made. Every card, row and sheet that matches keys on it, so it looks
+ * again as soon as any changes.
  */
 @Composable
 internal fun rememberCardMatcher(): CardMatcher? {
     val context = LocalContext.current
-    val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
-    val cardLinks by remember { Downloads.state.map { ui -> ui.items.filter { it.card != null && it.state is DownloadState.Done } to ui.answers }.distinctUntilChanged() }
-        .collectAsStateWithLifecycle(emptyList<DownloadItem>() to emptyList())
-    LaunchedEffect(Unit) { Downloads.load(context) }
-    return produceState<CardMatcher?>(null, library, cardLinks) {
-        val songs = (library as? LibraryState.Ready)?.library?.songs ?: return@produceState
-        value = withContext(Dispatchers.Default) { CardMatcher(songs, cardLinks.first, cardLinks.second) }
-    }.value
+    return remember(context) { HuddleGraph.matcher(context) }.collectAsStateWithLifecycle().value
 }
 
 /**
@@ -662,7 +649,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                     LazyRow(contentPadding = PaddingValues(horizontal = ScreenPadding), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(listening, key = { it.friend.id }) { friend ->
                             val play = friend.play
-                            val song = play?.let { (matcher?.match(it.song) as? Match.Found)?.song }
+                            val song = remember(matcher, play?.song) { play?.let { (matcher?.match(it.song) as? Match.Found)?.song } }
                             FriendCard(
                                 friend,
                                 song,

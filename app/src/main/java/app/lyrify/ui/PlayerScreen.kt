@@ -81,6 +81,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -124,6 +125,10 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -136,6 +141,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.huddle.CampAction
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookState
 import app.lyrify.books.bookNow
@@ -148,6 +154,7 @@ import app.lyrify.books.toChapter
 import app.lyrify.cut.CutFormats
 import app.lyrify.data.LyricsStatus
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.library.albumKey
 import app.lyrify.library.displayTitle
 import app.lyrify.lyrics.LrcFormat
@@ -690,6 +697,8 @@ fun PlayerView() {
     val campView = rememberCampView()
     val inCamp = campPlayer(campView)
     var campSheet by rememberSaveable(stateSaver = CampSheetSaver) { mutableStateOf<CampSheet?>(null) }
+    // The Camp row's More: the player's "⋯" on this phone's own copy of what plays (fx5).
+    var campMore by remember { mutableStateOf<SongRef?>(null) }
     val steer = rememberCampSteer(campView, ui) { campSheet = CampSheet.Next }
     val startsCamp = rememberHuddleState()?.friends?.isNotEmpty() == true && book == false && !inCamp && !campRejoin(campView)
     // Book mode (BooksScreen.kt): the chapter playing, and the chapter sheet.
@@ -757,17 +766,19 @@ fun PlayerView() {
                         onRoute = route,
                         modifier = Modifier.weight(1f),
                     )
-                    TitleAndLinks(ui, settings.library, bookNow, lyricsShare, route) { chapterSheet = true }
+                    TitleAndLinks(ui, settings.library, bookNow) { chapterSheet = true }
                     // A friend playing this song, or its artist, now (Huddle).
                     ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
-                    SuggestedLine(ui, settings.suggestions.showReasons)
+                    // Not in a Camp (fx5): at a large font on a 360 dp phone the Camp's row takes two lines of words, and the
+                    // cover keeps its size by the room this line leaves.
+                    if (!inCamp) SuggestedLine(ui, settings.suggestions.showReasons)
                     PlayerChips(ui, extras)
                     Spacer(Modifier.height(LINKS_GAP))
                     PartHandles(ui, extras)
                     ProgressBar(ui, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
                     QueueSwipe(ui, settings.library, queue) {
                         MainRow(ui, settings, connection, bookNow, steer = steer)
-                        if (inCamp) CampRow(campView, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onSettings = { campSheet = CampSheet.Settings }, onEnd = { campSheet = CampSheet.End }) else SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
+                        if (inCamp) CampRow(campView, ui, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onMore = { campMore = it }, onEnd = { campSheet = CampSheet.End }) else SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
                     }
                 }
             }
@@ -780,6 +791,10 @@ fun PlayerView() {
     lyricsRoute?.let { PlayerLyricsSheet(it, ui) { lyricsRoute = null } }
     PlayerExtrasHost(extras, ui)
     CampSheetsHost(campSheet) { campSheet = it }
+    campMore?.let { own ->
+        val mine = ui.copy(item = ui.item.copy(song = own), song = ui.library?.resolver?.find(own) ?: ui.song)
+        PlayerMenuSheet(mine, shownTitle(ui, settings.library), lyricsShare, tone = false, cut = false, onArtists = {}, onDismiss = { campMore = null }, onRoute = { extras.route(it, mine, settings.library, lyricsShare) }, camp = true)
+    }
 }
 
 /**
@@ -1324,8 +1339,11 @@ enum class PlayerMenuRow(val part: PlayerMenuPart) {
  * has their pages ([album], [artist]); Make a tone when [tone] ([makesTone]), and Cut right after it when [cut]
  * ([cutsSong]); Bookmarks, the list, right after Bookmark while what plays has [bookmarks]. Keep this mood only where it
  * can keep one ([mood]): not on the live Camp's own queue, which keeps the Camp's order ([app.lyrify.player.QueueBook.moodOn]).
+ * A Camp's More ([camp]) has Add to, Share, Send to a friend and Song info only.
  */
-fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean, cut: Boolean, bookmarks: Boolean = false, mood: Boolean = true): List<PlayerMenuRow> = PlayerMenuRow.entries.filter { row ->
+fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean, cut: Boolean, bookmarks: Boolean = false, mood: Boolean = true, camp: Boolean = false): List<PlayerMenuRow> = PlayerMenuRow.entries.filter { row ->
+    // In a Camp (fx5): only what leaves the Camp's playing as it is.
+    if (camp && row !in CAMP_MENU) return@filter false
     when (row) {
         PlayerMenuRow.BOOKMARKS -> bookmarks
         PlayerMenuRow.ALBUM -> album
@@ -1337,6 +1355,9 @@ fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean
         else -> true
     }
 }
+
+/** The player's "⋯" rows a Camp's More keeps ([playerMenuRows]): none that changes how the Camp plays here. */
+private val CAMP_MENU = setOf(PlayerMenuRow.ADD_TO, PlayerMenuRow.SHARE, PlayerMenuRow.SEND, PlayerMenuRow.SONG_INFO)
 
 /**
  * The chevron, "From Album · Name", and "⋯", which opens the player's menu as a sheet ([PlayerMenuSheet]). Go to artist
@@ -1399,6 +1420,7 @@ private fun PlayerMenuSheet(
     onArtists: (List<String>) -> Unit,
     onDismiss: () -> Unit,
     onRoute: (PlayerRoute) -> Unit,
+    camp: Boolean = false,
 ) {
     val context = LocalContext.current
     val nav = LocalNavigator.current
@@ -1417,6 +1439,7 @@ private fun PlayerMenuSheet(
         cut,
         bookmarks = rememberPlayingMarks(ui).isNotEmpty(),
         mood = !(ui.queue.source.kind == SourceKind.CAMP && ui.queue.source.key == liveCamp),
+        camp = camp,
     )
     LyrifySheet(onDismiss = onDismiss, spacing = 8.dp, padding = 12.dp) {
         song?.let {
@@ -1633,6 +1656,9 @@ internal fun CoverFace(
     }
     val neighbour = if (arrived) null else landing?.item ?: beside
     val label = stringResource(if (onFlip != null) R.string.player_cover else R.string.book_cover, ui.named?.title ?: ui.item.song.path.substringAfterLast('/'))
+    val context = LocalContext.current
+    val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
+    val wait = stringResource(campWaitWords(ui.item.song, incoming))
     Box(Modifier.fillMaxSize()) {
         if (neighbour != null && way != null) {
             val from = if (way == SkipWay.NEXT) travel else -travel
@@ -1716,7 +1742,8 @@ internal fun CoverFace(
                         }
                     }
                 }
-                .doubleTapFavourite(FavouriteTarget.Song(ui.item.song).takeIf { enabled }, onSecond = onFlipBack.takeIf { onFlip != null })
+                // This phone's own copy (a Camp song still arriving has none yet: no heart, the reason said; fx5).
+                .doubleTapFavourite((campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable(wait)).takeIf { enabled }, onSecond = onFlipBack.takeIf { onFlip != null })
                 .then(if (onFlip != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onFlip) else Modifier)
                 .semantics { contentDescription = label },
         ) {
@@ -1754,7 +1781,10 @@ private fun fromLine(text: String, name: String, nameColor: Color): AnnotatedStr
     if (at >= 0) addStyle(SpanStyle(color = nameColor, fontWeight = FontWeight.SemiBold), at, at + name.length)
 }
 
-/** The "Lyrics" chip on the cover's corner: the visible twin of a tap on the cover. */
+/**
+ * The "Lyrics" chip on the cover's corner: the visible twin of a tap on the cover. One line, as wide as its word, even on
+ * a cover too small for it (fx5: over the Camp's small cover on 4.2 r4 it broke into "Lyri / cs").
+ */
 @Composable
 private fun FlipChip(modifier: Modifier, enabled: Boolean, onFlip: () -> Unit) {
     val chrome = LocalChromeColors.current
@@ -1763,6 +1793,8 @@ private fun FlipChip(modifier: Modifier, enabled: Boolean, onFlip: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
+            .wrapContentWidth(Alignment.End, unbounded = true)
+            .minimumInteractiveComponentSize()
             .heightIn(min = 36.dp)
             .shadow(6.dp, CircleShape, ambientColor = chrome.shadow, spotColor = chrome.shadow)
             .clip(CircleShape)
@@ -1773,7 +1805,7 @@ private fun FlipChip(modifier: Modifier, enabled: Boolean, onFlip: () -> Unit) {
             .padding(start = 10.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
     ) {
         Icon(painterResource(R.drawable.ic_lyrics), contentDescription = null, tint = LocalBrandColors.current.highlight, modifier = Modifier.size(18.dp))
-        Text(stringResource(R.string.player_lyrics_chip), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Text(stringResource(R.string.player_lyrics_chip), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -1859,45 +1891,40 @@ private fun CoverChip(ui: PlayerUi, modifier: Modifier, enabled: Boolean, onFlip
 }
 
 /**
- * The title, Share on its left and Send to a friend on its right for a song of the library (user feedback 2026-11-25,
- * items 85 and 122, placement B: one tap each, as the "⋯" has them; Share asks Song or Lyrics first for a song with
- * lyrics to share, [lyricsShare]), then "Artist · Album" on one line, 48 dp tall to touch: each tag opens its page with
- * a press tint, in the secondary ink and without an underline; a missing tag shows its placeholder ("No artist", "No
- * album") in the quieter ink and does nothing ([metaLine]). A song that is not on the phone says so.
+ * The title, across the player's whole width, centred on up to two lines (fx5, the owner's 4.2 r4 test: Share and Send
+ * squeezed it; they are the "⋯" sheet's first tiles, and a Camp's More), then "Artist · Album" as one line of words, cut
+ * at its end so the artist comes whole first: each tag opens its page (a tag of several artists asks which first), in the
+ * secondary ink and without an underline; a missing tag shows its placeholder ("No artist", "No album") in the quieter
+ * ink and does nothing ([metaLine]). A song that is not on the phone says so.
  */
 @Composable
-private fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, lyricsShare: LyricsShare?, onRoute: (PlayerRoute) -> Unit, onChapters: () -> Unit) {
+internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, onChapters: () -> Unit) {
     val nav = LocalNavigator.current
+    val colors = MaterialTheme.colorScheme
     val song = ui.song
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-        // The next song closes Share's small menu, so it never offers lyrics the new song may not have.
-        if (song != null) {
-            key(ui.item.uid) {
-                ShareChoice(lyricsShare != null, onSong = { onRoute(PlayerRoute.SHARE) }, onLyrics = { onRoute(PlayerRoute.SHARE_LYRICS) }) { tap ->
-                    ChromeIconButton(R.drawable.ic_share, stringResource(R.string.share), tap, size = TOUCH)
-                }
-            }
-        }
-        Text(
-            // A book: the chapter playing, else the book's title (BooksScreen.kt).
-            book?.let { now -> if (now.chapter >= 0) chapterTitle(now.chapters, now.chapter) else now.book.title }
-                ?: shownTitle(ui, settings),
-            style = MaterialTheme.typography.headlineSmall,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (song != null) ChromeIconButton(R.drawable.ic_send, stringResource(R.string.huddle_send), { onRoute(PlayerRoute.SEND) }, size = TOUCH)
-    }
+    Text(
+        // A book: the chapter playing, else the book's title (BooksScreen.kt).
+        book?.let { now -> if (now.chapter >= 0) chapterTitle(now.chapters, now.chapter) else now.book.title }
+            ?: shownTitle(ui, settings),
+        style = MaterialTheme.typography.headlineSmall,
+        textAlign = TextAlign.Center,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+    )
     Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = TOUCH)) {
         val opened = ui.opened
         if (song == null && opened != null && (opened.artist != null || opened.album != null)) {
             // A file another app opened that the library lacks (player/OpenedFiles.kt): its own tags, which open no page.
             val meta = metaLine(opened.artist, opened.album)
-            PlayerLink(meta.artist.text ?: stringResource(R.string.player_no_artist), onClick = null, Modifier.weight(1f, fill = false))
-            Text("·", style = MetaStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
-            PlayerLink(meta.album.text ?: stringResource(R.string.player_no_album), onClick = null, Modifier.weight(1f, fill = false))
+            Text(
+                "${meta.artist.text ?: stringResource(R.string.player_no_artist)} · ${meta.album.text ?: stringResource(R.string.player_no_album)}",
+                style = MetaStyle,
+                color = colors.outline,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             return@Row
         }
         if (song == null) {
@@ -1909,7 +1936,7 @@ private fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow
             // "Chapter 7 of 22" opens the chapter sheet; a book without chapters shows its title.
             PlayerLink(chapterOf(book) ?: book.book.title, onChapters.takeIf { book.chapters.isNotEmpty() }, Modifier.weight(1f, fill = false))
             book.book.author?.let { author ->
-                Text("·", style = MetaStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
+                Text("·", style = MetaStyle, color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
                 PlayerLink(author, onClick = null, Modifier.weight(1f, fill = false))
             }
             return@Row
@@ -1917,12 +1944,25 @@ private fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow
         val meta = metaLine(song.artist, song.album)
         // A tag of several artists asks which one first (ArtistNames.kt).
         val artists = remember(ui.library, song) { ui.library?.artistsOf(song)?.map { it.name }.orEmpty() }
-        ArtistLink(artists, { nav.open(Page.Artist(it)) }, Modifier.weight(1f, fill = false)) { go ->
-            PlayerLink(meta.artist.text ?: stringResource(R.string.player_no_artist), go?.takeIf { meta.artist.tappable }, Modifier)
+        val album = albumKey(song)?.takeIf { meta.album.tappable }
+        ArtistLink(artists, { nav.open(Page.Artist(it)) }) { go ->
+            val tapped = TextLinkStyles(SpanStyle(color = colors.onSurfaceVariant, fontWeight = FontWeight.Medium), pressedStyle = SpanStyle(background = colors.onSurface.copy(alpha = 0.12f)))
+            Text(
+                buildAnnotatedString {
+                    val artist = meta.artist.text ?: stringResource(R.string.player_no_artist)
+                    val onArtist = go?.takeIf { meta.artist.tappable }
+                    if (onArtist != null) withLink(LinkAnnotation.Clickable("artist", tapped) { onArtist() }) { append(artist) } else withStyle(SpanStyle(color = colors.outline)) { append(artist) }
+                    withStyle(SpanStyle(color = colors.onSurfaceVariant)) { append(" · ") }
+                    val name = meta.album.text ?: stringResource(R.string.player_no_album)
+                    if (album != null) withLink(LinkAnnotation.Clickable("album", tapped) { nav.open(Page.Album(album)) }) { append(name) } else withStyle(SpanStyle(color = colors.outline)) { append(name) }
+                },
+                style = MetaStyle,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
         }
-        Text("·", style = MetaStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
-        val key = albumKey(song)
-        PlayerLink(meta.album.text ?: stringResource(R.string.player_no_album), key?.takeIf { meta.album.tappable }?.let { { nav.open(Page.Album(it)) } }, Modifier.weight(1f, fill = false))
     }
 }
 

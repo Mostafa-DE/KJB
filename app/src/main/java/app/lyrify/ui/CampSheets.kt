@@ -294,7 +294,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
         CampSheet.End -> ConfirmDialog(
             title = stringResource(R.string.camp_end_title),
             text = stringResource(R.string.camp_end_text),
-            confirm = stringResource(R.string.camp_end_all),
+            confirm = stringResource(R.string.camp_end),
             dismiss = stringResource(R.string.remove_cancel),
             icon = R.drawable.ic_stop_circle,
             onConfirm = {
@@ -381,7 +381,8 @@ private fun CampInviteTile(friend: Friend, on: Boolean, line: String?, modifier:
 /**
  * Camp settings (flow 3): Pause or Resume for everyone for whoever [controls] ([playing] says which), "My speaker is late"
  * (0 to 500 ms in 10 ms steps, this phone's output's own, [lateMs]), and for the host Who controls and the two switches
- * ([rules], changed while the Camp runs), then Leave and End the Camp; a member's Leave the Camp.
+ * ([rules], changed while the Camp runs), then Leave and End the Camp; for a member, that the host's songs download to
+ * their phone and stay (fx5), then Leave the Camp.
  */
 @Composable
 internal fun CampSettingsSheet(
@@ -402,6 +403,8 @@ internal fun CampSettingsSheet(
     val late = sliding ?: lateMs
     LyrifySheet(onDismiss = onDismiss, spacing = 12.dp) {
         Text(stringResource(R.string.camp_settings), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        // Who can change songs, as the header says (fx5, item 11).
+        Text(stringResource(campControlWords(rules.control, hosting)), style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
         Text(stringResource(if (hosting) R.string.camp_settings_host else R.string.camp_settings_member), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         if (controls) {
             LyrifyButton(
@@ -448,6 +451,8 @@ internal fun CampSettingsSheet(
                 LyrifyButton(stringResource(R.string.camp_end_camp), onClick = onEnd, modifier = Modifier.weight(1f), kind = ButtonKind.DESTRUCTIVE, icon = R.drawable.ic_stop_circle)
             }
         } else {
+            // What happens to the host's songs on this phone (fx5), as the first Camp's note said.
+            Text(stringResource(R.string.camp_download_text), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             LyrifyButton(stringResource(R.string.camp_leave_camp), onClick = onLeave, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_logout)
         }
     }
@@ -614,18 +619,44 @@ internal fun CampCopiesSheet(title: String, host: String, onDelete: () -> Unit, 
 }
 
 /**
- * The Camp's sheets from anywhere ([CampHost]): the host's answer to Ask to skip, a song tapped in a Camp waiting in the
- * player ([app.lyrify.player.PlayerConnection.campPick]; one left once the Camp is gone just plays), and Delete mine or
- * Keep both, one song at a time, once the host's copy of it is here.
+ * The Camp's sheets from anywhere ([CampHost]): a member's first Camp's note, once ([campJoinNote], fx5: the card's Join
+ * and the notification's join at once, with no step before, so it comes as the Camp is joined; Leave leaves it), the
+ * host's answer to Ask to skip, a song tapped in a Camp waiting in the player
+ * ([app.lyrify.player.PlayerConnection.campPick]; one left once the Camp is gone just plays), and Delete mine or Keep
+ * both, one song at a time, once the host's copy of it is here.
  */
 @Composable
 internal fun CampAnswerSheets(view: CampView) {
-    val context = LocalContext.current
-    val nav = LocalNavigator.current
+    val store = rememberSettingsStore()
+    val settings by store.settings.collectAsStateWithLifecycle(initialValue = null)
+    val camp = rememberCamp()
     val resources = LocalResources.current
     val toasts = LocalToasts.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycleScope
+    if (campJoinNote(view, settings?.huddle?.joinNoteSeen ?: true)) {
+        val seen = { lifecycle.launch { store.update { it.copy(huddle = it.huddle.copy(joinNoteSeen = true)) } } }
+        ConfirmDialog(
+            title = stringResource(R.string.camp_download_title),
+            text = stringResource(R.string.camp_download_text),
+            confirm = stringResource(R.string.camp_download_ok),
+            dismiss = stringResource(R.string.camp_leave),
+            icon = R.drawable.ic_download,
+            destructive = false,
+            onConfirm = { seen() },
+            onDismiss = { seen() },
+            onDismissButton = {
+                seen()
+                lifecycle.launch {
+                    camp.leave()
+                    toasts.show(Toast(resources.getString(R.string.camp_left), R.drawable.ic_logout))
+                }
+            },
+        )
+        return
+    }
+    val context = LocalContext.current
+    val nav = LocalNavigator.current
     val scope = rememberCoroutineScope()
-    val camp = rememberCamp()
     val connection = remember(context) { PlayerGraph.connection(context) }
     val pick by connection.campPick.collectAsStateWithLifecycle()
     val sheets = rememberSongSheets()
