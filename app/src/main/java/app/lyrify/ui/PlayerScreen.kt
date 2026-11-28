@@ -767,7 +767,7 @@ fun PlayerView() {
                     ProgressBar(ui, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
                     QueueSwipe(ui, settings.library, queue) {
                         MainRow(ui, settings, connection, bookNow, steer = steer)
-                        if (inCamp) CampRow(campView, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onSettings = { campSheet = CampSheet.Settings }, onEnd = { campSheet = CampSheet.End }) else SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
+                        if (inCamp) CampRow(campView, ui, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onAddTo = { song -> extras.songSheets.show(OpenSheet.AddTo(listOf(song), null, shownTitle(ui, settings.library))) }, onEnd = { campSheet = CampSheet.End }) else SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
                     }
                 }
             }

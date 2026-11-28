@@ -426,6 +426,8 @@ data class HuddleSettings(
     val wifiOnly: Boolean = false,
     /** "Send only songs you are allowed to share." was shown, at the first song file sent (item 113). */
     val sendNoteSeen: Boolean = false,
+    /** "Camp songs download to your phone" was shown, at the first Camp this phone joined (fx5). */
+    val joinNoteSeen: Boolean = false,
     /** Send to a friend's "Send the song file too", as last chosen: off at first. */
     val sendFile: Boolean = false,
     /** "Ask me before sending" (item 140): off, so a friend's "Get <name>'s copy" is sent at once. */

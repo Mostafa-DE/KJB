@@ -66,10 +66,12 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.campPlace
+import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
@@ -222,6 +224,25 @@ fun campSeek(state: Message.CampState, serverNow: Long, fromMs: Long, toMs: Long
 /** A list's tap asks first ([CampPickSheet]) while the Camp plays on this phone, never one of the Camp's own queue. */
 fun campAsks(view: CampView, source: QueueSource): Boolean = campPlayer(view) && source.kind != SourceKind.CAMP
 
+/**
+ * Who is in [view]'s Camp with this phone, by their key in [campFaces] (a friend's id for a friend): the player's "Aya is
+ * playing this too" and the faces on its cover leave them out, as they are in the Camp already (fx5). None out of one.
+ */
+fun campMemberIds(view: CampView, huddle: HuddleState): Set<String> = emptySet()
+
+/**
+ * The song a Camp's heart and Add to act on (fx5): this phone's own copy of what plays here ([playing]). A song file
+ * still arriving plays from `kjbfile://<fileId>` and has none till its download is saved ([incoming], by file id); then
+ * the saved copy, even while the player still reads the arriving file. Null till then: the two wait, greyed.
+ */
+fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef? = playing
+
+/**
+ * "Camp songs download to your phone", once ([seen]: Huddle's `joinNoteSeen`): to a member joining or listening, from the
+ * card's Join and the notification's alike (fx5). A host's own songs play from its phone.
+ */
+fun campJoinNote(view: CampView, seen: Boolean): Boolean = false
+
 // In the composition
 
 /** The app's Camp (HuddleGraph.camp). */
@@ -281,11 +302,6 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
     val missing = !hosting && playing != null && playing !in view.copies && camp.files.playable(playing) == null
     CampBand(
         title = if (hosting) stringResource(R.string.camp_yours) else stringResource(R.string.camp_with, host),
-        who = when {
-            view.state?.control == CampControl.EVERYONE -> stringResource(R.string.camp_control_all)
-            hosting -> stringResource(R.string.camp_control_you)
-            else -> stringResource(R.string.camp_control_host, host)
-        },
         sync = campSync(view, missing),
         hostName = host,
         faces = campFaces(view, huddle),
@@ -296,7 +312,7 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
 
 /** The Campfire header's band ([CampHeader]), from its words and faces. */
 @Composable
-internal fun CampBand(title: String, who: String, sync: CampSync, hostName: String, faces: List<CampFace>, onClose: () -> Unit, onSettings: () -> Unit) {
+internal fun CampBand(title: String, sync: CampSync, hostName: String, faces: List<CampFace>, onClose: () -> Unit, onSettings: () -> Unit) {
     val coral = LocalBrandColors.current.highlight
     DarkGround {
         Column(
@@ -326,7 +342,6 @@ internal fun CampBand(title: String, who: String, sync: CampSync, hostName: Stri
                         itemVerticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(top = 3.dp),
                     ) {
-                        Text(who, style = MaterialTheme.typography.bodySmall, color = BrandLilac.copy(alpha = 0.8f), textAlign = TextAlign.Center)
                         SyncPill(sync, hostName)
                     }
                 }
@@ -405,7 +420,7 @@ internal fun CampFacesRow(faces: List<CampFace>) {
  * Camp (its settings) and End for the host, Leave for a member. Each 48 dp to touch, its word under it, never cut.
  */
 @Composable
-internal fun CampRow(view: CampView, onQueue: () -> Unit, onLibrary: () -> Unit, onSettings: () -> Unit, onEnd: () -> Unit) {
+internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrary: () -> Unit, onAddTo: (SongRef) -> Unit, onEnd: () -> Unit) {
     val camp = rememberCamp()
     val toasts = LocalToasts.current
     val resources = LocalResources.current
@@ -415,7 +430,6 @@ internal fun CampRow(view: CampView, onQueue: () -> Unit, onLibrary: () -> Unit,
     Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
         CampRowButton(R.drawable.ic_queue_music, stringResource(R.string.camp_queue_title), onClick = onQueue)
         CampRowButton(if (adds) R.drawable.ic_playlist_add else DockTab.LIBRARY.icon, stringResource(if (adds) R.string.camp_add_song else DockTab.LIBRARY.label), onClick = onLibrary)
-        CampRowButton(R.drawable.ic_settings, stringResource(R.string.camp_short), onClick = onSettings)
         if (hosting) {
             CampRowButton(R.drawable.ic_stop_circle, stringResource(R.string.camp_end), danger = true, onClick = onEnd)
         } else {

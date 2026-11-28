@@ -189,9 +189,9 @@ data class FriendOn(val friend: FriendNow, val sameSong: Boolean)
 /**
  * The friends playing now the song [title] by [artist] (case, accents and punctuation aside, [TrackNames.normalize]), then
  * those on another song of that artist: the player's and the Now bar's faces. A song without an artist meets only the
- * same song without one.
+ * same song without one. Those in this phone's Camp ([camp], [campMemberIds]) are left out: they play it with you.
  */
-fun friendsOn(state: HuddleState, now: Long, title: String, artist: String?): List<FriendOn> {
+fun friendsOn(state: HuddleState, now: Long, title: String, artist: String?, camp: Set<String> = emptySet()): List<FriendOn> {
     val song = TrackNames.normalize(title)
     val by = artist?.let(TrackNames::normalize)?.takeIf(String::isNotEmpty)
     return friendsNow(state, now).filter { it.playing }.mapNotNull { friend ->

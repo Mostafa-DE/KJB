@@ -8,10 +8,16 @@ import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
+import app.lyrify.huddle.NowState
+import app.lyrify.huddle.SongFile
+import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
+import app.lyrify.library.SongRef
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import org.junit.Assert.assertEquals
@@ -186,6 +192,50 @@ class CampScreenTest {
         assertFalse(campAsks(member(), QueueSource(SourceKind.CAMP, "camp-1", "kit")))
         assertFalse(campAsks(member(CampPhase.STEPPED_OUT, StepOut.OWN), songs))
         assertFalse(campAsks(CampView(CampPhase.INVITED), songs))
+    }
+
+    @Test
+    fun `inside a Camp the player says nobody in it is playing this too, and still names a friend outside it`() {
+        // The owner's 4.2 r4 screenshot: "aya is playing this too" and aya's face on the cover, with aya in the Camp.
+        val now = 50_000_000L
+        val live = me.copy(
+            friends = me.friends + friend("moss"),
+            live = listOf("f-kit", "f-aya", "f-moss").associateWith { Message.Now("n-$it", now - 60_000, lantern, NowState.PLAYING, 30_000) },
+        )
+        val members = listOf(CampMember("Aya B", CampMemberState.LISTENING, "s-aya"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))
+        // A member's phone: the host and the other members; Moss is not in the Camp.
+        val asMember = campMemberIds(member(state = state(members = members)), live)
+        assertTrue(asMember.containsAll(listOf("f-kit", "f-aya")))
+        assertEquals(listOf("f-moss"), friendsOn(live, now, lantern.title, lantern.artist, asMember).map { it.friend.friend.id })
+        // The host's phone: its members.
+        val asHost = campMemberIds(host(state(members = listOf(CampMember("Aya B", CampMemberState.STEPPED_OUT, "s-aya")))), live)
+        assertEquals(listOf("f-kit", "f-moss"), friendsOn(live, now, lantern.title, lantern.artist, asHost).map { it.friend.friend.id }.sorted())
+        // Joining, the host is in it already; out of a Camp, nobody is left out.
+        assertTrue("f-kit" in campMemberIds(member(CampPhase.JOINING, state = state()).copy(state = null), live))
+        for (phase in listOf(CampPhase.NONE, CampPhase.INVITED, CampPhase.LEFT, CampPhase.ENDED)) assertEquals(emptySet<String>(), campMemberIds(member(phase), live))
+        assertEquals(3, friendsOn(live, now, lantern.title, lantern.artist).size)
+    }
+
+    @Test
+    fun `the Camp's heart and Add to act on this phone's own copy, and wait while a song file still arrives`() {
+        val own = SongRef("/storage/emulated/0/Music/Made up/Paper Lantern.mp3")
+        assertEquals(own, campOwnSong(own, emptyMap()))
+        val arriving = SongRef("${SongFiles.SCHEME}://file-1")
+        val file = SongFile("h-lantern", "mp3", "file-1", "huddle.example", 4_000_000, parts = 1, expiresAt = 9_999, key = "key", token = "token")
+        val saved = "/storage/emulated/0/Music/kjb/Kit Calloway - Paper Lantern.mp3"
+        assertNull(campOwnSong(arriving, emptyMap()))
+        assertNull(campOwnSong(arriving, mapOf("file-1" to IncomingFile("file-1", null, lantern, file, FileStage.RECEIVING))))
+        // Saved while the player still reads the arriving file: the saved copy.
+        assertEquals(SongRef(saved), campOwnSong(arriving, mapOf("file-1" to IncomingFile("file-1", null, lantern, file, FileStage.SAVED, saved = saved))))
+    }
+
+    @Test
+    fun `a member is told once, at their first Camp, that its songs come to their phone`() {
+        assertTrue(campJoinNote(member(CampPhase.JOINING), seen = false))
+        assertTrue(campJoinNote(member(), seen = false))
+        assertFalse(campJoinNote(member(), seen = true))
+        assertFalse("the host plays its own songs", campJoinNote(host(), seen = false))
+        for (phase in listOf(CampPhase.NONE, CampPhase.INVITED, CampPhase.LEFT, CampPhase.ENDED)) assertFalse(campJoinNote(member(phase), seen = false))
     }
 
     @Test

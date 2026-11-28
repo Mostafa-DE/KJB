@@ -393,6 +393,11 @@
     <string name="camp_note_title">Send only songs you\'re allowed to share.</string>
     <string name="camp_note_text">Shown once, the first time your songs may go to friends.</string>
     <string name="camp_note_ok">Got it, start</string>
+    <!-- fx5: what a member is told once, at their first Camp, and in their Camp settings (huddle/SongFiles.kt fetch). -->
+    <string name="camp_download_title">Camp songs come to your phone</string>
+    <string name="camp_download_text">Songs the host plays that you don\'t have download to your phone, even on mobile data, so you hear them in sync. They stay in your library after you leave.</string>
+    <string name="camp_download_ok">Got it</string>
+    <string name="camp_wait_download">Available once the song finishes downloading</string>
     <!-- Camp settings. -->
     <string name="camp_settings_host">Yours to change while the Camp runs.</string>
     <string name="camp_settings_member">Just for your phone.</string>
