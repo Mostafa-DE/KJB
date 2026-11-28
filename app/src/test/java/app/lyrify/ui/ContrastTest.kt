@@ -88,6 +88,11 @@ class ContrastTest {
             assertReads("$theme onSurface on the sheet", s.onSurface, chrome.sheet, 4.5f)
             assertReads("$theme onSurfaceVariant on the sheet", s.onSurfaceVariant, chrome.sheet, 4.5f)
             assertReads("$theme onSurface on the bar", s.onSurface, chrome.bar, 4.5f)
+            // The index strip (IndexStrip.kt): its letters on its panel, small text, 4.5 to 1. Coral letters read only 3.9 to 1
+            // on the light panel, so the marked stop is a coral disc (a graphic, 3 to 1) with its letter in onHighlight.
+            assertReads("$theme strip letter on its panel", s.onSurfaceVariant, s.surfaceContainerHigh, 4.5f)
+            assertReads("$theme strip's marked letter on its disc", brand.onHighlight, brand.highlight, 4.5f)
+            assertReads("$theme strip's disc on its panel", brand.highlight, s.surfaceContainerHigh, 3f)
             // The main pages' header title, in the ink, on the page at rest and on the glass band (over the worst content
             // under it) once content scrolls under.
             val worst = if (variant.dark) Color.White else Color.Black
