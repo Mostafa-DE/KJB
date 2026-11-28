@@ -305,6 +305,11 @@ data class NavSettings(
      * version sees the tour once (user decision, 2026-11-13), and its [setupDone] stays as it was.
      */
     val tourSeen: Boolean = false,
+    /**
+     * The versionCode What's new was last shown at (ui/WhatsNew.kt), or a new install's own: its cards of later releases
+     * show once. Missing in older files, so it reads 0: a phone updated from before 4.2 sees 4.2's cards.
+     */
+    val whatsNewSeen: Int = 0,
     /** Notifications (the AI's progress) were denied for good: Android asks no more, only the phone's settings can allow them. */
     val notificationsDenied: Boolean = false,
     /** How often a request for notifications came back no: the second no is for good. */
@@ -567,6 +572,7 @@ object SettingsJson {
                         "favouritesTab" to it.favouritesTab.name,
                         "setupDone" to it.setupDone,
                         "tourSeen" to it.tourSeen,
+                        "whatsNewSeen" to it.whatsNewSeen,
                         "notificationsDenied" to it.notificationsDenied,
                         "notificationDenials" to it.notificationDenials,
                         "huddleNotificationsAsked" to it.huddleNotificationsAsked,
@@ -706,6 +712,7 @@ object SettingsJson {
                     favouritesTab = it.choice("favouritesTab", d.nav.favouritesTab),
                     setupDone = it.flag("setupDone", d.nav.setupDone),
                     tourSeen = it.flag("tourSeen", d.nav.tourSeen),
+                    whatsNewSeen = it.number("whatsNewSeen", d.nav.whatsNewSeen) { code -> code >= 0 },
                     notificationsDenied = it.flag("notificationsDenied", d.nav.notificationsDenied),
                     notificationDenials = it.number("notificationDenials", d.nav.notificationDenials) { count -> count >= 0 },
                     huddleNotificationsAsked = it.flag("huddleNotificationsAsked", d.nav.huddleNotificationsAsked),

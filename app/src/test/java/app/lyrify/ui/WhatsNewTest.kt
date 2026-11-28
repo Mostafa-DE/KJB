@@ -1,0 +1,213 @@
+package app.lyrify.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import app.lyrify.R
+import app.lyrify.huddle.CampPhase
+import app.lyrify.settings.DockTab
+import app.lyrify.settings.NavSettings
+import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsJson
+import app.lyrify.settings.SettingsSection
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+/**
+ * What's new (fx9, the owner's mockup whats-new-v1): once after an update, never on a new install, the releases since the
+ * one last seen newest first, never over a Camp, and seen however it is closed; Next turns into Done on the last card,
+ * Try it shows only where there is a place to try it, and Settings > About opens it again. Made-up releases.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+class WhatsNewTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val tide = WhatsNewCard(R.string.whats_new_camp_title, R.string.whats_new_camp_text, R.drawable.ic_local_fire_department, TryIt.HUDDLE)
+    private val wren = WhatsNewCard(R.string.whats_new_mood_title, R.string.whats_new_mood_text, R.drawable.ic_graphic_eq, TryIt.PLAYER)
+    private val moss = WhatsNewCard(R.string.whats_new_send_title, R.string.whats_new_send_text, R.drawable.ic_send)
+    private val older = Release(19, "4.2", listOf(tide, wren))
+    private val newer = Release(20, "4.3", listOf(moss))
+
+    private fun text(id: Int, vararg args: Any): String = compose.activity.getString(id, *args)
+
+    // When it shows
+
+    @Test
+    fun `a new install stores its own version as seen and shows nothing, a phone updated from 18 shows 4_2's cards`() {
+        // A new install: nothing stored, setup not finished yet.
+        val fresh = SettingsJson.decode("{}")!!.nav
+        val stored = whatsNewFirstSeen(fresh.whatsNewSeen, fresh.setupDone, current = 19)
+        assertEquals(19, stored)
+        assertEquals(emptyList<Release>(), whatsNewDue(stored!!, current = 19, listOf(older)))
+        // A 4.1 phone (versionCode 18): its setup finished, nothing stored for What's new.
+        val updated = SettingsJson.decode("""{"version":4,"nav":{"lastTab":"TOOLS","setupDone":true,"tourSeen":true}}""")!!.nav
+        assertNull(whatsNewFirstSeen(updated.whatsNewSeen, updated.setupDone, current = 19))
+        assertEquals(listOf(older), whatsNewDue(updated.whatsNewSeen, current = 19, listOf(older)))
+        // A 4.1 test build installed new stored 18 itself: 4.2 shows all the same.
+        assertEquals(listOf(older), whatsNewDue(18, current = 19, listOf(older)))
+    }
+
+    @Test
+    fun `seen once, it never shows again, and a release not out yet never shows by itself`() {
+        assertEquals(emptyList<Release>(), whatsNewDue(19, current = 19, listOf(older)))
+        assertNull(whatsNewFirstSeen(19, setupDone = true, current = 19))
+        assertNull(whatsNewFirstSeen(19, setupDone = false, current = 20))
+        // 4.2's cards wait on a 4.1 build (18) for the release that brings them.
+        assertEquals(emptyList<Release>(), whatsNewDue(0, current = 18, listOf(older)))
+    }
+
+    @Test
+    fun `a phone that skipped a release sees both, the newest first`() {
+        assertEquals(listOf(newer, older), whatsNewDue(18, current = 20, listOf(older, newer)))
+        assertEquals(listOf(newer), whatsNewDue(19, current = 20, listOf(older, newer)))
+    }
+
+    @Test
+    fun `KJB 4_2's release is versionCode 19 with its five cards in the mockup's order`() {
+        assertEquals(listOf(19), RELEASES.map { it.versionCode })
+        assertEquals("4.2", RELEASES.single().name)
+        assertEquals(
+            listOf(R.string.whats_new_camp_title, R.string.whats_new_send_title, R.string.whats_new_mood_title, R.string.whats_new_built_title, R.string.whats_new_lyrics_title),
+            RELEASES.single().cards.map { it.title },
+        )
+        assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.PLAYER, TryIt.FOR_YOU, TryIt.LYRICS), RELEASES.single().cards.map { it.tryIt })
+    }
+
+    @Test
+    fun `it waits for a calm moment, never in a Camp, over the tour, or while a sheet or dialog has the window`() {
+        assertTrue(whatsNewOpens(due = true, camp = CampPhase.NONE, touring = false, focused = true))
+        for (phase in listOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT, CampPhase.HOSTING)) {
+            assertFalse(phase.name, whatsNewOpens(due = true, camp = phase, touring = false, focused = true))
+        }
+        // An invite not taken, or a Camp left or ended, is no Camp.
+        for (phase in listOf(CampPhase.INVITED, CampPhase.LEFT, CampPhase.ENDED)) {
+            assertTrue(phase.name, whatsNewOpens(due = true, camp = phase, touring = false, focused = true))
+        }
+        assertFalse(whatsNewOpens(due = true, camp = CampPhase.NONE, touring = true, focused = true))
+        assertFalse(whatsNewOpens(due = true, camp = CampPhase.NONE, touring = false, focused = false))
+        assertFalse(whatsNewOpens(due = false, camp = CampPhase.NONE, touring = false, focused = true))
+    }
+
+    @Test
+    fun `what was seen is kept in settings, older settings read 0, and a restore keeps the phone's own`() {
+        val seen = Settings(nav = NavSettings(setupDone = true, whatsNewSeen = 19))
+        assertEquals(seen, SettingsJson.decode(SettingsJson.encode(seen)))
+        assertEquals(0, SettingsJson.decode("""{"version":1,"nav":{"lastTab":"TOOLS"}}""")!!.nav.whatsNewSeen)
+        assertEquals(0, SettingsJson.decode("""{"nav":{"whatsNewSeen":-4}}""")!!.nav.whatsNewSeen)
+        assertTrue(File("src/main/java/app/lyrify/backup/BackupRestore.kt").readText().contains("whatsNewSeen = phone.nav.whatsNewSeen,"))
+    }
+
+    // On its own, in the shell
+
+    @Composable
+    private fun Shell(playing: String? = null, content: @Composable () -> Unit) {
+        val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+        CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }, LocalPlayingPath provides playing, content = content)
+    }
+
+    @Test
+    fun `not in a Camp it opens and is stored as seen at once, and Skip closes it for good`() {
+        var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true)))
+        var phase by mutableStateOf(CampPhase.LISTENING)
+        compose.setContent { Shell { WhatsNewHost(settings.nav.whatsNewSeen, phase, { change -> settings = change(settings) }, current = 19) } }
+        compose.mainClock.advanceTimeBy(CALM_MS * 3)
+        compose.waitForIdle()
+        // In a Camp: not now.
+        compose.onAllNodesWithText(text(R.string.whats_new_camp_title)).assertCountEquals(0)
+        assertEquals(0, settings.nav.whatsNewSeen)
+        phase = CampPhase.ENDED
+        compose.mainClock.advanceTimeBy(CALM_MS * 3)
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.whats_new_camp_title)).assertExists()
+        assertEquals(19, settings.nav.whatsNewSeen)
+        compose.onNodeWithContentDescription(text(R.string.whats_new_skip)).performClick()
+        compose.mainClock.advanceTimeBy(CALM_MS * 3)
+        compose.waitForIdle()
+        compose.onAllNodesWithText(text(R.string.whats_new_camp_title)).assertCountEquals(0)
+        assertEquals(19, settings.nav.whatsNewSeen)
+    }
+
+    // The sheet
+
+    @Test
+    fun `Next walks the cards and turns into Done on the last, which closes the sheet`() {
+        var open by mutableStateOf(true)
+        compose.setContent { Shell { if (open) WhatsNewSheet(listOf(newer, older)) { open = false } } }
+        compose.onNodeWithText(text(R.string.whats_new_eyebrow, "4.3").uppercase()).assertExists()
+        compose.onNodeWithText(text(R.string.tour_next)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(text(R.string.whats_new_card_count, 2, 3)).assertExists()
+        compose.onNodeWithText(text(R.string.whats_new_eyebrow, "4.2").uppercase()).assertExists()
+        compose.onNodeWithText(text(R.string.tour_next)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(text(R.string.whats_new_card_count, 3, 3)).assertExists()
+        compose.onAllNodesWithText(text(R.string.tour_next)).assertCountEquals(0)
+        compose.onNodeWithText(text(R.string.tour_done)).performClick()
+        compose.waitForIdle()
+        assertFalse(open)
+    }
+
+    @Test
+    fun `Try it shows only with a place to try it, none on a card without one, and the player's only with a song loaded`() {
+        compose.setContent { Shell { WhatsNewSheet(listOf(newer, older)) {} } }
+        // Send a song here has no place: no Try it.
+        compose.onAllNodesWithText(text(R.string.whats_new_try)).assertCountEquals(0)
+        compose.onNodeWithText(text(R.string.tour_next)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.whats_new_try)).assertExists()
+        // The player's card with nothing in KJB's player: no Try it.
+        compose.onNodeWithText(text(R.string.tour_next)).performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText(text(R.string.whats_new_try)).assertCountEquals(0)
+    }
+
+    @Test
+    fun `Try it closes the sheet and opens the player while a song is loaded`() {
+        var open by mutableStateOf(true)
+        lateinit var nav: Navigator
+        compose.setContent {
+            Shell(playing = "Music/Made up/Made-up Wren.mp3") {
+                nav = LocalNavigator.current
+                if (open) WhatsNewSheet(listOf(Release(19, "4.2", listOf(wren)))) { open = false }
+            }
+        }
+        compose.onNodeWithText(text(R.string.whats_new_try)).performClick()
+        compose.waitForIdle()
+        assertFalse(open)
+        assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
+    }
+
+    // Settings
+
+    @Test
+    fun `Settings' About row What's new opens the sheet with every release, and search finds it`() {
+        val found = findSettings("new", listOf(SettingText(SettingItem.WHATS_NEW, text(R.string.whats_new_show), null, text(R.string.settings_about))))
+        assertEquals(listOf(SettingItem.WHATS_NEW), found)
+        assertEquals(SettingsSection.ABOUT, SettingItem.WHATS_NEW.section)
+        val screen = File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText()
+        val about = screen.substring(screen.indexOf("section(SettingsSection.ABOUT"), screen.indexOf("item(key = \"advanced\""))
+        assertTrue(about.contains("ValueRow(SettingItem.WHATS_NEW, stringResource(R.string.whats_new_show_line, RELEASES.first().name)"))
+        assertTrue(about.contains("{ sheet = SettingsSheet.WHATS_NEW }"))
+        assertTrue(screen.contains("SettingsSheet.WHATS_NEW -> WhatsNewSheet(RELEASES, close)"))
+    }
+}

@@ -54,6 +54,27 @@
     <string name="tour_show">Show tour</string>
     <string name="tour_show_line">Quick look around</string>
 
+    <!-- What's new (ui/WhatsNew.kt): once after an update, and from Settings > About. "New in KJB 4.2". -->
+    <string name="whats_new_eyebrow">New in KJB %1$s</string>
+    <string name="whats_new_skip">Skip What\'s new</string>
+    <string name="whats_new_try">Try it</string>
+    <!-- TalkBack, as the cards turn: "Card 2 of 5". -->
+    <string name="whats_new_card_count">Card %1$d of %2$d</string>
+    <string name="whats_new_show">What\'s new</string>
+    <!-- "See what came in KJB 4.2": the newest release. -->
+    <string name="whats_new_show_line">See what came in KJB %1$s</string>
+    <!-- KJB 4.2's cards. -->
+    <string name="whats_new_camp_title">Camp: listen together</string>
+    <string name="whats_new_camp_text">Start a Camp and your friends hear the same song at the same moment, wherever they are.</string>
+    <string name="whats_new_send_title">Send a song</string>
+    <string name="whats_new_send_text">Send a song to a friend, with the song file too if they don\'t have it. Or get their copy of a song you don\'t have.</string>
+    <string name="whats_new_mood_title">Keep this mood</string>
+    <string name="whats_new_mood_text">Like what\'s playing? Tap Keep this mood in the player\'s menu, and the next songs stay like this one.</string>
+    <string name="whats_new_built_title">Built for you</string>
+    <string name="whats_new_built_text">For you is a fresh mix every day. On Repeat keeps the songs you\'ve played most in the last 30 days.</string>
+    <string name="whats_new_lyrics_title">Lyrics you can share</string>
+    <string name="whats_new_lyrics_text">Hold a word in the lyrics and choose your words. Share them as a quote card, copy them, or translate them with your translator app.</string>
+
     <!-- Asked when the AI is switched on, or its download starts. -->
     <string name="ask_progress_title">Show progress</string>
     <string name="ask_progress_text">Allow notifications so you can see the AI\'s progress overnight. Music never needs this.</string>
