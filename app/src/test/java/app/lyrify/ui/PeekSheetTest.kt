@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,11 +85,11 @@ class PeekSheetTest {
         val activity = compose.activity
         assertSame(HuddleGraph.matcher(activity), HuddleGraph.matcher(activity))
         // The first frame has what the app's one matcher holds as it is drawn: ready, the matcher itself, with no build
-        // of its own (read in the same frame, so a build finishing meanwhile cannot race the check).
+        // of its own (read as that frame is applied, so a build finishing later cannot race the check).
         val first = mutableListOf<Pair<CardMatcher?, CardMatcher?>>()
         compose.setContent {
             val got = rememberCardMatcher()
-            if (first.isEmpty()) first += got to HuddleGraph.matcher(activity).value
+            SideEffect { if (first.isEmpty()) first += got to HuddleGraph.matcher(activity).value }
         }
         compose.waitForIdle()
         assertSame(first.single().second, first.single().first)
