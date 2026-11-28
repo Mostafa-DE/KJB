@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -196,7 +197,7 @@ object HuddleGraph {
     @Synchronized
     fun matcher(context: Context): StateFlow<CardMatcher?> = matcher ?: run {
         Downloads.load(context)
-        cardMatchers(LibraryGraph.repository(context).state, Downloads.state).stateIn(scope, SharingStarted.Eagerly, null)
+        cardMatchers(LibraryGraph.repository(context).state, Downloads.state, flowOf(emptyList())).stateIn(scope, SharingStarted.Eagerly, null)
     }.also { matcher = it }
 
     /** The Camp (huddle/Camp.kt), plugged into Huddle as it is made. */

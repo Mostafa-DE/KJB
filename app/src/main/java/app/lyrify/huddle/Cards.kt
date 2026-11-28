@@ -692,7 +692,7 @@ sealed interface Match {
  * saved for a friend's song ([downloads], KJB Downloads' list: [DownloadItem.card]) and once per answer to "Is this the
  * song?" ([answers], kept beside it). Several composables each hold one.
  */
-class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList(), answers: List<CardAnswer> = emptyList()) {
+class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList(), answers: List<CardAnswer> = emptyList(), received: List<IncomingFile> = emptyList()) {
     private val matcher = SongMatcher(songs)
 
     /**
@@ -819,10 +819,11 @@ class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList()
 fun cardMatchers(
     libraries: Flow<LibraryState>,
     downloads: Flow<DownloadsUi>,
+    received: Flow<List<IncomingFile>>,
     compute: CoroutineDispatcher = Dispatchers.Default,
-    build: (List<Song>, List<DownloadItem>, List<CardAnswer>) -> CardMatcher = ::CardMatcher,
+    build: (List<Song>, List<DownloadItem>, List<CardAnswer>, List<IncomingFile>) -> CardMatcher = ::CardMatcher,
 ): Flow<CardMatcher> = combine(
     libraries.mapNotNull { (it as? LibraryState.Ready)?.library?.songs }.distinctUntilChanged { old, new -> old === new },
     downloads.map { ui -> ui.items.filter { it.card != null && it.state is DownloadState.Done } to ui.answers }.distinctUntilChanged(),
 ) { songs, links -> songs to links }
-    .mapLatest { (songs, links) -> withContext(compute) { build(songs, links.first, links.second) } }
+    .mapLatest { (songs, links) -> withContext(compute) { build(songs, links.first, links.second, emptyList()) } }

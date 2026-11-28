@@ -149,6 +149,8 @@ fun sendOrder(friends: List<Friend>): List<Friend> {
     return friends.sortedWith(compareByDescending<Friend> { it.lastSentAt ?: Long.MIN_VALUE }.thenBy(collator) { it.shownName })
 }
 
+fun withoutFile(friend: Friend, sendsFile: Boolean): Boolean = false
+
 /**
  * A friend on the Huddle page, by the name you see: the song they play or paused (as if begun when it would have, so
  * Play along finds their place), else their latest play; whether it plays now, or is paused; and that song's [cover]

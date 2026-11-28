@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.luminance
 import app.lyrify.R
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
+import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
@@ -589,6 +590,25 @@ class HuddleScreenTest {
     }
 
     @Test
+    fun `a song sent with Send the song file too on says which friends get it without the file, from the player and from Send back`() {
+        // The trace's addendum (fx8): from the player the switch shows for any friend on 4.2, and a friend before it got
+        // the card alone under the same "Sent to <name>".
+        val aya = friend("f1", "Aya")
+        val omar = friend("f2", "Omar").copy(level = 2)
+        assertTrue(withoutFile(aya, sendsFile = true))
+        assertFalse(withoutFile(omar, sendsFile = true))
+        assertFalse("the switch off, or an album, a playlist or a song too big: no file was to go", withoutFile(aya, sendsFile = false))
+        // The sheet: the switch's choice for one song not too big, shown or not (Send back to Aya alone hides it); her row
+        // says she needs KJB 4.2 before the tap, and the toast says the card went without the file.
+        val sheet = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("internal fun SendToFriendSheet(").substringBefore("internal fun ReceivedHost(")
+        assertTrue(sheet.contains("val sendsFile = kind == CardKind.SONG && songs.size == 1 && !tooBig && settings.huddle.sendFile"))
+        assertTrue(sheet.contains("sub = if (withoutFile(friend, sendsFile)) stringResource(R.string.camp_invite_old) else null,"))
+        assertTrue(sheet.contains("resources.getString(if (withoutFile(friend, sendsFile)) R.string.huddle_sent_no_file else R.string.huddle_sent, friend.shownName)"))
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        assertTrue(strings.contains("""<string name="huddle_sent_no_file">Sent to %1${'$'}s without the file</string>"""))
+    }
+
+    @Test
     fun `a song's own file on its way or saved says so on its card's chip, one that cannot come says why, and only a card alone is Not in your library`() {
         val mine = song("Music/Kit Calloway/Paper Lantern.mp3", title = "Paper Lantern", artist = "Kit Calloway")
         // The owner's r5: Aya's card said Not in your library while its file came (fx8).
@@ -598,6 +618,11 @@ class HuddleScreenTest {
         assertEquals(Have.COMING, haveOf(null, null, FileStage.RECEIVING))
         // A card that came alone.
         assertEquals(Have.NONE, haveOf(Match.Missing, null))
+        // Saved, it plays from the card and is in your library, whatever its tags (the trace's addendum).
+        val saved = song("Music/kjb/Kit Calloway - Paper Lantern.mp3", title = "Track 01", artist = null)
+        val file = SongFile("audio:mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 1_000, 1, 9_000_000)
+        val received = IncomingFile(file.fileId, "f1", lantern, file, FileStage.SAVED, saved = saved.path)
+        assertEquals(Have.ALL, haveOf(CardMatcher(listOf(saved), received = listOf(received)).match(lantern), null, FileStage.SAVED))
         // Found, or a loose match still to be answered: as before, whatever its file.
         assertEquals(Have.ALL, haveOf(Match.Found(mine), null, FileStage.SAVED))
         assertEquals(Have.MAYBE, haveOf(Match.Maybe(mine), null, FileStage.RECEIVING))
@@ -672,7 +697,8 @@ class HuddleScreenTest {
         assertTrue(downloads.contains("kind, height, quality, playlist.title)"))
         // Friends' songs are matched again, off the main thread, when the library is read again or a download ends: the
         // app's one matcher since fx5 (item 16).
-        assertTrue(File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText().contains("cardMatchers(LibraryGraph.repository(context).state, Downloads.state)"))
+        // Changed on purpose (fx8): and Huddle's song files, so a saved one plays from its card.
+        assertTrue(File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText().contains("cardMatchers(LibraryGraph.repository(context).state, Downloads.state, files(context).incoming.map { it.values.toList() })"))
     }
 
     @Test
@@ -690,7 +716,7 @@ class HuddleScreenTest {
         assertTrue(File("src/main/java/app/lyrify/ui/Components.kt").readText().contains("LyrifyButton(dismiss, { exit.leave(onDismissButton) }"))
         assertTrue(history.contains("onDismiss = { asking = null },\n            onDismissButton = {"))
         assertTrue(sheets.contains("onDismiss = { asking = null },\n                onDismissButton = {"))
-        // The cards look again once an answer is kept.
-        assertTrue(File("src/main/java/app/lyrify/huddle/Cards.kt").readText().contains("build(songs, links.first, links.second)"))
+        // The cards look again once an answer is kept. Changed on purpose (fx8): with Huddle's saved song files too.
+        assertTrue(File("src/main/java/app/lyrify/huddle/Cards.kt").readText().contains("build(songs, links.first, links.second, saved)"))
     }
 }
