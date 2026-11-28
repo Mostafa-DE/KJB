@@ -1291,8 +1291,6 @@ private fun QueueSongRow(
                 .background(surface)
                 // The song here has its own rounded fill, inset as a selected song row's ([rowFill]).
                 .background(fill, RowFillShape)
-                // On a long queue the row ends where the handle's room starts ([LocalStripRoom]).
-                .padding(end = LocalStripRoom.current)
                 .semantics {
                     customActions = listOfNotNull(
                         CustomAccessibilityAction(resources.getString(R.string.queue_remove)) { remove(); true },

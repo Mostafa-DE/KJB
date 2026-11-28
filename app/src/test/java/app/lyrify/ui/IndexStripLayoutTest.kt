@@ -156,16 +156,20 @@ class IndexStripLayoutTest {
         compose.onRoot().performTouchInput {
             down(Offset(width * 0.4f, height * 0.7f))
             moveBy(Offset(0f, -40.dp.toPx()))
-            up()
         }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().performTouchInput { up() }
         compose.mainClock.advanceTimeBy(300)
         val fingerY = strip.top.value + 150f
         compose.onRoot().performTouchInput { down(Offset(strip.left.toPx() + 13.dp.toPx(), fingerY.dp.toPx())) }
         compose.mainClock.advanceTimeBy(3_000)
         assertTrue("ink while held", ink(strip) > 40)
+        // The strip took the touch: the list is at F, the stop under the finger.
+        assertEquals("F made-up song 1", state.layoutInfo.visibleItemsInfo.first().key)
         exclusions().single().let { assertTrue("$it holds ${fingerY * px}", it.top <= fingerY * px && fingerY * px <= it.bottom) }
         compose.onRoot().performTouchInput { moveBy(Offset(0f, 300.dp.toPx())) }
         compose.mainClock.advanceTimeBy(200)
+        assertEquals("U made-up song 1", state.layoutInfo.visibleItemsInfo.first().key)
         exclusions().single().let { assertTrue("$it holds ${(fingerY + 300) * px}", it.top <= (fingerY + 300) * px && (fingerY + 300) * px <= it.bottom) }
         compose.onRoot().performTouchInput { up() }
         compose.mainClock.advanceTimeBy(600)

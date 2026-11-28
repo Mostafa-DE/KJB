@@ -559,8 +559,7 @@ fun SongRow(
         label = "row title",
     )
     // The fill is the whole row's, inset from its sides and ends ([rowFill]), so neighbours selected read as two rows.
-    // On a long list the row ends where the index strip's room starts ([LocalStripRoom]).
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier.fillMaxWidth().drawBehind { drawRowFill(fill) }.padding(start = 8.dp, end = maxOf(4.dp, LocalStripRoom.current))) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier.fillMaxWidth().drawBehind { drawRowFill(fill) }.padding(start = 8.dp, end = 4.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -737,8 +736,7 @@ fun NavRow(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier
             .fillMaxWidth()
-            // On a long list the row ends where the index strip's room starts ([LocalStripRoom]).
-            .padding(start = 8.dp, end = maxOf(8.dp, LocalStripRoom.current))
+            .padding(horizontal = 8.dp)
             .clip(RoundedCornerShape(16.dp))
             .doubleTapFavourite(favourite)
             .clickable(role = Role.Button, onClick = onClick)

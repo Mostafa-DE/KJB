@@ -206,10 +206,10 @@ class IndexStripTest {
     }
 
     @Test
-    fun `the strip keeps clear of Back's edge with gesture navigation, of the bar with three buttons, and of a cutout`() {
-        assertEquals(66, stripEnd(gestures = 66, bars = 0, cutout = 0))
-        assertEquals(0, stripEnd(gestures = 0, bars = 0, cutout = 0))
-        assertEquals(126, stripEnd(gestures = 0, bars = 126, cutout = 0))
-        assertEquals(90, stripEnd(gestures = 66, bars = 0, cutout = 90))
+    fun `the strip sits at the screen's edge, clear only of the bar with three buttons and of a cutout`() {
+        // Back's gesture edge is no longer one of them: the strip sits on it and keeps Back off itself (fx2).
+        assertEquals(0, stripEnd(bars = 0, cutout = 0))
+        assertEquals(126, stripEnd(bars = 126, cutout = 0))
+        assertEquals(90, stripEnd(bars = 0, cutout = 90))
     }
 }

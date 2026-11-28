@@ -468,12 +468,12 @@ private fun AlbumsTab(ui: LibraryUi, library: Library, padding: PaddingValues, r
         }
     }
     // "Unknown album" comes after the albums the strip goes by.
-    IndexedList(index, state, padding, after = if (library.unknownAlbum.isEmpty()) 0 else 1) { end ->
+    IndexedList(index, state, padding, after = if (library.unknownAlbum.isEmpty()) 0 else 1) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
             state = state,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = ScreenPadding, end = maxOf(ScreenPadding, end), top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp),
+            contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
