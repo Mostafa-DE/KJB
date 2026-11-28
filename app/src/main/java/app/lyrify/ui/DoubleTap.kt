@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -80,10 +81,10 @@ sealed interface FavouriteTarget {
     data class Collection(val collection: FavouriteCollection) : FavouriteTarget
 
     /**
-     * Nothing this phone can keep yet (a Camp song still arriving, fx5): a double tap pops no heart and says [reason],
-     * as the Camp's heart does then.
+     * Nothing this phone can keep yet (a Camp song still arriving, fx5, or one it will not keep, fx12): a double tap pops
+     * no heart and says [reason] with its [icon], as the Camp's heart does then.
      */
-    data class Unavailable(val reason: String) : FavouriteTarget
+    data class Unavailable(val reason: String, @DrawableRes val icon: Int) : FavouriteTarget
 
     companion object {
         /** An album, by its key in the library. */

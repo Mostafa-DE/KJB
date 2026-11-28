@@ -255,7 +255,7 @@ class CampScreenTest {
         // The heart and More (CampRow) and the cover's double tap all say it with the same words.
         for ((file, start) in listOf("CampScreen.kt" to "internal fun CampRow(", "PlayerScreen.kt" to "internal fun CoverFace(")) {
             val body = File("src/main/java/app/lyrify/ui/$file").readText().substringAfter(start).substringBefore("\n}\n")
-            assertTrue(file, body.contains("stringResource(campWaitWords(ui.item.song, incoming, streaming))"))
+            assertTrue(file, body.contains("val reason = campWaitWords(ui.item.song, incoming, streaming)\n    val wait = stringResource(reason)"))
         }
     }
 
@@ -329,7 +329,7 @@ class CampScreenTest {
         val cover = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("internal fun CoverFace(").substringBefore("\n}\n")
         assertTrue(cover.contains("campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable("))
         // The app's double taps say the reason, with no favourite kept.
-        assertTrue(File("src/main/java/app/lyrify/ui/SongActions.kt").readText().contains("is FavouriteTarget.Unavailable -> Outcome(Said.Unavailable(target.reason))"))
+        assertTrue(File("src/main/java/app/lyrify/ui/SongActions.kt").readText().contains("is FavouriteTarget.Unavailable -> Outcome(Said.Unavailable(target.reason, target.icon))"))
     }
 
     @Test

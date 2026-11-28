@@ -275,12 +275,14 @@ fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef?
 
 /**
  * Why [playing] has no own copy yet ([campOwnSong] null), for the Camp's heart and More and the cover's double tap: its
- * download still to come, or (failed, expired, no room, or [streaming] only on a phone almost full) a song this phone will
- * not keep.
+ * download still to come, or why this phone will not keep it: it could not be received, it expired, or no room (a full
+ * disk, or [streaming] only on a phone almost full). Each whole in the one-line toast at 360 dp and font 1.5 (fx12).
  */
 @StringRes
 fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streaming: Map<String, String>): Int = when (incoming[playing.path.substringAfter("://")]?.stage) {
-    FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM -> R.string.camp_not_saved_room
+    FileStage.FAILED -> R.string.huddle_file_failed
+    FileStage.EXPIRED -> R.string.huddle_file_expired
+    FileStage.NO_ROOM -> R.string.camp_not_saved_room
     else -> if (playing.path.substringAfter("://") in streaming) R.string.camp_not_saved_room else R.string.camp_wait_download
 }
 
@@ -509,9 +511,10 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
     val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
     val streaming by remember(context) { HuddleGraph.files(context).streaming }.collectAsStateWithLifecycle()
     val own = campOwnSong(ui.item.song, incoming)
-    val wait = stringResource(campWaitWords(ui.item.song, incoming, streaming))
+    val reason = campWaitWords(ui.item.song, incoming, streaming)
+    val wait = stringResource(reason)
     val (favourite, heart) = rememberHeart(own ?: ui.item.song)
-    val waiting = { scope.launch { toasts.show(Toast(wait, R.drawable.ic_download)) } }
+    val waiting = { scope.launch { toasts.show(Toast(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info)) } }
     val hosting = view.phase == CampPhase.HOSTING
     val adds = hosting || CampPick.ADD in campPicks(view)
     Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {

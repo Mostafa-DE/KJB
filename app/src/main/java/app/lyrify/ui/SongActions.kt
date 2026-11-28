@@ -289,7 +289,7 @@ sealed interface Said {
     data object AlreadyFavourite : Said
 
     /** A double tap on nothing this phone can keep yet ([FavouriteTarget.Unavailable]): why. */
-    data class Unavailable(val reason: String) : Said
+    data class Unavailable(val reason: String, @DrawableRes val icon: Int) : Said
 
     /** The empty playlist [name] was made. */
     data class Made(val name: String) : Said
@@ -372,7 +372,7 @@ class SongActions(private val playback: PlaybackCommands, private val playlists:
             val on = if (collection.kind == CollectionKind.ARTIST && library != null) artistHearts(collection.key, stored, library).isNotEmpty() else collection in stored
             if (on) Outcome(Said.AlreadyFavourite) else favourite(collection, on = true)
         }
-        is FavouriteTarget.Unavailable -> Outcome(Said.Unavailable(target.reason))
+        is FavouriteTarget.Unavailable -> Outcome(Said.Unavailable(target.reason, target.icon))
     }
 
     /** An artist's heart taken off with a whole tag's that stood for them ([artistHeartOff]). Undo puts both back. */
@@ -631,7 +631,7 @@ private fun saidIcon(said: Said): Int = when (said) {
     is Said.AddedTo, is Said.Made -> R.drawable.ic_playlist_add
     is Said.Favourites -> if (said.added) R.drawable.ic_favorite_fill else R.drawable.ic_favorite
     Said.AlreadyFavourite -> R.drawable.ic_favorite_fill
-    is Said.Unavailable -> R.drawable.ic_download
+    is Said.Unavailable -> said.icon
     is Said.RemovedFrom, Said.RemovedFromQueue -> R.drawable.ic_playlist_remove
     Said.Renamed -> R.drawable.ic_edit
     Said.PlaylistDeleted -> R.drawable.ic_delete

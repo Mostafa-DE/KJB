@@ -1647,7 +1647,8 @@ internal fun CoverFace(
     val context = LocalContext.current
     val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
     val streaming by remember(context) { HuddleGraph.files(context).streaming }.collectAsStateWithLifecycle()
-    val wait = stringResource(campWaitWords(ui.item.song, incoming, streaming))
+    val reason = campWaitWords(ui.item.song, incoming, streaming)
+    val wait = stringResource(reason)
     Box(Modifier.fillMaxSize()) {
         if (neighbour != null && way != null) {
             val from = if (way == SkipWay.NEXT) travel else -travel
@@ -1732,7 +1733,7 @@ internal fun CoverFace(
                     }
                 }
                 // This phone's own copy (a Camp song still arriving has none yet: no heart, the reason said; fx5).
-                .doubleTapFavourite((campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable(wait)).takeIf { enabled }, onSecond = onFlipBack.takeIf { onFlip != null })
+                .doubleTapFavourite((campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info)).takeIf { enabled }, onSecond = onFlipBack.takeIf { onFlip != null })
                 .then(if (onFlip != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onFlip) else Modifier)
                 .semantics { contentDescription = label },
         ) {
