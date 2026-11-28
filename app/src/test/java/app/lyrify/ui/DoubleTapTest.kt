@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import app.lyrify.R
 import app.lyrify.library.song
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -179,7 +180,7 @@ class DoubleTapTest {
     @Test
     fun `a double tap on a Camp song still arriving pops no heart and hands on why, never a favourite of its temporary address`() {
         // fx5 (the lead, after r3): as the Camp's heart while the download is not finished: nothing kept, the reason said.
-        val arriving = FavouriteTarget.Unavailable("Available once the song finishes downloading")
+        val arriving = FavouriteTarget.Unavailable("Available once downloaded", R.drawable.ic_download)
         var turned = 0
         taps.tapped(arriving, 1_000, row) { turned++ }
         assertTrue(touch(1_200))

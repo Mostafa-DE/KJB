@@ -49,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -381,6 +382,7 @@ fun SyncedLyrics(
     tones: LineTones = themeTones(),
     ui: PlayerUi?,
     entry: LedgerEntry?,
+    quote: MutableState<Quote?>,
     onLine: (LrcLine) -> Unit,
 ) {
     val look = rememberLyricsLook()
@@ -433,6 +435,7 @@ fun SyncedLyrics(
                 padding = with(density) { PaddingValues(start = side, end = side, top = padTop.toDp() + LINE_PADDING_V, bottom = padBottom.toDp() + LINE_PADDING_V) },
                 ui,
                 entry,
+                quote,
                 enabled = enabled,
                 fade = true,
                 held = holdingLine,
@@ -601,9 +604,9 @@ internal val FullFrame = LyricsFrame(sides = 16.dp, top = 0.38f, anchor = 0.4f, 
  * Quote and Copy all lyrics ([SelectableLyrics]; [entry], its ledger entry), when [enabled].
  */
 @Composable
-fun StillLyrics(lines: List<String>, style: TextStyle, padding: PaddingValues, ui: PlayerUi, entry: LedgerEntry?, enabled: Boolean = true) {
+fun StillLyrics(lines: List<String>, style: TextStyle, padding: PaddingValues, ui: PlayerUi, entry: LedgerEntry?, quote: MutableState<Quote?>, enabled: Boolean = true) {
     val look = rememberLyricsLook()
-    SelectableLyrics(lines, look.style(style, playing = false, still = true), look.align, gap = 4.dp, padding, ui, entry, enabled)
+    SelectableLyrics(lines, look.style(style, playing = false, still = true), look.align, gap = 4.dp, padding, ui, entry, quote, enabled)
 }
 
 /**
@@ -700,6 +703,8 @@ fun FullLyricsView() {
     val book = knownBookPart(path, ui.library)
     val lyrics = rememberSongLyrics(path, LocalLyrics.current.ledger.entries[path], book)
     var sheet by remember { mutableStateOf<PlayerRoute?>(null) }
+    // Quote's card, above the lyrics' kinds: it stays open with its song when the next one's lyrics are another kind.
+    val quote = remember { mutableStateOf<Quote?>(null) }
     val now = rememberClock(ui.playing)
     val type = MaterialTheme.typography
 
@@ -719,12 +724,12 @@ fun FullLyricsView() {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val padding = PaddingValues(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 120.dp)
                 when (lyrics) {
-                    is PanelLyrics.Synced -> SyncedLyrics(lyrics.lines, ui.positionAt(now), enabled = true, FullLine, FullFrame, ui = ui, entry = LocalLyrics.current.ledger.entries[path]) { line ->
+                    is PanelLyrics.Synced -> SyncedLyrics(lyrics.lines, ui.positionAt(now), enabled = true, FullLine, FullFrame, ui = ui, entry = LocalLyrics.current.ledger.entries[path], quote = quote) { line ->
                         val tap = lineTap(line, ui.playing)
                         connection.seekTo(tap.seekMs)
                         if (tap.play) connection.play()
                     }
-                    is PanelLyrics.Plain -> StillLyrics(lyrics.lines, FullStill, padding, ui, LocalLyrics.current.ledger.entries[path])
+                    is PanelLyrics.Plain -> StillLyrics(lyrics.lines, FullStill, padding, ui, LocalLyrics.current.ledger.entries[path], quote)
                     PanelLyrics.Finding -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
                         BrandGlyph(width = 28.dp, sweeping = true)
                         Text(stringResource(R.string.player_finding_lyrics), style = LyricsStateTitle)
@@ -749,6 +754,7 @@ fun FullLyricsView() {
         }
     }
     sheet?.let { PlayerLyricsSheet(it, ui) { sheet = null } }
+    quote.value?.let { QuoteSheet(it) { quote.value = null } }
 }
 
 /** The cover, blurred and faded, behind a full-screen view. */

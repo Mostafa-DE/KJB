@@ -1646,7 +1646,9 @@ internal fun CoverFace(
     val label = stringResource(if (onFlip != null) R.string.player_cover else R.string.book_cover, ui.named?.title ?: ui.item.song.path.substringAfterLast('/'))
     val context = LocalContext.current
     val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
-    val wait = stringResource(campWaitWords(ui.item.song, incoming))
+    val streaming by remember(context) { HuddleGraph.files(context).streaming }.collectAsStateWithLifecycle()
+    val reason = campWaitWords(ui.item.song, incoming, streaming)
+    val wait = stringResource(reason)
     Box(Modifier.fillMaxSize()) {
         if (neighbour != null && way != null) {
             val from = if (way == SkipWay.NEXT) travel else -travel
@@ -1731,7 +1733,7 @@ internal fun CoverFace(
                     }
                 }
                 // This phone's own copy (a Camp song still arriving has none yet: no heart, the reason said; fx5).
-                .doubleTapFavourite((campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable(wait)).takeIf { enabled }, onSecond = onFlipBack.takeIf { onFlip != null })
+                .doubleTapFavourite((campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info)).takeIf { enabled }, onSecond = onFlipBack.takeIf { onFlip != null })
                 .then(if (onFlip != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onFlip) else Modifier)
                 .semantics { contentDescription = label },
         ) {
@@ -1805,13 +1807,15 @@ private fun FlipChip(modifier: Modifier, enabled: Boolean, onFlip: () -> Unit) {
  * books", with no pill, "Aa", "Full screen" or Search.
  */
 @Composable
-private fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit, onSeek: (Long) -> Unit, onPlay: () -> Unit, onRoute: (PlayerRoute) -> Unit) {
+internal fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit, onSeek: (Long) -> Unit, onPlay: () -> Unit, onRoute: (PlayerRoute) -> Unit) {
     val nav = LocalNavigator.current
     val context = LocalContext.current
     val path = ui.item.song.path
     val entry = LocalLyrics.current.ledger.entries[path]
     val book = knownBookPart(path, ui.library)
     val lyrics = rememberSongLyrics(path, entry, book)
+    // Quote's card, above the lyrics' kinds: it stays open with its song when the next one's lyrics are another kind.
+    val quote = remember { mutableStateOf<Quote?>(null) }
     val now = rememberClock(ui.playing)
     Column(
         Modifier
@@ -1836,12 +1840,12 @@ private fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit, 
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (val shown = lyrics) {
-                is PanelLyrics.Synced -> SyncedLyrics(shown.lines, ui.positionAt(now), enabled, PanelLine, PanelFrame, ui = ui, entry = entry) { line ->
+                is PanelLyrics.Synced -> SyncedLyrics(shown.lines, ui.positionAt(now), enabled, PanelLine, PanelFrame, ui = ui, entry = entry, quote = quote) { line ->
                     val tap = lineTap(line, ui.playing)
                     onSeek(tap.seekMs)
                     if (tap.play) onPlay()
                 }
-                is PanelLyrics.Plain -> StillLyrics(shown.lines, PanelStill, PaddingValues(start = 22.dp, end = 22.dp, bottom = 64.dp), ui, entry, enabled)
+                is PanelLyrics.Plain -> StillLyrics(shown.lines, PanelStill, PaddingValues(start = 22.dp, end = 22.dp, bottom = 64.dp), ui, entry, quote, enabled)
                 PanelLyrics.Finding -> PanelState(stringResource(R.string.player_finding_lyrics), sweeping = true, action = null)
                 PanelLyrics.None -> PanelState(stringResource(R.string.player_no_lyrics)) { onRoute(PlayerRoute.SEARCH_LYRICS) }
                 PanelLyrics.Book -> PanelState(stringResource(R.string.book_no_lyrics), action = null)
@@ -1850,6 +1854,7 @@ private fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit, 
             CoverChip(ui, Modifier.align(Alignment.BottomEnd).padding(10.dp), enabled, onFlipBack)
         }
     }
+    quote.value?.let { QuoteSheet(it) { quote.value = null } }
 }
 
 /** The panel's state: the brand glyph (sweeping while lyrics are being found), [title], and Search when there is an [action]. */

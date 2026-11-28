@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,7 +96,7 @@ class PlayerDragDeviceTest {
                             ProgressBar(ui, onSeek = { seeks += it })
                             Box(Modifier.fillMaxWidth().weight(1f).testTag(LYRICS)) {
                                 // Before the first line: the list rests at its top.
-                                SyncedLyrics(lines, positionMs = 0, enabled = true, style = PanelLine, frame = PanelFrame, ui = null, entry = null) {}
+                                SyncedLyrics(lines, positionMs = 0, enabled = true, style = PanelLine, frame = PanelFrame, ui = null, entry = null, quote = remember { mutableStateOf(null) }) {}
                             }
                         }
                     }

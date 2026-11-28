@@ -48,7 +48,7 @@ class LyricsSelectionDeviceTest {
         compose.setContent {
             LyrifyTheme {
                 CompositionLocalProvider(LocalToasts provides remember { ToastState() }) {
-                    SyncedLyrics(lines, positionMs = 0, enabled = true, style = PanelLine, frame = PanelFrame, ui = ui, entry = null) { taps++ }
+                    SyncedLyrics(lines, positionMs = 0, enabled = true, style = PanelLine, frame = PanelFrame, ui = ui, entry = null, quote = remember { mutableStateOf(null) }) { taps++ }
                 }
             }
         }
@@ -96,7 +96,7 @@ class LyricsSelectionDeviceTest {
         compose.setContent {
             LyrifyTheme {
                 CompositionLocalProvider(LocalToasts provides remember { ToastState() }) {
-                    SyncedLyrics(song, positionMs = 0, enabled = true, style = PanelLine, frame = PanelFrame, ui = ui(), entry = null) { taps++ }
+                    SyncedLyrics(song, positionMs = 0, enabled = true, style = PanelLine, frame = PanelFrame, ui = ui(), entry = null, quote = remember { mutableStateOf(null) }) { taps++ }
                 }
             }
         }
@@ -123,7 +123,7 @@ class LyricsSelectionDeviceTest {
         compose.setContent {
             LyrifyTheme {
                 CompositionLocalProvider(LocalToasts provides remember { ToastState() }) {
-                    StillLyrics(lines.map { it.text }, PanelStill, PaddingValues(), ui(), entry = null)
+                    StillLyrics(lines.map { it.text }, PanelStill, PaddingValues(), ui(), entry = null, quote = remember { mutableStateOf(null) })
                 }
             }
         }

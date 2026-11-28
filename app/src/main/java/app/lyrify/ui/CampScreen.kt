@@ -127,6 +127,9 @@ sealed interface CampSync {
     /** The song playing is not on this phone: "Getting <host>'s copy". */
     data object Getting : CampSync
 
+    /** The song playing only streams, never saved, on a phone almost full (fx12): "Not saved, no room". */
+    data object Streaming : CampSync
+
     data object Filling : CampSync
 }
 
@@ -148,16 +151,20 @@ fun campControlWords(control: CampControl?, hosting: Boolean): Int = when {
     else -> R.string.camp_control_host
 }
 
-/** The sync pill for [view]: [missing], the Camp's song playing now is not on this phone yet. */
-fun campSync(view: CampView, huddle: HuddleState, missing: Boolean): CampSync = when {
+/**
+ * The sync pill for [view]: [missing], the Camp's song playing now is not on this phone yet; [streams], it only streams
+ * on a phone almost full ([SongFiles.streaming]), so nothing is downloaded to wait for.
+ */
+fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boolean = false): CampSync = when {
     view.phase == CampPhase.JOINING -> CampSync.Joining
     view.away == StepOut.PAUSED -> CampSync.PausedHere
     view.state?.playing == false -> CampSync.PausedForEveryone
     view.phase == CampPhase.HOSTING -> campCount(view, huddle)
     view.waiting -> CampSync.Waiting
     view.filling -> CampSync.Filling
-    missing -> CampSync.Getting
+    missing && !streams -> CampSync.Getting
     view.weak -> CampSync.Weak
+    streams -> CampSync.Streaming
     else -> CampSync.InSync
 }
 
@@ -268,12 +275,15 @@ fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef?
 
 /**
  * Why [playing] has no own copy yet ([campOwnSong] null), for the Camp's heart and More and the cover's double tap: its
- * download still to come, or (failed, expired, no room) a song this phone will not keep.
+ * download still to come, or why this phone will not keep it: it could not be received, it expired, or no room (a full
+ * disk, or [streaming] only on a phone almost full). Each whole in the one-line toast at 360 dp and font 1.5 (fx12).
  */
 @StringRes
-fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>): Int = when (incoming[playing.path.substringAfter("://")]?.stage) {
-    FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM -> R.string.camp_not_saved
-    else -> R.string.camp_wait_download
+fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streaming: Map<String, String>): Int = when (incoming[playing.path.substringAfter("://")]?.stage) {
+    FileStage.FAILED -> R.string.huddle_file_failed
+    FileStage.EXPIRED -> R.string.huddle_file_expired
+    FileStage.NO_ROOM -> R.string.camp_not_saved_room
+    else -> if (playing.path.substringAfter("://") in streaming) R.string.camp_not_saved_room else R.string.camp_wait_download
 }
 
 /**
@@ -332,7 +342,9 @@ internal fun rememberCampSteer(view: CampView, ui: PlayerUi, onAsk: () -> Unit):
  */
 @Composable
 internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> Unit) {
+    val context = LocalContext.current
     val camp = rememberCamp()
+    val streaming by remember(context) { HuddleGraph.files(context).streaming }.collectAsStateWithLifecycle()
     val huddle = rememberHuddleState() ?: HuddleState()
     val now by rememberNow()
     val host = view.hostName.orEmpty()
@@ -341,7 +353,7 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
     val missing = !hosting && playing != null && playing !in view.copies && camp.files.playable(playing) == null
     CampBand(
         title = if (hosting) stringResource(R.string.camp_yours) else stringResource(R.string.camp_with, host),
-        sync = campSync(view, huddle, missing),
+        sync = campSync(view, huddle, missing, streams = playing in streaming.values),
         who = stringResource(campControlWords(view.state?.control, hosting)),
         hostName = host,
         faces = campFaces(view, huddle),
@@ -461,10 +473,11 @@ internal fun SyncPill(sync: CampSync, hostName: String) {
         CampSync.Weak -> stringResource(R.string.camp_sync_weak)
         CampSync.Getting -> stringResource(R.string.camp_sync_getting, hostName)
         CampSync.Filling -> stringResource(R.string.camp_sync_filling)
+        CampSync.Streaming -> stringResource(R.string.camp_sync_streaming)
     }
     val ink = when (sync) {
         is CampSync.Live, CampSync.InSync -> SyncGreen
-        CampSync.Joining, CampSync.Getting, CampSync.Filling, CampSync.Weak -> SyncAmber
+        CampSync.Joining, CampSync.Getting, CampSync.Filling, CampSync.Weak, CampSync.Streaming -> SyncAmber
         CampSync.PausedHere, CampSync.PausedForEveryone, CampSync.Waiting -> BrandLilac.copy(alpha = 0.8f)
     }
     Row(
@@ -496,10 +509,12 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
+    val streaming by remember(context) { HuddleGraph.files(context).streaming }.collectAsStateWithLifecycle()
     val own = campOwnSong(ui.item.song, incoming)
-    val wait = stringResource(campWaitWords(ui.item.song, incoming))
+    val reason = campWaitWords(ui.item.song, incoming, streaming)
+    val wait = stringResource(reason)
     val (favourite, heart) = rememberHeart(own ?: ui.item.song)
-    val waiting = { scope.launch { toasts.show(Toast(wait, R.drawable.ic_download)) } }
+    val waiting = { scope.launch { toasts.show(Toast(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info)) } }
     val hosting = view.phase == CampPhase.HOSTING
     val adds = hosting || CampPick.ADD in campPicks(view)
     Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {

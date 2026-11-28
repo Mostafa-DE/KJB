@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import app.lyrify.R
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampMember
@@ -238,6 +239,51 @@ class CampScreenTest {
     }
 
     @Test
+    fun `a song that only streams on a phone almost full never says it downloads, and its heart, More and double tap say it is not saved`() {
+        // fx12: a full disk's Camp song streams and is never kept (SongFiles.streaming); the pill said "Getting <host>'s
+        // copy" and the heart "Available once the song finishes downloading".
+        assertEquals(CampSync.Streaming, campSync(member(), me, missing = true, streams = true))
+        assertEquals(CampSync.Streaming, campSync(member(), me, missing = false, streams = true))
+        assertEquals("a weak connection still shows", CampSync.Weak, campSync(member().copy(weak = true), me, missing = false, streams = true))
+        assertEquals("a pause still shows", CampSync.PausedHere, campSync(member(CampPhase.STEPPED_OUT, StepOut.PAUSED), me, missing = false, streams = true))
+        val words = File("src/main/res/values/strings_huddle.xml").readText().substringAfter("name=\"camp_sync_streaming\">").substringBefore("</string>")
+        // Short enough to stay whole beside one face at 360 dp and font 1.5, as "Getting Kit's copy" does (renders).
+        assertEquals("Not saved, no room", words)
+        val streamed = SongRef("${SongFiles.SCHEME}://file-1")
+        assertEquals(R.string.camp_not_saved_room, campWaitWords(streamed, emptyMap(), mapOf("file-1" to "h-lantern")))
+        assertEquals("a song file still arriving waits", R.string.camp_wait_download, campWaitWords(streamed, emptyMap(), mapOf("file-2" to "h-bell")))
+        // The heart and More (CampRow) and the cover's double tap all say it with the same words.
+        for ((file, start) in listOf("CampScreen.kt" to "internal fun CampRow(", "PlayerScreen.kt" to "internal fun CoverFace(")) {
+            val body = File("src/main/java/app/lyrify/ui/$file").readText().substringAfter(start).substringBefore("\n}\n")
+            assertTrue(file, body.contains("val reason = campWaitWords(ui.item.song, incoming, streaming)\n    val wait = stringResource(reason)"))
+        }
+    }
+
+    @Test
+    fun `a Camp song this phone will not keep says why in plain words, each case its own`() {
+        // fx12 (the lead): one long sentence for every case was cut in the one-line toast; each case says its own reason.
+        val arriving = SongRef("${SongFiles.SCHEME}://file-1")
+        val file = SongFile("h-lantern", "mp3", "file-1", "huddle.example", 4_000_000, parts = 1, expiresAt = 9_999, key = "key", token = "token")
+        fun stage(stage: FileStage) = campWaitWords(arriving, mapOf("file-1" to IncomingFile("file-1", null, lantern, file, stage)), emptyMap())
+        assertEquals(R.string.camp_not_saved_room, stage(FileStage.NO_ROOM))
+        // Huddle's own words for a song file that could not be received or expired.
+        assertEquals(R.string.huddle_file_failed, stage(FileStage.FAILED))
+        assertEquals(R.string.huddle_file_expired, stage(FileStage.EXPIRED))
+        assertEquals(R.string.camp_wait_download, stage(FileStage.RECEIVING))
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        fun words(name: String) = strings.substringAfter("name=\"$name\">").substringBefore("</string>")
+        assertEquals("No room on your phone", words("camp_not_saved_room"))
+        assertEquals("Couldn\\'t receive this song", words("huddle_file_failed"))
+        assertEquals("This song expired", words("huddle_file_expired"))
+        assertEquals("Available once downloaded", words("camp_wait_download"))
+        // The download icon only while it downloads; the reasons it is not saved get the info icon, the heart's and the cover's alike.
+        val row = File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().substringAfter("internal fun CampRow(").substringBefore("\n}\n")
+        assertTrue(row.contains("Toast(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info)"))
+        val cover = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("internal fun CoverFace(").substringBefore("\n}\n")
+        assertTrue(cover.contains("FavouriteTarget.Unavailable(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info)"))
+    }
+
+    @Test
     fun `a member is told once, at their first Camp, that its songs come to their phone`() {
         assertTrue(campJoinNote(member(CampPhase.JOINING), seen = false))
         assertTrue(campJoinNote(member(), seen = false))
@@ -283,7 +329,7 @@ class CampScreenTest {
         val cover = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("internal fun CoverFace(").substringBefore("\n}\n")
         assertTrue(cover.contains("campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable("))
         // The app's double taps say the reason, with no favourite kept.
-        assertTrue(File("src/main/java/app/lyrify/ui/SongActions.kt").readText().contains("is FavouriteTarget.Unavailable -> Outcome(Said.Unavailable(target.reason))"))
+        assertTrue(File("src/main/java/app/lyrify/ui/SongActions.kt").readText().contains("is FavouriteTarget.Unavailable -> Outcome(Said.Unavailable(target.reason, target.icon))"))
     }
 
     @Test
