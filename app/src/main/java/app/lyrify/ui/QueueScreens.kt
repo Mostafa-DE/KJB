@@ -75,9 +75,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxDefaults
+import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -675,7 +676,9 @@ private fun OneQueuePage(id: String) {
     val library by connection.library.collectAsStateWithLifecycle()
     val toasts = LocalToasts.current
     val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
+    // Messages with Undo (a removed song's, a suggestion's Not now or Never) in the activity's scope, as the Queues page's,
+    // so they and their Undo outlive this page.
+    val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     val suggestions = rememberSuggestions()
     // Deleted here: the page keeps drawing it while it leaves.
     var leaving by remember { mutableStateOf<Queue?>(null) }
@@ -764,9 +767,9 @@ private fun OneQueuePage(id: String) {
                     }
                 }
                 queueSongs(queue, playing, library, names, connection, reorder, pageSurface, onOpen = nav::open, onHold = { song, never, taken ->
-                    scope.launch { toasts.hold(context, suggestions, song, never, taken) }
+                    lifecycle.launch { toasts.hold(context, suggestions, song, never, taken) }
                 }, onRemoved = { undo ->
-                    scope.launch { if (toasts.show(Toast(resources.getString(R.string.queue_removed), R.drawable.ic_playlist_remove, action = undo?.let { resources.getString(R.string.player_undo) }))) undo?.undo() }
+                    lifecycle.launch { if (toasts.show(Toast(resources.getString(R.string.queue_removed), R.drawable.ic_playlist_remove, action = undo?.let { resources.getString(R.string.player_undo) }))) undo?.undo() }
                 })
             }
         }
@@ -948,7 +951,9 @@ fun QueueSheet(onClose: () -> Unit) {
     val library by connection.library.collectAsStateWithLifecycle()
     val toasts = LocalToasts.current
     val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
+    // Messages with Undo (a removed song's, a suggestion's Not now or Never) in the activity's scope, as the Queues page's,
+    // so they and their Undo outlive the sheet.
+    val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     val suggestions = rememberSuggestions()
     val colors = MaterialTheme.colorScheme
     var saving by remember { mutableStateOf(false) }
@@ -986,9 +991,9 @@ fun QueueSheet(onClose: () -> Unit) {
                 }
             }
             queueSongs(queue, playing = true, library, names, connection, reorder, sheetSurface, onOpen = open, onHold = { song, never, taken ->
-                scope.launch { toasts.hold(context, suggestions, song, never, taken) }
+                lifecycle.launch { toasts.hold(context, suggestions, song, never, taken) }
             }, onRemoved = { undo ->
-                scope.launch { if (toasts.show(Toast(resources.getString(R.string.queue_removed), R.drawable.ic_playlist_remove, action = undo?.let { resources.getString(R.string.player_undo) }))) undo?.undo() }
+                lifecycle.launch { if (toasts.show(Toast(resources.getString(R.string.queue_removed), R.drawable.ic_playlist_remove, action = undo?.let { resources.getString(R.string.player_undo) }))) undo?.undo() }
             })
         }
         ToastSlot(Modifier.padding(horizontal = 12.dp), padding = PaddingValues(bottom = 8.dp))
@@ -1242,7 +1247,10 @@ private fun QueueSongRow(
     val haptics = LocalHapticFeedback.current
     val remove = { onRemoved(connection.remove(queue.id, item.uid)) }
     val tap = rememberWaitingTap { connection.jump(queue.id, index) }
-    val state = rememberSwipeToDismissBoxState()
+    // Remembered, not saved: the list keeps a gone row's saved state by its uid, so the song Undo puts back would come
+    // back swiped away, and SwipeToDismissBox, seeing it so, would remove it again at once (fx6).
+    val threshold = SwipeToDismissBoxDefaults.positionalThreshold
+    val state = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, threshold) }
     var menu by remember { mutableStateOf(false) }
     val label = when {
         here && playing -> resources.getString(R.string.queue_playing_now, title)
@@ -1344,7 +1352,7 @@ private fun QueueSongRow(
                     // A suggestion's own choices first: Not now and Never take it out of the queue too, Undo puts it back.
                     if (item.suggested != null && song != null) {
                         // The song playing plays on; one still to come leaves the queue (the row and its scope with it, so
-                        // the choice and its Undo finish on the page's scope, [onHold]).
+                        // the choice and its Undo finish on the activity's scope, [onHold]).
                         val hold = { never: Boolean ->
                             menu = false
                             onHold(item.song, never, if (here) null else connection.remove(queue.id, item.uid))
