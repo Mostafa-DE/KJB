@@ -495,8 +495,8 @@ enum class WidgetControl(val optional: Boolean = true) { LOVE, QUEUE, ADD, SHUFF
  * phone's chip, where it has one). So did a Camp's host defaults and "My speaker is late" (4.2): a file without them reads
  * the defaults. So did Huddle's song files (4.2): a file without them reads any network, the note unseen and the song
  * file sent. Version 5 made "Send the song file too" on by default: every file before wrote off, its default then, so off
- * there is no choice and reads as a missing one does (on on the phone, the phone's own for a backup); from version 5 off
- * is kept.
+ * there is no choice and reads as a missing one does (on for `settings.json`, the phone's own for a backup); from version
+ * 5 off is kept.
  */
 object SettingsJson {
     const val VERSION: Int = 5
