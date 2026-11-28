@@ -207,7 +207,7 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
                 NavRow(
                     title = friend.shownName,
                     sub = if (withoutFile(friend, sendsFile)) stringResource(R.string.camp_invite_old) else null,
-                    description = stringResource(R.string.huddle_send_to, friend.shownName),
+                    description = listOfNotNull(stringResource(R.string.huddle_send_to, friend.shownName), stringResource(R.string.camp_invite_old).takeIf { withoutFile(friend, sendsFile) }).joinToString(", "),
                     lead = { FriendFace(friend.shownName, friendColor(friend.id), 44.dp) },
                     trailing = { Icon(painterResource(R.drawable.ic_send), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
                 ) {

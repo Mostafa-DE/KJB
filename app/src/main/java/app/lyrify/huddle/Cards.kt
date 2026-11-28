@@ -704,8 +704,9 @@ class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList()
 
     /**
      * Each friend's song saved from its Search on YouTube, or from the song file they sent (fx8: the saved file is the
-     * card's, whatever its tags), with that file when the library has it; saved twice, the newer one still here. A Yes to
-     * "Is this the song?" on a copy still here comes before it (item 142).
+     * card's, whatever its tags), with that file when the library has it; saved twice, the newer one still here, and the
+     * friend's own file before a YouTube save, being the song itself. A Yes to "Is this the song?" on a copy still here
+     * comes before it (item 142).
      */
     private val saved: Map<CardSong, Song> = run {
         val files = songs.associateBy { it.path }
