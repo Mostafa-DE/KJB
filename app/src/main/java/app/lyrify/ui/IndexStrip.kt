@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
@@ -43,7 +45,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -304,9 +305,10 @@ private class StripList(
 
 /**
  * A LazyColumn on [state] (drawn by [list]) with the index strip floating over its end once it is long ([isLongList])
- * and [index] is worked out: between the page's bars ([padding]), at the screen's edge ([stripEnd]), shown only while
- * the list moves or a finger is on it. Nothing in the list leaves room for it, so a long list is as wide as a short one
- * (the owner, 2026-11-28). The rows [index] has are the list's last items but [after].
+ * and [index] is worked out: a panel between the page's bars ([padding]) at the screen's edge ([stripEnd]), shown only
+ * while the rows fill the list's top and the list moves or a finger is on it. Nothing in the list leaves room for it, so
+ * a long list is as wide as a short one (the owner, 2026-11-28). The rows [index] has are the list's last items but
+ * [after].
  */
 @Composable
 fun IndexedList(index: ListIndex?, state: LazyListState, padding: PaddingValues, after: Int = 0, list: @Composable () -> Unit) {
@@ -351,11 +353,14 @@ private fun IndexedList(index: ListIndex?, strip: StripList, padding: PaddingVal
     fun endOf(insets: WindowInsets) = if (direction == LayoutDirection.Ltr) insets.getRight(density, direction) else insets.getLeft(density, direction)
     val inset = with(density) { stripEnd(endOf(bars), endOf(cutout)).toDp() }
     val shown = index?.takeIf { long }
+    // The strip and the handle belong to the rows: while any of the items above them shows (the friends, Built for you, a
+    // page's hero, the count and its buttons), they stay hidden, even while the list moves (the owner's r3).
+    val atRows by remember(strip, shown, after) { derivedStateOf { shown != null && listItem(strip.first(), strip.total(), after, shown.size) >= 0 } }
     Box(Modifier.fillMaxSize()) {
         list()
         if (shown != null) {
             val area = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding() + STRIP_PAD, bottom = padding.calculateBottomPadding() + STRIP_PAD, end = inset)
-            if (shown.stops.isEmpty()) ListHandle(shown, strip, after, area) else LetterStrip(shown, strip, after, area)
+            if (shown.stops.isEmpty()) ListHandle(shown, strip, after, atRows, area) else LetterStrip(shown, strip, after, atRows, area)
         }
     }
 }
@@ -363,14 +368,16 @@ private fun IndexedList(index: ListIndex?, strip: StripList, padding: PaddingVal
 /**
  * The strip: a touch or a slide on it jumps the list to the first row of the stop under the finger (the next stop with
  * rows when it has none), with the bubble beside the finger and a light tick each time the stop changes. The stop the
- * list shows first is marked. On a short window one stop in so many is labelled and the rest are dots ([stopStep]), as
- * Contacts does; the bubble still names each. TalkBack has it as one stop it moves stop by stop.
+ * list shows first is marked with a coral disc. Its stops share the whole height evenly; on a short window one stop in
+ * so many is labelled and the rest are dots ([stopStep]), as Contacts does; the bubble still names each. TalkBack has it
+ * as one stop it moves stop by stop.
  *
- * It floats over the rows' ends, so it shows only while the list scrolls or a finger is on it and fades [STRIP_REST_MS]
- * after, as the handle does; hidden, it takes no touch, and the "⋯" under it takes taps.
+ * It is a panel on the rows' ends, flush with the screen's edge and rounded on its inner side, so its letters read as a
+ * control over any row. It shows only while the list scrolls with its rows at the top ([atRows]) or a finger is on it,
+ * and fades [STRIP_REST_MS] after, as the handle does; hidden, it takes no touch, and the "⋯" under it takes taps.
  */
 @Composable
-private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, modifier: Modifier) {
+private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: Boolean, modifier: Modifier) {
     val haptics = LocalHapticFeedback.current
     val reduced = LocalReducedMotion.current
     val colors = MaterialTheme.colorScheme
@@ -395,26 +402,26 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, modifier
             awake = false
         }
     }
-    val alpha = animateFloatAsState(if (awake) 1f else 0f, motion(tween(if (awake) Motion.SHORT_MS else Motion.ARRIVE_MS), reduced), label = "strip")
+    val shows = held != null || (awake && atRows)
+    // Out quicker when the header comes back than when the list stops.
+    val alpha = animateFloatAsState(if (shows) 1f else 0f, motion(tween(if (shows) Motion.SHORT_MS else if (atRows) Motion.ARRIVE_MS else Motion.QUICK_MS), reduced), label = "strip")
     // It takes touches and keeps Back off for as long as it is drawn, through its fade too.
-    val drawn by remember { derivedStateOf { awake || alpha.value > 0f } }
+    val drawn by remember(shows) { derivedStateOf { shows || alpha.value > 0f } }
     fun jump(stop: Int) {
         index.stops[stop].item?.let { jumps.trySend(jumpItem(strip.total(), after, index.size, it)) }
     }
     // Read here, so TalkBack's words follow the list.
     val shownFirst = current
     BoxWithConstraints(modifier) {
-        val height = minOf(maxHeight, STOP_HEIGHT * count + STRIP_PAD * 2)
-        val per = (height - STRIP_PAD * 2) / count
+        val per = (maxHeight - STRIP_PAD * 2) / count
         val step = stopStep(per.value, STOP_LINE.value)
-        val top = (maxHeight - height) / 2
         Column(
             Modifier
                 .align(Alignment.CenterEnd)
                 .width(STRIP_WIDTH)
-                .height(height)
+                .fillMaxHeight()
                 .graphicsLayer { this.alpha = alpha.value }
-                .background(if (held != null) colors.surfaceContainerHigh.copy(alpha = 0.88f) else Color.Transparent, RoundedCornerShape(STRIP_WIDTH / 2))
+                .background(colors.surfaceContainerHigh, RoundedCornerShape(topStart = STRIP_WIDTH / 2, bottomStart = STRIP_WIDTH / 2))
                 .then(
                     if (!drawn) {
                         Modifier
@@ -484,8 +491,9 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, modifier
                             translationX = -lift * 8.dp.toPx()
                         },
                 ) {
+                    val marked = at == hit || at == current
                     val color = when {
-                        at == hit || at == current -> brand.highlight
+                        marked -> brand.highlight
                         stop.item == null -> colors.onSurfaceVariant.copy(alpha = 0.32f)
                         else -> colors.onSurfaceVariant
                     }
@@ -495,8 +503,18 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, modifier
                         Box(Modifier.size(4.dp).background(color, CircleShape))
                     } else {
                         // The labels keep their size whatever the phone's font scale, as a scrollbar does: the lane is
-                        // fixed, and the bubble and TalkBack say each stop in full.
-                        Text(shorts[at], color = color, fontSize = with(density) { STOP_TEXT.toSp() }, lineHeight = with(density) { STOP_LINE.toSp() }, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        // fixed, and the bubble and TalkBack say each stop in full. The marked one sits on a coral disc:
+                        // a coral letter on the light panel reads only 3.9 to 1 (ContrastTest).
+                        Text(
+                            shorts[at],
+                            color = if (marked) brand.onHighlight else color,
+                            fontSize = with(density) { STOP_TEXT.toSp() },
+                            lineHeight = with(density) { STOP_LINE.toSp() },
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = if (marked) Modifier.size(STOP_MARK).background(color, CircleShape).wrapContentSize() else Modifier,
+                        )
                     }
                 }
             }
@@ -505,13 +523,13 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, modifier
             // Back's swipe from this edge would take a slide on the strip. Android heeds at most [EXCLUSION_MAX] of an
             // edge's exclusions, less than the strip's height, so Back is kept off the band around the finger while one is
             // on it, else around the stop the list is at, where a finger mostly lands after a fling.
-            val band = minOf(height, EXCLUSION_MAX)
+            val band = minOf(maxHeight, EXCLUSION_MAX)
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
                     .offset {
                         val centre = if (held != null) fingerY else (STRIP_PAD + per * (current.coerceAtLeast(0) + 0.5f)).toPx()
-                        IntOffset(0, (top.toPx() + centre - band.toPx() / 2).roundToInt().coerceIn(top.roundToPx(), (top + height - band).roundToPx()))
+                        IntOffset(0, (centre - band.toPx() / 2).roundToInt().coerceIn(0, (maxHeight - band).roundToPx()))
                     }
                     .size(STRIP_WIDTH, band)
                     .systemGestureExclusion(),
@@ -520,7 +538,7 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, modifier
         held?.let { stop ->
             val land = landing(index.stops, stop)
             StripBubble(words[land].first, words[land].second, land, reduced, Modifier.align(Alignment.TopEnd)) {
-                val y = (top.toPx() + fingerY - BUBBLE.toPx() / 2).roundToInt().coerceIn(0, (maxHeight - BUBBLE).roundToPx().coerceAtLeast(0))
+                val y = (fingerY - BUBBLE.toPx() / 2).roundToInt().coerceIn(0, (maxHeight - BUBBLE).roundToPx().coerceAtLeast(0))
                 IntOffset(-(STRIP_WIDTH + BUBBLE_GAP).roundToPx(), y)
             }
         }
@@ -529,11 +547,11 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, modifier
 
 /**
  * The slim handle of a long list with no letters (its own order, or by plays or length): it shows while the list
- * scrolls and fades [HANDLE_REST_MS] after; a drag on it moves the list with the finger, the bubble saying which row is
- * at the top ("12 of 300"). TalkBack moves it as a slider.
+ * scrolls with its rows at the top ([atRows]), as the strip does, and fades [HANDLE_REST_MS] after; a drag on it moves
+ * the list with the finger, the bubble saying which row is at the top ("12 of 300"). TalkBack moves it as a slider.
  */
 @Composable
-private fun ListHandle(index: ListIndex, strip: StripList, after: Int, modifier: Modifier) {
+private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: Boolean, modifier: Modifier) {
     val reduced = LocalReducedMotion.current
     val brand = LocalBrandColors.current
     val colors = MaterialTheme.colorScheme
@@ -549,9 +567,10 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, modifier:
             awake = false
         }
     }
-    val alpha = animateFloatAsState(if (awake) 1f else 0f, motion(tween(if (awake) Motion.SHORT_MS else Motion.ARRIVE_MS), reduced), label = "handle")
+    val shows = dragging || (awake && atRows)
+    val alpha = animateFloatAsState(if (shows) 1f else 0f, motion(tween(if (shows) Motion.SHORT_MS else if (atRows) Motion.ARRIVE_MS else Motion.QUICK_MS), reduced), label = "handle")
     // As the strip's: touches and Back kept off for as long as it is drawn.
-    val drawn by remember { derivedStateOf { awake || alpha.value > 0f } }
+    val drawn by remember(shows) { derivedStateOf { shows || alpha.value > 0f } }
     val fraction by remember(strip) { derivedStateOf { handleFraction(strip.first(), strip.total(), strip.shown()) } }
     val row by remember(index, strip, after) { derivedStateOf { index.row(listItem(strip.first(), strip.total(), after, index.size)) + 1 } }
     // Read here, so TalkBack's words follow the list, as the strip's do.
@@ -679,12 +698,12 @@ private fun stopWords(stop: IndexStop): Pair<String, String?> = when (val mark =
 
 private const val MONTH_YEAR = DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_NO_MONTH_DAY or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_ABBREV_MONTH
 
-/** The strip's lane, the room each stop takes at most (the mockup's 21 px), and a stop's label: its size and the height it takes ([stopStep]). */
+/** The strip's lane, a stop's label (its size and the height it takes, [stopStep]) and the disc under the marked one. */
 private val STRIP_WIDTH = 26.dp
 private val STRIP_PAD = 8.dp
-private val STOP_HEIGHT = 21.dp
 private val STOP_TEXT = 10.5.dp
 private val STOP_LINE = 12.dp
+private val STOP_MARK = 18.dp
 
 /** How long the strip stays after the list stops and the finger is up. */
 private const val STRIP_REST_MS = 1200L

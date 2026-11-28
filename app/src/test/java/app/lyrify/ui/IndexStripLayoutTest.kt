@@ -125,11 +125,12 @@ class IndexStripLayoutTest {
         // A row goes to its own 8 dp margin.
         assertEquals(412f - 8f, compose.onAllNodesWithContentDescription("A made-up song 2", substring = true).onFirst().getBoundsInRoot().right.value, 1f)
 
-        // At rest: nothing drawn, no part of Back's edge taken, and a tap where the strip sits reaches the row under it.
+        // At rest: nothing drawn, no part of Back's edge taken, and a tap where the strip sits reaches the row under it (the
+        // middle of the third row, clear of its rounded corners).
         val strip = compose.onNodeWithContentDescription(stripWords).getBoundsInRoot()
         assertEquals("ink at rest", 0, ink(strip))
         assertEquals(emptyList<Rect>(), exclusions())
-        compose.onRoot().performTouchInput { click(Offset(strip.left.toPx() + 13.dp.toPx(), strip.top.toPx() + 120.dp.toPx())) }
+        compose.onRoot().performTouchInput { click(Offset(strip.left.toPx() + 13.dp.toPx(), 160.dp.toPx())) }
         compose.runOnIdle {
             assertEquals(1, opened.size)
             assertEquals(0, state.firstVisibleItemIndex)
@@ -199,7 +200,7 @@ class IndexStripLayoutTest {
         assertEquals(emptyList<Rect>(), exclusions())
         compose.mainClock.autoAdvance = true
         val before = opened.size
-        compose.onRoot().performTouchInput { click(Offset(strip.left.toPx() + 13.dp.toPx(), strip.top.toPx() + 120.dp.toPx())) }
+        compose.onRoot().performTouchInput { click(Offset(strip.left.toPx() + 13.dp.toPx(), 160.dp.toPx())) }
         compose.runOnIdle { assertEquals(before + 1, opened.size) }
     }
 
