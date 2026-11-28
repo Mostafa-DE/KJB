@@ -415,6 +415,23 @@ class QueuesTest {
     }
 
     @Test
+    fun `Undo after Shuffle was turned off since the remove puts the song back at its place in the order`() {
+        val on = playing(0).toggleShuffle(Random(7))
+        val removed = on.remove(on.currentId!!, on.current!!.items.first { it.song == album[3] }.uid)!!
+        val off = removed.book.toggleShuffle(Random(7))
+        assertEquals((1..6).map { "Harbour Glass $it" }, paths(off.putBack(removed.queueId, removed.item, removed.at, removed.unshuffledAt).current))
+    }
+
+    @Test
+    fun `Undo after Shuffle was turned on since the remove puts the song back where Shuffle off restores it`() {
+        val book = playing(0)
+        val removed = book.remove(book.currentId!!, book.current!!.items[3].uid)!!
+        val back = removed.book.toggleShuffle(Random(7)).let { on -> on.putBack(removed.queueId, removed.item, removed.at, removed.unshuffledAt) }
+        assertEquals(6, back.current!!.items.size)
+        assertEquals((1..6).map { "Harbour Glass $it" }, paths(back.toggleShuffle(Random(7)).current))
+    }
+
+    @Test
     fun `removing the last song takes the queue with it`() {
         val book = QueueBook().play(listOf(folder[0]), 0, folderSource, now = 1).book
         val removed = book.remove(book.currentId!!, book.current!!.items.single().uid)!!
