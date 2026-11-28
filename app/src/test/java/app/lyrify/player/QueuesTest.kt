@@ -404,6 +404,17 @@ class QueuesTest {
     }
 
     @Test
+    fun `Undo of a remove in a shuffled queue puts the song back in the order Shuffle off restores too`() {
+        val on = playing(0).toggleShuffle(Random(7))
+        val gone = on.current!!.items.first { it.song == album[3] }
+        val removed = on.remove(on.currentId!!, gone.uid)!!
+        val back = removed.book.putBack(removed.queueId, removed.item, removed.at, removed.unshuffledAt)
+        assertEquals(paths(on.current), paths(back.current))
+        // Shuffle off: the album's own order, the song at its own place again rather than at the end.
+        assertEquals((1..6).map { "Harbour Glass $it" }, paths(back.toggleShuffle(Random(7)).current))
+    }
+
+    @Test
     fun `removing the last song takes the queue with it`() {
         val book = QueueBook().play(listOf(folder[0]), 0, folderSource, now = 1).book
         val removed = book.remove(book.currentId!!, book.current!!.items.single().uid)!!

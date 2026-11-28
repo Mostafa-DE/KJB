@@ -83,7 +83,7 @@ data class Deleted(val book: QueueBook, val queue: Queue, val saved: Boolean, va
 data class Cleared(val book: QueueBook, val gone: List<Deleted>)
 
 /** [item] left queue [queueId] from [at]; [queueGone] when it was the last one and the queue went with it. */
-data class Removed(val book: QueueBook, val queueId: String, val item: QueueItem, val at: Int, val queueGone: Boolean)
+data class Removed(val book: QueueBook, val queueId: String, val item: QueueItem, val at: Int, val queueGone: Boolean, val unshuffledAt: Int? = null)
 
 /**
  * Every queue KJB keeps: the one playing ([currentId]), Recent (newest first, at most [MAX_RECENT]) and the kept queues
@@ -249,7 +249,7 @@ data class QueueBook(
     }
 
     /** Undo of a remove: [item] back at [at]; the song current since stays current. */
-    fun putBack(queueId: String, item: QueueItem, at: Int): QueueBook {
+    fun putBack(queueId: String, item: QueueItem, at: Int, unshuffledAt: Int? = null): QueueBook {
         val queue = queue(queueId) ?: return this
         if (queue.items.any { it.uid == item.uid }) return this
         val place = at.coerceIn(0, queue.items.size)
