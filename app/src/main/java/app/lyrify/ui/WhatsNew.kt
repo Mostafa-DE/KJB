@@ -65,17 +65,21 @@ data class WhatsNewCard(@StringRes val title: Int, @StringRes val text: Int, @Dr
 @Immutable
 data class Release(val versionCode: Int, val name: String, val cards: List<WhatsNewCard>)
 
-/** Every release's cards, the newest first. KJB 4.2 is versionCode 19 (4.1.0 is 18). */
+/**
+ * Every release's cards, the newest first. KJB 4.2 is versionCode 19 (4.1.0 is 18). Each card's art takes the app's own
+ * deep accents (Theme.kt), the mockup's hues: Camp's coral glow to the ticket's purple, a friend's blue to the ink violet,
+ * the story's teal sea, a friend's amber to coral, and a friend's violet to the ink violet.
+ */
 val RELEASES: List<Release> = listOf(
     Release(
         19,
         "4.2",
         listOf(
-            WhatsNewCard(R.string.whats_new_camp_title, R.string.whats_new_camp_text, R.drawable.ic_local_fire_department, listOf(OwnFaceColor), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_send_title, R.string.whats_new_send_text, R.drawable.ic_send, listOf(OwnFaceColor), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_mood_title, R.string.whats_new_mood_text, R.drawable.ic_graphic_eq, listOf(OwnFaceColor), TryIt.PLAYER),
-            WhatsNewCard(R.string.whats_new_built_title, R.string.whats_new_built_text, R.drawable.ic_explore, listOf(OwnFaceColor), TryIt.FOR_YOU),
-            WhatsNewCard(R.string.whats_new_lyrics_title, R.string.whats_new_lyrics_text, R.drawable.ic_lyrics, listOf(OwnFaceColor), TryIt.LYRICS),
+            WhatsNewCard(R.string.whats_new_camp_title, R.string.whats_new_camp_text, R.drawable.ic_local_fire_department, listOf(HuddleEmptyGlows[0], HuddleTicket[1]), TryIt.HUDDLE),
+            WhatsNewCard(R.string.whats_new_send_title, R.string.whats_new_send_text, R.drawable.ic_send, listOf(FriendColors[5], OwnFaceColor), TryIt.HUDDLE),
+            WhatsNewCard(R.string.whats_new_mood_title, R.string.whats_new_mood_text, R.drawable.ic_graphic_eq, listOf(StoryTeal[0], StoryTeal[2]), TryIt.PLAYER),
+            WhatsNewCard(R.string.whats_new_built_title, R.string.whats_new_built_text, R.drawable.ic_explore, listOf(FriendColors[3], FriendColors[0]), TryIt.FOR_YOU),
+            WhatsNewCard(R.string.whats_new_lyrics_title, R.string.whats_new_lyrics_text, R.drawable.ic_lyrics, listOf(FriendColors[2], OwnFaceColor), TryIt.LYRICS),
         ),
     ),
 )
@@ -194,9 +198,9 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(168.dp)
-                        .background(Brush.linearGradient(listOf(colors.primaryContainer, colors.tertiaryContainer)), RoundedCornerShape(24.dp)),
+                        .background(Brush.linearGradient(shown.art), RoundedCornerShape(24.dp)),
                 ) {
-                    Icon(painterResource(shown.icon), contentDescription = null, tint = colors.onPrimaryContainer, modifier = Modifier.size(64.dp))
+                    Icon(painterResource(shown.icon), contentDescription = null, tint = BrandLilac, modifier = Modifier.size(64.dp))
                 }
                 Text(stringResource(shown.title), style = display(22, 28, tracking = -0.01, weight = 650), modifier = Modifier.padding(top = 12.dp).semantics { heading() })
                 Text(stringResource(shown.text), style = body(15f, 22), color = colors.onSurfaceVariant)
