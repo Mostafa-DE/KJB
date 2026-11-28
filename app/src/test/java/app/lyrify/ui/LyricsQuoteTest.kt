@@ -139,17 +139,24 @@ class LyricsQuoteTest {
         compose.waitForIdle()
     }
 
-    @Test
-    fun quotesCardStaysOpenWithItsSongWhenTheNextSongsLyricsAreAnyKindUntilItIsClosed() {
-        var playing by mutableStateOf(ui(Kind.SYNCED))
+    private var playing by mutableStateOf<PlayerUi?>(null)
+
+    /** The player's lyrics panel for [first], then whatever [playing] is set to; "Birch Field" has no lyrics to be found. */
+    private fun setPanel(first: PlayerUi) {
+        playing = first
         val ledger = LedgerState(entries = mapOf(paths.getValue(Kind.NONE) to LedgerEntry(paths.getValue(Kind.NONE), "Birch Field", durationMs = 200_000, status = LyricsStatus.NOT_FOUND, updatedAt = 1)))
         compose.setContent {
             val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
             val lyrics = LyricsUi(ledger, PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
             CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalToasts provides remember { ToastState() }) {
-                LyrifyTheme { LyricsPanel(playing, enabled = true, onFlipBack = {}, onSeek = {}, onPlay = {}, onRoute = {}) }
+                LyrifyTheme { LyricsPanel(playing!!, enabled = true, onFlipBack = {}, onSeek = {}, onPlay = {}, onRoute = {}) }
             }
         }
+    }
+
+    @Test
+    fun quotesCardStaysOpenWithItsSongWhenTheNextSongsLyricsAreAnyKindUntilItIsClosed() {
+        setPanel(ui(Kind.SYNCED))
         for (from in listOf(Kind.SYNCED, Kind.PLAIN)) {
             for (to in Kind.entries.filter { it != from }) {
                 val step = "${from.name} to ${to.name}"
@@ -173,6 +180,18 @@ class LyricsQuoteTest {
                 compose.onNodeWithText(words(R.string.lyrics_quote)).assertDoesNotExist()
             }
         }
+    }
+
+    @Test
+    fun closingQuotesCardOnTheSameSongTakesAHeldSyncedLineBackToTheLinesThatFollowTheSong() {
+        // Grok review of fx12: the card closing is what ends the held line's text, now the card is the panel's.
+        setPanel(ui(Kind.SYNCED))
+        compose.waitUntil(5_000) { shows(Kind.SYNCED) }
+        quote(Kind.SYNCED)
+        compose.onNodeWithText(words(R.string.lyrics_quote)).assertExists()
+        compose.onNode(hasContentDescription("Close sheet")).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil(5_000) { textWith(firstLines.getValue(Kind.SYNCED)) == null }
+        compose.onNodeWithText(firstLines.getValue(Kind.SYNCED)).assertExists()
     }
 
     @Test

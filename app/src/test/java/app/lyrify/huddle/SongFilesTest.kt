@@ -804,6 +804,7 @@ class SongFilesTest {
             }
             assertTrue("their fetches stop", sources.all { it.failed })
             assertTrue(files.arriving.value.isEmpty())
+            assertEquals("the pill says nothing of them any more (fx12)", emptyMap<String, String>(), files.streaming.value)
             assertEquals(emptyList<String>(), receiver.dir.list().orEmpty().toList())
         } finally {
             scope.cancel()
