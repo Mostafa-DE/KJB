@@ -65,7 +65,7 @@ class SuggestionScreensTest {
         val screens = File("src/main/java/app/lyrify/ui/SuggestionScreens.kt").readText()
         // Built for you's For you tile: its Play and its Hide each hide it so, on a scope that outlives the tile.
         val shelf = screens.substringAfter("internal fun BuiltForYouShelf(").substringBefore("\n}\n")
-        val forYou = shelf.substringAfter("R.string.suggest_for_you)").substringBefore("ShelfTile(")
+        val forYou = shelf.substringAfter("R.string.suggest_for_you)").substringBefore("ShelfCard(")
         assertEquals(2, Regex("""hiddenTillTomorrow\(ZonedDateTime.now\(\)\)""").findAll(forYou).count())
         assertTrue(forYou.contains("playback.play(refs, 0, forYouSource)"))
         assertTrue(shelf.contains("val scope = LocalLifecycleOwner.current.lifecycleScope"))
@@ -88,7 +88,7 @@ class SuggestionScreensTest {
             SuggestionSettings().hiddenTillNextMix(LocalDate.of(2026, 11, 30), ZoneId.of("Asia/Amman")).weeklyHiddenUntil,
         )
         val shelf = File("src/main/java/app/lyrify/ui/SuggestionScreens.kt").readText().substringAfter("internal fun BuiltForYouShelf(").substringBefore("\n}\n")
-        val weekly = shelf.substringAfter("R.string.suggest_weekly)").substringBefore("ShelfTile(")
+        val weekly = shelf.substringAfter("R.string.suggest_weekly)").substringBefore("ShelfCard(")
         assertEquals(2, Regex("""hiddenTillNextMix\(""").findAll(weekly).count())
         // The Weekly mix shows only while it is on and not hidden; On Repeat always, counting up until it has 5 songs.
         assertTrue(shelf.contains("settings.weeklyMix && settings.weeklyHiddenUntil"))

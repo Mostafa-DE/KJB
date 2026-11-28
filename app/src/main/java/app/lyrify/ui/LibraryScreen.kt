@@ -311,7 +311,6 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
         // Huddle's friends and the newest card a friend sent, on the tab Library opens on (plan part 3).
         huddleFriends(LibraryTab.SONGS)
         item(key = "built for you", contentType = "built for you") { Box(rowMotion(reduced)) { BuiltForYouShelf(ui) } }
-        item(key = "favourites", contentType = "favourites") { Box(rowMotion(reduced)) { FavouritesRowView(ui, library) } }
         item(key = "header", contentType = "header") {
             Box(rowMotion(reduced)) { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, sort = songsOrder(settings), onSort = { sorting = true }) }
         }
@@ -360,14 +359,6 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
             }
         }
     }
-}
-
-/** Favourites, pinned at the top of Songs as the Queues row is on Playlists, scrolling with the list: its heart and songs. */
-@Composable
-private fun FavouritesRowView(ui: LibraryUi, library: Library) {
-    val nav = LocalNavigator.current
-    val row = favouritesRow(remember(library, ui.playlists) { library.listed(ui.playlists.favouriteSongs).size })
-    NavRow(stringResource(R.string.lib_favourites), row.line.text(), lead = { BuiltInTile(BuiltInList.FAVOURITES) }) { nav.open(row.page) }
 }
 
 /** The Songs tab's rows by heading: each heading, where its songs start in [songs], and its songs. */
@@ -772,16 +763,16 @@ private fun BuiltInRow(list: BuiltInList, count: Int) {
     NavRow(stringResource(list.words), pluralStringResource(R.plurals.lib_songs, count, count), lead = { BuiltInTile(list) }) { nav.open(Page.BuiltIn(list)) }
 }
 
-/** A Built for you list's tile: the heart on the brand's container for Favourites, an icon for the others. */
+/** A Built for you list's tile: the heart on the brand's container for Favourites, an icon for the others; [corner] as [Tile]'s. */
 @Composable
-internal fun BuiltInTile(list: BuiltInList, size: Dp = 48.dp) {
+internal fun BuiltInTile(list: BuiltInList, size: Dp = 48.dp, corner: Dp = if (size > 64.dp) 28.dp else 14.dp) {
     val brand = LocalBrandColors.current
     when (list) {
-        BuiltInList.FAVOURITES -> Tile(R.drawable.ic_favorite_fill, brand.highlightContainer, brand.highlight, size)
-        BuiltInList.MOST_PLAYED -> Tile(R.drawable.ic_bar_chart, size = size)
-        BuiltInList.RECENTLY_PLAYED -> Tile(R.drawable.ic_history, size = size)
-        BuiltInList.RECENTLY_ADDED -> Tile(R.drawable.ic_schedule, size = size)
-        BuiltInList.NOT_PLAYED -> Tile(R.drawable.ic_timer_off, size = size)
+        BuiltInList.FAVOURITES -> Tile(R.drawable.ic_favorite_fill, brand.highlightContainer, brand.highlight, size, corner)
+        BuiltInList.MOST_PLAYED -> Tile(R.drawable.ic_bar_chart, size = size, corner = corner)
+        BuiltInList.RECENTLY_PLAYED -> Tile(R.drawable.ic_history, size = size, corner = corner)
+        BuiltInList.RECENTLY_ADDED -> Tile(R.drawable.ic_schedule, size = size, corner = corner)
+        BuiltInList.NOT_PLAYED -> Tile(R.drawable.ic_timer_off, size = size, corner = corner)
     }
 }
 
@@ -888,7 +879,7 @@ internal fun LedgerSongs(query: SongQuery, onQuery: (SongQuery) -> Unit, reselec
 
 // The lists, as pure functions
 
-/** The row pinned at the top of Songs: how many favourite songs ("120 songs", or "None yet"), and the page it opens. */
+/** Favourites' card in Built for you, at the top of Songs: how many favourite songs ("120 songs", or "None yet"), and the page it opens. */
 data class FavouritesRow(val line: ToolLine, val page: Page)
 
 fun favouritesRow(songs: Int): FavouritesRow = FavouritesRow(

@@ -774,10 +774,11 @@ fun Tile(
     container: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     content: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     size: Dp = 48.dp,
+    corner: Dp = if (size > 64.dp) 28.dp else 14.dp,
 ) {
-    // The prototype's .tile48 (14 dp corners, a 24 dp icon) and its 200 dp hero (28 dp corners, a 72 dp icon).
+    // The prototype's .tile48 (14 dp corners, a 24 dp icon) and its 200 dp hero (28 dp corners, a 72 dp icon), unless a smaller tile says.
     val hero = size > 64.dp
-    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(size).clip(RoundedCornerShape(if (hero) 28.dp else 14.dp)).background(container)) {
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(size).clip(RoundedCornerShape(corner)).background(container)) {
         Icon(painterResource(icon), contentDescription = null, tint = content, modifier = Modifier.size(if (hero) size * 9 / 25 else size / 2))
     }
 }
@@ -806,7 +807,7 @@ fun MosaicTile(songs: List<SongRef>, size: Dp = 48.dp, corner: Dp = if (size > 6
     val covers = remember(songs) { mosaicCovers(songs) }
     val shape = RoundedCornerShape(corner)
     when (covers.size) {
-        0 -> Tile(R.drawable.ic_queue_music, size = size)
+        0 -> Tile(R.drawable.ic_queue_music, size = size, corner = corner)
         1 -> covers.single().let { SongCover(SongArt(it.path, it.mediaStoreId), size = size, shape = shape) }
         else -> Column(Modifier.size(size).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
             covers.chunked(2).forEach { pair ->
@@ -867,12 +868,15 @@ const val ALBUM_CARD_TAG: String = "album card"
 private val CardTitle = body(15f, 20, 500)
 private val CardLine = body(13f, 18)
 
-/** A section's title over a list, with its count and maybe "View all"; [top] dp above it (Built for you's less, fx5). */
+/**
+ * A section's title over a list, with its count and maybe "View all"; [top] dp above it (Built for you's less, fx5), at
+ * least [height] tall (Built for you's lower, fx7).
+ */
 @Composable
-fun ListHeading(title: String, count: Int? = null, top: Dp = 8.dp, onViewAll: (() -> Unit)? = null) {
+fun ListHeading(title: String, count: Int? = null, top: Dp = 8.dp, height: Dp = 48.dp, onViewAll: (() -> Unit)? = null) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = ScreenPadding, end = 4.dp, top = top),
+        modifier = Modifier.fillMaxWidth().heightIn(min = height).padding(start = ScreenPadding, end = 4.dp, top = top),
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         if (count != null) {
