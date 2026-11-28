@@ -33,13 +33,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +79,7 @@ import app.lyrify.player.PlayerUi
 import app.lyrify.settings.LibrarySettings
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -100,8 +101,9 @@ data class Quote(val words: String, val path: String, val title: String, val art
 
 /**
  * [lines] of the song [ui] plays as one selectable text in a scroll of its own, drawn with [style] and [align] and [gap]
- * under each line, inside [padding]: holding a word selects it with your phone's text menu, plus Quote and Copy all
- * lyrics ([entry], the song's ledger entry, finds the words as "As text" does). Not [enabled]: nothing to select (the
+ * under each line, inside [padding]: holding a word selects it with your phone's text menu, plus Quote (its card in
+ * [quote], the lyrics view's above its kinds of lyrics, fx12) and Copy all lyrics ([entry], the song's ledger entry, finds
+ * the words as "As text" does). Not [enabled]: nothing to select (the
  * panel turning away). The edges dissolve when [fade]s, as the synced lines' do. A [held] synced line opens where its
  * words showed, with the held word selected; then the text is done ([onDone]) once nothing is selected and no Quote is
  * open, on a tap, or when the next song's lyrics come. TalkBack: Quote and Copy all lyrics are actions of the text.
@@ -135,13 +137,14 @@ internal fun SelectableLyrics(
     val typeface by LocalFontFamilyResolver.current.resolveAsTypeface(style.fontFamily, style.fontWeight ?: FontWeight.Normal)
     val ink = MaterialTheme.colorScheme.onSurface.toArgb()
     val accent = LocalBrandColors.current.highlight
-    // One for the text's life: its menu, made once, sets it. The card keeps its song when the next one starts.
-    var quote by remember { mutableStateOf<Quote?>(null) }
     val done by rememberUpdatedState(onDone)
+    // Quote's card ([quote], the lyrics view's, so it outlives these lines; it keeps its song when the next one starts)
+    // closed: it ended the selection, and a held line's text is done with it.
+    LaunchedEffect(quote) { snapshotFlow { quote.value == null }.drop(1).collect { closed -> if (closed) done?.invoke() } }
     // The text menu's and TalkBack's Quote and Copy all lyrics, with the song shown now.
     val quoteSelected by rememberUpdatedState { text: TextView ->
         val from = minOf(text.selectionStart, text.selectionEnd).coerceAtLeast(0)
-        quoteOf(text.text.subSequence(from, maxOf(text.selectionStart, text.selectionEnd).coerceAtLeast(from)))?.also { quote = Quote(it, path, title, artist) } != null
+        quoteOf(text.text.subSequence(from, maxOf(text.selectionStart, text.selectionEnd).coerceAtLeast(from)))?.also { quote.value = Quote(it, path, title, artist) } != null
     }
     // The menu closing ends a held line's text, and this scope with it: started at once, the words are copied all the same.
     val copyAll by rememberUpdatedState {
@@ -192,7 +195,7 @@ internal fun SelectableLyrics(
                         // The selection is gone once the menu is (a tap elsewhere, Back, an item): a held line's text is done,
                         // unless Quote's card is open over it. Asked after the platform has cleared the selection.
                         override fun onDestroyActionMode(mode: ActionMode) {
-                            post { if (!hasSelection() && quote == null) done?.invoke() }
+                            post { if (!hasSelection() && quote.value == null) done?.invoke() }
                         }
                     }
                     ViewCompat.addAccessibilityAction(this, made.getString(R.string.lyrics_quote)) { view, _ -> quoteSelected(view as TextView) }
@@ -250,7 +253,7 @@ internal fun SelectableLyrics(
             val words = lines.joinToString("\n")
             if (text.text.toString() != words) {
                 // The next song's lyrics: a held line's text is done, after Quote's card if one is open over it.
-                if (held != null && text.text.isNotEmpty() && quote == null) scroll.post { done?.invoke() }
+                if (held != null && text.text.isNotEmpty() && quote.value == null) scroll.post { done?.invoke() }
                 val gapPx = with(density) { gap.roundToPx() }
                 val spans = SpannableString(words)
                 var start = 0
@@ -266,13 +269,6 @@ internal fun SelectableLyrics(
         },
         modifier = Modifier.fillMaxSize(),
     )
-    quote?.let {
-        QuoteSheet(it) {
-            quote = null
-            // Quote ended the selection: a held line's text is done with it.
-            done?.invoke()
-        }
-    }
 }
 
 /** Room under a line's last row ([px]), as the separate lines of the lyrics views have between them. */
@@ -298,7 +294,7 @@ private const val KJB_ITEMS_ORDER = 50
  * the song's cover, title and artist, and "Made with KJB"; drawn here as it is shared, with Share under it.
  */
 @Composable
-private fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) {
+internal fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current

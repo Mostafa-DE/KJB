@@ -1853,6 +1853,7 @@ internal fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit,
             CoverChip(ui, Modifier.align(Alignment.BottomEnd).padding(10.dp), enabled, onFlipBack)
         }
     }
+    quote.value?.let { QuoteSheet(it) { quote.value = null } }
 }
 
 /** The panel's state: the brand glyph (sweeping while lyrics are being found), [title], and Search when there is an [action]. */

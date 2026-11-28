@@ -162,8 +162,9 @@ fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boo
     view.phase == CampPhase.HOSTING -> campCount(view, huddle)
     view.waiting -> CampSync.Waiting
     view.filling -> CampSync.Filling
-    missing -> CampSync.Getting
+    missing && !streams -> CampSync.Getting
     view.weak -> CampSync.Weak
+    streams -> CampSync.Streaming
     else -> CampSync.InSync
 }
 
@@ -274,12 +275,13 @@ fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef?
 
 /**
  * Why [playing] has no own copy yet ([campOwnSong] null), for the Camp's heart and More and the cover's double tap: its
- * download still to come, or (failed, expired, no room) a song this phone will not keep.
+ * download still to come, or (failed, expired, no room, or [streaming] only on a phone almost full) a song this phone will
+ * not keep.
  */
 @StringRes
 fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streaming: Map<String, String>): Int = when (incoming[playing.path.substringAfter("://")]?.stage) {
     FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM -> R.string.camp_not_saved
-    else -> R.string.camp_wait_download
+    else -> if (playing.path.substringAfter("://") in streaming) R.string.camp_not_saved else R.string.camp_wait_download
 }
 
 /**

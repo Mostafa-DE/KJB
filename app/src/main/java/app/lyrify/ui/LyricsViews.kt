@@ -754,6 +754,7 @@ fun FullLyricsView() {
         }
     }
     sheet?.let { PlayerLyricsSheet(it, ui) { sheet = null } }
+    quote.value?.let { QuoteSheet(it) { quote.value = null } }
 }
 
 /** The cover, blurred and faded, behind a full-screen view. */

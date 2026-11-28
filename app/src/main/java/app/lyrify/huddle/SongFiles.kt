@@ -1119,6 +1119,7 @@ class SongFiles(
         if (!keep) {
             val arrival = Arrival(File(dir, file.fileId), file.size, keep = false, waitMs = waitMs, window = windowRecords)
             if (streams.putIfAbsent(file.fileId, file to arrival) != null) return
+            _streaming.update { it + (file.fileId to file.hash) }
             scope.launch {
                 // A network gone a while: tried again till the Camp lets the song go.
                 while (pull(file, arrival) {} == Pulled.RETRY && !arrival.failed) delay(retryMs.last())
@@ -1155,6 +1156,7 @@ class SongFiles(
     override fun played(hash: String) {
         streams.entries.filter { it.value.first.hash == hash }.forEach { (fileId, stream) ->
             streams.remove(fileId)
+            _streaming.update { it - fileId }
             _arriving.update { it - "$SCHEME://$fileId" }
             // Its fetch stops too.
             stream.second.failed = true
