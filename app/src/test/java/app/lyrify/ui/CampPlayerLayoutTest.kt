@@ -135,6 +135,26 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun theFacesGiveWayBeforeTheTitleOrThePillIsCut() {
+        // The lead on r4: at 360 dp, font 1.5, six guests showed "Your C..." and "Live · 7 in ..." beside four faces and +2.
+        compose.setContent {
+            Shell(1.5f) {
+                Box(Modifier.width(360.dp)) {
+                    CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(7), compose.activity.getString(R.string.camp_control_you), "", faces(6), onClose = {}, onSettings = {})
+                }
+            }
+        }
+        for (words in listOf(compose.activity.getString(R.string.camp_yours), compose.activity.getString(R.string.camp_sync_live, 7))) {
+            val results = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+            assertFalse("\"$words\" is cut", results.single().isLineEllipsized(0))
+        }
+        // The faces are still there, fewer, with TalkBack naming all six.
+        val stack = compose.onNodeWithTag(CAMP_FACES_TAG).fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString()
+        for (name in names) assertTrue("$name in \"$stack\"", name in stack)
+    }
+
+    @Test
     fun theCampBarShowsWhoCanChangeSongsWholeOrNotAtAll() {
         // The lead on r3: "Only you can c..." cut mid-word reads worse than no phrase; TalkBack and Camp settings keep it.
         var shown by mutableStateOf(360.dp to 6)
