@@ -243,6 +243,31 @@ class SongFilesTest {
     }
 
     @Test
+    fun `back in KJB, a song file still under way is queued again at once, so a save that waited for All files access goes on`() = runTest {
+        // fx8, the trace's cause 4: without All files access the save is retried, at WorkManager's backoff of up to 5 h.
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(16).nextBytes(300_000), backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        receiver.phone.saveFails = true
+        assertEquals(FileStep.RETRY, files.receive(fileId))
+        receiver.phone.receives.clear()
+        receiver.phone.wifiOnly = true
+
+        files.resume()
+        assertEquals(listOf(fileId to true), receiver.phone.receives)
+        // Saved: nothing left to queue.
+        receiver.phone.saveFails = false
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        receiver.phone.receives.clear()
+        files.resume()
+        assertTrue(receiver.phone.receives.isEmpty())
+        // KJB asks on every return to the app, as it does for Downloads.
+        assertTrue(File("src/main/java/app/lyrify/ui/MainActivity.kt").readText().contains("scope.launch { HuddleGraph.files(context).resume() }"))
+    }
+
+    @Test
     fun `an upload stopped half way sends only the parts the server lacks`() = runTest {
         val bytes = Random(5).nextBytes(4 * Messages.FILE_PART_BYTES.toInt())
         val server = FakeFiles { 1_000L }

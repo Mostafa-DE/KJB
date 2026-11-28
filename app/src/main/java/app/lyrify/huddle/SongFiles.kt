@@ -626,6 +626,8 @@ class SongFiles(
         book.incoming.filter { it.stage in UNDER_WAY && it.friendId != null }.forEach { phone.receiveLater(it.fileId, wifiOnly) }
     }
 
+    suspend fun resume() {}
+
     /**
      * Sends [song]'s file to [friendIds] with [note] (for the Camp [campId], or none): the friends below level 2 get the
      * song's card alone at once; the others theirs once the upload is done, or at once for a Camp.
