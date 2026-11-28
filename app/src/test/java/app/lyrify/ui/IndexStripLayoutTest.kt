@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -48,6 +49,8 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -206,6 +209,156 @@ class IndexStripLayoutTest {
         val before = opened.size
         compose.onRoot().performTouchInput { click(Offset(strip.left.toPx() + 13.dp.toPx(), 160.dp.toPx())) }
         compose.runOnIdle { assertEquals(before + 1, opened.size) }
+    }
+
+    @Test
+    fun theStripNeverShowsAtRestOrWhileTheAppMovesTheListAndTheMoreUnderItTakesTaps() {
+        // The owner's r8: near the top of Songs the strip sat over the rows' "⋯", and a tap meant for one moved the list.
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+        // Opened with the rows at the top, as a page coming back to its place is.
+        val state = LazyListState(firstVisibleItemIndex = 2)
+        lateinit var sheets: SongSheets
+        lateinit var scope: CoroutineScope
+        backEdges(32.dp)
+        compose.setContent {
+            scope = rememberCoroutineScope()
+            Shell {
+                val index = remember { listIndex(songs) { IndexKey.Name(it.title) } }
+                SongListFrame(ui, songs, QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }, state = state, index = index) { list ->
+                    sheets = list.sheets
+                    item(key = "tiles") { Box(Modifier.fillMaxWidth().height(120.dp).testTag(TILES)) }
+                    item(key = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, sort = "Title") }
+                    songRows(list)
+                }
+            }
+        }
+        compose.waitForIdle()
+        val strip = compose.onNodeWithContentDescription(stripWords).getBoundsInRoot()
+        // Its last 4 dp, past the rows' own margin: drawn on only by the strip's panel.
+        val edge = DpRect(strip.right - 4.dp, strip.top, strip.right, strip.bottom)
+        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(3_000)
+        assertEquals("ink on opening", 0, ink(edge))
+        assertEquals(emptyList<Rect>(), exclusions())
+        // A tap on the third row's "⋯", on its part nearest the edge, where the strip's panel sits once shown.
+        val more = compose.onNodeWithContentDescription(compose.activity.getString(R.string.lib_more_for, "A made-up song 3")).getBoundsInRoot()
+        compose.onRoot().performTouchInput { click(Offset(412.dp.toPx() - 8.dp.toPx(), ((more.top + more.bottom) / 2).toPx())) }
+        compose.mainClock.advanceTimeBy(100)
+        compose.runOnIdle {
+            assertEquals(OpenSheet.Menu(songs[2].ref), sheets.open)
+            assertEquals(2, state.firstVisibleItemIndex)
+            sheets.close()
+        }
+        compose.mainClock.advanceTimeBy(500)
+
+        // The app moving the list (back to the top, a new order, a page coming back) never shows it: only a finger does.
+        val m = songs.indexOfFirst { it.title == "M made-up song 1" }
+        compose.runOnIdle { scope.launch { state.animateScrollToItem(m + 2) } }
+        val seen = (1..12).map {
+            compose.mainClock.advanceTimeBy(50)
+            ink(edge)
+        }
+        assertEquals("ink while the app moves the list", List(12) { 0 }, seen)
+        assertEquals(m + 2, state.firstVisibleItemIndex)
+        assertEquals(emptyList<Rect>(), exclusions())
+        compose.mainClock.advanceTimeBy(200)
+        assertEquals("ink after the app moved the list", 0, ink(edge))
+        val there = compose.onNodeWithContentDescription(compose.activity.getString(R.string.lib_more_for, "M made-up song 3")).getBoundsInRoot()
+        compose.onRoot().performTouchInput { click(Offset(412.dp.toPx() - 8.dp.toPx(), ((there.top + there.bottom) / 2).toPx())) }
+        compose.mainClock.advanceTimeBy(100)
+        compose.runOnIdle {
+            assertEquals(OpenSheet.Menu(songs[m + 2].ref), sheets.open)
+            assertEquals(m + 2, state.firstVisibleItemIndex)
+            sheets.close()
+        }
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun aFingerOnTheListShowsTheStripItHidesASecondAfterTheListStopsAndTheMoreThenTakesTaps() {
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+        val state = LazyListState(firstVisibleItemIndex = 2)
+        lateinit var sheets: SongSheets
+        backEdges(32.dp)
+        compose.setContent {
+            Shell {
+                val index = remember { listIndex(songs) { IndexKey.Name(it.title) } }
+                SongListFrame(ui, songs, QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }, state = state, index = index) { list ->
+                    sheets = list.sheets
+                    item(key = "tiles") { Box(Modifier.fillMaxWidth().height(120.dp).testTag(TILES)) }
+                    item(key = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, sort = "Title") }
+                    songRows(list)
+                }
+            }
+        }
+        compose.waitForIdle()
+        val strip = compose.onNodeWithContentDescription(stripWords).getBoundsInRoot()
+        // Its last 4 dp, past the rows' own margin: drawn on only by the strip's panel.
+        val edge = DpRect(strip.right - 4.dp, strip.top, strip.right, strip.bottom)
+        compose.mainClock.autoAdvance = false
+        // A finger drags the list and holds still, so it stops with no fling when the finger lifts.
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            repeat(4) { moveBy(Offset(0f, -20.dp.toPx())) }
+        }
+        compose.mainClock.advanceTimeBy(500)
+        assertTrue("ink while the list is dragged", ink(edge) > 40)
+        assertEquals(1, exclusions().size)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(200)
+        assertTrue("ink just after", ink(edge) > 40)
+
+        // Shown, it takes no more than its panel: the part of a "⋯" left of it still opens the song's menu.
+        val first = state.firstVisibleItemIndex
+        val row = state.layoutInfo.visibleItemsInfo[2].index - 2
+        val more = compose.onNodeWithContentDescription(compose.activity.getString(R.string.lib_more_for, songs[row].title)).getBoundsInRoot()
+        assertTrue("$more under $strip", more.right > strip.left)
+        compose.onRoot().performTouchInput { click(Offset(strip.left.toPx() - 6.dp.toPx(), ((more.top + more.bottom) / 2).toPx())) }
+        compose.mainClock.advanceTimeBy(100)
+        compose.runOnIdle {
+            assertEquals(OpenSheet.Menu(songs[row].ref), sheets.open)
+            assertEquals(first, state.firstVisibleItemIndex)
+            sheets.close()
+        }
+
+        // A second after the list stopped it fades out; then it takes no touch and keeps no part of Back's edge, and the
+        // "⋯" under where it was opens the song's menu.
+        compose.mainClock.advanceTimeBy(1_000 + 280 + 40 - 300)
+        assertEquals("ink a second after the list stopped", 0, ink(edge))
+        assertEquals(emptyList<Rect>(), exclusions())
+        compose.onRoot().performTouchInput { click(Offset(412.dp.toPx() - 8.dp.toPx(), ((more.top + more.bottom) / 2).toPx())) }
+        compose.mainClock.advanceTimeBy(100)
+        compose.runOnIdle {
+            assertEquals(OpenSheet.Menu(songs[row].ref), sheets.open)
+            assertEquals(first, state.firstVisibleItemIndex)
+            sheets.close()
+        }
+        compose.mainClock.advanceTimeBy(500)
+
+        // Shown again by a finger on the list, a slide on the strip still jumps letter by letter, and it stays 1.2 s
+        // after the finger leaves it.
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            moveBy(Offset(0f, -40.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(300)
+        val per = ((strip.bottom - strip.top).value - 16f) / 27
+        val fingerY = strip.top.value + 8f + per * 6.5f
+        compose.onRoot().performTouchInput { down(Offset(strip.left.toPx() + 13.dp.toPx(), fingerY.dp.toPx())) }
+        compose.mainClock.advanceTimeBy(300)
+        assertEquals("song ${songs.first { it.title == "F made-up song 1" }.path}", state.layoutInfo.visibleItemsInfo.first().key)
+        compose.onRoot().performTouchInput { moveBy(Offset(0f, (per * 15).dp.toPx())) }
+        compose.mainClock.advanceTimeBy(200)
+        assertEquals("song ${songs.first { it.title == "U made-up song 1" }.path}", state.layoutInfo.visibleItemsInfo.first().key)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(1_100)
+        assertTrue("ink 1.1 s after the finger left the strip", ink(edge) > 40)
+        compose.mainClock.advanceTimeBy(100 + 280 + 40)
+        assertEquals("ink once faded", 0, ink(edge))
+        assertEquals(emptyList<Rect>(), exclusions())
+        compose.mainClock.autoAdvance = true
     }
 
     @Test
