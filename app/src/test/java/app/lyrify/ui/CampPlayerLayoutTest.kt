@@ -1,6 +1,18 @@
 package app.lyrify.ui
 
 import androidx.activity.ComponentActivity
+import android.os.Looper
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import app.lyrify.huddle.Camp
+import app.lyrify.huddle.HuddleGraph
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.After
+import org.robolectric.Shadows.shadowOf
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
@@ -77,7 +89,9 @@ import org.robolectric.annotation.GraphicsMode
  * cover was a small tile under it and "Lyrics" broke into "Lyri / cs"), the player's chrome in a Camp takes no more
  * height than outside one so the cover keeps its size, the Lyrics chip stays on one line, the heart and Add to are back
  * for the host and a member (on the member's own copy, waiting while a song file still arrives), and a member is told
- * once that Camp songs come to their phone. Made-up names only.
+ * once that Camp songs come to their phone. Since fx10 (the owner's 4.2 r7) the Camp's player is the player's own layout:
+ * its header in the top bar's slot, its row icons only, so the cover and everything under it sit where they do out of a
+ * Camp; and the queue's handle is the dash alone. Made-up names only.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -106,6 +120,10 @@ class CampPlayerLayoutTest {
     }
 
     private val own = "/storage/emulated/0/Music/Made up/Paper Lantern.mp3"
+
+    private val songs = listOf(TITLE, NEXT, "Cedar Moss.mp3").map { SongRef("/storage/emulated/0/Music/Made up/$it") }
+
+    private var fontScale by mutableStateOf(1f)
 
     @Test
     fun theCampHeaderIsOneBarOfAtMost64DpWithOneOrSixGuestsAtFontOneAndOneAndAHalf() {
@@ -236,10 +254,10 @@ class CampPlayerLayoutTest {
         val order = listOf(activity.getString(R.string.camp_end), activity.getString(R.string.player_queue), activity.getString(R.string.lib_favourite_song), activity.getString(R.string.camp_add_song), activity.getString(R.string.player_more))
         val lefts = order.map { words -> compose.onNode(hasText(words) or hasContentDescription(words)).getBoundsInRoot().left }
         assertEquals(lefts.sorted(), lefts)
-                compose.onNodeWithContentDescription(activity.getString(R.string.lib_favourite_song)).performClick()
+        compose.onNodeWithContentDescription(activity.getString(R.string.lib_favourite_song)).performClick()
         compose.waitUntil(10_000) { runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == own } }
         compose.onNodeWithContentDescription(activity.getString(R.string.player_more)).performClick()
-        compose.onNodeWithText(activity.getString(R.string.camp_end)).performClick()
+        compose.onNodeWithContentDescription(activity.getString(R.string.camp_end)).performClick()
         compose.runOnIdle {
             assertEquals(own, more?.path)
             assertEquals(1, ended)
@@ -252,7 +270,7 @@ class CampPlayerLayoutTest {
         var playing by mutableStateOf(own)
         compose.setContent { Shell(1f) { CampRow(member, ui(playing), onQueue = {}, onLibrary = {}, onMore = { more = it }, onEnd = { error("a member has no End") }) } }
         val activity = compose.activity
-        compose.onNodeWithText(activity.getString(R.string.camp_leave)).assertExists()
+        compose.onNodeWithContentDescription(activity.getString(R.string.camp_leave)).assertExists()
         // Their own copy: as the host's.
         compose.onNodeWithContentDescription(activity.getString(R.string.player_more)).performClick()
         compose.runOnIdle { assertEquals(own, more?.path) }
@@ -264,7 +282,7 @@ class CampPlayerLayoutTest {
         assertEquals("the heart and More", 2, compose.onAllNodes(hasContentDescription(wait) and hasClickAction()).fetchSemanticsNodes().size)
         compose.onAllNodes(hasContentDescription(wait)).onFirst().performClick()
         compose.waitUntil(5_000) { toasts.current?.toast?.text == wait }
-        compose.onNodeWithText(activity.getString(R.string.lib_more)).performClick()
+        compose.onAllNodes(hasContentDescription(wait))[1].performClick()
         compose.runOnIdle { assertNull(more) }
         assertFalse(runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == playing })
     }
@@ -350,6 +368,133 @@ class CampPlayerLayoutTest {
         compose.waitUntil(10_000) { runBlocking { Lyrify.settings(compose.activity).settings.first() }.huddle.joinNoteSeen }
     }
 
+    @Test
+    fun theCampRowIsIconsOnlyEachAsLargeAndAsHighAsThePlayersSecondRow() {
+        val ui = ui(own)
+        val connection = PlayerGraph.connection(compose.activity)
+        compose.setContent {
+            Shell(1f) {
+                Column(Modifier.width(312.dp)) {
+                    Box(Modifier.testTag(CAMP)) { CampRow(hosting, ui, onQueue = {}, onLibrary = {}, onMore = {}, onEnd = {}) }
+                    Box(Modifier.testTag(NORMAL)) { SecondaryRow(ui, connection, onQueue = {}, onLibrary = {}) }
+                }
+            }
+        }
+        val activity = compose.activity
+        // The owner's 4.2 r7: End, Queue, Add song and More had words under them, the heart none, so it sat higher.
+        assertTrue(compose.onAllNodes(hasAnyAncestor(hasTestTag(CAMP)) and hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        val row = compose.onNodeWithTag(CAMP).getBoundsInRoot()
+        val buttons = listOf(R.string.camp_end, R.string.player_queue, R.string.lib_favourite_song, R.string.camp_add_song, R.string.player_more).map { words ->
+            compose.onNode(hasAnyAncestor(hasTestTag(CAMP)) and hasContentDescription(activity.getString(words))).getBoundsInRoot()
+        }
+        val normalRow = compose.onNodeWithTag(NORMAL).getBoundsInRoot()
+        val heart = compose.onNode(hasAnyAncestor(hasTestTag(NORMAL)) and hasContentDescription(activity.getString(R.string.lib_favourite_song))).getBoundsInRoot()
+        assertEquals("the rows' heights", (normalRow.bottom - normalRow.top).value, (row.bottom - row.top).value, 0.5f)
+        for (button in buttons) {
+            assertEquals("a button's top in its row", (heart.top - normalRow.top).value, (button.top - row.top).value, 0.5f)
+            assertEquals("a button's width", (heart.right - heart.left).value, (button.right - button.left).value, 0.5f)
+            assertEquals("a button's height", (heart.bottom - heart.top).value, (button.bottom - button.top).value, 0.5f)
+        }
+    }
+
+    @Test
+    fun theQueueHandleIsTheDashAloneOpensTheQueueByTapOrSwipeUpAndTellsTalkBackTheNextSong() {
+        player()
+        for (view in listOf(CampView(), hosting)) {
+            camp(view)
+            val activity = compose.activity
+            // The owner's 4.2 r7: no "^ Next: <song>" under the dash, in a Camp or out of one.
+            for (words in listOf("Next:", NEXT)) assertTrue(words, compose.onAllNodes(hasText(words, substring = true), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+            // TalkBack still hears which song comes next.
+            val handle = compose.onNodeWithContentDescription(activity.getString(R.string.player_next_open, NEXT))
+            val shown = handle.getBoundsInRoot()
+            assertTrue("the handle is ${shown.bottom - shown.top} tall", shown.bottom - shown.top < 26.dp)
+            // Thinner to see, still 48 dp to touch, across the player.
+            val density = activity.resources.displayMetrics.density
+            val touch = handle.fetchSemanticsNode().touchBoundsInRoot
+            assertTrue("the handle is ${touch.height / density} dp tall to touch", touch.height >= 48 * density - 0.5f)
+            val bar = compose.onNodeWithContentDescription(activity.getString(R.string.player_position)).getBoundsInRoot()
+            assertEquals((bar.right - bar.left).value, touch.width / density, 1f)
+            // A tap opens the queue; so does a swipe up from it.
+            handle.performClick()
+            compose.waitForIdle()
+            queuePane().assertExists().performSemanticsAction(SemanticsActions.Dismiss)
+            compose.waitForIdle()
+            queuePane().assertDoesNotExist()
+            handle.performTouchInput {
+                down(center)
+                repeat(10) { moveBy(Offset(0f, -40.dp.toPx())) }
+                up()
+            }
+            compose.waitForIdle()
+            queuePane().assertExists().performSemanticsAction(SemanticsActions.Dismiss)
+            compose.waitForIdle()
+        }
+    }
+
+    @Test
+    fun inACampTheCoverTitleBarAndRowsAreWhereTheyAreOutOfOneAt360() = sameInACampAndOut()
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun inACampTheCoverTitleBarAndRowsAreWhereTheyAreOutOfOneAt412() = sameInACampAndOut()
+
+    /**
+     * The real player, out of a Camp and in the one hosted here, with the same song: the cover's size and place, the
+     * title's, the progress bar's, Play's and the second row's heart are the same within 1 dp (the owner's 4.2 r7: in a
+     * Camp the cover was wider and everything under it sat elsewhere), at font 1 and 1.5. End still asks first.
+     */
+    private fun sameInACampAndOut() {
+        player()
+        val activity = compose.activity
+        for (scale in listOf(1f, 1.5f)) {
+            fontScale = scale
+            val places = listOf(CampView(), hosting).map { view ->
+                camp(view)
+                listOf(
+                    compose.onNodeWithContentDescription(activity.getString(R.string.player_cover, TITLE)),
+                    compose.onNodeWithText(TITLE),
+                    compose.onNodeWithContentDescription(activity.getString(R.string.player_position)),
+                    compose.onNodeWithContentDescription(activity.getString(R.string.player_play)),
+                    compose.onNodeWithContentDescription(activity.getString(R.string.lib_favourite_song)),
+                ).map { it.getBoundsInRoot() }
+            }
+            places[0].zip(places[1]).forEachIndexed { at, (out, inCamp) ->
+                for ((side, a, b) in listOf(Triple("top", out.top, inCamp.top), Triple("left", out.left, inCamp.left), Triple("width", out.right - out.left, inCamp.right - inCamp.left), Triple("height", out.bottom - out.top, inCamp.bottom - inCamp.top))) {
+                    assertEquals("${PARTS[at]}'s $side at font $scale: out of a Camp $a, in one $b", a.value, b.value, 1f)
+                }
+            }
+        }
+        compose.onNodeWithContentDescription(activity.getString(R.string.camp_end)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(activity.getString(R.string.camp_end_title)).assertExists()
+    }
+
+    /** The real player with [songs] playing from the first, at [fontScale]. */
+    private fun player() {
+        val core = PlayerGraph.core(compose.activity)
+        // The queues are read off the main thread, and handed back through the main looper (QueueUndoTest).
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            core.ready.value
+        }
+        compose.runOnUiThread { core.change { QueueBook().play(songs, 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book } }
+        compose.setContent { Shell(fontScale) { key(fontScale) { PlayerView() } } }
+        compose.waitForIdle()
+    }
+
+    /** The app's Camp as this phone sees it, set as its own changes set it: the Camp lives on past the test, so it ends out of one. */
+    @Suppress("UNCHECKED_CAST")
+    private fun camp(view: CampView) {
+        (Camp::class.java.getDeclaredField("_view").apply { isAccessible = true }.get(HuddleGraph.camp(compose.activity)) as MutableStateFlow<CampView>).value = view
+        compose.waitForIdle()
+    }
+
+    @After
+    fun outOfTheCamp() = camp(CampView())
+
+    private fun queuePane() = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, compose.activity.getString(R.string.queue_title)))
+
     @Composable
     private fun Shell(fontScale: Float, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
@@ -363,5 +508,9 @@ class CampPlayerLayoutTest {
         const val BAND = "band"
         const val CAMP = "camp"
         const val NORMAL = "normal"
+        // A file the library does not know is named by its file's name (shownTitle).
+        const val TITLE = "Amber Lantern.mp3"
+        const val NEXT = "Birch Harbour.mp3"
+        val PARTS = listOf("the cover", "the title", "the progress bar", "Play", "the heart")
     }
 }
