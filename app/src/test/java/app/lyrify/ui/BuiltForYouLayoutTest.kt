@@ -21,7 +21,9 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -128,6 +130,8 @@ class BuiltForYouLayoutTest {
         val ui = LibraryUi(LibraryState.Ready(Library.of(songs, weeklyOn)), weeklyOn, PlaylistsState(favouriteSongs = songs.take(3).map { it.ref }), queues = emptyList(), ledger = LedgerState())
         compose.setContent { Shell { BuiltForYouShelf(ui) } }
         compose.waitUntil(10_000) { cardShown("Weekly mix") && cardShown("On Repeat") && cardShown("Favourites") }
+        // Favourites shows first and slides along as the mixes come in before it: read the places once it has.
+        compose.waitForIdle()
         val (weekly, repeat, favourites) = listOf("Weekly mix", "On Repeat", "Favourites").map(::card)
         assertEquals(16f, weekly.left.value, 1f)
         assertEquals(listOf(weekly.right.value + 12f, repeat.right.value + 12f), listOf(repeat.left.value, favourites.left.value))
@@ -172,6 +176,40 @@ class BuiltForYouLayoutTest {
             listOf(compose.activity.getString(R.string.insights_play_song, "Made-up mix"), compose.activity.getString(R.string.suggest_hide)),
             card.config[SemanticsActions.CustomActions].map { it.label },
         )
+    }
+
+    @Test
+    fun aLongPressOnTheCoverOffersHideAsOnTheRestOfTheCardAndPlaysNothing() {
+        var plays = 0
+        compose.setContent {
+            Shell {
+                LazyRow {
+                    item { ShelfCard("Made-up mix", "Every morning", onOpen = {}, onPlay = { plays++ }, onHide = {}) { MosaicTile(songs.take(4).map { it.ref }) } }
+                }
+            }
+        }
+        val cover = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).fetchSemanticsNode().touchBoundsInRoot
+        compose.onRoot().performTouchInput { longClick(cover.center) }
+        compose.waitForIdle()
+        // Play would hide For you's and the Weekly mix's card for the day: a long press is Hide's, wherever it lands.
+        compose.runOnIdle { assertEquals(0, plays) }
+        compose.onNodeWithText(compose.activity.getString(R.string.suggest_hide)).assertExists()
+    }
+
+    @Test
+    fun atFontTwoTheCoverStays48DpWithItsNewPillAndPlayOnIt() {
+        compose.setContent {
+            Shell {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                    LazyRow {
+                        item { ShelfCard("Made-up mix", "20 new songs", new = true, onOpen = {}, onPlay = {}) { MosaicTile(songs.take(4).map { it.ref }) } }
+                    }
+                }
+            }
+        }
+        // The cover's words keep their size as a cover's picture does; the card's title and line grow instead.
+        val cover = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).getBoundsInRoot()
+        assertEquals(listOf(48f, 48f), listOf((cover.right - cover.left).value, (cover.bottom - cover.top).value))
     }
 
     @Test
