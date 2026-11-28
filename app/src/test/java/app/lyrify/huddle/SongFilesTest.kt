@@ -811,6 +811,45 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a Camp song that only streams is told apart till the Camp moves past it, and a later one with room downloads as usual`() = runBlocking {
+        // fx12: a full disk's stream had no entry anywhere the player could see, so it said the song was downloading.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val camp = "k".repeat(22)
+            val (streamed, kept) = listOf(17, 18).map { seed ->
+                val sender = Side("sender-$seed", server, listOf(wren))
+                val song = sender.song(Random(seed).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99))
+                sender.phone.library += song
+                sender.files(scope).send(song.ref, listOf(wren.id), campId = camp)
+                sender.friends.cards.single().second.file!!.also { sender.files(scope).upload(it.fileId) }
+            }
+
+            val receiver = Side("receiver", server, listOf(juniper))
+            receiver.phone.room = false
+            val files = receiver.files(scope, windowRecords = 8)
+            files.fetch(streamed, keep = files.room(streamed.size))
+            assertEquals(mapOf(streamed.fileId to streamed.hash), files.streaming.value)
+            assertNull("never in the book", files.incoming.value[streamed.fileId])
+
+            // Room again: the next song downloads and is saved as any Camp song; the one streaming is not saved after all.
+            receiver.phone.room = true
+            files.fetch(kept, keep = files.room(kept.size))
+            withTimeout(5_000) {
+                while (files.incoming.value[kept.fileId]?.stage != FileStage.SAVED) kotlinx.coroutines.delay(10)
+            }
+            assertEquals(mapOf(streamed.fileId to streamed.hash), files.streaming.value)
+            assertEquals(1, receiver.phone.saves.size)
+            assertNull(files.incoming.value[streamed.fileId])
+
+            files.played(streamed.hash)
+            assertEquals(emptyMap<String, String>(), files.streaming.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `the player reads a partial file, waiting for a record it lacks and asking for it first`() {
         val bytes = Random(14).nextBytes(4 * FileSeal.RECORD_BYTES + 10)
         val part = File(folder.newFolder("arrival"), "x.mp3")

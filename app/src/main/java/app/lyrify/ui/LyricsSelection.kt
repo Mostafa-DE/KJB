@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,7 +96,7 @@ import kotlinx.coroutines.withContext
 internal data class HeldLine(val line: Int, val top: Int, val finger: Offset?)
 
 /** Quote's [words] with the song they are from: its file ([path], the cover), [title] and [artist]. */
-private data class Quote(val words: String, val path: String, val title: String, val artist: String?)
+data class Quote(val words: String, val path: String, val title: String, val artist: String?)
 
 /**
  * [lines] of the song [ui] plays as one selectable text in a scroll of its own, drawn with [style] and [align] and [gap]
@@ -114,6 +115,7 @@ internal fun SelectableLyrics(
     padding: PaddingValues,
     ui: PlayerUi,
     entry: LedgerEntry?,
+    quote: MutableState<Quote?>,
     enabled: Boolean = true,
     fade: Boolean = false,
     held: HeldLine? = null,

@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import app.lyrify.R
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampMember
@@ -235,6 +236,26 @@ class CampScreenTest {
         assertNull(campOwnSong(arriving, mapOf("file-1" to IncomingFile("file-1", null, lantern, file, FileStage.RECEIVING))))
         // Saved while the player still reads the arriving file: the saved copy.
         assertEquals(SongRef(saved), campOwnSong(arriving, mapOf("file-1" to IncomingFile("file-1", null, lantern, file, FileStage.SAVED, saved = saved))))
+    }
+
+    @Test
+    fun `a song that only streams on a phone almost full never says it downloads, and its heart, More and double tap say it is not saved`() {
+        // fx12: a full disk's Camp song streams and is never kept (SongFiles.streaming); the pill said "Getting <host>'s
+        // copy" and the heart "Available once the song finishes downloading".
+        assertEquals(CampSync.Streaming, campSync(member(), me, missing = true, streams = true))
+        assertEquals(CampSync.Streaming, campSync(member(), me, missing = false, streams = true))
+        assertEquals("a weak connection still shows", CampSync.Weak, campSync(member().copy(weak = true), me, missing = false, streams = true))
+        assertEquals("a pause still shows", CampSync.PausedHere, campSync(member(CampPhase.STEPPED_OUT, StepOut.PAUSED), me, missing = false, streams = true))
+        val words = File("src/main/res/values/strings_huddle.xml").readText().substringAfter("name=\"camp_sync_streaming\">").substringBefore("</string>")
+        assertEquals("Not saved, phone almost full", words)
+        val streamed = SongRef("${SongFiles.SCHEME}://file-1")
+        assertEquals(R.string.camp_not_saved, campWaitWords(streamed, emptyMap(), mapOf("file-1" to "h-lantern")))
+        assertEquals("a song file still arriving waits", R.string.camp_wait_download, campWaitWords(streamed, emptyMap(), mapOf("file-2" to "h-bell")))
+        // The heart and More (CampRow) and the cover's double tap all say it with the same words.
+        for ((file, start) in listOf("CampScreen.kt" to "internal fun CampRow(", "PlayerScreen.kt" to "internal fun CoverFace(")) {
+            val body = File("src/main/java/app/lyrify/ui/$file").readText().substringAfter(start).substringBefore("\n}\n")
+            assertTrue(file, body.contains("stringResource(campWaitWords(ui.item.song, incoming, streaming))"))
+        }
     }
 
     @Test

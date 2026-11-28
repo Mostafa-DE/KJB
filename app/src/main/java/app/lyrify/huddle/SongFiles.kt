@@ -595,6 +595,14 @@ class SongFiles(
     /** A full disk's Camp songs, by id, with their file: in memory only. */
     private val streams = ConcurrentHashMap<String, Pair<SongFile, Arrival>>()
 
+    private val _streaming = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /**
+     * A full disk's Camp songs ([streams]): their audio's hash by file id, from their fetch till the Camp moves past them.
+     * They only play, never saved, so the player says so instead of a download to wait for (fx12).
+     */
+    val streaming: StateFlow<Map<String, String>> = _streaming.asStateFlow()
+
     /** One fetch per file at a time. */
     private val pulling = ConcurrentHashMap<String, Mutex>()
 

@@ -334,6 +334,8 @@
     <string name="camp_sync_weak">Weak connection, Camp may drift</string>
     <string name="camp_sync_getting">Getting %1$s\'s copy</string>
     <string name="camp_sync_filling">Filling in</string>
+    <!-- fx12: a full phone plays the Camp's song as it comes, and keeps none of it. -->
+    <string name="camp_sync_streaming">Not saved, phone almost full</string>
     <string name="camp_you">You</string>
     <string name="camp_host">Host</string>
     <string name="camp_away">Away</string>

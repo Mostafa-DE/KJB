@@ -290,6 +290,24 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun aMembersHeartAndMoreSayASongThatOnlyStreamsOnAPhoneAlmostFullIsNotSaved() {
+        // fx12: a full disk's Camp song only streams (SongFiles.streaming); they said it was still downloading.
+        var more: SongRef? = null
+        streaming(mapOf("file-9" to "h-lantern"))
+        val playing = "${SongFiles.SCHEME}://file-9"
+        compose.setContent { Shell(1f) { CampRow(member, ui(playing), onQueue = {}, onLibrary = {}, onMore = { more = it }, onEnd = { error("a member has no End") }) } }
+        val activity = compose.activity
+        val notSaved = activity.getString(R.string.camp_not_saved)
+        assertEquals("the heart and More", 2, compose.onAllNodes(hasContentDescription(notSaved) and hasClickAction()).fetchSemanticsNodes().size)
+        compose.onNodeWithContentDescription(activity.getString(R.string.camp_wait_download)).assertDoesNotExist()
+        compose.onAllNodes(hasContentDescription(notSaved)).onFirst().performClick()
+        compose.waitUntil(5_000) { toasts.current?.toast?.text == notSaved }
+        compose.onAllNodes(hasContentDescription(notSaved))[1].performClick()
+        compose.runOnIdle { assertNull(more) }
+        assertFalse(runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == playing })
+    }
+
+    @Test
     fun endAsksFirstEndCampForEveryoneWithCancelAndEnd() {
         compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.End) {} } }
         val activity = compose.activity
@@ -498,8 +516,18 @@ class CampPlayerLayoutTest {
         compose.waitForIdle()
     }
 
+    /** The app's song files' streams on a full disk, as its fetches set them: the files live on past the test, so it ends with none. */
+    @Suppress("UNCHECKED_CAST")
+    private fun streaming(streams: Map<String, String>) {
+        (SongFiles::class.java.getDeclaredField("_streaming").apply { isAccessible = true }.get(HuddleGraph.files(compose.activity)) as MutableStateFlow<Map<String, String>>).value = streams
+        compose.waitForIdle()
+    }
+
     @After
-    fun outOfTheCamp() = camp(CampView())
+    fun outOfTheCamp() {
+        camp(CampView())
+        streaming(emptyMap())
+    }
 
     private fun queuePane() = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, compose.activity.getString(R.string.queue_title)))
 
