@@ -40,7 +40,12 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performScrollTo
+import app.lyrify.huddle.Arrival
+import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
+import app.lyrify.huddle.IncomingFile
+import app.lyrify.huddle.SongFile
+import java.io.File
 import app.lyrify.library.Library
 import app.lyrify.library.song
 import app.lyrify.settings.LibrarySettings
@@ -126,6 +131,9 @@ class CampPlayerLayoutTest {
     }
 
     private val own = "/storage/emulated/0/Music/Made up/Paper Lantern.mp3"
+
+    /** A Camp song saved from a temporary copy (fx14), in the kjb folder. */
+    private val saved = "/storage/emulated/0/Music/kjb/Kit Calloway - Paper Lantern.mp3"
 
     private val songs = listOf(TITLE, NEXT, "Cedar Moss.mp3").map { SongRef("/storage/emulated/0/Music/Made up/$it") }
 
@@ -407,9 +415,10 @@ class CampPlayerLayoutTest {
         for (words in listOf(R.string.camp_keep_yes, R.string.camp_keep_no)) {
             val results = mutableListOf<TextLayoutResult>()
             compose.onNodeWithText(activity.getString(words), useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
-            assertFalse("${activity.getString(words)} whole at font 1.5", results.single().hasVisualOverflow)
+            assertTrue("${activity.getString(words)} whole on one line at font 1.5", results.single().lineCount == 1 && !results.single().isLineEllipsized(0))
         }
         compose.onNodeWithText(activity.getString(R.string.camp_keep_yes)).performClick()
+        compose.waitForIdle()
         compose.waitUntil(10_000) { HuddleGraph.camp(activity).view.value.keep == true && runBlocking { Lyrify.settings(activity).settings.first() }.camp.keep }
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_keep_ask))).fetchSemanticsNodes().isEmpty() }
         // A Camp whose host keeps songs temporary asks nothing.
@@ -456,7 +465,7 @@ class CampPlayerLayoutTest {
         val keep = activity.getString(R.string.camp_members_keep)
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(keep)).fetchSemanticsNodes().size == 1 }
         compose.onNodeWithText(keep).performScrollTo().performClick()
-        compose.onNodeWithText(activity.getString(R.string.camp_start)).performScrollTo().performClick()
+        compose.onNode(hasText(activity.getString(R.string.camp_start)) and hasClickAction()).performClick()
         compose.runOnIdle { assertEquals(true, started?.membersKeep) }
         // Nothing to keep while it sends nothing.
         compose.onNodeWithText(activity.getString(R.string.camp_auto_send)).performScrollTo().performClick()
@@ -474,7 +483,7 @@ class CampPlayerLayoutTest {
     @Test
     fun aMembersHeartOnATemporaryCopyAsksToSaveItAndLovesTheSavedSongOnceItIsHere() {
         // fx14: the host lets members keep songs; this one said Don't keep, so the song came as a temporary copy.
-        streaming(mapOf("file-9" to "h-lantern"))
+        stream("file-9", "h-lantern")
         camp(member.copy(temporary = setOf("h-lantern")))
         val playing = "${SongFiles.SCHEME}://file-9"
         var more: SongRef? = null
@@ -487,21 +496,21 @@ class CampPlayerLayoutTest {
         compose.onNodeWithText(activity.getString(R.string.camp_save)).performClick()
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(ask)).fetchSemanticsNodes().isEmpty() }
         // It downloads as a kept Camp song: the heart waits meanwhile, as for any (fx5).
-        val file = app.lyrify.huddle.SongFile("h-lantern", "mp3", "file-9", "huddle.example", 4_000_000, parts = 1, expiresAt = 9_999, key = "key", token = "token")
-        streaming(emptyMap())
-        incoming(mapOf("file-9" to app.lyrify.huddle.IncomingFile("file-9", null, lantern, file, app.lyrify.huddle.FileStage.RECEIVING)))
+        val file = SongFile("h-lantern", "mp3", "file-9", "huddle.example", 4_000_000, parts = 1, expiresAt = 9_999, key = "key", token = "token")
+        assertEquals("Save takes it out of the temporary copies", emptyMap<String, String>(), HuddleGraph.files(activity).streaming.value)
+        incoming(mapOf("file-9" to IncomingFile("file-9", null, lantern, file, FileStage.RECEIVING)))
         compose.onAllNodes(hasContentDescription(activity.getString(R.string.camp_wait_download))).onFirst().assertExists()
-        assertFalse(runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == own })
+        assertFalse(runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == saved })
         // Saved: the love the tap asked for lands on the saved song, never the temporary address.
-        incoming(mapOf("file-9" to app.lyrify.huddle.IncomingFile("file-9", null, lantern, file, app.lyrify.huddle.FileStage.SAVED, saved = own)))
-        compose.waitUntil(10_000) { runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == own } }
+        incoming(mapOf("file-9" to IncomingFile("file-9", null, lantern, file, FileStage.SAVED, saved = saved)))
+        compose.waitUntil(10_000) { runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == saved } }
         assertFalse(runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == playing })
         compose.runOnIdle { assertNull("the heart's Save opens no More", more) }
     }
 
     @Test
     fun aMembersMoreOnATemporaryCopyAsksToSaveItAndOpensOnTheSavedSong() {
-        streaming(mapOf("file-9" to "h-lantern"))
+        stream("file-9", "h-lantern")
         camp(member.copy(temporary = setOf("h-lantern")))
         var more: SongRef? = null
         compose.setContent { Shell(1f) { CampRow(rememberCampView(), ui("${SongFiles.SCHEME}://file-9"), onQueue = {}, onLibrary = {}, onMore = { more = it }, onEnd = {}) } }
@@ -511,10 +520,9 @@ class CampPlayerLayoutTest {
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(ask)).fetchSemanticsNodes().size == 1 }
         compose.onNodeWithText(activity.getString(R.string.camp_save)).performClick()
         compose.runOnIdle { assertNull("nothing till it is saved", more) }
-        val file = app.lyrify.huddle.SongFile("h-lantern", "mp3", "file-9", "huddle.example", 4_000_000, parts = 1, expiresAt = 9_999, key = "key", token = "token")
-        streaming(emptyMap())
-        incoming(mapOf("file-9" to app.lyrify.huddle.IncomingFile("file-9", null, lantern, file, app.lyrify.huddle.FileStage.SAVED, saved = own)))
-        compose.waitUntil(10_000) { more?.path == own }
+        val file = SongFile("h-lantern", "mp3", "file-9", "huddle.example", 4_000_000, parts = 1, expiresAt = 9_999, key = "key", token = "token")
+        incoming(mapOf("file-9" to IncomingFile("file-9", null, lantern, file, FileStage.SAVED, saved = saved)))
+        compose.waitUntil(10_000) { more?.path == saved }
     }
 
     @Test
@@ -682,10 +690,23 @@ class CampPlayerLayoutTest {
         compose.waitForIdle()
     }
 
+    /**
+     * A temporary copy of the song of [hash] streaming as [fileId] in the app's song files, as a fetch makes one; its host
+     * is no server of the app's, so a Save starts no real download and the test sets [incoming] itself.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private fun stream(fileId: String, hash: String) {
+        val files = HuddleGraph.files(compose.activity)
+        val file = SongFile(hash, "mp3", fileId, "huddle.example", 4_000_000, parts = 1, expiresAt = 9_999, key = "key", token = "token")
+        val streams = SongFiles::class.java.getDeclaredField("streams").apply { isAccessible = true }.get(files) as MutableMap<String, Pair<SongFile, Arrival>>
+        streams[fileId] = file to Arrival(File(compose.activity.cacheDir, fileId), file.size, keep = false, waitMs = 1)
+        streaming(mapOf(fileId to hash))
+    }
+
     /** The app's song files received, as its downloads set them: the files live on past the test, so it ends with none. */
     @Suppress("UNCHECKED_CAST")
-    private fun incoming(files: Map<String, app.lyrify.huddle.IncomingFile>) {
-        (SongFiles::class.java.getDeclaredField("_incoming").apply { isAccessible = true }.get(HuddleGraph.files(compose.activity)) as MutableStateFlow<Map<String, app.lyrify.huddle.IncomingFile>>).value = files
+    private fun incoming(files: Map<String, IncomingFile>) {
+        (SongFiles::class.java.getDeclaredField("_incoming").apply { isAccessible = true }.get(HuddleGraph.files(compose.activity)) as MutableStateFlow<Map<String, IncomingFile>>).value = files
         compose.waitForIdle()
     }
 
@@ -694,6 +715,7 @@ class CampPlayerLayoutTest {
         camp(CampView())
         streaming(emptyMap())
         incoming(emptyMap())
+        HuddleGraph.files(compose.activity).ended()
     }
 
     private fun queuePane() = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, compose.activity.getString(R.string.queue_title)))

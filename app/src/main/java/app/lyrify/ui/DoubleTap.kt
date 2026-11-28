@@ -82,7 +82,8 @@ sealed interface FavouriteTarget {
 
     /**
      * Nothing this phone can keep yet (a Camp song still arriving, fx5, or one it will not keep, fx12): a double tap pops
-     * no heart and says [reason] with its [icon], as the Camp's heart does then.
+     * no heart and says [reason] with its [icon], as the Camp's heart does then; with [ask] (a temporary copy the host lets
+     * this phone keep, fx14), it asks that instead: "Save this song to keep it?".
      */
     data class Unavailable(val reason: String, @DrawableRes val icon: Int, val ask: (() -> Unit)? = null) : FavouriteTarget
 
@@ -242,7 +243,7 @@ class DoubleTaps(internal val timing: TapTiming, private val scope: CoroutineSco
         first = held.tap.copy(at = at, doubled = true)
         if (held.tap.doubled) return true
         held.tap.onSecond?.invoke()
-        onDouble(held.tap.target)
+        (held.tap.target as? FavouriteTarget.Unavailable)?.ask?.invoke() ?: onDouble(held.tap.target)
         return true
     }
 

@@ -403,7 +403,7 @@
     <string name="camp_save_ask">Save this song to keep it?</string>
     <string name="camp_save_ask_text">It downloads to your phone and stays in your library.</string>
     <string name="camp_save">Save</string>
-    <string name="camp_temp_host">The host keeps songs temporary</string>
+    <string name="camp_temp_host">Host keeps it temporary</string>
     <string name="camp_wait_download">Available once downloaded</string>
     <!-- Why a Camp song is not saved on this phone, full or only streaming (fx12): whole in the one-line toast at 360 dp
          and font 1.5, as Huddle's "Couldn't receive this song" and "This song expired" are for the other two cases. -->

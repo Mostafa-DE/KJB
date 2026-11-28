@@ -913,24 +913,27 @@ class SongFilesTest {
             withTimeout(5_000) {
                 while (files.playable(file.hash) == null) kotlinx.coroutines.delay(10)
             }
-            files.keep(file.hash)
+            // Played to its end from the window, every record came once.
+            val stream = files.source(file.fileId)!!
+            val read = ByteArray(stream.size.toInt())
+            var at = 0
+            while (at < read.size) at += stream.read(at.toLong(), read, at, minOf(10_000, read.size - at))
+            assertTrue(files.keep(file.hash))
             assertEquals("not a temporary copy any more: the heart waits for the download (fx5)", emptyMap<String, String>(), files.streaming.value)
             withTimeout(5_000) {
                 while (files.incoming.value[file.fileId]?.stage != FileStage.SAVED) kotlinx.coroutines.delay(10)
             }
             assertEquals(1, receiver.phone.saves.size)
             assertEquals(SongRef(files.incoming.value.getValue(file.fileId).saved!!), files.playable(file.hash))
-            // The song played on to its end from the stream meanwhile; once the Camp moves on, the stream goes without an
-            // ack of its own, and the player reads the saved song.
-            val stream = files.source(file.fileId)!!
-            val read = ByteArray(stream.size.toInt())
-            var at = 0
-            while (at < read.size) at += stream.read(at.toLong(), read, at, minOf(10_000, read.size - at))
+            // The player reads the saved song from now on: the server let the file go with the save's ack.
+            assertTrue((files.source(file.fileId) as Arrival).keep)
+            // Once the Camp moves on, the stream goes without an ack of its own.
             val acks = server.calls.count { it == "ack ${file.fileId}" }
+            assertEquals(1, acks)
             files.played(file.hash)
             kotlinx.coroutines.delay(200)
             assertEquals(acks, server.calls.count { it == "ack ${file.fileId}" })
-            assertTrue((files.source(file.fileId) as Arrival).keep)
+            assertFalse(files.keep(file.hash))
         } finally {
             scope.cancel()
         }

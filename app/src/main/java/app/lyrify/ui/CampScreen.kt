@@ -130,6 +130,7 @@ sealed interface CampSync {
     /** The song playing only streams, never saved, on a phone almost full (fx12): "Not saved, no room". */
     data object Streaming : CampSync
 
+    /** The song playing is a temporary copy, as the host or this member chose (fx14): "Temporary copy". */
     data object Temporary : CampSync
 
     data object Filling : CampSync
@@ -155,7 +156,7 @@ fun campControlWords(control: CampControl?, hosting: Boolean): Int = when {
 
 /**
  * The sync pill for [view]: [missing], the Camp's song playing now is not on this phone yet; [streams], it only streams
- * on a phone almost full ([SongFiles.streaming]), so nothing is downloaded to wait for.
+ * on a phone almost full ([SongFiles.streaming]), so nothing is downloaded to wait for, or as a [temporary] copy (fx14).
  */
 fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boolean = false, temporary: Boolean = false): CampSync = when {
     view.phase == CampPhase.JOINING -> CampSync.Joining
@@ -166,7 +167,7 @@ fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boo
     view.filling -> CampSync.Filling
     missing && !streams -> CampSync.Getting
     view.weak -> CampSync.Weak
-    streams -> CampSync.Streaming
+    streams -> if (temporary) CampSync.Temporary else CampSync.Streaming
     else -> CampSync.InSync
 }
 
@@ -278,17 +279,30 @@ fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef?
 /**
  * Why [playing] has no own copy yet ([campOwnSong] null), for the Camp's heart and More and the cover's double tap: its
  * download still to come, or why this phone will not keep it: it could not be received, it expired, or no room (a full
- * disk, or [streaming] only on a phone almost full). Each whole in the one-line toast at 360 dp and font 1.5 (fx12).
+ * disk, or [streaming] only on a phone almost full). Each whole in the one-line toast at 360 dp and font 1.5 (fx12). A
+ * temporary copy ([CampView.temporary], fx14) offers "Save this song to keep it?" while [view]'s host lets members keep
+ * songs, else says the host keeps them temporary.
  */
 @StringRes
-fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streaming: Map<String, String>, view: CampView = CampView()): Int = when (incoming[playing.path.substringAfter("://")]?.stage) {
+fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streaming: Map<String, String>, view: CampView): Int = when (incoming[playing.path.substringAfter("://")]?.stage) {
     FileStage.FAILED -> R.string.huddle_file_failed
     FileStage.EXPIRED -> R.string.huddle_file_expired
     FileStage.NO_ROOM -> R.string.camp_not_saved_room
-    else -> if (playing.path.substringAfter("://") in streaming) R.string.camp_not_saved_room else R.string.camp_wait_download
+    FileStage.WAITING, FileStage.RECEIVING -> R.string.camp_wait_download
+    else -> when (streaming[playing.path.substringAfter("://")]) {
+        null -> R.string.camp_wait_download
+        in view.temporary -> if (view.state?.membersKeep == false) R.string.camp_temp_host else R.string.camp_save_ask
+        else -> R.string.camp_not_saved_room
+    }
 }
 
-fun campKeepAsk(view: CampView): Boolean = false
+/**
+ * "Keep this Camp's songs on your phone?" (fx14, in place of fx5's one-time note): to a member once per join, as the
+ * first state tells it the host sends songs and lets members keep them; never to the host, whose songs play from its
+ * phone.
+ */
+fun campKeepAsk(view: CampView): Boolean = view.keep == null && view.state?.let { it.autoSend && it.membersKeep } == true &&
+    (view.phase == CampPhase.JOINING || view.phase == CampPhase.LISTENING || view.phase == CampPhase.STEPPED_OUT)
 
 // In the composition
 
@@ -351,7 +365,7 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
     val missing = !hosting && playing != null && playing !in view.copies && camp.files.playable(playing) == null
     CampBand(
         title = if (hosting) stringResource(R.string.camp_yours) else stringResource(R.string.camp_with, host),
-        sync = campSync(view, huddle, missing, streams = playing in streaming.values),
+        sync = campSync(view, huddle, missing, streams = playing in streaming.values, temporary = playing in view.temporary),
         who = stringResource(campControlWords(view.state?.control, hosting)),
         hostName = host,
         faces = campFaces(view, huddle),
@@ -497,7 +511,8 @@ internal fun SyncPill(sync: CampSync, hostName: String) {
  * ([onMore]), the player's "⋯" with Add to, Share and Send to a friend. End sits at the start, away from Next and the
  * skip a thumb rests near; Camp settings are the header's gear. The heart and More act on this phone's own copy of what
  * plays ([campOwnSong]); while a song file still arrives they are greyed and a tap says until when, or that the song is
- * not saved on this phone. TalkBack reads each one's name.
+ * not saved on this phone; on a temporary copy the host lets this phone keep, a tap asks to save it first, then loves it
+ * or opens More on the saved song (fx14). TalkBack reads each one's name.
  */
 @Composable
 internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrary: () -> Unit, onMore: (SongRef) -> Unit, onEnd: () -> Unit) {
@@ -510,9 +525,12 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
     val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
     val streaming by remember(context) { HuddleGraph.files(context).streaming }.collectAsStateWithLifecycle()
     val own = campOwnSong(ui.item.song, incoming)
-    val reason = campWaitWords(ui.item.song, incoming, streaming)
+    val reason = campWaitWords(ui.item.song, incoming, streaming, view)
     val wait = stringResource(reason)
     val (favourite, heart) = rememberHeart(own ?: ui.item.song)
+    val taps = LocalDoubleTaps.current
+    // Save on a temporary copy (fx14): what the tap asked for, done on the saved song once it is here.
+    var saving by remember { mutableStateOf<((SongRef) -> Unit)?>(null) }
     val waiting = { scope.launch { toasts.show(Toast(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info)) } }
     val hosting = view.phase == CampPhase.HOSTING
     val adds = hosting || CampPick.ADD in campPicks(view)
@@ -534,13 +552,22 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
             if (own != null) stringResource(heartLabel(favourite)) else wait,
             tint = (if (favourite) LocalBrandColors.current.highlight else MaterialTheme.colorScheme.onSurface).copy(alpha = if (own != null) 1f else 0.38f),
         ) {
-            if (own != null) heart() else waiting()
+            when {
+                own != null -> heart()
+                reason == R.string.camp_save_ask -> saving = { saved -> taps?.favourite(FavouriteTarget.Song(saved)) }
+                else -> waiting()
+            }
         }
         RoundButton(if (adds) R.drawable.ic_playlist_add else DockTab.LIBRARY.icon, stringResource(if (adds) R.string.camp_add_song else DockTab.LIBRARY.label), onClick = onLibrary)
         RoundButton(R.drawable.ic_more_horiz, if (own != null) stringResource(R.string.player_more) else wait, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (own != null) 1f else 0.38f)) {
-            if (own != null) onMore(own) else waiting()
+            when {
+                own != null -> onMore(own)
+                reason == R.string.camp_save_ask -> saving = onMore
+                else -> waiting()
+            }
         }
     }
+    saving?.let { then -> CampSaveAsk(ui.item.song, onDismiss = { saving = null }, then = then) }
 }
 
 /** Start a Camp's own button in the player's top bar (button B, item 127): a small campfire next to "⋯". */

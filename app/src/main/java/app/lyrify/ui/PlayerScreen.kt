@@ -1647,8 +1647,11 @@ internal fun CoverFace(
     val context = LocalContext.current
     val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
     val streaming by remember(context) { HuddleGraph.files(context).streaming }.collectAsStateWithLifecycle()
-    val reason = campWaitWords(ui.item.song, incoming, streaming)
+    val reason = campWaitWords(ui.item.song, incoming, streaming, rememberCampView())
     val wait = stringResource(reason)
+    // A double tap on a temporary copy the host lets this phone keep asks to save it, then loves the saved song (fx14).
+    var saving by remember { mutableStateOf(false) }
+    val taps = LocalDoubleTaps.current
     Box(Modifier.fillMaxSize()) {
         if (neighbour != null && way != null) {
             val from = if (way == SkipWay.NEXT) travel else -travel
@@ -1733,7 +1736,7 @@ internal fun CoverFace(
                     }
                 }
                 // This phone's own copy (a Camp song still arriving has none yet: no heart, the reason said; fx5).
-                .doubleTapFavourite((campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info)).takeIf { enabled }, onSecond = onFlipBack.takeIf { onFlip != null })
+                .doubleTapFavourite((campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info, ask = { saving = true }.takeIf { reason == R.string.camp_save_ask })).takeIf { enabled }, onSecond = onFlipBack.takeIf { onFlip != null })
                 .then(if (onFlip != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onFlip) else Modifier)
                 .semantics { contentDescription = label },
         ) {
@@ -1742,6 +1745,7 @@ internal fun CoverFace(
         }
         if (onFlip != null) FlipChip(Modifier.align(Alignment.BottomEnd).padding(12.dp), enabled, onFlip)
     }
+    if (saving) CampSaveAsk(ui.item.song, onDismiss = { saving = false }) { saved -> taps?.favourite(FavouriteTarget.Song(saved)) }
 }
 
 /**

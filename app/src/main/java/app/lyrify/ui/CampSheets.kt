@@ -61,7 +61,9 @@ import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
@@ -69,9 +71,12 @@ import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.rebased
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.DockTab
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -146,7 +151,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
     val close = { onSheet(null) }
     val start = { ids: Set<String>, rules: CampSettings ->
         lifecycle.launch {
-            store.update { it.copy(camp = it.camp.copy(control = rules.control, membersAdd = rules.membersAdd, autoSend = rules.autoSend)) }
+            store.update { it.copy(camp = it.camp.copy(control = rules.control, membersAdd = rules.membersAdd, autoSend = rules.autoSend, membersKeep = rules.membersKeep)) }
             if (camp.start(ids.toList(), rules)) {
                 toasts.show(Toast(resources.getQuantityString(R.plurals.camp_is_on, ids.size, ids.size), R.drawable.ic_local_fire_department))
             } else {
@@ -189,16 +194,19 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 hosting = view.phase == CampPhase.HOSTING,
                 controls = campTap(view) != CampTap.ASK,
                 playing = state?.playing != false,
-                rules = CampSettings(state?.control ?: read.camp.control, state?.membersAdd ?: read.camp.membersAdd, state?.autoSend ?: read.camp.autoSend),
+                rules = CampSettings(state?.control ?: read.camp.control, state?.membersAdd ?: read.camp.membersAdd, state?.autoSend ?: read.camp.autoSend, state?.membersKeep ?: read.camp.membersKeep),
                 lateMs = read.camp.lateMs[output.id] ?: 0,
-                keep = true,
+                keep = view.keep ?: read.camp.keep,
                 hostName = host,
-                onKeep = {},
                 onRules = { rules ->
                     scope.launch {
                         camp.changeRules(rules)
-                        store.update { it.copy(camp = it.camp.copy(control = rules.control, membersAdd = rules.membersAdd, autoSend = rules.autoSend)) }
+                        store.update { it.copy(camp = it.camp.copy(control = rules.control, membersAdd = rules.membersAdd, autoSend = rules.autoSend, membersKeep = rules.membersKeep)) }
                     }
+                },
+                onKeep = { keep ->
+                    camp.keep(keep)
+                    scope.launch { store.update { it.copy(camp = it.camp.copy(keep = keep)) } }
                 },
                 onLate = { ms -> scope.launch { store.update { it.copy(camp = it.camp.copy(lateMs = it.camp.lateMs + (output.id to ms))) } } },
                 onPauseAll = { pause -> scope.launch { if (pause) camp.pauseForEveryone() else camp.resumeForEveryone() } },
@@ -315,7 +323,8 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
 /**
  * Start a Camp (flow 1): the song it starts with ([song]; none, and it asks for one first), Invite with every friend whose
  * KJB can join ticked (up to 9, "4 of 10 people") and the others greyed with "Needs KJB 4.2", Who controls, Friends can
- * add songs and Send songs friends don't have, from the host's last choices ([defaults]); Start a Camp hands them on.
+ * add songs, Send songs friends don't have and, while it sends them, Friends can keep the songs (fx14), from the host's
+ * last choices ([defaults]); Start a Camp hands them on.
  */
 @Composable
 internal fun StartCampSheet(able: List<Friend>, unable: List<Friend>, song: String?, defaults: CampSettings, onDismiss: () -> Unit, onStart: (Set<String>, CampSettings) -> Unit) {
@@ -323,6 +332,7 @@ internal fun StartCampSheet(able: List<Friend>, unable: List<Friend>, song: Stri
     var control by rememberSaveable { mutableStateOf(defaults.control) }
     var add by rememberSaveable { mutableStateOf(defaults.membersAdd) }
     var send by rememberSaveable { mutableStateOf(defaults.autoSend) }
+    var keep by rememberSaveable { mutableStateOf(defaults.membersKeep) }
     val colors = MaterialTheme.colorScheme
     LyrifySheet(
         onDismiss = onDismiss,
@@ -330,7 +340,7 @@ internal fun StartCampSheet(able: List<Friend>, unable: List<Friend>, song: Stri
         footer = {
             LyrifyButton(
                 stringResource(R.string.camp_start),
-                onClick = { onStart(picked.toSet(), CampSettings(control, add, send)) },
+                onClick = { onStart(picked.toSet(), CampSettings(control, add, send, keep)) },
                 modifier = Modifier.fillMaxWidth(),
                 icon = R.drawable.ic_local_fire_department,
                 enabled = picked.isNotEmpty() && song != null,
@@ -360,6 +370,7 @@ internal fun StartCampSheet(able: List<Friend>, unable: List<Friend>, song: Stri
         Text(stringResource(if (control == CampControl.HOST) R.string.camp_only_me_text else R.string.camp_everyone_text), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         SheetSwitch(R.drawable.ic_playlist_add, stringResource(R.string.camp_members_add), stringResource(R.string.camp_members_add_text), add) { add = it }
         SheetSwitch(R.drawable.ic_send, stringResource(R.string.camp_auto_send), stringResource(R.string.camp_auto_send_text), send) { send = it }
+        if (send) SheetSwitch(R.drawable.ic_library_music, stringResource(R.string.camp_members_keep), stringResource(R.string.camp_members_keep_text), keep) { keep = it }
     }
 }
 
@@ -383,9 +394,10 @@ private fun CampInviteTile(friend: Friend, on: Boolean, line: String?, modifier:
 
 /**
  * Camp settings (flow 3): Pause or Resume for everyone for whoever [controls] ([playing] says which), "My speaker is late"
- * (0 to 500 ms in 10 ms steps, this phone's output's own, [lateMs]), and for the host Who controls and the two switches
- * ([rules], changed while the Camp runs), then Leave and End the Camp; for a member, that the host's songs download to
- * their phone and stay (fx5), then Leave the Camp.
+ * (0 to 500 ms in 10 ms steps, this phone's output's own, [lateMs]), and for the host Who controls and the switches
+ * ([rules], changed while the Camp runs; Friends can keep the songs while it sends them, fx14), then Leave and End the
+ * Camp; for a member, while the host sends songs, whether it [keep]s them ([onKeep], from the next song), or that the host
+ * ([hostName]) keeps them temporary, then Leave the Camp.
  */
 @Composable
 internal fun CampSettingsSheet(
@@ -452,11 +464,18 @@ internal fun CampSettingsSheet(
             Text(stringResource(if (rules.control == CampControl.HOST) R.string.camp_only_me_text else R.string.camp_everyone_text), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             SheetSwitch(R.drawable.ic_playlist_add, stringResource(R.string.camp_members_add), stringResource(R.string.camp_members_add_text), rules.membersAdd) { onRules(rules.copy(membersAdd = it)) }
             SheetSwitch(R.drawable.ic_send, stringResource(R.string.camp_auto_send), stringResource(R.string.camp_auto_send_text), rules.autoSend) { onRules(rules.copy(autoSend = it)) }
+            if (rules.autoSend) SheetSwitch(R.drawable.ic_library_music, stringResource(R.string.camp_members_keep), stringResource(R.string.camp_members_keep_text), rules.membersKeep) { onRules(rules.copy(membersKeep = it)) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 LyrifyButton(stringResource(R.string.camp_leave), onClick = onLeave, modifier = Modifier.weight(1f), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_logout)
                 LyrifyButton(stringResource(R.string.camp_end_camp), onClick = onEnd, modifier = Modifier.weight(1f), kind = ButtonKind.DESTRUCTIVE, icon = R.drawable.ic_stop_circle)
             }
         } else {
+            // What happens to the host's songs on this phone (fx14), as asked when it joined.
+            if (rules.autoSend && rules.membersKeep) {
+                SheetSwitch(R.drawable.ic_library_music, stringResource(R.string.camp_keep_songs), stringResource(R.string.camp_keep_songs_text), keep, onKeep)
+            } else if (rules.autoSend) {
+                Text(stringResource(R.string.camp_keep_host_off, hostName), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
             LyrifyButton(stringResource(R.string.camp_leave_camp), onClick = onLeave, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_logout)
         }
     }
@@ -623,9 +642,10 @@ internal fun CampCopiesSheet(title: String, host: String, onDelete: () -> Unit, 
 }
 
 /**
- * The Camp's sheets from anywhere ([CampHost]): a member's first Camp's note, once ([campJoinNote], fx5: the card's Join
- * and the notification's join at once, with no step before, so it comes as the Camp is joined; Leave leaves it), the
- * host's answer to Ask to skip, a song tapped in a Camp waiting in the player
+ * The Camp's sheets from anywhere ([CampHost]): a member's "Keep this Camp's songs on your phone?", once per join
+ * ([campKeepAsk], fx14, in place of fx5's one-time note: the card's Join and the notification's join at once, with no step
+ * before, so it comes as the Camp is joined; its last answer is the filled button and back's, and is kept for the next
+ * join), the host's answer to Ask to skip, a song tapped in a Camp waiting in the player
  * ([app.lyrify.player.PlayerConnection.campPick]; one left once the Camp is gone just plays), and Delete mine or Keep
  * both, one song at a time, once the host's copy of it is here.
  */
@@ -637,6 +657,25 @@ internal fun CampAnswerSheets(view: CampView) {
     val resources = LocalResources.current
     val toasts = LocalToasts.current
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
+    if (campKeepAsk(view)) {
+        val last = settings?.camp?.keep ?: return
+        val answer = { keep: Boolean ->
+            camp.keep(keep)
+            lifecycle.launch { store.update { it.copy(camp = it.camp.copy(keep = keep)) } }
+        }
+        ConfirmDialog(
+            title = stringResource(R.string.camp_keep_ask),
+            text = stringResource(R.string.camp_keep_ask_text, view.hostName.orEmpty()),
+            confirm = stringResource(if (last) R.string.camp_keep_yes else R.string.camp_keep_no),
+            dismiss = stringResource(if (last) R.string.camp_keep_no else R.string.camp_keep_yes),
+            icon = R.drawable.ic_download,
+            destructive = false,
+            onConfirm = { answer(last) },
+            onDismiss = { answer(last) },
+            onDismissButton = { answer(!last) },
+        )
+        return
+    }
     val context = LocalContext.current
     val nav = LocalNavigator.current
     val scope = rememberCoroutineScope()
@@ -712,6 +751,38 @@ internal fun CampAnswerSheets(view: CampView) {
         },
         onKeep = { camp.settled(hash) },
         onDismiss = { later = later + hash },
+    )
+}
+
+/**
+ * "Save this song to keep it?" (fx14) on a temporary copy of a Camp song ([playing], `kjbfile://<fileId>`) whose host lets
+ * members keep songs, from the Camp's heart and More and the cover's double tap. Save downloads it as Keep would have
+ * ([SongFiles.keep]; the heart and More wait greyed meanwhile, fx5), and once it is saved [then] acts on the saved song:
+ * the love, or More with Add to. One that fails, expires or finds no room says why on the heart instead; Cancel leaves it
+ * temporary. The wait is on the activity's scope, so a love asked for lands even once the player is closed.
+ */
+@Composable
+internal fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, then: (SongRef) -> Unit) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycleScope
+    ConfirmDialog(
+        title = stringResource(R.string.camp_save_ask),
+        text = stringResource(R.string.camp_save_ask_text),
+        confirm = stringResource(R.string.camp_save),
+        dismiss = stringResource(R.string.remove_cancel),
+        icon = R.drawable.ic_download,
+        destructive = false,
+        onConfirm = {
+            onDismiss()
+            val files = HuddleGraph.files(context)
+            val fileId = playing.path.substringAfter("://")
+            if (files.streaming.value[fileId]?.let(files::keep) == true) {
+                lifecycle.launch {
+                    files.incoming.mapNotNull { it[fileId] }.first { it.stage != FileStage.WAITING && it.stage != FileStage.RECEIVING }.saved?.let { then(SongRef(it)) }
+                }
+            }
+        },
+        onDismiss = onDismiss,
     )
 }
 

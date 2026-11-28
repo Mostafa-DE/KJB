@@ -294,7 +294,9 @@ sealed interface CampSaid {
  * ([hostAway], its own Pause or music), and its own player [filling] in for a song that cannot arrive ("Filling in.
  * You'll rejoin Camp at the next song."). The host knows who added each song a member added ([addedBy], the Camp queue's
  * "Added by": by the song's hash on a handed-over timeline, by the path of the host's copy on its own queue, whatever tags
- * the member's copy has); a member's phone is not told.
+ * the member's copy has); a member's phone is not told. A member's answer to "Keep this Camp's songs on your phone?" is
+ * [keep] (null till it answers, once per join), and the songs it gets only as temporary copies, by hash, [temporary]: the
+ * host keeps songs temporary, or the member said Don't keep (fx14).
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
@@ -402,7 +404,8 @@ interface CampFiles {
  *   (as after the host's Leave with a hand-over, [leave]), with the old host's settings and timeline; after [GONE_MS] it is
  *   over. The Camp never stops because of one phone (item 129).
  * - A song a member lacks is asked for once (NEED) when it plays or is next, if the host sends songs; a Camp song's file
- *   comes through [files], kept or streamed when the disk is full.
+ *   comes through [files], kept, or streamed as a temporary copy when the host or the member keeps none (fx14) or the disk
+ *   is full.
  *
  * Logs name steps and counts only, never a name, a song, an id or a hash. One change at a time ([lock]); sends go outside it.
  */
@@ -415,6 +418,7 @@ class Camp(
     private val ticks: () -> Long = System::nanoTime,
     private val random: SecureRandom = SecureRandom(),
     private val log: (String) -> Unit = {},
+    /** This phone's last answer to "Keep this Camp's songs on your phone?", for the songs that come before it answers (fx14). */
     private val keeps: suspend () -> Boolean = { true },
 ) : HuddleFeatures {
     private val _view = MutableStateFlow(CampView())
@@ -477,19 +481,24 @@ class Camp(
     fun settled(hash: String) = _view.update { it.copy(duplicates = it.duplicates - hash) }
 
     /**
-     * The host changes who controls, whether members add songs and whether it sends songs ([settings]; its "My speaker is
-     * late" is the phone's own) while the Camp runs: its own Camp screen shows it at once, the members with the next state.
+     * The host changes who controls, whether members add songs, whether it sends songs and whether they keep them
+     * ([settings]; its "My speaker is late" is the phone's own) while the Camp runs: its own Camp screen shows it at once,
+     * the members with the next state, for the next song that comes to them.
      */
     suspend fun changeRules(settings: CampSettings) {
         lock.withLock {
             if (_view.value.phase != CampPhase.HOSTING) return
             rules = settings
-            _view.update { it.copy(state = it.state?.copy(control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend)) }
+            _view.update { it.copy(state = it.state?.copy(control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend, membersKeep = settings.membersKeep)) }
         }
         changed()
     }
 
-    fun keep(on: Boolean) = Unit
+    /**
+     * This member's answer to "Keep this Camp's songs on your phone?" (fx14), as it joins or in its Camp settings: from the
+     * next song that comes ([received]). The host answers nothing: its own songs play from its phone.
+     */
+    fun keep(on: Boolean) = _view.update { if (it.phase in MEMBER) it.copy(keep = on) else it }
 
     /** The player while it runs, null once it stops: what a Camp reads and steers. */
     fun attach(player: CampPlayer?) {
@@ -514,7 +523,7 @@ class Camp(
         link.serverClock()?.let(clock::add)
         val serverNow = serverNow() ?: return false
         val campId = HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes))
-        val state = Message.CampState("", 0, campId, 0, serverNow, now.positionMs, true, now.song, now.hash, next = now.next.take(Messages.CAMP_NEXT_MAX), control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend)
+        val state = Message.CampState("", 0, campId, 0, serverNow, now.positionMs, true, now.song, now.hash, next = now.next.take(Messages.CAMP_NEXT_MAX), control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend, membersKeep = settings.membersKeep)
         lock.withLock {
             if (_view.value.phase in LIVE) return false
             reset()
@@ -553,7 +562,7 @@ class Camp(
             joinedAt = nowMs()
             lastHeard = joinedAt
             startedAt = invite.startedAt
-            _view.update { it.copy(phase = CampPhase.JOINING, campId = campId, hostId = invite.hostId, hostName = invite.hostName, state = null, away = null, waiting = false, asking = null, copies = emptyMap(), duplicates = emptyMap(), ownQueue = false) }
+            _view.update { it.copy(phase = CampPhase.JOINING, campId = campId, hostId = invite.hostId, hostName = invite.hostName, state = null, away = null, waiting = false, asking = null, copies = emptyMap(), duplicates = emptyMap(), ownQueue = false, keep = null, temporary = emptySet()) }
             goLive()
             invite
         }
@@ -763,7 +772,14 @@ class Camp(
         when (message) {
             is Message.CampState -> heard(friend, message)
             is Message.CampSignal -> signal(friend, message)
-            is Message.Share -> message.card.file?.takeIf { it.campId != null && it.campId == _view.value.campId }?.let { files.fetch(it, keep = files.room(it.size)) }
+            is Message.Share -> message.card.file?.takeIf { it.campId != null && it.campId == _view.value.campId }?.let { file ->
+                // A member's song kept as the host lets it and it answered (its last answer till then), else a temporary copy
+                // (fx14); a host keeps a member's song it lacks. Only on a disk with room: else it streams (fx12).
+                val v = _view.value
+                val kept = v.phase == CampPhase.HOSTING || v.state?.membersKeep != false && (v.keep ?: keeps())
+                if (!kept) _view.update { it.copy(temporary = it.temporary + file.hash) }
+                files.fetch(file, keep = kept && files.room(file.size))
+            }
             else -> Unit
         }
     }
@@ -1002,7 +1018,7 @@ class Camp(
                 huddle.friends.firstOrNull { it.self != null && it.self == member.self }?.let { Joined(it.id, member.name, member.self, member.state) }
             }
             invited = joined.mapTo(HashSet()) { it.friendId } + listOfNotNull(v.hostId)
-            rules = CampSettings(base.control, base.membersAdd, base.autoSend)
+            rules = CampSettings(base.control, base.membersAdd, base.autoSend, base.membersKeep)
             pausedAll = !base.playing
             seq = base.seq
             lastSent = nowMs()
@@ -1044,6 +1060,7 @@ class Camp(
                 control = rules.control,
                 membersAdd = rules.membersAdd,
                 autoSend = rules.autoSend,
+                membersKeep = rules.membersKeep,
                 members = joined.map { CampMember(it.name, it.state, it.self) },
                 ended = ended,
             )

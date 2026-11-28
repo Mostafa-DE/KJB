@@ -435,8 +435,6 @@ data class HuddleSettings(
     val wifiOnly: Boolean = false,
     /** "Send only songs you are allowed to share." was shown, at the first song file sent (item 113). */
     val sendNoteSeen: Boolean = false,
-    /** "Camp songs download to your phone" was shown, at the first Camp this phone joined (fx5). */
-    val joinNoteSeen: Boolean = false,
     /**
      * Send to a friend's "Send the song file too", as last chosen: on at first, so a song sent is one the friend can play
      * (lead, 2026-11-28, after the owner's r5; spec 3.6 had it off).
@@ -627,10 +625,12 @@ object SettingsJson {
                         "control" to it.control.name,
                         "membersAdd" to it.membersAdd,
                         "autoSend" to it.autoSend,
+                        "membersKeep" to it.membersKeep,
                         "lateMs" to JsonObject(it.lateMs.mapValues { (_, late) -> JsonPrimitive(late) }),
+                        "keep" to it.keep,
                     )
                 },
-                "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "joinNoteSeen" to it.joinNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst) },
+                "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst) },
             ),
         ),
     )
@@ -767,14 +767,15 @@ object SettingsJson {
                     control = it.choice("control", d.camp.control),
                     membersAdd = it.flag("membersAdd", d.camp.membersAdd),
                     autoSend = it.flag("autoSend", d.camp.autoSend),
+                    membersKeep = it.flag("membersKeep", d.camp.membersKeep),
                     lateMs = (it["lateMs"] as? JsonObject)?.let(::lateMs) ?: d.camp.lateMs,
+                    keep = it.flag("keep", d.camp.keep),
                 )
             } ?: d.camp,
             huddle = root.section("huddle")?.let {
                 HuddleSettings(
                     wifiOnly = it.flag("wifiOnly", d.huddle.wifiOnly),
                     sendNoteSeen = it.flag("sendNoteSeen", d.huddle.sendNoteSeen),
-                    joinNoteSeen = it.flag("joinNoteSeen", d.huddle.joinNoteSeen),
                     sendFile = sendFile(it, version, d.huddle.sendFile),
                     askFirst = it.flag("askFirst", d.huddle.askFirst),
                 )

@@ -538,8 +538,9 @@ private data class FileBook(
  *   song expired: [askAgain] asks the friend, who [sendAgain]s it.
  * - "Get <name>'s copy" ([getCopy], item 140): a WANT wakes the friend's phone, which [send]s its copy of the song at once
  *   (with "Ask me before sending" on, an ask on the Huddle page first), or answers NOT_HERE.
- * - A Camp's song ([fetch]) plays while it arrives (`kjbfile://<fileId>`, [source]); on a full disk only through a small
- *   window in memory, never saved, and let go once the Camp moved on ([played]).
+ * - A Camp's song ([fetch]) plays while it arrives (`kjbfile://<fileId>`, [source]); on a full disk, and as a temporary
+ *   copy (fx14), only through a small window in memory, never saved, and let go once the Camp moved on ([played]): no
+ *   file to delete after a crash.
  *
  * `huddle-files.json` ([book]) keeps keys and tokens: never in a backup. Logs hold no id, hash, key, token, name or tag.
  */
@@ -592,14 +593,15 @@ class SongFiles(
     /** Files kept as they arrive, by id. */
     private val arrivals = ConcurrentHashMap<String, Arrival>()
 
-    /** A full disk's Camp songs, by id, with their file: in memory only. */
+    /** A full disk's Camp songs and temporary copies (fx14), by id, with their file: in memory only. */
     private val streams = ConcurrentHashMap<String, Pair<SongFile, Arrival>>()
 
     private val _streaming = MutableStateFlow<Map<String, String>>(emptyMap())
 
     /**
-     * A full disk's Camp songs ([streams]): their audio's hash by file id, from their fetch till the Camp moves past them.
-     * They only play, never saved, so the player says so instead of a download to wait for (fx12).
+     * A full disk's Camp songs and temporary copies ([streams]): their audio's hash by file id, from their fetch till the
+     * Camp moves past them or a Save downloads them ([keep]). They only play, never saved, so the player says so instead
+     * of a download to wait for (fx12).
      */
     val streaming: StateFlow<Map<String, String>> = _streaming.asStateFlow()
 
@@ -1141,11 +1143,12 @@ class SongFiles(
 
     /**
      * Where the received song of [hash] plays from: its saved copy, or `kjbfile://<fileId>` once its first record is
-     * here; null till then.
+     * here (a stream's once its records began to come, though its window let the first go since, fx14, and not once its
+     * fetch failed); null till then.
      */
     override fun playable(hash: String): SongRef? {
         _incoming.value.values.firstOrNull { it.file.hash == hash && it.stage == FileStage.SAVED }?.saved?.let { return SongRef(it) }
-        val (fileId, size) = streams.entries.firstOrNull { it.value.first.hash == hash && it.value.second.has(0) }?.let { it.key to it.value.second.size }
+        val (fileId, size) = streams.entries.firstOrNull { it.value.first.hash == hash && it.value.second.count > 0 && !it.value.second.failed }?.let { it.key to it.value.second.size }
             ?: _incoming.value.values.firstOrNull { it.file.hash == hash && arrivals[it.fileId]?.has(0) == true }?.let { it.fileId to it.file.size }
             ?: return null
         val path = "$SCHEME://$fileId"
@@ -1155,7 +1158,10 @@ class SongFiles(
         return SongRef(path)
     }
 
-    /** The Camp moved past the song of [hash]: a full disk's window lets it go, acknowledged once every record came. */
+    /**
+     * The Camp moved past the song of [hash]: a stream's window lets it go, acknowledged once every record came, unless a
+     * Save downloads it ([keep]), whose own ack lets the server go.
+     */
     override fun played(hash: String) {
         streams.entries.filter { it.value.first.hash == hash }.forEach { (fileId, stream) ->
             synchronized(streams) {
@@ -1166,22 +1172,37 @@ class SongFiles(
             // Its fetch stops too.
             stream.second.failed = true
             stream.second.close()
-            if (stream.second.complete) stream.first.token?.let { token -> scope.launch { server.ackFile(fileId, token) } }
+            if (stream.second.complete && fileId !in _incoming.value) stream.first.token?.let { token -> scope.launch { server.ackFile(fileId, token) } }
         }
     }
 
-    fun keep(hash: String) = Unit
+    /**
+     * Save on a Camp song's temporary copy of [hash] (fx14): it downloads as a kept Camp song, saved into the kjb folder,
+     * while the song plays on from its window till then ([source]); no longer [streaming], so the player waits for the
+     * download as for any. False when no copy of it streams (the Camp moved past it meanwhile).
+     */
+    fun keep(hash: String): Boolean {
+        val file = synchronized(streams) {
+            streams.values.firstOrNull { it.first.hash == hash }?.first?.also { file -> _streaming.update { it - file.fileId } }
+        } ?: return false
+        fetch(file, keep = true)
+        return true
+    }
 
     /** The Camp ended, or this phone left it ([Camp] calls it): every song streamed into the temporary cache goes. */
     override fun ended() {
         streams.values.map { it.first.hash }.forEach(::played)
     }
 
-    /** The song file [fileId] as the player reads it: arriving, or saved; null for none. */
+    /**
+     * The song file [fileId] as the player reads it: arriving, or saved; null for none. A temporary copy saved after all
+     * ([keep]) reads from its saved song: once saved, the server lets the file go, so its window can fetch no more.
+     */
     fun source(fileId: String): RecordSource? {
-        streams[fileId]?.let { return it.second }
+        val entry = _incoming.value[fileId]
+        if (entry?.stage != FileStage.SAVED) streams[fileId]?.let { return it.second }
         arrivals[fileId]?.let { return it }
-        val entry = _incoming.value[fileId] ?: return null
+        entry ?: return null
         return when (entry.stage) {
             FileStage.SAVED -> entry.saved?.let { Arrival(File(it), entry.file.size, keep = true, waitMs = waitMs, whole = true) }
             FileStage.WAITING, FileStage.RECEIVING -> arrival(entry).also { scope.launch { receive(fileId) } }
