@@ -201,7 +201,7 @@ class LibraryListsTest {
     }
 
     @Test
-    fun `the Songs tab's Favourites row counts the favourite songs, or says None yet, and opens Favourites inside Library`() {
+    fun `Favourites' card counts the favourite songs, or says None yet, and opens Favourites inside Library`() {
         assertEquals(FavouritesRow(ToolLine.Count(R.plurals.lib_songs, 120), Page.BuiltIn(BuiltInList.FAVOURITES)), favouritesRow(120))
         assertEquals(ToolLine.Count(R.plurals.lib_songs, 1), favouritesRow(1).line)
         assertEquals(ToolLine.Text(R.string.lib_none_yet), favouritesRow(0).line)
@@ -213,14 +213,15 @@ class LibraryListsTest {
     }
 
     @Test
-    fun `the Songs tab starts with Huddle's friends, then Built for you, then the Favourites row, and Covers and tags is no longer there`() {
+    fun `the Songs tab starts with Huddle's friends, then Built for you with Favourites in it, then the list's header, and Covers and tags is no longer there`() {
         val screen = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText()
         val songsTab = screen.substringAfter("private fun SongsTab(").substringBefore("\n}\n")
         val items = Regex("""item\(key = "([^"]+)"[,)]""").findAll(songsTab).map { it.groupValues[1] }.toList()
         // Huddle's friends row and a card a friend sent (the tab Library opens on), then Built for you (For you's card in
-        // v4; its tiles of For you, the Weekly mix and On Repeat in 4.2, rp1), at the top of Library.
+        // v4; its tiles of For you, the Weekly mix and On Repeat in 4.2, rp1; cards with Favourites last since fx7, so no
+        // Favourites row of its own), at the top of Library.
         assertTrue(songsTab.indexOf("huddleFriends(LibraryTab.SONGS)") in 0 until songsTab.indexOf("item(key = \"built for you\""))
-        assertEquals(listOf("built for you", "favourites"), items.take(2))
+        assertEquals(listOf("built for you", "header"), items.take(2))
         assertFalse("CoversTagsEntry" in screen)
         assertFalse("CoversTagsEntry" in File("src/main/java/app/lyrify/ui/CoversTagsScreen.kt").readText())
     }

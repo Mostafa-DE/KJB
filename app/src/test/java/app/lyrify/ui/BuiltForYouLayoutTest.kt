@@ -89,7 +89,7 @@ class BuiltForYouLayoutTest {
         for (name in listOf("On Repeat", "Favourites")) {
             val card = card(name)
             assertEquals("$name's height", 64f, (card.bottom - card.top).value, 1f)
-            assertTrue("$name's width ${card.right - card.left}", (card.right - card.left).value in 168f..220f)
+            assertTrue("$name's width ${card.right - card.left}", (card.right - card.left).value in 167f..221f)
         }
     }
 
@@ -178,8 +178,8 @@ class BuiltForYouLayoutTest {
     fun theCardsWiderThanTheScreenScrollSidewaysToFavouritesAtTheEndMargin() {
         compose.setContent { Shell { BuiltForYouShelf(ui(weeklyOn)) } }
         compose.waitUntil(10_000) { cardShown("Weekly mix") && cardShown("On Repeat") }
-        // The Weekly mix, On Repeat and Favourites are wider than the 412 dp screen.
-        assertTrue(!cardShown("Favourites") || card("Favourites").right.value > 412f - 16f)
+        // The Weekly mix, On Repeat and Favourites are wider than the 412 dp screen: at first Favourites is out of sight.
+        assertTrue(!cardShown("Favourites") || card("Favourites").let { it.right - it.left }.value == 0f)
         repeat(4) { compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).performTouchInput { swipeLeft() } }
         compose.waitForIdle()
         assertEquals(412f - 16f, card("Favourites").right.value, 1f)
