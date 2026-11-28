@@ -2,7 +2,6 @@ package app.lyrify.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +21,7 @@ import app.lyrify.huddle.Message
 import app.lyrify.huddle.NowState
 import app.lyrify.library.song
 import app.lyrify.settings.DockTab
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Rule
@@ -84,15 +84,25 @@ class PeekSheetTest {
     fun oneMatcherServesEverySheetAndTheFirstFrameHasItOnceItIsReady() {
         val activity = compose.activity
         assertSame(HuddleGraph.matcher(activity), HuddleGraph.matcher(activity))
-        // The first frame has what the app's one matcher holds as it is drawn: ready, the matcher itself, with no build
-        // of its own (read as that frame is applied, so a build finishing later cannot race the check).
-        val first = mutableListOf<Pair<CardMatcher?, CardMatcher?>>()
-        compose.setContent {
-            val got = rememberCardMatcher()
-            SideEffect { if (first.isEmpty()) first += got to HuddleGraph.matcher(activity).value }
+        // The app's one matcher, ready before the sheet: a state of the test's own, put in its place for this test only,
+        // as Robolectric's library may never be read (and its readiness raced the check before). The first frame holds
+        // that very matcher, with no build of its own. Before it is ready a sheet shows blank tiles:
+        // aMatchNotKnownYetNeverShowsTheNotOwnedActions..., on its own state.
+        val ready = CardMatcher(listOf(tide))
+        val field = HuddleGraph::class.java.getDeclaredField("matcher").apply { isAccessible = true }
+        val kept = field.get(HuddleGraph)
+        field.set(HuddleGraph, MutableStateFlow<CardMatcher?>(ready))
+        try {
+            val first = mutableListOf<CardMatcher?>()
+            compose.setContent {
+                val got = rememberCardMatcher()
+                if (first.isEmpty()) first += got
+            }
+            compose.waitForIdle()
+            assertSame(ready, first.single())
+        } finally {
+            field.set(HuddleGraph, kept)
         }
-        compose.waitForIdle()
-        assertSame(first.single().second, first.single().first)
     }
 
     @Composable
