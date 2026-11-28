@@ -618,8 +618,8 @@ internal fun CampCopiesSheet(title: String, host: String, onDelete: () -> Unit, 
 
 /**
  * The Camp's sheets from anywhere ([CampHost]): a member's first Camp's note, once ([campJoinNote], fx5: the card's Join
- * and the notification's join at once, with no step before, so it comes as the Camp is joined; Leave the Camp leaves
- * it), the host's answer to Ask to skip, a song tapped in a Camp waiting in the player
+ * and the notification's join at once, with no step before, so it comes as the Camp is joined; Leave leaves it), the
+ * host's answer to Ask to skip, a song tapped in a Camp waiting in the player
  * ([app.lyrify.player.PlayerConnection.campPick]; one left once the Camp is gone just plays), and Delete mine or Keep
  * both, one song at a time, once the host's copy of it is here.
  */
@@ -637,7 +637,7 @@ internal fun CampAnswerSheets(view: CampView) {
             title = stringResource(R.string.camp_download_title),
             text = stringResource(R.string.camp_download_text),
             confirm = stringResource(R.string.camp_download_ok),
-            dismiss = stringResource(R.string.camp_leave_camp),
+            dismiss = stringResource(R.string.camp_leave),
             icon = R.drawable.ic_download,
             destructive = false,
             onConfirm = { seen() },

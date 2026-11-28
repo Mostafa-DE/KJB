@@ -433,7 +433,8 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
     Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
         CampRowButton(R.drawable.ic_queue_music, stringResource(R.string.camp_queue_title), onClick = onQueue)
         CampRowButton(if (adds) R.drawable.ic_playlist_add else DockTab.LIBRARY.icon, stringResource(if (adds) R.string.camp_add_song else DockTab.LIBRARY.label), onClick = onLibrary)
-        CampRowButton(if (favourite) R.drawable.ic_favorite_fill else R.drawable.ic_favorite, stringResource(R.string.lib_favourite), on = favourite, enabled = own != null, description = stringResource(heartLabel(favourite))) {
+        // The heart without a word, as the player's own: "Favourite" is one word too long for a 360 dp phone at font 1.5.
+        CampRowButton(if (favourite) R.drawable.ic_favorite_fill else R.drawable.ic_favorite, label = null, on = favourite, enabled = own != null, description = stringResource(heartLabel(favourite))) {
             if (own != null) heart() else waiting()
         }
         CampRowButton(R.drawable.ic_playlist_add, stringResource(R.string.player_menu_add_to), enabled = own != null) {
@@ -443,11 +444,12 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
 }
 
 /**
- * One of the Camp's row's buttons: its icon over its word, the word wrapping rather than cut; in the highlight while [on]
- * (the heart), greyed while not [enabled] (its tap then says why); [description] for TalkBack in place of its word.
+ * One of the Camp's row's buttons: its icon over its word ([label]; the heart has none), the word wrapping rather than
+ * cut; in the highlight while [on] (the heart), greyed while not [enabled] (its tap then says why); [description] for
+ * TalkBack in place of its word.
  */
 @Composable
-private fun RowScope.CampRowButton(@DrawableRes icon: Int, label: String, on: Boolean = false, enabled: Boolean = true, description: String? = null, onClick: () -> Unit) {
+private fun RowScope.CampRowButton(@DrawableRes icon: Int, label: String?, on: Boolean = false, enabled: Boolean = true, description: String? = null, onClick: () -> Unit) {
     val ink = (if (on) LocalBrandColors.current.highlight else MaterialTheme.colorScheme.onSurfaceVariant).let { if (enabled) it else it.copy(alpha = 0.38f) }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -461,7 +463,7 @@ private fun RowScope.CampRowButton(@DrawableRes icon: Int, label: String, on: Bo
             .padding(horizontal = 2.dp, vertical = 4.dp),
     ) {
         Icon(painterResource(icon), contentDescription = null, tint = ink, modifier = Modifier.size(24.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = ink, textAlign = TextAlign.Center)
+        label?.let { Text(it, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = ink, textAlign = TextAlign.Center) }
     }
 }
 
