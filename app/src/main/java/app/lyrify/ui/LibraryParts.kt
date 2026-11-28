@@ -807,7 +807,7 @@ fun MosaicTile(songs: List<SongRef>, size: Dp = 48.dp, corner: Dp = if (size > 6
     val covers = remember(songs) { mosaicCovers(songs) }
     val shape = RoundedCornerShape(corner)
     when (covers.size) {
-        0 -> Tile(R.drawable.ic_queue_music, size = size)
+        0 -> Tile(R.drawable.ic_queue_music, size = size, corner = corner)
         1 -> covers.single().let { SongCover(SongArt(it.path, it.mediaStoreId), size = size, shape = shape) }
         else -> Column(Modifier.size(size).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
             covers.chunked(2).forEach { pair ->

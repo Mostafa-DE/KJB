@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -67,7 +68,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -352,13 +352,23 @@ internal fun LazyItemScope.ShelfCard(
                 }
                 .padding(start = 8.dp, top = 8.dp, end = 12.dp, bottom = 8.dp),
         ) {
-            // The art is Play's 48 dp target; TalkBack has Play as the card's action instead of a stop of its own.
-            Box(if (onPlay == null) Modifier else Modifier.clip(RoundedCornerShape(SHELF_CORNER)).clickable(role = Role.Button, onClick = onPlay).semantics { hideFromAccessibility() }) {
+            // The art is Play's 48 dp target, a long press on it Hide's as on the rest; TalkBack has Play as the card's
+            // action instead of a stop of its own.
+            Box(
+                if (onPlay == null) {
+                    Modifier.size(48.dp)
+                } else {
+                    Modifier.size(48.dp).clip(RoundedCornerShape(SHELF_CORNER)).combinedClickable(role = Role.Button, onLongClick = onHide?.let { { menu = true } }, onClick = onPlay).semantics { hideFromAccessibility() }
+                },
+            ) {
                 art()
                 if (new) {
+                    // In labelSmall's size at any font, as the art's picture is (the card's own words grow).
                     Text(
                         stringResource(R.string.suggest_new),
                         style = MaterialTheme.typography.labelSmall,
+                        fontSize = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.fontSize.value.dp.toSp() },
+                        lineHeight = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.lineHeight.value.dp.toSp() },
                         fontWeight = FontWeight.SemiBold,
                         color = brand.suggestionContainer,
                         maxLines = 1,
@@ -385,7 +395,10 @@ internal fun LazyItemScope.ShelfCard(
     }
 }
 
-/** A Built for you card's art while its list fills up: its [icon] and [count] ("8 of 20") on suggestions' teal, the count as small as it must be to fit. */
+/**
+ * A Built for you card's art while its list fills up: its [icon] and [count] ("8 of 20") on suggestions' teal, the count
+ * in labelSmall's size at any font, as the art's picture is, or as much smaller as it must be to fit.
+ */
 @Composable
 private fun ShelfCount(@DrawableRes icon: Int, count: String) {
     val brand = LocalBrandColors.current
@@ -398,10 +411,11 @@ private fun ShelfCount(@DrawableRes icon: Int, count: String) {
         Text(
             count,
             style = MaterialTheme.typography.labelSmall,
+            lineHeight = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.lineHeight.value.dp.toSp() },
             fontWeight = FontWeight.SemiBold,
             color = brand.suggestion,
             maxLines = 1,
-            autoSize = TextAutoSize.StepBased(minFontSize = SHELF_COUNT_SMALLEST, maxFontSize = MaterialTheme.typography.labelSmall.fontSize),
+            autoSize = with(LocalDensity.current) { TextAutoSize.StepBased(minFontSize = SHELF_COUNT_SMALLEST.toSp(), maxFontSize = MaterialTheme.typography.labelSmall.fontSize.value.dp.toSp()) },
         )
     }
 }
@@ -409,8 +423,8 @@ private fun ShelfCount(@DrawableRes icon: Int, count: String) {
 /** A Built for you card's art's corners, inside the card's 16 dp. */
 private val SHELF_CORNER = 10.dp
 
-/** The smallest "20 of 20" on a card's art, at the largest font. */
-private val SHELF_COUNT_SMALLEST = 7.sp
+/** The smallest "20 of 20" on a card's art, where the count is wider than labelSmall's size lets it be. */
+private val SHELF_COUNT_SMALLEST = 7.dp
 
 /**
  * For you's card hidden until the next day's mix ([SuggestionSettings.forYouHiddenUntil]: the next midnight in [now]'s
