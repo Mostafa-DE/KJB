@@ -756,10 +756,11 @@ internal fun CampAnswerSheets(view: CampView) {
 
 /**
  * "Save this song to keep it?" (fx14) on a temporary copy of a Camp song ([playing], `kjbfile://<fileId>`) whose host lets
- * members keep songs, from the Camp's heart and More and the cover's double tap. Save downloads it as Keep would have
- * ([SongFiles.keep]; the heart and More wait greyed meanwhile, fx5), and once it is saved [then] acts on the saved song:
- * the love, or More with Add to. One that fails, expires or finds no room says why on the heart instead; Cancel leaves it
- * temporary. The wait is on the activity's scope, so a love asked for lands even once the player is closed.
+ * members keep songs, from the Camp's heart and More and the cover's double tap. Save keeps it as Keep would have
+ * ([SongFiles.keep]: into the kjb folder now, or as its download lands; the heart and More wait greyed meanwhile, fx5), and
+ * once it is saved [then] acts on the saved song: the love, or More with Add to. One that fails, expires or finds no room
+ * says why on the heart instead; Cancel leaves it temporary. The wait is on the activity's scope, so a love asked for lands
+ * even once the player is closed.
  */
 @Composable
 internal fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, then: (SongRef) -> Unit) {

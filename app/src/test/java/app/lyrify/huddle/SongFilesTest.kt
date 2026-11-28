@@ -7,7 +7,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -916,21 +915,19 @@ class SongFilesTest {
             val (kept, temporary) = campFiles(server, scope, 41, 42)
             val receiver = Side("receiver", server, listOf(juniper))
             val files = receiver.files(scope, windowRecords = 8)
-            val stages = mutableMapOf<String, MutableList<FileStage>>()
-            val watching = scope.launch {
-                files.incoming.collect { all -> all.values.forEach { entry -> stages.getOrPut(entry.fileId) { mutableListOf() }.let { if (it.lastOrNull() != entry.stage) it += entry.stage } } }
-            }
             files.fetch(kept, CampFetch.KEEP)
             files.fetch(temporary, CampFetch.TEMPORARY)
             // Nothing reads them: both come whole.
             withTimeout(5_000) {
                 while (listOf(kept, temporary).any { files.incoming.value[it.fileId]?.stage != FileStage.SAVED }) kotlinx.coroutines.delay(10)
             }
-            watching.cancel()
-            assertEquals("the same steps", stages[kept.fileId], stages[temporary.fileId])
-            assertEquals(emptyMap<String, String>(), files.streaming.value)
+            assertEquals("no window in memory", emptyMap<String, String>(), files.streaming.value)
             for (file in listOf(kept, temporary)) {
-                assertEquals(FileSeal.records(file.size), files.incoming.value.getValue(file.fileId).got)
+                // The same download and the same end: every record here, the key and the token let go once acknowledged.
+                val entry = files.incoming.value.getValue(file.fileId)
+                assertEquals(FileSeal.records(file.size), entry.got)
+                assertNull(entry.file.key)
+                assertNull(entry.file.token)
                 assertEquals("acked once each", 1, server.calls.count { it == "ack ${file.fileId}" })
             }
             // Kept: into the kjb folder, the library's. Temporary: the app's own folder, never the library or the kjb folder.

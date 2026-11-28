@@ -725,11 +725,9 @@ class CampTest {
         kit.camp.keep(true)
         kit.camp.received(friendOf("wren"), share(file.copy(hash = "h-bell", fileId = "g".repeat(22))))
         assertEquals("kept, then temporary whatever the member answered, on a disk with room", listOf(CampFetch.KEEP, CampFetch.TEMPORARY), kit.files.fetched.map { it.second })
-        assertEquals(setOf("h-bell"), kit.view.temporary)
         // The host keeps a member's song it lacks as it always did: the choice is about the host's songs on friends' phones.
         host.camp.received(friendOf("kit"), share(file.copy(hash = "h-moss", fileId = "m".repeat(22))))
         assertEquals(listOf(CampFetch.KEEP), host.files.fetched.map { it.second })
-        assertTrue(host.view.temporary.isEmpty())
         // On again: the next song is kept.
         host.camp.changeRules(CampSettings(membersKeep = true))
         advanceTimeBy(200)
@@ -755,7 +753,6 @@ class CampTest {
         net["kit"].camp.received(friendOf("wren"), share(file))
         net["kit"].camp.received(friendOf("wren"), share(file.copy(hash = "h-bell", fileId = "g".repeat(22))))
         assertEquals(listOf(CampFetch.TEMPORARY, CampFetch.TEMPORARY), net["kit"].files.fetched.map { it.second })
-        assertEquals(setOf("h-lantern", "h-bell"), net["kit"].view.temporary)
     }
 
     @Test
@@ -778,7 +775,6 @@ class CampTest {
         assertNull("not answered yet", kit.view.keep)
         net.keeps["kit"] = false
         kit.camp.received(friendOf("wren"), share(file))
-        assertEquals(setOf("h-lantern"), kit.view.temporary)
         kit.camp.keep(true)
         assertEquals(true, kit.view.keep)
         kit.camp.received(friendOf("wren"), share(file.copy(hash = "h-bell", fileId = "g".repeat(22))))
@@ -789,18 +785,15 @@ class CampTest {
         kit.camp.keep(false)
         kit.camp.received(friendOf("wren"), share(file.copy(hash = "h-moss", fileId = "m".repeat(22))))
         assertEquals(listOf(CampFetch.TEMPORARY, CampFetch.KEEP, CampFetch.STREAM, CampFetch.TEMPORARY), kit.files.fetched.map { it.second })
-        assertEquals(setOf("h-lantern", "h-moss"), kit.view.temporary)
-        // Joined again: asked again, nothing temporary yet.
+        // Joined again: asked again.
         kit.camp.leave()
         runCurrent()
         assertTrue(kit.camp.join(camp(net)))
         assertNull(kit.view.keep)
-        assertTrue(kit.view.temporary.isEmpty())
         // A card from before the first state (whether the host lets members keep songs not known yet): temporary (Grok).
         net.keeps["kit"] = true
         kit.camp.received(friendOf("wren"), share(file.copy(hash = "h-reed", fileId = "r".repeat(22))))
         assertEquals(CampFetch.TEMPORARY, kit.files.fetched.last().second)
-        assertEquals(setOf("h-reed"), kit.view.temporary)
         // The host answers nothing: its own songs play from its phone.
         net["wren"].camp.keep(false)
         assertNull(net["wren"].view.keep)

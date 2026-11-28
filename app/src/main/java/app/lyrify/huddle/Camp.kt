@@ -295,8 +295,7 @@ sealed interface CampSaid {
  * You'll rejoin Camp at the next song."). The host knows who added each song a member added ([addedBy], the Camp queue's
  * "Added by": by the song's hash on a handed-over timeline, by the path of the host's copy on its own queue, whatever tags
  * the member's copy has); a member's phone is not told. A member's answer to "Keep this Camp's songs on your phone?" is
- * [keep] (null till it answers, once per join), and the songs it gets only as temporary copies, by hash, [temporary]: the
- * host keeps songs temporary, or the member said Don't keep (fx14).
+ * [keep] (null till it answers, once per join, fx14).
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
@@ -316,7 +315,6 @@ data class CampView(
     val filling: Boolean = false,
     val addedBy: Map<String, String> = emptyMap(),
     val keep: Boolean? = null,
-    val temporary: Set<String> = emptySet(),
 ) {
     /** This phone's player follows the Camp's shared timeline ([CampFollower]): a member listening, or a host on a handed-over timeline it is not away from. */
     val follows: Boolean get() = phase == CampPhase.LISTENING || phase == CampPhase.HOSTING && !ownQueue && away == null
@@ -411,8 +409,8 @@ interface CampFiles {
  *   (as after the host's Leave with a hand-over, [leave]), with the old host's settings and timeline; after [GONE_MS] it is
  *   over. The Camp never stops because of one phone (item 129).
  * - A song a member lacks is asked for once (NEED) when it plays or is next, if the host sends songs; a Camp song's file
- *   comes through [files], kept, or streamed as a temporary copy when the host or the member keeps none (fx14) or the disk
- *   is full.
+ *   comes through [files], kept, or as a temporary copy when the host or the member keeps none (fx14), or streamed when the
+ *   disk is full.
  *
  * Logs name steps and counts only, never a name, a song, an id or a hash. One change at a time ([lock]); sends go outside it.
  */
@@ -569,7 +567,7 @@ class Camp(
             joinedAt = nowMs()
             lastHeard = joinedAt
             startedAt = invite.startedAt
-            _view.update { it.copy(phase = CampPhase.JOINING, campId = campId, hostId = invite.hostId, hostName = invite.hostName, state = null, away = null, waiting = false, asking = null, copies = emptyMap(), duplicates = emptyMap(), ownQueue = false, keep = null, temporary = emptySet()) }
+            _view.update { it.copy(phase = CampPhase.JOINING, campId = campId, hostId = invite.hostId, hostName = invite.hostName, state = null, away = null, waiting = false, asking = null, copies = emptyMap(), duplicates = emptyMap(), ownQueue = false, keep = null) }
             goLive()
             invite
         }
@@ -786,7 +784,6 @@ class Camp(
                 val v = _view.value
                 val kept = v.phase == CampPhase.HOSTING || v.state?.membersKeep == true && (v.keep ?: keeps())
                 val how = if (!files.room(file.size)) CampFetch.STREAM else if (kept) CampFetch.KEEP else CampFetch.TEMPORARY
-                if (how == CampFetch.TEMPORARY) _view.update { it.copy(temporary = it.temporary + file.hash) }
                 files.fetch(file, how)
             }
             else -> Unit

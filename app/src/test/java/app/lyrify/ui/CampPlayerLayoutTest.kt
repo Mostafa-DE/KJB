@@ -486,7 +486,7 @@ class CampPlayerLayoutTest {
     fun aMembersHeartOnATemporaryCopyAsksToSaveItAndLovesTheSavedSongOnceItIsHere() {
         // fx14: the host lets members keep songs; this one said Don't keep, so the song came as a temporary copy.
         temporary("file-9", "h-lantern")
-        camp(member.copy(temporary = setOf("h-lantern")))
+        camp(member)
         val playing = "${SongFiles.SCHEME}://file-9"
         var more: SongRef? = null
         compose.setContent { Shell(1f) { CampRow(rememberCampView(), ui(playing), onQueue = {}, onLibrary = {}, onMore = { more = it }, onEnd = {}) } }
@@ -498,7 +498,11 @@ class CampPlayerLayoutTest {
         compose.onNodeWithText(activity.getString(R.string.camp_save)).performClick()
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(ask)).fetchSemanticsNodes().isEmpty() }
         // It goes on downloading as a kept Camp song: the heart waits meanwhile, as for any (fx5).
-        compose.waitUntil(10_000) { HuddleGraph.files(activity).incoming.value["file-9"]?.temporary == false }
+        compose.waitUntil(10_000) {
+            // Save runs on the activity's scope, handed back through the main looper (as player() waits).
+            shadowOf(Looper.getMainLooper()).idle()
+            HuddleGraph.files(activity).incoming.value["file-9"]?.temporary == false
+        }
         compose.onAllNodes(hasContentDescription(activity.getString(R.string.camp_wait_download))).onFirst().assertExists()
         val file = HuddleGraph.files(activity).incoming.value.getValue("file-9").file
         assertFalse(runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == saved })
@@ -513,7 +517,7 @@ class CampPlayerLayoutTest {
     fun theSaveQuestionGoesWhenTheCampMovesToAnotherSong() {
         // Grok review of fx14: it stayed up and its Save acted on whatever played then.
         temporary("file-9", "h-lantern")
-        camp(member.copy(temporary = setOf("h-lantern")))
+        camp(member)
         var playing by mutableStateOf("${SongFiles.SCHEME}://file-9")
         compose.setContent { Shell(1f) { CampRow(rememberCampView(), ui(playing), onQueue = {}, onLibrary = {}, onMore = {}, onEnd = {}) } }
         val ask = compose.activity.getString(R.string.camp_save_ask)
@@ -526,7 +530,7 @@ class CampPlayerLayoutTest {
     @Test
     fun aMembersMoreOnATemporaryCopyAsksToSaveItAndOpensOnTheSavedSong() {
         temporary("file-9", "h-lantern")
-        camp(member.copy(temporary = setOf("h-lantern")))
+        camp(member)
         var more: SongRef? = null
         compose.setContent { Shell(1f) { CampRow(rememberCampView(), ui("${SongFiles.SCHEME}://file-9"), onQueue = {}, onLibrary = {}, onMore = { more = it }, onEnd = {}) } }
         val activity = compose.activity
@@ -534,7 +538,11 @@ class CampPlayerLayoutTest {
         compose.onAllNodes(hasContentDescription(ask))[1].performClick()
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(ask)).fetchSemanticsNodes().size == 1 }
         compose.onNodeWithText(activity.getString(R.string.camp_save)).performClick()
-        compose.waitUntil(10_000) { HuddleGraph.files(activity).incoming.value["file-9"]?.temporary == false }
+        compose.waitUntil(10_000) {
+            // Save runs on the activity's scope, handed back through the main looper (as player() waits).
+            shadowOf(Looper.getMainLooper()).idle()
+            HuddleGraph.files(activity).incoming.value["file-9"]?.temporary == false
+        }
         compose.runOnIdle { assertNull("nothing till it is saved", more) }
         val file = HuddleGraph.files(activity).incoming.value.getValue("file-9").file
         incoming(mapOf("file-9" to IncomingFile("file-9", null, lantern, file, FileStage.SAVED, saved = saved)))
@@ -544,7 +552,7 @@ class CampPlayerLayoutTest {
     @Test
     fun aMembersHeartOnATemporaryCopyTheHostKeepsTemporarySaysWhyAndKeepsNothing() {
         temporary("file-9", "h-lantern")
-        camp(member.copy(state = state.copy(membersKeep = false), temporary = setOf("h-lantern")))
+        camp(member.copy(state = state.copy(membersKeep = false)))
         val playing = "${SongFiles.SCHEME}://file-9"
         compose.setContent { Shell(1f) { CampRow(rememberCampView(), ui(playing), onQueue = {}, onLibrary = {}, onMore = { error("nothing to open") }, onEnd = {}) } }
         val activity = compose.activity
@@ -712,16 +720,30 @@ class CampPlayerLayoutTest {
      */
     private fun temporary(fileId: String, hash: String) {
         val file = SongFile(hash, "mp3", fileId, "huddle.example", 4_000_000, parts = 1, expiresAt = Long.MAX_VALUE, key = "key", token = "token")
-        book(listOf(IncomingFile(fileId, null, lantern, file, FileStage.WAITING, temporary = true)))
+        book(listOf(IncomingFile(fileId, null, lantern, file, FileStage.WAITING, at = System.currentTimeMillis(), temporary = true)))
     }
 
-    /** The app's song files' book holding [incoming], read again: the files live on past the test, so it ends with none. */
+    /**
+     * The app's song files' book holding [incoming], read again: the files live on past the test, so it ends with none. The
+     * app's own start of its song files, once as they are made, drops a Camp's temporary copies: set again till it ran.
+     */
     private fun book(incoming: List<IncomingFile>) {
         val files = HuddleGraph.files(compose.activity)
-        File(compose.activity.filesDir, "huddle-files.json").writeText(Json.encodeToString(JsonObject(mapOf("incoming" to Json.encodeToJsonElement(ListSerializer(IncomingFile.serializer()), incoming)))))
-        SongFiles::class.java.getDeclaredField("kept").apply { isAccessible = true }.set(files, null)
-        runBlocking { files.resume() }
-        compose.waitForIdle()
+        Thread.sleep(BOOK_SETTLE_MS)
+        // The book the app's song files were made with (a test before this one's folder).
+        val book = SongFiles::class.java.getDeclaredField("book").apply { isAccessible = true }.get(files) as File
+        repeat(BOOK_TRIES) {
+            book.writeText(Json.encodeToString(JsonObject(mapOf("incoming" to Json.encodeToJsonElement(ListSerializer(IncomingFile.serializer()), incoming)))))
+            SongFiles::class.java.getDeclaredField("kept").apply { isAccessible = true }.set(files, null)
+            runBlocking { files.resume() }
+            // Twice, apart: the start may come in between.
+            repeat(2) {
+                Thread.sleep(BOOK_SETTLE_MS)
+                compose.waitForIdle()
+            }
+            if (files.incoming.value.keys == incoming.mapTo(HashSet()) { it.fileId }) return
+        }
+        error("the book was not set")
     }
 
     /** The app's song files received, as its downloads set them: the files live on past the test, so it ends with none. */
@@ -760,5 +782,7 @@ class CampPlayerLayoutTest {
         const val TITLE = "Amber Lantern.mp3"
         const val NEXT = "Birch Harbour.mp3"
         val PARTS = listOf("the cover", "the title", "the progress bar", "Play", "the heart")
+        const val BOOK_TRIES = 5
+        const val BOOK_SETTLE_MS = 200L
     }
 }

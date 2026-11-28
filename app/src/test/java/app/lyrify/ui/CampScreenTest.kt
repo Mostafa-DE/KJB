@@ -311,7 +311,7 @@ class CampScreenTest {
         val playing = SongRef("${SongFiles.SCHEME}://file-1")
         val file = SongFile("h-lantern", "mp3", "file-1", "huddle.example", 4_000_000, parts = 1, expiresAt = 9_999, key = "key", token = "token")
         fun entry(stage: FileStage, temporary: Boolean = true) = mapOf("file-1" to IncomingFile("file-1", null, lantern, file, stage, saved = "/data/camp/file-1.mp3".takeIf { stage == FileStage.SAVED }, temporary = temporary))
-        val temporary = member().copy(temporary = setOf("h-lantern"))
+        val temporary = member()
         assertEquals(CampSync.Temporary, campSync(temporary, me, missing = false, temporary = true))
         assertEquals("its first records still to come", CampSync.Getting, campSync(temporary, me, missing = true, temporary = true))
         assertEquals("a weak connection still shows", CampSync.Weak, campSync(temporary.copy(weak = true), me, missing = false, temporary = true))
