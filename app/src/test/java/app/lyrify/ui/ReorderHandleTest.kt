@@ -85,6 +85,10 @@ class ReorderHandleTest {
 
     @Test fun aDragOnAQueuePagesHandleMovesTheSongAtOnce() = queueHandleDrag(page = true)
 
+    @Test fun aSecondDragStartedWhileTheQueueSheetsFirstSongSettlesMovesItsSongToo() = queueQuickSecondDrag(page = false)
+
+    @Test fun aSecondDragStartedWhileAQueuePagesFirstSongSettlesMovesItsSongToo() = queueQuickSecondDrag(page = true)
+
     @Test fun aLongPressAndMoveOnAQueueSheetRowMovesNoSong() = queueBodyHold(page = false)
 
     @Test fun aLongPressAndMoveOnAQueuePageRowMovesNoSong() = queueBodyHold(page = true)
@@ -121,6 +125,27 @@ class ReorderHandleTest {
         }
         settle()
         assertEquals(before.items.map { it.uid }.toMutableList().apply { add(3, removeAt(1)) }, uids())
+    }
+
+    private fun queueQuickSecondDrag(page: Boolean) {
+        val before = queue(6, page)
+        // With no hold before a drag, a second song can be taken while the first still eases into its place (fx15, Grok).
+        compose.mainClock.autoAdvance = false
+        handle("Lantern Moss 2.mp3").performTouchInput {
+            down(center)
+            repeat(25) { moveBy(Offset(0f, QUEUE_ROW.toPx() / 10)) }
+            up()
+        }
+        compose.mainClock.advanceTimeBy(48)
+        handle("Lantern Moss 6.mp3").performTouchInput {
+            down(center)
+            repeat(15) { moveBy(Offset(0f, -QUEUE_ROW.toPx() / 10)) }
+        }
+        compose.mainClock.advanceTimeBy(400)
+        handle("Lantern Moss 6.mp3").performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        settle()
+        assertEquals(before.items.map { it.uid }.toMutableList().apply { add(3, removeAt(1)) }.apply { add(4, removeAt(5)) }, uids())
     }
 
     private fun queueBodyHold(page: Boolean) {
