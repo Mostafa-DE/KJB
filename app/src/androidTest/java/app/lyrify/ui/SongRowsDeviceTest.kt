@@ -57,9 +57,9 @@ import org.junit.runner.RunWith
 
 /**
  * Song rows on the phone (user feedback 2026-11-13): a tap on a row's round check picks that song (the row staying one
- * TalkBack stop), and a row's handle in a custom order, held for the phone's long press, lifts the song for a drag to
- * move it, while a quick swipe on the same handle scrolls the list and a sideways one goes to the tab pages (the real
- * pager; user feedback 2026-11-22, item 67). The list is a page's own list on made-up songs; moves go to a list in the
+ * TalkBack stop), and a row's handle in a custom order, at the row's start, lifts the song as soon as it is dragged, while
+ * a quick swipe on the rest of the row scrolls the list and a sideways one goes to the tab pages (the real pager; the
+ * owner's 4.2 report, fx15). The list is a page's own list on made-up songs; moves go to a list in the
  * test, never to playlists.json, and nothing plays (no row is tapped outside a selection). Made-up names only.
  */
 @RunWith(AndroidJUnit4::class)
@@ -100,16 +100,14 @@ class SongRowsDeviceTest {
     }
 
     @Test
-    fun aHoldOnAHandleLiftsTheSongAndADragThenMovesItAndTheListKeepsTheMove() {
+    fun aDragOnAHandleLiftsTheSongAtOnceAndMovesItAndTheListKeepsTheMove() {
         val moves = mutableListOf<List<SongRef>>()
         compose.setContent { Shell { Rows(listOf(lantern, bell, water, kite), moves) } }
         val row = with(compose.density) { 64.dp.toPx() }
 
-        // Down on Paper Lantern's handle (at the row's end), held past the phone's long press, two and a half rows down in
-        // small steps, and up.
+        // Down on Paper Lantern's handle (at the row's start), straight two and a half rows down in small steps, and up.
         compose.onAllNodesWithTag(HANDLE_TAG, useUnmergedTree = true)[0].performTouchInput {
             down(center)
-            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
             repeat(25) { moveBy(Offset(0f, row / 10)) }
             up()
         }
@@ -122,15 +120,15 @@ class SongRowsDeviceTest {
     }
 
     @Test
-    fun aQuickSwipeOnAHandleScrollsTheListAndMovesNoSong() {
+    fun aQuickSwipeOnARowScrollsTheListAndMovesNoSong() {
         val moves = mutableListOf<List<SongRef>>()
         val rows = LazyListState()
         val songs = (1..40).map { made("%02d Shore Song %d".format(it, it), "Shore Song $it") }
         compose.setContent { Shell { Rows(songs, moves, rows) } }
         val row = with(compose.density) { 64.dp.toPx() }
 
-        // A thumb at the right edge scrolling by: three rows up from the fourth row's handle, well within the long press.
-        compose.onAllNodesWithTag(HANDLE_TAG, useUnmergedTree = true)[3].performTouchInput {
+        // A thumb scrolling by: three rows up from the fourth row, off its handle.
+        row("Shore Song 4").performTouchInput {
             swipeUp(startY = centerY, endY = centerY - 3 * row, durationMillis = 120)
         }
         compose.waitForIdle()
@@ -151,11 +149,10 @@ class SongRowsDeviceTest {
         // A tap on the first row's handle wakes its gesture, which ends when its row leaves the list; that must never let
         // go of another row.
         handles[0].performTouchInput { click() }
-        // The second row held and taken thirty rows down, past the list's end: the list scrolls under it and the first
+        // The second row's handle taken thirty rows down, past the list's end: the list scrolls under it and the first
         // row leaves.
         handles[1].performTouchInput {
             down(center)
-            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
             repeat(300) { moveBy(Offset(0f, row / 10)) }
             up()
         }
@@ -183,7 +180,7 @@ class SongRowsDeviceTest {
     private fun row(title: String) = compose.onNodeWithContentDescription("$title, Kit Calloway, 3 minutes 20 seconds")
 
     @Test
-    fun onTheTabPagesASidewaysSwipeOnAHandleTurnsThePageAndAHeldUprightDragMovesTheSong() {
+    fun onTheTabPagesASidewaysSwipeOnARowTurnsThePageAndAnUprightDragOnAHandleMovesTheSong() {
         val moves = mutableListOf<List<SongRef>>()
         var chosen by mutableIntStateOf(0)
         compose.setContent {
@@ -198,14 +195,13 @@ class SongRowsDeviceTest {
 
         compose.onAllNodesWithTag(HANDLE_TAG, useUnmergedTree = true)[1].performTouchInput {
             down(center)
-            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
             repeat(10) { moveBy(Offset(0f, row / 10)) }
             up()
         }
         compose.waitForIdle()
         assertEquals(listOf(listOf(lantern, water, bell).map { it.ref }), moves)
 
-        compose.onAllNodesWithTag(HANDLE_TAG, useUnmergedTree = true)[0].performTouchInput { swipeLeft(startX = centerX, endX = left - width) }
+        row("Paper Lantern").performTouchInput { swipeLeft(startX = centerX, endX = left - width) }
         compose.waitForIdle()
         assertEquals(1, chosen)
         assertEquals(1, moves.size)

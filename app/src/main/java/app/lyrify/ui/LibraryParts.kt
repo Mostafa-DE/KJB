@@ -262,7 +262,7 @@ fun AboveChrome(content: @Composable () -> Unit) {
  * first), each playing [PageSongs.songs] from where it is in them. [place] says where the song sheet opens (a playlist:
  * the song's place in it); [note] adds a word after the artist ("12 plays"); [keys]: the rows' own keys, by place (the
  * entries of a list that may hold a song twice, [OrderedEntries]), else each song's path. With [reorder] (a list in its
- * custom order, all of it shown) each row has a drag handle at its end and TalkBack's Move up and Move down. [tour]: the
+ * custom order, all of it shown) each row starts with a drag handle and has TalkBack's Move up and Move down. [tour]: the
  * tour's Play a song may point at these rows (Library's Songs). [reason]: a suggestion's reason in grey under a row
  * (For you, More like this).
  */
@@ -507,8 +507,8 @@ fun <T> SortSheet(title: String, options: List<Pair<T, String>>, selected: T, on
  * makes it a favourite ([doubleTapFavourite]; while selecting a tap acts at once), "⋯" opens the song sheet, a long
  * press selects (none without [onLongPress]). Search passes its [shownTitle] with the match highlighted, and for a song
  * found in its lyrics the matching [line] under the artist. While selecting, a tap on the row or on its round check
- * ([onCheck], 48 dp) picks or unpicks it, and a picked row has its own rounded fill ([rowFill]). In a custom order a
- * [handle] comes before "⋯", and TalkBack gets the row's [moves]. A suggested song may carry the suggestion [mark] before
+ * ([onCheck], 48 dp) picks or unpicks it, and a picked row has its own rounded fill ([rowFill]). In a custom order the
+ * row starts with its [handle], before the cover, and TalkBack gets the row's [moves]. A suggested song may carry the suggestion [mark] before
  * its artist and its [reason] in grey under it (suggestions/). The song's length ends the artist's line ([SongLength]).
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -560,6 +560,8 @@ fun SongRow(
     )
     // The fill is the whole row's, inset from its sides and ends ([rowFill]), so neighbours selected read as two rows.
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier.fillMaxWidth().drawBehind { drawRowFill(fill) }.padding(start = 8.dp, end = 4.dp)) {
+        // The handle starts the row where the cover would, the cover and the words moving over by its width (fx15).
+        handle?.invoke()
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -622,8 +624,6 @@ fun SongRow(
                 if (reason != null) ReasonLine(reason)
             }
         }
-        // The handle sits at the end, before "⋯", clear of the system's back gesture at the screen's edges.
-        handle?.invoke()
         // Selection starts and ends with "⋯" and the checkbox fading through each other, never swapped at once.
         Crossfade(selecting, animationSpec = tween(if (reduced) Motion.REDUCED_MS else Motion.FADE_IN_MS), label = "row end") { checking ->
             if (checking) {
