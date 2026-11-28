@@ -268,6 +268,16 @@ class CampScreenTest {
     }
 
     @Test
+    fun `a member's Leave on the Camp's row outlives the row, so the host hears it`() {
+        // Grok review of fx5: camp.leave() makes this phone LEFT before it posts LEAVE, which takes the row away; a launch on
+        // the row's own scope was cancelled with it and the host never heard. The activity's scope, as Camp settings' Leave.
+        val row = File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().substringAfter("internal fun CampRow(").substringBefore("\n}\n")
+        assertTrue(row.contains("lifecycle.launch {\n                    camp.leave()"))
+        // More's sheet acts on this phone's own copy, as the library knows it (Share and Send need it).
+        assertTrue(File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().contains("ui.copy(item = ui.item.copy(song = own), song = ui.library?.resolver?.find(own) ?: ui.song)"))
+    }
+
+    @Test
     fun `the Camp's words are in strings_huddle, its own block, with the names the mockup uses`() {
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
         for (words in listOf(
