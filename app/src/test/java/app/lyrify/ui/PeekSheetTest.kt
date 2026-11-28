@@ -83,14 +83,15 @@ class PeekSheetTest {
     fun oneMatcherServesEverySheetAndTheFirstFrameHasItOnceItIsReady() {
         val activity = compose.activity
         assertSame(HuddleGraph.matcher(activity), HuddleGraph.matcher(activity))
-        val first = mutableListOf<CardMatcher?>()
+        // The first frame has what the app's one matcher holds as it is drawn: ready, the matcher itself, with no build
+        // of its own (read in the same frame, so a build finishing meanwhile cannot race the check).
+        val first = mutableListOf<Pair<CardMatcher?, CardMatcher?>>()
         compose.setContent {
             val got = rememberCardMatcher()
-            if (first.isEmpty()) first += got
+            if (first.isEmpty()) first += got to HuddleGraph.matcher(activity).value
         }
         compose.waitForIdle()
-        // The first frame has what the app's one matcher holds: ready, the matcher itself, with no build of its own.
-        assertSame(HuddleGraph.matcher(activity).value, first.single())
+        assertSame(first.single().second, first.single().first)
     }
 
     @Composable
