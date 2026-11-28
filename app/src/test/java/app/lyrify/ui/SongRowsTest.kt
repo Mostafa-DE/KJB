@@ -261,9 +261,10 @@ class SongRowsTest {
     }
 
     @Test
-    fun `every list's handle lifts its row only once held for the phone's long press, with a tick, so a quick swipe on it scrolls`() {
-        // User feedback 2026-11-22, item 67. Unit tests run in the module's folder; the files that draw a grip are read
-        // whole, wherever their gestures sit, as the JVM tests have no Compose renderer (SongRowsDeviceTest drags one).
+    fun `every list's handle lifts its row as soon as it is dragged, with a tick, and nothing waits for a long press`() {
+        // The owner's 4.2 report (fx15): a long press and move reordered while scrolling, so the handle moved to the row's
+        // start and lifts its row at once (item 67's hold before a drag is gone). Unit tests run in the module's folder;
+        // the files that draw a grip are read whole, wherever their gestures sit (ReorderHandleTest drags them).
         val handles = File("src/main/java").walkTopDown().filter { it.isFile && it.extension == "kt" }
             .map { it.name to it.readText() }.filter { (_, source) -> "R.drawable.ic_drag_indicator" in source }.toList()
 
@@ -271,9 +272,9 @@ class SongRowsTest {
         assertEquals(listOf("CustomOrder.kt", "QueueScreens.kt"), handles.map { it.first }.sorted())
         handles.forEach { (file, source) ->
             val grips = source.split("R.drawable.ic_drag_indicator").size - 1
-            assertTrue(file, source.split("detectDragGesturesAfterLongPress(").size - 1 >= grips)
+            assertTrue(file, source.split("detectDragGestures(").size - 1 >= grips)
             assertTrue(file, source.split("HapticFeedbackType.LongPress").size - 1 >= grips)
-            assertFalse(file, "detectDragGestures(" in source || "detectVerticalDragGestures(" in source)
+            assertFalse(file, "detectDragGesturesAfterLongPress(" in source)
         }
     }
 
