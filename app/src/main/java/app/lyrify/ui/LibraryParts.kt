@@ -867,12 +867,12 @@ const val ALBUM_CARD_TAG: String = "album card"
 private val CardTitle = body(15f, 20, 500)
 private val CardLine = body(13f, 18)
 
-/** A section's title over a list, with its count and maybe "View all". */
+/** A section's title over a list, with its count and maybe "View all"; [top] dp above it (Built for you's less, fx5). */
 @Composable
-fun ListHeading(title: String, count: Int? = null, onViewAll: (() -> Unit)? = null) {
+fun ListHeading(title: String, count: Int? = null, top: Dp = 8.dp, onViewAll: (() -> Unit)? = null) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = ScreenPadding, end = 4.dp, top = 8.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = ScreenPadding, end = 4.dp, top = top),
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         if (count != null) {

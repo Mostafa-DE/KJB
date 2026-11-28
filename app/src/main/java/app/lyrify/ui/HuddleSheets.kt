@@ -53,6 +53,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -842,7 +843,8 @@ internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?
                 if (play != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 14.dp, end = 12.dp).semantics(mergeDescendants = true) {}) {
                         Box(Modifier.shadow(12.dp, RoundedCornerShape(22.dp), ambientColor = LocalChromeColors.current.shadow, spotColor = LocalChromeColors.current.shadow)) {
-                            FriendArt(song, color, 104.dp, RoundedCornerShape(22.dp))
+                            // Not known yet: a plain tile, never the note of a song you lack (fx5, item 16).
+                            if (offer == PeekOffer.Waiting) Box(Modifier.size(104.dp).clip(RoundedCornerShape(22.dp)).background(colors.surfaceContainerHigh)) else FriendArt(song, color, 104.dp, RoundedCornerShape(22.dp))
                         }
                         Column(Modifier.weight(1f)) {
                             Text(play.song.title, style = PeekTitle, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -907,6 +909,8 @@ internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp)) {
+            // Not known yet (fx5, item 16): blank tiles where Play along and Play it may come, so nothing moves once known.
+            if (play != null && offer == PeekOffer.Waiting) repeat(if (playing) 2 else 1) { Box(Modifier.weight(1f).heightIn(min = 80.dp).clip(RoundedCornerShape(22.dp)).background(colors.surfaceContainerHigh.copy(alpha = 0.5f))) }
             if (play != null && song != null) {
                 if (playing) {
                     PeekTile(R.drawable.ic_headphones, stringResource(R.string.huddle_play_along), hot = color) {
@@ -943,12 +947,15 @@ internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 8.dp),
             )
         }
-        if (play != null && song != null && playing) {
+        // Kept in its place, unseen, while the match is not known, so the sheet does not grow once it is (fx5, item 16).
+        if (play != null && playing && (song != null || offer == PeekOffer.Waiting)) {
             Text(
                 stringResource(R.string.huddle_play_along_foot, clock(playAlongMs(play, now)), name),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 8.dp),
+                modifier = Modifier
+                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 8.dp)
+                    .then(if (song == null) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier),
             )
         }
         onPage?.let { open ->

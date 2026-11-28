@@ -294,7 +294,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
         CampSheet.End -> ConfirmDialog(
             title = stringResource(R.string.camp_end_title),
             text = stringResource(R.string.camp_end_text),
-            confirm = stringResource(R.string.camp_end_all),
+            confirm = stringResource(R.string.camp_end),
             dismiss = stringResource(R.string.remove_cancel),
             icon = R.drawable.ic_stop_circle,
             onConfirm = {

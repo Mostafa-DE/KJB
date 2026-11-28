@@ -324,7 +324,7 @@
     <string name="camp_yours">Your Camp</string>
     <string name="camp_with">Camp with %1$s</string>
     <!-- The host's sync pill: "Live · 3 in sync". -->
-    <string name="camp_sync_live">Live · %1$d in sync</string>
+    <string name="camp_sync_live" tools:ignore="PluralsCandidate">Live · %1$d listening</string>
     <string name="camp_sync_in">In sync</string>
     <string name="camp_sync_joining">Joining</string>
     <string name="camp_sync_paused_here">Paused here</string>
@@ -346,18 +346,12 @@
     <string name="camp_rejoin_line">Camp with %1$s is playing</string>
     <string name="camp_rejoin_yours">Your Camp is playing</string>
     <string name="camp_rejoin">Rejoin</string>
-    <string name="camp_rejoin_camp">Rejoin Camp</string>
     <string name="camp_filling">Filling in. You\'ll rejoin Camp at the next song.</string>
     <string name="camp_back">Back in sync</string>
     <!-- Library's card, and the Huddle page's. -->
-    <string name="camp_kicker">Camp</string>
-    <string name="camp_started">%1$s started a Camp</string>
     <string name="camp_join">Join</string>
     <string name="camp_not_now">Not now</string>
-    <string name="camp_on">Your Camp is on</string>
-    <string name="camp_listening" tools:ignore="PluralsCandidate">%1$d listening</string>
     <string name="camp_open">Open</string>
-    <string name="camp_open_camp">Open the Camp</string>
     <string name="camp_new">New in Huddle</string>
     <string name="camp_card_text">Listen together. Each phone plays its own copy, in sync with yours.</string>
     <string name="camp_not_joined">Couldn\'t join the Camp. Try again</string>
@@ -391,7 +385,7 @@
     <string name="camp_note_ok">Got it, start</string>
     <!-- fx5: what a member is told once, at their first Camp, and in their Camp settings (huddle/SongFiles.kt fetch). -->
     <string name="camp_download_title">Camp songs come to your phone</string>
-    <string name="camp_download_text">Songs the host plays that you don\'t have download to your phone, even on mobile data, so you hear them in sync. They stay in your library after you leave.</string>
+    <string name="camp_download_text">When the host sends songs you don\'t have, they download to your phone, even on mobile data, so you hear them in sync. They stay in your library after you leave, if your phone has room.</string>
     <string name="camp_download_ok">Got it</string>
     <string name="camp_wait_download">Available once the song finishes downloading</string>
     <string name="camp_not_saved">This song only plays in the Camp. It isn\'t saved on your phone.</string>
@@ -399,7 +393,7 @@
     <string name="camp_control_host">Only the host can change songs</string>
     <string name="camp_control_all">Everyone can change songs</string>
     <string name="camp_sync_with">Live · with %1$s</string>
-    <string name="camp_on_listening">Your Camp is on · %1$d listening</string>
+    <string name="camp_on_listening" tools:ignore="PluralsCandidate">Your Camp is on · %1$d listening</string>
     <string name="camp_on_with">Your Camp is on · with %1$s</string>
     <!-- Camp settings. -->
     <string name="camp_settings_host">Yours to change while the Camp runs.</string>
@@ -458,7 +452,7 @@
     <string name="camp_hand_over">Hand it over and leave</string>
     <string name="camp_nobody">Nobody has joined yet, so it can only end.</string>
     <string name="camp_end_all">End for everyone</string>
-    <string name="camp_end_title">End the Camp for everyone?</string>
+    <string name="camp_end_title">End Camp for everyone?</string>
     <string name="camp_end_text">The song carries on, just for each of you. You can start a new Camp any time.</string>
     <string name="camp_ended">The Camp ended. The song plays on.</string>
     <string name="camp_ended_by">%1$s ended the Camp. The song plays on, just for you.</string>

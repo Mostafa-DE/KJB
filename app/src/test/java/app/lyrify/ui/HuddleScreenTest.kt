@@ -506,7 +506,7 @@ class HuddleScreenTest {
         val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
         assertTrue(parts.substringAfter("internal fun FriendCard(").substringBefore("\n}\n").contains("R.string.huddle_paused"))
         assertTrue(everywhere.substringAfter("internal fun FriendsRow(").substringBefore("\n}\n").contains("R.string.huddle_row_paused"))
-        assertTrue(sheets.substringAfter("private fun PeekSheet(").substringBefore("\n}\n").contains("R.string.huddle_paused"))
+        assertTrue(sheets.substringAfter("internal fun PeekSheet(").substringBefore("\n}\n").contains("R.string.huddle_paused"))
     }
 
     @Test
@@ -650,8 +650,9 @@ class HuddleScreenTest {
         assertTrue(downloads.contains("SaveSheet(it.url, card = card, "))
         assertTrue(downloads.contains("kind, height, quality, card = card)"))
         assertTrue(downloads.contains("kind, height, quality, playlist.title)"))
-        // Friends' songs are matched again, off the main thread, when the library is read again or a download ends.
-        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("produceState<CardMatcher?>(null, library, cardLinks)"))
+        // Friends' songs are matched again, off the main thread, when the library is read again or a download ends: the
+        // app's one matcher since fx5 (item 16).
+        assertTrue(File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText().contains("cardMatchers(LibraryGraph.repository(context).state, Downloads.state)"))
     }
 
     @Test
@@ -670,6 +671,6 @@ class HuddleScreenTest {
         assertTrue(history.contains("onDismiss = { asking = null },\n            onDismissButton = {"))
         assertTrue(sheets.contains("onDismiss = { asking = null },\n                onDismissButton = {"))
         // The cards look again once an answer is kept.
-        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("CardMatcher(songs, cardLinks.first, cardLinks.second)"))
+        assertTrue(File("src/main/java/app/lyrify/huddle/Cards.kt").readText().contains("build(songs, links.first, links.second)"))
     }
 }

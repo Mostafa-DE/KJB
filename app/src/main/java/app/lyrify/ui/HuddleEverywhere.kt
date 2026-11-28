@@ -293,7 +293,8 @@ internal fun FromCard(received: Received, friend: Friend, now: Long, matcher: Ca
 
 /**
  * The Now bar's friend (the mockup's 1.4): the face, with its live ring, of the first friend playing now your song [title]
- * by [artist], or another of that artist's ([friendsOn]); a tap opens their song. Nothing while nobody is.
+ * by [artist], or another of that artist's ([friendsOn]); a tap opens their song. Nothing while nobody is, nor for someone in
+ * this phone's Camp.
  */
 @Composable
 fun NowBarFriend(title: String, artist: String?) {
@@ -302,7 +303,8 @@ fun NowBarFriend(title: String, artist: String?) {
     HuddleSheetsHost(sheet, LocalLyrics.current.ledger, { nav.show(FullScreen.Player) }, nav::open) { sheet = it }
     val state = rememberHuddleState() ?: return
     val now by rememberNow()
-    val on = friendsOn(state, now, title, artist).firstOrNull() ?: return
+    // Not someone in this phone's Camp (fx5, item 14), as on the player.
+    val on = friendsOn(state, now, title, artist, campMemberIds(rememberCampView(), state)).firstOrNull() ?: return
     val friend = on.friend.friend
     val name = friend.shownName
     val label = if (on.sameSong) stringResource(R.string.huddle_on_song, name) else stringResource(R.string.huddle_on_artist, name, artist.orEmpty())

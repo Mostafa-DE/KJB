@@ -126,7 +126,8 @@ class BuiltForYouLayoutTest {
         assertEquals("Every morning", words)
         var cut = true
         compose.setContent {
-            Shell {
+            // In KJB's own type, as the tile is.
+            LyrifyTheme {
                 val measurer = rememberTextMeasurer()
                 val width = Constraints(maxWidth = with(LocalDensity.current) { 80.dp.roundToPx() })
                 cut = measurer.measure(words, MaterialTheme.typography.bodySmall, TextOverflow.Ellipsis, maxLines = 1, constraints = width).isLineEllipsized(0)

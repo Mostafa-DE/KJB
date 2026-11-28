@@ -170,8 +170,8 @@ class CampPlayerLayoutTest {
         assertFalse(laid.isLineEllipsized(0))
         assertEquals(laid.multiParagraph.intrinsics.maxIntrinsicWidth, laid.size.width.toFloat(), 1f)
         // 48 dp to touch (Grok review of fx5).
-        val chip = compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_show_lyrics)).getBoundsInRoot()
-        assertTrue("the chip is ${chip.bottom - chip.top} tall", chip.bottom - chip.top >= 48.dp)
+        val chip = compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_show_lyrics)).fetchSemanticsNode().touchBoundsInRoot
+        assertTrue("the chip is ${chip.height} px tall to touch", chip.height >= 48 * compose.activity.resources.displayMetrics.density - 0.5f)
     }
 
     @Test
@@ -186,7 +186,7 @@ class CampPlayerLayoutTest {
         assertEquals(lefts.sorted(), lefts)
                 compose.onNodeWithContentDescription(activity.getString(R.string.lib_favourite_song)).performClick()
         compose.waitUntil(10_000) { runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == own } }
-        compose.onNodeWithText(activity.getString(R.string.player_more)).performClick()
+        compose.onNodeWithContentDescription(activity.getString(R.string.player_more)).performClick()
         compose.onNodeWithText(activity.getString(R.string.camp_end)).performClick()
         compose.runOnIdle {
             assertEquals(own, more?.path)
@@ -202,17 +202,17 @@ class CampPlayerLayoutTest {
         val activity = compose.activity
         compose.onNodeWithText(activity.getString(R.string.camp_leave)).assertExists()
         // Their own copy: as the host's.
-        compose.onNodeWithText(activity.getString(R.string.player_more)).performClick()
+        compose.onNodeWithContentDescription(activity.getString(R.string.player_more)).performClick()
         compose.runOnIdle { assertEquals(own, more?.path) }
         // The host's copy still arriving: both wait, and say why, TalkBack too.
         more = null
         playing = "${SongFiles.SCHEME}://file-9"
         compose.waitForIdle()
         val wait = activity.getString(R.string.camp_wait_download)
-        compose.onNode(hasContentDescription(wait) and hasClickAction()).assertExists()
+        assertEquals("the heart and More", 2, compose.onAllNodes(hasContentDescription(wait) and hasClickAction()).fetchSemanticsNodes().size)
         compose.onAllNodes(hasContentDescription(wait)).onFirst().performClick()
         compose.waitUntil(5_000) { toasts.current?.toast?.text == wait }
-        compose.onNodeWithText(activity.getString(R.string.player_more)).performClick()
+        compose.onNodeWithText(activity.getString(R.string.lib_more)).performClick()
         compose.runOnIdle { assertNull(more) }
         assertFalse(runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == playing })
     }
