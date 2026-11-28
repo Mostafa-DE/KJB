@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,8 +24,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
@@ -70,7 +69,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.lyrify.R
-import app.lyrify.library.RECENTLY_ADDED_DAYS
 import app.lyrify.library.Song
 import app.lyrify.library.displayTitle
 import app.lyrify.library.nameLetter
@@ -80,19 +78,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
 // The index strip down the end of a long list (user feedback 2026-11-25 and 26, items 143 and 146; style B of
-// handoff/scroll/preview-fastscroll-v1.html): # and A to Z with one stop after Z for each other script the list has, the
-// decades, or New and the years added, as the list is sorted. A list in its own order (an album's tracks, a playlist's
-// custom order) has no letters, and gets the mockup's slim handle instead, its bubble counting rows.
+// handoff/scroll/preview-fastscroll-v1.html): # and A to Z with one stop after Z for each other script the list has, on a
+// list sorted by name. Any other list (by year, date added, plays, or in its own order) gets the thumb instead, whose
+// bubble says where the list is in full: the month and year, the year, or "120 of 636" (the owner, r3: "New" and "'26"
+// made no sense).
 
-/** What a row of a list files under on the strip: a name by its first letter ([nameLetter]), a year by its decade, a date added by New or its year. */
+/** What a row of a list is sorted by: a name, filed on the strip by its first letter ([nameLetter]); a year or a date added, said by the thumb's bubble. */
 sealed interface IndexKey {
     data class Name(val name: String) : IndexKey
 
@@ -117,50 +113,45 @@ sealed interface StopMark {
     data class Letter(val letter: String) : StopMark
 
     data class Script(val script: StripScript) : StopMark
-
-    /** A decade, "’90" on the strip and "1990s" in the bubble. */
-    data class Decade(val decade: Int) : StopMark
-
-    data object NoYear : StopMark
-
-    /** Added in the last 30 days, as Recently added counts them. */
-    data object New : StopMark
-
-    /** Added in [year], before the last 30 days. */
-    data class Year(val year: Int) : StopMark
 }
 
-/** A stop: its [mark], the first item of its rows (null: the list has none, and a touch goes on to the next, [landing]), and [at], its first row's date added, for the bubble's month. */
+/** A stop: its [mark], and the first item of its rows (null: the list has none, and a touch goes on to the next, [landing]). */
 @Immutable
-data class IndexStop(val mark: StopMark, val item: Int?, val at: Long? = null)
+data class IndexStop(val mark: StopMark, val item: Int?)
 
 /**
- * A list's rows as the strip sees them: its [stops] (none for a list in its own order, which gets the handle), the [size]
- * items its [rows] take with the headings over them, and for each of those items the row it is or heads ([row]) and its
- * stop ([stop]). The rows are the list's last items but a few ([jumpItem]).
+ * A list's rows as the strip sees them: its [stops] (none for a list not sorted by name, which gets the thumb), the
+ * [size] items its [rows] take with the headings over them, and for each of those items the row it is or heads ([row])
+ * and its stop ([stop]); for each row the [key] it was sorted by. The rows are the list's last items but a few
+ * ([jumpItem]).
  */
 @Immutable
-class ListIndex internal constructor(val stops: List<IndexStop>, val size: Int, val rows: Int, private val rowOf: IntArray, private val stopOf: IntArray) {
+class ListIndex internal constructor(
+    val stops: List<IndexStop>,
+    val size: Int,
+    val rows: Int,
+    private val rowOf: IntArray,
+    private val stopOf: IntArray,
+    private val keyOf: List<IndexKey?>,
+) {
     /** The row the [item] of the rows' items is or heads, from 0; the first above them, the last below. */
     fun row(item: Int): Int = if (size == 0) 0 else rowOf[item.coerceIn(0, size - 1)]
 
     /** The stop of the [item] of the rows' items (a row without one keeps the stop before it); -1 above the rows or before any stop. */
     fun stop(item: Int): Int = stopOf.getOrElse(item) { -1 }
 
-    /** The key [row] was filed by, for the handle's bubble (red-step stub). */
-    fun key(row: Int): IndexKey? = null
+    /** The key [row] was sorted by (null: none, its own order), for the thumb's bubble. */
+    fun key(row: Int): IndexKey? = keyOf.getOrNull(row)
 }
 
 /**
- * The index of [rows] in their order, each filed by [key] (null: under no stop), with a heading before each row
- * [headed] says has one (the Songs tab's). "New" is by [now]'s day in [zone]. A list of names has # and A to Z always
- * and the other scripts it has, in its own order of them, the other way round when it runs Z to A; one of years or
- * dates has the stops its rows have, in the list's order.
+ * The index of [rows] in their order, each sorted by [key] (null: its own order), with a heading before each row
+ * [headed] says has one (the Songs tab's). A list of names has # and A to Z always and the other scripts it has, in its
+ * own order of them, the other way round when it runs Z to A; any other list has no stops.
  */
-fun <T> listIndex(rows: List<T>, now: Long, zone: ZoneId, headed: (Int) -> Boolean = { false }, key: (T) -> IndexKey?): ListIndex {
-    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+fun <T> listIndex(rows: List<T>, headed: (Int) -> Boolean = { false }, key: (T) -> IndexKey?): ListIndex {
     val keys = rows.map(key)
-    val marks = keys.map { it?.let { k -> markOf(k, today, zone) } }
+    val marks = keys.map { (it as? IndexKey.Name)?.let { name -> nameMark(name.name) } }
     val heads = BooleanArray(rows.size) { headed(it) }
     val size = rows.size + heads.count { it }
     val starts = IntArray(rows.size)
@@ -172,24 +163,17 @@ fun <T> listIndex(rows: List<T>, now: Long, zone: ZoneId, headed: (Int) -> Boole
         rowOf[item++] = at
     }
     val first = LinkedHashMap<StopMark, Int>()
-    val firstAt = HashMap<StopMark, Long>()
-    marks.forEachIndexed { at, mark ->
-        if (mark != null && mark !in first) {
-            first[mark] = starts[at]
-            // A year's bubble names the month its first song was added; New's says "Last 30 days".
-            if (mark is StopMark.Year) (keys[at] as? IndexKey.Added)?.at?.let { firstAt[mark] = it }
-        }
-    }
+    marks.forEachIndexed { at, mark -> if (mark != null && mark !in first) first[mark] = starts[at] }
     val letters = marks.filterIsInstance<StopMark.Letter>()
     // The other scripts in the list's own order of them: the phone's collation sorts them among themselves (Arabic first on
     // an Arabic phone), always after Z ([nameOrder]).
     val scripts = first.keys.filterIsInstance<StopMark.Script>()
     val order = when {
-        letters.isEmpty() && scripts.isEmpty() -> first.keys.toList()
+        first.isEmpty() -> emptyList()
         letters.isNotEmpty() && LATIN_STOPS.indexOf(letters.first()) > LATIN_STOPS.indexOf(letters.last()) -> scripts + LATIN_STOPS.reversed()
         else -> LATIN_STOPS + scripts
     }
-    val stops = order.map { IndexStop(it, first[it], firstAt[it]) }
+    val stops = order.map { IndexStop(it, first[it]) }
     val stopOfMark = stops.withIndex().associate { it.value.mark to it.index }
     val stopOf = IntArray(size)
     var stop = -1
@@ -198,7 +182,7 @@ fun <T> listIndex(rows: List<T>, now: Long, zone: ZoneId, headed: (Int) -> Boole
         val end = if (at + 1 < rows.size) starts[at + 1] else size
         for (it in starts[at] until end) stopOf[it] = stop
     }
-    return ListIndex(stops, size, rows.size, rowOf, stopOf)
+    return ListIndex(stops, size, rows.size, rowOf, stopOf, keys)
 }
 
 /** The stops every list of names has, in their order: # first, then A to Z. */
@@ -206,15 +190,6 @@ private val LATIN_STOPS: List<StopMark> = listOf(StopMark.Letter("#")) + ('A'..'
 
 /** Latin letters with no plain letter inside them, filed under the one they sort with. */
 private val LATIN_PLAIN = mapOf("Ø" to "O", "Æ" to "A", "Œ" to "O", "Ð" to "D", "Þ" to "T", "Ł" to "L", "ß" to "S")
-
-private fun markOf(key: IndexKey, today: LocalDate, zone: ZoneId): StopMark? = when (key) {
-    is IndexKey.Name -> nameMark(key.name)
-    is IndexKey.Year -> key.year?.let { StopMark.Decade(Math.floorDiv(it, 10) * 10) } ?: StopMark.NoYear
-    is IndexKey.Added -> key.at?.let { at ->
-        val day = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
-        if (day.isBefore(today.minusDays(RECENTLY_ADDED_DAYS - 1))) StopMark.Year(day.year) else StopMark.New
-    }
-}
 
 /** The stop [name] files under: its heading's letter ([nameLetter]), or its script's; none for a script the strip has no stop for. */
 private fun nameMark(name: String): StopMark? {
@@ -286,7 +261,7 @@ private const val LONG_SCREENS = 4L
 @Composable
 fun <T> rememberListIndex(rows: List<T>, vararg keys: Any?, headed: (Int) -> Boolean = { false }, key: (T) -> IndexKey?): ListIndex? {
     val index by produceState<ListIndex?>(null, rows, *keys) {
-        value = withContext(Dispatchers.Default) { listIndex(rows, System.currentTimeMillis(), ZoneId.systemDefault(), headed, key) }
+        value = withContext(Dispatchers.Default) { listIndex(rows, headed, key) }
     }
     return index
 }
@@ -509,8 +484,7 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
                     } else {
                         // The labels keep their size whatever the phone's font scale, as a scrollbar does: the lane is
                         // fixed, and the bubble and TalkBack say each stop in full. The marked one sits on a coral disc,
-                        // since a coral letter on the light panel reads only 3.9 to 1 (ContrastTest); a word ("New") gets
-                        // a pill as wide as it.
+                        // since a coral letter on the light panel reads only 3.9 to 1 (ContrastTest).
                         Text(
                             shorts[at],
                             color = if (marked) brand.onHighlight else color,
@@ -519,7 +493,7 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = if (marked) Modifier.wrapContentWidth(unbounded = true).background(color, CircleShape).defaultMinSize(minOf(STOP_MARK, per), minOf(STOP_MARK, per)).padding(horizontal = 3.dp).wrapContentSize() else Modifier,
+                            modifier = if (marked) Modifier.size(minOf(STOP_MARK, per)).background(color, CircleShape).wrapContentSize() else Modifier,
                         )
                     }
                 }
@@ -552,9 +526,11 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
 }
 
 /**
- * The slim handle of a long list with no letters (its own order, or by plays or length): it shows while the list
- * scrolls with its rows at the top ([atRows]), as the strip does, and fades [HANDLE_REST_MS] after; a drag on it moves
- * the list with the finger, the bubble saying which row is at the top ("12 of 300"). TalkBack moves it as a slider.
+ * The thumb of a long list not sorted by name (by year, date added, plays, or in its own order): a pill of the strip's
+ * panel at the screen's edge, shown while the list scrolls with its rows at the top ([atRows]), as the strip is, and
+ * gone [HANDLE_REST_MS] after. It has no words while the list only scrolls; a drag on it moves the list with the finger,
+ * and one bubble says where the list is, in full: the month and year by date added, the year by year, else the row
+ * ("120 of 636"). TalkBack moves it as a slider and hears the same words.
  */
 @Composable
 private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: Boolean, modifier: Modifier) {
@@ -578,9 +554,13 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: B
     // As the strip's: touches and Back kept off for as long as it is drawn.
     val drawn by remember(shows) { derivedStateOf { shows || alpha.value > 0f } }
     val fraction by remember(strip) { derivedStateOf { handleFraction(strip.first(), strip.total(), strip.shown()) } }
-    val row by remember(index, strip, after) { derivedStateOf { index.row(listItem(strip.first(), strip.total(), after, index.size)) + 1 } }
-    // Read here, so TalkBack's words follow the list, as the strip's do.
-    val rowWords = stringResource(R.string.index_row_state, row, index.rows)
+    val top by remember(index, strip, after) { derivedStateOf { index.row(listItem(strip.first(), strip.total(), after, index.size)) } }
+    // Read here, so the bubble's and TalkBack's words follow the list, as the strip's do.
+    val where = when (val key = index.key(top)) {
+        is IndexKey.Added -> key.at?.let { DateUtils.formatDateTime(LocalContext.current, it, MONTH_YEAR) }
+        is IndexKey.Year -> key.year?.toString() ?: stringResource(R.string.lib_no_year)
+        else -> null
+    } ?: stringResource(R.string.index_row_state, top + 1, index.rows)
     val jumps = remember(strip) { Channel<Int>(Channel.CONFLATED) }
     LaunchedEffect(jumps) { for (item in jumps) strip.scrollTo(item) }
     val thumbAt = remember { Kept<LayoutCoordinates?>(null) }
@@ -625,7 +605,7 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: B
                 )
                 .semantics {
                     contentDescription = handleWords
-                    stateDescription = rowWords
+                    stateDescription = where
                     progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
                     setProgress { value ->
                         jumps.trySend(handleItem(value, strip.total(), strip.shown()))
@@ -633,30 +613,33 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: B
                     }
                 },
         ) {
+            // The strip's panel as a pill at the edge, rounded on its inner side, with a grip that turns coral while held.
             Box(
-                Modifier
-                    .padding(end = 7.dp)
-                    .size(if (dragging) 10.dp else 6.dp, 52.dp)
-                    .background(if (dragging) brand.highlight else colors.onSurfaceVariant, RoundedCornerShape(5.dp)),
-            )
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(STRIP_WIDTH, HANDLE_HEIGHT)
+                    .background(colors.surfaceContainerHigh, RoundedCornerShape(topStart = STRIP_WIDTH / 2, bottomStart = STRIP_WIDTH / 2)),
+            ) {
+                Box(Modifier.size(4.dp, 20.dp).background(if (dragging) brand.highlight else colors.onSurfaceVariant, RoundedCornerShape(2.dp)))
+            }
         }
         if (dragging) {
-            StripBubble(row.toString(), stringResource(R.string.index_row_of, index.rows), row, reduced, Modifier.align(Alignment.TopEnd)) {
+            StripBubble(where, null, where, reduced, Modifier.align(Alignment.TopEnd)) {
                 val y = (travelPx * fraction + HANDLE_TOUCH_HEIGHT.toPx() / 2 - BUBBLE.toPx() / 2).roundToInt().coerceIn(0, (maxHeight - BUBBLE).roundToPx().coerceAtLeast(0))
-                IntOffset(-(HANDLE_TOUCH_WIDTH + BUBBLE_GAP).roundToPx(), y)
+                IntOffset(-(STRIP_WIDTH + BUBBLE_GAP).roundToPx(), y)
             }
         }
     }
 }
 
-/** The bubble beside the finger: [text] large, [caption] under it (a script's name, "Last 30 days", "of 300"); it pops each time [stop] changes. */
+/** The bubble beside the finger: [text] large, [caption] under it (a script's name); it pops each time [pops] changes, and widens for a long [text] ("Nov 2026"). */
 @Composable
-private fun StripBubble(text: String, caption: String?, stop: Int, reduced: Boolean, modifier: Modifier, place: Density.() -> IntOffset) {
+private fun StripBubble(text: String, caption: String?, pops: Any, reduced: Boolean, modifier: Modifier, place: Density.() -> IntOffset) {
     val chrome = LocalChromeColors.current
     // Its words keep their size whatever the font scale, so they fit the bubble; TalkBack has the strip's own words.
     val density = LocalDensity.current
     val pop = remember { Animatable(1f) }
-    LaunchedEffect(stop) {
+    LaunchedEffect(pops) {
         if (!reduced) {
             pop.snapTo(1.12f)
             pop.animateTo(1f, Motion.press)
@@ -667,39 +650,31 @@ private fun StripBubble(text: String, caption: String?, stop: Int, reduced: Bool
         verticalArrangement = Arrangement.Center,
         modifier = modifier
             .offset(place)
-            .size(BUBBLE)
+            .height(BUBBLE)
+            .widthIn(min = BUBBLE)
             .graphicsLayer {
                 scaleX = pop.value
                 scaleY = pop.value
             }
             .background(chrome.action, RoundedCornerShape(26.dp))
-            .padding(horizontal = 6.dp),
+            .padding(horizontal = 12.dp),
     ) {
-        Text(text, color = chrome.onAction, style = MaterialTheme.typography.headlineMedium.copy(fontSize = with(density) { (if (text.length <= 2) 32.dp else if (text.length <= 4) 24.dp else 16.dp).toSp() }), fontWeight = FontWeight.ExtraBold, maxLines = 2, softWrap = true)
+        Text(text, color = chrome.onAction, style = MaterialTheme.typography.headlineMedium.copy(fontSize = with(density) { (if (text.length <= 2) 32.dp else if (text.length <= 4) 24.dp else 20.dp).toSp() }), fontWeight = FontWeight.ExtraBold, maxLines = 2, softWrap = true)
         if (caption != null) Text(caption, color = chrome.onAction.copy(alpha = 0.82f), fontSize = with(density) { 10.5.dp.toSp() }, lineHeight = with(density) { 12.dp.toSp() }, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
-/** A stop as the strip shows it: the letter, the script's glyph, "’90", "?" or "New". */
-@Composable
+/** A stop as the strip shows it: the letter or the script's glyph. */
 private fun stopShort(mark: StopMark): String = when (mark) {
     is StopMark.Letter -> mark.letter
     is StopMark.Script -> mark.script.glyph
-    is StopMark.Decade -> stringResource(R.string.index_short_year, Math.floorMod(mark.decade, 100))
-    StopMark.NoYear -> stringResource(R.string.index_no_year_short)
-    StopMark.New -> stringResource(R.string.index_new)
-    is StopMark.Year -> stringResource(R.string.index_short_year, Math.floorMod(mark.year, 100))
 }
 
-/** A stop as the bubble and TalkBack say it, with the bubble's second line: "1990s", "Ω" over "Greek", the month and year a year's first song was added. */
+/** A stop as the bubble and TalkBack say it, with the bubble's second line: "Ω" over "Greek". */
 @Composable
 private fun stopWords(stop: IndexStop): Pair<String, String?> = when (val mark = stop.mark) {
     is StopMark.Letter -> mark.letter to null
     is StopMark.Script -> mark.script.glyph to stringResource(mark.script.words)
-    is StopMark.Decade -> stringResource(R.string.index_decade, mark.decade) to null
-    StopMark.NoYear -> stringResource(R.string.lib_no_year) to null
-    StopMark.New -> stringResource(R.string.index_new) to stringResource(R.string.index_new_caption)
-    is StopMark.Year -> (stop.at?.let { DateUtils.formatDateTime(LocalContext.current, it, MONTH_YEAR) } ?: mark.year.toString()) to null
 }
 
 private const val MONTH_YEAR = DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_NO_MONTH_DAY or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_ABBREV_MONTH
@@ -720,9 +695,10 @@ private const val STRIP_REST_MS = 1200L
  */
 private val EXCLUSION_MAX = 200.dp
 
-/** The place a finger takes the handle by. */
-private val HANDLE_TOUCH_WIDTH = 40.dp
+/** The place a finger takes the thumb by (Android's 48 dp touch target or more), and the thumb's pill. */
+private val HANDLE_TOUCH_WIDTH = 48.dp
 private val HANDLE_TOUCH_HEIGHT = 68.dp
+private val HANDLE_HEIGHT = 56.dp
 
 /** How long the handle stays after the list stops. */
 private const val HANDLE_REST_MS = 1500L

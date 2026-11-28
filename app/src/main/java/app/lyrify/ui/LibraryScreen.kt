@@ -296,7 +296,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
             val songs = songsTab(library.songs, { ledger.entries[it.path]?.status }, settings, known)
             val sections = sectionsOf(songs, settings, now, ZoneId.systemDefault(), known)
             val heads = sections.filter { it.first != ListSection.None }.mapTo(HashSet()) { it.second }
-            Triple(songs, sections, listIndex(songs, now, ZoneId.systemDefault(), headed = { it in heads }) { songIndexKey(it, settings.songSort, settings) })
+            Triple(songs, sections, listIndex(songs, headed = { it in heads }) { songIndexKey(it, settings.songSort, settings) })
         }
     }
     val songs = listed?.first.orEmpty()

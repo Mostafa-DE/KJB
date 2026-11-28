@@ -11,13 +11,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.time.LocalDateTime
-import java.time.ZoneId
 import java.time.ZoneOffset
 
 /** The index strip of a long list (items 143 and 146): its stops for each sort and script, when it shows, where a touch lands, and its place clear of Back. Made-up names only. */
 class IndexStripTest {
-    private val zone: ZoneId = ZoneOffset.UTC
-    private val now = LocalDateTime.of(2026, 11, 26, 18, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
     private fun day(year: Int, month: Int, day: Int) = LocalDateTime.of(year, month, day, 12, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
 
     private val latin = ('A'..'Z').map { StopMark.Letter(it.toString()) }
@@ -25,7 +22,7 @@ class IndexStripTest {
 
     /** [names] in list order, a heading before each row whose letter differs from the row before, as the Songs tab heads them. */
     private fun named(names: List<String>, headed: Boolean = true): ListIndex =
-        listIndex(names, now, zone, headed = { at -> headed && (at == 0 || app.lyrify.library.nameLetter(names[at]) != app.lyrify.library.nameLetter(names[at - 1])) }) { IndexKey.Name(it) }
+        listIndex(names, headed = { at -> headed && (at == 0 || app.lyrify.library.nameLetter(names[at]) != app.lyrify.library.nameLetter(names[at - 1])) }) { IndexKey.Name(it) }
 
     @Test
     fun `a name list has # and A to Z always, then one stop for each other script it has, each at its first row's heading`() {
@@ -83,20 +80,20 @@ class IndexStripTest {
     fun `a list by year or by date added has no stops, so it gets the handle, and keeps each row's year or date for its bubble`() {
         // Its stops were "'90", "New" and "'26" on r3, which the owner could not read (fx4).
         val years = listOf(2024, 2019, null)
-        val byYear = listIndex(years, now, zone, headed = { it == 1 }) { IndexKey.Year(it) }
+        val byYear = listIndex(years, headed = { it == 1 }) { IndexKey.Year(it) }
         assertTrue(byYear.stops.isEmpty())
         assertEquals(listOf(IndexKey.Year(2024), IndexKey.Year(2019), IndexKey.Year(null)), (0 until byYear.rows).map { byYear.key(it) })
         val added = listOf(day(2026, 11, 26), day(2025, 1, 2), null)
-        val byDate = listIndex(added, now, zone) { IndexKey.Added(it) }
+        val byDate = listIndex(added) { IndexKey.Added(it) }
         assertTrue(byDate.stops.isEmpty())
         assertEquals(listOf(IndexKey.Added(day(2026, 11, 26)), IndexKey.Added(day(2025, 1, 2)), IndexKey.Added(null)), (0 until byDate.rows).map { byDate.key(it) })
         // A list in its own order has none.
-        assertNull(listIndex(listOf("x"), now, zone) { null }.key(0))
+        assertNull(listIndex(listOf("x")) { null }.key(0))
     }
 
     @Test
     fun `a list in its own order has no stops, and the handle's bubble counts rows, never headings`() {
-        val index = listIndex(listOf("x", "y", "z"), now, zone, headed = { it == 1 }) { null }
+        val index = listIndex(listOf("x", "y", "z"), headed = { it == 1 }) { null }
         assertTrue(index.stops.isEmpty())
         assertEquals(3, index.rows)
         assertEquals(4, index.size)

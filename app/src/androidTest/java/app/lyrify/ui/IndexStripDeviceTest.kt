@@ -50,7 +50,7 @@ class IndexStripDeviceTest {
 
     @Composable
     private fun Rows(rows: List<String>, state: LazyListState, letters: Boolean = true) {
-        val index = remember(rows) { listIndex(rows, 0L, ZoneOffset.UTC) { if (letters) IndexKey.Name(it) else null } }
+        val index = remember(rows) { listIndex(rows) { if (letters) IndexKey.Name(it) else null } }
         Box(Modifier.size(360.dp, 640.dp)) {
             IndexedList(index, state, PaddingValues(0.dp)) {
                 LazyColumn(state = state) {
