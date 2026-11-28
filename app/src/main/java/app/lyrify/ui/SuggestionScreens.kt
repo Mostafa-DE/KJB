@@ -334,7 +334,8 @@ private fun LazyItemScope.ShelfTile(
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                // Rounded at the art's corners; nearly square at the foot, so the line's first letter is never cut (fx5).
+                .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
                 .combinedClickable(role = Role.Button, onLongClick = onHide?.let { { menu = true } }, onClick = onOpen)
                 .semantics(mergeDescendants = true) {
                     contentDescription = words

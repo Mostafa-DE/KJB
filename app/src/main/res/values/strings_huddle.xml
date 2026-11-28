@@ -340,7 +340,7 @@
     <string name="camp_face">%1$s, %2$s</string>
     <string name="camp_settings">Camp settings</string>
     <string name="camp_queue_title">Camp queue</string>
-    <string name="camp_add_song">Add a song</string>
+    <string name="camp_add_song">Add song</string>
     <string name="camp_end">End</string>
     <string name="camp_leave">Leave</string>
     <string name="camp_rejoin_line">Camp with %1$s is playing</string>

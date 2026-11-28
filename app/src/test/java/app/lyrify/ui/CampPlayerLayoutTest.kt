@@ -137,7 +137,8 @@ class CampPlayerLayoutTest {
         val connection = PlayerGraph.connection(compose.activity)
         compose.setContent {
             Shell(1f) {
-                Column(Modifier.width(360.dp)) {
+                // The player's content is 312 dp wide on a 360 dp phone (24 dp each side).
+                Column(Modifier.width(312.dp)) {
                     Column(Modifier.testTag(CAMP)) {
                         CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(7), compose.activity.getString(R.string.camp_control_you), "", faces(6), onClose = {}, onSettings = {})
                         CampRow(hosting, ui, onQueue = {}, onLibrary = {}, onMore = {}, onEnd = {})
@@ -178,7 +179,7 @@ class CampPlayerLayoutTest {
     fun theHostsCampRowIsEndQueueHeartAddASongAndMoreWithEndFirstAwayFromNextAndSkip() {
         var more: SongRef? = null
         var ended = 0
-        compose.setContent { Shell(1f) { Box(Modifier.width(360.dp)) { CampRow(hosting, ui(own), onQueue = {}, onLibrary = {}, onMore = { more = it }, onEnd = { ended++ }) } } }
+        compose.setContent { Shell(1f) { Box(Modifier.width(312.dp)) { CampRow(hosting, ui(own), onQueue = {}, onLibrary = {}, onMore = { more = it }, onEnd = { ended++ }) } } }
         val activity = compose.activity
         // fx5 (items 5, 6): no "Camp" (the header's gear opens Camp settings); End first, on the side away from Next and skip.
         val order = listOf(activity.getString(R.string.camp_end), activity.getString(R.string.player_queue), activity.getString(R.string.lib_favourite_song), activity.getString(R.string.camp_add_song), activity.getString(R.string.player_more))
