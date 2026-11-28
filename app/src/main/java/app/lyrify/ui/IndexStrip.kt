@@ -146,8 +146,9 @@ class ListIndex internal constructor(
 
 /**
  * The index of [rows] in their order, each sorted by [key] (null: its own order), with a heading before each row
- * [headed] says has one (the Songs tab's). A list of names has # and A to Z always and the other scripts it has, in its
- * own order of them, the other way round when it runs Z to A; any other list has no stops.
+ * [headed] says has one (the Songs tab's). A list of names has # and A to Z and the other scripts it has, in its own
+ * order of them, the other way round when it runs Z to A; any other list, or one whose names have no stop at all (only
+ * Hebrew ones, say), has no stops, and gets the thumb.
  */
 fun <T> listIndex(rows: List<T>, headed: (Int) -> Boolean = { false }, key: (T) -> IndexKey?): ListIndex {
     val keys = rows.map(key)
