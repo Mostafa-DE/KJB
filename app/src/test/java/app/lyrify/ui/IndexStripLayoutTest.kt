@@ -1,10 +1,12 @@
 package app.lyrify.ui
 
 import android.graphics.Insets
+import android.graphics.Rect
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,10 +18,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -27,11 +31,9 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.click
-import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import app.lyrify.R
 import app.lyrify.data.LedgerState
@@ -56,10 +58,11 @@ import org.robolectric.annotation.GraphicsMode
 import java.time.ZoneOffset
 
 /**
- * The index strip as a phone with gesture navigation lays it out and touches reach it (fx1, the owner's "it broke the
- * whole app" on 4.2 r1): the strip sits past Back's edge, and only the rows and the list's header make room for it, so
- * the rest of the page (Built for you's tiles, cards, the hero) keeps the width it had before the strip. Taps on rows,
- * a fling of the list, a touch on the strip and a tap below the list each reach what they should. Made-up names only.
+ * The index strip as a phone with gesture navigation lays it out and touches reach it (fx1 and fx2, the owner's 4.2 r1
+ * and r2 screenshots): no row, tile or header leaves room for it, so every page keeps the width it has on a short list.
+ * The strip floats over the list at the screen's edge, hidden at rest and out of the way of taps; it shows while the
+ * list scrolls or a finger is on it, hides a little after, and keeps Back's swipe off the part a finger is near. Made-up
+ * names only.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -74,7 +77,7 @@ class IndexStripLayoutTest {
     private val songs = ('A'..'Z').flatMap { letter -> (1..12).map { made("$letter made-up song $it") } }
 
     @Test
-    fun aLongSongPageKeepsItsTilesAndHeaderWholeAndItsStripWaitsForTheRows() {
+    fun aLongSongPageKeepsEveryItemFullWidthAndItsStripSitsAtTheScreensEdge() {
         val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
         val state = LazyListState()
         backEdges(32.dp)
@@ -89,71 +92,117 @@ class IndexStripLayoutTest {
             }
         }
         compose.waitForIdle()
-        // On 4.2 r1 every item of the list gave way to the strip and Back's edge: the tiles here were 58 dp narrower, and
-        // the header dropped its words. They keep the width they have on a short list.
+        // On 4.2 r1 every item gave way to the strip and Back's edge; the tiles and the header keep their width.
         assertEquals(412f, compose.onNodeWithTag(TILES).getBoundsInRoot().right.value, 1f)
         assertEquals(412f - 16f, compose.onAllNodesWithContentDescription("Title", substring = true).onFirst().getBoundsInRoot().right.value, 1f)
-        // Over the tiles and the header the strip would cover them: it shows once the rows reach the list's top.
-        compose.onNodeWithContentDescription(stripWords).assertDoesNotExist()
         compose.runOnIdle { runBlocking { state.scrollToItem(2) } }
         compose.waitForIdle()
-        val strip = compose.onNodeWithContentDescription(stripWords).getBoundsInRoot()
-        // Past Back's 32 dp edge, as item 146 has it.
-        assertEquals(412f - 32f, strip.right.value, 1f)
-        // The rows' "⋯" end before the strip, never under it.
+        // On r2 the rows still ended 58 dp short for the strip; their "⋯" ends at the row's own 4 dp margin.
         val more = compose.onAllNodesWithContentDescription(compose.activity.getString(R.string.lib_more_for, "A made-up song 1")).onFirst().getBoundsInRoot()
-        assertTrue("⋯ ends at ${more.right}, the strip starts at ${strip.left}", more.right <= strip.left)
+        assertEquals(412f - 4f, more.right.value, 1f)
+        // Flush with the screen's edge, not a Back edge in from it.
+        assertEquals(412f, compose.onNodeWithContentDescription(stripWords).getBoundsInRoot().right.value, 1f)
     }
 
     @Test
-    fun aLongListOfRowsTakesTapsNearItsEndFlingsAndJumpsAndWhatIsBelowItStillTakesTaps() {
+    fun theStripShowsOnlyWhileTheListMovesOrAFingerIsOnItAndTakesNoTouchWhileHidden() {
         val names = songs.map { it.title }
         val state = LazyListState()
         val opened = mutableListOf<String>()
-        var below = 0
         backEdges(32.dp)
         compose.setContent {
             Shell {
-                Box(Modifier.fillMaxSize()) {
-                    val index = remember { listIndex(names, 0L, ZoneOffset.UTC) { IndexKey.Name(it) } }
-                    IndexedList(index, state, PaddingValues(bottom = BAR)) {
-                        LazyColumn(Modifier.fillMaxSize(), state = state) {
-                            item(key = "tiles") { Box(Modifier.fillMaxWidth().height(120.dp).testTag(TILES)) }
-                            items(names, key = { it }) { name -> NavRow(name, "Made-up artist", lead = {}) { opened += name } }
-                        }
+                val index = remember { listIndex(names, 0L, ZoneOffset.UTC) { IndexKey.Name(it) } }
+                IndexedList(index, state, PaddingValues(0.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state) {
+                        items(names, key = { it }) { name -> NavRow(name, "Made-up artist", lead = {}, trailing = null) { opened += name } }
                     }
-                    // The dock's place, over the list's foot.
-                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(BAR).testTag(DOCK).clickable { below++ })
                 }
             }
         }
         compose.waitForIdle()
-        assertEquals(412f, compose.onNodeWithTag(TILES).getBoundsInRoot().right.value, 1f)
-        compose.runOnIdle { runBlocking { state.scrollToItem(1) } }
-        compose.waitForIdle()
+        // A row goes to its own 8 dp margin.
+        assertEquals(412f - 8f, compose.onAllNodesWithContentDescription("A made-up song 2", substring = true).onFirst().getBoundsInRoot().right.value, 1f)
+
+        // At rest: nothing drawn, no part of Back's edge taken, and a tap where the strip sits reaches the row under it.
         val strip = compose.onNodeWithContentDescription(stripWords).getBoundsInRoot()
-        val chevronEnd = compose.onAllNodesWithContentDescription("A made-up song 2", substring = true).onFirst().getBoundsInRoot()
-        assertTrue("the row ends at ${chevronEnd.right}, the strip starts at ${strip.left}", chevronEnd.right <= strip.left)
+        assertEquals("ink at rest", 0, ink(strip))
+        assertEquals(emptyList<Rect>(), exclusions())
+        compose.onRoot().performTouchInput { click(Offset(strip.left.toPx() + 13.dp.toPx(), strip.top.toPx() + 120.dp.toPx())) }
+        compose.runOnIdle {
+            assertEquals(1, opened.size)
+            assertEquals(0, state.firstVisibleItemIndex)
+        }
 
-        // A tap in a row's middle, and one just before the strip, open it.
-        compose.onAllNodesWithContentDescription("A made-up song 2", substring = true).onFirst().performClick()
-        compose.onAllNodesWithContentDescription("A made-up song 3", substring = true).onFirst().performTouchInput { click(Offset(width - 4f, centerY)) }
-        compose.runOnIdle { assertEquals(listOf("A made-up song 2", "A made-up song 3"), opened) }
+        // While a finger drags the list the strip shows, and its part of Back's edge is excluded within Android's 200 dp.
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.7f))
+            repeat(10) { moveBy(Offset(0f, -20.dp.toPx())) }
+        }
+        compose.mainClock.advanceTimeBy(3_000)
+        assertTrue("ink while scrolling", ink(strip) > 40)
+        val px = compose.activity.resources.displayMetrics.density
+        exclusions().single().let {
+            assertEquals(412f * px, it.right.toFloat(), px)
+            assertTrue("$it", it.width() <= 27 * px && it.height() <= 200 * px + 1)
+        }
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(5_000)
+        assertEquals("ink after the list stops", 0, ink(strip))
+        assertEquals(emptyList<Rect>(), exclusions())
 
-        // A fling up the rows scrolls the list.
-        compose.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.2f) }
-        compose.runOnIdle { assertTrue("${state.firstVisibleItemIndex}", state.firstVisibleItemIndex > 0) }
-
-        // A touch at the strip's foot jumps to Z (the list's end, so its first Z row shows, not at the top).
-        compose.onNodeWithContentDescription(stripWords).performTouchInput {
-            down(Offset(centerX, height - 2f))
+        // A finger held on the strip keeps it, with Back kept off around the finger; let go, it stays a moment, then hides.
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.7f))
+            moveBy(Offset(0f, -40.dp.toPx()))
             up()
         }
-        compose.runOnIdle { assertTrue(state.layoutInfo.visibleItemsInfo.any { it.key == "Z made-up song 1" }) }
+        compose.mainClock.advanceTimeBy(300)
+        val fingerY = strip.top.value + 150f
+        compose.onRoot().performTouchInput { down(Offset(strip.left.toPx() + 13.dp.toPx(), fingerY.dp.toPx())) }
+        compose.mainClock.advanceTimeBy(3_000)
+        assertTrue("ink while held", ink(strip) > 40)
+        exclusions().single().let { assertTrue("$it holds ${fingerY * px}", it.top <= fingerY * px && fingerY * px <= it.bottom) }
+        compose.onRoot().performTouchInput { moveBy(Offset(0f, 300.dp.toPx())) }
+        compose.mainClock.advanceTimeBy(200)
+        exclusions().single().let { assertTrue("$it holds ${(fingerY + 300) * px}", it.top <= (fingerY + 300) * px && (fingerY + 300) * px <= it.bottom) }
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(600)
+        assertTrue("ink just after the finger is up", ink(strip) > 40)
+        compose.mainClock.advanceTimeBy(2_000)
+        assertEquals("ink a while after", 0, ink(strip))
+        assertEquals(emptyList<Rect>(), exclusions())
+        compose.mainClock.autoAdvance = true
+        val before = opened.size
+        compose.onRoot().performTouchInput { click(Offset(strip.left.toPx() + 13.dp.toPx(), strip.top.toPx() + 120.dp.toPx())) }
+        compose.runOnIdle { assertEquals(before + 1, opened.size) }
+    }
 
-        // The dock over the list's foot, right under the strip too, still takes its taps.
-        compose.onNodeWithTag(DOCK).performTouchInput { click(Offset(width - 45f * density, centerY)) }
-        compose.runOnIdle { assertEquals(1, below) }
+    /** How many pixels inside [bounds] (dp) differ from the list's plain background beside them: 0 when nothing is drawn there. */
+    private fun ink(bounds: DpRect): Int {
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val px = compose.activity.resources.displayMetrics.density
+        val left = (bounds.left.value * px).toInt()
+        val right = minOf((bounds.right.value * px).toInt(), image.width)
+        val top = (bounds.top.value * px).toInt()
+        val bottom = minOf((bounds.bottom.value * px).toInt(), image.height)
+        // Beside the strip, past the rows' words and before their end: the background the rows have.
+        val plain = image.getPixel((330 * px).toInt(), (top + bottom) / 2)
+        var count = 0
+        for (y in top until bottom) for (x in left until right) if (image.getPixel(x, y) != plain) count++
+        return count
+    }
+
+    /** Every part of Back's edge a view of the window has asked the system to leave to the app, in the window's px. */
+    private fun exclusions(): List<Rect> {
+        val found = mutableListOf<Rect>()
+        fun walk(view: View) {
+            found += view.systemGestureExclusionRects
+            if (view is ViewGroup) for (at in 0 until view.childCount) walk(view.getChildAt(at))
+        }
+        compose.runOnIdle { walk(compose.activity.window.decorView) }
+        return found
     }
 
     /** Back's gesture edges of a phone with gesture navigation, [edge] each side, drawn edge to edge as KJB is. */
@@ -206,7 +255,5 @@ class IndexStripLayoutTest {
 
     private companion object {
         const val TILES = "tiles"
-        const val DOCK = "dock"
-        val BAR = 96.dp
     }
 }
