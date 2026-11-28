@@ -513,7 +513,7 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = if (marked) Modifier.size(STOP_MARK).background(color, CircleShape).wrapContentSize() else Modifier,
+                            modifier = if (marked) Modifier.size(minOf(STOP_MARK, per)).background(color, CircleShape).wrapContentSize() else Modifier,
                         )
                     }
                 }
@@ -698,7 +698,7 @@ private fun stopWords(stop: IndexStop): Pair<String, String?> = when (val mark =
 
 private const val MONTH_YEAR = DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_NO_MONTH_DAY or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_ABBREV_MONTH
 
-/** The strip's lane, a stop's label (its size and the height it takes, [stopStep]) and the disc under the marked one. */
+/** The strip's lane, a stop's label (its size and the height it takes, [stopStep]) and the disc under the marked one, at most. */
 private val STRIP_WIDTH = 26.dp
 private val STRIP_PAD = 8.dp
 private val STOP_TEXT = 10.5.dp
