@@ -50,7 +50,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampAction
@@ -453,6 +455,7 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
     val toasts = LocalToasts.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
     val own = campOwnSong(ui.item.song, incoming)
     val stage = incoming[ui.item.song.path.substringAfter("://")]?.stage
@@ -465,8 +468,9 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
         if (hosting) {
             CampRowButton(R.drawable.ic_stop_circle, stringResource(R.string.camp_end), danger = true, onClick = onEnd)
         } else {
+            // On the activity's scope: leaving takes this row away before the host is told (Camp.leave).
             CampRowButton(R.drawable.ic_logout, stringResource(R.string.camp_leave)) {
-                scope.launch {
+                lifecycle.launch {
                     camp.leave()
                     toasts.show(Toast(resources.getString(R.string.camp_left), R.drawable.ic_logout))
                 }

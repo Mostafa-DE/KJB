@@ -791,7 +791,7 @@ fun PlayerView() {
     PlayerExtrasHost(extras, ui)
     CampSheetsHost(campSheet) { campSheet = it }
     campMore?.let { own ->
-        val mine = ui.copy(item = ui.item.copy(song = own))
+        val mine = ui.copy(item = ui.item.copy(song = own), song = ui.library?.resolver?.find(own) ?: ui.song)
         PlayerMenuSheet(mine, shownTitle(ui, settings.library), lyricsShare, tone = false, cut = false, onArtists = {}, onDismiss = { campMore = null }, onRoute = { extras.route(it, mine, settings.library, lyricsShare) }, camp = true)
     }
 }
