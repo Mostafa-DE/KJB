@@ -79,7 +79,10 @@ sealed interface FavouriteTarget {
 
     data class Collection(val collection: FavouriteCollection) : FavouriteTarget
 
-    /** fx5 stub. */
+    /**
+     * Nothing this phone can keep yet (a Camp song still arriving, fx5): a double tap pops no heart and says [reason],
+     * as the Camp's heart does then.
+     */
     data class Unavailable(val reason: String) : FavouriteTarget
 
     companion object {
@@ -233,7 +236,7 @@ class DoubleTaps(internal val timing: TapTiming, private val scope: CoroutineSco
             if (wait?.due == true) finish()
             return true
         }
-        shown += HeartPop(++ids, held.position)
+        if (held.tap.target !is FavouriteTarget.Unavailable) shown += HeartPop(++ids, held.position)
         // A further tap soon after, on the same item, carries on this double tap.
         first = held.tap.copy(at = at, doubled = true)
         if (held.tap.doubled) return true

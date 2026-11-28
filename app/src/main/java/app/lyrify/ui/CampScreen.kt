@@ -269,6 +269,16 @@ fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef?
 }
 
 /**
+ * Why [playing] has no own copy yet ([campOwnSong] null), for the Camp's heart and More and the cover's double tap: its
+ * download still to come, or (failed, expired, no room) a song this phone will not keep.
+ */
+@StringRes
+fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>): Int = when (incoming[playing.path.substringAfter("://")]?.stage) {
+    FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM -> R.string.camp_not_saved
+    else -> R.string.camp_wait_download
+}
+
+/**
  * "Camp songs download to your phone", once ([seen]: Huddle's `joinNoteSeen`): to a member joining or listening, from the
  * card's Join and the notification's alike (fx5). A host's own songs play from its phone.
  */
@@ -473,8 +483,7 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
     val own = campOwnSong(ui.item.song, incoming)
-    val stage = incoming[ui.item.song.path.substringAfter("://")]?.stage
-    val wait = stringResource(if (stage == FileStage.FAILED || stage == FileStage.EXPIRED || stage == FileStage.NO_ROOM) R.string.camp_not_saved else R.string.camp_wait_download)
+    val wait = stringResource(campWaitWords(ui.item.song, incoming))
     val (favourite, heart) = rememberHeart(own ?: ui.item.song)
     val waiting = { scope.launch { toasts.show(Toast(wait, R.drawable.ic_download)) } }
     val hosting = view.phase == CampPhase.HOSTING

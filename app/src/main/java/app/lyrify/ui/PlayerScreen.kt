@@ -141,6 +141,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.huddle.CampAction
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookState
 import app.lyrify.books.bookNow
@@ -1655,6 +1656,9 @@ internal fun CoverFace(
     }
     val neighbour = if (arrived) null else landing?.item ?: beside
     val label = stringResource(if (onFlip != null) R.string.player_cover else R.string.book_cover, ui.named?.title ?: ui.item.song.path.substringAfterLast('/'))
+    val context = LocalContext.current
+    val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
+    val wait = stringResource(campWaitWords(ui.item.song, incoming))
     Box(Modifier.fillMaxSize()) {
         if (neighbour != null && way != null) {
             val from = if (way == SkipWay.NEXT) travel else -travel
@@ -1738,7 +1742,8 @@ internal fun CoverFace(
                         }
                     }
                 }
-                .doubleTapFavourite(FavouriteTarget.Song(ui.item.song).takeIf { enabled }, onSecond = onFlipBack.takeIf { onFlip != null })
+                // This phone's own copy (a Camp song still arriving has none yet: no heart, the reason said; fx5).
+                .doubleTapFavourite((campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable(wait)).takeIf { enabled }, onSecond = onFlipBack.takeIf { onFlip != null })
                 .then(if (onFlip != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onFlip) else Modifier)
                 .semantics { contentDescription = label },
         ) {
