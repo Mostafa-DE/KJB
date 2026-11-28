@@ -142,13 +142,12 @@ object Downloads {
     /**
      * New downloads, one for each of [songs] (a song, or the songs of a playlist the sheet ticked), queued and started from
      * KJB's foreground service. [audio] is the quality the sheet picked, else Settings' ([DownloadSettings.audioQuality]).
-     * [playlist]: the playlist's title, when they are its songs, counted together ([DownloadPlaylist]). [card]: the
-     * friend's song one song is saved for ([DownloadItem.card]).
+     * [playlist]: the playlist's title, when they are its songs, counted together ([DownloadPlaylist]).
      */
-    fun add(context: Context, songs: List<DlSearchResult>, kind: DlKind, height: Int?, audio: AudioQuality? = null, playlist: String? = null, card: CardSong? = null) {
+    fun add(context: Context, songs: List<DlSearchResult>, kind: DlKind, height: Int?, audio: AudioQuality? = null, playlist: String? = null) {
         val app = context.applicationContext
         scope.launch {
-            change(app) { it.queue(songs, kind, height, audio, playlist?.let { title -> DownloadPlaylist(key(), title) }, System.currentTimeMillis(), card, ::key) }
+            change(app) { it.queue(songs, kind, height, audio, playlist?.let { title -> DownloadPlaylist(key(), title) }, System.currentTimeMillis(), ::key) }
             DownloadService.start(app)
         }
     }

@@ -619,7 +619,7 @@ class HuddleScreenTest {
     fun `a song's own file on its way or saved says so on its card's chip, one that cannot come says why, and only a card alone is Not in your library`() {
         val mine = song("Music/Kit Calloway/Paper Lantern.mp3", title = "Paper Lantern", artist = "Kit Calloway")
         // The owner's r5: Aya's card said Not in your library while its file came (fx8).
-        for (stage in listOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED)) assertEquals(stage.name, Have.COMING, haveOf(Match.Missing, null, stage))
+        for (stage in listOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED, FileStage.HELD)) assertEquals(stage.name, Have.COMING, haveOf(Match.Missing, null, stage))
         for (stage in listOf(FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM)) assertEquals(stage.name, Have.LOST, haveOf(Match.Missing, null, stage))
         // Before the library is matched, its file still says.
         assertEquals(Have.COMING, haveOf(null, null, FileStage.RECEIVING))
@@ -637,7 +637,8 @@ class HuddleScreenTest {
         val sheet = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("private fun ReceivedSheet(").substringBefore("return\n    }\n    LyrifySheet(")
         assertTrue(sheet.contains("file = arriving?.let { it.stage to copyWords(CopyState.File(it), from, wifiOnly) })"))
         assertFalse(sheet.contains("Text(copyWords(CopyState.File(arriving)"))
-        assertTrue(sheet.contains("match != null && copy?.offered == true -> LyrifyButton(\n                        stringResource(R.string.huddle_get_copy, from)"))
+        // Changed on purpose (fx13): its Get <name>'s copy is the friend's song's one button, whose steps it shows.
+        assertTrue(sheet.contains("answerable -> FriendSongButton(checkNotNull(friend), song, offer, copy, Modifier.fillMaxWidth())"))
         // The Grok review: the Huddle page's postcards follow their card's file too, and a play's row, whose line already
         // says where their copy is, shows no chip and tells TalkBack no Not in your library meanwhile.
         val parts = File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText()
@@ -649,13 +650,15 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `a card you sent opens as yours, to whom it went, with Play and neither Send back nor Ask`() {
+    fun `a card you sent opens as yours, to whom it went, with Play and neither Send back nor Get their copy`() {
         val sheet = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("private fun ReceivedSheet(").substringBefore("private fun SentBy(")
         assertTrue(sheet.contains("val mine = kept is Sent"))
         // Changed on purpose (HY2): neither shows for a past friend's card either ([answerable]).
         assertTrue(sheet.contains("val answerable = !mine && friend != null"))
         assertTrue(sheet.contains("if (answerable) LyrifyButton(stringResource(R.string.huddle_send_back)"))
-        assertTrue(sheet.contains("answerable && missing.isNotEmpty()"))
+        // Changed on purpose (fx13): the text ask is gone; a friend's copy is asked for from their phone, by a friend's card.
+        assertTrue(sheet.contains("answerable -> FriendSongButton("))
+        assertTrue(sheet.contains("val copy = friend?.takeIf { answerable }?.let { copyState(it, song, wants, incoming.values) }"))
         // Only a friend's card is opened: one you sent writes nothing.
         assertTrue(sheet.contains("LaunchedEffect(id) { if (!mine) huddle.opened(id) }"))
     }
@@ -698,18 +701,14 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `Search on YouTube on a friend's song tells its download which song it is for, and their cards look again once it is saved`() {
-        // Every search over a friend's song names it: a card's, a friend's play, a song in the history.
-        val searches = Regex("""YouTubeSearchSheet\([^\n]*""").findAll(File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText() + File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()).map { it.value }.toList()
-        assertEquals(3, searches.size)
-        assertTrue(searches.all { "card = song" in it })
+    fun `a song saved from Search on YouTube before fx13 still plays from its friend's card, and their cards look again once it is saved`() {
+        // Changed on purpose (fx13): Huddle no longer searches YouTube, so no new download names a friend's song; the
+        // matcher still reads the downloads that did (Downloads' saved card songs).
+        val huddle = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText() + File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
+        assertFalse(huddle.contains("YouTubeSearchSheet("))
+        assertFalse(File("src/main/java/app/lyrify/ui/DownloadsScreen.kt").readText().contains("card = card"))
         // Back on the card, a song saved after "Not this one" is found: its chip says so, as its Play does.
         assertTrue(File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().contains("HaveChip(if (match is Match.Maybe && said[0] == false) Match.Missing else match, "))
-        // The search's save sheet hands it to the one song it saves, never to a playlist's songs.
-        val downloads = File("src/main/java/app/lyrify/ui/DownloadsScreen.kt").readText()
-        assertTrue(downloads.contains("SaveSheet(it.url, card = card, "))
-        assertTrue(downloads.contains("kind, height, quality, card = card)"))
-        assertTrue(downloads.contains("kind, height, quality, playlist.title)"))
         // Friends' songs are matched again, off the main thread, when the library is read again or a download ends: the
         // app's one matcher since fx5 (item 16).
         // Changed on purpose (fx8): and Huddle's song files, so a saved one plays from its card.

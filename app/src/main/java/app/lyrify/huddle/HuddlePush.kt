@@ -42,6 +42,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 
@@ -62,8 +64,8 @@ sealed interface PushNotice {
 
     /**
      * "<name> asks for <title> again" (spec 3.4): the friend [friendId]'s song file expired before they had it, and they
-     * ask for [song] again (a RESEND); or, [copy], "<name> asks for your copy of <title>" (item 140, a WANT kept for you
-     * to choose). Its tap opens what you and they sent each other.
+     * ask for [song] again (a RESEND); or, [copy], "<name> wants your copy of <title>" (item 140, a WANT kept for you to
+     * choose), with Send and Not now (fx13). Its tap opens what you and they sent each other.
      */
     data class SongAsked(val friendId: String, val name: String, val song: CardSong, val copy: Boolean = false) : PushNotice {
         override val channel: PushChannel get() = HuddlePush.SONGS
@@ -102,8 +104,8 @@ interface PushTokens {
  * Huddle ([received]).
  *
  * - Only while KJB is not in front ([inFront]); in front, Huddle's pages show it. A Camp's end takes its invite away always.
- * - A WANT only when the song files ([SongFiles], plugged before this part) kept it for you to choose ([asks]: with "Ask
- *   me before sending" on, or a copy that could not go now); one sent at once, or not here, needs nothing of you.
+ * - A WANT only when the song files ([SongFiles], plugged before this part) kept it for you to choose ([asks]: with "Song
+ *   requests from friends" on Ask me, or a copy that could not go now); one sent at once, or not here, needs nothing of you.
  * - The address ([keepAddress]): made once Huddle has a friend (Firebase is not started before), told to every friend in
  *   a profile ([Huddle.setPush]) and to each new one at the join. A friend who goes knows it, so Huddle lets it go
  *   ([HuddleState.push] null) and a new one is made ([PushTokens.deleteToken]) and told to the friends left.
@@ -322,7 +324,8 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
                     listOfNotNull(subject, notice.card.note).joinToString("\n"),
                 )
             }
-            // Its Send is lane A2's (SongFiles.asks), on the Huddle page the tap opens.
+            // Its Send is lane A2's (SongFiles.asks), on the Huddle page the tap opens; an ask for your copy has Send and Not now
+            // here too (fx13, SongAskReceiver).
             is PushNotice.SongAsked -> fromFriend(
                 notice.friendId,
                 notice.name,
@@ -330,16 +333,31 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
                 context.getString(if (notice.copy) R.string.huddle_file_wants else R.string.huddle_file_asks, notice.name, notice.song.title),
                 notice.song.artist,
                 null,
+                if (!notice.copy) emptyList() else listOf(true, false).map { send ->
+                    Notification.Action.Builder(
+                        null,
+                        context.getString(if (send) R.string.huddle_file_send_again else R.string.huddle_file_not_now),
+                        PendingIntent.getBroadcast(
+                            context,
+                            "asked:${notice.friendId}:${notice.song.title}:$send".hashCode(),
+                            Intent(context, SongAskReceiver::class.java)
+                                .putExtra(SongAskReceiver.EXTRA_FRIEND, notice.friendId)
+                                .putExtra(SongAskReceiver.EXTRA_SONG, Json.encodeToString(CardSong.serializer(), notice.song))
+                                .putExtra(SongAskReceiver.EXTRA_SEND, send),
+                            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                        ),
+                    ).build()
+                },
             )
         }
     }
 
     /**
      * A notification on the songs channel from the friend [friendId] ([name]), one per [key]: [title], [text] and, opened,
-     * [long]. Its tap opens what you and they sent each other; one group per friend, under a summary of theirs (Android
-     * shows a group only with one).
+     * [long], with [actions]. Its tap opens what you and they sent each other; one group per friend, under a summary of
+     * theirs (Android shows a group only with one).
      */
-    private fun fromFriend(friendId: String, name: String, key: String, title: String, text: String?, long: String?) {
+    private fun fromFriend(friendId: String, name: String, key: String, title: String, text: String?, long: String?, actions: List<Notification.Action> = emptyList()) {
         val group = "huddle_songs:$friendId"
         val open = PendingIntent.getActivity(
             context,
@@ -360,6 +378,7 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
                 .setGroup(group)
                 .setContentIntent(open)
                 .setAutoCancel(true)
+                .apply { actions.forEach(::addAction) }
                 .build(),
         )
         manager.notify(
@@ -378,6 +397,9 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
     }
 
     override fun campOver(campId: String) = manager.cancel(campId(campId))
+
+    /** The friend [friendId]'s ask for your copy of [song] answered from its notification ([SongAskReceiver]): it goes. */
+    fun answered(friendId: String, song: CardSong) = manager.cancel("asked:$friendId:${song.title}".hashCode())
 
     private fun campId(campId: String): Int = "camp:$campId".hashCode()
 
@@ -406,6 +428,30 @@ class CampNotNowReceiver : BroadcastReceiver() {
         val campId = intent.getStringExtra(HuddlePush.EXTRA_CAMP) ?: return
         HuddleGraph.camp(context).notNow(campId)
         PhoneNotices(context).campOver(campId)
+    }
+}
+
+/**
+ * A friend's ask for your copy of a song, its notification's Send or Not now (fx13): answered as the Huddle page's
+ * ([SongFiles.reply], on the song files' own scope while the broadcast is held open), and the notification goes.
+ */
+class SongAskReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val friendId = intent.getStringExtra(EXTRA_FRIEND) ?: return
+        val song = try {
+            Json.decodeFromString(CardSong.serializer(), intent.getStringExtra(EXTRA_SONG) ?: return)
+        } catch (_: SerializationException) {
+            return
+        }
+        PhoneNotices(context).answered(friendId, song)
+        val pending = goAsync()
+        HuddleGraph.files(context).reply(friendId, song, intent.getBooleanExtra(EXTRA_SEND, false)).invokeOnCompletion { pending.finish() }
+    }
+
+    companion object {
+        const val EXTRA_FRIEND: String = "app.lyrify.huddle.friend"
+        const val EXTRA_SONG: String = "app.lyrify.huddle.song"
+        const val EXTRA_SEND: String = "app.lyrify.huddle.send"
     }
 }
 

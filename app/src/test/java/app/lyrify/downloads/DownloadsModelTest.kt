@@ -237,15 +237,14 @@ class DownloadsModelTest {
     }
 
     @Test
-    fun `a download started from a friend's song keeps that song, and reads back with it`() {
+    fun `a download saved for a friend's song keeps that song and reads back with it, and a new one is for none`() {
         val card = CardSong("Paper Lantern", "Glass Rooms", "Harbour Glass", 201_000)
-
-        val one = DownloadsMemory().queue(songs.take(1), DlKind.AUDIO, null, null, null, 7, card) { "k1" }.items.single()
-
-        assertEquals(card, one.card)
-        assertEquals(listOf(one), DownloadsJson.decode(DownloadsJson.encode(DownloadsMemory(items = listOf(one)))).items)
-        // Any other download is for no friend's song (one stored before KJB 4.1.1 too: the test above).
-        assertNull(DownloadsMemory().queue(songs.take(1), DlKind.AUDIO, null, null, null, 7) { "k1" }.items.single().card)
+        // Changed on purpose (fx13): Huddle's Search on YouTube is gone, so a new download is never a friend's song's; one
+        // saved for it before still reads back with it, so their card plays it.
+        val one = DownloadsMemory().queue(songs.take(1), DlKind.AUDIO, null, null, null, 7) { "k1" }.items.single()
+        assertNull(one.card)
+        val saved = one.copy(card = card)
+        assertEquals(listOf(saved), DownloadsJson.decode(DownloadsJson.encode(DownloadsMemory(items = listOf(saved)))).items)
     }
 
     @Test

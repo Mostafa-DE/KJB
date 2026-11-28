@@ -136,7 +136,7 @@ data class QueueBook(
     }
 
     /**
-     * A friend's song from [positionMs] (Huddle's Play along, and Play it from the top), in that friend's one queue
+     * A friend's song from [positionMs] (Huddle's Play from the top, and a Camp's), in that friend's one queue
      * ([source], user 2026-11-25): playing or in Recent, it plays again with [song] where it is in it, else added at its
      * end ([addTo]), under the friend's name and key as you see them now; with none, a new queue of the song. Their queue
      * from before 4.1 counts too, keyed by the friend's id and their play's time. The queue left goes to Recent as from a

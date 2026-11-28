@@ -140,8 +140,9 @@ sealed interface DownloadState {
  * One download: what was asked ([url], audio at [audio] quality or video up to [height], the original language), what
  * the sheet showed of it, and where it stands. [key] is its id here and in the add-on, the same for every try.
  * [playlist]: the playlist it was saved from, song by song; null for a song saved alone, as every download was before.
- * [card]: the friend's song (Huddle) it was saved for, from that song's Search on YouTube; the friend's card plays it once
- * it is saved, whatever its tags say. Null for any other download, and for every download before KJB 4.1.1.
+ * [card]: the friend's song (Huddle) it was saved for, from that song's Search on YouTube (KJB 4.1.1 to 4.2's fx13, which
+ * took the search out of Huddle); the friend's card plays it once it is saved, whatever its tags say. Null for any other
+ * download.
  */
 @Serializable
 data class DownloadItem(
@@ -216,12 +217,12 @@ data class CardAnswer(val song: CardSong, val path: String, val yes: Boolean)
 data class DownloadsMemory(val settings: DownloadSettings = DownloadSettings(), val items: List<DownloadItem> = emptyList(), val answers: List<CardAnswer> = emptyList()) {
     /**
      * [songs] queued as downloads of [kind] (audio at [audio], else Settings' quality; a video up to [height]), each one of
-     * its own with its own [key], added [now], of [playlist] when they are one's, for a friend's song when it is [card]'s.
+     * its own with its own [key], added [now], of [playlist] when they are one's.
      * The queue runs the oldest first, so they run after those waiting already, in their order.
      */
-    fun queue(songs: List<DlSearchResult>, kind: DlKind, height: Int?, audio: AudioQuality?, playlist: DownloadPlaylist?, now: Long, card: CardSong? = null, key: () -> String): DownloadsMemory {
+    fun queue(songs: List<DlSearchResult>, kind: DlKind, height: Int?, audio: AudioQuality?, playlist: DownloadPlaylist?, now: Long, key: () -> String): DownloadsMemory {
         val added = songs.map { song ->
-            DownloadItem(key(), song.url, kind, audio ?: settings.audioQuality, height, settings.originalLanguage, song.title, song.channel, song.thumbnail, song.durationSec, now, DownloadState.Queued, playlist, card)
+            DownloadItem(key(), song.url, kind, audio ?: settings.audioQuality, height, settings.originalLanguage, song.title, song.channel, song.thumbnail, song.durationSec, now, DownloadState.Queued, playlist)
         }
         return copy(items = added + items)
     }

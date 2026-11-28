@@ -157,7 +157,7 @@ fun withoutFile(friend: Friend, sendsFile: Boolean): Boolean = sendsFile && frie
 
 /**
  * A friend on the Huddle page, by the name you see: the song they play or paused (as if begun when it would have, so
- * Play along finds their place), else their latest play; whether it plays now, or is paused; and that song's [cover]
+ * the bar under it finds their place), else their latest play; whether it plays now, or is paused; and that song's [cover]
  * while it plays or is paused, when their KJB sent one.
  */
 data class FriendNow(val friend: Friend, val play: FriendPlay?, val playing: Boolean, val paused: Boolean = false, val cover: NowCover? = null)
@@ -206,8 +206,8 @@ fun friendsOn(state: HuddleState, now: Long, title: String, artist: String?, cam
 }
 
 /**
- * Where Play along starts [play] at [now]: where the friend is, from when their song began; never in its last
- * [PLAY_ALONG_END_MS], and from the top for a song whose length is not known.
+ * Where the friend is in [play] at [now], for the bar under their song: from when it began; never in its last
+ * [PLAY_ALONG_END_MS], and at the top for a song whose length is not known.
  */
 fun playAlongMs(play: FriendPlay, now: Long): Long {
     val length = play.song.durationMs
@@ -215,7 +215,7 @@ fun playAlongMs(play: FriendPlay, now: Long): Long {
     return (now - play.at).coerceIn(0, (length - PLAY_ALONG_END_MS).coerceAtLeast(0))
 }
 
-/** Play along never starts in a song's last 10 s: something is left to hear. */
+/** The bar never shows a friend in a song's last 10 s. */
 const val PLAY_ALONG_END_MS: Long = 10_000
 
 /** What a friend's song's sheet offers for it, as this library has it ([peekOffer]). */
@@ -223,13 +223,13 @@ sealed interface PeekOffer {
     /** Not matched yet (the library is being read): neither Play nor Ask. */
     data object Waiting : PeekOffer
 
-    /** Yours: Play along and Play it. */
+    /** Yours: Play. */
     data class Play(val song: Song) : PeekOffer
 
     /** Only a loose match ([Match.Maybe]): "Is this the song?" first. */
     data class Ask(val song: Song) : PeekOffer
 
-    /** Not here, or not the one: Ask the friend and Search on YouTube. */
+    /** Not here, or not the one: Get <name>'s copy ([CopyState]). */
     data object Missing : PeekOffer
 }
 
@@ -253,32 +253,37 @@ sealed interface CopyState {
     /** Asked, and their phone has not answered yet. */
     data object Asked : CopyState
 
-    /** Not on their phone: Find on YouTube is what is left. */
+    /** Not on their phone either. */
     data object NotHere : CopyState
 
+    /** Their Not now, with Song requests from friends on Ask me on their phone (fx13). */
     data object Declined : CopyState
 
     /** Their copy: on its way, saved, or not to be had ([IncomingFile.stage]). */
     data class File(val file: IncomingFile) : CopyState
 
     /**
-     * Whether Get <name>'s copy is offered: never asked, asked with no answer yet (Not now on their phone tells nothing),
-     * or their copy failed, found no room or expired.
+     * Whether Get <name>'s copy is offered: never asked, or their copy failed, found no room or expired. Not while an ask
+     * waits for their answer, which comes back now, Not now too (fx13).
      */
-    val offered: Boolean get() = this == Offer || this == Asked || (this is File && file.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.EXPIRED))
+    val offered: Boolean get() = this == Offer || (this is File && file.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.EXPIRED))
 }
 
 /**
  * Where "Get <name>'s copy" stands for [friend]'s [song]: the newer of their copy of it ([incoming], from a card or
  * asked for) and the last ask ([wants]), else Get <name>'s copy. Null for a friend on a KJB before 4.2 ([Friend.level]),
- * whose phone cannot answer: Ask <name> and YouTube, as before.
+ * whose phone cannot answer: they need KJB 4.2 (fx13).
  */
 fun copyState(friend: Friend, song: CardSong, wants: List<Want>, incoming: Collection<IncomingFile>): CopyState? {
     if (friend.level < Messages.LEVEL) return null
     val want = wants.lastOrNull { it.friendId == friend.id && it.song == song }
     val file = incoming.filter { it.friendId == friend.id && it.song == song }.maxByOrNull { it.at }
     return when {
-        want != null && (file == null || want.at > file.at) -> if (want.notHere) CopyState.NotHere else CopyState.Asked
+        want != null && (file == null || want.at > file.at) -> when {
+            want.notHere -> CopyState.NotHere
+            want.notNow -> CopyState.Declined
+            else -> CopyState.Asked
+        }
         file != null -> CopyState.File(file)
         else -> CopyState.Offer
     }
@@ -286,7 +291,8 @@ fun copyState(friend: Friend, song: CardSong, wants: List<Want>, incoming: Colle
 
 /**
  * How much of a card you have: all of it, some of an album's or playlist's songs, maybe (a loose match), or none; or, for a
- * song not here, its own file on its way or saved ([COMING]), or one that cannot come ([LOST]).
+ * song not here, its own file on its way, saved or left on the server to download ([COMING]), or one that cannot come
+ * ([LOST]).
  */
 enum class Have { ALL, SOME, MAYBE, NONE, COMING, LOST }
 
@@ -302,7 +308,7 @@ fun haveOf(match: Match?, some: Pair<Int, Int>?, file: FileStage? = null): Have 
     }
     match is Match.Found -> Have.ALL
     match is Match.Maybe -> Have.MAYBE
-    file in setOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED) -> Have.COMING
+    file in setOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED, FileStage.HELD) -> Have.COMING
     file != null -> Have.LOST
     else -> Have.NONE
 }
@@ -508,6 +514,8 @@ fun HuddlePage(onBack: (() -> Unit)?) {
     val huddle = rememberHuddle()
     val files = remember(context) { HuddleGraph.files(context) }
     val asks by files.asks.collectAsStateWithLifecycle()
+    val wants by files.wants.collectAsStateWithLifecycle()
+    val incoming by files.incoming.collectAsStateWithLifecycle()
     val state = rememberHuddleState()
     val cards = rememberHuddleInbox()
     val now by rememberNow()
@@ -590,7 +598,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                 }
             }
             // A friend's "Ask <name> to send it again" for a song file that expired (item 110), or their "Get <name>'s copy"
-            // with Ask me before sending on (item 140): Send, if the song is here.
+            // with Song requests from friends on Ask me (item 140, fx13): Send, if the song is here, or Not now.
             items(asks.filter { it.friendId in names }, key = { "ask ${it.friendId} ${it.fileId} ${it.song}" }, contentType = { "banner" }) { ask ->
                 val name = names.getValue(ask.friendId)
                 val have by produceState<Boolean?>(null, ask) { value = files.canSend(ask) }
@@ -664,20 +672,16 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                 } else {
                     LazyRow(contentPadding = PaddingValues(horizontal = ScreenPadding), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(listening, key = { it.friend.id }) { friend ->
-                            val play = friend.play
-                            val song = remember(matcher, play?.song) { play?.let { (matcher?.match(it.song) as? Match.Found)?.song } }
+                            val play = friend.play ?: return@items
+                            val offer = remember(matcher, play.song) { peekOffer(matcher?.match(play.song), null) }
                             FriendCard(
                                 friend,
-                                song,
+                                offer,
+                                copyState(friend.friend, play.song, wants, incoming.values).takeIf { offer == PeekOffer.Missing },
                                 friend.friend.shownName,
-                                // Not here: their song's sheet says so, with Ask and Search on YouTube. Paused: Play it, from the top.
-                                onPlayAlong = {
-                                    when {
-                                        play == null || song == null -> sheet = HuddleSheet.Peek(friend.friend.id)
-                                        friend.paused -> playIt(context, song, play, friend.friend.shownName, player)
-                                        else -> playAlong(context, song, play, friend.friend.shownName, player)
-                                    }
-                                },
+                                // Play, from the top in their one queue, playing or paused (fx13).
+                                onPlay = { song -> playIt(context, song, play, friend.friend.shownName, player) },
+                                onOpen = { sheet = HuddleSheet.Peek(friend.friend.id) },
                                 onSend = { sheet = HuddleSheet.SendTo(friend.friend.id) },
                                 onMore = { sheet = HuddleSheet.Menu(friend.friend.id) },
                             )

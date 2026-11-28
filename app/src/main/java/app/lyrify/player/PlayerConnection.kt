@@ -301,7 +301,7 @@ class PlayerConnection(
         send { it.play() }
     }
 
-    /** A friend's [song] from [positionMs], in their one queue ([source], [QueueBook.playAlong]): Huddle's Play along and Play it. */
+    /** A friend's [song] from [positionMs], in their one queue ([source], [QueueBook.playAlong]): Huddle's Play on a friend's song. */
     fun playAlong(song: SongRef, positionMs: Long, source: QueueSource) {
         core.switch { it.playAlong(song, positionMs, source, core.now()) }
         send { it.play() }

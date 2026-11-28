@@ -90,21 +90,25 @@
     <string name="huddle_maybe_yes">Yes, play it</string>
     <string name="huddle_maybe_no">No</string>
     <string name="huddle_yes">Yes</string>
-    <string name="huddle_missing">You don\'t have this song. Ask %1$s to send it to you, or search for it on YouTube.</string>
     <plurals name="huddle_missing_some">
         <item quantity="one">You don\'t have %d of these songs.</item>
         <item quantity="other">You don\'t have %d of these songs.</item>
     </plurals>
-    <string name="huddle_ask">Ask %1$s</string>
-    <string name="huddle_ask_message">Can you send me %1$s? I don\'t have it.</string>
-    <string name="huddle_ask_message_many">Can you send me these songs? I don\'t have them:\n%1$s</string>
-    <!-- Get <name>'s copy (item 140): their phone sends the song file it has; YouTube is the last resort, in the card's menu. -->
+    <!-- Get <name>'s copy (item 140): their phone sends the song file it has. -->
     <string name="huddle_get_copy">Get %1$s\'s copy</string>
-    <string name="huddle_find_youtube">Find on YouTube</string>
     <string name="huddle_copy_missing">You don\'t have this song. Get %1$s\'s copy from their phone.</string>
     <string name="huddle_copy_asked">Asked %1$s\'s phone for the song</string>
     <string name="huddle_copy_not_here">Not on %1$s\'s phone either</string>
     <string name="huddle_get_it">Get it</string>
+    <!-- A friend's song's one button (fx13), each step of getting their copy: "Asked Aya", "Getting the song… 40%". -->
+    <string name="huddle_get_asked">Asked %1$s</string>
+    <string name="huddle_get_getting">Getting the song…</string>
+    <string name="huddle_get_percent">Getting the song… %1$d%%</string>
+    <string name="huddle_get_not_now">%1$s said not now</string>
+    <string name="huddle_get_failed">Couldn\'t get it. Try again</string>
+    <string name="huddle_get_no_room">No room for this song. Try again</string>
+    <string name="huddle_get_old">%1$s needs KJB 4.2 to send songs</string>
+    <string name="huddle_download">Download</string>
     <string name="huddle_found">In your library</string>
     <string name="huddle_maybe">Maybe in your library</string>
     <string name="huddle_not_found">Not in your library</string>
@@ -150,7 +154,6 @@
     <string name="huddle_listening_now">Listening now</string>
     <string name="huddle_playing_now">Playing now</string>
     <string name="huddle_paused">Paused</string>
-    <string name="huddle_play_along">Play along</string>
     <string name="huddle_not_playing">Not playing</string>
     <string name="huddle_nothing_yet">Nothing shared yet</string>
     <string name="huddle_nobody_playing">Nobody\'s playing right now</string>
@@ -207,11 +210,10 @@
     <string name="huddle_send_back">Send back</string>
 
     <!-- A friend's song, from their face or card. -->
-    <string name="huddle_play_it">Play it</string>
     <string name="huddle_send_song">Send a song</string>
     <string name="huddle_their_favourite">One of %1$s\'s favourites</string>
-    <!-- "Play along starts at 1:12, where Wren is now. Play it starts from the top." -->
-    <string name="huddle_play_along_foot">Play along starts at %1$s, where %2$s is now. Play it starts from the top.</string>
+    <!-- Its rows into the history (fx13): the cards between you, the friend's plays. -->
+    <string name="huddle_shared_title">Shared between you</string>
 
     <!-- A friend's menu. -->
     <string name="huddle_send_song_to">Send %1$s a song</string>
@@ -260,7 +262,7 @@
     <string name="huddle_joined_sharing_off">Off. %1$s doesn\'t see what you play. Songs still go both ways</string>
     <!-- Huddle's history (HY1): what went between you and a friend, every card friends sent, a friend's plays of the year. -->
     <string name="huddle_thread_title">You and %1$s</string>
-    <string name="huddle_thread_row_text">Every song and note between you</string>
+    <string name="huddle_thread_row_text">Songs and notes you sent each other</string>
     <string name="huddle_thread_empty">Nothing between you yet</string>
     <string name="huddle_thread_empty_text">Songs and notes you and %1$s send each other stay here.</string>
     <string name="huddle_from_you">From you</string>
@@ -270,8 +272,9 @@
     <string name="huddle_you_sent_playlist">You sent %1$s a playlist</string>
     <string name="huddle_cards_empty">No songs yet</string>
     <string name="huddle_cards_empty_text">Songs and notes friends send you stay here.</string>
-    <string name="huddle_played_title">What %1$s played</string>
-    <string name="huddle_played_row_text">Their plays of the last year</string>
+    <!-- "Aya's recent plays". -->
+    <string name="huddle_played_title">%1$s\'s recent plays</string>
+    <string name="huddle_played_row_text">What %1$s listened to this past year</string>
     <string name="huddle_played_empty">Nothing played yet</string>
     <string name="huddle_played_empty_text">What %1$s plays shows here for a year.</string>
     <string name="huddle_gone_title">No longer friends</string>
@@ -304,9 +307,14 @@
     <string name="huddle_file_asked">Asked %1$s to send it again</string>
     <string name="huddle_file_failed">Couldn\'t receive this song</string>
     <string name="huddle_file_no_room">No room on your phone for this song</string>
+    <!-- Download songs friends send me off (fx13): the file waits on the server till it expires, 3 days from its send. -->
+    <plurals name="huddle_file_held">
+        <item quantity="one">Available to download for %d day</item>
+        <item quantity="other">Available to download for %d days</item>
+    </plurals>
     <!-- On the Huddle page: "Aya asks for Paper Lantern again". -->
     <string name="huddle_file_asks">%1$s asks for %2$s again</string>
-    <string name="huddle_file_wants">%1$s asks for your copy of %2$s</string>
+    <string name="huddle_file_wants">%1$s wants your copy of %2$s</string>
     <string name="huddle_file_send_again">Send</string>
     <string name="huddle_file_not_now">Not now</string>
     <string name="huddle_file_gone">The song isn\'t on your phone any more.</string>
@@ -320,6 +328,9 @@
     <string name="set_huddle_wifi">Download received songs on Wi-Fi only</string>
     <string name="set_huddle_wifi_on">Songs friends send wait for Wi-Fi. A Camp plays on any network</string>
     <string name="set_huddle_wifi_off">Songs friends send come on any network</string>
+    <string name="set_huddle_download">Download songs friends send me</string>
+    <string name="set_huddle_download_on">Songs friends send come to your phone at once</string>
+    <string name="set_huddle_download_off">Songs friends send wait 3 days for you to download them</string>
     <!-- Camp (lane A4, KJB 4.2): the Campfire header and the Camp's row in the player, its sheets, the Library card, the Rejoin and Filling in bars (handoff/camp/preview-camp-v1.html, header A, button B). -->
     <string name="camp_start">Start a Camp</string>
     <string name="camp_yours">Your Camp</string>
@@ -475,8 +486,11 @@
     <string name="huddle_camp_started">%1$s started a Camp. Join?</string>
     <!-- Android 11 only, while a wake-up's sync runs. -->
     <string name="huddle_push_checking">Checking for songs from friends</string>
-    <string name="set_huddle_ask">Ask me before sending</string>
-    <string name="set_huddle_ask_on">When a friend asks for your copy of a song, you choose</string>
+    <!-- Song requests from friends (fx13): Ask me, or Send automatically. -->
+    <string name="set_huddle_ask">Song requests from friends</string>
+    <string name="set_huddle_ask_me">Ask me</string>
+    <string name="set_huddle_ask_auto">Send automatically</string>
+    <string name="set_huddle_ask_on">You choose Send or Not now, in a notification or on the Huddle page</string>
     <string name="set_huddle_ask_off">Songs friends ask for go from your phone at once</string>
     <string name="set_huddle_ask_sheet">When a friend asks for your copy of a song</string>
 </resources>

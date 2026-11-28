@@ -93,7 +93,7 @@ data class Grants(
 )
 
 /** The sheet open over Settings. */
-private enum class SettingsSheet { REMEMBER, PLAY_SHARE, SKIPS, LEVELLING, CROSSFADE, NOTIFICATION_BUTTONS, BOOST, START_WHEN_CONNECTED, THEME, CRASHES, WHATS_NEW }
+private enum class SettingsSheet { REMEMBER, PLAY_SHARE, SKIPS, LEVELLING, CROSSFADE, NOTIFICATION_BUTTONS, BOOST, START_WHEN_CONNECTED, THEME, CRASHES, WHATS_NEW, SONG_REQUESTS }
 
 /**
  * Tools > Settings: every option in its section (Playback, Library, Display, Lyrics, AI, Downloads, Backup, About), each
@@ -277,11 +277,14 @@ fun SettingsScreen(
                 SwitchRow(SettingItem.HUDDLE_WIFI, stringResource(if (wifiOnly) R.string.set_huddle_wifi_on else R.string.set_huddle_wifi_off), wifiOnly, first = true) { on ->
                     onChange { it.copy(huddle = it.huddle.copy(wifiOnly = on)) }
                 }
-                // A friend's "Get <name>'s copy" (item 140): sent at once, or an ask on the Huddle page first.
-                val askFirst = settings.huddle.askFirst
-                SwitchRow(SettingItem.HUDDLE_ASK, stringResource(if (askFirst) R.string.set_huddle_ask_on else R.string.set_huddle_ask_off), askFirst) { on ->
-                    onChange { it.copy(huddle = it.huddle.copy(askFirst = on)) }
+                // A friend's song file is fetched at once, or waits on the server for its Download (fx13).
+                val download = settings.huddle.autoDownload
+                SwitchRow(SettingItem.HUDDLE_DOWNLOAD, stringResource(if (download) R.string.set_huddle_download_on else R.string.set_huddle_download_off), download) { on ->
+                    onChange { it.copy(huddle = it.huddle.copy(autoDownload = on)) }
                 }
+                // A friend's "Get <name>'s copy" (item 140): Ask me, a notification and an ask on the Huddle page first, or
+                // Send automatically (fx13).
+                ValueRow(SettingItem.HUDDLE_ASK, stringResource(if (settings.huddle.askFirst) R.string.set_huddle_ask_me else R.string.set_huddle_ask_auto)) { sheet = SettingsSheet.SONG_REQUESTS }
             }
             section(SettingsSection.BACKUP, sections) {
                 ActionRow(SettingItem.BACKUP_NOW, first = true, onClick = backup.backUpNow)
@@ -382,6 +385,15 @@ fun SettingsScreen(
         SettingsSheet.START_WHEN_CONNECTED -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) StartWhenConnectedSheet(playback.connectDevices, close)
         SettingsSheet.CRASHES -> CrashReportsSheet(close)
         SettingsSheet.WHATS_NEW -> WhatsNewSheet(RELEASES, close)
+        SettingsSheet.SONG_REQUESTS -> ChoiceSheet(
+            R.string.set_huddle_ask,
+            R.string.set_huddle_ask_sheet,
+            listOf(true, false),
+            settings.huddle.askFirst,
+            { if (it) R.string.set_huddle_ask_me else R.string.set_huddle_ask_auto },
+            { if (it) R.string.set_huddle_ask_on else R.string.set_huddle_ask_off },
+            close,
+        ) { choice -> onChange { it.copy(huddle = it.huddle.copy(askFirst = choice)) } }
         null -> Unit
     }
 }
