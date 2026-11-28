@@ -622,11 +622,17 @@ class SongFiles(
             dir.listFiles().orEmpty().filter { it.name.substringBefore('.') !in live }.forEach { it.delete() }
         }
         book.sent.filter { it.owner != null && !it.done }.forEach { phone.sendLater(it.fileId) }
-        val wifiOnly = phone.wifiOnly()
-        book.incoming.filter { it.stage in UNDER_WAY && it.friendId != null }.forEach { phone.receiveLater(it.fileId, wifiOnly) }
+        resume()
     }
 
-    suspend fun resume() {}
+    /**
+     * The friends' song files still under way queued again now (a Camp's are the Camp's): at [start], and each time KJB
+     * comes to the front (fx8), so a save that waited for All files access goes on at once, not at the job's backoff.
+     */
+    suspend fun resume() {
+        val wifiOnly = phone.wifiOnly()
+        book().incoming.filter { it.stage in UNDER_WAY && it.friendId != null }.forEach { phone.receiveLater(it.fileId, wifiOnly) }
+    }
 
     /**
      * Sends [song]'s file to [friendIds] with [note] (for the Camp [campId], or none): the friends below level 2 get the
