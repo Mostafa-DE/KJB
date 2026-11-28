@@ -297,7 +297,7 @@ class CampPlayerLayoutTest {
         val playing = "${SongFiles.SCHEME}://file-9"
         compose.setContent { Shell(1f) { CampRow(member, ui(playing), onQueue = {}, onLibrary = {}, onMore = { more = it }, onEnd = { error("a member has no End") }) } }
         val activity = compose.activity
-        val notSaved = activity.getString(R.string.camp_not_saved)
+        val notSaved = activity.getString(R.string.camp_not_saved_room)
         assertEquals("the heart and More", 2, compose.onAllNodes(hasContentDescription(notSaved) and hasClickAction()).fetchSemanticsNodes().size)
         compose.onNodeWithContentDescription(activity.getString(R.string.camp_wait_download)).assertDoesNotExist()
         compose.onAllNodes(hasContentDescription(notSaved)).onFirst().performClick()
@@ -305,6 +305,27 @@ class CampPlayerLayoutTest {
         compose.onAllNodes(hasContentDescription(notSaved))[1].performClick()
         compose.runOnIdle { assertNull(more) }
         assertFalse(runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == playing })
+    }
+
+    @Test
+    fun everyCampReasonFitsTheOneLineToastWholeAt360DpAndFont15() {
+        // fx12 (the lead): the heart's reason was cut ("...It isn't sa..."). Measured with the toast's own text style; the
+        // room is a 360 dp screen less the narrowest toast slot's sides (ScreenPadding) and the pill's 8 dp, 24 dp icon,
+        // 8 dp gap and 16 dp end (Chrome.kt ToastPill).
+        val reasons = listOf(R.string.camp_wait_download, R.string.camp_not_saved_room, R.string.huddle_file_failed, R.string.huddle_file_expired)
+        var widths = emptyMap<Int, Float>()
+        compose.setContent {
+            Shell(1.5f) {
+                val measurer = rememberTextMeasurer()
+                val style = MaterialTheme.typography.bodyMedium
+                val density = LocalDensity.current
+                widths = reasons.associateWith { with(density) { measurer.measure(compose.activity.getString(it), style).size.width.toDp().value } }
+            }
+        }
+        val room = 360f - 2 * ScreenPadding.value - 8 - 24 - 8 - 16
+        compose.runOnIdle {
+            for ((reason, width) in widths) assertTrue("${compose.activity.getString(reason)}: $width dp in $room dp", width <= room)
+        }
     }
 
     @Test

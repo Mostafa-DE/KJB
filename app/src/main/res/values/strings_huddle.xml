@@ -391,7 +391,7 @@
     <string name="camp_download_text">When the host sends songs you don\'t have, they download to your phone, even on mobile data, so you hear them in sync. They stay in your library after you leave, if your phone has room.</string>
     <string name="camp_download_ok">Got it</string>
     <string name="camp_wait_download">Available once the song finishes downloading</string>
-    <string name="camp_not_saved">This song only plays in the Camp. It isn\'t saved on your phone.</string>
+    <string name="camp_not_saved_room">This song only plays in the Camp. It isn\'t saved on your phone.</string>
     <string name="camp_control_you">Only you can change songs</string>
     <string name="camp_control_host">Only the host can change songs</string>
     <string name="camp_control_all">Everyone can change songs</string>

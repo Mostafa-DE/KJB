@@ -280,8 +280,8 @@ fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef?
  */
 @StringRes
 fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streaming: Map<String, String>): Int = when (incoming[playing.path.substringAfter("://")]?.stage) {
-    FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM -> R.string.camp_not_saved
-    else -> if (playing.path.substringAfter("://") in streaming) R.string.camp_not_saved else R.string.camp_wait_download
+    FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM -> R.string.camp_not_saved_room
+    else -> if (playing.path.substringAfter("://") in streaming) R.string.camp_not_saved_room else R.string.camp_wait_download
 }
 
 /**
