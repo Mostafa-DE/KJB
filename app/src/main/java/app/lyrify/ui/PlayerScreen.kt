@@ -1649,8 +1649,9 @@ internal fun CoverFace(
     val streaming by remember(context) { HuddleGraph.files(context).streaming }.collectAsStateWithLifecycle()
     val reason = campWaitWords(ui.item.song, incoming, streaming, rememberCampView())
     val wait = stringResource(reason)
-    // A double tap on a temporary copy the host lets this phone keep asks to save it, then loves the saved song (fx14).
-    var saving by remember { mutableStateOf(false) }
+    // A double tap on a temporary copy the host lets this phone keep asks to save it, then loves the saved song (fx14); asked
+    // of this song only.
+    var saving by remember(ui.item.song) { mutableStateOf(false) }
     val taps = LocalDoubleTaps.current
     Box(Modifier.fillMaxSize()) {
         if (neighbour != null && way != null) {

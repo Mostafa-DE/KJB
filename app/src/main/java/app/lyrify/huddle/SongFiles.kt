@@ -1144,11 +1144,12 @@ class SongFiles(
     /**
      * Where the received song of [hash] plays from: its saved copy, or `kjbfile://<fileId>` once its first record is
      * here (a stream's once its records began to come, though its window let the first go since, fx14, and not once its
-     * fetch failed); null till then.
+     * fetch failed, unless a Save downloads it: the save's ack let the server go, and the saved song comes next); null
+     * till then.
      */
     override fun playable(hash: String): SongRef? {
         _incoming.value.values.firstOrNull { it.file.hash == hash && it.stage == FileStage.SAVED }?.saved?.let { return SongRef(it) }
-        val (fileId, size) = streams.entries.firstOrNull { it.value.first.hash == hash && it.value.second.count > 0 && !it.value.second.failed }?.let { it.key to it.value.second.size }
+        val (fileId, size) = streams.entries.firstOrNull { it.value.first.hash == hash && it.value.second.count > 0 && (!it.value.second.failed || _incoming.value[it.key]?.stage in UNDER_WAY) }?.let { it.key to it.value.second.size }
             ?: _incoming.value.values.firstOrNull { it.file.hash == hash && arrivals[it.fileId]?.has(0) == true }?.let { it.fileId to it.file.size }
             ?: return null
         val path = "$SCHEME://$fileId"
@@ -1160,19 +1161,19 @@ class SongFiles(
 
     /**
      * The Camp moved past the song of [hash]: a stream's window lets it go, acknowledged once every record came, unless a
-     * Save downloads it ([keep]), whose own ack lets the server go.
+     * Save downloads it ([keep], which took it out of [streaming] at once), whose own ack lets the server go.
      */
     override fun played(hash: String) {
         streams.entries.filter { it.value.first.hash == hash }.forEach { (fileId, stream) ->
-            synchronized(streams) {
+            val saving = synchronized(streams) {
                 streams.remove(fileId)
-                _streaming.update { it - fileId }
+                (fileId !in _streaming.value).also { _streaming.update { it - fileId } }
             }
             _arriving.update { it - "$SCHEME://$fileId" }
             // Its fetch stops too.
             stream.second.failed = true
             stream.second.close()
-            if (stream.second.complete && fileId !in _incoming.value) stream.first.token?.let { token -> scope.launch { server.ackFile(fileId, token) } }
+            if (stream.second.complete && !saving) stream.first.token?.let { token -> scope.launch { server.ackFile(fileId, token) } }
         }
     }
 

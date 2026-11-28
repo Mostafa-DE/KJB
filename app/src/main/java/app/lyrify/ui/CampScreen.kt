@@ -529,8 +529,8 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
     val wait = stringResource(reason)
     val (favourite, heart) = rememberHeart(own ?: ui.item.song)
     val taps = LocalDoubleTaps.current
-    // Save on a temporary copy (fx14): what the tap asked for, done on the saved song once it is here.
-    var saving by remember { mutableStateOf<((SongRef) -> Unit)?>(null) }
+    // Save on a temporary copy (fx14): what the tap asked for, done on the saved song once it is here; asked of this song only.
+    var saving by remember(ui.item.song) { mutableStateOf<((SongRef) -> Unit)?>(null) }
     val waiting = { scope.launch { toasts.show(Toast(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info)) } }
     val hosting = view.phase == CampPhase.HOSTING
     val adds = hosting || CampPick.ADD in campPicks(view)

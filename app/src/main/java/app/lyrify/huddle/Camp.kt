@@ -773,10 +773,11 @@ class Camp(
             is Message.CampState -> heard(friend, message)
             is Message.CampSignal -> signal(friend, message)
             is Message.Share -> message.card.file?.takeIf { it.campId != null && it.campId == _view.value.campId }?.let { file ->
-                // A member's song kept as the host lets it and it answered (its last answer till then), else a temporary copy
-                // (fx14); a host keeps a member's song it lacks. Only on a disk with room: else it streams (fx12).
+                // A member's song kept as the host lets it (known from its first state) and it answered (its last answer till
+                // then), else a temporary copy (fx14); a host keeps a member's song it lacks. Only on a disk with room: else
+                // it streams (fx12).
                 val v = _view.value
-                val kept = v.phase == CampPhase.HOSTING || v.state?.membersKeep != false && (v.keep ?: keeps())
+                val kept = v.phase == CampPhase.HOSTING || v.state?.membersKeep == true && (v.keep ?: keeps())
                 if (!kept) _view.update { it.copy(temporary = it.temporary + file.hash) }
                 files.fetch(file, keep = kept && files.room(file.size))
             }
