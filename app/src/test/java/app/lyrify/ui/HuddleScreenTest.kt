@@ -631,6 +631,14 @@ class HuddleScreenTest {
         assertTrue(sheet.contains("file = arriving?.let { it.stage to copyWords(CopyState.File(it), from, wifiOnly) })"))
         assertFalse(sheet.contains("Text(copyWords(CopyState.File(arriving)"))
         assertTrue(sheet.contains("match != null && copy?.offered == true -> LyrifyButton(\n                        stringResource(R.string.huddle_get_copy, from)"))
+        // The Grok review: the Huddle page's postcards follow their card's file too, and a play's row, whose line already
+        // says where their copy is, shows no chip and tells TalkBack no Not in your library meanwhile.
+        val parts = File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText()
+        assertTrue(parts.substringAfter("internal fun KeptPostcard(").contains("file = (kept as? Received)?.card?.file?.let { incoming[it.fileId] }?.let { it.stage to copyWords(CopyState.File(it), name, wifiOnly) },"))
+        assertTrue(parts.substringAfter("internal fun Postcard(").substringBefore("internal fun KeptPostcard(").contains("HaveChip(have, Modifier.padding(top = 2.dp), some, file)"))
+        val plays = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText().substringAfter("private fun PlaysPage(")
+        assertTrue(plays.contains("if (match != null && match !is Match.Found && copy !is CopyState.File) HaveChip(match)"))
+        assertTrue(plays.contains("Match.Missing -> stringResource(R.string.huddle_not_found).takeIf { copy !is CopyState.File }"))
     }
 
     @Test
