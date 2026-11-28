@@ -298,6 +298,13 @@ class CampScreenTest {
     }
 
     @Test
+    fun `the host's Friends can keep the songs is kept for the next Camp, as its other start choices are`() {
+        // fx14: stored at the start and at each change in Camp settings.
+        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText()
+        assertEquals(2, Regex("autoSend = rules.autoSend, membersKeep = rules.membersKeep\\)").findAll(sheets).count())
+    }
+
+    @Test
     fun `a temporary copy says so on the pill, offers Save on the heart when the host lets members keep songs, and says why not when not`() {
         // fx14: a Camp song this phone gets only as a temporary copy (CampView.temporary) streams as a full disk's does.
         val streamed = SongRef("${SongFiles.SCHEME}://file-1")
