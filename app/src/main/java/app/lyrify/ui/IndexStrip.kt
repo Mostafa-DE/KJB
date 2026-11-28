@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
@@ -503,8 +505,9 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
                         Box(Modifier.size(4.dp).background(color, CircleShape))
                     } else {
                         // The labels keep their size whatever the phone's font scale, as a scrollbar does: the lane is
-                        // fixed, and the bubble and TalkBack say each stop in full. The marked one sits on a coral disc:
-                        // a coral letter on the light panel reads only 3.9 to 1 (ContrastTest).
+                        // fixed, and the bubble and TalkBack say each stop in full. The marked one sits on a coral disc,
+                        // since a coral letter on the light panel reads only 3.9 to 1 (ContrastTest); a word ("New") gets
+                        // a pill as wide as it.
                         Text(
                             shorts[at],
                             color = if (marked) brand.onHighlight else color,
@@ -513,7 +516,7 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = if (marked) Modifier.size(minOf(STOP_MARK, per)).background(color, CircleShape).wrapContentSize() else Modifier,
+                            modifier = if (marked) Modifier.wrapContentWidth(unbounded = true).background(color, CircleShape).defaultMinSize(minOf(STOP_MARK, per), minOf(STOP_MARK, per)).padding(horizontal = 3.dp).wrapContentSize() else Modifier,
                         )
                     }
                 }
