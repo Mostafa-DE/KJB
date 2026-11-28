@@ -138,6 +138,17 @@ class QueueUndoTest {
         assertEquals(before, book())
     }
 
+    @Test
+    fun theMessageAndItsUndoOutliveTheQueuesOwnPage() {
+        var open by mutableStateOf(true)
+        val before = queue(current = 0, positionMs = 0) { if (open) QueuePage(Page.Queue(PlayerGraph.core(compose.activity).book.value.currentId!!)) }
+        swipe("Lantern Moss 3.mp3")
+        open = false
+        compose.waitForIdle()
+        undoIt()
+        assertEquals(before, book())
+    }
+
     /** The Queue sheet, or [sheet], over the shell's message slot, with [songs] playing from [current], [positionMs] in. */
     private fun queue(current: Int, positionMs: Long, sheet: @Composable () -> Unit = { QueueSheet(onClose = {}) }): Queue {
         val core = PlayerGraph.core(compose.activity)
