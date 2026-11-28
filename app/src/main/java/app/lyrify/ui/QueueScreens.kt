@@ -1173,11 +1173,16 @@ private class Reorder {
         offset = left
     }
 
+    /** The held row let go: it eases into its place and lands, unless another row was taken meanwhile, which it then leaves held. */
     suspend fun drop(queue: Queue, connection: PlayerConnection) {
-        val to = order?.indexOfFirst { it.uid == held } ?: -1
+        val uid = held ?: return
+        val to = order?.indexOfFirst { it.uid == uid } ?: -1
         if (to >= 0 && from >= 0 && to != from) connection.move(queue.id, from, to) else order = null
-        animate(offset, 0f, animationSpec = tween(Motion.SHORT_MS, easing = Motion.Standard)) { value, _ -> offset = value }
-        held = null
+        try {
+            animate(offset, 0f, animationSpec = tween(Motion.SHORT_MS, easing = Motion.Standard)) { value, _ -> if (held == uid) offset = value }
+        } finally {
+            if (held == uid) held = null
+        }
     }
 
     /** The queue has caught up with the order shown, or will not: its own order shows again. */
