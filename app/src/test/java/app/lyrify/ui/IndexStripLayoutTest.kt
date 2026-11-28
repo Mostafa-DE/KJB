@@ -316,6 +316,50 @@ class IndexStripLayoutTest {
     }
 
     @Test
+    fun theMarkedStopKeepsAWordWiderThanItsDiscWhole() {
+        // By date added the first stop is "New", wider than the 18 dp disc (Grok, fx4).
+        val now = 1_800_000_000_000L
+        val names = songs.map { it.title }
+        val state = LazyListState()
+        backEdges(32.dp)
+        compose.setContent {
+            Shell {
+                val index = remember { listIndex(names, now, ZoneOffset.UTC) { IndexKey.Added(now - names.indexOf(it) * 86_400_000L) } }
+                IndexedList(index, state, PaddingValues(0.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state) {
+                        items(names, key = { it }) { name -> NavRow(name, "Made-up artist", lead = {}, trailing = null) {} }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val strip = compose.onNodeWithContentDescription(stripWords).getBoundsInRoot()
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            repeat(2) { moveBy(Offset(0f, -10.dp.toPx())) }
+        }
+        compose.mainClock.advanceTimeBy(3_000)
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val px = compose.activity.resources.displayMetrics.density
+        // The first stop, New, is marked (the only white letters on the panel): they reach past the 18 dp disc's sides, so
+        // they were not cut off. The panel's rounded corners, where the page shows, are left out.
+        val centre = strip.right.value - 13f
+        val top = ((strip.top.value + 13f) * px).toInt()
+        val bottom = ((strip.bottom.value - 13f) * px).toInt()
+        val outside = (top until bottom).sumOf { y ->
+            ((strip.left.value * px).toInt() until (strip.right.value * px).toInt()).count { x ->
+                val c = image.getPixel(x, y)
+                val far = kotlin.math.abs(x / px - centre) > 9.5f
+                far && android.graphics.Color.red(c) >= 245 && android.graphics.Color.green(c) >= 245 && android.graphics.Color.blue(c) >= 245
+            }
+        }
+        assertTrue("white letter pixels past the disc's sides: $outside", outside > 0)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
     fun theHandleKeepsOffAPagesHeaderToo() {
         val names = songs.map { it.title }
         val state = LazyListState()
