@@ -6,6 +6,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +42,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -281,13 +284,15 @@ private class StripList(
     val span: () -> Int,
     val viewport: () -> Int,
     val scrolling: () -> Boolean,
+    /** Where a finger dragging the list is told; the app's own moves of it never are. */
+    val interactions: InteractionSource,
     val scrollTo: suspend (Int) -> Unit,
 )
 
 /**
  * A LazyColumn on [state] (drawn by [list]) with the index strip floating over its end once it is long ([isLongList])
  * and [index] is worked out: a panel between the page's bars ([padding]) at the screen's edge ([stripEnd]), shown only
- * while the rows fill the list's top and the list moves or a finger is on it. Nothing in the list leaves room for it, so
+ * while the rows fill the list's top and a finger moves the list or is on it. Nothing in the list leaves room for it, so
  * a long list is as wide as a short one (the owner, 2026-11-28). The rows [index] has are the list's last items but
  * [after].
  */
@@ -301,6 +306,7 @@ fun IndexedList(index: ListIndex?, state: LazyListState, padding: PaddingValues,
             span = { state.layoutInfo.visibleItemsInfo.let { if (it.isEmpty()) 0 else it.last().offset + it.last().size - it.first().offset } },
             viewport = { state.layoutInfo.viewportSize.height },
             scrolling = { state.isScrollInProgress },
+            interactions = state.interactionSource,
             scrollTo = { state.scrollToItem(it) },
         )
     }
@@ -318,6 +324,7 @@ fun IndexedList(index: ListIndex?, state: LazyGridState, padding: PaddingValues,
             span = { state.layoutInfo.visibleItemsInfo.let { if (it.isEmpty()) 0 else it.last().offset.y + it.last().size.height - it.first().offset.y } },
             viewport = { state.layoutInfo.viewportSize.height },
             scrolling = { state.isScrollInProgress },
+            interactions = state.interactionSource,
             scrollTo = { state.scrollToItem(it) },
         )
     }
@@ -354,8 +361,10 @@ private fun IndexedList(index: ListIndex?, strip: StripList, padding: PaddingVal
  * as one stop it moves stop by stop.
  *
  * It is a panel on the rows' ends, flush with the screen's edge and rounded on its inner side, so its letters read as a
- * control over any row. It shows only while the list scrolls with its rows at the top ([atRows]) or a finger is on it,
- * and fades [STRIP_REST_MS] after, as the handle does; hidden, it takes no touch, and the "⋯" under it takes taps.
+ * control over any row. It shows only while a finger moves the list (a drag and its fling) with its rows at the top
+ * ([atRows]), or is on the strip, and fades [STRIP_REST_MS] after the list stops, [STRIP_HELD_REST_MS] after the finger
+ * leaves it; the app moving the list (back to the top, a new order) never shows it. Hidden, it takes no touch and keeps
+ * no part of Back's edge, and the "⋯" under it takes taps; shown, it takes no more than its panel (the owner's r8).
  */
 @Composable
 private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: Boolean, modifier: Modifier) {
@@ -374,13 +383,25 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
     val jumps = remember(strip) { Channel<Int>(Channel.CONFLATED) }
     LaunchedEffect(jumps) { for (item in jumps) strip.scrollTo(item) }
     val scrolling = strip.scrolling()
+    val dragged by strip.interactions.collectIsDraggedAsState()
     var awake by remember { mutableStateOf(false) }
-    LaunchedEffect(scrolling, held != null) {
-        if (scrolling || held != null) {
-            awake = true
-        } else {
-            delay(STRIP_REST_MS)
-            awake = false
+    // How long it stays once the list stops: a little longer after a finger on the strip than after one on the list.
+    var rest by remember { mutableLongStateOf(STRIP_REST_MS) }
+    // A fling after a drag keeps it as the drag woke it; a move of the app's own wakes nothing.
+    LaunchedEffect(dragged, scrolling, held != null) {
+        when {
+            held != null -> {
+                awake = true
+                rest = STRIP_HELD_REST_MS
+            }
+            dragged -> {
+                awake = true
+                rest = STRIP_REST_MS
+            }
+            !scrolling -> {
+                delay(rest)
+                awake = false
+            }
         }
     }
     val shows = held != null || (awake && atRows)
@@ -687,8 +708,9 @@ private val STOP_TEXT = 10.5.dp
 private val STOP_LINE = 12.dp
 private val STOP_MARK = 18.dp
 
-/** How long the strip stays after the list stops and the finger is up. */
-private const val STRIP_REST_MS = 1200L
+/** How long the strip stays after the list stops, and after a finger leaves the strip itself (AndroidX FastScroller's 1.2 s). */
+private const val STRIP_REST_MS = 1000L
+private const val STRIP_HELD_REST_MS = 1200L
 
 /**
  * The most of an edge Android keeps Back off ([android.view.View.setSystemGestureExclusionRects]: "a limit of 200dp on
