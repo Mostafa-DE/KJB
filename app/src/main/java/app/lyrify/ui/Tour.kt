@@ -890,17 +890,8 @@ private fun TourCard(tour: Tour, state: TourState, compact: Boolean) {
 @Composable
 private fun StepCount(state: TourState, modifier: Modifier, dots: Boolean = false) {
     val colors = MaterialTheme.colorScheme
-    val action = LocalChromeColors.current.action
-    val reduced = LocalReducedMotion.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = modifier) {
-        if (dots) {
-            Row(Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                (1..state.steps).forEach { k ->
-                    val width by animateDpAsState(if (k == state.step) 18.dp else 6.dp, motion(tween(Motion.OPEN_MS, easing = Motion.Rise), reduced), label = "dot")
-                    Box(Modifier.size(width, 6.dp).background(if (k == state.step) action else colors.onSurface.copy(alpha = DOT_ALPHA), CircleShape))
-                }
-            }
-        }
+        if (dots) StepDots(state.step, state.steps, Modifier.clearAndSetSemantics {})
         Text(
             stringResource(R.string.step_count, state.step, state.steps),
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold).tabular(),
@@ -908,6 +899,20 @@ private fun StepCount(state: TourState, modifier: Modifier, dots: Boolean = fals
             maxLines = 1,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
+    }
+}
+
+/** A dot for each of [steps], the [step]'s one long in the action colour: the tour's card and What's new's cards. */
+@Composable
+internal fun StepDots(step: Int, steps: Int, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val action = LocalChromeColors.current.action
+    val reduced = LocalReducedMotion.current
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        (1..steps).forEach { k ->
+            val width by animateDpAsState(if (k == step) 18.dp else 6.dp, motion(tween(Motion.OPEN_MS, easing = Motion.Rise), reduced), label = "dot")
+            Box(Modifier.size(width, 6.dp).background(if (k == step) action else colors.onSurface.copy(alpha = DOT_ALPHA), CircleShape))
+        }
     }
 }
 

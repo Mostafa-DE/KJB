@@ -88,6 +88,7 @@ enum class SettingItem(val section: SettingsSection?, @DrawableRes val icon: Int
     IMPORT(SettingsSection.BACKUP, R.drawable.ic_download, R.string.import_row, R.string.import_row_detail),
     AUTO_BACKUP(SettingsSection.BACKUP, R.drawable.ic_schedule, R.string.set_auto_backup, R.string.set_auto_backup_detail),
     TOUR(SettingsSection.ABOUT, R.drawable.ic_explore, R.string.tour_show, R.string.tour_show_line),
+    WHATS_NEW(SettingsSection.ABOUT, R.drawable.ic_auto_awesome, R.string.whats_new_show),
     UPDATES(SettingsSection.ABOUT, R.drawable.ic_refresh, R.string.set_updates_now),
     CRASHES(SettingsSection.ABOUT, R.drawable.ic_error, R.string.set_crashes, R.string.crashes_sentence),
     LICENCES(SettingsSection.ABOUT, R.drawable.ic_description, R.string.set_licences),

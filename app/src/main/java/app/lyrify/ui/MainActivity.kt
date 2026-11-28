@@ -245,6 +245,10 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
     LaunchedEffect(tour.ended, settings.nav.tourSeen) {
         if (tour.ended && !settings.nav.tourSeen) store.update { it.copy(nav = it.nav.copy(tourSeen = true)) }
     }
+    // What's new (WhatsNew.kt): a new install has seen this version's cards, read from settings as KJB opened.
+    LaunchedEffect(Unit) {
+        whatsNewFirstSeen(settings.nav.whatsNewSeen, settings.nav.setupDone, showsSetup, BuildConfig.VERSION_CODE)?.let { code -> store.update { it.copy(nav = it.nav.copy(whatsNewSeen = code)) } }
+    }
     if (showsSetup) {
         OnboardingScreen(
             access = access,
