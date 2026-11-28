@@ -395,7 +395,9 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, modifier
             awake = false
         }
     }
-    val alpha by animateFloatAsState(if (awake) 1f else 0f, motion(tween(if (awake) Motion.SHORT_MS else Motion.ARRIVE_MS), reduced), label = "strip")
+    val alpha = animateFloatAsState(if (awake) 1f else 0f, motion(tween(if (awake) Motion.SHORT_MS else Motion.ARRIVE_MS), reduced), label = "strip")
+    // It takes touches and keeps Back off for as long as it is drawn, through its fade too.
+    val drawn by remember { derivedStateOf { awake || alpha.value > 0f } }
     fun jump(stop: Int) {
         index.stops[stop].item?.let { jumps.trySend(jumpItem(strip.total(), after, index.size, it)) }
     }
@@ -411,10 +413,10 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, modifier
                 .align(Alignment.CenterEnd)
                 .width(STRIP_WIDTH)
                 .height(height)
-                .graphicsLayer { this.alpha = alpha }
+                .graphicsLayer { this.alpha = alpha.value }
                 .background(if (held != null) colors.surfaceContainerHigh.copy(alpha = 0.88f) else Color.Transparent, RoundedCornerShape(STRIP_WIDTH / 2))
                 .then(
-                    if (!awake) {
+                    if (!drawn) {
                         Modifier
                     } else {
                         Modifier.pointerInput(index, strip, after) {
@@ -499,7 +501,7 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, modifier
                 }
             }
         }
-        if (awake) {
+        if (drawn) {
             // Back's swipe from this edge would take a slide on the strip. Android heeds at most [EXCLUSION_MAX] of an
             // edge's exclusions, less than the strip's height, so Back is kept off the band around the finger while one is
             // on it, else around the stop the list is at, where a finger mostly lands after a fling.
@@ -547,7 +549,9 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, modifier:
             awake = false
         }
     }
-    val alpha by animateFloatAsState(if (awake) 1f else 0f, motion(tween(if (awake) Motion.SHORT_MS else Motion.ARRIVE_MS), reduced), label = "handle")
+    val alpha = animateFloatAsState(if (awake) 1f else 0f, motion(tween(if (awake) Motion.SHORT_MS else Motion.ARRIVE_MS), reduced), label = "handle")
+    // As the strip's: touches and Back kept off for as long as it is drawn.
+    val drawn by remember { derivedStateOf { awake || alpha.value > 0f } }
     val fraction by remember(strip) { derivedStateOf { handleFraction(strip.first(), strip.total(), strip.shown()) } }
     val row by remember(index, strip, after) { derivedStateOf { index.row(listItem(strip.first(), strip.total(), after, index.size)) + 1 } }
     // Read here, so TalkBack's words follow the list, as the strip's do.
@@ -564,10 +568,10 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, modifier:
                 .align(Alignment.TopEnd)
                 .offset { IntOffset(0, (travelPx * fraction).roundToInt()) }
                 .size(HANDLE_TOUCH_WIDTH, HANDLE_TOUCH_HEIGHT)
-                .graphicsLayer { this.alpha = alpha }
+                .graphicsLayer { this.alpha = alpha.value }
                 .onGloballyPositioned { thumbAt.value = it }
                 .then(
-                    if (!awake) {
+                    if (!drawn) {
                         Modifier
                     } else {
                         // Back kept off the handle while it shows, as the strip is ([LetterStrip]).
