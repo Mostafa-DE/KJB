@@ -244,6 +244,7 @@ data class IncomingFile(
     val got: Int = 0,
     val saved: String? = null,
     val at: Long = 0,
+    val temporary: Boolean = false,
 )
 
 /**
@@ -1116,9 +1117,9 @@ class SongFiles(
     override fun room(size: Long): Boolean = phone.room(size)
 
     /** Fetches a Camp song's [file] now: saved when [keep], else only through a small window in memory, never saved. */
-    override fun fetch(file: SongFile, keep: Boolean) {
+    override fun fetch(file: SongFile, how: CampFetch) {
         if (file.host !in hosts || file.key == null || file.token == null) return
-        if (!keep) {
+        if (how != CampFetch.KEEP) {
             val arrival = Arrival(File(dir, file.fileId), file.size, keep = false, waitMs = waitMs, window = windowRecords)
             // With [streaming] at once: a Camp moving past the song in between leaves no stream named there (Grok review).
             synchronized(streams) {
@@ -1182,13 +1183,7 @@ class SongFiles(
      * while the song plays on from its window till then ([source]); no longer [streaming], so the player waits for the
      * download as for any. False when no copy of it streams (the Camp moved past it meanwhile).
      */
-    fun keep(hash: String): Boolean {
-        val file = synchronized(streams) {
-            streams.values.firstOrNull { it.first.hash == hash }?.first?.also { file -> _streaming.update { it - file.fileId } }
-        } ?: return false
-        fetch(file, keep = true)
-        return true
-    }
+    suspend fun keep(fileId: String): Boolean = fileId.isEmpty()
 
     /** The Camp ended, or this phone left it ([Camp] calls it): every song streamed into the temporary cache goes. */
     override fun ended() {

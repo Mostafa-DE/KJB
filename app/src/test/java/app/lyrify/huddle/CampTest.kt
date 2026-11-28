@@ -325,7 +325,7 @@ class CampTest {
     private class FakeFiles : CampFiles {
         var room = true
         val sent = mutableListOf<Triple<SongRef, List<String>, String>>()
-        val fetched = mutableListOf<Pair<SongFile, Boolean>>()
+        val fetched = mutableListOf<Pair<SongFile, CampFetch>>()
         val here = mutableMapOf<String, SongRef>()
         val played = mutableListOf<String>()
         var ended = 0
@@ -334,8 +334,8 @@ class CampTest {
 
         override fun room(size: Long): Boolean = room
 
-        override fun fetch(file: SongFile, keep: Boolean) {
-            fetched += file to keep
+        override fun fetch(file: SongFile, how: CampFetch) {
+            fetched += file to how
         }
 
         override fun playable(hash: String): SongRef? = here[hash]
@@ -694,7 +694,7 @@ class CampTest {
         kit.camp.received(friendOf("wren"), Message.Share("card-2", 1, Card(CardKind.SONG, listOf(lantern), file = file.copy(fileId = "g".repeat(22)))))
         // Another Camp's or no Camp's file is lane A2's alone.
         kit.camp.received(friendOf("wren"), Message.Share("card-3", 1, Card(CardKind.SONG, listOf(lantern), file = file.copy(campId = null))))
-        assertEquals(listOf(true, false), kit.files.fetched.map { it.second })
+        assertEquals(listOf(CampFetch.KEEP, CampFetch.STREAM), kit.files.fetched.map { it.second })
         // Streamed, it plays from where lane A2 has it, and goes once the Camp moved past it.
         kit.files.here["h-lantern"] = SongRef("kjbfile://" + "g".repeat(22))
         val follower = CampFollower { 0 }
@@ -724,17 +724,38 @@ class CampTest {
         assertFalse(kit.view.state!!.membersKeep)
         kit.camp.keep(true)
         kit.camp.received(friendOf("wren"), share(file.copy(hash = "h-bell", fileId = "g".repeat(22))))
-        assertEquals("kept, then temporary whatever the member answered, on a disk with room", listOf(true, false), kit.files.fetched.map { it.second })
+        assertEquals("kept, then temporary whatever the member answered, on a disk with room", listOf(CampFetch.KEEP, CampFetch.TEMPORARY), kit.files.fetched.map { it.second })
         assertEquals(setOf("h-bell"), kit.view.temporary)
         // The host keeps a member's song it lacks as it always did: the choice is about the host's songs on friends' phones.
         host.camp.received(friendOf("kit"), share(file.copy(hash = "h-moss", fileId = "m".repeat(22))))
-        assertEquals(listOf(true), host.files.fetched.map { it.second })
+        assertEquals(listOf(CampFetch.KEEP), host.files.fetched.map { it.second })
         assertTrue(host.view.temporary.isEmpty())
         // On again: the next song is kept.
         host.camp.changeRules(CampSettings(membersKeep = true))
         advanceTimeBy(200)
         kit.camp.received(friendOf("wren"), share(file.copy(hash = "h-ferry", fileId = "n".repeat(22))))
-        assertEquals(listOf(true, false, true), kit.files.fetched.map { it.second })
+        assertEquals(listOf(CampFetch.KEEP, CampFetch.TEMPORARY, CampFetch.KEEP), kit.files.fetched.map { it.second })
+    }
+
+    @Test
+    fun `a member who keeps nothing still asks for the song playing and the next one, and both come whole as temporary copies`() = runTest {
+        // fx14 (lead): a temporary copy downloads as a kept one does, so the next song has the playing song's length of head start.
+        val net = Net(this, listOf("wren", "kit"))
+        net.keeps["kit"] = false
+        net["wren"].player.now = playing
+        net["wren"].player.mine = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        assertTrue(net["kit"].camp.join(camp(net)))
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(listOf("h-lantern", "h-bell"), net.signals(CampSignalType.NEED, to = "wren").map { (it.message as Message.CampSignal).hash })
+        assertEquals(listOf(lanternCopy, bellCopy), net["wren"].files.sent.map { it.first })
+        val file = SongFile("h-lantern", "flac", "f".repeat(22), "files.example", 30_000_000, 30, 1, campId = camp(net))
+        net["kit"].camp.received(friendOf("wren"), share(file))
+        net["kit"].camp.received(friendOf("wren"), share(file.copy(hash = "h-bell", fileId = "g".repeat(22))))
+        assertEquals(listOf(CampFetch.TEMPORARY, CampFetch.TEMPORARY), net["kit"].files.fetched.map { it.second })
+        assertEquals(setOf("h-lantern", "h-bell"), net["kit"].view.temporary)
     }
 
     @Test
@@ -767,7 +788,7 @@ class CampTest {
         kit.files.room = true
         kit.camp.keep(false)
         kit.camp.received(friendOf("wren"), share(file.copy(hash = "h-moss", fileId = "m".repeat(22))))
-        assertEquals(listOf(false, true, false, false), kit.files.fetched.map { it.second })
+        assertEquals(listOf(CampFetch.TEMPORARY, CampFetch.KEEP, CampFetch.STREAM, CampFetch.TEMPORARY), kit.files.fetched.map { it.second })
         assertEquals(setOf("h-lantern", "h-moss"), kit.view.temporary)
         // Joined again: asked again, nothing temporary yet.
         kit.camp.leave()
@@ -778,7 +799,7 @@ class CampTest {
         // A card from before the first state (whether the host lets members keep songs not known yet): temporary (Grok).
         net.keeps["kit"] = true
         kit.camp.received(friendOf("wren"), share(file.copy(hash = "h-reed", fileId = "r".repeat(22))))
-        assertEquals(false, kit.files.fetched.last().second)
+        assertEquals(CampFetch.TEMPORARY, kit.files.fetched.last().second)
         assertEquals(setOf("h-reed"), kit.view.temporary)
         // The host answers nothing: its own songs play from its phone.
         net["wren"].camp.keep(false)

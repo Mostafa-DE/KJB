@@ -776,10 +776,8 @@ internal fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, then: (SongRef
             onDismiss()
             val files = HuddleGraph.files(context)
             val fileId = playing.path.substringAfter("://")
-            if (files.streaming.value[fileId]?.let(files::keep) == true) {
-                lifecycle.launch {
-                    files.incoming.mapNotNull { it[fileId] }.first { it.stage != FileStage.WAITING && it.stage != FileStage.RECEIVING }.saved?.let { then(SongRef(it)) }
-                }
+            lifecycle.launch {
+                if (files.keep(fileId)) files.incoming.mapNotNull { it[fileId] }.first { it.stage != FileStage.WAITING && it.stage != FileStage.RECEIVING }.saved?.let { then(SongRef(it)) }
             }
         },
         onDismiss = onDismiss,

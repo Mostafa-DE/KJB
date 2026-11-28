@@ -366,6 +366,13 @@ interface CampPlayer {
 }
 
 /**
+ * How a Camp song's file comes to this phone (fx14): [KEEP], downloaded whole and saved into the kjb folder; [TEMPORARY],
+ * downloaded whole the same way into the app's own folder, deleted on leave, end or the next start; [STREAM], on a disk
+ * without room for either, only through a small window in memory (Amendment 2, fx12).
+ */
+enum class CampFetch { KEEP, TEMPORARY, STREAM }
+
+/**
  * Song files for a Camp (spec 3; [SongFiles] implements it). A card whose file names a Camp ([SongFile.campId]) is the
  * Camp's to [fetch]; any other is [SongFiles]' alone.
  */
@@ -376,8 +383,8 @@ interface CampFiles {
     /** Whether a received song of [size] bytes can be saved: false when the disk is full. */
     fun room(size: Long): Boolean
 
-    /** Fetches a Camp song's [file]: saved when [keep], else streamed into a small temporary cache (Amendment 2). */
-    fun fetch(file: SongFile, keep: Boolean)
+    /** Fetches a Camp song's [file] as [how] says. */
+    fun fetch(file: SongFile, how: CampFetch)
 
     /** Where the received song of [hash] plays from once enough of it is here (saved, or arriving: `kjbfile://`); null till then. */
     fun playable(hash: String): SongRef?
@@ -778,8 +785,9 @@ class Camp(
                 // it streams (fx12).
                 val v = _view.value
                 val kept = v.phase == CampPhase.HOSTING || v.state?.membersKeep == true && (v.keep ?: keeps())
-                if (!kept) _view.update { it.copy(temporary = it.temporary + file.hash) }
-                files.fetch(file, keep = kept && files.room(file.size))
+                val how = if (!files.room(file.size)) CampFetch.STREAM else if (kept) CampFetch.KEEP else CampFetch.TEMPORARY
+                if (how == CampFetch.TEMPORARY) _view.update { it.copy(temporary = it.temporary + file.hash) }
+                files.fetch(file, how)
             }
             else -> Unit
         }
