@@ -19,6 +19,13 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.onFirst
+import app.lyrify.library.Library
+import app.lyrify.library.song
+import app.lyrify.settings.LibrarySettings
+import app.lyrify.settings.Settings
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -105,7 +112,7 @@ class CampPlayerLayoutTest {
             Shell(scale) {
                 key(shown) {
                     Box(Modifier.width(360.dp).testTag(BAND)) {
-                        CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(guests), "", faces(guests), onClose = {}, onSettings = {})
+                        CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(guests + 1), compose.activity.getString(R.string.camp_control_you), "", faces(guests), onClose = {}, onSettings = {})
                     }
                 }
             }
@@ -132,8 +139,8 @@ class CampPlayerLayoutTest {
             Shell(1f) {
                 Column(Modifier.width(360.dp)) {
                     Column(Modifier.testTag(CAMP)) {
-                        CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(1), "", faces(6), onClose = {}, onSettings = {})
-                        CampRow(hosting, ui, onQueue = {}, onLibrary = {}, onAddTo = {})
+                        CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(7), compose.activity.getString(R.string.camp_control_you), "", faces(6), onClose = {}, onSettings = {})
+                        CampRow(hosting, ui, onQueue = {}, onLibrary = {}, onMore = {}, onEnd = {})
                     }
                     Box(Modifier.testTag(NORMAL)) { SecondaryRow(ui, connection, onQueue = {}, onLibrary = {}) }
                 }
@@ -162,35 +169,112 @@ class CampPlayerLayoutTest {
         val laid = results.single()
         assertFalse(laid.isLineEllipsized(0))
         assertEquals(laid.multiParagraph.intrinsics.maxIntrinsicWidth, laid.size.width.toFloat(), 1f)
+        // 48 dp to touch (Grok review of fx5).
+        val chip = compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_show_lyrics)).getBoundsInRoot()
+        assertTrue("the chip is ${chip.bottom - chip.top} tall", chip.bottom - chip.top >= 48.dp)
     }
 
     @Test
-    fun theHostsCampRowHasTheHeartAndAddToOnTheSongPlaying() {
-        var added: SongRef? = null
-        compose.setContent { Shell(1f) { CampRow(hosting, ui(own), onQueue = {}, onLibrary = {}, onAddTo = { added = it }) } }
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.lib_favourite_song)).performClick()
-        compose.waitUntil(10_000) { runBlocking { LibraryGraph.favourites(compose.activity).songs.first() }.any { it.path == own } }
-        compose.onNodeWithText(compose.activity.getString(R.string.player_menu_add_to)).performClick()
-        compose.runOnIdle { assertEquals(own, added?.path) }
+    fun theHostsCampRowIsEndQueueHeartAddASongAndMoreWithEndFirstAwayFromNextAndSkip() {
+        var more: SongRef? = null
+        var ended = 0
+        compose.setContent { Shell(1f) { Box(Modifier.width(360.dp)) { CampRow(hosting, ui(own), onQueue = {}, onLibrary = {}, onMore = { more = it }, onEnd = { ended++ }) } } }
+        val activity = compose.activity
+        // fx5 (items 5, 6): no "Camp" (the header's gear opens Camp settings); End first, on the side away from Next and skip.
+        val order = listOf(activity.getString(R.string.camp_end), activity.getString(R.string.player_queue), activity.getString(R.string.lib_favourite_song), activity.getString(R.string.camp_add_song), activity.getString(R.string.player_more))
+        val lefts = order.map { words -> compose.onNode(hasText(words) or hasContentDescription(words)).getBoundsInRoot().left }
+        assertEquals(lefts.sorted(), lefts)
+                compose.onNodeWithContentDescription(activity.getString(R.string.lib_favourite_song)).performClick()
+        compose.waitUntil(10_000) { runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == own } }
+        compose.onNodeWithText(activity.getString(R.string.player_more)).performClick()
+        compose.onNodeWithText(activity.getString(R.string.camp_end)).performClick()
+        compose.runOnIdle {
+            assertEquals(own, more?.path)
+            assertEquals(1, ended)
+        }
     }
 
     @Test
-    fun aMembersHeartAndAddToActOnTheirOwnCopyAndWaitWhileTheSongFileStillArrives() {
-        var added: SongRef? = null
+    fun aMembersHeartAndMoreActOnTheirOwnCopyAndWaitWhileTheSongFileStillArrivesAndLeaveNeedsNoConfirm() {
+        var more: SongRef? = null
         var playing by mutableStateOf(own)
-        compose.setContent { Shell(1f) { CampRow(member, ui(playing), onQueue = {}, onLibrary = {}, onAddTo = { added = it }) } }
-        // Their own copy: both as the host's.
-        compose.onNodeWithText(compose.activity.getString(R.string.player_menu_add_to)).performClick()
-        compose.runOnIdle { assertEquals(own, added?.path) }
-        // The host's copy still arriving: both wait, and say why.
-        added = null
+        compose.setContent { Shell(1f) { CampRow(member, ui(playing), onQueue = {}, onLibrary = {}, onMore = { more = it }, onEnd = { error("a member has no End") }) } }
+        val activity = compose.activity
+        compose.onNodeWithText(activity.getString(R.string.camp_leave)).assertExists()
+        // Their own copy: as the host's.
+        compose.onNodeWithText(activity.getString(R.string.player_more)).performClick()
+        compose.runOnIdle { assertEquals(own, more?.path) }
+        // The host's copy still arriving: both wait, and say why, TalkBack too.
+        more = null
         playing = "${SongFiles.SCHEME}://file-9"
         compose.waitForIdle()
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.lib_favourite_song)).performClick()
-        compose.waitUntil(5_000) { toasts.current?.toast?.text == compose.activity.getString(R.string.camp_wait_download) }
-        compose.onNodeWithText(compose.activity.getString(R.string.player_menu_add_to)).performClick()
-        compose.runOnIdle { assertNull(added) }
-        assertFalse(runBlocking { LibraryGraph.favourites(compose.activity).songs.first() }.any { it.path == playing })
+        val wait = activity.getString(R.string.camp_wait_download)
+        compose.onNode(hasContentDescription(wait) and hasClickAction()).assertExists()
+        compose.onAllNodes(hasContentDescription(wait)).onFirst().performClick()
+        compose.waitUntil(5_000) { toasts.current?.toast?.text == wait }
+        compose.onNodeWithText(activity.getString(R.string.player_more)).performClick()
+        compose.runOnIdle { assertNull(more) }
+        assertFalse(runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == playing })
+    }
+
+    @Test
+    fun endAsksFirstEndCampForEveryoneWithCancelAndEnd() {
+        compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.End) {} } }
+        val activity = compose.activity
+        compose.onNodeWithText(activity.getString(R.string.camp_end_title)).assertExists()
+        assertEquals("End Camp for everyone?", activity.getString(R.string.camp_end_title))
+        compose.onNodeWithText(activity.getString(R.string.remove_cancel)).assertExists()
+        compose.onNodeWithText(activity.getString(R.string.camp_end)).assertExists()
+    }
+
+    @Test
+    fun theTitleHasTheWholeWidthAndArtistAndAlbumAreOneLineCutAtItsEnd() {
+        val song = song("Music/Made up/long.mp3", title = "A Made-up Song Whose Title Runs On and On Past Two Lines Easily Here", artist = "The Made-up Orchestra of Very Long Names", album = "An Album")
+        val book = QueueBook().play(listOf(song.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book
+        val ui = playerUi(book, Repeat.OFF, place = null, Transport(), library = Library.of(listOf(song), Settings()), now = 0)!!
+        compose.setContent { Shell(1f) { Column(Modifier.width(312.dp).testTag(BAND)) { TitleAndLinks(ui, LibrarySettings(), book = null, onChapters = {}) } } }
+        val activity = compose.activity
+        // fx5 (item 8): no Share or Send beside the title.
+        compose.onNodeWithContentDescription(activity.getString(R.string.share)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(activity.getString(R.string.huddle_send)).assertDoesNotExist()
+        val title = compose.onNodeWithText(song.title).getBoundsInRoot()
+        assertEquals(312f, (title.right - title.left).value, 1f)
+        // fx5 (item 7): "Artist · Album" is one text on one line, the artist first and the end cut.
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("${song.artist} · ${song.album}", useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+        assertEquals(1, results.single().lineCount)
+        assertTrue(results.single().isLineEllipsized(0))
+    }
+
+    @Test
+    fun theLibrarysCampCardIsOneRowOf64To72DpWithItsLabelSongAndButtonOnOneLineEach() {
+        var taps = 0
+        var scale by mutableStateOf(1f)
+        val label = compose.activity.getString(R.string.camp_on_with, "Aya")
+        compose.setContent {
+            Shell(scale) {
+                key(scale) {
+                    Box(Modifier.width(360.dp)) {
+                        CampCardRow(label, CardSong("A Made-up Song With a Rather Long Title", "The Made-up Band", null, 200_000), compose.activity.getString(R.string.camp_open), Modifier.testTag(CAMP)) { taps++ }
+                    }
+                }
+            }
+        }
+        // On 4.2 r4 it took a third of the screen: a kicker, a two-line title, "0 listening" and a full-width button.
+        val row = compose.onNodeWithTag(CAMP).getBoundsInRoot()
+        assertTrue("the card is ${row.bottom - row.top}", row.bottom - row.top in 64.dp..72.dp)
+        for (words in listOf(label, "A Made-up Song With a Rather Long Title · The Made-up Band")) {
+            val results = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+            assertEquals(words, 1, results.single().lineCount)
+        }
+        compose.onNodeWithTag(CAMP).performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.camp_open)).performClick()
+        compose.runOnIdle { assertEquals(2, taps) }
+        scale = 1.5f
+        compose.waitForIdle()
+        val large = compose.onNodeWithTag(CAMP).getBoundsInRoot()
+        assertTrue("at font 1.5 the card is ${large.bottom - large.top}", large.bottom - large.top <= 96.dp)
     }
 
     @Test

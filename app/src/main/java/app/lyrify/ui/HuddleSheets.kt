@@ -70,6 +70,7 @@ import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.CardKind
+import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileSeal
 import app.lyrify.huddle.FileStage
@@ -711,7 +712,7 @@ internal fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: LedgerState, onPlayer
     }
     when (sheet) {
         null -> Unit
-        is HuddleSheet.Peek -> PeekSheet(checkNotNull(friend), state, onPlayer, onPage, onSheet, onYouTube = { youtube = it })
+        is HuddleSheet.Peek -> PeekSheet(checkNotNull(friend), state, rememberCardMatcher(), onPlayer, onPage, onSheet, onYouTube = { youtube = it })
         is HuddleSheet.Menu -> FriendMenuSheet(checkNotNull(friend), sheet.song, onPage, onSheet) { song ->
             // Back from the search, their song again.
             onSheet(HuddleSheet.Peek(sheet.friend))
@@ -789,7 +790,7 @@ internal fun playIt(context: Context, song: Song, play: FriendPlay, name: String
  * and <name>" and "What <name> played" open the history ([onPage]).
  */
 @Composable
-private fun PeekSheet(friend: Friend, state: HuddleState, onPlayer: () -> Unit, onPage: ((Page) -> Unit)?, onSheet: (HuddleSheet?) -> Unit, onYouTube: (CardSong) -> Unit) {
+internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?, onPlayer: () -> Unit, onPage: ((Page) -> Unit)?, onSheet: (HuddleSheet?) -> Unit, onYouTube: (CardSong) -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current
@@ -797,7 +798,6 @@ private fun PeekSheet(friend: Friend, state: HuddleState, onPlayer: () -> Unit, 
     val sheet = LocalChromeColors.current.sheet
     val colors = MaterialTheme.colorScheme
     val now by rememberNow(PEEK_TICK_MS)
-    val matcher = rememberCardMatcher()
     val files = remember(context) { HuddleGraph.files(context) }
     val wants by files.wants.collectAsStateWithLifecycle()
     val incoming by files.incoming.collectAsStateWithLifecycle()

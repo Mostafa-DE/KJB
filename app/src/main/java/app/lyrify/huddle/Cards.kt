@@ -13,9 +13,16 @@ import app.lyrify.backup.SongMatcher
 import app.lyrify.downloads.CardAnswer
 import app.lyrify.downloads.DownloadItem
 import app.lyrify.downloads.DownloadState
+import app.lyrify.downloads.DownloadsUi
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.lyrics.TrackNames
 import app.lyrify.player.coverSample
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -796,3 +803,11 @@ class CardMatcher(songs: List<Song>, downloads: List<DownloadItem> = emptyList()
         const val LIVE_KEY: String = "|live"
     }
 }
+
+/** fx5 stub. */
+fun cardMatchers(
+    libraries: Flow<LibraryState>,
+    downloads: Flow<DownloadsUi>,
+    compute: CoroutineDispatcher = Dispatchers.Default,
+    build: (List<Song>, List<DownloadItem>, List<CardAnswer>) -> CardMatcher = ::CardMatcher,
+): Flow<CardMatcher> = combine(libraries, downloads) { library, ui -> (library as? LibraryState.Ready)?.library?.songs?.let { build(it, ui.items, ui.answers) } }.filterNotNull()

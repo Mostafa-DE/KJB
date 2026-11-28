@@ -758,7 +758,7 @@ fun PlayerView() {
                         onRoute = route,
                         modifier = Modifier.weight(1f),
                     )
-                    TitleAndLinks(ui, settings.library, bookNow, lyricsShare, route) { chapterSheet = true }
+                    TitleAndLinks(ui, settings.library, bookNow, { chapterSheet = true }, lyricsShare, route)
                     // A friend playing this song, or its artist, now (Huddle).
                     ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
                     // Not in a Camp (fx5): at a large font on a 360 dp phone the Camp's row takes two lines of words, and the
@@ -770,7 +770,7 @@ fun PlayerView() {
                     ProgressBar(ui, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
                     QueueSwipe(ui, settings.library, queue) {
                         MainRow(ui, settings, connection, bookNow, steer = steer)
-                        if (inCamp) CampRow(campView, ui, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onAddTo = { song -> extras.songSheets.show(OpenSheet.AddTo(listOf(song), null, shownTitle(ui, settings.library))) }) else SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
+                        if (inCamp) CampRow(campView, ui, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onMore = { song -> extras.songSheets.show(OpenSheet.AddTo(listOf(song), null, shownTitle(ui, settings.library))) }, onEnd = { campSheet = CampSheet.End }) else SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
                     }
                 }
             }
@@ -1328,7 +1328,7 @@ enum class PlayerMenuRow(val part: PlayerMenuPart) {
  * ([cutsSong]); Bookmarks, the list, right after Bookmark while what plays has [bookmarks]. Keep this mood only where it
  * can keep one ([mood]): not on the live Camp's own queue, which keeps the Camp's order ([app.lyrify.player.QueueBook.moodOn]).
  */
-fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean, cut: Boolean, bookmarks: Boolean = false, mood: Boolean = true): List<PlayerMenuRow> = PlayerMenuRow.entries.filter { row ->
+fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean, cut: Boolean, bookmarks: Boolean = false, mood: Boolean = true, camp: Boolean = false): List<PlayerMenuRow> = PlayerMenuRow.entries.filter { row ->
     when (row) {
         PlayerMenuRow.BOOKMARKS -> bookmarks
         PlayerMenuRow.ALBUM -> album
@@ -1873,7 +1873,7 @@ private fun CoverChip(ui: PlayerUi, modifier: Modifier, enabled: Boolean, onFlip
  * album") in the quieter ink and does nothing ([metaLine]). A song that is not on the phone says so.
  */
 @Composable
-private fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, lyricsShare: LyricsShare?, onRoute: (PlayerRoute) -> Unit, onChapters: () -> Unit) {
+internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, onChapters: () -> Unit, lyricsShare: LyricsShare? = null, onRoute: (PlayerRoute) -> Unit = {}) {
     val nav = LocalNavigator.current
     val song = ui.song
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {

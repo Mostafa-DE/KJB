@@ -341,6 +341,7 @@
     <string name="camp_settings">Camp settings</string>
     <string name="camp_queue_title">Camp queue</string>
     <string name="camp_add_song">Add a song</string>
+    <string name="camp_end">End</string>
     <string name="camp_leave">Leave</string>
     <string name="camp_rejoin_line">Camp with %1$s is playing</string>
     <string name="camp_rejoin_yours">Your Camp is playing</string>
@@ -393,6 +394,13 @@
     <string name="camp_download_text">Songs the host plays that you don\'t have download to your phone, even on mobile data, so you hear them in sync. They stay in your library after you leave.</string>
     <string name="camp_download_ok">Got it</string>
     <string name="camp_wait_download">Available once the song finishes downloading</string>
+    <string name="camp_not_saved">This song only plays in the Camp. It isn\'t saved on your phone.</string>
+    <string name="camp_control_you">Only you can change songs</string>
+    <string name="camp_control_host">Only the host can change songs</string>
+    <string name="camp_control_all">Everyone can change songs</string>
+    <string name="camp_sync_with">Live · with %1$s</string>
+    <string name="camp_on_listening">Your Camp is on · %1$d listening</string>
+    <string name="camp_on_with">Your Camp is on · with %1$s</string>
     <!-- Camp settings. -->
     <string name="camp_settings_host">Yours to change while the Camp runs.</string>
     <string name="camp_settings_member">Just for your phone.</string>

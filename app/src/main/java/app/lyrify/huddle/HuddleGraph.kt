@@ -27,6 +27,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -182,6 +184,9 @@ object HuddleGraph {
             }
         }
     }.also { huddle = it }
+
+    /** fx5 stub. */
+    fun matcher(context: Context): StateFlow<CardMatcher?> = MutableStateFlow(null)
 
     /** The Camp (huddle/Camp.kt), plugged into Huddle as it is made. */
     @Synchronized

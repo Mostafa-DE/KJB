@@ -76,7 +76,7 @@ class CampScreenDeviceTest {
             Shell(now.fontScale) {
                 key(now) {
                     Box(Modifier.requiredWidth(now.width).testTag(BAND)) {
-                        CampBand(title, CampSync.Waiting, "Konstantina", faces(now.people), onClose = {}, onSettings = {})
+                        CampBand(title, CampSync.Waiting, context.getString(R.string.camp_control_host), "Konstantina", faces(now.people), onClose = {}, onSettings = {})
                     }
                 }
             }
