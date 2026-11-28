@@ -134,7 +134,10 @@ class IndexStripLayoutTest {
             assertEquals(0, state.firstVisibleItemIndex)
         }
 
-        // While a finger drags the list the strip shows, and its part of Back's edge is excluded within Android's 200 dp.
+        // While a finger drags the list the strip shows, and Back is kept off a band of at most Android's 200 dp, around
+        // the stop the list is at (M, from the middle of the strip).
+        compose.runOnIdle { runBlocking { state.scrollToItem(names.indexOf("M made-up song 1")) } }
+        compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         compose.onRoot().performTouchInput {
             down(Offset(width * 0.4f, height * 0.7f))
@@ -146,6 +149,8 @@ class IndexStripLayoutTest {
         exclusions().single().let {
             assertEquals(412f * px, it.right.toFloat(), px)
             assertTrue("$it", it.width() <= 27 * px && it.height() <= 200 * px + 1)
+            val m = (strip.top.value + 8f + ((strip.bottom - strip.top).value - 16f) / 27 * 13.5f) * px
+            assertEquals(m, it.exactCenterY(), 22 * px)
         }
         compose.onRoot().performTouchInput { up() }
         compose.mainClock.advanceTimeBy(5_000)
@@ -174,6 +179,18 @@ class IndexStripLayoutTest {
         compose.onRoot().performTouchInput { up() }
         compose.mainClock.advanceTimeBy(600)
         assertTrue("ink just after the finger is up", ink(strip) > 40)
+        // Fading out (from 1.2 s after), it is still drawn: it still takes a touch and keeps Back off.
+        compose.mainClock.advanceTimeBy(700)
+        assertTrue("ink while fading", ink(strip) > 0)
+        assertEquals(1, exclusions().size)
+        val fading = opened.size
+        compose.onRoot().performTouchInput {
+            down(Offset(strip.left.toPx() + 13.dp.toPx(), strip.top.toPx() + 60.dp.toPx()))
+            up()
+        }
+        compose.mainClock.advanceTimeBy(100)
+        assertEquals(fading, opened.size)
+        assertEquals("B made-up song 1", state.layoutInfo.visibleItemsInfo.first().key)
         compose.mainClock.advanceTimeBy(2_000)
         assertEquals("ink a while after", 0, ink(strip))
         assertEquals(emptyList<Rect>(), exclusions())
@@ -181,6 +198,51 @@ class IndexStripLayoutTest {
         val before = opened.size
         compose.onRoot().performTouchInput { click(Offset(strip.left.toPx() + 13.dp.toPx(), strip.top.toPx() + 120.dp.toPx())) }
         compose.runOnIdle { assertEquals(before + 1, opened.size) }
+    }
+
+    @Test
+    fun theHandleKeepsBackOffItselfAndTakesADragUntilItHasFadedOut() {
+        val names = songs.map { it.title }
+        val state = LazyListState()
+        backEdges(32.dp)
+        compose.setContent {
+            Shell {
+                // A list in its own order: no letters, so the handle.
+                val index = remember { listIndex(names, 0L, ZoneOffset.UTC) { null } }
+                IndexedList(index, state, PaddingValues(0.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state) {
+                        items(names, key = { it }) { name -> NavRow(name, "Made-up artist", lead = {}, trailing = null) {} }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(emptyList<Rect>(), exclusions())
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.7f))
+            moveBy(Offset(0f, -40.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(300)
+        val px = compose.activity.resources.displayMetrics.density
+        exclusions().single().let { assertTrue("$it", it.height() <= 68 * px + 1 && it.right.toFloat() == 412f * px) }
+        // 1.5 s after the list stops it starts to fade: still drawn, it keeps Back off and takes a drag.
+        compose.mainClock.advanceTimeBy(1_300)
+        assertEquals(1, exclusions().size)
+        val first = state.firstVisibleItemIndex
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.index_handle)).performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 120.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(100)
+        assertTrue("${state.firstVisibleItemIndex} after $first", state.firstVisibleItemIndex > first + 20)
+        compose.mainClock.advanceTimeBy(3_000)
+        assertEquals(emptyList<Rect>(), exclusions())
+        compose.mainClock.autoAdvance = true
     }
 
     /** How many pixels inside [bounds] (dp) differ from the list's plain background beside them: 0 when nothing is drawn there. */
