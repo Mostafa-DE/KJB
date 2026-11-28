@@ -345,7 +345,7 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                                 stringResource(R.string.huddle_their_favourite, name).takeIf { play.favourite },
                                 when (match) {
                                     is Match.Maybe -> stringResource(R.string.huddle_maybe)
-                                    Match.Missing -> stringResource(R.string.huddle_not_found)
+                                    Match.Missing -> stringResource(R.string.huddle_not_found).takeIf { copy !is CopyState.File }
                                     is Match.Found, null -> null
                                 },
                                 status,
@@ -361,7 +361,8 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                             trailing = {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (play.favourite) Icon(painterResource(R.drawable.ic_favorite_fill), contentDescription = null, tint = lerp(color, MaterialTheme.colorScheme.onSurface, 0.3f), modifier = Modifier.size(16.dp))
-                                    if (match != null && match !is Match.Found) HaveChip(match)
+                                    // Their copy on its way or come: the line under the title says where, never Not in your library (fx8).
+                                    if (match != null && match !is Match.Found && copy !is CopyState.File) HaveChip(match)
                                 }
                             },
                         ) {

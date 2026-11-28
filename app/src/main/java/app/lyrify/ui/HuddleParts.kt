@@ -86,10 +86,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.FileStage
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.KeptCard
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Received
@@ -554,6 +556,7 @@ internal fun Postcard(
     onPlay: () -> Unit,
     undelivered: Boolean = false,
     lengthMs: Long = 0,
+    file: Pair<FileStage, String>? = null,
 ) {
     val paper = if (LocalDarkTheme.current) DarkPaper else LightPaper
     val colors = MaterialTheme.colorScheme
@@ -618,7 +621,7 @@ internal fun Postcard(
                         Text(stringResource(R.string.huddle_not_delivered), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = colors.error, maxLines = 1)
                     }
                 } else {
-                    HaveChip(have, Modifier.padding(top = 2.dp), some)
+                    HaveChip(have, Modifier.padding(top = 2.dp), some, file)
                 }
             }
             val playLabel = stringResource(R.string.huddle_play_card, title)
@@ -640,10 +643,14 @@ internal fun Postcard(
 /**
  * A card [kept] in the history as a postcard ([Postcard]), its songs matched in this library ([matcher], null while it is
  * read): with [name]'s face in [color] and "From <name>", or for one you sent "From you" (and Not delivered when it never
- * got there); New until a friend's is opened. The Huddle page's Sent to you, its View all and "You and <name>" show them.
+ * got there); New until a friend's is opened, and where the song's own file is while it is not here (fx8). The Huddle
+ * page's Sent to you, its View all and "You and <name>" show them.
  */
 @Composable
 internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: CardMatcher?, tilt: Float, onOpen: () -> Unit, onPlay: () -> Unit) {
+    val context = LocalContext.current
+    val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
+    val wifiOnly = rememberSettings().huddle.wifiOnly
     val card = kept.card
     val matches = remember(matcher, card) { matcher?.let { found -> card.songs.map(found::match) } }
     Postcard(
@@ -661,6 +668,7 @@ internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: C
         onPlay = onPlay,
         undelivered = (kept as? Sent)?.delivered == false,
         lengthMs = if (card.kind == CardKind.SONG) card.songs.first().durationMs else 0,
+        file = (kept as? Received)?.card?.file?.let { incoming[it.fileId] }?.let { it.stage to copyWords(CopyState.File(it), name, wifiOnly) },
     )
 }
 
