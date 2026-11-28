@@ -316,6 +316,22 @@ class HuddlePushTest {
     }
 
     @Test
+    fun `a friend's ask for your copy has Send and Not now on its notification, which answer it as the Huddle page does`() {
+        // fx13: with Ask me, you choose from the notification too; a tap still opens what you and they sent each other.
+        val push = java.io.File("src/main/java/app/lyrify/huddle/HuddlePush.kt").readText()
+        val asked = push.substringAfter("is PushNotice.SongAsked -> ").substringBefore("\n    }\n")
+        assertTrue(asked, asked.contains("R.string.huddle_file_send_again"))
+        assertTrue(asked, asked.contains("R.string.huddle_file_not_now"))
+        assertTrue(asked, asked.contains("SongAskReceiver::class.java"))
+        val receiver = push.substringAfter("class SongAskReceiver : BroadcastReceiver() {").substringBefore("\n}\n")
+        assertTrue(receiver, receiver.contains("goAsync()"))
+        assertTrue(receiver, receiver.contains("HuddleGraph.files(context).reply("))
+        assertTrue(java.io.File("src/main/AndroidManifest.xml").readText().contains("android:name=\".huddle.SongAskReceiver\""))
+        // Its words: the friend wants your copy.
+        assertTrue(java.io.File("src/main/res/values/strings_huddle.xml").readText().contains("""<string name="huddle_file_wants">%1${'$'}s wants your copy of %2${'$'}s</string>"""))
+    }
+
+    @Test
     fun `the graph plugs the song files before the notices, so a friend's ask is kept or sent by the time its notice is weighed`() {
         val graph = java.io.File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText()
         assertTrue(graph.indexOf("made.plug(songs)") in 0 until graph.indexOf("made.plug(notifications)"))

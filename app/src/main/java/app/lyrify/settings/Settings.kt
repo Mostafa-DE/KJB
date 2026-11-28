@@ -440,6 +440,7 @@ data class HuddleSettings(
     val sendFile: Boolean = true,
     /** "Ask me before sending" (item 140): off, so a friend's "Get <name>'s copy" is sent at once. */
     val askFirst: Boolean = false,
+    val autoDownload: Boolean = true,
 )
 
 /** A song held out of suggestions: [song] by its path with its id hint, and [at] (since when, or until when). */

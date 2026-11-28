@@ -1,18 +1,21 @@
 package app.lyrify.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import app.lyrify.R
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
+import app.lyrify.huddle.Friend
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.SongFile
@@ -28,7 +31,8 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * A friend's card opened (fx8, the owner's r5: Aya's card said Not in your library while its file came): the chip says
  * where the song's own file is, as the card opened gives it (HuddleSheets.kt, ReceivedSheet), and Not in your library
- * only for a card that came alone. Made-up names.
+ * only for a card that came alone; a file left on the server till the owner downloads it says for how long (fx13). Made-up
+ * names.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -66,6 +70,25 @@ class ReceivedCardTest {
         wifiOnly = true
         compose.waitForIdle()
         compose.onNodeWithText("Waiting for Wi-Fi to get the song file").assertExists()
+    }
+
+    @Test
+    fun aSongFileLeftOnTheServerSaysForHowLongAndItsButtonDownloadsIt() {
+        // Download songs friends send me off (fx13): the file waits on the server till it expires, 3 days from its send.
+        val waiting = file.copy(expiresAt = System.currentTimeMillis() + 3 * 24 * 60 * 60 * 1000L - 60_000)
+        val held = IncomingFile(waiting.fileId, "f-wren", lantern, waiting, FileStage.HELD)
+        val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = 2)
+        compose.setContent {
+            Shell {
+                Column {
+                    HaveChip(Match.Missing, file = held.stage to copyWords(CopyState.File(held), "Wren", wifiOnly = false))
+                    FriendSongButton(wren, lantern, PeekOffer.Missing, CopyState.File(held), onPlay = {})
+                }
+            }
+        }
+        compose.onNodeWithText("Available to download for 3 days").assertExists()
+        compose.onNodeWithText("Download").assertIsEnabled()
+        assertEquals(0, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_not_found))).fetchSemanticsNodes().size)
     }
 
     @Composable

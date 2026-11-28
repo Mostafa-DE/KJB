@@ -583,6 +583,7 @@ internal fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String
     CopyState.Offer -> stringResource(R.string.huddle_copy_missing, name)
     CopyState.Asked -> stringResource(R.string.huddle_copy_asked, name)
     CopyState.NotHere -> stringResource(R.string.huddle_copy_not_here, name)
+    CopyState.Declined -> stringResource(R.string.huddle_copy_not_here, name)
     is CopyState.File -> when (copy.file.stage) {
         FileStage.WAITING -> stringResource(if (wifiOnly) R.string.huddle_file_wifi else R.string.huddle_file_waiting)
         FileStage.RECEIVING -> stringResource(R.string.huddle_file_getting, copy.file.got * 100 / FileSeal.records(copy.file.file.size).coerceAtLeast(1))
@@ -590,8 +591,12 @@ internal fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String
         FileStage.EXPIRED -> stringResource(R.string.huddle_file_expired)
         FileStage.FAILED -> stringResource(R.string.huddle_file_failed)
         FileStage.NO_ROOM -> stringResource(R.string.huddle_file_no_room)
+        FileStage.HELD -> stringResource(R.string.huddle_file_waiting)
     }
 }
+
+@Composable
+internal fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, copy: CopyState?, modifier: Modifier = Modifier, compact: Boolean = false, onPlay: (Song) -> Unit) = Unit
 
 /**
  * A song of an album or playlist a friend sent: how it was found here (an icon, read by TalkBack with the song), its title
@@ -797,7 +802,7 @@ internal fun playIt(context: Context, song: Song, play: FriendPlay, name: String
  * and <name>" and "What <name> played" open the history ([onPage]).
  */
 @Composable
-internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?, onPlayer: () -> Unit, onPage: ((Page) -> Unit)?, onSheet: (HuddleSheet?) -> Unit, onYouTube: (CardSong) -> Unit) {
+internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?, onPlayer: () -> Unit, onPage: ((Page) -> Unit)?, onSheet: (HuddleSheet?) -> Unit, onYouTube: (CardSong) -> Unit = {}) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current
@@ -1012,7 +1017,7 @@ internal fun RowScope.PeekTile(@DrawableRes icon: Int, text: String, modifier: M
  * Over their [song] you do not have, Find on YouTube comes first ([onYouTube], the last resort, item 140).
  */
 @Composable
-private fun FriendMenuSheet(friend: Friend, song: CardSong?, onPage: ((Page) -> Unit)?, onSheet: (HuddleSheet?) -> Unit, onYouTube: (CardSong) -> Unit) {
+internal fun FriendMenuSheet(friend: Friend, song: CardSong? = null, onPage: ((Page) -> Unit)?, onSheet: (HuddleSheet?) -> Unit, onYouTube: (CardSong) -> Unit = {}) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current

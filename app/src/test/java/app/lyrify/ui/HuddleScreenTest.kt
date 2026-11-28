@@ -87,12 +87,12 @@ class HuddleScreenTest {
     @Test
     fun `what a friend sent plays in a queue of its own named From and their name, in the player and the queues, an album or a playlist too`() {
         val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
-        // A card's song, album or playlist: the card's own place, under the name you see. A friend's song (Play it, Play
-        // along) plays as theirs too, in their one queue (changed on purpose, user 2026-11-25: the Play along test below).
+        // A card's song, album or playlist: the card's own place, under the name you see. A friend's song (Play) plays as
+        // theirs too, in their one queue (user 2026-11-25). Changed on purpose (fx13): Play along is gone, Play alone is left.
         val plays = Regex("""Lyrify\.playback\(context\)\.play\([^\n]*""").findAll(sheets).map { it.value }.toList()
         assertEquals(1, plays.size)
         assertTrue(plays.all { "QueueSource(SourceKind.HUDDLE, " in it })
-        assertEquals(2, Regex("""\.playAlong\(song\.ref, [^\n]*QueueSource\(SourceKind\.HUDDLE, """).findAll(sheets).count())
+        assertEquals(1, Regex("""\.playAlong\(song\.ref, [^\n]*QueueSource\(SourceKind\.HUDDLE, """).findAll(sheets).count())
         // A card you sent ("You and <name>") plays as yours: From and your name.
         assertTrue(sheets.contains("Lyrify.playback(context).play(songs.map { it.ref }, 0, QueueSource(SourceKind.HUDDLE, kept.id, sender))"))
         assertTrue(sheets.contains("val sender = if (mine) state.name ?: from else from"))
@@ -178,7 +178,7 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `Play along starts where the friend is, from when their song started, and never in its last seconds`() {
+    fun `a friend's place in their song, for the bar under it, is from when it started, and never in its last seconds`() {
         val play = FriendPlay("f1", 1_000_000, lantern)
         assertEquals(72_000L, playAlongMs(play, 1_072_000))
         assertEquals("a clock a little behind theirs", 0L, playAlongMs(play, 999_000))
@@ -206,6 +206,8 @@ class HuddleScreenTest {
         assertEquals(CopyState.Offer, copyState(wren, lantern, emptyList(), emptyList()))
         assertEquals(CopyState.Asked, copyState(wren, lantern, listOf(Want("f1", lantern, 5)), emptyList()))
         assertEquals(CopyState.NotHere, copyState(wren, lantern, listOf(Want("f1", lantern, 5, notHere = true)), emptyList()))
+        // Not now on their phone comes back (fx13).
+        assertEquals(CopyState.Declined, copyState(wren, lantern, listOf(Want("f1", lantern, 5, notNow = true)), emptyList()))
         // Another friend's, or another song's, is not this card's.
         assertEquals(CopyState.Offer, copyState(wren, lantern, listOf(Want("f2", lantern, 5), Want("f1", bell, 5)), listOf(copy(FileStage.WAITING, 6, friend = "f2"), copy(FileStage.WAITING, 6, song = bell))))
         // Their copy, asked for or the card's own: on its way, saved, or not to be had.
@@ -216,32 +218,35 @@ class HuddleScreenTest {
         // Asked again after a copy that expired: their phone again; then the copy that comes.
         assertEquals(CopyState.Asked, copyState(wren, lantern, listOf(Want("f1", lantern, 5)), listOf(expired)))
         assertEquals(CopyState.File(arriving), copyState(wren, lantern, listOf(Want("f1", lantern, 5)), listOf(expired, arriving)))
-        // Not now on their phone tells nothing, so an ask with no answer can be asked again (Grok review).
-        assertTrue(CopyState.Asked.offered)
+        // Changed on purpose (fx13): Not now on their phone comes back, so an ask waits for their answer, Asked <name>.
+        assertFalse(CopyState.Asked.offered)
+        assertFalse(CopyState.Declined.offered)
         assertFalse(CopyState.NotHere.offered)
+        assertFalse(CopyState.File(copy(FileStage.HELD, 6)).offered)
+        assertTrue(CopyState.File(copy(FileStage.FAILED, 6)).offered)
         assertFalse(CopyState.File(arriving).offered)
     }
 
     @Test
-    fun `every song card of a friend offers Get their copy, and YouTube waits in the card's menu as Find on YouTube`() {
+    fun `every song of a friend you lack is asked for from their phone, never searched for, and Play along and the text ask are gone`() {
         val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
         val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
-        // A song sent (cards from before 4.2 too) and an album's songs, the friend's song playing now, and what they played.
-        assertTrue(sheets.substringAfter("private fun ReceivedSheet(").substringBefore("private fun SentBy(").contains("files.getCopy("))
-        assertTrue(sheets.substringAfter("private fun PeekSheet(").substringBefore("internal fun RowScope.PeekTile(").contains("files.getCopy("))
+        // fx13: Camp replaces Play along, and a song you don't have is requested, not searched. One main button for a
+        // friend's song (FriendSongButton): their sheet, the card they sent and their card on the Huddle page.
+        assertTrue(sheets.substringAfter("fun FriendSongButton(").contains("files.getCopy("))
+        for (place in listOf("internal fun PeekSheet(", "private fun ReceivedSheet(")) assertTrue(place, sheets.substringAfter(place).substringBefore("\n}\n").contains("FriendSongButton("))
+        assertTrue(File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText().substringAfter("internal fun FriendCard(").contains("FriendSongButton("))
+        assertTrue(sheets.substringAfter("CardSongRow(").substringBefore("asking?.let").contains("files.getCopy("))
         assertTrue(history.substringAfter("private fun PlaysPage(").contains("files.getCopy("))
-        // The card's own "⋯", and the friend's menu over their song.
-        assertTrue(sheets.substringAfter("private fun SentBy(").substringBefore("internal fun youTubeQuery(").contains("R.string.huddle_find_youtube"))
-        assertTrue(sheets.substringAfter("private fun FriendMenuSheet(").contains("R.string.huddle_find_youtube"))
-        // An album's row that opens YouTube says Find on YouTube, and a play's row tells TalkBack what a tap does (Grok review).
-        assertTrue(sheets.substringAfter("CardSongRow(").substringBefore("asking?.let").contains("R.string.huddle_find_youtube"))
-        val playRow = history.substringAfter("private fun PlaysPage(").substringAfter("NavRow(").substringBefore("lead = {")
-        assertTrue(playRow.contains("R.string.huddle_get_copy"))
-        assertTrue(playRow.contains("R.string.huddle_find_youtube"))
+        val huddle = listOf("HuddleSheets.kt", "HuddleHistory.kt", "HuddleScreen.kt", "HuddleParts.kt", "HuddleEverywhere.kt").associateWith { File("src/main/java/app/lyrify/ui/$it").readText() }
+        for ((name, text) in huddle) {
+            for (gone in listOf("YouTubeSearchSheet(", "huddle_find_youtube", "huddle_play_along", "huddle_play_it", "huddle_ask,", "huddle_ask_message", "playAlong(context", "shareMessage(")) {
+                assertFalse("$name: $gone", text.contains(gone))
+            }
+        }
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        for (gone in listOf("huddle_find_youtube", "huddle_play_along", "huddle_play_it", "\"huddle_ask\"", "huddle_ask_message", "\"huddle_missing\"")) assertFalse(gone, strings.contains(gone))
         assertTrue(strings.contains("""<string name="huddle_get_copy">Get %1${'$'}s\'s copy</string>"""))
-        assertTrue(strings.contains("""<string name="huddle_find_youtube">Find on YouTube</string>"""))
-        assertTrue(File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText().contains("R.string.set_huddle_ask"))
     }
 
     @Test
@@ -254,6 +259,8 @@ class HuddleScreenTest {
         assertEquals(Have.ALL, haveOf(Match.Found(mine), 12 to 12))
         assertEquals(Have.NONE, haveOf(Match.Missing, 0 to 12))
         assertEquals(Have.SOME, haveOf(Match.Missing, 1 to 12))
+        // A song's own file left on the server till you download it (fx13): coming, never lost.
+        assertEquals(Have.COMING, haveOf(Match.Missing, null, FileStage.HELD))
     }
 
     @Test
@@ -268,8 +275,8 @@ class HuddleScreenTest {
     @Test
     fun `Play along moves the player to the friend's place even when their song's queue plays already, and Join and play is for a song`() {
         val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
-        // Changed on purpose (user 2026-11-25): their one queue goes to their place, playing or not (QueuesTest, Play along).
-        assertTrue(sheets.contains("PlayerGraph.connection(context).playAlong(song.ref, playAlongMs(play, System.currentTimeMillis()), "))
+        // Changed on purpose (fx13): Play along is gone, Camp plays along.
+        assertFalse(sheets.contains("playAlongMs(play, System.currentTimeMillis())"))
         val invite = File("src/main/java/app/lyrify/ui/HuddleInvite.kt").readText()
         assertTrue(invite.contains("if (card?.kind == CardKind.SONG && found is Match.Found) {"))
         assertTrue(invite.contains("val ticket = rememberSaveable { UUID.randomUUID().toString() }"))
@@ -536,10 +543,10 @@ class HuddleScreenTest {
     @Test
     fun `a friend's song and their menu open the history, and Sent to you has View all`() {
         val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
-        val peek = sheets.substringAfter("private fun PeekSheet(").substringBefore("internal fun RowScope.PeekTile(")
+        val peek = sheets.substringAfter("internal fun PeekSheet(").substringBefore("internal fun RowScope.PeekTile(")
         assertTrue(peek.contains("Page.HuddleThread(friend.id)"))
         assertTrue(peek.contains("Page.HuddlePlays(friend.id)"))
-        val menu = sheets.substringAfter("private fun FriendMenuSheet(").substringBefore("private fun PrivatelySheet(")
+        val menu = sheets.substringAfter("internal fun FriendMenuSheet(").substringBefore("private fun PrivatelySheet(")
         assertTrue(menu.contains("Page.HuddleThread(friend.id)"))
         // Outside the shell (HuddleHost) no page opens, so neither row shows there.
         assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("HuddleSheetsHost(sheet, ledger, onPlayer, onPage = null)"))
@@ -552,7 +559,7 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `the history's lists read plays_db in pages, and a friend's play plays as the peek's Play it does`() {
+    fun `the history's lists read plays_db in pages, and a friend's play plays as the peek's Play does`() {
         val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
         listOf("huddle.thread(friendId, from, limit)", "huddle.received(from, limit)", "huddle.friendPlays(friendId, from, limit)").forEach { assertTrue(it, history.contains(it)) }
         assertTrue(history.contains("playIt(context, "))
@@ -562,19 +569,17 @@ class HuddleScreenTest {
         // After a turn of the phone as many rows as were read come back at once, so the list is where it was.
         assertTrue(history.contains("var reached by rememberSaveable { mutableIntStateOf(0) }"))
         assertTrue(history.contains("val asked = maxOf(PAGE, value?.size ?: reached)"))
-        val peek = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("private fun PeekSheet(").substringBefore("internal fun RowScope.PeekTile(")
+        val peek = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("internal fun PeekSheet(").substringBefore("internal fun RowScope.PeekTile(")
         assertTrue(peek.contains("playIt(context, "))
-        // A paused friend's card on the Huddle page: Play it, the same way.
-        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("friend.paused -> playIt(context, song, play, friend.friend.shownName, player)"))
+        // A friend's card on the Huddle page: Play, the same way, playing or paused (fx13).
+        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("onPlay = { song -> playIt(context, song, play, friend.friend.shownName, player) }"))
     }
 
     @Test
-    fun `Play along and Play it go to one queue per friend, whatever song or time they played it`() {
+    fun `Play goes to one queue per friend, whatever song or time they played it`() {
         val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
-        val along = sheets.substringAfter("internal fun playAlong(").substringBefore("\n}\n")
         val it = sheets.substringAfter("internal fun playIt(").substringBefore("\n}\n")
         // The friend's own queue (QueueBook.playAlong), named by the friend alone, never by their play's time.
-        assertTrue(along.contains("PlayerGraph.connection(context).playAlong(song.ref, playAlongMs(play, System.currentTimeMillis()), QueueSource(SourceKind.HUDDLE, \"friend:\${play.friend}\", name))"))
         assertTrue(it.contains("PlayerGraph.connection(context).playAlong(song.ref, 0, QueueSource(SourceKind.HUDDLE, \"friend:\${play.friend}\", name))"))
         assertFalse(sheets.contains("\${play.at}"))
     }

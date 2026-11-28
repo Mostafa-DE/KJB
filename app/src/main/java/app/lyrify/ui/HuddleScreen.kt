@@ -256,6 +256,8 @@ sealed interface CopyState {
     /** Not on their phone: Find on YouTube is what is left. */
     data object NotHere : CopyState
 
+    data object Declined : CopyState
+
     /** Their copy: on its way, saved, or not to be had ([IncomingFile.stage]). */
     data class File(val file: IncomingFile) : CopyState
 

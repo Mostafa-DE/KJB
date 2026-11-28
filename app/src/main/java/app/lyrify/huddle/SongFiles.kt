@@ -37,6 +37,7 @@ import app.lyrify.models.inForeground
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -220,6 +221,8 @@ interface FilePhone {
     /** Settings > Huddle > "Ask me before sending" (item 140). */
     suspend fun askFirst(): Boolean
 
+    suspend fun autoDownload(): Boolean
+
     /** The library's songs, once it is read for the first time; null when it could not be read. */
     suspend fun songs(): List<Song>?
 
@@ -228,7 +231,7 @@ interface FilePhone {
 }
 
 /** Where a received song file stands: waiting for its job (or Wi-Fi), arriving, saved, or not to be had. */
-enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM }
+enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM, HELD }
 
 /**
  * A song file a friend sent ([friendId]; none for a Camp's, which the Camp fetches): the card's [song] and [file], where it
@@ -259,7 +262,7 @@ data class ResendAsk(val friendId: String, val song: CardSong, val hash: String?
  * file comes ([IncomingFile] of the same friend and song), or until they say it is [notHere].
  */
 @Serializable
-data class Want(val friendId: String, val song: CardSong, val at: Long, val notHere: Boolean = false)
+data class Want(val friendId: String, val song: CardSong, val at: Long, val notHere: Boolean = false, val notNow: Boolean = false)
 
 /** How a send went: sent (or under way), too big, the file not readable, or the server's no or none. */
 enum class SendAnswer { SENT, TOO_BIG, NOT_READ, REFUSED, NO_ANSWER }
@@ -911,7 +914,8 @@ class SongFiles(
                 change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(file = it.file.copy(token = null)) else it }) }
                 return FileStep.DONE
             }
-            FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM -> return FileStep.FAILED
+            // Not to be had, or left on the server till Download ([download]).
+            FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM, FileStage.HELD -> return FileStep.FAILED
             FileStage.WAITING, FileStage.RECEIVING -> Unit
         }
         if (entry.file.host !in hosts) return stage(fileId, FileStage.FAILED).let { FileStep.FAILED }
@@ -1098,6 +1102,10 @@ class SongFiles(
         if (answer == SendAnswer.SENT) dismiss(ask)
         return answer == SendAnswer.SENT
     }
+
+    suspend fun download(fileId: String) = Unit
+
+    fun reply(friendId: String, song: CardSong, send: Boolean): Job = scope.launch {}
 
     /** Not now: [ask] goes. */
     suspend fun dismiss(ask: ResendAsk) {
@@ -1425,6 +1433,8 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
     override suspend fun wifiOnly(): Boolean = Lyrify.settings(context).settings.first().huddle.wifiOnly
 
     override suspend fun askFirst(): Boolean = Lyrify.settings(context).settings.first().huddle.askFirst
+
+    override suspend fun autoDownload(): Boolean = true
 
     override suspend fun songs(): List<Song>? = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.songs.orEmpty()
 

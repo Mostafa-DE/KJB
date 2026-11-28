@@ -7,18 +7,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import app.lyrify.R
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.NowState
+import app.lyrify.huddle.SongFile
 import app.lyrify.library.song
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,9 +36,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * A friend's song's sheet opens as it ends up (fx5, item 16; the owner's two shots 7 s apart: "Send back" alone over a
- * note tile, then the cover, Play along, Play it and Send back, the sheet 120 px taller): the app keeps one matcher for
- * friends' songs, ready before a sheet opens, and a match not known yet is never shown as a song you lack. Made-up names.
+ * A friend's song's sheet (fx13, the owner's redesign): one main button that says what you can do with their song, Play for
+ * one you have, Get <name>'s copy for one you lack and each step of getting it, never Play along, Play it, Send back, Find
+ * on YouTube or Ask <name>; "Shared between you" and "<name>'s recent plays" under it. It opens as it ends up (fx5, item
+ * 16): the app keeps one matcher for friends' songs, ready before a sheet opens, and a match not known yet is never shown
+ * as a song you lack. Made-up names.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -44,38 +50,100 @@ class PeekSheetTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val tide = song("Music/Made up/Made-up Tide.mp3", title = "Made-up Tide", artist = "Made-up Band", album = "Made-up Album", durationMs = 300_000)
+    private val tideCard = CardSong("Made-up Tide", "Made-up Band", "Made-up Album", 300_000)
     private val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = 2)
 
-    private fun state(playing: Boolean = true): HuddleState {
+    /** What the sheet showed before fx13 and no longer does, in any state. */
+    private val gone = listOf("Play along", "Play it", "Send back", "Find on YouTube", "Ask Wren")
+
+    private fun state(playing: Boolean = true, friend: Friend = wren): HuddleState {
         val now = System.currentTimeMillis()
-        val told = Message.Now("n-1", now - 10_000, CardSong("Made-up Tide", "Made-up Band", "Made-up Album", 300_000), if (playing) NowState.PLAYING else NowState.PAUSED, 120_000)
-        return HuddleState(name = "Me", self = "s-me", friends = listOf(wren), live = mapOf(wren.id to told))
+        val told = Message.Now("n-1", now - 10_000, tideCard, if (playing) NowState.PLAYING else NowState.PAUSED, 120_000)
+        return HuddleState(name = "Me", self = "s-me", friends = listOf(friend), live = mapOf(friend.id to told))
     }
 
+    private fun count(words: String): Int = compose.onAllNodes(hasText(words)).fetchSemanticsNodes().size
+
+    private fun noneOfTheOldButtons() = gone.forEach { assertEquals(it, 0, count(it)) }
+
     @Test
-    fun anOwnedSongOpensWithPlayAlongPlayItAndSendBackOnItsFirstFrameWhenTheMatchIsKnown() {
-        compose.setContent { Shell { PeekSheet(wren, state(), CardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {}, onYouTube = {}) } }
-        val activity = compose.activity
-        for (words in listOf(activity.getString(R.string.huddle_play_along), activity.getString(R.string.huddle_play_it), activity.getString(R.string.huddle_send_back))) {
+    fun aSongYouHaveHasOnePlayButtonAndTheRowsSayWhereTheyGo() {
+        compose.setContent { Shell { PeekSheet(wren, state(), CardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {}) } }
+        compose.onNodeWithText("Play").assertIsEnabled()
+        noneOfTheOldButtons()
+        // Neither the line on where Play along starts.
+        assertEquals(0, compose.onAllNodes(hasText("where Wren is now", substring = true)).fetchSemanticsNodes().size)
+        // The history's two pages, by what they hold: the cards and notes between you, and the friend's plays of a year.
+        for (words in listOf("Shared between you", "Songs and notes you sent each other", "Wren's recent plays", "What Wren listened to this past year")) {
             compose.onNodeWithText(words).assertExists()
         }
+        for (words in listOf("You and Wren", "What Wren played", "Every song and note between you", "Their plays of the last year")) assertEquals(words, 0, count(words))
     }
 
     @Test
-    fun aMatchNotKnownYetNeverShowsTheNotOwnedActionsAndTheSheetKeepsItsHeightOnceKnown() {
-        var matcher by mutableStateOf<CardMatcher?>(null)
-        compose.setContent { Shell { PeekSheet(wren, state(), matcher, onPlayer = {}, onPage = {}, onSheet = {}, onYouTube = {}) } }
-        val activity = compose.activity
-        compose.waitForIdle()
-        // Not known: neither Ask, Search on YouTube nor Get <name>'s copy, as if the song were missing.
-        for (words in listOf(activity.getString(R.string.huddle_ask, "Wren"), activity.getString(R.string.huddle_find_youtube), activity.getString(R.string.huddle_get_copy, "Wren"))) {
-            assertEquals(words, 0, compose.onAllNodes(hasText(words)).fetchSemanticsNodes().size)
+    fun aSongYouLackOffersTheFriendsCopyAndAnOlderKjbSaysWhyNot() {
+        compose.setContent { Shell { PeekSheet(wren, state(), CardMatcher(emptyList()), onPlayer = {}, onPage = {}, onSheet = {}) } }
+        compose.onNodeWithText("Get Wren's copy").assertIsEnabled()
+        noneOfTheOldButtons()
+        assertEquals(0, count("Play"))
+    }
+
+    @Test
+    fun aFriendOnAKjbBefore42GetsAButtonThatSaysTheyNeedIt() {
+        val older = wren.copy(level = 1)
+        compose.setContent { Shell { PeekSheet(older, state(friend = older), CardMatcher(emptyList()), onPlayer = {}, onPage = {}, onSheet = {}) } }
+        compose.onNodeWithText("Wren needs KJB 4.2 to send songs").assertIsNotEnabled()
+        noneOfTheOldButtons()
+        assertEquals(0, count("Get Wren's copy"))
+    }
+
+    @Test
+    fun theFriendsMenuSendsThemASongAndNamesTheirHistoryAsTheSheetDoes() {
+        compose.setContent { Shell { FriendMenuSheet(wren, onPage = {}, onSheet = {}) } }
+        compose.onNodeWithText("Send Wren a song").assertExists()
+        compose.onNodeWithText("Shared between you").assertExists()
+        assertEquals(0, count("Find on YouTube"))
+    }
+
+    @Test
+    fun theMainButtonSaysEachStepOfGettingTheFriendsCopy() {
+        val file = SongFile("audio:mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 327_680, 1, System.currentTimeMillis() + 3 * 24 * 60 * 60 * 1000L)
+        fun arriving(stage: FileStage) = CopyState.File(IncomingFile(file.fileId, wren.id, tideCard, file, stage, got = 2))
+        var copy by mutableStateOf<CopyState?>(CopyState.Offer)
+        compose.setContent { Shell { FriendSongButton(wren, tideCard, PeekOffer.Missing, copy, onPlay = {}) } }
+        for ((state, words, enabled) in listOf(
+            Triple(CopyState.Offer, "Get Wren's copy", true),
+            Triple(CopyState.Asked, "Asked Wren", false),
+            Triple(arriving(FileStage.WAITING), "Getting the song…", false),
+            Triple(arriving(FileStage.RECEIVING), "Getting the song… 40%", false),
+            Triple(arriving(FileStage.SAVED), "Saved, adding to your library", false),
+            Triple(CopyState.Declined, "Wren said not now", false),
+            Triple(CopyState.NotHere, "Not on Wren's phone either", false),
+            Triple(arriving(FileStage.FAILED), "Couldn't get it. Try again", true),
+            Triple(arriving(FileStage.NO_ROOM), "No room for this song. Try again", true),
+            Triple(arriving(FileStage.EXPIRED), "Ask Wren to send it again", true),
+            Triple(arriving(FileStage.HELD), "Download", true),
+            Triple(null, "Wren needs KJB 4.2 to send songs", false),
+        )) {
+            copy = state
+            compose.waitForIdle()
+            val button = compose.onNodeWithText(words)
+            if (enabled) button.assertIsEnabled() else button.assertIsNotEnabled()
+            gone.forEach { assertEquals("$state: $it", 0, count(it)) }
         }
-        compose.onNodeWithText(activity.getString(R.string.huddle_send_back)).assertExists()
+    }
+
+    @Test
+    fun aMatchNotKnownYetShowsNoActionAndTheSheetKeepsItsHeightOnceKnown() {
+        var matcher by mutableStateOf<CardMatcher?>(null)
+        compose.setContent { Shell { PeekSheet(wren, state(), matcher, onPlayer = {}, onPage = {}, onSheet = {}) } }
+        compose.waitForIdle()
+        // Not known: neither Play nor anything for a song you lack, as if the song were missing.
+        for (words in listOf("Play", "Get Wren's copy", "Wren needs KJB 4.2 to send songs")) assertEquals(words, 0, count(words))
         val before = compose.onNodeWithText("Wren").getBoundsInRoot().top
         matcher = CardMatcher(listOf(tide))
         compose.waitForIdle()
-        compose.onNodeWithText(activity.getString(R.string.huddle_play_along)).assertExists()
+        compose.onNodeWithText("Play").assertExists()
         // The owner's 4.2 r4 sheet grew by some 120 px once the match came.
         assertEquals(before.value, compose.onNodeWithText("Wren").getBoundsInRoot().top.value, 1f)
     }
@@ -86,8 +154,8 @@ class PeekSheetTest {
         assertSame(HuddleGraph.matcher(activity), HuddleGraph.matcher(activity))
         // The app's one matcher, ready before the sheet: a state of the test's own, put in its place for this test only,
         // as Robolectric's library may never be read (and its readiness raced the check before). The first frame holds
-        // that very matcher, with no build of its own. Before it is ready a sheet shows blank tiles:
-        // aMatchNotKnownYetNeverShowsTheNotOwnedActions..., on its own state.
+        // that very matcher, with no build of its own. Before it is ready a sheet shows a blank button:
+        // aMatchNotKnownYetShowsNoAction..., on its own state.
         val ready = CardMatcher(listOf(tide))
         val field = HuddleGraph::class.java.getDeclaredField("matcher").apply { isAccessible = true }
         val kept = field.get(HuddleGraph)
