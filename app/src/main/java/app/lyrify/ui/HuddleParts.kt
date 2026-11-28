@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import app.lyrify.R
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.KeptCard
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Received
@@ -439,20 +440,20 @@ internal fun NewMark() {
 
 /** Whether a friend's song is here: in your library (teal, as suggestions'), maybe, or not (coral). [some]: "3 of 12" for a list. */
 @Composable
-internal fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<Int, Int>? = null) {
+internal fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<Int, Int>? = null, file: Pair<FileStage, String>? = null) {
     val brand = LocalBrandColors.current
     val colors = MaterialTheme.colorScheme
     val have = haveOf(match, some)
     val (ground, ink, icon) = when (have) {
         Have.ALL -> Triple(brand.suggestionContainer, brand.suggestion, R.drawable.ic_check)
         Have.SOME, Have.MAYBE -> Triple(colors.surfaceContainerHighest, colors.onSurface, R.drawable.ic_help)
-        Have.NONE -> Triple(brand.highlightContainer, brand.onHighlightContainer, R.drawable.ic_close)
+        Have.NONE, Have.COMING, Have.LOST -> Triple(brand.highlightContainer, brand.onHighlightContainer, R.drawable.ic_close)
     }
     @StringRes val words = when (have) {
         Have.ALL -> R.string.huddle_found
         Have.SOME -> null
         Have.MAYBE -> R.string.huddle_maybe
-        Have.NONE -> R.string.huddle_not_found
+        Have.NONE, Have.COMING, Have.LOST -> R.string.huddle_not_found
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,

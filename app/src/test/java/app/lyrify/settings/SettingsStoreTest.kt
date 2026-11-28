@@ -132,7 +132,7 @@ class SettingsStoreTest {
         ),
         widget = WidgetSettings(theme = WidgetTheme.SYSTEM, transparency = 35, cover = false, controls = setOf(WidgetControl.SHUFFLE, WidgetControl.ADD)),
         camp = CampSettings(CampControl.EVERYONE, membersAdd = true, autoSend = false, lateMs = mapOf("bluetooth:Harbour Buds" to 180, "wired" to 20)),
-        huddle = HuddleSettings(wifiOnly = true, sendNoteSeen = true, joinNoteSeen = true, sendFile = true, askFirst = true),
+        huddle = HuddleSettings(wifiOnly = true, sendNoteSeen = true, joinNoteSeen = true, sendFile = false, askFirst = true),
     )
 
     // Defaults
@@ -332,7 +332,7 @@ class SettingsStoreTest {
             return SettingsJson.decode("""{$head"playback":{$field}}""")?.playback?.rememberPlace
         }
 
-        assertEquals(4, SettingsJson.VERSION)
+        assertEquals(5, SettingsJson.VERSION)
         // Version 3 (dev builds only) wrote All songs, its default, into every file: no choice, so Long songs again.
         assertEquals(RememberPlace.LONG_SONGS, place(3, "ALL_SONGS"))
         // Its other values were choices the user made.
@@ -824,11 +824,46 @@ class SettingsStoreTest {
     }
 
     @Test
-    fun `Huddle's song files start on any network, the note unseen and the file not sent, and a file before 4_2 reads so`() {
-        // Item 111: any network unless Wi-Fi only; item 113: the note once; spec 3.6: the file off, then the last choice.
-        assertEquals(HuddleSettings(wifiOnly = false, sendNoteSeen = false, sendFile = false), Settings().huddle)
+    fun `Huddle's song files start on any network, the note unseen and the file sent, and a file before 4_2 reads so`() {
+        // Item 111: any network unless Wi-Fi only; item 113: the note once. Changed on purpose (fx8, lead 2026-11-28): the
+        // file on, so a song sent is one the friend can play (spec 3.6 had it off), then the last choice.
+        assertEquals(HuddleSettings(wifiOnly = false, sendNoteSeen = false, sendFile = true), Settings().huddle)
         assertEquals(HuddleSettings(), SettingsJson.decode("""{"version":4,"playback":{}}""")?.huddle)
         assertEquals(HuddleSettings(wifiOnly = true), SettingsJson.decode("""{"huddle":{"wifiOnly":true,"sendFile":"yes"}}""")?.huddle)
+    }
+
+    @Test
+    fun `Send the song file too left off before version 5 reads on, and off chosen from version 5 is kept`() {
+        fun sendFile(version: Int?, stored: Boolean?): Boolean? {
+            val field = stored?.let { """"sendFile":$it""" } ?: """"wifiOnly":false"""
+            val head = version?.let { """"version":$it,""" } ?: ""
+            return SettingsJson.decode("""{$head"huddle":{$field}}""")?.huddle?.sendFile
+        }
+
+        // Before version 5 every file wrote off, its default then: no choice, so on, as a missing one reads.
+        assertEquals(true, sendFile(4, false))
+        assertEquals(true, sendFile(3, false))
+        assertEquals(true, sendFile(4, true))
+        assertEquals(true, sendFile(4, null))
+        // From version 5, off is the user's own, and so is a file without a version (this version).
+        assertEquals(false, sendFile(5, false))
+        assertEquals(true, sendFile(5, true))
+        assertEquals(false, sendFile(null, false))
+        // Written back, off stays off.
+        val off = Settings(huddle = HuddleSettings(sendFile = false))
+        assertEquals(off, SettingsJson.decode(SettingsJson.encode(off)))
+    }
+
+    @Test
+    fun `a version 4 settings file on the phone sends the song file, and off chosen after is stored as version 5 and kept`() = runBlocking {
+        val file = settingsFile("""{"version":4,"huddle":{"wifiOnly":true,"sendFile":false}}""")
+        val store = store(file)
+
+        assertEquals(HuddleSettings(wifiOnly = true, sendFile = true), store.data.first().huddle)
+        // The switch turned off on the Send sheet: stored as version 5, where off is a choice.
+        store.updateData { it.copy(huddle = it.huddle.copy(sendFile = false)) }
+        assertTrue(file.readText().contains(""""version":5"""))
+        assertEquals(false, SettingsJson.decode(file.readText())?.huddle?.sendFile)
     }
 
     @Test

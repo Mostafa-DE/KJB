@@ -38,6 +38,7 @@ import app.lyrify.settings.ConnectDevice
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.FavouritesTab
 import app.lyrify.settings.HeldSong
+import app.lyrify.settings.HuddleSettings
 import app.lyrify.settings.Levelling
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.LibraryTab
@@ -847,6 +848,11 @@ class BackupNewPhoneTest {
         assertEquals(RememberPlace.OFF, restoreSettings("""{"version":3,"playback":{"rememberPlace":"ALL_SONGS"}}""").playback.rememberPlace)
         assertEquals(RememberPlace.ALL_SONGS, restoreSettings("""{"version":4,"playback":{"rememberPlace":"ALL_SONGS"}}""", phone = Settings()).playback.rememberPlace)
         assertEquals(RememberPlace.LONG_SONGS, restoreSettings("""{"version":4,"playback":{"rememberPlace":"LONG_SONGS"}}""").playback.rememberPlace)
+        // Before version 5 every file wrote "Send the song file too" off, its default then: no choice, so the phone keeps
+        // its own (on at today's default, off as chosen); from version 5 off is the user's.
+        assertEquals(true, restoreSettings("""{"version":4,"huddle":{"sendFile":false}}""").huddle.sendFile)
+        assertEquals(false, restoreSettings("""{"version":4,"huddle":{"sendFile":false}}""", phone = mine.copy(huddle = HuddleSettings(sendFile = false))).huddle.sendFile)
+        assertEquals(false, restoreSettings("""{"version":5,"huddle":{"sendFile":false}}""").huddle.sendFile)
         // Version 1 had Playlists last among the Library tabs: it moves right after Songs, as on disk.
         val tabs = restoreSettings("""{"version":1,"library":{"tabs":[{"tab":"SONGS","shown":true},{"tab":"ALBUMS","shown":true},{"tab":"PLAYLISTS","shown":true}]}}""").library.tabs
         assertEquals(listOf(LibraryTab.SONGS, LibraryTab.PLAYLISTS, LibraryTab.ALBUMS), tabs.take(3).map { it.tab })

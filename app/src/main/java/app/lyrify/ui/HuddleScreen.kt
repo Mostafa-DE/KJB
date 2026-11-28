@@ -277,10 +277,10 @@ fun copyState(friend: Friend, song: CardSong, wants: List<Want>, incoming: Colle
 }
 
 /** How much of a card you have: all of it, some of an album's or playlist's songs, maybe (a loose match), or none. */
-enum class Have { ALL, SOME, MAYBE, NONE }
+enum class Have { ALL, SOME, MAYBE, NONE, COMING, LOST }
 
 /** How much of a card you have: a song by its [match]; an album or a playlist by its songs found, [some] (found to all). */
-fun haveOf(match: Match?, some: Pair<Int, Int>?): Have = when {
+fun haveOf(match: Match?, some: Pair<Int, Int>?, file: FileStage? = null): Have = when {
     some != null -> when (some.first) {
         0 -> Have.NONE
         some.second -> Have.ALL
