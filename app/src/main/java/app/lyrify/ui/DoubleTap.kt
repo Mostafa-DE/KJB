@@ -79,6 +79,9 @@ sealed interface FavouriteTarget {
 
     data class Collection(val collection: FavouriteCollection) : FavouriteTarget
 
+    /** fx5 stub. */
+    data class Unavailable(val reason: String) : FavouriteTarget
+
     companion object {
         /** An album, by its key in the library. */
         fun album(key: String): FavouriteTarget = Collection(FavouriteCollection(CollectionKind.ALBUM, key))

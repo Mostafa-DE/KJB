@@ -278,6 +278,16 @@ class CampScreenTest {
     }
 
     @Test
+    fun `the cover's double tap acts on this phone's own copy, and while a Camp song still arrives says why instead`() {
+        // fx5 (the lead, after r3): it favourited the temporary kjbfile:// address. The same choice as the Camp's heart.
+        val cover = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("internal fun CoverFace(").substringBefore("\n}\n")
+        assertTrue(cover.contains("campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable("))
+        // The app's double taps say the reason, with no favourite kept.
+        val taps = File("src/main/java/app/lyrify/ui/DoubleTap.kt").readText().substringAfter("fun rememberDoubleTaps(").substringBefore("\n}\n")
+        assertTrue(taps.contains("is FavouriteTarget.Unavailable -> scope.launch { toasts.show(Toast(target.reason, R.drawable.ic_download)) }"))
+    }
+
+    @Test
     fun `the Camp's words are in strings_huddle, its own block, with the names the mockup uses`() {
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
         for (words in listOf(

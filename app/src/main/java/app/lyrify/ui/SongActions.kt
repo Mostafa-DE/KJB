@@ -369,6 +369,7 @@ class SongActions(private val playback: PlaybackCommands, private val playlists:
             val on = if (collection.kind == CollectionKind.ARTIST && library != null) artistHearts(collection.key, stored, library).isNotEmpty() else collection in stored
             if (on) Outcome(Said.AlreadyFavourite) else favourite(collection, on = true)
         }
+        is FavouriteTarget.Unavailable -> Outcome(Said.AlreadyFavourite)
     }
 
     /** An artist's heart taken off with a whole tag's that stood for them ([artistHeartOff]). Undo puts both back. */
