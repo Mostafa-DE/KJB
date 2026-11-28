@@ -251,7 +251,7 @@ class CampPlayerLayoutTest {
     fun theLibrarysCampCardIsOneRowOf64To72DpWithItsLabelSongAndButtonOnOneLineEach() {
         var taps = 0
         var scale by mutableStateOf(1f)
-        val label = compose.activity.getString(R.string.camp_on_with, "Aya")
+        val label = compose.activity.getString(R.string.camp_on_count, 2)
         compose.setContent {
             Shell(scale) {
                 key(scale) {

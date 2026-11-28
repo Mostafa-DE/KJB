@@ -395,6 +395,7 @@
     <string name="camp_sync_with">Live · with %1$s</string>
     <string name="camp_on_listening" tools:ignore="PluralsCandidate">Your Camp is on · %1$d listening</string>
     <string name="camp_on_with">Your Camp is on · with %1$s</string>
+    <string name="camp_on_count" tools:ignore="PluralsCandidate">Your Camp is on · %1$d in Camp</string>
     <!-- Camp settings. -->
     <string name="camp_settings_host">Yours to change while the Camp runs.</string>
     <string name="camp_settings_member">Just for your phone.</string>

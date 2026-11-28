@@ -79,9 +79,9 @@ class CampScreenTest {
     @Test
     fun `the sync pill says live and how many listen for the host, else where this phone is with the Camp`() {
         val two = state(members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit"), CampMember("aya", CampMemberState.STEPPED_OUT, "s-aya"), CampMember("moss", CampMemberState.LISTENING)))
-        // fx5 (item 9): how many listen, the host counted; "with <name>" when one guest listens with the host.
-        assertEquals(CampSync.Live(3), campSync(host(two), me, missing = false))
-        assertEquals(CampSync.Live(2, "Aya B"), campSync(host(state(members = listOf(CampMember("aya", CampMemberState.LISTENING, "s-aya"), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit")))), me, missing = false))
+        // fx5 (items 9, 13): everyone in the Camp, the host and those stepped out counted; "with <name>" for one guest.
+        assertEquals(CampSync.Live(4), campSync(host(two), me, missing = false))
+        assertEquals(CampSync.Live(3), campSync(host(state(members = listOf(CampMember("aya", CampMemberState.LISTENING, "s-aya"), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit")))), me, missing = false))
         assertEquals(CampSync.Live(1), campSync(host(), me, missing = false))
         assertEquals(CampSync.PausedHere, campSync(host(away = StepOut.PAUSED), me, missing = false))
         assertEquals(CampSync.PausedForEveryone, campSync(host(state(playing = false)), me, missing = false))
@@ -155,10 +155,13 @@ class CampScreenTest {
         assertEquals(CampCard.Invited(invite, again = true), campCard(CampView(CampPhase.LEFT, "camp-1", invites = listOf(invite)), now, me))
         // A Camp that ended or a Not now took its invite away: no card.
         assertNull(campCard(CampView(CampPhase.ENDED, "camp-1"), now, me))
+        // fx5 (items 12, 13): the owner's r4 card said "0 listening" with aya in the Camp. The host and one guest who
+        // stepped out are 2 in the Camp, on the card and in the header alike (one function).
+        val stepped = state(members = listOf(CampMember("aya", CampMemberState.STEPPED_OUT, "s-aya")))
+        assertEquals(CampCard.Hosting(lantern, CampSync.Live(2, "Aya B")), campCard(host(stepped), now, me))
+        assertEquals(CampSync.Live(2, "Aya B"), campSync(host(stepped), me, missing = false))
         val listening = state(members = listOf(CampMember("kit", CampMemberState.LISTENING), CampMember("aya", CampMemberState.STEPPED_OUT)))
-        // fx5 (items 12, 13): the card counts as the header does, from the same function: the host and kit listen.
-        assertEquals(CampCard.Hosting(lantern, CampSync.Live(2, "kit")), campCard(host(listening), now, me))
-        assertEquals(campSync(host(listening), me, missing = false), (campCard(host(listening), now, me) as CampCard.Hosting).live)
+        assertEquals(CampCard.Hosting(lantern, CampSync.Live(3)), campCard(host(listening), now, me))
         assertEquals(CampCard.In("kit", lantern), campCard(member(invite = invite), now, me))
         assertEquals(CampCard.In("kit", lantern), campCard(member(CampPhase.STEPPED_OUT, StepOut.OWN), now, me))
     }
