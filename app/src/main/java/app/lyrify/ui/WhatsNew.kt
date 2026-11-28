@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -53,9 +54,12 @@ import kotlinx.coroutines.launch
 /** Where a card's Try it goes: the Huddle page (a Camp starts there), the player or its lyrics ([needsSong]), or For you. */
 enum class TryIt(val needsSong: Boolean) { HUDDLE(false), PLAYER(true), LYRICS(true), FOR_YOU(false) }
 
-/** A card: its [title] and [text], the [icon] on its art, and where Try it goes ([tryIt]; none: no Try it). */
+/**
+ * A card: its [title] and [text], its [art] (the panel's gradient, the same in both themes, as Huddle's grounds are) with
+ * the [icon] on it in [BrandLilac], and where Try it goes ([tryIt]; none: no Try it).
+ */
 @Immutable
-data class WhatsNewCard(@StringRes val title: Int, @StringRes val text: Int, @DrawableRes val icon: Int, val tryIt: TryIt? = null)
+data class WhatsNewCard(@StringRes val title: Int, @StringRes val text: Int, @DrawableRes val icon: Int, val art: List<Color>, val tryIt: TryIt? = null)
 
 /** A release's [cards], by its [versionCode]; its [name] is the eyebrow's ("New in KJB 4.2"). */
 @Immutable
@@ -67,11 +71,11 @@ val RELEASES: List<Release> = listOf(
         19,
         "4.2",
         listOf(
-            WhatsNewCard(R.string.whats_new_camp_title, R.string.whats_new_camp_text, R.drawable.ic_local_fire_department, TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_send_title, R.string.whats_new_send_text, R.drawable.ic_send, TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_mood_title, R.string.whats_new_mood_text, R.drawable.ic_graphic_eq, TryIt.PLAYER),
-            WhatsNewCard(R.string.whats_new_built_title, R.string.whats_new_built_text, R.drawable.ic_explore, TryIt.FOR_YOU),
-            WhatsNewCard(R.string.whats_new_lyrics_title, R.string.whats_new_lyrics_text, R.drawable.ic_lyrics, TryIt.LYRICS),
+            WhatsNewCard(R.string.whats_new_camp_title, R.string.whats_new_camp_text, R.drawable.ic_local_fire_department, listOf(OwnFaceColor), TryIt.HUDDLE),
+            WhatsNewCard(R.string.whats_new_send_title, R.string.whats_new_send_text, R.drawable.ic_send, listOf(OwnFaceColor), TryIt.HUDDLE),
+            WhatsNewCard(R.string.whats_new_mood_title, R.string.whats_new_mood_text, R.drawable.ic_graphic_eq, listOf(OwnFaceColor), TryIt.PLAYER),
+            WhatsNewCard(R.string.whats_new_built_title, R.string.whats_new_built_text, R.drawable.ic_explore, listOf(OwnFaceColor), TryIt.FOR_YOU),
+            WhatsNewCard(R.string.whats_new_lyrics_title, R.string.whats_new_lyrics_text, R.drawable.ic_lyrics, listOf(OwnFaceColor), TryIt.LYRICS),
         ),
     ),
 )

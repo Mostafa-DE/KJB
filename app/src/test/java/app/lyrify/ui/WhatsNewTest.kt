@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performClick
 import app.lyrify.R
 import app.lyrify.huddle.CampPhase
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.HuddleSettings
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
@@ -42,9 +43,9 @@ class WhatsNewTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private val tide = WhatsNewCard(R.string.whats_new_camp_title, R.string.whats_new_camp_text, R.drawable.ic_local_fire_department, TryIt.HUDDLE)
-    private val wren = WhatsNewCard(R.string.whats_new_mood_title, R.string.whats_new_mood_text, R.drawable.ic_graphic_eq, TryIt.PLAYER)
-    private val moss = WhatsNewCard(R.string.whats_new_send_title, R.string.whats_new_send_text, R.drawable.ic_send)
+    private val tide = WhatsNewCard(R.string.whats_new_camp_title, R.string.whats_new_camp_text, R.drawable.ic_local_fire_department, listOf(OwnFaceColor), TryIt.HUDDLE)
+    private val wren = WhatsNewCard(R.string.whats_new_mood_title, R.string.whats_new_mood_text, R.drawable.ic_graphic_eq, listOf(OwnFaceColor), TryIt.PLAYER)
+    private val moss = WhatsNewCard(R.string.whats_new_send_title, R.string.whats_new_send_text, R.drawable.ic_send, listOf(OwnFaceColor))
     private val older = Release(19, "4.2", listOf(tide, wren))
     private val newer = Release(20, "4.3", listOf(moss))
 
@@ -98,6 +99,26 @@ class WhatsNewTest {
             RELEASES.single().cards.map { it.title },
         )
         assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.PLAYER, TryIt.FOR_YOU, TryIt.LYRICS), RELEASES.single().cards.map { it.tryIt })
+    }
+
+    @Test
+    fun `each 4_2 card has its own art, the icon at 3 to 1 or more on all of it in both themes`() {
+        val arts = RELEASES.single().cards.map { it.art }
+        assertEquals(5, arts.toSet().size)
+        // The same grounds in light and dark: one check covers both.
+        for (art in arts) {
+            assertTrue(art.size >= 2)
+            art.forEach { stop -> assertTrue("$stop", contrast(BrandLilac, stop) >= 3f) }
+        }
+    }
+
+    @Test
+    fun `Send a song says the file goes with it, as fx8's Send the song file too is on at first`() {
+        assertTrue(HuddleSettings().sendFile)
+        assertEquals(
+            "Send a song to a friend. It lands on their phone, ready to play. Or get their copy of a song you don't have.",
+            text(R.string.whats_new_send_text),
+        )
     }
 
     @Test
@@ -197,7 +218,7 @@ class WhatsNewTest {
         compose.setContent {
             Shell(playing = "Music/Made up/Made-up Wren.mp3") {
                 nav = LocalNavigator.current
-                WhatsNewSheet(listOf(Release(19, "4.2", listOf(WhatsNewCard(R.string.whats_new_lyrics_title, R.string.whats_new_lyrics_text, R.drawable.ic_lyrics, TryIt.LYRICS))))) {}
+                WhatsNewSheet(listOf(Release(19, "4.2", listOf(WhatsNewCard(R.string.whats_new_lyrics_title, R.string.whats_new_lyrics_text, R.drawable.ic_lyrics, listOf(OwnFaceColor), TryIt.LYRICS))))) {}
             }
         }
         compose.onNodeWithText(text(R.string.whats_new_try)).performClick()
