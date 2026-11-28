@@ -734,8 +734,8 @@ private fun OneQueuePage(id: String) {
         // among them is not one.
         val shownSongs = reorder.shown(queue)
         val cut = if (playing) autoplayCut(queue, shownSongs) else null
-        IndexedList(rememberListIndex(shownSongs, cut, headed = { it == cut }) { null }, list, PaddingValues(top = padding.calculateTopPadding() + with(LocalDensity.current) { buttonsHeight.toDp() }, bottom = padding.calculateBottomPadding()), after = if (cut == shownSongs.size) 1 else 0) { end ->
-            LazyColumn(Modifier.padding(top = padding.calculateTopPadding()), state = list, contentPadding = PaddingValues(end = end, bottom = padding.calculateBottomPadding() + 16.dp)) {
+        IndexedList(rememberListIndex(shownSongs, cut, headed = { it == cut }) { null }, list, PaddingValues(top = padding.calculateTopPadding() + with(LocalDensity.current) { buttonsHeight.toDp() }, bottom = padding.calculateBottomPadding()), after = if (cut == shownSongs.size) 1 else 0) {
+            LazyColumn(Modifier.padding(top = padding.calculateTopPadding()), state = list, contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 16.dp)) {
                 item(key = "head", contentType = "head") {
                     Column(Modifier.fillMaxWidth().padding(start = ScreenPadding, end = ScreenPadding, top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (playing) StatusPill(stringResource(R.string.queues_playing), tone = null, icon = R.drawable.ic_graphic_eq)

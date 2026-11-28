@@ -1,0 +1,587 @@
+package app.lyrify.ui
+
+import android.graphics.Insets
+import android.graphics.Rect
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
+import app.lyrify.R
+import app.lyrify.data.LedgerState
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
+import app.lyrify.library.PlaylistsState
+import app.lyrify.library.Song
+import app.lyrify.library.SongRef
+import app.lyrify.player.QueueSource
+import app.lyrify.player.SourceKind
+import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+
+/**
+ * The index strip as a phone with gesture navigation lays it out and touches reach it (fx1 and fx2, the owner's 4.2 r1
+ * and r2 screenshots): no row, tile or header leaves room for it, so every page keeps the width it has on a short list.
+ * The strip floats over the list at the screen's edge, hidden at rest and out of the way of taps; it shows while the
+ * list scrolls or a finger is on it, hides a little after, and keeps Back's swipe off the part a finger is near. It is a
+ * panel between the bars and belongs to the rows: while any of a page's header shows it stays hidden (fx4, the owner's r3
+ * screenshot). Made-up names only.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+class IndexStripLayoutTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val stripWords get() = compose.activity.getString(R.string.index_strip)
+    private val handleWords get() = compose.activity.getString(R.string.index_handle)
+
+    /** 12 made-up songs for each letter, A to Z. */
+    private val songs = ('A'..'Z').flatMap { letter -> (1..12).map { made("$letter made-up song $it") } }
+
+    @Test
+    fun aLongSongPageKeepsEveryItemFullWidthAndItsStripSitsAtTheScreensEdge() {
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+        val state = LazyListState()
+        backEdges(32.dp)
+        compose.setContent {
+            Shell {
+                val index = remember { listIndex(songs) { IndexKey.Name(it.title) } }
+                SongListFrame(ui, songs, QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }, state = state, index = index) { list ->
+                    item(key = "tiles") { Box(Modifier.fillMaxWidth().height(120.dp).testTag(TILES)) }
+                    item(key = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, sort = "Title") }
+                    songRows(list)
+                }
+            }
+        }
+        compose.waitForIdle()
+        // On 4.2 r1 every item gave way to the strip and Back's edge; the tiles and the header keep their width.
+        assertEquals(412f, compose.onNodeWithTag(TILES).getBoundsInRoot().right.value, 1f)
+        assertEquals(412f - 16f, compose.onAllNodesWithContentDescription("Title", substring = true).onFirst().getBoundsInRoot().right.value, 1f)
+        compose.runOnIdle { runBlocking { state.scrollToItem(2) } }
+        compose.waitForIdle()
+        // On r2 the rows still ended 58 dp short for the strip; their "⋯" ends at the row's own 4 dp margin.
+        val more = compose.onAllNodesWithContentDescription(compose.activity.getString(R.string.lib_more_for, "A made-up song 1")).onFirst().getBoundsInRoot()
+        assertEquals(412f - 4f, more.right.value, 1f)
+        // Flush with the screen's edge, not a Back edge in from it.
+        assertEquals(412f, compose.onNodeWithContentDescription(stripWords).getBoundsInRoot().right.value, 1f)
+    }
+
+    @Test
+    fun theStripShowsOnlyWhileTheListMovesOrAFingerIsOnItAndTakesNoTouchWhileHidden() {
+        val names = songs.map { it.title }
+        val state = LazyListState()
+        val opened = mutableListOf<String>()
+        backEdges(32.dp)
+        compose.setContent {
+            Shell {
+                val index = remember { listIndex(names) { IndexKey.Name(it) } }
+                IndexedList(index, state, PaddingValues(0.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state) {
+                        items(names, key = { it }) { name -> NavRow(name, "Made-up artist", lead = {}, trailing = null) { opened += name } }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        // A row goes to its own 8 dp margin.
+        assertEquals(412f - 8f, compose.onAllNodesWithContentDescription("A made-up song 2", substring = true).onFirst().getBoundsInRoot().right.value, 1f)
+
+        // At rest: nothing drawn, no part of Back's edge taken, and a tap where the strip sits reaches the row under it (the
+        // middle of the third row, clear of its rounded corners).
+        val strip = compose.onNodeWithContentDescription(stripWords).getBoundsInRoot()
+        assertEquals("ink at rest", 0, ink(strip))
+        assertEquals(emptyList<Rect>(), exclusions())
+        compose.onRoot().performTouchInput { click(Offset(strip.left.toPx() + 13.dp.toPx(), 160.dp.toPx())) }
+        compose.runOnIdle {
+            assertEquals(1, opened.size)
+            assertEquals(0, state.firstVisibleItemIndex)
+        }
+
+        // While a finger drags the list the strip shows, and Back is kept off a band of at most Android's 200 dp, around
+        // the stop the list is at (M, from the middle of the strip).
+        compose.runOnIdle { runBlocking { state.scrollToItem(names.indexOf("M made-up song 1")) } }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.7f))
+            repeat(10) { moveBy(Offset(0f, -20.dp.toPx())) }
+        }
+        compose.mainClock.advanceTimeBy(3_000)
+        assertTrue("ink while scrolling", ink(strip) > 40)
+        val px = compose.activity.resources.displayMetrics.density
+        exclusions().single().let {
+            assertEquals(412f * px, it.right.toFloat(), px)
+            assertTrue("$it", it.width() <= 27 * px && it.height() <= 200 * px + 1)
+            val m = (strip.top.value + 8f + ((strip.bottom - strip.top).value - 16f) / 27 * 13.5f) * px
+            assertEquals(m, it.exactCenterY(), 22 * px)
+        }
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(5_000)
+        assertEquals("ink after the list stops", 0, ink(strip))
+        assertEquals(emptyList<Rect>(), exclusions())
+
+        // A finger held on the strip keeps it, with Back kept off around the finger; let go, it stays a moment, then hides.
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.7f))
+            moveBy(Offset(0f, -40.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(300)
+        // The 27 stops share the strip's height evenly: F is the 7th, U the 22nd.
+        val per = ((strip.bottom - strip.top).value - 16f) / 27
+        val fingerY = strip.top.value + 8f + per * 6.5f
+        compose.onRoot().performTouchInput { down(Offset(strip.left.toPx() + 13.dp.toPx(), fingerY.dp.toPx())) }
+        compose.mainClock.advanceTimeBy(3_000)
+        assertTrue("ink while held", ink(strip) > 40)
+        // The strip took the touch: the list is at F, the stop under the finger.
+        assertEquals("F made-up song 1", state.layoutInfo.visibleItemsInfo.first().key)
+        exclusions().single().let { assertTrue("$it holds ${fingerY * px}", it.top <= fingerY * px && fingerY * px <= it.bottom) }
+        compose.onRoot().performTouchInput { moveBy(Offset(0f, (per * 15).dp.toPx())) }
+        compose.mainClock.advanceTimeBy(200)
+        assertEquals("U made-up song 1", state.layoutInfo.visibleItemsInfo.first().key)
+        exclusions().single().let { assertTrue("$it holds ${(fingerY + per * 15) * px}", it.top <= (fingerY + per * 15) * px && (fingerY + per * 15) * px <= it.bottom) }
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(600)
+        assertTrue("ink just after the finger is up", ink(strip) > 40)
+        // Fading out (from 1.2 s after), it is still drawn: it still takes a touch and keeps Back off.
+        compose.mainClock.advanceTimeBy(700)
+        assertTrue("ink while fading", ink(strip) > 0)
+        assertEquals(1, exclusions().size)
+        val fading = opened.size
+        compose.onRoot().performTouchInput {
+            down(Offset(strip.left.toPx() + 13.dp.toPx(), (strip.top.value + 8f + per * 2.5f).dp.toPx()))
+            up()
+        }
+        compose.mainClock.advanceTimeBy(100)
+        assertEquals(fading, opened.size)
+        assertEquals("B made-up song 1", state.layoutInfo.visibleItemsInfo.first().key)
+        compose.mainClock.advanceTimeBy(2_000)
+        assertEquals("ink a while after", 0, ink(strip))
+        assertEquals(emptyList<Rect>(), exclusions())
+        compose.mainClock.autoAdvance = true
+        val before = opened.size
+        compose.onRoot().performTouchInput { click(Offset(strip.left.toPx() + 13.dp.toPx(), 160.dp.toPx())) }
+        compose.runOnIdle { assertEquals(before + 1, opened.size) }
+    }
+
+    @Test
+    fun theStripStaysHiddenWhileAnyOfTheHeaderShowsEvenWhileTheListMoves() {
+        // The owner's r3: near the top of Songs, with the tiles and the header on screen, the strip faded in over them.
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+        val state = LazyListState()
+        backEdges(32.dp)
+        compose.setContent {
+            Shell {
+                val index = remember { listIndex(songs) { IndexKey.Name(it.title) } }
+                SongListFrame(ui, songs, QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }, state = state, index = index) { list ->
+                    item(key = "tiles") { Box(Modifier.fillMaxWidth().height(120.dp).testTag(TILES)) }
+                    item(key = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, sort = "Title") }
+                    songRows(list)
+                }
+            }
+        }
+        compose.waitForIdle()
+        val strip = compose.onNodeWithContentDescription(stripWords).getBoundsInRoot()
+        compose.mainClock.autoAdvance = false
+        // A finger drags the list 60 dp and stays down: the tiles and the header are still on screen, so no strip, and Back
+        // keeps the whole edge.
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            repeat(4) { moveBy(Offset(0f, -20.dp.toPx())) }
+        }
+        compose.mainClock.advanceTimeBy(3_000)
+        assertEquals(0, state.firstVisibleItemIndex)
+        assertTrue(state.firstVisibleItemScrollOffset > 0)
+        val overHeader = pixels(strip)
+        assertEquals(emptyList<Rect>(), exclusions())
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(5_000)
+        assertEquals("pixels the strip changed over the header", 0, overHeader.zip(pixels(strip)).count { it.first != it.second })
+
+        // The header gone, the rows at the top: a drag shows it.
+        compose.runOnIdle { runBlocking { state.scrollToItem(2) } }
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            repeat(4) { moveBy(Offset(0f, -20.dp.toPx())) }
+        }
+        compose.mainClock.advanceTimeBy(3_000)
+        val overRows = pixels(strip)
+        assertEquals(1, exclusions().size)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(5_000)
+        assertTrue("pixels the strip changed over the rows", overRows.zip(pixels(strip)).count { it.first != it.second } > 40)
+
+        // Dragged back down until the header shows again: hidden again while the finger is still moving the list.
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.3f))
+            repeat(8) { moveBy(Offset(0f, 20.dp.toPx())) }
+        }
+        compose.mainClock.advanceTimeBy(3_000)
+        assertTrue("${state.firstVisibleItemIndex}", state.firstVisibleItemIndex < 2)
+        val backOverHeader = pixels(strip)
+        assertEquals(emptyList<Rect>(), exclusions())
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(5_000)
+        assertEquals("pixels the strip changed over the header again", 0, backOverHeader.zip(pixels(strip)).count { it.first != it.second })
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun theStripIsAPanelAtTheScreensEdgeFromTheListsTopToAboveTheBars() {
+        val names = songs.map { it.title }
+        val state = LazyListState()
+        backEdges(32.dp)
+        compose.setContent {
+            Shell {
+                val index = remember { listIndex(names) { IndexKey.Name(it) } }
+                // 100 dp of top bar and tabs, 150 dp of Now bar and dock.
+                IndexedList(index, state, PaddingValues(top = 100.dp, bottom = 150.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(top = 100.dp, bottom = 150.dp)) {
+                        items(names, key = { it }) { name -> NavRow(name, "Made-up artist", lead = {}, trailing = null) {} }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val root = compose.onRoot().getBoundsInRoot()
+        val strip = compose.onNodeWithContentDescription(stripWords).getBoundsInRoot()
+        // Its whole height between the bars, a little in from each, never under them; flush with the screen's edge.
+        assertEquals(100f + 8f, strip.top.value, 1f)
+        assertEquals(root.bottom.value - 150f - 8f, strip.bottom.value, 1f)
+        assertEquals(root.right.value, strip.right.value, 1f)
+
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            repeat(4) { moveBy(Offset(0f, -20.dp.toPx())) }
+        }
+        compose.mainClock.advanceTimeBy(3_000)
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val px = compose.activity.resources.displayMetrics.density
+        fun at(x: Float, y: Float) = image.getPixel((x * px).toInt(), (y * px).toInt())
+        // A panel, not loose letters: its fill runs from its inner side to the screen's edge, down its whole height, and
+        // differs from the list beside it.
+        val panel = at(strip.right.value - 1f, (strip.top.value + strip.bottom.value) / 2)
+        assertTrue("the panel's fill is the list's", panel != at(330f, (strip.top.value + strip.bottom.value) / 2))
+        listOf(0.1f, 0.35f, 0.62f, 0.9f).forEach { f ->
+            val y = strip.top.value + (strip.bottom - strip.top).value * f
+            assertEquals("edge at $f", panel, at(strip.right.value - 1f, y))
+            assertEquals("inner side at $f", panel, at(strip.left.value + 1f, y))
+        }
+        // Rounded on its inner side only: square at the screen's edge.
+        assertEquals("edge corner", panel, at(strip.right.value - 1f, strip.top.value + 1f))
+        assertTrue("inner corner", panel != at(strip.left.value + 1f, strip.top.value + 1f))
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun theHandleIsAThumbOnThePanelAndOnlyItsDragShowsABubbleSayingWhereTheListIs() {
+        // The owner's second r3 shot: loose orange words beside a row's "..." made no sense (fx4).
+        val names = songs.map { it.title }
+        val state = LazyListState()
+        backEdges(32.dp)
+        compose.setContent {
+            Shell {
+                // A list in its own order (a playlist's, or by plays): the handle.
+                val index = remember { listIndex(names) { null } }
+                IndexedList(index, state, PaddingValues(top = 100.dp, bottom = 150.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(top = 100.dp, bottom = 150.dp)) {
+                        items(names, key = { it }) { name -> NavRow(name, "Made-up artist", lead = {}, trailing = null) {} }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            repeat(4) { moveBy(Offset(0f, -20.dp.toPx())) }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        val root = compose.onRoot().getBoundsInRoot()
+        val thumb = compose.onNodeWithContentDescription(handleWords).getBoundsInRoot()
+        // A thumb a finger can take, 48 dp or more each way, at the screen's edge and between the bars.
+        assertTrue("$thumb", (thumb.right - thumb.left).value >= 48f && (thumb.bottom - thumb.top).value >= 48f)
+        assertEquals(root.right.value, thumb.right.value, 1f)
+        assertTrue("$thumb", thumb.top.value >= 107f && thumb.bottom.value <= root.bottom.value - 157f)
+        // Drawn as the strip's panel: a 26 dp pill at the edge, square there, rounded on its inner side.
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val px = compose.activity.resources.displayMetrics.density
+        fun at(x: Float, y: Float) = image.getPixel((x * px).toInt(), (y * px).toInt())
+        val middle = (thumb.top.value + thumb.bottom.value) / 2
+        val panel = at(root.right.value - 1f, middle)
+        assertTrue("the thumb's fill is the list's", panel != at(330f, middle))
+        assertEquals("the thumb's inner side", panel, at(root.right.value - 24f, middle))
+        assertTrue("the thumb's inner corner", panel != at(root.right.value - 25f, middle - 27f))
+        // No words while the list only scrolls.
+        assertEquals(0, compose.onAllNodesWithText("of 312", substring = true).fetchSemanticsNodes().size)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(300)
+        // A finger on the thumb: one bubble, its words in full.
+        compose.onNodeWithContentDescription(handleWords).performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 150.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("${state.firstVisibleItemIndex + 1} of 312").assertExists()
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun aListByDateAddedHasTheThumbAndItsBubbleSaysTheMonthAndYear() {
+        // On r3 its strip said "New" and "'26".
+        val names = songs.map { it.title }
+        val nov = LocalDateTime.of(2026, 11, 15, 12, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+        val mar = LocalDateTime.of(2025, 3, 15, 12, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+        val state = LazyListState()
+        backEdges(32.dp)
+        compose.setContent {
+            Shell {
+                val index = remember { listIndex(names) { IndexKey.Added(if (names.indexOf(it) < 156) nov else mar) } }
+                IndexedList(index, state, PaddingValues(0.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state) {
+                        items(names, key = { it }) { name -> NavRow(name, "Made-up artist", lead = {}, trailing = null) {} }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            moveBy(Offset(0f, -40.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithContentDescription(handleWords).performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 2.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Nov 2026").assertExists()
+        compose.onRoot().performTouchInput { moveBy(Offset(0f, 2_000.dp.toPx())) }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Mar 2025").assertExists()
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun theHandleKeepsOffAPagesHeaderToo() {
+        val names = songs.map { it.title }
+        val state = LazyListState()
+        backEdges(32.dp)
+        compose.setContent {
+            Shell {
+                val index = remember { listIndex(names) { null } }
+                IndexedList(index, state, PaddingValues(0.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state) {
+                        item(key = "hero") { Box(Modifier.fillMaxWidth().height(300.dp)) }
+                        items(names, key = { it }) { name -> NavRow(name, "Made-up artist", lead = {}, trailing = null) {} }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        // The hero still on screen while the list moves: no handle, Back keeps the edge.
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            repeat(4) { moveBy(Offset(0f, -20.dp.toPx())) }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals(0, state.firstVisibleItemIndex)
+        assertEquals(emptyList<Rect>(), exclusions())
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(5_000)
+        // Past it, the handle shows as before.
+        compose.runOnIdle { runBlocking { state.scrollToItem(1) } }
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            repeat(4) { moveBy(Offset(0f, -20.dp.toPx())) }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals(1, exclusions().size)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun theHandleKeepsBackOffItselfAndTakesADragUntilItHasFadedOut() {
+        val names = songs.map { it.title }
+        val state = LazyListState()
+        backEdges(32.dp)
+        compose.setContent {
+            Shell {
+                // A list in its own order: no letters, so the handle.
+                val index = remember { listIndex(names) { null } }
+                IndexedList(index, state, PaddingValues(0.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state) {
+                        items(names, key = { it }) { name -> NavRow(name, "Made-up artist", lead = {}, trailing = null) {} }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(emptyList<Rect>(), exclusions())
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.7f))
+            moveBy(Offset(0f, -40.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(300)
+        val px = compose.activity.resources.displayMetrics.density
+        exclusions().single().let { assertTrue("$it", it.height() <= 68 * px + 1 && it.right.toFloat() == 412f * px) }
+        // 1.5 s after the list stops it starts to fade: still drawn, it keeps Back off and takes a drag.
+        compose.mainClock.advanceTimeBy(1_300)
+        assertEquals(1, exclusions().size)
+        val first = state.firstVisibleItemIndex
+        compose.onNodeWithContentDescription(handleWords).performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 120.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(100)
+        assertTrue("${state.firstVisibleItemIndex} after $first", state.firstVisibleItemIndex > first + 20)
+        compose.mainClock.advanceTimeBy(3_000)
+        assertEquals(emptyList<Rect>(), exclusions())
+        compose.mainClock.autoAdvance = true
+    }
+
+    /** How many pixels inside [bounds] (dp) differ from the list's plain background beside them: 0 when nothing is drawn there. */
+    private fun ink(bounds: DpRect): Int {
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val px = compose.activity.resources.displayMetrics.density
+        val left = (bounds.left.value * px).toInt()
+        val right = minOf((bounds.right.value * px).toInt(), image.width)
+        val top = (bounds.top.value * px).toInt()
+        val bottom = minOf((bounds.bottom.value * px).toInt(), image.height)
+        // Beside the strip, past the rows' words and before their end: the background the rows have.
+        val plain = image.getPixel((330 * px).toInt(), (top + bottom) / 2)
+        var count = 0
+        for (y in top until bottom) for (x in left until right) if (image.getPixel(x, y) != plain) count++
+        return count
+    }
+
+    /** The pixels inside [bounds] (dp) as drawn now, row by row. */
+    private fun pixels(bounds: DpRect): List<Int> {
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val px = compose.activity.resources.displayMetrics.density
+        return ((bounds.top.value * px).toInt() until minOf((bounds.bottom.value * px).toInt(), image.height)).flatMap { y ->
+            ((bounds.left.value * px).toInt() until minOf((bounds.right.value * px).toInt(), image.width)).map { x -> image.getPixel(x, y) }
+        }
+    }
+
+    /** Every part of Back's edge a view of the window has asked the system to leave to the app, in the window's px. */
+    private fun exclusions(): List<Rect> {
+        val found = mutableListOf<Rect>()
+        fun walk(view: View) {
+            found += view.systemGestureExclusionRects
+            if (view is ViewGroup) for (at in 0 until view.childCount) walk(view.getChildAt(at))
+        }
+        compose.runOnIdle { walk(compose.activity.window.decorView) }
+        return found
+    }
+
+    /** Back's gesture edges of a phone with gesture navigation, [edge] each side, drawn edge to edge as KJB is. */
+    private fun backEdges(edge: Dp) = compose.runOnUiThread {
+        compose.activity.enableEdgeToEdge()
+        val decor = compose.activity.window.decorView
+        val px = (edge.value * compose.activity.resources.displayMetrics.density).toInt()
+        decor.setOnApplyWindowInsetsListener { view, insets ->
+            view.onApplyWindowInsets(WindowInsets.Builder(insets).setInsets(WindowInsets.Type.systemGestures(), Insets.of(px, 0, px, 0)).build())
+        }
+        decor.requestApplyInsets()
+    }
+
+    /** The shell's locals a page needs: a navigator, lyrics and messages. */
+    @Composable
+    private fun Shell(content: @Composable () -> Unit) {
+        val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+        val toasts = remember { ToastState() }
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalToasts provides toasts, content = content)
+    }
+
+    private fun lyrics() = LyricsUi(
+        ledger = LedgerState(),
+        timing = PlainTiming.NO_AI,
+        removal = RemovalState(leftOnDisk = { emptySet() }, remove = {}),
+        connected = true,
+        retrying = false,
+        onRetryFailed = {},
+        notWatching = false,
+        onOpenNotificationAccess = {},
+    )
+
+    private fun made(title: String): Song = Song(
+        ref = SongRef("/storage/emulated/0/Music/KJB test/Made up/$title.mp3"),
+        title = title,
+        artist = "Made-up artist",
+        album = "Made up",
+        albumArtist = null,
+        durationMs = 200_000,
+        track = null,
+        disc = null,
+        year = null,
+        genre = null,
+        folder = "Music/KJB test/Made up/",
+        addedAt = null,
+        modifiedAt = null,
+        sizeBytes = 4_000_000,
+        mimeType = "audio/mpeg",
+    )
+
+    private companion object {
+        const val TILES = "tiles"
+    }
+}

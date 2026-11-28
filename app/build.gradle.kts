@@ -190,6 +190,11 @@ android {
         }
     }
 
+    testOptions {
+        // Robolectric reads the app's resources (strings, fonts, drawables) for the screens it draws.
+        unitTests.isIncludeAndroidResources = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -396,6 +401,10 @@ dependencies {
     testImplementation(libs.mockwebserver3)
     // The sound analysis's stand-in models on the laptop (sound/SoundTest.kt).
     testImplementation(libs.onnxruntime.jvm)
+    // Screens drawn and touched on the laptop (ui/IndexStripLayoutTest.kt).
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
 
     androidTestImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.runner)

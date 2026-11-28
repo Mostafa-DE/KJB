@@ -15,12 +15,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
@@ -48,10 +50,10 @@ class IndexStripDeviceTest {
 
     @Composable
     private fun Rows(rows: List<String>, state: LazyListState, letters: Boolean = true) {
-        val index = remember(rows) { listIndex(rows, 0L, ZoneOffset.UTC) { if (letters) IndexKey.Name(it) else null } }
+        val index = remember(rows) { listIndex(rows) { if (letters) IndexKey.Name(it) else null } }
         Box(Modifier.size(360.dp, 640.dp)) {
-            IndexedList(index, state, PaddingValues(0.dp)) { end ->
-                LazyColumn(state = state, contentPadding = PaddingValues(end = end)) {
+            IndexedList(index, state, PaddingValues(0.dp)) {
+                LazyColumn(state = state) {
                     items(rows) { Text(it, Modifier.height(64.dp)) }
                 }
             }
@@ -64,10 +66,13 @@ class IndexStripDeviceTest {
         compose.setContent { Rows(names, state) }
         val strip = compose.onNodeWithContentDescription(context.getString(R.string.index_strip))
         strip.assertIsDisplayed()
+        // At rest the strip is hidden and takes no touch.
         strip.performTouchInput {
             down(Offset(centerX, height - 2f))
             up()
         }
+        compose.runOnIdle { assertEquals(0, state.firstVisibleItemIndex) }
+        touchTheFootWhileShown(strip)
         compose.runOnIdle { assertEquals(names.indexOf("Z made-up song 1"), state.firstVisibleItemIndex) }
     }
 
@@ -95,11 +100,25 @@ class IndexStripDeviceTest {
         }
         val strip = compose.onNodeWithContentDescription(context.getString(R.string.index_strip))
         strip.assertWidthIsEqualTo(26.dp)
+        touchTheFootWhileShown(strip)
+        compose.runOnIdle { assertEquals(names.indexOf("Z made-up song 1"), state.firstVisibleItemIndex) }
+    }
+
+    /** A touch at the strip's foot while it shows: it hides at rest, so the list is dragged a little first. */
+    private fun touchTheFootWhileShown(strip: SemanticsNodeInteraction) {
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(100.dp.toPx(), 300.dp.toPx()))
+            moveBy(Offset(0f, -40.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(100)
         strip.performTouchInput {
             down(Offset(centerX, height - 2f))
             up()
         }
-        compose.runOnIdle { assertEquals(names.indexOf("Z made-up song 1"), state.firstVisibleItemIndex) }
+        compose.mainClock.autoAdvance = true
     }
 
     @Test

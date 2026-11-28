@@ -206,8 +206,8 @@ fun SongListFrame(
     content: LazyListScope.(PageSongs) -> Unit,
 ) {
     SongPageFrame(ui, songs, source, topBar, loaded, sheet) { list, padding ->
-        IndexedList(index, state, padding) { end ->
-            LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), end = end, bottom = padding.calculateBottomPadding() + 16.dp)) {
+        IndexedList(index, state, padding) {
+            LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
                 content(list)
             }
         }

@@ -296,7 +296,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
             val songs = songsTab(library.songs, { ledger.entries[it.path]?.status }, settings, known)
             val sections = sectionsOf(songs, settings, now, ZoneId.systemDefault(), known)
             val heads = sections.filter { it.first != ListSection.None }.mapTo(HashSet()) { it.second }
-            Triple(songs, sections, listIndex(songs, now, ZoneId.systemDefault(), headed = { it in heads }) { songIndexKey(it, settings.songSort, settings) })
+            Triple(songs, sections, listIndex(songs, headed = { it in heads }) { songIndexKey(it, settings.songSort, settings) })
         }
     }
     val songs = listed?.first.orEmpty()
@@ -468,12 +468,12 @@ private fun AlbumsTab(ui: LibraryUi, library: Library, padding: PaddingValues, r
         }
     }
     // "Unknown album" comes after the albums the strip goes by.
-    IndexedList(index, state, padding, after = if (library.unknownAlbum.isEmpty()) 0 else 1) { end ->
+    IndexedList(index, state, padding, after = if (library.unknownAlbum.isEmpty()) 0 else 1) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
             state = state,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding + end, top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp),
+            contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -578,8 +578,8 @@ private fun ArtistsTab(ui: LibraryUi, library: Library, padding: PaddingValues, 
             SortArtists.MOST_SONGS, SortArtists.PLAY_COUNT, SortArtists.LAST_PLAYED -> null
         }
     }
-    IndexedList(index, state, padding) { end ->
-        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), end = end, bottom = padding.calculateBottomPadding() + 16.dp)) {
+    IndexedList(index, state, padding) {
+        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
             recapCard(LibraryTab.ARTISTS)
             huddleFriends(LibraryTab.ARTISTS)
             item(key = "header", contentType = "header") {
@@ -633,8 +633,8 @@ private fun FoldersTab(library: Library, padding: PaddingValues, reselect: Int) 
     val state = rememberLazyListState()
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
-    IndexedList(rememberListIndex(rows) { IndexKey.Name(it.names.first()) }, state, padding) { end ->
-        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), end = end, bottom = padding.calculateBottomPadding() + 16.dp)) {
+    IndexedList(rememberListIndex(rows) { IndexKey.Name(it.names.first()) }, state, padding) {
+        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
             recapCard(LibraryTab.FOLDERS)
             huddleFriends(LibraryTab.FOLDERS)
             item(key = "header", contentType = "header") {
@@ -701,8 +701,8 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
     // New playlist comes after the playlists the strip goes by.
-    IndexedList(rememberListIndex(playlists) { IndexKey.Name(it.name) }, state, padding, after = 1) { end ->
-        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), end = end, bottom = padding.calculateBottomPadding() + 16.dp)) {
+    IndexedList(rememberListIndex(playlists) { IndexKey.Name(it.name) }, state, padding, after = 1) {
+        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
             if (inLibrary) recapCard(LibraryTab.PLAYLISTS)
             if (inLibrary) huddleFriends(LibraryTab.PLAYLISTS)
             item(key = "header", contentType = "header") {
@@ -815,8 +815,8 @@ private fun GenresTab(library: Library, padding: PaddingValues, reselect: Int) {
     val state = rememberLazyListState()
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
-    IndexedList(rememberListIndex(library.genres) { IndexKey.Name(it.name) }, state, padding) { end ->
-        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), end = end, bottom = padding.calculateBottomPadding() + 16.dp)) {
+    IndexedList(rememberListIndex(library.genres) { IndexKey.Name(it.name) }, state, padding) {
+        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
             recapCard(LibraryTab.GENRES)
             huddleFriends(LibraryTab.GENRES)
             item(key = "header", contentType = "header") {

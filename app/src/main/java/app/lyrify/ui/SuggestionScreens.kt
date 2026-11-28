@@ -12,13 +12,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,13 +25,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,6 +48,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
@@ -176,12 +180,13 @@ internal fun weekdayText(day: LocalDate): String =
     DateUtils.formatDateTime(LocalContext.current, day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), DateUtils.FORMAT_SHOW_WEEKDAY)
 
 /**
- * Built for you at the top of Library (KJB 4.2, the approved mockup recap/preview-recap-v1.html, option B): For you, the
- * Weekly mix and On Repeat side by side, each a third of the row so the three fit any phone without scrolling sideways,
- * each always in its own place. A tile opens its list and its Play plays it. For you's Play and Hide (a long press, or
- * TalkBack's action) hide it until tomorrow's mix, the Weekly mix's until the next mix, as For you's card did; before the
- * first mix it counts up to it. On Repeat stays, counting up to its first 5 songs. For you is left out while it is off
- * (its page's menu) or has no mix, the Weekly mix while it is off (Settings > Suggestions) or hidden.
+ * Built for you at the top of Library (KJB 4.2, the approved mockup recap/preview-recap-v1.html, option B; the owner's r3
+ * screenshot for its size): For you, the Weekly mix and On Repeat side by side in a row that scrolls sideways, each tile
+ * [SHELF_TILE] wide from the page's start margin, a tile that is left out leaving no room. A tile opens its list and its
+ * Play plays it. For you's Play and Hide (a long press, or TalkBack's action) hide it until tomorrow's mix, the Weekly
+ * mix's until the next mix, as For you's card did; before the first mix it counts up to it. On Repeat stays, counting up
+ * to its first 5 songs. For you is left out while it is off (its page's menu) or has no mix, the Weekly mix while it is
+ * off (Settings > Suggestions) or hidden.
  */
 @Composable
 internal fun BuiltForYouShelf(ui: LibraryUi) {
@@ -201,34 +206,43 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
     val forYouSource = forYouSource()
     val weeklySource = weeklySource()
     val onRepeatSource = onRepeatSource()
+    // On Library's tabs a sideways finger on the row scrolls it, and turns the tab only at its ends (LocalSidewaysRows).
+    val list = rememberLazyListState()
+    val rows = LocalSidewaysRows.current
+    DisposableEffect(rows, list) { onDispose { rows?.remove(list) } }
     Column {
         ListHeading(stringResource(R.string.lib_built_for_you))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(horizontal = ScreenPadding).fillMaxWidth()) {
+        LazyRow(
+            Modifier.onGloballyPositioned { rows?.set(list, it.boundsInWindow()) },
+            state = list,
+            contentPadding = PaddingValues(horizontal = ScreenPadding),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             if (settings.forYouCard && settings.forYouHiddenUntil?.let { now < it } != true && picks.isNotEmpty()) {
-                val refs = picks.map { it.song.ref }
-                ShelfTile(
-                    stringResource(R.string.suggest_for_you),
-                    R.drawable.ic_explore,
-                    stringResource(R.string.suggest_for_you_tile),
-                    refs,
-                    onOpen = { nav.open(Page.ForYou) },
-                    // Play hides the tile until tomorrow too: its mix is playing (user 2026-11-22).
-                    onPlay = {
-                        playback.play(refs, 0, forYouSource)
-                        scope.launch { store.update { it.copy(suggestions = it.suggestions.hiddenTillTomorrow(ZonedDateTime.now())) } }
-                    },
-                    onHide = {
-                        scope.launch {
-                            store.update { it.copy(suggestions = it.suggestions.hiddenTillTomorrow(ZonedDateTime.now())) }
-                            toasts.show(Toast(resources.getString(R.string.suggest_hidden_till_tomorrow), R.drawable.ic_explore))
-                        }
-                    },
-                )
-            } else {
-                Spacer(Modifier.weight(1f))
+                item(key = "for you", contentType = "tile") {
+                    val refs = picks.map { it.song.ref }
+                    ShelfTile(
+                        stringResource(R.string.suggest_for_you),
+                        R.drawable.ic_explore,
+                        stringResource(R.string.suggest_for_you_tile),
+                        refs,
+                        onOpen = { nav.open(Page.ForYou) },
+                        // Play hides the tile until tomorrow too: its mix is playing (user 2026-11-22).
+                        onPlay = {
+                            playback.play(refs, 0, forYouSource)
+                            scope.launch { store.update { it.copy(suggestions = it.suggestions.hiddenTillTomorrow(ZonedDateTime.now())) } }
+                        },
+                        onHide = {
+                            scope.launch {
+                                store.update { it.copy(suggestions = it.suggestions.hiddenTillTomorrow(ZonedDateTime.now())) }
+                                toasts.show(Toast(resources.getString(R.string.suggest_hidden_till_tomorrow), R.drawable.ic_explore))
+                            }
+                        },
+                    )
+                }
             }
             when (val mix = weekly?.takeIf { settings.weeklyMix && settings.weeklyHiddenUntil?.let { now < it } != true }) {
-                is WeeklyMix.Made -> {
+                is WeeklyMix.Made -> item(key = "weekly mix", contentType = "tile") {
                     val refs = mix.picks.map { it.song.ref }
                     ShelfTile(
                         stringResource(R.string.suggest_weekly),
@@ -253,50 +267,54 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
                         },
                     )
                 }
-                is WeeklyMix.Waiting -> ShelfTile(
-                    stringResource(R.string.suggest_weekly),
-                    R.drawable.ic_calendar_month,
-                    stringResource(R.string.suggest_weekly_first, weekdayText(mix.next)),
-                    emptyList(),
-                    waiting = stringResource(R.string.suggest_of, mix.plays.coerceAtMost(WEEKLY_FIRST_PLAYS), WEEKLY_FIRST_PLAYS),
-                    onOpen = { nav.open(Page.WeeklyMix) },
-                )
-                null -> Spacer(Modifier.weight(1f))
-            }
-            when {
-                repeat == null -> Spacer(Modifier.weight(1f))
-                repeat.ready -> {
-                    val refs = repeat.songs.map { it.song }
+                is WeeklyMix.Waiting -> item(key = "weekly mix", contentType = "tile") {
                     ShelfTile(
-                        stringResource(R.string.suggest_on_repeat),
-                        R.drawable.ic_repeat,
-                        stringResource(R.string.suggest_last_30_days),
-                        refs,
-                        onOpen = { nav.open(Page.OnRepeat) },
-                        onPlay = { playback.play(refs, 0, onRepeatSource) },
+                        stringResource(R.string.suggest_weekly),
+                        R.drawable.ic_calendar_month,
+                        stringResource(R.string.suggest_weekly_first, weekdayText(mix.next)),
+                        emptyList(),
+                        waiting = stringResource(R.string.suggest_of, mix.plays.coerceAtMost(WEEKLY_FIRST_PLAYS), WEEKLY_FIRST_PLAYS),
+                        onOpen = { nav.open(Page.WeeklyMix) },
                     )
                 }
-                else -> ShelfTile(
-                    stringResource(R.string.suggest_on_repeat),
-                    R.drawable.ic_repeat,
-                    stringResource(R.string.suggest_on_repeat_filling),
-                    emptyList(),
-                    waiting = stringResource(R.string.suggest_of, repeat.songs.size, ON_REPEAT_FROM),
-                    onOpen = { nav.open(Page.OnRepeat) },
-                )
+                null -> {}
+            }
+            if (repeat != null) {
+                item(key = "on repeat", contentType = "tile") {
+                    if (repeat.ready) {
+                        val refs = repeat.songs.map { it.song }
+                        ShelfTile(
+                            stringResource(R.string.suggest_on_repeat),
+                            R.drawable.ic_repeat,
+                            stringResource(R.string.suggest_last_30_days),
+                            refs,
+                            onOpen = { nav.open(Page.OnRepeat) },
+                            onPlay = { playback.play(refs, 0, onRepeatSource) },
+                        )
+                    } else {
+                        ShelfTile(
+                            stringResource(R.string.suggest_on_repeat),
+                            R.drawable.ic_repeat,
+                            stringResource(R.string.suggest_on_repeat_filling),
+                            emptyList(),
+                            waiting = stringResource(R.string.suggest_of, repeat.songs.size, ON_REPEAT_FROM),
+                            onOpen = { nav.open(Page.OnRepeat) },
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 /**
- * A tile of Built for you, a third of its row (as an album card, its art fills its width): a 2x2 mosaic of [songs]'
- * covers with [new]'s pill and its Play ([onPlay]) on them, or while the list fills up its icon and [waiting] ("8 of
- * 20") on suggestions' teal; then its [name] after its icon, and its [line]. A tap opens it ([onOpen]); with [onHide] a
- * long press offers Hide, which TalkBack has as an action. One TalkBack stop with its words, its Play another.
+ * A tile of Built for you, [SHELF_TILE] wide: a 2x2 mosaic of [songs]' covers with [new]'s pill and its Play ([onPlay])
+ * on them, or while the list fills up its icon and [waiting] ("8 of 20") on suggestions' teal; then its [name] and its
+ * [line], each on up to two lines so neither is cut at 96 dp. A tap opens it ([onOpen]); with [onHide] a long press
+ * offers Hide, which TalkBack has as an action. One TalkBack stop with its words, its Play another.
  */
 @Composable
-private fun RowScope.ShelfTile(
+private fun LazyItemScope.ShelfTile(
     name: String,
     @DrawableRes icon: Int,
     line: String,
@@ -311,11 +329,11 @@ private fun RowScope.ShelfTile(
     val hide = stringResource(R.string.suggest_hide)
     val words = listOfNotNull(name, stringResource(R.string.suggest_new).takeIf { new }, waiting, line).joinToString(", ")
     var menu by remember { mutableStateOf(false) }
-    Box(Modifier.weight(1f)) {
+    Box(rowMotion(LocalReducedMotion.current).width(SHELF_TILE)) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(18.dp))
                 .combinedClickable(role = Role.Button, onLongClick = onHide?.let { { menu = true } }, onClick = onOpen)
                 .semantics(mergeDescendants = true) {
                     contentDescription = words
@@ -323,17 +341,17 @@ private fun RowScope.ShelfTile(
                 }
                 .padding(bottom = 8.dp),
         ) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
+            Box {
                 if (waiting == null) {
-                    MosaicTile(songs, size = maxWidth, corner = 20.dp)
+                    MosaicTile(songs, size = SHELF_TILE, corner = 16.dp)
                 } else {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                        modifier = Modifier.size(maxWidth).clip(RoundedCornerShape(20.dp)).background(brand.suggestionContainer).clearAndSetSemantics {},
+                        modifier = Modifier.size(SHELF_TILE).clip(RoundedCornerShape(16.dp)).background(brand.suggestionContainer).clearAndSetSemantics {},
                     ) {
-                        Icon(painterResource(icon), contentDescription = null, tint = brand.suggestion, modifier = Modifier.size(28.dp))
-                        // Two lines at the largest font on a narrow phone, where "20 of 20" is wider than the tile.
+                        Icon(painterResource(icon), contentDescription = null, tint = brand.suggestion, modifier = Modifier.size(24.dp))
+                        // Two lines at the largest font, where "20 of 20" is wider than the tile.
                         Text(waiting, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = brand.suggestion, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -348,22 +366,20 @@ private fun RowScope.ShelfTile(
                     )
                 }
                 if (onPlay != null) {
+                    // 36 dp drawn; Compose widens its touch to 48 dp, which the 6 dp around it in the corner holds.
                     RoundButton(
                         R.drawable.ic_play_arrow_fill,
                         stringResource(R.string.insights_play_song, name),
                         modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
-                        size = 40.dp,
-                        iconSize = 22.dp,
+                        size = 36.dp,
+                        iconSize = 20.dp,
                         container = brand.suggestion,
                         tint = brand.suggestionContainer,
                         onClick = onPlay,
                     )
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 8.dp).clearAndSetSemantics {}) {
-                Icon(painterResource(icon), contentDescription = null, tint = brand.suggestion, modifier = Modifier.size(16.dp))
-                Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp).clearAndSetSemantics {})
             Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
         }
         LyrifyMenu(expanded = menu, onDismiss = { menu = false }) {
@@ -374,6 +390,9 @@ private fun RowScope.ShelfTile(
         }
     }
 }
+
+/** A Built for you tile's width and its art's side (the owner's r3 feedback: smaller tiles, side by side). */
+private val SHELF_TILE = 96.dp
 
 /**
  * For you's tile hidden until the next day's mix ([SuggestionSettings.forYouHiddenUntil]: the next midnight in [now]'s
