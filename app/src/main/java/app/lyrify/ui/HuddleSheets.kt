@@ -441,7 +441,10 @@ private fun ReceivedSheet(
                 song.artist?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.weight(1f, fill = false)) }
                 SongLength(song.durationMs)
             }
-            if (match != null) HaveChip(if (match is Match.Maybe && said[0] == false) Match.Missing else match, Modifier.align(Alignment.CenterHorizontally))
+            // Its file's words on the chip, not Not in your library, while it comes, once saved, or why it cannot come (fx8).
+            if (match != null || arriving != null) {
+                HaveChip(if (match is Match.Maybe && said[0] == false) Match.Missing else match, Modifier.align(Alignment.CenterHorizontally), file = arriving?.let { it.stage to copyWords(CopyState.File(it), from, wifiOnly) })
+            }
             when {
                 match is Match.Maybe && unsure -> Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -454,7 +457,8 @@ private fun ReceivedSheet(
                         Text(localSong(match.song), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                arriving != null -> Text(copyWords(CopyState.File(arriving), from, wifiOnly), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                // Said on the chip.
+                arriving != null -> Unit
                 match != null && match !is Match.Found && copy != null -> Text(copyWords(copy, from, wifiOnly), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 match != null && match !is Match.Found && answerable -> Text(stringResource(R.string.huddle_missing, from), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }

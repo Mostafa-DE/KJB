@@ -357,14 +357,15 @@ class SettingsStoreTest {
     }
 
     @Test
-    fun `a version 3 settings file on the phone reads Long songs, and is written back as version 4`() = runBlocking {
+    fun `a version 3 settings file on the phone reads Long songs, and is written back as this version`() = runBlocking {
         val file = settingsFile("""{"version":3,"playback":{"rememberPlace":"ALL_SONGS","skipBackSeconds":15}}""")
         val store = store(file)
 
         assertEquals(PlaybackSettings(rememberPlace = RememberPlace.LONG_SONGS, skipBackSeconds = 15), store.data.first().playback)
-        // The next change stores version 4, where All songs is a choice again.
+        // The next change stores this version (from version 4), where All songs is a choice again. Changed on purpose (fx8):
+        // version 5 since "Send the song file too" turned on.
         store.updateData { it.copy(playback = it.playback.copy(rememberPlace = RememberPlace.ALL_SONGS)) }
-        assertTrue(file.readText().contains(""""version":4"""))
+        assertTrue(file.readText().contains(""""version":${SettingsJson.VERSION}"""))
         assertEquals(RememberPlace.ALL_SONGS, SettingsJson.decode(file.readText())?.playback?.rememberPlace)
     }
 

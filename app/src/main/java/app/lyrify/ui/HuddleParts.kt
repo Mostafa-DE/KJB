@@ -438,22 +438,27 @@ internal fun NewMark() {
     )
 }
 
-/** Whether a friend's song is here: in your library (teal, as suggestions'), maybe, or not (coral). [some]: "3 of 12" for a list. */
+/**
+ * Whether a friend's song is here: in your library (teal, as suggestions'), maybe, or not (coral). [some]: "3 of 12" for a
+ * list. [file]: the song's own file and its words ([copyWords]), said instead of Not in your library: on its way or saved
+ * (as maybe), or not to be had (coral).
+ */
 @Composable
 internal fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<Int, Int>? = null, file: Pair<FileStage, String>? = null) {
     val brand = LocalBrandColors.current
     val colors = MaterialTheme.colorScheme
-    val have = haveOf(match, some)
+    val have = haveOf(match, some, file?.first)
     val (ground, ink, icon) = when (have) {
         Have.ALL -> Triple(brand.suggestionContainer, brand.suggestion, R.drawable.ic_check)
         Have.SOME, Have.MAYBE -> Triple(colors.surfaceContainerHighest, colors.onSurface, R.drawable.ic_help)
-        Have.NONE, Have.COMING, Have.LOST -> Triple(brand.highlightContainer, brand.onHighlightContainer, R.drawable.ic_close)
+        Have.COMING -> Triple(colors.surfaceContainerHighest, colors.onSurface, R.drawable.ic_download)
+        Have.NONE, Have.LOST -> Triple(brand.highlightContainer, brand.onHighlightContainer, R.drawable.ic_close)
     }
     @StringRes val words = when (have) {
         Have.ALL -> R.string.huddle_found
-        Have.SOME -> null
+        Have.SOME, Have.COMING, Have.LOST -> null
         Have.MAYBE -> R.string.huddle_maybe
-        Have.NONE, Have.COMING, Have.LOST -> R.string.huddle_not_found
+        Have.NONE -> R.string.huddle_not_found
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -462,7 +467,7 @@ internal fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<I
     ) {
         Icon(painterResource(icon), contentDescription = null, tint = ink, modifier = Modifier.size(14.dp))
         Text(
-            words?.let { stringResource(it) } ?: stringResource(R.string.huddle_found_some, some?.first ?: 0, some?.second ?: 0),
+            words?.let { stringResource(it) } ?: file?.second ?: stringResource(R.string.huddle_found_some, some?.first ?: 0, some?.second ?: 0),
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
             color = ink,
             maxLines = 1,

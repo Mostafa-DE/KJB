@@ -297,7 +297,7 @@
     <string name="huddle_file_wifi">Waiting for Wi-Fi to get the song file</string>
     <!-- "Getting the song file: 42%". -->
     <string name="huddle_file_getting">Getting the song file: %1$d%%</string>
-    <string name="huddle_file_saved">Saved in your kjb folder</string>
+    <string name="huddle_file_saved">Saved, adding to your library</string>
     <string name="huddle_file_expired">This song expired</string>
     <string name="huddle_file_ask_again">Ask %1$s to send it again</string>
     <string name="huddle_file_asked">Asked %1$s to send it again</string>
