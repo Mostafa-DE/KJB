@@ -170,10 +170,12 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
             Text(stringResource(R.string.huddle_name_text), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         LyrifyField(note, { note = it.take(Messages.NOTE_MAX) }, Modifier.fillMaxWidth(), label = stringResource(R.string.huddle_note))
-        // A song's own file, to friends whose KJB takes one (spec 3.1).
+        // A song's own file, to friends whose KJB takes one (spec 3.1); one before 4.2 gets the card alone, and says so
+        // (fx8), the switch shown or not.
         val fileable = kind == CardKind.SONG && songs.size == 1 && friends.any { it.level >= Messages.LEVEL }
         val tooBig = first.sizeBytes > Messages.FILE_MAX_BYTES
-        val withFile = fileable && !tooBig && settings.huddle.sendFile
+        val sendsFile = kind == CardKind.SONG && songs.size == 1 && !tooBig && settings.huddle.sendFile
+        val withFile = fileable && sendsFile
         if (fileable) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
@@ -204,7 +206,7 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
             friends.forEach { friend ->
                 NavRow(
                     title = friend.shownName,
-                    sub = null,
+                    sub = if (withoutFile(friend, sendsFile)) stringResource(R.string.camp_invite_old) else null,
                     description = stringResource(R.string.huddle_send_to, friend.shownName),
                     lead = { FriendFace(friend.shownName, friendColor(friend.id), 44.dp) },
                     trailing = { Icon(painterResource(R.drawable.ic_send), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
@@ -215,7 +217,7 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
                         onDismiss()
                         lifecycle.launch {
                             if (!named()) return@launch
-                            val toast = Toast(resources.getString(R.string.huddle_sent, friend.shownName), R.drawable.ic_send, action = resources.getString(R.string.player_undo))
+                            val toast = Toast(resources.getString(if (withoutFile(friend, sendsFile)) R.string.huddle_sent_no_file else R.string.huddle_sent, friend.shownName), R.drawable.ic_send, action = resources.getString(R.string.player_undo))
                             if (withFile && friend.level >= Messages.LEVEL) {
                                 // Nothing goes until the toast is gone: Undo sends nothing.
                                 if (toasts.show(toast)) return@launch
