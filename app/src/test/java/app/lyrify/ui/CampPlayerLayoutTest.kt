@@ -19,6 +19,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onFirst
@@ -129,6 +132,34 @@ class CampPlayerLayoutTest {
         // Six guests: four faces and "+2"; TalkBack hears every name.
         val stack = compose.onNodeWithTag(CAMP_FACES_TAG).fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString()
         for (name in names) assertTrue("$name in \"$stack\"", name in stack)
+    }
+
+    @Test
+    fun theCampBarShowsWhoCanChangeSongsWholeOrNotAtAll() {
+        // The lead on r3: "Only you can c..." cut mid-word reads worse than no phrase; TalkBack and Camp settings keep it.
+        var shown by mutableStateOf(360.dp to 6)
+        var full = 0f
+        compose.setContent {
+            Shell(1f) {
+                val who = compose.activity.getString(R.string.camp_control_you)
+                full = rememberTextMeasurer().measure(who, MaterialTheme.typography.bodySmall).size.width.toFloat()
+                val (width, guests) = shown
+                key(shown) {
+                    Box(Modifier.width(width)) {
+                        CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(guests + 1, "Aya".takeIf { guests == 1 }), who, "", faces(guests), onClose = {}, onSettings = {})
+                    }
+                }
+            }
+        }
+        for (each in listOf(360.dp to 6, 360.dp to 1, 600.dp to 1)) {
+            shown = each
+            compose.waitForIdle()
+            val words = compose.onAllNodesWithTag(CAMP_WHO_TAG, useUnmergedTree = true).fetchSemanticsNodes()
+            for (node in words) assertEquals("the phrase at $each is whole", full, node.size.width.toFloat(), 1f)
+            if (each.first == 600.dp) assertEquals("room for it at 600 dp", 1, words.size)
+        }
+        // TalkBack hears it whichever way.
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_control_you), substring = true).assertExists()
     }
 
     @Test

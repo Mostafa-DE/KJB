@@ -722,6 +722,9 @@ internal fun CampHost() {
     CampAnswerSheets(view)
 }
 
+/** The header's who-can-change-songs words, for the tests (fx5). */
+const val CAMP_WHO_TAG: String = "camp who"
+
 /** The faces row's tag, for the device tests (CampScreenDeviceTest). */
 const val CAMP_FACES_TAG: String = "camp faces"
 
