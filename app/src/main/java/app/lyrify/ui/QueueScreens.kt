@@ -676,8 +676,8 @@ private fun OneQueuePage(id: String) {
     val library by connection.library.collectAsStateWithLifecycle()
     val toasts = LocalToasts.current
     val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
-    // A removed song's message in the activity's scope, as the Queues page's, so it and its Undo outlive this page.
+    // Messages with Undo (a removed song's, a suggestion's Not now or Never) in the activity's scope, as the Queues page's,
+    // so they and their Undo outlive this page.
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     val suggestions = rememberSuggestions()
     // Deleted here: the page keeps drawing it while it leaves.
@@ -767,7 +767,7 @@ private fun OneQueuePage(id: String) {
                     }
                 }
                 queueSongs(queue, playing, library, names, connection, reorder, pageSurface, onOpen = nav::open, onHold = { song, never, taken ->
-                    scope.launch { toasts.hold(context, suggestions, song, never, taken) }
+                    lifecycle.launch { toasts.hold(context, suggestions, song, never, taken) }
                 }, onRemoved = { undo ->
                     lifecycle.launch { if (toasts.show(Toast(resources.getString(R.string.queue_removed), R.drawable.ic_playlist_remove, action = undo?.let { resources.getString(R.string.player_undo) }))) undo?.undo() }
                 })
@@ -951,8 +951,8 @@ fun QueueSheet(onClose: () -> Unit) {
     val library by connection.library.collectAsStateWithLifecycle()
     val toasts = LocalToasts.current
     val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
-    // A removed song's message in the activity's scope, as the Queues page's, so it and its Undo outlive the sheet.
+    // Messages with Undo (a removed song's, a suggestion's Not now or Never) in the activity's scope, as the Queues page's,
+    // so they and their Undo outlive the sheet.
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     val suggestions = rememberSuggestions()
     val colors = MaterialTheme.colorScheme
@@ -991,7 +991,7 @@ fun QueueSheet(onClose: () -> Unit) {
                 }
             }
             queueSongs(queue, playing = true, library, names, connection, reorder, sheetSurface, onOpen = open, onHold = { song, never, taken ->
-                scope.launch { toasts.hold(context, suggestions, song, never, taken) }
+                lifecycle.launch { toasts.hold(context, suggestions, song, never, taken) }
             }, onRemoved = { undo ->
                 lifecycle.launch { if (toasts.show(Toast(resources.getString(R.string.queue_removed), R.drawable.ic_playlist_remove, action = undo?.let { resources.getString(R.string.player_undo) }))) undo?.undo() }
             })
@@ -1352,7 +1352,7 @@ private fun QueueSongRow(
                     // A suggestion's own choices first: Not now and Never take it out of the queue too, Undo puts it back.
                     if (item.suggested != null && song != null) {
                         // The song playing plays on; one still to come leaves the queue (the row and its scope with it, so
-                        // the choice and its Undo finish on the page's scope, [onHold]).
+                        // the choice and its Undo finish on the activity's scope, [onHold]).
                         val hold = { never: Boolean ->
                             menu = false
                             onHold(item.song, never, if (here) null else connection.remove(queue.id, item.uid))
