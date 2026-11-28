@@ -69,7 +69,7 @@
     <string name="huddle_send_to">Send to %1$s</string>
     <string name="huddle_note">Add a note</string>
     <string name="huddle_sent">Sent to %1$s</string>
-    <string name="huddle_sent_no_file">Sent to %1$s without the file</string>
+    <string name="huddle_sent_no_file">Sent to %1$s, no file</string>
     <string name="huddle_invite_gets_it">They get it when they open your link</string>
     <!-- "Paper Lantern by Kit Calloway". -->
     <string name="huddle_song_by">%1$s by %2$s</string>

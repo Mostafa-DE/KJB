@@ -605,7 +605,7 @@ class HuddleScreenTest {
         assertTrue(sheet.contains("sub = if (withoutFile(friend, sendsFile)) stringResource(R.string.camp_invite_old) else null,"))
         assertTrue(sheet.contains("resources.getString(if (withoutFile(friend, sendsFile)) R.string.huddle_sent_no_file else R.string.huddle_sent, friend.shownName)"))
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
-        assertTrue(strings.contains("""<string name="huddle_sent_no_file">Sent to %1${'$'}s without the file</string>"""))
+        assertTrue(strings.contains("""<string name="huddle_sent_no_file">Sent to %1${'$'}s, no file</string>"""))
     }
 
     @Test

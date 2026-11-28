@@ -472,8 +472,9 @@ internal fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<I
             words?.let { stringResource(it) } ?: file?.second ?: stringResource(R.string.huddle_found_some, some?.first ?: 0, some?.second ?: 0),
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
             color = ink,
-            // A file's words are longer: whole on two lines at a large font (360 dp, font 1.5).
-            maxLines = if (file == null) 1 else 2,
+            // A file's words are longer: whole on as many lines as they take at a large font (360 dp, font 1.5; a postcard's
+            // narrow column takes three).
+            maxLines = if (file == null) 1 else Int.MAX_VALUE,
             overflow = TextOverflow.Ellipsis,
         )
     }
