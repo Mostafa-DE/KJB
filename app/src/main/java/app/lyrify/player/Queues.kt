@@ -82,7 +82,10 @@ data class Deleted(val book: QueueBook, val queue: Queue, val saved: Boolean, va
 /** Queues deleted together (Clear all, Delete or Keep selected), each with what its Undo needs, in the order they went. */
 data class Cleared(val book: QueueBook, val gone: List<Deleted>)
 
-/** [item] left queue [queueId] from [at]; [queueGone] when it was the last one and the queue went with it. */
+/**
+ * [item] left queue [queueId] from [at], and from [unshuffledAt] of its order before Shuffle while it was shuffled;
+ * [queueGone] when it was the last one and the queue went with it.
+ */
 data class Removed(val book: QueueBook, val queueId: String, val item: QueueItem, val at: Int, val queueGone: Boolean, val unshuffledAt: Int? = null)
 
 /**
@@ -245,16 +248,25 @@ data class QueueBook(
             it.copy(items = items, index = index, positionMs = if (current) 0 else it.positionMs, unshuffled = it.unshuffled?.minus(uid))
         }
         val moved = if (current && queueId == currentId) book.copy(jumps = jumps + 1) else book
-        return Removed(moved, queueId, item, at, queueGone = false)
+        return Removed(moved, queueId, item, at, queueGone = false, unshuffledAt = queue.unshuffled?.indexOf(uid)?.takeIf { it >= 0 })
     }
 
-    /** Undo of a remove: [item] back at [at]; the song current since stays current. */
+    /**
+     * Undo of a remove: [item] back at [at], and while the queue is shuffled at [unshuffledAt] of the order Shuffle off
+     * restores ([Removed.unshuffledAt]); the song current since stays current.
+     */
     fun putBack(queueId: String, item: QueueItem, at: Int, unshuffledAt: Int? = null): QueueBook {
         val queue = queue(queueId) ?: return this
         if (queue.items.any { it.uid == item.uid }) return this
         val place = at.coerceIn(0, queue.items.size)
         val items = queue.items.take(place) + item + queue.items.drop(place)
-        return edit(queueId) { it.copy(items = items, index = if (place <= it.index) it.index + 1 else it.index) }
+        return edit(queueId) {
+            it.copy(
+                items = items,
+                index = if (place <= it.index) it.index + 1 else it.index,
+                unshuffled = it.unshuffled?.let { order -> if (unshuffledAt == null) order else order.toMutableList().apply { add(unshuffledAt.coerceIn(0, size), item.uid) } },
+            )
+        }
     }
 
     /** Undo of Play next: the songs as they were [before]; the song current since stays current. */
