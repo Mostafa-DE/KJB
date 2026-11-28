@@ -313,6 +313,8 @@ data class CampView(
     val hostAway: Boolean = false,
     val filling: Boolean = false,
     val addedBy: Map<String, String> = emptyMap(),
+    val keep: Boolean? = null,
+    val temporary: Set<String> = emptySet(),
 ) {
     /** This phone's player follows the Camp's shared timeline ([CampFollower]): a member listening, or a host on a handed-over timeline it is not away from. */
     val follows: Boolean get() = phase == CampPhase.LISTENING || phase == CampPhase.HOSTING && !ownQueue && away == null
@@ -413,6 +415,7 @@ class Camp(
     private val ticks: () -> Long = System::nanoTime,
     private val random: SecureRandom = SecureRandom(),
     private val log: (String) -> Unit = {},
+    private val keeps: suspend () -> Boolean = { true },
 ) : HuddleFeatures {
     private val _view = MutableStateFlow(CampView())
     val view: StateFlow<CampView> = _view.asStateFlow()
@@ -485,6 +488,8 @@ class Camp(
         }
         changed()
     }
+
+    fun keep(on: Boolean) = Unit
 
     /** The player while it runs, null once it stops: what a Camp reads and steers. */
     fun attach(player: CampPlayer?) {

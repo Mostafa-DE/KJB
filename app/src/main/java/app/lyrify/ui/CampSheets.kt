@@ -191,6 +191,9 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 playing = state?.playing != false,
                 rules = CampSettings(state?.control ?: read.camp.control, state?.membersAdd ?: read.camp.membersAdd, state?.autoSend ?: read.camp.autoSend),
                 lateMs = read.camp.lateMs[output.id] ?: 0,
+                keep = true,
+                hostName = host,
+                onKeep = {},
                 onRules = { rules ->
                     scope.launch {
                         camp.changeRules(rules)
@@ -391,7 +394,10 @@ internal fun CampSettingsSheet(
     playing: Boolean,
     rules: CampSettings,
     lateMs: Int,
+    keep: Boolean,
+    hostName: String,
     onRules: (CampSettings) -> Unit,
+    onKeep: (Boolean) -> Unit,
     onLate: (Int) -> Unit,
     onPauseAll: (Boolean) -> Unit,
     onLeave: () -> Unit,
@@ -451,8 +457,6 @@ internal fun CampSettingsSheet(
                 LyrifyButton(stringResource(R.string.camp_end_camp), onClick = onEnd, modifier = Modifier.weight(1f), kind = ButtonKind.DESTRUCTIVE, icon = R.drawable.ic_stop_circle)
             }
         } else {
-            // What happens to the host's songs on this phone (fx5), as the first Camp's note said.
-            Text(stringResource(R.string.camp_download_text), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             LyrifyButton(stringResource(R.string.camp_leave_camp), onClick = onLeave, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_logout)
         }
     }
@@ -633,27 +637,6 @@ internal fun CampAnswerSheets(view: CampView) {
     val resources = LocalResources.current
     val toasts = LocalToasts.current
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
-    if (campJoinNote(view, settings?.huddle?.joinNoteSeen ?: true)) {
-        val seen = { lifecycle.launch { store.update { it.copy(huddle = it.huddle.copy(joinNoteSeen = true)) } } }
-        ConfirmDialog(
-            title = stringResource(R.string.camp_download_title),
-            text = stringResource(R.string.camp_download_text),
-            confirm = stringResource(R.string.camp_download_ok),
-            dismiss = stringResource(R.string.camp_leave),
-            icon = R.drawable.ic_download,
-            destructive = false,
-            onConfirm = { seen() },
-            onDismiss = { seen() },
-            onDismissButton = {
-                seen()
-                lifecycle.launch {
-                    camp.leave()
-                    toasts.show(Toast(resources.getString(R.string.camp_left), R.drawable.ic_logout))
-                }
-            },
-        )
-        return
-    }
     val context = LocalContext.current
     val nav = LocalNavigator.current
     val scope = rememberCoroutineScope()

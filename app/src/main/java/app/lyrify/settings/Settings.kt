@@ -410,14 +410,18 @@ data class SuggestionSettings(
 
 /**
  * A Camp's host defaults (spec 2.2), kept for the next Camp: who controls ([control]), whether members add songs
- * ([membersAdd]), and "Send songs members don't have" ([autoSend]). [lateMs]: "My speaker is late" per output (spec 2.4,
- * by [app.lyrify.audio.OutputKey.id]), in [LATE_MS]'s steps; an output not listed is 0.
+ * ([membersAdd]), "Send songs members don't have" ([autoSend]) and "Friends can keep the songs" ([membersKeep], fx14: off,
+ * they get temporary copies). [lateMs]: "My speaker is late" per output (spec 2.4, by [app.lyrify.audio.OutputKey.id]), in
+ * [LATE_MS]'s steps; an output not listed is 0. [keep]: this phone's last answer as a guest to "Keep this Camp's songs on
+ * your phone?", the next join's default (fx14).
  */
 data class CampSettings(
     val control: CampControl = CampControl.HOST,
     val membersAdd: Boolean = false,
     val autoSend: Boolean = true,
+    val membersKeep: Boolean = true,
     val lateMs: Map<String, Int> = emptyMap(),
+    val keep: Boolean = true,
 ) {
     companion object {
         /** "My speaker is late": 0 to 500 ms in 10 ms steps. */

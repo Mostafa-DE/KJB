@@ -130,6 +130,8 @@ sealed interface CampSync {
     /** The song playing only streams, never saved, on a phone almost full (fx12): "Not saved, no room". */
     data object Streaming : CampSync
 
+    data object Temporary : CampSync
+
     data object Filling : CampSync
 }
 
@@ -155,7 +157,7 @@ fun campControlWords(control: CampControl?, hosting: Boolean): Int = when {
  * The sync pill for [view]: [missing], the Camp's song playing now is not on this phone yet; [streams], it only streams
  * on a phone almost full ([SongFiles.streaming]), so nothing is downloaded to wait for.
  */
-fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boolean = false): CampSync = when {
+fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boolean = false, temporary: Boolean = false): CampSync = when {
     view.phase == CampPhase.JOINING -> CampSync.Joining
     view.away == StepOut.PAUSED -> CampSync.PausedHere
     view.state?.playing == false -> CampSync.PausedForEveryone
@@ -279,18 +281,14 @@ fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef?
  * disk, or [streaming] only on a phone almost full). Each whole in the one-line toast at 360 dp and font 1.5 (fx12).
  */
 @StringRes
-fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streaming: Map<String, String>): Int = when (incoming[playing.path.substringAfter("://")]?.stage) {
+fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streaming: Map<String, String>, view: CampView = CampView()): Int = when (incoming[playing.path.substringAfter("://")]?.stage) {
     FileStage.FAILED -> R.string.huddle_file_failed
     FileStage.EXPIRED -> R.string.huddle_file_expired
     FileStage.NO_ROOM -> R.string.camp_not_saved_room
     else -> if (playing.path.substringAfter("://") in streaming) R.string.camp_not_saved_room else R.string.camp_wait_download
 }
 
-/**
- * "Camp songs download to your phone", once ([seen]: Huddle's `joinNoteSeen`): to a member joining or listening, from the
- * card's Join and the notification's alike (fx5). A host's own songs play from its phone.
- */
-fun campJoinNote(view: CampView, seen: Boolean): Boolean = !seen && (view.phase == CampPhase.JOINING || view.phase == CampPhase.LISTENING)
+fun campKeepAsk(view: CampView): Boolean = false
 
 // In the composition
 
@@ -474,10 +472,11 @@ internal fun SyncPill(sync: CampSync, hostName: String) {
         CampSync.Getting -> stringResource(R.string.camp_sync_getting, hostName)
         CampSync.Filling -> stringResource(R.string.camp_sync_filling)
         CampSync.Streaming -> stringResource(R.string.camp_sync_streaming)
+        CampSync.Temporary -> stringResource(R.string.camp_sync_temporary)
     }
     val ink = when (sync) {
         is CampSync.Live, CampSync.InSync -> SyncGreen
-        CampSync.Joining, CampSync.Getting, CampSync.Filling, CampSync.Weak, CampSync.Streaming -> SyncAmber
+        CampSync.Joining, CampSync.Getting, CampSync.Filling, CampSync.Weak, CampSync.Streaming, CampSync.Temporary -> SyncAmber
         CampSync.PausedHere, CampSync.PausedForEveryone, CampSync.Waiting -> BrandLilac.copy(alpha = 0.8f)
     }
     Row(

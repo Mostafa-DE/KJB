@@ -235,6 +235,20 @@ class CampTest {
         assertEquals(CampStep(play = bellCopy, seekTo = 100 + 120, done = "h-lantern"), follower.step(state(positionMs = 0), SERVER + 201_100, 0, at(null, 0, playing = false), copies::get) { _, _ -> null })
     }
 
+    @Test
+    fun `a Camp song whose file fails or expires mid-song is filled in, so its pill says Filling in and never stays on Getting`() {
+        // fx14: fx12's renders showed "Getting Kit's copy" over a failed file, as their harness sets no filling. In the app
+        // a file that fails or expires leaves nothing playable (SongFiles drops it), so the next step fills in; the pill
+        // puts Filling in before Getting (CampScreen.kt campSync).
+        val follower = CampFollower { 0 }
+        val stream = SongRef("kjbfile://" + "f".repeat(22))
+        val copies = mutableMapOf("h-lantern" to stream)
+        assertEquals(CampStep(play = stream, seekTo = 1_000 + 120, next = null), follower.step(state(), SERVER + 1_000, 0, at(null, 0), copies::get) { _, _ -> fillerSong })
+        copies.remove("h-lantern")
+        assertEquals(CampStep(play = fillerSong, seekTo = 0, filling = true), follower.step(state(), SERVER + 90_000, 0, at(stream.path, 90_000), copies::get) { _, _ -> fillerSong })
+        assertEquals("and with no filler, silence, still filling in", CampStep(playing = false, filling = true), CampFollower { 0 }.step(state(), SERVER + 90_000, 0, at(stream.path, 90_000), { null }) { _, _ -> null })
+    }
+
     // The machines, on phones joined by a fake Huddle
 
     private class Sent(val from: String, val to: String, val wake: Boolean, val message: Message)
@@ -346,6 +360,9 @@ class CampTest {
     /** Phones that are each other's friends, at level 2 unless named in [old]; [phoneOffsetMs] apart on their monotonic clocks. */
     private inner class Net(private val scope: TestScope, names: List<String>, old: Set<String> = emptySet()) {
         val sent = mutableListOf<Sent>()
+
+        /** Each phone's last answer to "Keep this Camp's songs on your phone?" (Keep unless set). */
+        val keeps = mutableMapOf<String, Boolean>()
         val phones: Map<String, Phone> = names.withIndex().associate { (i, name) ->
             val me = HuddleState(name = name, self = "s-$name", friends = names.filter { it != name }.map { friendOf(it, if (it in old) 1 else 2) })
             val ticks = { (scope.currentTime + i * 7_000_000L) * 1_000_000 }
@@ -356,7 +373,7 @@ class CampTest {
                 sent += Sent(name, to, wake, message)
                 scope.launch { phones.getValue(to).let { phone -> if (phone.link.online) phone.camp.received(phone.state.friends.first { it.id == "f-$name" }, message) } }
             }
-            val camp = Camp(link, files, scope.backgroundScope, ticks)
+            val camp = Camp(link, files, scope.backgroundScope, ticks, keeps = { keeps[name] ?: true })
             val player = FakePlayer { scope.currentTime }
             camp.attach(player)
             name to Phone(name, me, camp, player, files, link).also { phone -> scope.backgroundScope.launch { camp.said.collect { phone.said += it } } }
@@ -686,6 +703,81 @@ class CampTest {
         assertEquals(SongRef("kjbfile://" + "g".repeat(22)), step.play)
         val later = follower.step(kit.view.state!!, kit.camp.serverNow()!! + 200_000, 0, at(step.play!!.path, 200_000), copyOf) { _, _ -> null }
         assertEquals("h-lantern", later.done)
+    }
+
+    private fun share(file: SongFile) = Message.Share("card-${file.fileId}", 1, Card(CardKind.SONG, listOf(lantern), file = file))
+
+    @Test
+    fun `with Friends can keep the songs on a member keeps the songs sent, off they come as temporary copies, from the next song`() = runTest {
+        // fx14: the host's choice, on at first; a change while the Camp runs reaches the members with the next state and
+        // applies to the next song that comes.
+        val net = camped(members = listOf("kit"))
+        val host = net["wren"]
+        val kit = net["kit"]
+        val file = SongFile("h-lantern", "flac", "f".repeat(22), "files.example", 30_000_000, 30, 1, campId = camp(net))
+        assertTrue(host.view.state!!.membersKeep)
+        kit.camp.received(friendOf("wren"), share(file))
+        host.camp.changeRules(CampSettings(membersKeep = false))
+        assertFalse("the host's Camp screen shows it at once", host.view.state!!.membersKeep)
+        advanceTimeBy(200)
+        assertFalse(net.states("kit").last().membersKeep)
+        assertFalse(kit.view.state!!.membersKeep)
+        kit.camp.keep(true)
+        kit.camp.received(friendOf("wren"), share(file.copy(hash = "h-bell", fileId = "g".repeat(22))))
+        assertEquals("kept, then temporary whatever the member answered, on a disk with room", listOf(true, false), kit.files.fetched.map { it.second })
+        assertEquals(setOf("h-bell"), kit.view.temporary)
+        // The host keeps a member's song it lacks as it always did: the choice is about the host's songs on friends' phones.
+        host.camp.received(friendOf("kit"), share(file.copy(hash = "h-moss", fileId = "m".repeat(22))))
+        assertEquals(listOf(true), host.files.fetched.map { it.second })
+        assertTrue(host.view.temporary.isEmpty())
+        // On again: the next song is kept.
+        host.camp.changeRules(CampSettings(membersKeep = true))
+        advanceTimeBy(200)
+        kit.camp.received(friendOf("wren"), share(file.copy(hash = "h-ferry", fileId = "n".repeat(22))))
+        assertEquals(listOf(true, false, true), kit.files.fetched.map { it.second })
+    }
+
+    @Test
+    fun `a Camp started with Friends can keep the songs off says so in every state, also once it is handed over`() = runTest {
+        val net = camped(members = listOf("kit", "aya"), settings = CampSettings(membersKeep = false))
+        assertFalse(net["wren"].view.state!!.membersKeep)
+        assertFalse(net.states("kit").first().membersKeep)
+        net["wren"].camp.leave(handTo = "f-kit")
+        advanceTimeBy(200)
+        assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
+        assertFalse("the new host keeps the old host's choice", net.states("aya").last().membersKeep)
+    }
+
+    @Test
+    fun `a member keeps the Camp's songs as they answered, as last time till they answer, and a change from the next song`() = runTest {
+        // fx14: "Keep this Camp's songs on your phone?", once per join; its default is the last answer.
+        val net = camped(members = listOf("kit"))
+        val kit = net["kit"]
+        val file = SongFile("h-lantern", "flac", "f".repeat(22), "files.example", 30_000_000, 30, 1, campId = camp(net))
+        assertNull("not answered yet", kit.view.keep)
+        net.keeps["kit"] = false
+        kit.camp.received(friendOf("wren"), share(file))
+        assertEquals(setOf("h-lantern"), kit.view.temporary)
+        kit.camp.keep(true)
+        assertEquals(true, kit.view.keep)
+        kit.camp.received(friendOf("wren"), share(file.copy(hash = "h-bell", fileId = "g".repeat(22))))
+        // A full disk only streams, as before (fx12): not a temporary copy by choice.
+        kit.files.room = false
+        kit.camp.received(friendOf("wren"), share(file.copy(hash = "h-ferry", fileId = "n".repeat(22))))
+        kit.files.room = true
+        kit.camp.keep(false)
+        kit.camp.received(friendOf("wren"), share(file.copy(hash = "h-moss", fileId = "m".repeat(22))))
+        assertEquals(listOf(false, true, false, false), kit.files.fetched.map { it.second })
+        assertEquals(setOf("h-lantern", "h-moss"), kit.view.temporary)
+        // Joined again: asked again, nothing temporary yet.
+        kit.camp.leave()
+        runCurrent()
+        assertTrue(kit.camp.join(camp(net)))
+        assertNull(kit.view.keep)
+        assertTrue(kit.view.temporary.isEmpty())
+        // The host answers nothing: its own songs play from its phone.
+        net["wren"].camp.keep(false)
+        assertNull(net["wren"].view.keep)
     }
 
     @Test

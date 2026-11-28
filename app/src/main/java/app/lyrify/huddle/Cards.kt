@@ -144,8 +144,9 @@ sealed interface Message {
      * copy the host sent, if any) at [serverMs] on the server's clock, [playing] or paused for everyone; none of a song
      * while the host plays a book or a podcast. The [next] songs, up to [Messages.CAMP_NEXT_MAX] (over an hour), each with
      * its length and hash: every phone works out from them when each starts, so the Camp plays on without its host, and a
-     * new host has the queue (spec Amendments 1 and 2). Who controls, whether members add songs ([membersAdd]) and the host
-     * sends songs members lack ([autoSend]), its [members], and [ended] once it is over.
+     * new host has the queue (spec Amendments 1 and 2). Who controls, whether members add songs ([membersAdd]), the host
+     * sends songs members lack ([autoSend]) and lets them keep those songs ([membersKeep]; else temporary copies, fx14), its
+     * [members], and [ended] once it is over.
      */
     data class CampState(
         override val id: String,
@@ -162,6 +163,7 @@ sealed interface Message {
         val control: CampControl = CampControl.HOST,
         val membersAdd: Boolean = false,
         val autoSend: Boolean = true,
+        val membersKeep: Boolean = true,
         val members: List<CampMember> = emptyList(),
         val ended: Boolean = false,
     ) : Message

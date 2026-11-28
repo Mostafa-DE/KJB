@@ -851,6 +851,92 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a temporary copy plays through the window to its end, goes when its fetch fails, and is never on the disk, in the book or after a restart`() = runBlocking {
+        // fx14: a Camp's temporary copy is the full disk's stream (fx12). Once the player read past the window's first
+        // record the stream named no copy any more, and the Camp filled in for the rest of the song.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val sender = Side("sender", server, listOf(wren))
+            val bytes = Random(31).nextBytes(3 * Messages.FILE_PART_BYTES.toInt() + 99)
+            val song = sender.song(bytes)
+            sender.phone.library += song
+            sender.files(scope).send(song.ref, listOf(wren.id), campId = "k".repeat(22))
+            val file = sender.friends.cards.single().second.file!!
+            sender.files(scope).upload(file.fileId)
+
+            val receiver = Side("receiver", server, listOf(juniper))
+            val files = receiver.files(scope, windowRecords = 8)
+            files.fetch(file, keep = false)
+            withTimeout(5_000) {
+                while (files.playable(file.hash) == null) kotlinx.coroutines.delay(10)
+            }
+            val source = files.source(file.fileId)!!
+            val read = ByteArray(bytes.size)
+            var at = 0
+            while (at < read.size) at += source.read(at.toLong(), read, at, minOf(10_000, read.size - at))
+            assertEquals("still this phone's copy at its end", SongRef("kjbfile://${file.fileId}"), files.playable(file.hash))
+            assertEquals(emptyList<String>(), receiver.dir.list().orEmpty().toList())
+            assertNull(files.incoming.value[file.fileId])
+            assertTrue(receiver.phone.saves.isEmpty())
+
+            // A KJB started again (after a crash too) has nothing of it: it was only ever in memory.
+            val again = receiver.files(scope, windowRecords = 8)
+            again.start()
+            assertNull(again.playable(file.hash))
+            assertEquals(emptyMap<String, String>(), again.streaming.value)
+
+            // Its fetch failed: no copy, so the Camp fills in (Camp.kt CampFollower).
+            (source as Arrival).failed = true
+            assertNull(files.playable(file.hash))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `Save on a temporary copy downloads it as a kept Camp song, which acks it, not the stream`() = runBlocking {
+        // fx14: the heart, Add to or the cover's double tap on a temporary copy the host lets this phone keep.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val sender = Side("sender", server, listOf(wren))
+            val song = sender.song(Random(32).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99))
+            sender.phone.library += song
+            sender.files(scope).send(song.ref, listOf(wren.id), campId = "k".repeat(22))
+            val file = sender.friends.cards.single().second.file!!
+            sender.files(scope).upload(file.fileId)
+
+            val receiver = Side("receiver", server, listOf(juniper))
+            val files = receiver.files(scope, windowRecords = 8)
+            files.fetch(file, keep = false)
+            withTimeout(5_000) {
+                while (files.playable(file.hash) == null) kotlinx.coroutines.delay(10)
+            }
+            files.keep(file.hash)
+            assertEquals("not a temporary copy any more: the heart waits for the download (fx5)", emptyMap<String, String>(), files.streaming.value)
+            withTimeout(5_000) {
+                while (files.incoming.value[file.fileId]?.stage != FileStage.SAVED) kotlinx.coroutines.delay(10)
+            }
+            assertEquals(1, receiver.phone.saves.size)
+            assertEquals(SongRef(files.incoming.value.getValue(file.fileId).saved!!), files.playable(file.hash))
+            // The song played on to its end from the stream meanwhile; once the Camp moves on, the stream goes without an
+            // ack of its own, and the player reads the saved song.
+            val stream = files.source(file.fileId)!!
+            val read = ByteArray(stream.size.toInt())
+            var at = 0
+            while (at < read.size) at += stream.read(at.toLong(), read, at, minOf(10_000, read.size - at))
+            val acks = server.calls.count { it == "ack ${file.fileId}" }
+            files.played(file.hash)
+            kotlinx.coroutines.delay(200)
+            assertEquals(acks, server.calls.count { it == "ack ${file.fileId}" })
+            assertTrue((files.source(file.fileId) as Arrival).keep)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `the player reads a partial file, waiting for a record it lacks and asking for it first`() {
         val bytes = Random(14).nextBytes(4 * FileSeal.RECORD_BYTES + 10)
         val part = File(folder.newFolder("arrival"), "x.mp3")

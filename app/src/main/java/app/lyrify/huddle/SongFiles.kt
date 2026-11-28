@@ -1170,6 +1170,8 @@ class SongFiles(
         }
     }
 
+    fun keep(hash: String) = Unit
+
     /** The Camp ended, or this phone left it ([Camp] calls it): every song streamed into the temporary cache goes. */
     override fun ended() {
         streams.values.map { it.first.hash }.forEach(::played)
