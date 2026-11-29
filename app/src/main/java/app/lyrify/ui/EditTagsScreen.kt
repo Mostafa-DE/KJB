@@ -8,26 +8,24 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -41,16 +39,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -93,8 +88,6 @@ import app.lyrify.tags.lookup.Proposal
 import app.lyrify.tags.pickedCover
 import app.lyrify.tags.wroteAny
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
@@ -315,7 +308,8 @@ private fun EditorFrame(title: String, edited: Boolean, ready: Boolean, saving: 
     ) { padding ->
         Column(
             verticalArrangement = Arrangement.spacedBy(14.dp),
-            // Above the keyboard, so a field being typed in and its suggestions scroll into sight.
+            // Above the keyboard: the one padding for it (the window is resized, never panned), so the field being typed in
+            // stays in sight by itself; its suggestions float over the fields below and never move it.
             modifier = Modifier
                 .padding(padding)
                 .consumeWindowInsets(padding)
@@ -400,10 +394,12 @@ private fun Changes(plans: List<SongPlan>, lines: List<ChangeLine>) {
 }
 
 /**
- * One field: its label above, "Keep as is" while the songs do not share it, its problem under it; while it is typed in,
- * the library's values that match ([suggestions], for the fields whose values repeat) as chips under it, a tap filling
- * it with the caret after the value and the keyboard up.
+ * One field: its label above, "Keep as is" while the songs do not share it, its problem under it. While it is typed in,
+ * the library's values that match ([suggestions], for the fields whose values repeat) show in KJB's menu anchored to it,
+ * over the fields below, so nothing moves as they come and go; a tap fills it with the caret after the value and the
+ * keyboard up, and a tap outside closes the menu until the next key.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TagInput(field: TagField, form: TagForm, problems: Map<TagField, FieldProblem>, suggestions: TagSuggestions?, modifier: Modifier, onChange: (String) -> Unit) {
     val problem = problems[field]
@@ -416,42 +412,52 @@ private fun TagInput(field: TagField, form: TagForm, problems: Map<TagField, Fie
     val shown = if (typed.text == value) typed else TextFieldValue(value, TextRange(value.length))
     var focused by remember { mutableStateOf(false) }
     val offered = remember(suggestions, field, value, focused) { if (focused) suggestions?.of(field, value).orEmpty() else emptyList() }
-    // The chips scroll into sight as they appear, and again once the keyboard has come up under them (not on each of its
-    // frames: each one starts the wait over).
-    val reveal = remember { BringIntoViewRequester() }
-    val keyboard = WindowInsets.ime
-    val density = LocalDensity.current
-    val showing = offered.isNotEmpty()
-    LaunchedEffect(showing) {
-        if (showing) {
-            snapshotFlow { keyboard.getBottom(density) }.collectLatest {
-                delay(KEYBOARD_SETTLE_MS)
-                reveal.bringIntoView()
+    var open by remember { mutableStateOf(true) }
+    ExposedDropdownMenuBox(expanded = open && offered.isNotEmpty(), onExpandedChange = { open = it }, modifier = modifier) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            LyrifyField(
+                value = shown,
+                onValueChange = { next ->
+                    val changed = next.text != shown.text
+                    typed = next
+                    if (changed) {
+                        open = true
+                        onChange(next.text.take(length))
+                    }
+                },
+                label = stringResource(field.label),
+                placeholder = if (field in form.mixed) stringResource(R.string.edit_keep_as_is) else null,
+                isError = problem != null,
+                keyboardOptions = if (number) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable).onFocusChanged { focused = it.isFocused },
+            )
+            if (problem != null) {
+                Text(stringResource(problem.words(field)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 16.dp))
             }
         }
-    }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        LyrifyField(
-            value = shown,
-            onValueChange = { next ->
-                val changed = next.text != shown.text
-                typed = next
-                if (changed) onChange(next.text.take(length))
-            },
-            label = stringResource(field.label),
-            placeholder = if (field in form.mixed) stringResource(R.string.edit_keep_as_is) else null,
-            isError = problem != null,
-            keyboardOptions = if (number) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-            modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
-        )
-        if (problem != null) {
-            Text(stringResource(problem.words(field)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 16.dp))
-        }
-        if (offered.isNotEmpty()) {
-            SuggestionChips(offered, Modifier.bringIntoViewRequester(reveal)) { picked ->
-                val text = picked.take(length)
-                typed = TextFieldValue(text, TextRange(text.length))
-                onChange(text)
+        // LyrifyMenu's look; the Material menu for a field being typed in keeps the focus, and the keyboard, on the field.
+        ExposedDropdownMenu(
+            expanded = open && offered.isNotEmpty(),
+            onDismissRequest = { open = false },
+            matchAnchorWidth = false,
+            shape = RoundedCornerShape(20.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 0.dp,
+            shadowElevation = 16.dp,
+            border = BorderStroke(1.dp, LocalChromeColors.current.glassEdge),
+        ) {
+            offered.forEach { suggestion ->
+                MenuRow(
+                    suggestion.name,
+                    icon = null,
+                    onClick = {
+                        val text = suggestion.value.take(length)
+                        typed = TextFieldValue(text, TextRange(text.length))
+                        open = false
+                        onChange(text)
+                    },
+                    description = stringResource(R.string.edit_suggestion_use, suggestion.name),
+                )
             }
         }
     }
@@ -462,23 +468,6 @@ private fun TagInput(field: TagField, form: TagForm, problems: Map<TagField, Fie
 private fun rememberTagSuggestions(library: Library): TagSuggestions? {
     val built by produceState<TagSuggestions?>(null, library) { value = withContext(Dispatchers.Default) { TagSuggestions.of(library) } }
     return built
-}
-
-/** The values offered under a field being typed in: chips in a row that scrolls sideways, each read as "Use" its name. */
-@Composable
-private fun SuggestionChips(found: List<TagSuggestions.Suggestion>, modifier: Modifier, onPick: (String) -> Unit) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-    ) {
-        found.forEach { suggestion ->
-            val use = stringResource(R.string.edit_suggestion_use, suggestion.name)
-            LyrifyChip(selected = false, onClick = { onPick(suggestion.value) }, role = Role.Button, modifier = Modifier.semantics { contentDescription = use }) {
-                Text(suggestion.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = SUGGESTION_MAX))
-            }
-        }
-    }
 }
 
 internal val TagField.label: Int
@@ -765,8 +754,6 @@ private val FORM_SAVER: Saver<TagForm, String> = Saver(
 )
 
 private val COVER = 124.dp
-private val SUGGESTION_MAX = 220.dp
-private const val KEYBOARD_SETTLE_MS = 100L
 private const val TEXT_LENGTH = 200
 private const val NUMBER_LENGTH = 4
 private const val PHOTO_MAX_BYTES = 64 * 1024 * 1024

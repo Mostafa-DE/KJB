@@ -153,12 +153,14 @@
         android:theme="@style/Theme.Lyrify">
 
         <!-- The theme (Settings > Display) is drawn by KJB: a change of the phone's or KJB's night mode reaches the page
-             without the activity being made again (configChanges uiMode). -->
+             without the activity being made again (configChanges uiMode). The keyboard never pans the window: each screen
+             pads for it itself (imePadding), as edge to edge asks (adjustResize). -->
         <activity
             android:name=".ui.MainActivity"
             android:configChanges="uiMode"
             android:exported="true"
-            android:theme="@style/Theme.Lyrify.Main">
+            android:theme="@style/Theme.Lyrify.Main"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
