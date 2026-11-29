@@ -665,7 +665,8 @@ class SongFiles(
      */
     suspend fun resume() {
         val wifiOnly = phone.wifiOnly()
-        book().incoming.filter { it.stage in UNDER_WAY && it.friendId != null }.forEach { phone.receiveLater(it.fileId, wifiOnly) }
+        // Off the main thread, which calls this as KJB comes to the front: WorkManager's look-up waits for its database (fx17).
+        withContext(Dispatchers.IO) { book().incoming.filter { it.stage in UNDER_WAY && it.friendId != null }.forEach { phone.receiveLater(it.fileId, wifiOnly) } }
     }
 
     /**
@@ -1160,7 +1161,8 @@ class SongFiles(
     /** Download, for a song's file left on the server ([FileStage.HELD], fx13): fetched now, on Wi-Fi only as set. */
     suspend fun download(fileId: String) {
         change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && it.stage == FileStage.HELD) it.copy(stage = FileStage.WAITING) else it }) }
-        if (book().incoming.any { it.fileId == fileId && it.stage == FileStage.WAITING }) phone.receiveLater(fileId, phone.wifiOnly())
+        // Off the main thread, which Download calls this on: WorkManager's look-up waits for its database (fx17).
+        if (book().incoming.any { it.fileId == fileId && it.stage == FileStage.WAITING }) withContext(Dispatchers.IO) { phone.receiveLater(fileId, phone.wifiOnly()) }
     }
 
     /**
