@@ -173,6 +173,12 @@ describe("the address a limit counts", () => {
     expect(clientIpFrom(undefined)).toBe("unknown")
   })
 
+  it("is the same /64 or IPv4 address in upper-case hex and in the IPv4-mapped form written out in full", () => {
+    expect(addressOf("2001:DB8:1:2::1")).toBe(addressOf("2001:db8:1:2:ffff:ffff:ffff:ffff"))
+    expect(addressOf("0:0:0:0:0:FFFF:10.1.2.3")).toBe("10.1.2.3")
+    expect(addressOf("0:0:0:0:0:ffff:a01:203")).toBe("10.1.2.3")
+  })
+
   it("keeps an IPv4 tail on another IPv6 network in that network", () => {
     expect(addressOf("2001:db8::10.1.2.3")).toBe(addressOf("2001:db8::1"))
     expect(addressOf("2001:db8::10.1.2.3")).not.toBe("10.1.2.3")
