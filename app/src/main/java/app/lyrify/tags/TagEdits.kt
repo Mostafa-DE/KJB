@@ -204,7 +204,7 @@ object TagEdits {
      * Edit tags' "Also change the others" (user feedback 2026-11-29, item 8): for each of Artist, Album and Album artist
      * that [form] renames, from a value [songs] share to one that is not empty, the plans of [library]'s other songs
      * whose tag is exactly the old value, case and spacing included; each gets only the fields it matched. Songs the
-     * writer can't change are left out: one MediaStore gave no id, a format outside [AudioFormat.EXTENSIONS], or one
+     * writer can't change are left out: one MediaStore gave no id, a kind of file it doesn't write ([changeable]), or one
      * [busy] says another app, the tone preview or the AI has. One only KJB's own player has is kept: the writer changes
      * it around the player ([Busy.IN_USE_BY_KJB]). Blocking: [busy] may ask the media sessions.
      */
@@ -216,7 +216,7 @@ object TagEdits {
         if (renamed.isEmpty()) return emptyList()
         val own = songs.mapTo(HashSet()) { it.path }
         return plans(library.filter { it.path !in own }, CoverEdit.Keep, emptyMap()) { song, _ -> renamed.filterKeys { it.of(song) == form.start[it] } }
-            .filter { it.job != null && it.song.path.substringAfterLast('.').lowercase() in AudioFormat.EXTENSIONS && busy.check(it.song.path) in setOf(Busy.FREE, Busy.IN_USE_BY_KJB) }
+            .filter { it.job != null && changeable(it.song) && busy.check(it.song.path) in setOf(Busy.FREE, Busy.IN_USE_BY_KJB) }
     }
 
     /**
