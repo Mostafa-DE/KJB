@@ -120,7 +120,6 @@ import androidx.lifecycle.lifecycleScope
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.library.Library
-import app.lyrify.library.SongRef
 import app.lyrify.library.displayTitle
 import app.lyrify.player.PlayerConnection
 import app.lyrify.player.PlayerGraph
@@ -676,10 +675,8 @@ private fun OneQueuePage(id: String) {
     val library by connection.library.collectAsStateWithLifecycle()
     val toasts = LocalToasts.current
     val resources = LocalResources.current
-    // Messages with Undo (a removed song's, a suggestion's Not now or Never) in the activity's scope, as the Queues page's,
-    // so they and their Undo outlive this page.
+    // A removed song's message with Undo in the activity's scope, as the Queues page's, so it and its Undo outlive this page.
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
-    val suggestions = rememberSuggestions()
     // Deleted here: the page keeps drawing it while it leaves.
     var leaving by remember { mutableStateOf<Queue?>(null) }
     val queue = book.queue(id) ?: leaving
@@ -766,9 +763,7 @@ private fun OneQueuePage(id: String) {
                         )
                     }
                 }
-                queueSongs(queue, playing, library, names, connection, reorder, pageSurface, onOpen = nav::open, onHold = { song, never, taken ->
-                    lifecycle.launch { toasts.hold(context, suggestions, song, never, taken) }
-                }, onRemoved = { undo ->
+                queueSongs(queue, playing, library, names, connection, reorder, pageSurface, sheets, onRemoved = { undo ->
                     lifecycle.launch { if (toasts.show(Toast(resources.getString(R.string.queue_removed), R.drawable.ic_playlist_remove, action = undo?.let { resources.getString(R.string.player_undo) }))) undo?.undo() }
                 })
             }
@@ -951,16 +946,16 @@ fun QueueSheet(onClose: () -> Unit) {
     val library by connection.library.collectAsStateWithLifecycle()
     val toasts = LocalToasts.current
     val resources = LocalResources.current
-    // Messages with Undo (a removed song's, a suggestion's Not now or Never) in the activity's scope, as the Queues page's,
-    // so they and their Undo outlive the sheet.
+    // A removed song's message with Undo in the activity's scope, as the Queues page's, so it and its Undo outlive the sheet.
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
-    val suggestions = rememberSuggestions()
     val colors = MaterialTheme.colorScheme
     var saving by remember { mutableStateOf(false) }
     val names = rememberNames()
     val reorder = remember { Reorder() }
     SettleReorder(book.current?.items, reorder)
     val doubleTaps = rememberDoubleTaps()
+    // Its songs' "⋯" (the song sheet), over the player.
+    val sheets = rememberSongSheets()
     val footMax = with(LocalDensity.current) { queueSheetFootMax(LocalWindowInfo.current.containerSize.height.toDp()) }
     val open: (Page) -> Unit = { page ->
         onClose()
@@ -990,9 +985,7 @@ fun QueueSheet(onClose: () -> Unit) {
                     LyrifyButton(stringResource(R.string.queue_all), { open(Page.Queues) }, kind = ButtonKind.GHOST, compact = true)
                 }
             }
-            queueSongs(queue, playing = true, library, names, connection, reorder, sheetSurface, onOpen = open, onHold = { song, never, taken ->
-                lifecycle.launch { toasts.hold(context, suggestions, song, never, taken) }
-            }, onRemoved = { undo ->
+            queueSongs(queue, playing = true, library, names, connection, reorder, sheetSurface, sheets, onRemoved = { undo ->
                 lifecycle.launch { if (toasts.show(Toast(resources.getString(R.string.queue_removed), R.drawable.ic_playlist_remove, action = undo?.let { resources.getString(R.string.player_undo) }))) undo?.undo() }
             })
         }
@@ -1001,6 +994,7 @@ fun QueueSheet(onClose: () -> Unit) {
         if (saving) SaveAsPlaylistDialog(queue, connection) { saving = false }
         HeartPops(doubleTaps)
     }
+    SongSheetsHost(sheets)
 }
 
 /**
@@ -1058,7 +1052,8 @@ internal fun RecentChips(others: List<Queue>, labels: Map<String, String>, onOpe
  * ([WaitingTap]), and a double tap only makes the song a favourite ([doubleTapFavourite]); the handle at the row's
  * start, dragged, lifts a song at once with a tick and moves it to another place, the others sliding out of its way
  * ([Reorder]), while the rest of the row scrolls the list and never reorders (the owner's 4.2 report, fx15); a swipe to
- * the start, or "Remove from queue" in the row's menu, takes it out (with Undo through [onRemoved]), the rows under it
+ * the start, or "Remove from queue" under the row's "⋯" (the song sheet, [SheetPlace.Queue]; for a song not on the phone, a
+ * small menu of that one row), takes it out (with Undo through [onRemoved]), the rows under it
  * closing up. Songs not on the phone stay listed, quietly marked, and are skipped (and have no double tap; their tap
  * acts at once). In the queue playing, Smart shuffle's card comes first while it is on, and where the queue's own songs
  * end, Autoplay's card with its switch, before the songs Autoplay put after them (or at the end, as the last song comes
@@ -1073,8 +1068,7 @@ private fun LazyListScope.queueSongs(
     connection: PlayerConnection,
     reorder: Reorder,
     surface: Color,
-    onOpen: (Page) -> Unit,
-    onHold: (song: SongRef, never: Boolean, taken: Undo?) -> Unit,
+    sheets: SongSheets,
     onRemoved: (Undo?) -> Unit,
 ) {
     // Each row acts on its place in the queue itself, also while a drag shows another order.
@@ -1082,10 +1076,10 @@ private fun LazyListScope.queueSongs(
     val shown = reorder.shown(queue)
     val cut = if (playing) autoplayCut(queue, shown) else null
     if (playing && queue.shuffleStep == ShuffleStep.SMART) item(key = "smart shuffle", contentType = "suggestions") { SmartShuffleCard() }
-    songs(queue, if (cut == null) shown else shown.take(cut), places, playing, library, names, connection, reorder, surface, onOpen, onHold, onRemoved)
+    songs(queue, if (cut == null) shown else shown.take(cut), places, playing, library, names, connection, reorder, surface, sheets, onRemoved)
     if (cut != null) {
         item(key = "autoplay", contentType = "suggestions") { AutoplayCard(queue) }
-        songs(queue, shown.drop(cut), places, playing, library, names, connection, reorder, surface, onOpen, onHold, onRemoved)
+        songs(queue, shown.drop(cut), places, playing, library, names, connection, reorder, surface, sheets, onRemoved)
     }
 }
 
@@ -1101,8 +1095,7 @@ private fun LazyListScope.songs(
     connection: PlayerConnection,
     reorder: Reorder,
     surface: Color,
-    onOpen: (Page) -> Unit,
-    onHold: (song: SongRef, never: Boolean, taken: Undo?) -> Unit,
+    sheets: SongSheets,
     onRemoved: (Undo?) -> Unit,
 ) {
     items(shown, key = { it.uid }, contentType = { "song" }) { item ->
@@ -1113,7 +1106,7 @@ private fun LazyListScope.songs(
             placementSpec = if (reorder.held == item.uid || reduced) null else spring(dampingRatio = 1f, stiffness = 300f, visibilityThreshold = IntOffset.VisibilityThreshold),
             fadeOutSpec = tween(if (reduced) Motion.REDUCED_MS else Motion.FADE_OUT_MS),
         )
-        QueueSongRow(queue, item, places[item.uid] ?: -1, playing, library, names, connection, reorder, surface, motion, onOpen, onHold, onRemoved)
+        QueueSongRow(queue, item, places[item.uid] ?: -1, playing, library, names, connection, reorder, surface, motion, sheets, onRemoved)
     }
 }
 
@@ -1222,16 +1215,14 @@ private fun QueueSongRow(
     reorder: Reorder,
     surface: Color,
     motion: Modifier,
-    onOpen: (Page) -> Unit,
-    onHold: (song: SongRef, never: Boolean, taken: Undo?) -> Unit,
+    sheets: SongSheets,
     onRemoved: (Undo?) -> Unit,
 ) {
     val resources = LocalResources.current
     val song = library?.resolver?.find(item.song)
-    // A suggestion's reason, after the song before it (Often follows ...); its Why this? over the queue.
+    // A suggestion's reason, after the song before it (Often follows ...).
     val before = queue.items.getOrNull(index - 1)?.let { library?.resolver?.find(it.song) }
     val reason = song?.takeIf { item.suggested != null }?.let { rememberReason(it, before) }
-    var why by remember { mutableStateOf(false) }
     val mark = if (item.suggested != null) stringResource(R.string.suggest_mark) else null
     val title = song?.let { displayTitle(it, names) } ?: item.song.path.substringAfterLast('/')
     val here = index == queue.index
@@ -1378,35 +1369,14 @@ private fun QueueSongRow(
                     if (reason != null) ReasonLine(reason)
                 }
             }
+            // The song sheet, as on every list (a suggestion's own choices in it); a song not on the phone can only leave the queue.
             Box {
-                ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.queue_song_more, title), { menu = true }, glass = false, tint = muted)
+                ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.queue_song_more, title), { if (song != null) sheets.show(OpenSheet.Menu(item.song, SheetPlace.Queue(queue.id, item.uid))) else menu = true }, glass = false, tint = muted)
                 LyrifyMenu(expanded = menu, onDismiss = { menu = false }) {
-                    // A suggestion's own choices first: Not now and Never take it out of the queue too, Undo puts it back.
-                    if (item.suggested != null && song != null) {
-                        // The song playing plays on; one still to come leaves the queue (the row and its scope with it, so
-                        // the choice and its Undo finish on the activity's scope, [onHold]).
-                        val hold = { never: Boolean ->
-                            menu = false
-                            onHold(item.song, never, if (here) null else connection.remove(queue.id, item.uid))
-                        }
-                        MenuRow(stringResource(R.string.suggest_not_now), R.drawable.ic_snooze, { hold(false) }, detail = stringResource(R.string.suggest_not_now_line))
-                        MenuRow(stringResource(R.string.suggest_never), R.drawable.ic_block, { hold(true) }, detail = stringResource(R.string.suggest_never_line))
-                        MenuRow(stringResource(R.string.suggest_more_like), R.drawable.ic_explore, {
-                            menu = false
-                            onOpen(Page.MoreLike(SeedKind.SONG, song.path))
-                        }, detail = stringResource(R.string.suggest_more_like_line))
-                        MenuRow(stringResource(R.string.suggest_why), R.drawable.ic_help, {
-                            menu = false
-                            why = true
-                        })
-                    }
                     MenuRow(stringResource(R.string.queue_remove), R.drawable.ic_playlist_remove, {
                         menu = false
                         remove()
                     })
-                }
-                if (why && song != null) {
-                    WhySheet(song, before, item.suggested, onDismiss = { why = false }) { never -> onHold(item.song, never, if (here) null else connection.remove(queue.id, item.uid)) }
                 }
             }
         }

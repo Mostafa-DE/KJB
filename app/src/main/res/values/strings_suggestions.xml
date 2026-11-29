@@ -67,7 +67,6 @@
     <string name="suggest_never_line">It still plays when you pick it yourself</string>
     <string name="suggest_more_like">More like this</string>
     <string name="suggest_keep_mood">Keep this mood</string>
-    <string name="suggest_keep_mood_line">Songs like this one, picked again as you keep or skip</string>
     <string name="suggest_keep_mood_stop">Stop keeping this mood</string>
     <string name="suggest_by_mood">Keep this mood</string>
     <string name="suggest_mood_kept">Because you kept %1$s</string>
@@ -76,7 +75,6 @@
     <string name="suggest_mood_changed">Trying a different feel</string>
     <string name="suggest_mood_first">More like the first song</string>
     <string name="suggest_mood_change">Change it up</string>
-    <string name="suggest_more_like_line">Songs that go with this one</string>
     <string name="suggest_why">Why this?</string>
     <string name="suggest_why_line">The reasons, and your mix right now</string>
     <string name="suggest_snoozed">Not suggested until %1$s</string>

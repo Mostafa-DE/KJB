@@ -1,0 +1,163 @@
+package app.lyrify.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import app.lyrify.R
+import app.lyrify.data.LedgerState
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
+import app.lyrify.library.PlaylistsState
+import app.lyrify.library.Song
+import app.lyrify.library.SongRef
+import app.lyrify.player.QueueSource
+import app.lyrify.player.SourceKind
+import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Every list's "⋯" opens the player's song sheet (ux1, the owner's 4.2 notes item 6): the song at its head, Add to, Share
+ * and Send to a friend as big buttons, then Go to, Playback and Edit under their titles, with the rows of where it was
+ * opened (Remove from playlist in a playlist, Remove from queue in a queue) and none of the player's own (Speed and the
+ * rest). The big buttons do from a list what they do in the player. Made-up names only.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+class SongMenuSheetTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val lantern = made("01 Paper Lantern", "Paper Lantern")
+    private val bell = made("02 Tide Bell", "Tide Bell")
+    private val ui = LibraryUi(LibraryState.Ready(Library.of(listOf(lantern, bell), Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+
+    private fun text(id: Int) = compose.activity.getString(id)
+
+    @Test
+    fun aLibrarySongsMoreOpensThePlayersSheetWithTheListsRows() {
+        list { list -> songRows(list) }
+        more("Tide Bell")
+        // The head and the big buttons, then the parts under the player's titles.
+        listOf(R.string.player_menu_add_to, R.string.share, R.string.huddle_send, R.string.player_menu_go_to, R.string.player_menu_playback, R.string.player_menu_edit)
+            .forEach { compose.onNodeWithText(text(it)).assertExists() }
+        // The list's own rows and the player's Go to tiles.
+        listOf(
+            R.string.player_menu_album, R.string.player_menu_artist, R.string.suggest_more_like, R.string.lib_play_next, R.string.suggest_keep_mood, R.string.lib_favourite,
+            R.string.lib_lyrics, R.string.player_menu_tone, R.string.lib_song_info, R.string.lib_edit_tags, R.string.lib_hide, R.string.lib_move_to_trash,
+        ).forEach { compose.onNodeWithText(text(it)).assertExists() }
+        // None of the player's own, and no row of a playlist's or a queue's.
+        listOf(R.string.player_menu_speed, R.string.player_menu_equalizer, R.string.player_menu_play_on, R.string.lib_remove_from_playlist, R.string.lib_remove_from_queue)
+            .forEach { compose.onAllNodesWithText(text(it)).assertCountEquals(0) }
+    }
+
+    @Test
+    fun aPlaylistsMoreAddsRemoveFromPlaylist() {
+        list { list -> songRows(list, place = { SheetPlace.Playlist("p1", it) }) }
+        more("Paper Lantern")
+        compose.onNodeWithText(text(R.string.player_menu_go_to)).assertExists()
+        compose.onNodeWithText(text(R.string.lib_remove_from_playlist)).assertExists()
+        compose.onAllNodesWithText(text(R.string.lib_remove_from_queue)).assertCountEquals(0)
+    }
+
+    @Test
+    fun aQueuesSongOpensThePlayersSheetWithRemoveFromQueue() {
+        val sheets = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 7)))
+        compose.setContent { Shell { SongSheetsHost(sheets, ui) } }
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.player_menu_go_to)).assertExists()
+        compose.onNodeWithText(text(R.string.lib_remove_from_queue)).assertExists()
+        compose.onAllNodesWithText(text(R.string.lib_remove_from_playlist)).assertCountEquals(0)
+    }
+
+    @Test
+    fun theBigButtonsWorkFromAList() {
+        list { list -> songRows(list) }
+        // Add to: the Add to sheet, in the same window.
+        more("Tide Bell")
+        compose.onNodeWithText(text(R.string.player_menu_add_to)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.lib_add_to_title)).assertExists()
+        compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
+        compose.activity.onBackPressedDispatcher.onBackPressed()
+        compose.waitForIdle()
+        // Send to a friend: Huddle's sheet, its title the button's words.
+        more("Tide Bell")
+        compose.onNodeWithText(text(R.string.huddle_send)).performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
+        compose.onNodeWithText(text(R.string.huddle_send)).assertExists()
+        compose.activity.onBackPressedDispatcher.onBackPressed()
+        compose.waitForIdle()
+        // Share: the phone's share sheet takes over, and the song sheet closes.
+        more("Tide Bell")
+        compose.onNodeWithText(text(R.string.share)).performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
+    }
+
+    /** The songs as a list page shows them, with its song sheets. */
+    private fun list(rows: androidx.compose.foundation.lazy.LazyListScope.(PageSongs) -> Unit) {
+        compose.setContent {
+            Shell {
+                SongListFrame(ui, listOf(lantern, bell), QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }) { list -> rows(list) }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun more(title: String) {
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.lib_more_for, title)).performClick()
+        compose.waitForIdle()
+    }
+
+    /** The shell's locals a page needs: a navigator, lyrics and messages. */
+    @Composable
+    private fun Shell(content: @Composable () -> Unit) {
+        val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+        val toasts = remember { ToastState() }
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalToasts provides toasts, content = content)
+    }
+
+    private fun lyrics() = LyricsUi(
+        ledger = LedgerState(),
+        timing = PlainTiming.NO_AI,
+        removal = RemovalState(leftOnDisk = { emptySet() }, remove = {}),
+        connected = true,
+        retrying = false,
+        onRetryFailed = {},
+        notWatching = false,
+        onOpenNotificationAccess = {},
+    )
+
+    /** A made-up song in the test folder. */
+    private fun made(file: String, title: String): Song = Song(
+        ref = SongRef("/storage/emulated/0/Music/KJB test/Road Trip/$file.mp3"),
+        title = title,
+        artist = "Kit Calloway",
+        album = "Road Trip",
+        albumArtist = null,
+        durationMs = 200_000,
+        track = null,
+        disc = null,
+        year = null,
+        genre = null,
+        folder = "Music/KJB test/Road Trip/",
+        addedAt = null,
+        modifiedAt = null,
+        sizeBytes = 4_000_000,
+        mimeType = "audio/mpeg",
+        albumId = null,
+    )
+}

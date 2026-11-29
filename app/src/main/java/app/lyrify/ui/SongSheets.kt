@@ -11,8 +11,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -60,6 +64,7 @@ import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LyricsStatus
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerUi
 import app.lyrify.tones.SavedTone
 import app.lyrify.tones.ToneFiles
 import app.lyrify.tones.TonePlayer
@@ -68,79 +73,145 @@ import java.util.Locale
 // The song sheet, Add to, Song info, the selection's More and their dialogs; [SongSheetsHost] opens them.
 
 /**
- * The song sheet: the cover, the title, the artist and the album as links, then [rows] (Play next, Add to, the heart,
- * Lyrics with its status, Make a tone, Cut, Share, Send to a friend, Song info, Edit tags and the rows of where it was
- * opened), the [bookmarks] slot, and Move to trash apart at the bottom, in the danger colour. Share asks Song or Lyrics
- * first for a song with lyrics to share ([onShareLyrics], [ShareChoice]).
+ * The song sheet, every song's "⋯" (the player's since user feedback 2026-11-25 item 86, every list's since the owner's
+ * 4.2 notes item 6): the song at its head (none for a file another app opened, which is not in the library), then Add
+ * to, Share and Send to a friend as three big buttons, a suggestion's own choices and the heart across the sheet, then
+ * Go to, Playback and Edit under their titles, two to a row (one left alone takes the whole row), the [bookmarks] slot,
+ * and the rows that take the song out apart at the bottom, Move to trash in red. [rows] say which show ([sheetRows],
+ * [playerMenuRows]), each in its part; [onRow] does what each says, but for Go to album and Go to artist, the head's
+ * links ([onAlbum], [onArtist]; a tag of several artists asks which one first, [ArtistLink]). Share asks Song or Lyrics
+ * first for a song with lyrics to share ([onShareLyrics], [ShareChoice]). [ui] gives a list's song its heart, its
+ * lyrics' status and its book; [player], the song playing its own tiles' words (Sleep's time left, Stop the part).
  */
 @Composable
 internal fun SongMenuSheet(
-    song: Song,
-    ui: LibraryUi,
-    rows: List<SheetRow>,
+    song: Song?,
+    title: String,
     artists: List<String>,
+    rows: List<SheetRow>,
     onArtist: (String) -> Unit,
     onAlbum: (() -> Unit)?,
-    bookmarks: (@Composable () -> Unit)?,
     onShareLyrics: (() -> Unit)?,
     onDismiss: () -> Unit,
+    ui: LibraryUi? = null,
+    player: PlayerUi? = null,
+    bookmarks: (@Composable () -> Unit)? = null,
     onRow: (SheetRow) -> Unit,
 ) {
-    val favourite = ui.isFavourite(song)
-    val status = ui.status(song)
-    LyrifySheet(onDismiss = onDismiss, spacing = 14.dp, padding = 12.dp) {
-        SongSheetHeader(song, ui.title(song), artists, onArtist, onAlbum, Modifier.padding(horizontal = 8.dp))
-        Column {
-            rows.forEach { row ->
-                when (row) {
-                    SheetRow.PLAY_NEXT -> ActionRow(R.drawable.ic_queue_play_next, stringResource(R.string.lib_play_next)) { onRow(row) }
-                    SheetRow.ADD_TO -> ActionRow(R.drawable.ic_playlist_add, stringResource(R.string.lib_add_to), chevron = true) { onRow(row) }
-                    SheetRow.NOT_NOW -> ActionRow(R.drawable.ic_snooze, stringResource(R.string.suggest_not_now), supporting = stringResource(R.string.suggest_not_now_line), iconTint = LocalBrandColors.current.suggestion) { onRow(row) }
-                    SheetRow.NEVER -> ActionRow(R.drawable.ic_block, stringResource(R.string.suggest_never), supporting = stringResource(R.string.suggest_never_line), iconTint = LocalBrandColors.current.suggestion) { onRow(row) }
-                    SheetRow.MORE_LIKE -> ActionRow(R.drawable.ic_explore, stringResource(R.string.suggest_more_like), supporting = stringResource(R.string.suggest_more_like_line), chevron = true) { onRow(row) }
-                    SheetRow.KEEP_MOOD -> ActionRow(R.drawable.ic_graphic_eq, stringResource(R.string.suggest_keep_mood), supporting = stringResource(R.string.suggest_keep_mood_line)) { onRow(row) }
-                    // Why this? closes a suggestion's own choices; the song's usual rows follow under a line.
-                    SheetRow.WHY -> {
-                        ActionRow(R.drawable.ic_help, stringResource(R.string.suggest_why), supporting = stringResource(R.string.suggest_why_line), chevron = true, iconTint = LocalBrandColors.current.suggestion) { onRow(row) }
-                        HorizontalDivider(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                    SheetRow.FAVOURITE -> FavouriteRow(favourite) { onRow(row) }
-                    SheetRow.LYRICS -> ActionRow(R.drawable.ic_lyrics, stringResource(R.string.lib_lyrics), chevron = true, trailing = status?.let { { StatusPill(it) } }) { onRow(row) }
-                    SheetRow.MAKE_TONE -> ActionRow(R.drawable.ic_ring_volume, stringResource(R.string.lib_make_tone)) { onRow(row) }
-                    SheetRow.CUT -> ActionRow(R.drawable.ic_content_cut, stringResource(R.string.cut_row)) { onRow(row) }
-                    SheetRow.SHARE -> ShareChoice(lyrics = onShareLyrics != null, onSong = { onRow(row) }, onLyrics = { onShareLyrics?.invoke() }) { tap ->
-                        ActionRow(R.drawable.ic_share, stringResource(R.string.share), onClick = tap)
-                    }
-                    SheetRow.SEND -> ActionRow(R.drawable.ic_send, stringResource(R.string.huddle_send), chevron = true) { onRow(row) }
-                    SheetRow.SONG_INFO -> ActionRow(R.drawable.ic_info, stringResource(R.string.lib_song_info)) { onRow(row) }
-                    SheetRow.EDIT_TAGS -> ActionRow(R.drawable.ic_sell, stringResource(R.string.lib_edit_tags)) { onRow(row) }
-                    SheetRow.BOOK -> {
-                        val library = ui.library
-                        val context = LocalContext.current
-                        // An .m4a with chapters, a podcast or a long lone file: Mark as book is suggested, never done by
-                        // itself (books/Books.kt). The chapters are read once the sheet is open.
-                        val chaptered by produceState(false, song.path, library) {
-                            if (library != null && readsChaptersFor(song, library)) value = Media3Chapters(context).read(song.path, song.durationMs)?.isNotEmpty() == true
+    LyrifySheet(onDismiss = onDismiss, spacing = 8.dp, padding = 12.dp) {
+        song?.let { SongSheetHeader(it, title, artists, onArtist, onAlbum, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp)) }
+        rows.groupBy { it.part }.forEach { (part, inPart) ->
+            key(part) {
+                when (part) {
+                    SheetPart.TOP -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        inPart.forEach { row ->
+                            when (row) {
+                                SheetRow.ADD_TO -> PeekTile(R.drawable.ic_playlist_add, stringResource(R.string.player_menu_add_to)) { onRow(row) }
+                                // With lyrics to share, Song or Lyrics in a small menu under the button; else the song at once.
+                                SheetRow.SHARE -> ShareChoice(onShareLyrics != null, onSong = { onRow(row) }, onLyrics = { onShareLyrics?.invoke() }, Modifier.weight(1f)) { tap ->
+                                    PeekTile(R.drawable.ic_share, stringResource(R.string.share), modifier = Modifier.fillMaxWidth(), onClick = tap)
+                                }
+                                SheetRow.SEND -> PeekTile(R.drawable.ic_send, stringResource(R.string.huddle_send)) { onRow(row) }
+                                else -> Unit
+                            }
                         }
-                        val looks = remember(song, library, chaptered) { library != null && looksLikeBook(song, library, chaptered) }
-                        ActionRow(
-                            R.drawable.ic_auto_stories,
-                            stringResource(if (library?.bookOf(song.path) != null) R.string.book_not else R.string.book_mark),
-                            supporting = if (looks) stringResource(R.string.book_looks_like) else null,
-                        ) { onRow(row) }
                     }
-                    SheetRow.COVERS_TAGS -> ActionRow(R.drawable.ic_album, stringResource(R.string.tools_covers)) { onRow(row) }
-                    SheetRow.REMOVE_FROM_QUEUE -> ActionRow(R.drawable.ic_playlist_remove, stringResource(R.string.lib_remove_from_queue)) { onRow(row) }
-                    SheetRow.REMOVE_FROM_PLAYLIST -> ActionRow(R.drawable.ic_playlist_remove, stringResource(R.string.lib_remove_from_playlist)) { onRow(row) }
-                    SheetRow.HIDE, SheetRow.MOVE_TO_TRASH -> Unit
+                    SheetPart.WIDE -> Column {
+                        inPart.forEach { row ->
+                            when (row) {
+                                SheetRow.NOT_NOW -> ActionRow(R.drawable.ic_snooze, stringResource(R.string.suggest_not_now), supporting = stringResource(R.string.suggest_not_now_line), iconTint = LocalBrandColors.current.suggestion) { onRow(row) }
+                                SheetRow.NEVER -> ActionRow(R.drawable.ic_block, stringResource(R.string.suggest_never), supporting = stringResource(R.string.suggest_never_line), iconTint = LocalBrandColors.current.suggestion) { onRow(row) }
+                                // Why this? closes a suggestion's own choices; the heart follows under a line.
+                                SheetRow.WHY -> {
+                                    ActionRow(R.drawable.ic_help, stringResource(R.string.suggest_why), supporting = stringResource(R.string.suggest_why_line), chevron = true, iconTint = LocalBrandColors.current.suggestion) { onRow(row) }
+                                    HorizontalDivider(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                                }
+                                SheetRow.FAVOURITE -> FavouriteRow(song != null && ui?.isFavourite(song) == true) { onRow(row) }
+                                else -> Unit
+                            }
+                        }
+                    }
+                    // Under a line at the bottom: each takes the song out, of this playlist or queue, of KJB's lists, or off the phone.
+                    SheetPart.TRASH -> {
+                        bookmarks?.invoke()
+                        HorizontalDivider(Modifier.padding(horizontal = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        Column {
+                            inPart.forEach { row ->
+                                when (row) {
+                                    SheetRow.REMOVE_FROM_QUEUE -> ActionRow(R.drawable.ic_playlist_remove, stringResource(R.string.lib_remove_from_queue)) { onRow(row) }
+                                    SheetRow.REMOVE_FROM_PLAYLIST -> ActionRow(R.drawable.ic_playlist_remove, stringResource(R.string.lib_remove_from_playlist)) { onRow(row) }
+                                    SheetRow.HIDE -> ActionRow(R.drawable.ic_visibility_off, stringResource(R.string.lib_hide)) { onRow(row) }
+                                    SheetRow.MOVE_TO_TRASH -> ActionRow(R.drawable.ic_delete, stringResource(R.string.lib_move_to_trash), danger = true) { onRow(row) }
+                                    else -> Unit
+                                }
+                            }
+                        }
+                    }
+                    else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SectionTitle(
+                            stringResource(
+                                when (part) {
+                                    SheetPart.GO_TO -> R.string.player_menu_go_to
+                                    SheetPart.PLAYBACK -> R.string.player_menu_playback
+                                    else -> R.string.player_menu_edit
+                                },
+                            ),
+                            Modifier.padding(start = 8.dp, top = 8.dp, bottom = 2.dp),
+                        )
+                        inPart.chunked(2).forEach { pair ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.height(IntrinsicSize.Min)) {
+                                pair.forEach { row ->
+                                    when (row) {
+                                        SheetRow.ALBUM -> onAlbum?.let { MenuTile(R.drawable.ic_album, stringResource(R.string.player_menu_album), it) }
+                                        // A tag of several artists asks which one, in a small menu under the tile.
+                                        SheetRow.ARTIST -> ArtistLink(artists, onArtist, Modifier.weight(1f).fillMaxHeight()) { go ->
+                                            go?.let { Row(Modifier.fillMaxHeight()) { MenuTile(R.drawable.ic_person, stringResource(R.string.player_menu_artist), it) } }
+                                        }
+                                        SheetRow.MORE_LIKE -> MenuTile(R.drawable.ic_explore, stringResource(R.string.suggest_more_like), onClick = { onRow(row) })
+                                        SheetRow.PLAY_NEXT -> MenuTile(R.drawable.ic_queue_play_next, stringResource(R.string.lib_play_next), onClick = { onRow(row) })
+                                        SheetRow.KEEP_MOOD -> MenuTile(R.drawable.ic_graphic_eq, stringResource(if (player?.queue?.mood != null) R.string.suggest_keep_mood_stop else R.string.suggest_keep_mood), onClick = { onRow(row) })
+                                        SheetRow.SPEED -> MenuTile(R.drawable.ic_speed, stringResource(R.string.player_menu_speed), onClick = { onRow(row) })
+                                        // Out of the player's second row since 3.1; what a running timer has left shows under its name.
+                                        SheetRow.SLEEP -> player?.let { SleepTile(it) { onRow(row) } }
+                                        SheetRow.REPEAT_PART -> MenuTile(R.drawable.ic_repeat, stringResource(if (player != null && rememberPartOn(player)) R.string.part_stop else R.string.player_menu_ab), onClick = { onRow(row) })
+                                        SheetRow.BOOKMARK -> MenuTile(R.drawable.ic_bookmark_add, stringResource(R.string.player_menu_bookmark), onClick = { onRow(row) })
+                                        SheetRow.BOOKMARKS -> MenuTile(R.drawable.ic_bookmark, stringResource(R.string.bookmarks_title), onClick = { onRow(row) })
+                                        SheetRow.PLAY_ON -> MenuTile(R.drawable.ic_speaker, stringResource(R.string.player_menu_play_on), onClick = { onRow(row) })
+                                        // KJB's equalizer (AudioScreens.kt); the phone's own sound effects open from inside it.
+                                        SheetRow.EQUALIZER -> MenuTile(R.drawable.ic_equalizer, stringResource(R.string.player_menu_equalizer), onClick = { onRow(row) })
+                                        // The lyrics' status under the word, as the row's pill said it.
+                                        SheetRow.LYRICS -> MenuTile(R.drawable.ic_lyrics, stringResource(R.string.lib_lyrics), onClick = { onRow(row) }, supporting = song?.let { ui?.status(it) }?.let { stringResource(it.style.label) })
+                                        SheetRow.TONE -> MenuTile(R.drawable.ic_ring_volume, stringResource(R.string.player_menu_tone), onClick = { onRow(row) })
+                                        SheetRow.CUT -> MenuTile(R.drawable.ic_content_cut, stringResource(R.string.cut_row), onClick = { onRow(row) })
+                                        // "Song info and tags" where Edit tags has no tile of its own (the player's): Song info has it at its foot.
+                                        SheetRow.SONG_INFO -> MenuTile(R.drawable.ic_info, stringResource(if (SheetRow.EDIT_TAGS in rows) R.string.lib_song_info else R.string.player_menu_info), onClick = { onRow(row) })
+                                        SheetRow.EDIT_TAGS -> MenuTile(R.drawable.ic_sell, stringResource(R.string.lib_edit_tags), onClick = { onRow(row) })
+                                        SheetRow.COVERS_TAGS -> MenuTile(R.drawable.ic_album, stringResource(R.string.tools_covers), onClick = { onRow(row) })
+                                        SheetRow.BOOK -> {
+                                            val library = ui?.library
+                                            val context = LocalContext.current
+                                            // An .m4a with chapters, a podcast or a long lone file: Mark as book is suggested, never done by
+                                            // itself (books/Books.kt). The chapters are read once the sheet is open.
+                                            val chaptered by produceState(false, song?.path, library) {
+                                                if (song != null && library != null && readsChaptersFor(song, library)) value = Media3Chapters(context).read(song.path, song.durationMs)?.isNotEmpty() == true
+                                            }
+                                            val looks = remember(song, library, chaptered) { song != null && library != null && looksLikeBook(song, library, chaptered) }
+                                            MenuTile(
+                                                R.drawable.ic_auto_stories,
+                                                stringResource(if (song != null && library?.bookOf(song.path) != null) R.string.book_not else R.string.book_mark),
+                                                onClick = { onRow(row) },
+                                                supporting = if (looks) stringResource(R.string.book_looks_like) else null,
+                                            )
+                                        }
+                                        else -> Unit
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
-        bookmarks?.invoke()
-        // Hide and Move to trash apart at the bottom: both take the song out of the lists, one only from KJB's.
-        if (SheetRow.HIDE in rows || SheetRow.MOVE_TO_TRASH in rows) HorizontalDivider(Modifier.padding(horizontal = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        if (SheetRow.HIDE in rows) ActionRow(R.drawable.ic_visibility_off, stringResource(R.string.lib_hide)) { onRow(SheetRow.HIDE) }
-        if (SheetRow.MOVE_TO_TRASH in rows) ActionRow(R.drawable.ic_delete, stringResource(R.string.lib_move_to_trash), danger = true) { onRow(SheetRow.MOVE_TO_TRASH) }
     }
 }
 
