@@ -760,7 +760,8 @@ class SongFiles(
      * waiting. Retry when the network or the server did not answer; failed when the song changed or the server let it go.
      */
     suspend fun upload(fileId: String, progress: suspend (done: Int, parts: Int) -> Unit = { _, _ -> }): FileStep {
-        val sent = book().sent.firstOrNull { it.fileId == fileId && it.owner != null } ?: return FileStep.FAILED
+        // A book that cannot be read now: tried again, never failed for good (Grok review).
+        val sent = (lock.withLock { loaded() } ?: return FileStep.RETRY).sent.firstOrNull { it.fileId == fileId && it.owner != null } ?: return FileStep.FAILED
         val owner = sent.owner ?: return FileStep.FAILED
         val key = sent.key?.let(HuddleCrypto::decode) ?: return FileStep.FAILED
         if (sent.done) return cards(fileId)
@@ -769,7 +770,8 @@ class SongFiles(
             if (urls.isEmpty()) {
                 when (val done = server.doneFile(owner, fileId)) {
                     FileDone.Complete -> {
-                        change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId) it.copy(done = true, sealed = emptyMap()) else it }) }
+                        // Not kept: no card goes, the next run asks again (Grok review).
+                        change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId) it.copy(done = true, sealed = emptyMap()) else it }) } ?: return FileStep.RETRY
                         return cards(fileId)
                     }
                     is FileDone.Missing -> urls = done.parts.zip(done.urls).toMap()
@@ -958,7 +960,8 @@ class SongFiles(
      * when the network did not answer; failed for good when it expired, was tampered with, or is not the song its card says.
      */
     suspend fun receive(fileId: String, progress: suspend (got: Int, records: Int) -> Unit = { _, _ -> }): FileStep {
-        val entry = book().incoming.firstOrNull { it.fileId == fileId } ?: return FileStep.FAILED
+        // A book that cannot be read now: tried again, never failed for good (Grok review).
+        val entry = (lock.withLock { loaded() } ?: return FileStep.RETRY).incoming.firstOrNull { it.fileId == fileId } ?: return FileStep.FAILED
         when (entry.stage) {
             FileStage.SAVED -> {
                 // Its ack did not go before: again, so the server lets the file go (till it expires).
@@ -1031,8 +1034,10 @@ class SongFiles(
             } ?: return FileStep.RETRY
             // The token stays till its ack went: the next run sends it again.
             val acked = entry.file.token?.let { server.ackFile(entry.fileId, it) } ?: true
-            // Not written: the book stays as the disk has it, under way with its token, and the part stays for the next run (fx17).
-            change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(stage = FileStage.SAVED, saved = saved, got = arrival.records, file = it.file.copy(key = null, token = it.file.token.takeUnless { acked })) else it }) } ?: return FileStep.RETRY
+            // Not written: the book stays as the disk has it, under way with its token, and the part stays for the next run (fx17);
+            // a temporary copy goes back to it (Grok review).
+            change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(stage = FileStage.SAVED, saved = saved, got = arrival.records, file = it.file.copy(key = null, token = it.file.token.takeUnless { acked })) else it }) }
+                ?: return FileStep.RETRY.also { if (now.temporary) withContext(Dispatchers.IO) { File(saved).renameTo(part) } }
             acked
         }
         // A reader still open keeps the part till it lets go; any new one reads the saved song.
@@ -1337,26 +1342,31 @@ class SongFiles(
         lock.withLock {
             val next = change(loaded() ?: return@withLock null)
             if (next == kept) return@withLock next
-            withContext(Dispatchers.IO) {
-                val aside = File(book.path + ".new")
-                try {
-                    book.parentFile?.mkdirs()
-                    aside.writeText(JSON.encodeToString(FileBook.serializer(), next))
-                    Files.move(aside.toPath(), book.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-                    next.also(::show)
-                } catch (e: IOException) {
-                    aside.delete()
-                    log("song files: not written (${e.javaClass.simpleName})")
-                    null
-                }
-            }
+            if (!withContext(Dispatchers.IO) { written(next) }) return@withLock null
+            next.also(::show)
+        }
+    }
+
+    /** [next] written whole, aside then moved over the book; false when it could not be. On an IO thread, holding [lock]. */
+    private fun written(next: FileBook): Boolean {
+        val aside = File(book.path + ".new")
+        return try {
+            book.parentFile?.mkdirs()
+            aside.writeText(JSON.encodeToString(FileBook.serializer(), next))
+            Files.move(aside.toPath(), book.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            true
+        } catch (e: IOException) {
+            aside.delete()
+            log("song files: not written (${e.javaClass.simpleName})")
+            false
         }
     }
 
     /**
      * The book, read once. Null while it cannot be read (an I/O error): read again next time, never written over, its parts
      * kept (fx17). One that is no book at all is first copied beside it as `huddle-files-corrupt-<epochMillis>.json` (the
-     * newest copy only), as HuddleStore keeps its own, then started over. Holding [lock].
+     * newest copy only), as HuddleStore keeps its own, then started over on the disk; null when either could not be written.
+     * Holding [lock].
      */
     private suspend fun loaded(): FileBook? = kept ?: withContext(Dispatchers.IO) {
         try {
@@ -1371,7 +1381,8 @@ class SongFiles(
                     copies.forEach { it.delete() }
                 }
                 log("song files unreadable (${e.javaClass.simpleName}): kept as ${copy.name} (${bytes.size} bytes), starting over")
-                FileBook()
+                // On the disk at once (Grok review): never an empty book in memory over a file still unreadable.
+                FileBook().takeIf(::written)
             }
         } catch (e: IOException) {
             log("song files: unreadable (${e.javaClass.simpleName}), left as it is")
