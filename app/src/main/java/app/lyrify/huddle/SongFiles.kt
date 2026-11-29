@@ -1128,7 +1128,7 @@ class SongFiles(
     }
 
     /** Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. Send then sends it. */
-    suspend fun canSend(ask: ResendAsk): Boolean = if (ask.fileId == null) phone.songs()?.let { copyOf(ask.song, it) } != null else sentFor(ask) != null
+    suspend fun canSend(ask: ResendAsk): Boolean? = if (ask.fileId == null) phone.songs()?.let { copyOf(ask.song, it) } != null else sentFor(ask) != null
 
     private suspend fun sentFor(ask: ResendAsk): SentFile? {
         val sent = book().sent.filter { it.fileId == ask.fileId || it.hash == ask.hash }

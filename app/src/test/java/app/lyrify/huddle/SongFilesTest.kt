@@ -1,12 +1,20 @@
 package app.lyrify.huddle
 
+import android.content.ContextWrapper
+import app.lyrify.library.LibraryGraph
+import app.lyrify.library.LibraryRepository
+import app.lyrify.library.LibrarySource
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.SongsRead
+import app.lyrify.settings.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -436,7 +444,7 @@ class SongFilesTest {
         asked.received(wren, signal)
         val ask = asked.asks.value.single()
         assertEquals(wren.id, ask.friendId)
-        assertTrue(asked.canSend(ask))
+        assertEquals(true, asked.canSend(ask))
         assertTrue(asked.sendAgain(ask))
         assertTrue(asked.asks.value.isEmpty())
         assertEquals("a new file, as the old one ended", 2, server.calls.count { it == "create" })
@@ -537,10 +545,38 @@ class SongFilesTest {
         assertTrue(server.calls.isEmpty())
         val ask = files.asks.value.single()
         assertEquals(ResendAsk(wren.id, lantern, null, null, 1_000), ask)
+        // Nor does the Huddle page say the song is gone from this phone (fx16): it cannot tell yet.
+        assertNull(files.canSend(ask))
         // Read again: Send sends it.
         owner.phone.unreadable = false
+        assertEquals(true, files.canSend(ask))
         assertTrue(files.sendAgain(ask))
         assertEquals(listOf("create"), server.calls)
+    }
+
+    @Test
+    fun `the phone's library that could not be read has no songs, so a friend's ask waits, and one read with none is empty (fx16)`() = runBlocking {
+        val field = LibraryGraph::class.java.getDeclaredField("repository").apply { isAccessible = true }
+        val before = field.get(LibraryGraph)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        var read: SongsRead = SongsRead.Unavailable("made up: no All files access")
+        val source = object : LibrarySource {
+            override fun read() = read
+            override fun stamp(): String? = null
+            override val changes = emptyFlow<Unit>()
+        }
+        // The library comes from LibraryGraph, set here, so the context is never asked for anything.
+        val phone = PhoneFiles(object : ContextWrapper(null) {})
+        try {
+            field.set(LibraryGraph, LibraryRepository(source, flowOf(Settings()), scope))
+            assertNull(withTimeout(10_000) { phone.songs() })
+            read = SongsRead.Songs(emptyList())
+            field.set(LibraryGraph, LibraryRepository(source, flowOf(Settings()), scope))
+            assertEquals(emptyList<Song>(), withTimeout(10_000) { phone.songs() })
+        } finally {
+            field.set(LibraryGraph, before)
+            scope.cancel()
+        }
     }
 
     @Test
@@ -599,7 +635,7 @@ class SongFilesTest {
         // The same ask again is one ask.
         files.received(wren, want.copy(id = "w2"))
         assertEquals(1, files.asks.value.size)
-        assertTrue(files.canSend(ask))
+        assertEquals(true, files.canSend(ask))
         assertTrue(files.sendAgain(ask))
         assertTrue(files.asks.value.isEmpty())
         assertEquals(listOf("create"), server.calls)

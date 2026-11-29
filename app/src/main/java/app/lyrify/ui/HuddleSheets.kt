@@ -648,7 +648,7 @@ internal fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: LedgerState, onPlayer
     when (sheet) {
         null -> Unit
         is HuddleSheet.Peek -> PeekSheet(checkNotNull(friend), state, rememberCardMatcher(), onPlayer, onPage, onSheet)
-        is HuddleSheet.Menu -> FriendMenuSheet(checkNotNull(friend), onPage, onSheet)
+        is HuddleSheet.Menu -> FriendMenuSheet(checkNotNull(friend), onPage, null, onSheet)
         HuddleSheet.Ticket -> InviteTicketSheet(card = null, onDismiss = close)
         HuddleSheet.Privately -> PrivatelySheet(state, onDismiss = close)
         is HuddleSheet.SendTo -> {
@@ -944,7 +944,7 @@ internal fun RowScope.PeekTile(@DrawableRes icon: Int, text: String, modifier: M
  * so. No Start a Camp with them: the Camp's start picks its friends itself (fx13).
  */
 @Composable
-internal fun FriendMenuSheet(friend: Friend, onPage: ((Page) -> Unit)?, onSheet: (HuddleSheet?) -> Unit) {
+internal fun FriendMenuSheet(friend: Friend, onPage: ((Page) -> Unit)?, onCamp: (() -> Unit)?, onSheet: (HuddleSheet?) -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current

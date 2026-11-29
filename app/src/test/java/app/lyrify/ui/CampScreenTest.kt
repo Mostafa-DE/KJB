@@ -180,8 +180,17 @@ class CampScreenTest {
     fun `Start a Camp invites friends whose KJB can join, all of them ticked up to 9, the others listed apart`() {
         assertEquals(listOf(friend("kit"), friend("aya", rename = "Aya B")) to listOf(friend("rook", level = 1)), campFriends(me))
         val many = HuddleState(friends = (1..12).map { friend("f$it") })
-        assertEquals(9, campInvited(campFriends(many).first).size)
-        assertEquals((1..9).map { "f-f$it" }.toSet(), campInvited(campFriends(many).first))
+        assertEquals(9, campInvited(campFriends(many).first, null).size)
+        assertEquals((1..9).map { "f-f$it" }.toSet(), campInvited(campFriends(many).first, null))
+    }
+
+    @Test
+    fun `Start a Camp from a friend's menu ticks that friend alone, and one who cannot join ticks the usual friends (fx16)`() {
+        val (able, _) = campFriends(me)
+        assertEquals(setOf("f-aya"), campInvited(able, "f-aya"))
+        // Rook's KJB cannot join, and a friend gone meanwhile is not listed: the sheet ticks all who can.
+        assertEquals(setOf("f-kit", "f-aya"), campInvited(able, "f-rook"))
+        assertEquals(setOf("f-kit", "f-aya"), campInvited(able, "f-gone"))
     }
 
     @Test
