@@ -296,8 +296,12 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             onHand = { friend ->
                 close()
                 lifecycle.launch {
-                    camp.leave(friend.id)
-                    toasts.show(Toast(resources.getString(R.string.camp_handed, friend.shownName), R.drawable.ic_logout))
+                    // One who left a moment ago is handed nothing: the Camp stays yours, and the toast says so, with the info icon (fx17).
+                    if (camp.leave(friend.id)) {
+                        toasts.show(Toast(resources.getString(R.string.camp_handed, friend.shownName), R.drawable.ic_logout))
+                    } else {
+                        toasts.show(Toast(resources.getString(R.string.camp_not_handed, friend.shownName), R.drawable.ic_info))
+                    }
                 }
             },
             onEnd = { onSheet(CampSheet.End) },

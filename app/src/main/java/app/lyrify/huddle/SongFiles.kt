@@ -57,7 +57,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -66,7 +65,9 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.security.GeneralSecurityException
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -500,7 +501,8 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
 /**
  * A song file this phone sent ([path], its audio [hash]): its id and end on the server, its owner id and key (dropped
  * once it [expiresAt]), each friend's [tokens], and the [waiting] cards that go once the upload is [done]. Kept
- * [SongFiles.KEEP_MS] after it ended, so a friend's Ask again finds the song.
+ * [SongFiles.KEEP_MS] after it ended, so a friend's Ask again finds the song. While it uploads, the SHA-256 of each part's
+ * plain bytes as first [sealed] (fx17): a part's records always take the same nonces, so it only ever goes from those bytes.
  */
 @Serializable
 data class SentFile(
@@ -518,6 +520,7 @@ data class SentFile(
     val tokens: Map<String, String> = emptyMap(),
     val waiting: List<WaitingCard> = emptyList(),
     val done: Boolean = false,
+    val sealed: Map<Int, String> = emptyMap(),
 )
 
 /**
@@ -641,14 +644,15 @@ class SongFiles(
      */
     suspend fun start() {
         val now = clock()
+        // A book not read or not written stops here: its parts stay, and what is under way goes on at the next start (fx17).
         val book = change { book ->
             book.copy(
-                sent = book.sent.filter { now - it.expiresAt < KEEP_MS }.map { if (it.expiresAt <= now) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList()) else it },
+                sent = book.sent.filter { now - it.expiresAt < KEEP_MS }.map { if (it.expiresAt <= now) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList(), sealed = emptyMap()) else it },
                 // A Camp's temporary copies are over with the run they came in (fx14, a crash too).
                 incoming = book.incoming.filter { now - it.at < KEEP_MS && !it.temporary }.map { if ((it.stage in UNDER_WAY || it.stage == FileStage.HELD) && it.file.expiresAt <= now) it.copy(stage = FileStage.EXPIRED) else it },
                 wants = book.wants.filter { now - it.at < KEEP_MS },
             )
-        }
+        } ?: return
         val live = book.incoming.filter { it.stage in UNDER_WAY }.mapTo(HashSet()) { it.fileId }
         withContext(Dispatchers.IO) {
             dir.listFiles().orEmpty().filter { it.name.substringBefore('.') !in live }.forEach { it.delete() }
@@ -664,7 +668,8 @@ class SongFiles(
      */
     suspend fun resume() {
         val wifiOnly = phone.wifiOnly()
-        book().incoming.filter { it.stage in UNDER_WAY && it.friendId != null }.forEach { phone.receiveLater(it.fileId, wifiOnly) }
+        // Off the main thread, which calls this as KJB comes to the front: WorkManager's look-up waits for its database (fx17).
+        withContext(Dispatchers.IO) { book().incoming.filter { it.stage in UNDER_WAY && it.friendId != null }.forEach { phone.receiveLater(it.fileId, wifiOnly) } }
     }
 
     /**
@@ -706,7 +711,11 @@ class SongFiles(
             is FileMade.Made -> {
                 val mine = cards.filter { it.friendId in tokens }
                 val sent = SentFile(made.file, owner, HuddleCrypto.encode(key), hash, path, ext, size, modifiedAt, made.parts, made.expiresAt, song, tokens, waiting = mine.filter { it.campId == null })
-                change { it.copy(sent = it.sent + sent) }
+                // Not in the book, nothing would upload it: it goes from the server too, and the send did not go (fx17).
+                if (change { it.copy(sent = it.sent + sent) } == null) {
+                    server.deleteFile(owner, made.file)
+                    return SendAnswer.NO_ANSWER
+                }
                 links[made.file] = made.urls
                 // A Camp's card goes now: the member streams while the host uploads.
                 mine.filter { it.campId != null }.forEach { friends.send(it.friendId, cardOf(sent, it)) }
@@ -725,7 +734,8 @@ class SongFiles(
                 FileGrant.GRANTED -> {
                     val card = cards.first { it.friendId == friend.id }
                     val now = change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(tokens = it.tokens + (friend.id to token), waiting = if (it.done) it.waiting else it.waiting + card) else it }) }
-                    now.sent.first { it.fileId == sent.fileId }.takeIf { it.done }?.let { friends.send(friend.id, cardOf(it, card)) }
+                    // Not kept in the book: a new file for them, as for a friend the server could not grant (fx17).
+                    if (now == null) left += friend else now.sent.first { it.fileId == sent.fileId }.takeIf { it.done }?.let { friends.send(friend.id, cardOf(it, card)) }
                 }
                 // Ended on the server: a new file for all of them, the ones granted a moment ago too.
                 FileGrant.GONE -> {
@@ -750,7 +760,8 @@ class SongFiles(
      * waiting. Retry when the network or the server did not answer; failed when the song changed or the server let it go.
      */
     suspend fun upload(fileId: String, progress: suspend (done: Int, parts: Int) -> Unit = { _, _ -> }): FileStep {
-        val sent = book().sent.firstOrNull { it.fileId == fileId && it.owner != null } ?: return FileStep.FAILED
+        // A book that cannot be read now: tried again, never failed for good (Grok review).
+        val sent = (lock.withLock { loaded() } ?: return FileStep.RETRY).sent.firstOrNull { it.fileId == fileId && it.owner != null } ?: return FileStep.FAILED
         val owner = sent.owner ?: return FileStep.FAILED
         val key = sent.key?.let(HuddleCrypto::decode) ?: return FileStep.FAILED
         if (sent.done) return cards(fileId)
@@ -759,7 +770,8 @@ class SongFiles(
             if (urls.isEmpty()) {
                 when (val done = server.doneFile(owner, fileId)) {
                     FileDone.Complete -> {
-                        change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId) it.copy(done = true) else it }) }
+                        // Not kept: no card goes, the next run asks again (Grok review).
+                        change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId) it.copy(done = true, sealed = emptyMap()) else it }) } ?: return FileStep.RETRY
                         return cards(fileId)
                     }
                     is FileDone.Missing -> urls = done.parts.zip(done.urls).toMap()
@@ -772,23 +784,36 @@ class SongFiles(
                 }
             }
             val file = File(sent.path)
-            // The song changed since: its records would be sealed anew under the same nonces. It goes.
-            if (withContext(Dispatchers.IO) { file.length() != sent.size || file.lastModified() != sent.modifiedAt }) {
+            val parallel = Semaphore(PARALLEL_PARTS)
+            val uploaded = AtomicInteger(sent.parts - urls.size)
+            val answers = if (withContext(Dispatchers.IO) { file.length() != sent.size || file.lastModified() != sent.modifiedAt }) {
+                listOf(CHANGED)
+            } else {
+                coroutineScope {
+                    urls.map { (part, url) ->
+                        async {
+                            parallel.withPermit {
+                                val (digest, body) = sealPart(file, key, sent.size, part)
+                                // The part's bytes as first sealed, kept before it goes (fx17): only those ever go under its nonces.
+                                val first = change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId && part !in it.sealed) it.copy(sealed = it.sealed + (part to digest)) else it }) }?.sent?.firstOrNull { it.fileId == fileId }?.sealed?.get(part)
+                                when (first) {
+                                    // Not kept: not sent this run.
+                                    null -> null
+                                    digest -> putPart(url, body).also { if (it == OK) progress(uploaded.incrementAndGet(), sent.parts) }
+                                    else -> CHANGED
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
+            // The song changed since (its size or time, or a part's bytes since first sealed): its records would be sealed anew
+            // under the same nonces, which GCM must never do. It goes.
+            if (CHANGED in answers) {
                 log("song file: the song changed during its upload, not sent")
                 server.deleteFile(owner, fileId)
                 drop(fileId)
                 return FileStep.FAILED
-            }
-            val parallel = Semaphore(PARALLEL_PARTS)
-            val uploaded = AtomicInteger(sent.parts - urls.size)
-            val answers = coroutineScope {
-                urls.map { (part, url) ->
-                    async {
-                        parallel.withPermit {
-                            putPart(url, sealPart(file, key, sent.size, part)).also { if (it == OK) progress(uploaded.incrementAndGet(), sent.parts) }
-                        }
-                    }
-                }.awaitAll()
             }
             // Every part in: done says so. A link refused (expired): new ones from done.
             if (answers.any { it == null }) return FileStep.RETRY
@@ -810,21 +835,23 @@ class SongFiles(
         return null
     }
 
-    /** Part [part] of the song at [file], [size] bytes, each record sealed with [key]. */
-    private fun sealPart(file: File, key: ByteArray, size: Long, part: Int): ByteArray {
+    /** Part [part] of the song at [file], [size] bytes: the SHA-256 of its plain bytes, and each record sealed with [key]. */
+    private fun sealPart(file: File, key: ByteArray, size: Long, part: Int): Pair<String, ByteArray> {
         val records = FileSeal.records(size)
         val first = part * FileSeal.PART_RECORDS
         val last = minOf(records, first + FileSeal.PART_RECORDS) - 1
         val sealed = ByteArrayOutputStream()
+        val digest = MessageDigest.getInstance("SHA-256")
         RandomAccessFile(file, "r").use { song ->
             for (record in first..last) {
                 val plain = ByteArray(FileSeal.length(size, record))
                 song.seek(record.toLong() * FileSeal.RECORD_BYTES)
                 song.readFully(plain)
+                digest.update(plain)
                 sealed.write(FileSeal.seal(key, record, record == records - 1, plain))
             }
         }
-        return sealed.toByteArray()
+        return HuddleCrypto.encode(digest.digest()) to sealed.toByteArray()
     }
 
     /** The cards waiting for [fileId]'s upload, sent; done once each went (or its friend is gone). */
@@ -839,7 +866,7 @@ class SongFiles(
 
     /** A file sent forgotten: its owner and key dropped, so it is never granted again. */
     private suspend fun drop(fileId: String) {
-        change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList()) else it }) }
+        change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList(), sealed = emptyMap()) else it }) }
     }
 
     override suspend fun received(friend: Friend, message: Message) {
@@ -874,7 +901,7 @@ class SongFiles(
                     // Download songs friends send me off: left on the server till Download, unless it was asked for (fx13).
                     held = stage == FileStage.WAITING && !auto && book.wants.none { it.friendId == friend.id && it.song == song }
                     book.copy(incoming = book.incoming.filterNot { it.fileId == file.fileId } + IncomingFile(file.fileId, friend.id, song, file, if (held) FileStage.HELD else stage, at = clock()), wants = wants)
-                }
+                } ?: return // Not kept: nothing to fetch (Grok review).
                 if (added && !held && stage == FileStage.WAITING) phone.receiveLater(file.fileId, phone.wifiOnly())
             }
             is Message.CampSignal -> {
@@ -933,7 +960,8 @@ class SongFiles(
      * when the network did not answer; failed for good when it expired, was tampered with, or is not the song its card says.
      */
     suspend fun receive(fileId: String, progress: suspend (got: Int, records: Int) -> Unit = { _, _ -> }): FileStep {
-        val entry = book().incoming.firstOrNull { it.fileId == fileId } ?: return FileStep.FAILED
+        // A book that cannot be read now: tried again, never failed for good (Grok review).
+        val entry = (lock.withLock { loaded() } ?: return FileStep.RETRY).incoming.firstOrNull { it.fileId == fileId } ?: return FileStep.FAILED
         when (entry.stage) {
             FileStage.SAVED -> {
                 // Its ack did not go before: again, so the server lets the file go (till it expires).
@@ -1006,7 +1034,10 @@ class SongFiles(
             } ?: return FileStep.RETRY
             // The token stays till its ack went: the next run sends it again.
             val acked = entry.file.token?.let { server.ackFile(entry.fileId, it) } ?: true
+            // Not written: the book stays as the disk has it, under way with its token, and the part stays for the next run (fx17);
+            // a temporary copy goes back to it (Grok review).
             change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(stage = FileStage.SAVED, saved = saved, got = arrival.records, file = it.file.copy(key = null, token = it.file.token.takeUnless { acked })) else it }) }
+                ?: return FileStep.RETRY.also { if (now.temporary) withContext(Dispatchers.IO) { File(saved).renameTo(part) } }
             acked
         }
         // A reader still open keeps the part till it lets go; any new one reads the saved song.
@@ -1156,7 +1187,8 @@ class SongFiles(
     /** Download, for a song's file left on the server ([FileStage.HELD], fx13): fetched now, on Wi-Fi only as set. */
     suspend fun download(fileId: String) {
         change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && it.stage == FileStage.HELD) it.copy(stage = FileStage.WAITING) else it }) }
-        if (book().incoming.any { it.fileId == fileId && it.stage == FileStage.WAITING }) phone.receiveLater(fileId, phone.wifiOnly())
+        // Off the main thread, which Download calls this on: WorkManager's look-up waits for its database (fx17).
+        if (book().incoming.any { it.fileId == fileId && it.stage == FileStage.WAITING }) withContext(Dispatchers.IO) { phone.receiveLater(fileId, phone.wifiOnly()) }
     }
 
     /**
@@ -1260,7 +1292,8 @@ class SongFiles(
     suspend fun keep(fileId: String): Boolean = landing.withLock {
         val entry = book().incoming.firstOrNull { it.fileId == fileId && it.temporary } ?: return false
         val saved = if (entry.stage == FileStage.SAVED) phone.save(File(entry.saved ?: return false), entry.song, entry.file.ext) ?: return false else entry.saved
-        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = saved) else it }) }
+        // Not kept: still the temporary copy, its file too (Grok review).
+        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = saved) else it }) } ?: return false
         if (entry.stage == FileStage.SAVED) withContext(Dispatchers.IO) { entry.saved?.let(::File)?.delete() }
         true
     }
@@ -1302,45 +1335,64 @@ class SongFiles(
         change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(stage = stage) else it }) }
     }
 
-    private suspend fun book(): FileBook = lock.withLock { loaded() }
+    /** The book; empty while it cannot be read (fx17). */
+    private suspend fun book(): FileBook = lock.withLock { loaded() ?: FileBook() }
 
-    /** Changes the book and writes it whole, aside then moved over; the flows see it at once. */
-    private suspend fun change(change: (FileBook) -> FileBook): FileBook = withContext(NonCancellable) {
+    /**
+     * Changes the book and writes it whole, aside then moved over; the flows see it once written. Null when it could not be
+     * written (a full disk): the book stays as the disk has it, never ahead of it, and the caller hears so (fx17).
+     */
+    private suspend fun change(change: (FileBook) -> FileBook): FileBook? = withContext(NonCancellable) {
         lock.withLock {
-            val next = change(loaded())
-            if (next != kept) {
-                withContext(Dispatchers.IO) {
-                    val aside = File(book.path + ".new")
-                    try {
-                        book.parentFile?.mkdirs()
-                        aside.writeText(JSON.encodeToString(FileBook.serializer(), next))
-                        Files.move(aside.toPath(), book.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-                    } catch (e: IOException) {
-                        aside.delete()
-                        log("song files: not written (${e.javaClass.simpleName})")
-                    }
-                }
-                show(next)
-            }
-            next
+            val next = change(loaded() ?: return@withLock null)
+            if (next == kept) return@withLock next
+            if (!withContext(Dispatchers.IO) { written(next) }) return@withLock null
+            next.also(::show)
         }
     }
 
-    /** The book, read once. Holding [lock]. */
-    private suspend fun loaded(): FileBook = kept ?: withContext(Dispatchers.IO) {
-        try {
-            if (book.isFile) JSON.decodeFromString(FileBook.serializer(), book.readText()) else FileBook()
+    /** [next] written whole, aside then moved over the book; false when it could not be. On an IO thread, holding [lock]. */
+    private fun written(next: FileBook): Boolean {
+        val aside = File(book.path + ".new")
+        return try {
+            book.parentFile?.mkdirs()
+            aside.writeText(JSON.encodeToString(FileBook.serializer(), next))
+            Files.move(aside.toPath(), book.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            true
         } catch (e: IOException) {
-            log("song files: unreadable (${e.javaClass.simpleName})")
-            FileBook()
-        } catch (e: SerializationException) {
-            log("song files: unreadable (${e.javaClass.simpleName})")
-            FileBook()
-        } catch (e: IllegalArgumentException) {
-            log("song files: unreadable (${e.javaClass.simpleName})")
-            FileBook()
+            aside.delete()
+            log("song files: not written (${e.javaClass.simpleName})")
+            false
         }
-    }.also(::show)
+    }
+
+    /**
+     * The book, read once. Null while it cannot be read (an I/O error): read again next time, never written over, its parts
+     * kept (fx17). One that is no book at all is first copied beside it as `huddle-files-corrupt-<epochMillis>.json` (the
+     * newest copy only), as HuddleStore keeps its own, then started over on the disk; null when either could not be written.
+     * Holding [lock].
+     */
+    private suspend fun loaded(): FileBook? = kept ?: withContext(Dispatchers.IO) {
+        try {
+            val bytes = if (book.isFile) book.readBytes() else return@withContext FileBook()
+            try {
+                JSON.decodeFromString(FileBook.serializer(), bytes.decodeToString())
+            } catch (e: IllegalArgumentException) {
+                // A SerializationException is one too. On storage before the book starts over.
+                val copies = book.parentFile?.listFiles().orEmpty().filter { it.name.startsWith(BACKUP_PREFIX) && it.name.endsWith(BACKUP_SUFFIX) }
+                val copy = copies.firstOrNull { it.length() == bytes.size.toLong() && it.readBytes().contentEquals(bytes) } ?: book.resolveSibling("$BACKUP_PREFIX${clock()}$BACKUP_SUFFIX").also { copy ->
+                    Files.write(copy.toPath(), bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, StandardOpenOption.SYNC)
+                    copies.forEach { it.delete() }
+                }
+                log("song files unreadable (${e.javaClass.simpleName}): kept as ${copy.name} (${bytes.size} bytes), starting over")
+                // On the disk at once (Grok review): never an empty book in memory over a file still unreadable.
+                FileBook().takeIf(::written)
+            }
+        } catch (e: IOException) {
+            log("song files: unreadable (${e.javaClass.simpleName}), left as it is")
+            null
+        }
+    }?.also(::show)
 
     private fun show(book: FileBook) {
         kept = book
@@ -1394,7 +1446,12 @@ class SongFiles(
         private const val PARTIAL = 206
         private const val NOT_FOUND = 404
         private val CLIENT_ERRORS = 400..499
+
+        /** No HTTP status: a part's bytes are not the ones first sealed under its nonces (fx17). */
+        private const val CHANGED = -1
         private val UNDER_WAY = setOf(FileStage.WAITING, FileStage.RECEIVING)
+        private const val BACKUP_PREFIX = "huddle-files-corrupt-"
+        private const val BACKUP_SUFFIX = ".json"
         private val EXT = Regex("[a-z0-9]{1,8}")
         private val JSON = Json {
             ignoreUnknownKeys = true
@@ -1508,7 +1565,13 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
             Files.copy(part.toPath(), hidden.toPath(), StandardCopyOption.REPLACE_EXISTING)
             // The name is taken by creating it, so nothing is ever replaced.
             Files.createFile(target.toPath())
-            Files.move(hidden.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            try {
+                Files.move(hidden.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (e: IOException) {
+                // The name taken goes too, so no empty song stays in the kjb folder (fx17).
+                if (Lyrify.writes.allows(SharedWrite.RECEIVED_DELETE, target.path)) target.delete()
+                throw e
+            }
         } catch (e: IOException) {
             Log.w(LOG_TAG, "song file: not saved (${e.javaClass.simpleName})")
             if (Lyrify.writes.allows(SharedWrite.RECEIVED_DELETE, hidden.path)) hidden.delete()
