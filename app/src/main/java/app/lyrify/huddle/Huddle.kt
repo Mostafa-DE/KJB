@@ -50,8 +50,11 @@ sealed interface InviteStatus {
     data object Gone : InviteStatus
 }
 
-/** How accepting an invite on the server went: [TAKEN] someone accepted first, [GONE] it expired. */
-enum class JoinAnswer { JOINED, TAKEN, GONE, NO_ANSWER }
+/**
+ * How accepting an invite on the server went: [TAKEN] someone accepted first, [USED] someone accepted first and its maker
+ * read it, [GONE] it expired or its maker took it back.
+ */
+enum class JoinAnswer { JOINED, TAKEN, USED, GONE, NO_ANSWER }
 
 /**
  * How a send went: [REFUSED] is the server's no (the friend's mailbox is full, or the message too big), not a missing
@@ -132,6 +135,9 @@ sealed interface Accepted {
 
     /** Someone else used the invite first. */
     data object Taken : Accepted
+
+    /** The invite was used, and its maker's KJB read who joined: this link opens nothing any more. */
+    data object Used : Accepted
 
     /** The invite is older than a week, or its maker took it back. */
     data object Expired : Accepted
@@ -346,7 +352,7 @@ class Huddle(
         }
         when (server.acceptInvite(joinId, join.data)) {
             JoinAnswer.NO_ANSWER -> return Accepted.NoAnswer
-            JoinAnswer.TAKEN -> {
+            JoinAnswer.TAKEN, JoinAnswer.USED -> {
                 endJoin(joinId)
                 return Accepted.Taken
             }

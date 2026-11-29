@@ -765,17 +765,18 @@ class HuddleTest {
     }
 
     @Test
-    fun `an invite nobody joined goes after a week or once the server forgot it, and a card is marked opened`() = runTest {
+    fun `an invite nobody joined goes once the server forgot it, also past its week, and a card is marked opened`() = runTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, _) = phone("Juniper")
         link(wren)
         wren.sync()
         assertEquals(1, wrenState.now.invites.size)
         advanceTimeBy(Huddle.INVITE_KEPT_MS + 1)
-        val asked = server.requests.size
+        val asked = server.requests.count { it == "inviteStatus" }
         wren.sync()
-        assertTrue(wrenState.now.invites.isEmpty())
-        assertEquals("an invite past its week is not asked about", asked, server.requests.size)
+        // Changed on purpose (inv1, S2): past its week by this phone's clock, the server is asked once more for a late join.
+        assertEquals("an invite past its week is asked about once more", asked + 1, server.requests.count { it == "inviteStatus" })
+        assertEquals("kept while the server still has it", 1, wrenState.now.invites.size)
 
         link(wren)
         server.invites.clear()
@@ -786,6 +787,52 @@ class HuddleTest {
         val received = juniper.cards().single()
         assertTrue(juniper.opened(received.id))
         assertTrue(juniper.cards().single().opened)
+    }
+
+    @Test
+    fun `a friend who joins late in the invite's week is still added when the inviter's KJB next looks, after the week`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val invite = juniper.parse(link(wren))!!
+        advanceTimeBy(Huddle.INVITE_KEPT_MS - 60_000)
+        assertTrue(juniper.accept(invite) is Accepted.Joined)
+        advanceTimeBy(120_000)
+        assertTrue(wren.sync())
+        assertEquals(listOf("Juniper"), wrenState.now.friends.map { it.name })
+        assertTrue(wrenState.now.invites.isEmpty())
+    }
+
+    @Test
+    fun `an invite past the newest 20 goes from the server too, so its link no longer adds a friend Wren never sees`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, juniperState) = phone("Juniper")
+        val first = juniper.parse(link(wren))!!
+        repeat(20) { link(wren) }
+        assertEquals(20, wrenState.now.invites.size)
+        assertEquals(20, server.invites.size)
+        assertEquals(Accepted.Expired, juniper.accept(first))
+        assertTrue(juniperState.now.friends.isEmpty())
+    }
+
+    @Test
+    fun `a link opened again once its invite was used and read says it was used, someone before the read finds it taken, and a friend is told they are friends`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (rook, rookState) = phone("Rook")
+        val link = link(wren)
+        assertTrue(juniper.accept(juniper.parse(link)!!) is Accepted.Joined)
+        assertEquals(Accepted.Taken, rook.accept(rook.parse(link)!!))
+        assertTrue(wren.sync())
+        // Juniper on a new phone, without the friendship: the same link from the chat.
+        val (newJuniper, newState) = phone("Juniper")
+        assertEquals(Accepted.Used, newJuniper.accept(newJuniper.parse(link)!!))
+        assertTrue(newState.now.friends.isEmpty())
+        assertTrue(newState.now.joins.isEmpty())
+        assertEquals(Accepted.Used, rook.accept(rook.parse(link)!!))
+        assertTrue(rookState.now.friends.isEmpty())
+        val asked = server.requests.count { it == "acceptInvite" }
+        assertTrue(juniper.accept(juniper.parse(link)!!) is Accepted.Already)
+        assertEquals("a friend already is told so without asking the server", asked, server.requests.count { it == "acceptInvite" })
     }
 
     @Test

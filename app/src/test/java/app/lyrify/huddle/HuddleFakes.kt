@@ -18,7 +18,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * [online] false answers nothing, and the calls named in [silent] answer nothing (one route the server holds back);
  * [requests] names each call; [woken] each wake-up address a send came with, and one of [goneWakes] answers it is gone.
  * A Camp's state replaces the one waiting, as a now does, and no acknowledgement deletes either. An accept sent again with the same data answers as joined (huddle-server makes it safe
- * to retry); [lostAccepts] accepts are stored but their answer is lost. The inbox answers after [slowMs], as a server
+ * to retry); [lostAccepts] accepts are stored but their answer is lost. An accepted invite its owner deletes is [used]
+ * (huddle-server 4.3): another accept of it answers USED, the same one again still joined. The inbox answers after [slowMs], as a server
  * KJB waits on until its timeout.
  */
 class FakeServer : HuddleServer {
@@ -34,6 +35,9 @@ class FakeServer : HuddleServer {
     var clock: () -> Long = { 0 }
     /** Invite id to its owner id and the accept's data, null while waiting. */
     val invites = HashMap<String, Pair<String, String?>>()
+
+    /** Invite id to the accept's data, for an accepted invite its owner deleted. */
+    val used = HashMap<String, String>()
     val boxes = HashMap<String, MutableList<Posted>>()
     val kinds = LinkedHashMap<Long, Kind>()
     val requests = ArrayList<String>()
@@ -56,6 +60,7 @@ class FakeServer : HuddleServer {
         requests += "acceptInvite"
         if (acceptDelay > 0) delay(acceptDelay)
         if (!online) return JoinAnswer.NO_ANSWER
+        used[invite]?.let { return if (it == data) JoinAnswer.JOINED else JoinAnswer.USED }
         val (owner, accepted) = invites[invite] ?: return JoinAnswer.GONE
         if (accepted != null) return if (accepted == data) JoinAnswer.JOINED else JoinAnswer.TAKEN
         invites[invite] = owner to data
@@ -75,7 +80,10 @@ class FakeServer : HuddleServer {
 
     override suspend fun deleteInvite(owner: String): Boolean {
         requests += "deleteInvite"
-        if (online) invites.entries.removeAll { it.value.first == owner }
+        if (online) {
+            invites.filterValues { it.first == owner }.forEach { (invite, slot) -> slot.second?.let { used[invite] = it } }
+            invites.entries.removeAll { it.value.first == owner }
+        }
         return online
     }
 
