@@ -578,7 +578,7 @@ sealed interface HuddleSheet {
     @Serializable @SerialName("peek")
     data class Peek(val friend: String) : HuddleSheet
 
-    /** A friend's "⋯": Send a song, Shared between you, Stop sharing, Rename, Remove ([FriendMenuSheet]). */
+    /** A friend's "⋯": Send a song, Start a Camp, Shared between you, Stop sharing, Rename, Remove ([FriendMenuSheet]). */
     @Serializable @SerialName("menu")
     data class Menu(val friend: String) : HuddleSheet
 
@@ -620,7 +620,7 @@ private fun <T : Any> jsonSaver(serializer: KSerializer<T>): Saver<T?, String> =
  * The [sheet] asked for (a friend's song or "⋯", the ticket, Listen privately, a song for a friend, Rename, Remove);
  * [onSheet] moves to another or closes (null). A friend gone meanwhile closes theirs. [ledger] feeds the song picker;
  * [onPlayer] shows the player; [onPage] opens the history's pages from a friend's song and "⋯" (null outside the shell,
- * HuddleHost, where no page opens: those rows do not show).
+ * HuddleHost, where no page opens: those rows do not show, nor Start a Camp with them).
  */
 @Composable
 internal fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: LedgerState, onPlayer: () -> Unit, onPage: ((Page) -> Unit)?, onSheet: (HuddleSheet?) -> Unit) {
@@ -631,6 +631,11 @@ internal fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: LedgerState, onPlayer
     val huddle = rememberHuddle()
     val state = rememberHuddleState() ?: return
     val close = { onSheet(null) }
+    // A Camp started from a friend's "⋯" (fx16): the Camp's sheets, here so the first send's note outlives the start
+    // sheet. In the shell only, as they use its navigator; HuddleHost, outside it, opens no "⋯".
+    val campView = rememberCampView()
+    var campSheet by rememberSaveable(stateSaver = CampSheetSaver) { mutableStateOf<CampSheet?>(null) }
+    if (onPage != null) CampSheetsHost(campSheet) { campSheet = it }
     val friend = when (sheet) {
         is HuddleSheet.Peek -> sheet.friend
         is HuddleSheet.Menu -> sheet.friend
@@ -648,7 +653,7 @@ internal fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: LedgerState, onPlayer
     when (sheet) {
         null -> Unit
         is HuddleSheet.Peek -> PeekSheet(checkNotNull(friend), state, rememberCardMatcher(), onPlayer, onPage, onSheet)
-        is HuddleSheet.Menu -> FriendMenuSheet(checkNotNull(friend), onPage, null, onSheet)
+        is HuddleSheet.Menu -> FriendMenuSheet(checkNotNull(friend), onPage, { campSheet = CampSheet.Start(friend.id) }.takeIf { onPage != null && !campPlayer(campView) && !campRejoin(campView) }, onSheet)
         HuddleSheet.Ticket -> InviteTicketSheet(card = null, onDismiss = close)
         HuddleSheet.Privately -> PrivatelySheet(state, onDismiss = close)
         is HuddleSheet.SendTo -> {
@@ -939,9 +944,10 @@ internal fun RowScope.PeekTile(@DrawableRes icon: Int, text: String, modifier: M
 
 /**
  * A friend's "⋯" (the mockup's 5.1): their face and name, since when you are friends and whether they see what you play,
- * then Send <name> a song, "Shared between you" (the history, [onPage]), Stop sharing with them (or Share with them again;
+ * then Send <name> a song, Start a Camp with <name> ([onCamp], fx16: greyed with "Needs KJB 4.2" for a KJB that cannot
+ * join; none in a Camp), "Shared between you" (the history, [onPage]), Stop sharing with them (or Share with them again;
  * songs go both ways either way), Rename (on this phone only) and Remove (asked first). A friend under a stand-in name says
- * so. No Start a Camp with them: the Camp's start picks its friends itself (fx13).
+ * so.
  */
 @Composable
 internal fun FriendMenuSheet(friend: Friend, onPage: ((Page) -> Unit)?, onCamp: (() -> Unit)?, onSheet: (HuddleSheet?) -> Unit) {
@@ -969,6 +975,18 @@ internal fun FriendMenuSheet(friend: Friend, onPage: ((Page) -> Unit)?, onCamp: 
             }
         }
         ActionRow(R.drawable.ic_send, stringResource(R.string.huddle_send_song_to, name)) { onSheet(HuddleSheet.SendTo(friend.id)) }
+        // The Camp's start sheet with them ticked (fx16); a KJB before 4.2 cannot join, as the start sheet says too.
+        onCamp?.let { camp ->
+            ActionRow(
+                R.drawable.ic_local_fire_department,
+                stringResource(R.string.camp_start_with, name),
+                supporting = stringResource(R.string.camp_invite_old).takeIf { friend.level < Messages.LEVEL },
+                enabled = friend.level >= Messages.LEVEL,
+            ) {
+                onSheet(null)
+                camp()
+            }
+        }
         onPage?.let { open ->
             ActionRow(R.drawable.ic_swap_horiz, stringResource(R.string.huddle_shared_title), supporting = stringResource(R.string.huddle_thread_row_text), chevron = true) {
                 onSheet(null)

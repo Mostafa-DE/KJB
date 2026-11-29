@@ -33,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -229,7 +230,10 @@ internal fun LinkText(text: String, onClick: (() -> Unit)?, modifier: Modifier =
 /** The sheet's song title (.shh .t): Bricolage 21/26. */
 private val SheetSongTitle = display(21, 26, -0.01)
 
-/** A row of a sheet: its icon, its words (and a [supporting] line under them), maybe a value and a chevron; 52 dp tall; [danger] in red. */
+/**
+ * A row of a sheet: its icon, its words (and a [supporting] line under them), maybe a value and a chevron; 52 dp tall;
+ * [danger] in red; dimmed and fixed when not [enabled], as CheckRow is.
+ */
 @Composable
 internal fun ActionRow(
     @DrawableRes icon: Int,
@@ -239,6 +243,7 @@ internal fun ActionRow(
     danger: Boolean = false,
     chevron: Boolean = false,
     iconTint: Color = Color.Unspecified,
+    enabled: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
@@ -250,8 +255,9 @@ internal fun ActionRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .heightIn(min = 52.dp)
+            .alpha(if (enabled) 1f else DISABLED_ALPHA)
             .padding(horizontal = 8.dp),
     ) {
         Icon(painterResource(icon), contentDescription = null, tint = iconTint.takeOrElse { if (danger) colors.error else colors.onSurfaceVariant }, modifier = Modifier.size(22.dp))
@@ -547,3 +553,6 @@ private const val BITS_PER_BYTE: Long = 8
 
 /** The longest playlist or queue name. */
 private const val MAX_NAME = 80
+
+/** A row that cannot act now ([ActionRow]'s enabled), at Material's disabled opacity as CheckRow's. */
+private const val DISABLED_ALPHA = 0.38f
