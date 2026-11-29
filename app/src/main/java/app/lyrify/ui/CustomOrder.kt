@@ -6,7 +6,7 @@ import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -93,11 +93,11 @@ import java.time.Instant
 import java.time.ZoneId
 
 // Custom order (user feedback 2026-11-13): Favourites' songs and every playlist list in their custom order by default,
-// the order the rows' handles change. A handle (at the row's end, before "⋯") held for the phone's long press lifts its
-// row with a tick (a quick swipe on it scrolls the list; user feedback 2026-11-22, item 67); the row then follows the
-// finger, its neighbours slide out of its way with a light tick per place, and the list scrolls near its edges. TalkBack
-// moves a song with "Move up" and "Move down". Each move is stored at once in playlists.json, as the whole order shown,
-// which the backup carries as it is.
+// the order the rows' handles change. A handle (at the row's start, before the cover) dragged lifts its row at once with
+// a tick, and only the handle reorders: the rest of the row scrolls the list (the owner's 4.2 report, fx15). The row then
+// follows the finger, its neighbours slide out of its way with a light tick per place, and the list scrolls near its
+// edges. TalkBack moves a song with "Move up" and "Move down". Each move is stored at once in playlists.json, as the whole
+// order shown, which the backup carries as it is.
 
 // Sort keys (features 2026-11-15, item 5): every list of songs, the Albums and the Artists tabs sort by more keys, each
 // either way round, remembered per list in settings.json. Favourites' songs and the playlists keep their custom order
@@ -555,11 +555,10 @@ fun edgeStep(info: LazyListLayoutInfo, row: LazyListItemInfo, offset: Float, edg
 }
 
 /**
- * A row's drag handle (a 48 dp target at its end, before "⋯", clear of the system's back gesture): held for the phone's
- * long press, it lifts the song, at [place] of [songs], with a tick, and a drag then moves it through [reorder]; a quick
- * swipe on it is left to the list's scroll, or a sideways one to the tab pages, so a thumb scrolling by never moves a
- * song (user feedback 2026-11-22, item 67). [row] is the row's height in px. TalkBack has the row's Move up and Move down
- * instead, so the handle is no stop of its own.
+ * A row's drag handle (a 48 dp target at its start, before the cover): dragged any way, it lifts the song, at [place] of
+ * [songs], with a tick at once, and moves it through [reorder] as the finger goes up or down. Only the handle reorders, so
+ * a thumb scrolling by on the rest of the row never moves a song (the owner's 4.2 report, fx15). [row] is the row's
+ * height in px. TalkBack has the row's Move up and Move down instead, so the handle is no stop of its own.
  */
 @Composable
 fun DragHandle(reorder: SongReorder, songs: List<Song>, place: Int, key: Any, row: () -> Float) {
@@ -585,7 +584,7 @@ fun DragHandle(reorder: SongReorder, songs: List<Song>, place: Int, key: Any, ro
                         scope.launch { reorder.settle(motion(tween(Motion.SHORT_MS, easing = Motion.Standard), reduced)) }
                     }
                 }
-                detectDragGesturesAfterLongPress(
+                detectDragGestures(
                     onDragStart = {
                         lifted = true
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)

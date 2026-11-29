@@ -48,7 +48,7 @@ import android.content.Context
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1055,9 +1055,9 @@ internal fun RecentChips(others: List<Queue>, labels: Map<String, String>, onOpe
 
 /**
  * A queue's songs, the place marked: a tap plays the queue from that song once a moment has passed with no second tap
- * ([WaitingTap]), and a double tap only makes the song a favourite ([doubleTapFavourite]); the handle, held for the
- * phone's long press, lifts a song with a tick and drags it to another place, the others sliding out of its way
- * ([Reorder]), while a quick swipe on it scrolls as anywhere on the row (user feedback 2026-11-22, item 67); a swipe to
+ * ([WaitingTap]), and a double tap only makes the song a favourite ([doubleTapFavourite]); the handle at the row's
+ * start, dragged, lifts a song at once with a tick and moves it to another place, the others sliding out of its way
+ * ([Reorder]), while the rest of the row scrolls the list and never reorders (the owner's 4.2 report, fx15); a swipe to
  * the start, or "Remove from queue" in the row's menu, takes it out (with Undo through [onRemoved]), the rows under it
  * closing up. Songs not on the phone stay listed, quietly marked, and are skipped (and have no double tap; their tap
  * acts at once). In the queue playing, Smart shuffle's card comes first while it is on, and where the queue's own songs
@@ -1173,11 +1173,16 @@ private class Reorder {
         offset = left
     }
 
+    /** The held row let go: it eases into its place and lands, unless another row was taken meanwhile, which it then leaves held. */
     suspend fun drop(queue: Queue, connection: PlayerConnection) {
-        val to = order?.indexOfFirst { it.uid == held } ?: -1
+        val uid = held ?: return
+        val to = order?.indexOfFirst { it.uid == uid } ?: -1
         if (to >= 0 && from >= 0 && to != from) connection.move(queue.id, from, to) else order = null
-        animate(offset, 0f, animationSpec = tween(Motion.SHORT_MS, easing = Motion.Standard)) { value, _ -> offset = value }
-        held = null
+        try {
+            animate(offset, 0f, animationSpec = tween(Motion.SHORT_MS, easing = Motion.Standard)) { value, _ -> if (held == uid) offset = value }
+        } finally {
+            if (held == uid) held = null
+        }
     }
 
     /** The queue has caught up with the order shown, or will not: its own order shows again. */
@@ -1305,8 +1310,35 @@ private fun QueueSongRow(
                         if (index > 0) CustomAccessibilityAction(resources.getString(R.string.queue_move_up)) { connection.move(queue.id, index, index - 1); true } else null,
                         if (index < queue.items.lastIndex) CustomAccessibilityAction(resources.getString(R.string.queue_move_down)) { connection.move(queue.id, index, index + 1); true } else null,
                     )
-                },
+                }
+                .padding(start = 8.dp),
         ) {
+            // The handle starts the row where the cover would, the cover and the words moving over by its width (fx15).
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(48.dp)
+                    .semantics { contentDescription = resources.getString(R.string.queue_move, title) }
+                    .pointerInput(queue.id, item.uid) {
+                        // The gesture also ends when the row leaves the list, so it drops only a song it lifted.
+                        var lifted = false
+                        val drop = {
+                            if (lifted) {
+                                lifted = false
+                                scope.launch { reorder.drop(latest, connection) }
+                            }
+                        }
+                        detectDragGestures(
+                            onDragStart = {
+                                lifted = true
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                reorder.start(latest, item.uid)
+                            },
+                            onDragEnd = { drop() },
+                            onDragCancel = { drop() },
+                        ) { _, amount -> reorder.drag(amount.y, rowPx) }
+                    },
+            ) { Icon(painterResource(R.drawable.ic_drag_indicator), contentDescription = null, tint = muted, modifier = Modifier.size(20.dp)) }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1316,7 +1348,7 @@ private fun QueueSongRow(
                     .doubleTapFavourite(song?.let { FavouriteTarget.Song(item.song) }, waiting = tap)
                     .clickable(role = Role.Button, onClick = tap::click)
                     .semantics(mergeDescendants = true) { contentDescription = description }
-                    .padding(start = ScreenPadding, top = 8.dp, bottom = 8.dp),
+                    .padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
             ) {
                 Box {
                     SongCover(SongArt(item.song.path), size = 44.dp, shape = RoundedCornerShape(10.dp))
@@ -1377,31 +1409,6 @@ private fun QueueSongRow(
                     WhySheet(song, before, item.suggested, onDismiss = { why = false }) { never -> onHold(item.song, never, if (here) null else connection.remove(queue.id, item.uid)) }
                 }
             }
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(48.dp)
-                    .semantics { contentDescription = resources.getString(R.string.queue_move, title) }
-                    .pointerInput(queue.id, item.uid) {
-                        // The gesture also ends when the row leaves the list, so it drops only a song it lifted.
-                        var lifted = false
-                        val drop = {
-                            if (lifted) {
-                                lifted = false
-                                scope.launch { reorder.drop(latest, connection) }
-                            }
-                        }
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = {
-                                lifted = true
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                reorder.start(latest, item.uid)
-                            },
-                            onDragEnd = { drop() },
-                            onDragCancel = { drop() },
-                        ) { _, amount -> reorder.drag(amount.y, rowPx) }
-                    },
-            ) { Icon(painterResource(R.drawable.ic_drag_indicator), contentDescription = null, tint = muted, modifier = Modifier.size(20.dp)) }
         }
     }
 }

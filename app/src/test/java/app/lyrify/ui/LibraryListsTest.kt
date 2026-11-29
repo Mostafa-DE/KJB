@@ -370,8 +370,8 @@ class LibraryListsTest {
         assertTrue(line.startsWith("style = QueueLine, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))"))
         assertTrue(line.contains("song?.let { SongLength(it.durationMs, Modifier.padding(start = 8.dp), muted) }"))
         assertEquals(1, Regex("""SongLength\(""").findAll(row).count())
-        // The handle keeps its 48 dp.
-        assertTrue(row.substringAfterLast("Box(").contains(".size(48.dp)"))
+        // The handle keeps its 48 dp, at the row's start since fx15.
+        assertTrue(row.substringBefore("R.string.queue_move, title").substringAfterLast("Box(").contains(".size(48.dp)"))
         // Books keep where they stand, and no length.
         val books = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()
         assertTrue(books.contains("StatusLines(status)"))
