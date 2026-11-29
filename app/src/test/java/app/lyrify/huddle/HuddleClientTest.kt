@@ -108,6 +108,32 @@ class HuddleClientTest {
     }
 
     @Test
+    fun `an accept tells an invite used from one taken, and a 404 that is not the server's not_found is no answer`() = runTest {
+        val huddle = client(
+            Answer(409, """{"error":"used"}"""),
+            Answer(409, """{"error":"already_accepted"}"""),
+            Answer(404, """{"error":"not_found"}"""),
+            Answer(404),
+            Answer(404, "<html>Not Found</html>"),
+            Answer(404, """{"error":"gone"}"""),
+        )
+        assertEquals(JoinAnswer.USED, huddle.acceptInvite("i".repeat(43), "ZGF0YQ"))
+        assertEquals(JoinAnswer.TAKEN, huddle.acceptInvite("i".repeat(43), "ZGF0YQ"))
+        assertEquals(JoinAnswer.GONE, huddle.acceptInvite("i".repeat(43), "ZGF0YQ"))
+        assertEquals("a 404 from the edge, without the server's answer", JoinAnswer.NO_ANSWER, huddle.acceptInvite("i".repeat(43), "ZGF0YQ"))
+        assertEquals(JoinAnswer.NO_ANSWER, huddle.acceptInvite("i".repeat(43), "ZGF0YQ"))
+        assertEquals(JoinAnswer.NO_ANSWER, huddle.acceptInvite("i".repeat(43), "ZGF0YQ"))
+    }
+
+    @Test
+    fun `an invite's status is gone only on the server's not_found, never on a 404 from the edge`() = runTest {
+        val huddle = client(Answer(404), Answer(404, "<html>Not Found</html>"), Answer(404, """{"error":"not_found"}"""))
+        assertNull(huddle.inviteStatus("o".repeat(43)))
+        assertNull(huddle.inviteStatus("o".repeat(43)))
+        assertEquals(InviteStatus.Gone, huddle.inviteStatus("o".repeat(43)))
+    }
+
+    @Test
     fun `an invite's status is waiting, accepted with its data, or gone`() = runTest {
         val huddle = client(
             Answer(200, """{"state":"waiting","expiresAt":5}"""),

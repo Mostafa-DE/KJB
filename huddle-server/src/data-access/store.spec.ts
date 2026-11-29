@@ -8,6 +8,7 @@ import { handleAcceptInvite } from "@/routes/api/v1/invites/accept"
 import { handleCreateFile } from "@/routes/api/v1/files/create"
 import { handleDeleteFile } from "@/routes/api/v1/files/delete"
 import { handleCreateInvite } from "@/routes/api/v1/invites/create"
+import { handleDeleteInvite } from "@/routes/api/v1/invites/delete"
 import { handleInbox } from "@/routes/api/v1/messages/inbox"
 import { handleSendMessage } from "@/routes/api/v1/messages/send"
 import { advanceClock, call, randomId, sealed } from "@/tests/api"
@@ -34,6 +35,22 @@ describe("deleteExpiredRows", () => {
     expect(deleted).toEqual({ messages: 1, invites: 1, files: 0 })
     expect(await db.select({ kind: messages.kind }).from(messages)).toEqual([{ kind: "card" }])
     expect(await db.$count(invites)).toBe(1)
+  })
+
+  it("deletes a used invite at its expiry, 7 days after the accept", async () => {
+    const used = { invite: randomId(), owner: randomId() }
+    await call(handleCreateInvite, used)
+    await call(handleAcceptInvite, { invite: used.invite, data: sealed(20) })
+    await call(handleDeleteInvite, used)
+
+    advanceClock(7 * DAY_MS - 1000)
+    const before = await deleteExpiredRows(new Date())
+    advanceClock(2000)
+    const after = await deleteExpiredRows(new Date())
+
+    expect(before.invites).toBe(0)
+    expect(after.invites).toBe(1)
+    expect(await db.$count(invites)).toBe(0)
   })
 })
 

@@ -284,6 +284,26 @@ class HuddleScreenTest {
     }
 
     @Test
+    fun `an invite's sheet says used, taken or expired as the server told it, and its chat message says it is for one person`() {
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        listOf(
+            """<string name="huddle_accept_used">This invite was already used. Ask %1${'$'}s for a new link.</string>""",
+            """<string name="huddle_accept_taken">Someone already used this invite. Ask %1${'$'}s for a new one.</string>""",
+            """<string name="huddle_accept_expired">This invite has expired. Ask %1${'$'}s for a new one.</string>""",
+            """<string name="huddle_no_answer">Couldn\'t reach Huddle. Check your connection and try again.</string>""",
+        ).forEach { assertTrue(it, it in strings) }
+        listOf("huddle_invite_message", "huddle_invite_message_song", "huddle_invite_message_album", "huddle_invite_message_playlist").forEach { name ->
+            val message = strings.substringAfter("<string name=\"$name\">").substringBefore("</string>")
+            assertTrue(message, message.contains("This link is for one person"))
+        }
+        val sheet = File("src/main/java/app/lyrify/ui/HuddleInvite.kt").readText().substringAfter("internal fun AcceptInviteSheet(")
+        assertTrue(sheet.contains("Accepted.Used -> stringResource(R.string.huddle_accept_used, invite.name)"))
+        // What joining means gives way to the answer, so it shows above the buttons at 360 dp and font 1.5 (inv1 renders).
+        assertTrue(sheet.contains("        if (failed == null) {\n            Column(\n"))
+        assertTrue(sheet.substringAfter("        if (failed == null) {\n            Column(\n").substringBefore("        failed?.let").contains("TicketFact(R.drawable.ic_visibility, stringResource(R.string.huddle_join_sees, invite.name), bold = true)"))
+    }
+
+    @Test
     fun `Huddle asks for your name before anything else, then for another one when a friend says it is taken`() {
         assertEquals(NameGate.NAME, nameGate(HuddleState()))
         assertEquals(NameGate.NAME, nameGate(HuddleState(friends = listOf(friend("f1", "Wren").copy(asksNewName = true)))))

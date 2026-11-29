@@ -265,7 +265,8 @@ private fun TicketFact(@DrawableRes icon: Int, text: String, bold: Boolean = fal
  * hopping between them, "<name> invites you to Huddle", the song that came with it (found in your library or not), what
  * joining means in plain words (they see what you play and you see theirs; stop sharing or listen privately any time),
  * and your name the first time. Join and play <song> joins and plays it; Join only joins; Not now keeps the link. Someone
- * else's invite used already, one expired, your own, one from a friend already, or no answer from Huddle says so. [onPlay]:
+ * else's invite used already, one used and read by its maker, one expired, your own, one from a friend already, or no
+ * answer from Huddle says so. [onPlay]:
  * the card to open.
  */
 @Composable
@@ -297,6 +298,7 @@ internal fun AcceptInviteSheet(link: String, onDismiss: () -> Unit, onPlay: (Str
     val failed = answer?.let {
         when (it) {
             Accepted.Taken -> stringResource(R.string.huddle_accept_taken, invite.name)
+            Accepted.Used -> stringResource(R.string.huddle_accept_used, invite.name)
             Accepted.Expired -> stringResource(R.string.huddle_accept_expired, invite.name)
             Accepted.Own -> stringResource(R.string.huddle_accept_own)
             else -> stringResource(R.string.huddle_no_answer)
@@ -370,12 +372,15 @@ internal fun AcceptInviteSheet(link: String, onDismiss: () -> Unit, onPlay: (Str
             }
             it.note?.let { note -> Fact(R.drawable.ic_notes, stringResource(R.string.huddle_note_quoted, note)) }
         }
-        Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 14.dp, vertical = 12.dp),
-        ) {
-            TicketFact(R.drawable.ic_visibility, stringResource(R.string.huddle_join_sees, invite.name), bold = true)
-            TicketFact(R.drawable.ic_tune, stringResource(R.string.huddle_join_stop, invite.name))
+        // What joining means gives way to the answer, so it shows above the buttons on a narrow phone with a large font.
+        if (failed == null) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                TicketFact(R.drawable.ic_visibility, stringResource(R.string.huddle_join_sees, invite.name), bold = true)
+                TicketFact(R.drawable.ic_tune, stringResource(R.string.huddle_join_stop, invite.name))
+            }
         }
         if (needsName && failed == null) {
             LyrifyField(typed, { typed = it.take(Invites.NAME_MAX) }, Modifier.fillMaxWidth(), label = stringResource(R.string.huddle_name_title))

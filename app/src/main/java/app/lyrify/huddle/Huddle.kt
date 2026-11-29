@@ -50,8 +50,11 @@ sealed interface InviteStatus {
     data object Gone : InviteStatus
 }
 
-/** How accepting an invite on the server went: [TAKEN] someone accepted first, [GONE] it expired. */
-enum class JoinAnswer { JOINED, TAKEN, GONE, NO_ANSWER }
+/**
+ * How accepting an invite on the server went: [TAKEN] someone accepted first, [USED] someone accepted first and its maker
+ * read it, [GONE] it expired or its maker took it back.
+ */
+enum class JoinAnswer { JOINED, TAKEN, USED, GONE, NO_ANSWER }
 
 /**
  * How a send went: [REFUSED] is the server's no (the friend's mailbox is full, or the message too big), not a missing
@@ -132,6 +135,9 @@ sealed interface Accepted {
 
     /** Someone else used the invite first. */
     data object Taken : Accepted
+
+    /** The invite was used, and its maker's KJB read who joined: this link opens nothing any more. */
+    data object Used : Accepted
 
     /** The invite is older than a week, or its maker took it back. */
     data object Expired : Accepted
@@ -304,7 +310,8 @@ class Huddle(
         val pending = PendingInvite(HuddleCrypto.encode(pair.public), HuddleCrypto.encode(pair.private), HuddleCrypto.encode(token), newId(OWNER_ID_BYTES), clock(), card.takeIf { inLink == null }, inLink)
         if (!server.createInvite(Invites.joinId(token, pair.public), pending.owner)) return Invited.NoAnswer
         // The link tells what this KJB speaks: with no friend yet, every friend knows it from their invite or join on.
-        if (!storage.change { it.copy(invites = (it.invites + pending).takeLast(INVITES_MAX), level = if (it.friends.isEmpty()) Messages.LEVEL else it.level) }) {
+        // Past the newest INVITES_MAX, the oldest go at the next sync ([joins]), once the server says nobody joined them.
+        if (!storage.change { it.copy(invites = it.invites + pending, level = if (it.friends.isEmpty()) Messages.LEVEL else it.level) }) {
             server.deleteInvite(pending.owner)
             return Invited.NoAnswer
         }
@@ -326,7 +333,8 @@ class Huddle(
      * Joins [invite]: the inviter becomes your friend, and the song in it waits in your inbox. Needs the server's answer.
      * The join ([PendingJoin]) is kept before its accept goes, and sent again as it was when the answer was lost or the
      * friend could not be written, so the server knows it and both phones keep the same keys. Sent again and gone from the
-     * server, it most likely reached the inviter, whose KJB deleted the slot once it read it: this phone joins too.
+     * server, it most likely reached the inviter, whose KJB deleted the slot once it read it (a 4.2 server; a 4.3 one keeps
+     * it used and answers the same join as joined): this phone joins too.
      */
     suspend fun accept(invite: Invite): Accepted {
         val state = now()
@@ -349,6 +357,10 @@ class Huddle(
             JoinAnswer.TAKEN -> {
                 endJoin(joinId)
                 return Accepted.Taken
+            }
+            JoinAnswer.USED -> {
+                endJoin(joinId)
+                return Accepted.Used
             }
             JoinAnswer.GONE -> if (earlier == null) {
                 endJoin(joinId)
@@ -865,22 +877,21 @@ class Huddle(
     }
 
     /**
-     * Pending invites: those past their week go without asking; for the others the server says waiting, accepted (the
-     * friend is added, with the card that did not fit the link, and the slot deleted) or gone (it expired there).
+     * Pending invites: the server says waiting, accepted (the friend is added, with the card that did not fit the link, and
+     * the slot deleted) or gone (it expired there). Asked also past their week by this phone's clock, so a join late in
+     * the week is still seen; the server ends them by its own. Past the newest [INVITES_MAX] still waiting, the oldest go
+     * from the server first, so nobody joins one this phone stopped asking about; one whose delete it did not hear stays.
      */
     private suspend fun joins(): Boolean {
         val now = clock()
-        val invites = now().invites
-        // Gone from the server too, so it is not asked.
-        val expired = invites.filter { now - it.madeAt > INVITE_KEPT_MS }
-        forget(expired)
-        for (invite in invites - expired.toSet()) {
+        val waiting = ArrayList<PendingInvite>()
+        for (invite in now().invites) {
             val status = server.inviteStatus(invite.owner) ?: run {
                 log("huddle: invites not checked (no_answer)")
                 return false
             }
             when (status) {
-                InviteStatus.Waiting -> Unit
+                InviteStatus.Waiting -> waiting += invite
                 InviteStatus.Gone -> forget(listOf(invite))
                 is InviteStatus.Accepted -> {
                     val joined = joinedOf(invite, status.data)
@@ -918,6 +929,7 @@ class Huddle(
                 }
             }
         }
+        forget(waiting.dropLast(INVITES_MAX).filter { server.deleteInvite(it.owner) })
         return true
     }
 

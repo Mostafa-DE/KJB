@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { db } from "@/db"
+import { db, storageKey } from "@/db"
 import { invites } from "@/db/schema"
 import { LIMITS } from "@/lib/limits"
 import { advanceClock, call, randomId, randomIp, sealed } from "@/tests/api"
@@ -172,6 +172,100 @@ describe("POST /api/v1/invites/accept", () => {
 
     expect(accepted).toMatchObject({ status: 404, body: { error: "not_found" } })
     expect(status).toMatchObject({ status: 404, body: { error: "not_found" } })
+  })
+
+  it("answers 409 used, not 404, to a new accept of an invite whose owner read the join, until its expiry", async () => {
+    const ids = await createdInvite()
+    const accepted = await call(handleAcceptInvite, { invite: ids.invite, data: sealed(300) })
+    await call(handleInviteStatus, { owner: ids.owner })
+    await call(handleDeleteInvite, { owner: ids.owner })
+
+    advanceClock(6 * DAY_MS)
+    const reopened = await call(handleAcceptInvite, { invite: ids.invite, data: sealed(300) })
+    const status = await call(handleInviteStatus, { owner: ids.owner })
+    advanceClock(DAY_MS + 1000)
+    const ended = await call(handleAcceptInvite, { invite: ids.invite, data: sealed(300) })
+
+    expect(accepted.status).toBe(200)
+    expect(reopened).toMatchObject({ status: 409, body: { error: "used" } })
+    expect(status).toMatchObject({ status: 404, body: { error: "not_found" } })
+    expect(ended).toMatchObject({ status: 404, body: { error: "not_found" } })
+  })
+
+  it("still answers the same accept with the first acceptedAt once the owner read it, so a lost answer is safe to retry", async () => {
+    const ids = await createdInvite()
+    const hello = sealed(300)
+    const first = await call(handleAcceptInvite, { invite: ids.invite, data: hello })
+    await call(handleDeleteInvite, { owner: ids.owner })
+
+    advanceClock(60 * 1000)
+    const again = await call(handleAcceptInvite, { invite: ids.invite, data: hello })
+
+    expect(again).toMatchObject({ status: 200, body: { acceptedAt: first.body.acceptedAt } })
+  })
+
+  it("keeps of a used invite only its hashes and times, never the friend's answer", async () => {
+    const ids = await createdInvite()
+    const hello = sealed(300)
+    const accepted = await call(handleAcceptInvite, { invite: ids.invite, data: hello })
+
+    const deleted = await call(handleDeleteInvite, { owner: ids.owner })
+    const again = await call(handleDeleteInvite, { owner: ids.owner })
+    const rows = await db.select().from(invites)
+
+    expect(deleted).toMatchObject({ status: 200, body: { deleted: 1 } })
+    expect(again).toMatchObject({ status: 200, body: { deleted: 0 } })
+    expect(rows).toEqual([
+      {
+        inviteHash: storageKey(ids.invite),
+        ownerHash: storageKey(ids.owner),
+        data: null,
+        dataHash: storageKey(hello),
+        createdAt: expect.any(Date),
+        acceptedAt: new Date(accepted.body.acceptedAt),
+        expiresAt: new Date(accepted.body.acceptedAt + 7 * DAY_MS),
+      },
+    ])
+    expect(JSON.stringify(rows)).not.toContain(hello)
+  })
+
+  it("answers 404 not_found to an invite its owner cancelled before anyone joined", async () => {
+    const ids = await createdInvite()
+    await call(handleDeleteInvite, { owner: ids.owner })
+
+    const accepted = await call(handleAcceptInvite, { invite: ids.invite, data: sealed(10) })
+
+    expect(accepted).toMatchObject({ status: 404, body: { error: "not_found" } })
+    expect(await db.$count(invites)).toBe(0)
+  })
+
+  it("answers in the shapes 4.1 and 4.2 phones read", async () => {
+    const ids = await createdInvite()
+    const hello = sealed(300)
+    const waiting = await call(handleInviteStatus, { owner: ids.owner })
+    const accepted = await call(handleAcceptInvite, { invite: ids.invite, data: hello })
+    const taken = await call(handleAcceptInvite, { invite: ids.invite, data: sealed(300) })
+    const status = await call(handleInviteStatus, { owner: ids.owner })
+    const deleted = await call(handleDeleteInvite, { owner: ids.owner })
+    const used = await call(handleAcceptInvite, { invite: ids.invite, data: sealed(300) })
+    const read = await call(handleInviteStatus, { owner: ids.owner })
+    const unknown = await call(handleAcceptInvite, { invite: randomId(), data: sealed(10) })
+
+    expect(waiting).toMatchObject({ status: 200, body: { state: "waiting", expiresAt: expect.any(Number) } })
+    expect(Object.keys(waiting.body).sort()).toEqual(["expiresAt", "state"])
+    expect(accepted).toMatchObject({ status: 200, body: { acceptedAt: expect.any(Number) } })
+    expect(Object.keys(accepted.body)).toEqual(["acceptedAt"])
+    expect(taken).toEqual(expect.objectContaining({ status: 409, body: { error: "already_accepted" } }))
+    expect(status).toEqual(
+      expect.objectContaining({
+        status: 200,
+        body: { state: "accepted", data: hello, acceptedAt: accepted.body.acceptedAt, expiresAt: accepted.body.acceptedAt + 7 * DAY_MS },
+      }),
+    )
+    expect(deleted).toEqual(expect.objectContaining({ status: 200, body: { deleted: 1 } }))
+    expect(used).toEqual(expect.objectContaining({ status: 409, body: { error: "used" } }))
+    expect(read).toEqual(expect.objectContaining({ status: 404, body: { error: "not_found" } }))
+    expect(unknown).toEqual(expect.objectContaining({ status: 404, body: { error: "not_found" } }))
   })
 
   it("keeps an accepted invite for 7 days after the accept", async () => {

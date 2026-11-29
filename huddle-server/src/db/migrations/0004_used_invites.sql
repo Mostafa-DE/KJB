@@ -1,0 +1,1 @@
+ALTER TABLE "invites" ADD COLUMN "data_hash" text;

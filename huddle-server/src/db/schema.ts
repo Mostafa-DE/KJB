@@ -27,7 +27,9 @@ export const messages = pgTable(
 
 /**
  * One-time invite slots, keyed by the SHA-256 of the invite id (the friend can work it out from the link) and of
- * the owner id (only on the inviting phone). `data` is the friend's sealed answer once accepted.
+ * the owner id (only on the inviting phone). `data` is the friend's sealed answer once accepted. Once the owner read
+ * it (`invites/delete`), the invite is used: `data` goes and only its SHA-256 stays in `data_hash`, so the same accept
+ * again is still known, until `expires_at`.
  */
 export const invites = pgTable(
   "invites",
@@ -35,6 +37,7 @@ export const invites = pgTable(
     inviteHash: text("invite_hash").primaryKey(),
     ownerHash: text("owner_hash").notNull().unique(),
     data: text("data"),
+    dataHash: text("data_hash"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
     acceptedAt: timestamp("accepted_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
