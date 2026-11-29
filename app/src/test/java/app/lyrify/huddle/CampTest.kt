@@ -847,7 +847,9 @@ class CampTest {
         assertEquals(CampPhase.LISTENING, net["aya"].view.phase)
         assertTrue(net.signals(CampSignalType.END).isEmpty())
         assertTrue(net.signals(CampSignalType.HAND_OVER).isEmpty())
-        assertTrue(File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().contains("if (camp.leave(friend.id)) R.string.camp_handed else R.string.camp_not_handed"))
+        val sheet = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().substringAfter("if (camp.leave(friend.id)) {").substringBefore("\n                }")
+        assertTrue(sheet.substringBefore("} else {").contains("R.string.camp_handed"))
+        assertTrue(sheet.substringAfter("} else {").contains("Toast(resources.getString(R.string.camp_not_handed, friend.shownName), R.drawable.ic_info)"))
         // To a member still there, as before.
         assertTrue(net["wren"].camp.leave(handTo = "f-aya"))
         advanceTimeBy(200)

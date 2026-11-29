@@ -486,6 +486,7 @@
     <string name="camp_ended_by">%1$s ended the Camp. The song plays on, just for you.</string>
     <string name="camp_left">You left the Camp. The song plays on, just for you.</string>
     <string name="camp_handed">You left. %1$s hosts the Camp now.</string>
+    <string name="camp_not_handed">%1$s just left, so the Camp is still yours.</string>
     <!-- What the Camp says once. -->
     <string name="camp_hosting_you">You\'re the host now</string>
     <string name="camp_hosting">%1$s is hosting now</string>

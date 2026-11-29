@@ -584,15 +584,21 @@ class Camp(
 
     /**
      * Leaves the Camp. A member tells the host; the host hands it to the member [handTo] ("Hand the Camp to:"), or ends it
-     * for everyone without one ([end]).
+     * for everyone without one ([end]). False when [handTo] is in the Camp no more (they left a moment ago, before the state
+     * saying so went out, fx17): nothing is sent and the Camp stays this phone's, to hand to another or end.
      */
     suspend fun leave(handTo: String? = null): Boolean {
         val v = _view.value
-        if (v.phase == CampPhase.HOSTING && joined.none { it.friendId == handTo }) return end().let { true }
+        if (v.phase == CampPhase.HOSTING && handTo == null) {
+            end()
+            return true
+        }
         val campId = v.campId ?: return true
         val to = lock.withLock {
             val now = _view.value
             if (now.phase !in LIVE || now.campId != campId) return true
+            // Read under the lock a member's LEAVE takes them out under, so one who just left is never handed the Camp.
+            if (now.phase == CampPhase.HOSTING && joined.none { it.friendId == handTo }) return false
             stop()
             files.ended()
             _view.update { it.copy(phase = CampPhase.LEFT, away = null, waiting = false, asking = null) }
@@ -606,7 +612,10 @@ class Camp(
 
     /** The host's End for everyone: a last state with `ended` to the members, an END to every friend invited. A member leaves. */
     suspend fun end() {
-        if (_view.value.phase != CampPhase.HOSTING) return leave().let { }
+        if (_view.value.phase != CampPhase.HOSTING) {
+            leave()
+            return
+        }
         sendState(ended = true)
         val (campId, told) = lock.withLock {
             val v = _view.value
