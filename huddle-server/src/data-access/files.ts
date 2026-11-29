@@ -39,10 +39,11 @@ async function deleteParts(file: string) {
  * already in use. The links are signed first, so no row is left when there is no bucket.
  */
 export async function createFile(owner: string, size: number, recipients: Array<{ mailbox: string; token: string }>) {
-  const now = new Date()
   const id = randomBytes(16).toString("base64url")
   const parts = Math.ceil(size / PART_BYTES)
   const urls = await uploadLinks(id, size, [...Array(parts).keys()])
+  // After the links, so the hour the bucket guard counts from it ends after theirs.
+  const now = new Date()
 
   const created = await db.transaction(async (tx) => {
     const [file] = await tx
@@ -102,7 +103,12 @@ export async function completeFile(owner: string, file: string) {
     // Locked and checked again: a last ack or a delete during the list ended the file, and no link may outlive its end.
     const [live] = await tx.select({ id: files.id }).from(files).where(and(owned, gt(files.expiresAt, new Date()))).for("update")
     if (!live) return { outcome: "gone" } as const
-    if (missing.length > 0) return { outcome: "incomplete", missing, urls: await uploadLinks(file, listed.size, missing) } as const
+    if (missing.length > 0) {
+      const urls = await uploadLinks(file, listed.size, missing)
+      // The new links' hour counts in the bucket guard (src/data-access/store.ts), as a new file's does.
+      await tx.update(files).set({ createdAt: new Date() }).where(eq(files.id, file))
+      return { outcome: "incomplete", missing, urls } as const
+    }
     await tx.update(files).set({ completedAt: new Date() }).where(and(eq(files.id, file), isNull(files.completedAt)))
     return { outcome: "complete" } as const
   })
@@ -161,6 +167,29 @@ export async function deleteOwnedFile(owner: string, file: string) {
   if (!ended.rowCount) return 0
   await deleteParts(file)
   return 1
+}
+
+/**
+ * Keeps in the bucket guard each file not done whose upload links ended since the cleanups before but that holds parts
+ * already: it counts another hour, then is looked at again. One that holds none counts no more, until `done` signs it
+ * new links. A bucket failure throws and leaves the rest for the next cleanup.
+ */
+export async function keepCountingUploads(now: Date) {
+  const linksEnded = now.getTime() - LIMITS.fileLinkMs
+  const uploading = await db
+    .select({ id: files.id })
+    .from(files)
+    .where(
+      and(
+        isNull(files.completedAt),
+        gt(files.expiresAt, now),
+        lte(files.createdAt, new Date(linksEnded)),
+        gt(files.createdAt, new Date(linksEnded - 2 * LIMITS.cleanupEveryMs)),
+      ),
+    )
+  for (const { id } of uploading) {
+    if ((await listObjects(`f/${id}/`)).length > 0) await db.update(files).set({ createdAt: now }).where(eq(files.id, id))
+  }
 }
 
 /**

@@ -436,7 +436,8 @@ mailbox; 2 GiB per hour and 10 GiB per day per IP), `503 storage_full` (the buck
 
 The amounts count `size`. A file to 3 friends counts once in each of their 3 mailboxes, and once for the IP.
 A file refused for one mailbox counts in none, and so does one refused as `file_exists` or never made. The bucket
-guard counts a file once `done` succeeded, and before that only for the hour its first upload links work. A mailbox is one direction, A to B: "2 GiB a day per friend" is what
+guard counts a file once `done` succeeded, and before that for the hour its newest upload links work, and on while
+parts of it are in the bucket. A mailbox is one direction, A to B: "2 GiB a day per friend" is what
 one phone sends one friend, as the server knows no person.
 
 ### `POST /api/v1/files/done`
@@ -579,7 +580,7 @@ hour and 369 MiB in a heavy day (8 hours of music). A song skipped within 5 s se
 | Song file | 150 MiB before sealing; 9 recipients; kept 3 days at most; links work 1 hour |
 | Song files, per IP | `files/create` 120 per hour, `files/download` 600 per hour, 2 GiB of songs per hour and 10 GiB per day |
 | Song files into one mailbox | 2 GiB per day |
-| Bucket guard (song files kept) | 20 GiB by default (`HUDDLE_MAX_BUCKET_MB`); `files/create` gets `503 storage_full` above it. A file counts once done, and before that only for the hour after `files/create` |
+| Bucket guard (song files kept) | 20 GiB by default (`HUDDLE_MAX_BUCKET_MB`); `files/create` gets `503 storage_full` above it. A file counts once done; before that for the hour its newest upload links work, and on while parts of it are in the bucket |
 
 Rate limits are counted in the server's memory (one Railway replica), in fixed windows, and reset on a redeploy.
 "Per IP" is the address Railway's edge reports; an IPv6 address counts by its /64 network.

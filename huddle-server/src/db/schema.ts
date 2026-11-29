@@ -47,7 +47,9 @@ export const invites = pgTable(
  * `f/<id>/<0000>`. `id` is 16 random bytes the server made (base64url), `owner_hash` the SHA-256 of the sending phone's
  * owner id, `size` the song's bytes before sealing. A file ends at `expires_at`: 3 days after it was made, or when
  * every recipient has it, or its owner deletes it. Its row stays an hour more, while the upload links it handed out
- * still work, so the cleanup also deletes what one of them puts late.
+ * still work, so the cleanup also deletes what one of them puts late. Until the file is done, `created_at` moves on to
+ * when `done` last signed it new upload links, or the cleanup last found parts of it: the bucket guard counts a file
+ * not done for an hour from it.
  */
 export const files = pgTable(
   "files",
