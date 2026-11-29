@@ -1,11 +1,14 @@
 package app.lyrify.ui
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
@@ -24,6 +27,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -35,21 +40,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -73,6 +84,7 @@ import app.lyrify.huddle.rebased
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
+import app.lyrify.player.QueueItem
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.flow.first
@@ -232,20 +244,24 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             val now by rememberNow()
             val shown = ui
             val own = campTap(view) == CampTap.PLAYER && shown != null
-            // The host's own queue leads the Camp: its rows, with Play now, Move up and Take out. Else (a handed-over timeline,
-            // or the host paused just for itself) the Camp's timeline now.
-            val rows = if (own) {
-                checkNotNull(shown).queue.let { queue -> queue.items.drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1) }.mapIndexed { at, item ->
+            // The host's own queue leads the Camp: its rows, each with its handle, a tap that plays it now and Take out, in the
+            // order a drag shows. Else (a handed-over timeline, or the host paused just for itself) the Camp's timeline now.
+            val queue = shown?.queue?.takeIf { own }
+            val reorder = remember { Reorder() }
+            SettleReorder(queue?.items, reorder)
+            val rows = if (queue != null) {
+                reorder.shown(queue).drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1).mapIndexed { at, item ->
                     val song = shown.library?.song(item.song.path)
                     val card = song?.let(Messages::song) ?: CardSong(item.song.path.substringAfterLast('/'), null, null, 0)
-                    CampQueueRow(card, view.addedBy[item.song.path] ?: stringResource(R.string.camp_you), now = at == 0, song)
+                    CampQueueRow(card, view.addedBy[item.song.path] ?: stringResource(R.string.camp_you), now = at == 0, song, item)
                 }
             } else {
                 view.state?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty()) }) + state.next }.orEmpty().mapIndexed { at, next ->
                     CampQueueRow(next.song, view.addedBy[next.hash], now = at == 0, (matcher?.match(next.song) as? Match.Found)?.song)
                 }
             }
-            val queue = shown?.queue
+            // Each row acts on its own song, found by its uid in the queue as it is.
+            val place = { item: QueueItem -> queue?.items?.indexOfFirst { it.uid == item.uid }?.takeIf { it >= 0 } }
             CampQueueSheet(
                 rows = rows,
                 text = when {
@@ -261,9 +277,14 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 } else {
                     null
                 },
-                onPlay = queue?.takeIf { own }?.let { { at: Int -> connection.jump(it.id, it.index + at) } },
-                onUp = queue?.takeIf { own }?.let { { at: Int -> connection.move(it.id, it.index + at, it.index + at - 1) } },
-                onOut = queue?.takeIf { own }?.let { { at: Int -> it.items.getOrNull(it.index + at)?.let { item -> connection.remove(it.id, item.uid) } } },
+                onPlay = queue?.let { { item -> place(item)?.let { connection.jump(queue.id, it) } } },
+                onOut = queue?.let { { item -> connection.remove(queue.id, item.uid) } },
+                onMove = queue?.let { { item, by -> place(item)?.let { connection.move(queue.id, it, it + by) } } },
+                reorder = reorder.takeIf { queue != null },
+                handle = { item, title, row ->
+                    // Under the song playing, among the songs the sheet shows.
+                    queue?.let { QueueHandle(it, item.uid, title, reorder, connection, MaterialTheme.colorScheme.onSurfaceVariant, { now -> now.index + 1..minOf(now.index + Messages.CAMP_NEXT_MAX, now.items.lastIndex) }, row) }
+                },
                 onDismiss = close,
             )
         }
@@ -486,18 +507,34 @@ internal fun CampSettingsSheet(
     }
 }
 
-/** A row of the Camp queue: its [song], who added it ([by], when this phone knows), playing [now], and this library's copy ([local], for its cover). */
-data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, val local: Song?)
+/**
+ * A row of the Camp queue: its [song], who added it ([by], when this phone knows), playing [now], this library's copy
+ * ([local], for its cover), and on the host's own queue its [item] there.
+ */
+data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, val local: Song?, val item: QueueItem? = null)
 
 /**
  * The Camp queue (flow 8): shared by everyone ([text] says who controls it), the song playing first with the bars, each
- * with who added it, and on the host's own queue Play now, Move up and Take out ([onPlay], [onUp], [onOut] by the row's
- * place); Add a song while this phone may add ([onAdd]).
+ * with who added it. On the host's own queue each row is a queue's row (v4.3): the next songs start with their [handle],
+ * which moves a song through [reorder] under the song playing (TalkBack's Move up and Move down, [onMove]), a tap plays
+ * it now ([onPlay]) and the X takes it out ([onOut]), each on its own song whatever order a drag shows; the title and the
+ * line one line each. Add a song while this phone may add ([onAdd]).
  */
 @Composable
-internal fun CampQueueSheet(rows: List<CampQueueRow>, text: String, onAdd: (() -> Unit)?, onPlay: ((Int) -> Unit)?, onUp: ((Int) -> Unit)?, onOut: ((Int) -> Unit)?, onDismiss: () -> Unit) {
+internal fun CampQueueSheet(
+    rows: List<CampQueueRow>,
+    text: String,
+    onAdd: (() -> Unit)?,
+    onPlay: ((QueueItem) -> Unit)?,
+    onOut: ((QueueItem) -> Unit)?,
+    onMove: ((QueueItem, Int) -> Unit)?,
+    reorder: Reorder?,
+    handle: @Composable (item: QueueItem, title: String, row: () -> Float) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val resources = LocalResources.current
+    val reduced = LocalReducedMotion.current
     LyrifySheet(
         onDismiss = onDismiss,
         spacing = 4.dp,
@@ -511,29 +548,69 @@ internal fun CampQueueSheet(rows: List<CampQueueRow>, text: String, onAdd: (() -
         Text(stringResource(R.string.camp_queue_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp).semantics { heading() })
         Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp))
         rows.forEachIndexed { at, row ->
-            val line = listOfNotNull(row.by?.let { stringResource(R.string.camp_added_by, it) }, row.song.artist).joinToString(" · ")
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(if (row.now) lerp(colors.surfaceContainerHigh, HuddleGold, 0.14f) else Color.Transparent)
-                    .heightIn(min = 60.dp)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.clearAndSetSemantics {}) {
-                    FriendArt(row.local, friendColor(row.song.title), 44.dp, RoundedCornerShape(10.dp))
-                    if (row.now) Equaliser(BrandLilac, Modifier.size(16.dp, 14.dp))
-                }
-                Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
-                    Text(row.song.title, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
-                    if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                }
-                if (!row.now) {
-                    onPlay?.let { play -> ChromeIconButton(R.drawable.ic_play_arrow_fill, resources.getString(R.string.camp_play_row, row.song.title), { play(at) }, glass = false) }
-                    if (at > 1) onUp?.let { up -> ChromeIconButton(R.drawable.ic_arrow_upward, resources.getString(R.string.camp_move_up, row.song.title), { up(at) }, glass = false) }
-                    onOut?.let { out -> ChromeIconButton(R.drawable.ic_close, resources.getString(R.string.camp_take_out, row.song.title), { out(at) }, glass = false) }
+            // Keyed by the song in the host's queue, so a held row keeps its handle's drag as it passes others.
+            key(row.item?.uid ?: at) {
+                val line = listOfNotNull(row.by?.let { stringResource(R.string.camp_added_by, it) }, row.song.artist).joinToString(" · ")
+                val item = row.item
+                val held = item != null && reorder?.held == item.uid
+                val lift = animateFloatAsState(if (held) 1f else 0f, motion(Motion.press, reduced), label = "camp lift")
+                var rowPx by remember { mutableFloatStateOf(0f) }
+                val lines = if (item != null) 1 else Int.MAX_VALUE
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onSizeChanged { rowPx = it.height.toFloat() }
+                        .zIndex(if (held) 1f else 0f)
+                        .graphicsLayer {
+                            if (held) translationY = reorder.offset
+                            val up = lift.value
+                            scaleX = 1f + LIFT_SCALE * up
+                            scaleY = 1f + LIFT_SCALE * up
+                            shadowElevation = LIFT.toPx() * up
+                            shape = RoundedCornerShape(16.dp)
+                        }
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (row.now) lerp(colors.surfaceContainerHigh, HuddleGold, 0.14f) else LocalChromeColors.current.sheet)
+                        .semantics {
+                            if (item != null && !row.now && onMove != null) {
+                                customActions = listOfNotNull(
+                                    CustomAccessibilityAction(resources.getString(R.string.queue_move_up)) { onMove(item, -1); true }.takeIf { at > 1 },
+                                    CustomAccessibilityAction(resources.getString(R.string.queue_move_down)) { onMove(item, 1); true }.takeIf { at < rows.lastIndex },
+                                )
+                            }
+                        }
+                        .heightIn(min = 60.dp)
+                        .padding(start = if (item != null) 0.dp else 8.dp, end = if (item != null) 0.dp else 8.dp, top = 6.dp, bottom = 6.dp),
+                ) {
+                    // The handle starts a next song's row, as on the queue's rows; the song playing keeps its place.
+                    if (item != null && reorder != null) {
+                        if (row.now) Spacer(Modifier.size(48.dp)) else handle(item, row.song.title) { rowPx }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(
+                                if (item != null && !row.now && onPlay != null) {
+                                    Modifier.clickable(onClickLabel = resources.getString(R.string.camp_play_row, row.song.title), role = Role.Button) { onPlay(item) }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .padding(start = if (item != null && reorder != null) 8.dp else 0.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.clearAndSetSemantics {}) {
+                            FriendArt(row.local, friendColor(row.song.title), 44.dp, RoundedCornerShape(10.dp))
+                            if (row.now) Equaliser(BrandLilac, Modifier.size(16.dp, 14.dp))
+                        }
+                        Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                            Text(row.song.title, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface, maxLines = lines, overflow = TextOverflow.Ellipsis)
+                            if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = lines, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (item != null && !row.now) onOut?.let { out -> ChromeIconButton(R.drawable.ic_close, resources.getString(R.string.camp_take_out, row.song.title), { out(item) }, glass = false) }
                 }
             }
         }

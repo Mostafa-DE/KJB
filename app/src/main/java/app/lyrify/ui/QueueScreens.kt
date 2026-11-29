@@ -94,6 +94,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -1132,11 +1134,13 @@ fun reorderStep(index: Int, size: Int, offset: Float, row: Float): Pair<Int, Flo
 /**
  * A queue being reordered by a row's handle: while a row is [held] (by its uid) the list shows [order], in which the row
  * takes its neighbours' places as it passes them ([reorderStep]) while they slide out of its way (their placement
- * animates); the held row follows the finger, [offset] px from its place, lifted. Let go, it settles into its place and
- * the queue moves it; the order shown stays until the queue's own order is the same, or a moment has passed.
+ * animates), within the places it was given (the Camp queue's under the song playing); the held row follows the finger,
+ * [offset] px from its place, lifted. Let go, it settles into its place and the queue moves it after the song it was let
+ * go under, so a song added or taken out meanwhile (a friend's in a Camp, another row's Take out) moves no other; the order
+ * shown stays until the queue's own order is the same, or a moment has passed.
  */
 @Stable
-private class Reorder {
+internal class Reorder {
     var order: List<QueueItem>? by mutableStateOf(null)
         private set
 
@@ -1146,13 +1150,13 @@ private class Reorder {
     var offset: Float by mutableFloatStateOf(0f)
         private set
 
-    private var from = -1
+    private var places = IntRange.EMPTY
 
     fun shown(queue: Queue): List<QueueItem> = order ?: queue.items
 
-    fun start(queue: Queue, uid: Long) {
+    fun start(queue: Queue, uid: Long, places: IntRange) {
         order = queue.items
-        from = queue.items.indexOfFirst { it.uid == uid }
+        this.places = places
         held = uid
         offset = 0f
     }
@@ -1160,17 +1164,21 @@ private class Reorder {
     fun drag(dy: Float, row: Float) {
         val list = order ?: return
         val at = list.indexOfFirst { it.uid == held }
-        if (at < 0) return
-        val (to, left) = reorderStep(at, list.size, offset + dy, row)
-        if (to != at) order = list.toMutableList().apply { add(to, removeAt(at)) }
+        if (at !in places) return
+        val (to, left) = reorderStep(at - places.first, places.last - places.first + 1, offset + dy, row)
+        if (to + places.first != at) order = list.toMutableList().apply { add(to + places.first, removeAt(at)) }
         offset = left
     }
 
     /** The held row let go: it eases into its place and lands, unless another row was taken meanwhile, which it then leaves held. */
     suspend fun drop(queue: Queue, connection: PlayerConnection) {
         val uid = held ?: return
-        val to = order?.indexOfFirst { it.uid == uid } ?: -1
-        if (to >= 0 && from >= 0 && to != from) connection.move(queue.id, from, to) else order = null
+        val from = queue.items.indexOfFirst { it.uid == uid }
+        val here = queue.items.mapTo(HashSet()) { it.uid }
+        val shown = order.orEmpty().filter { it.uid in here }
+        val under = shown.getOrNull(shown.indexOfFirst { it.uid == uid } - 1)?.let { above -> queue.items.indexOfFirst { it.uid == above.uid } } ?: -1
+        val to = if (from > under) under + 1 else under
+        if (from >= 0 && to != from) connection.move(queue.id, from, to) else order = null
         try {
             animate(offset, 0f, animationSpec = tween(Motion.SHORT_MS, easing = Motion.Standard)) { value, _ -> if (held == uid) offset = value }
         } finally {
@@ -1186,7 +1194,7 @@ private class Reorder {
 
 /** After a drop, the queue's own order shows again once it says the same, or after a moment if the move did not take. */
 @Composable
-private fun SettleReorder(items: List<QueueItem>?, reorder: Reorder) {
+internal fun SettleReorder(items: List<QueueItem>?, reorder: Reorder) {
     LaunchedEffect(items, reorder.held) {
         val shown = reorder.order ?: return@LaunchedEffect
         if (reorder.held != null) return@LaunchedEffect
@@ -1238,9 +1246,6 @@ private fun QueueSongRow(
     val reduced = LocalReducedMotion.current
     val lift = animateFloatAsState(if (held) 1f else 0f, motion(Motion.press, reduced), label = "queue lift")
     val lifted = with(LocalDensity.current) { LIFT.toPx() }
-    val latest by rememberUpdatedState(queue)
-    val scope = rememberCoroutineScope()
-    val haptics = LocalHapticFeedback.current
     val remove = { onRemoved(connection.remove(queue.id, item.uid)) }
     val tap = rememberWaitingTap { connection.jump(queue.id, index) }
     // Remembered, not saved: the list keeps a gone row's saved state by its uid, so the song Undo puts back would come
@@ -1305,31 +1310,7 @@ private fun QueueSongRow(
                 .padding(start = 8.dp),
         ) {
             // The handle starts the row where the cover would, the cover and the words moving over by its width (fx15).
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(48.dp)
-                    .semantics { contentDescription = resources.getString(R.string.queue_move, title) }
-                    .pointerInput(queue.id, item.uid) {
-                        // The gesture also ends when the row leaves the list, so it drops only a song it lifted.
-                        var lifted = false
-                        val drop = {
-                            if (lifted) {
-                                lifted = false
-                                scope.launch { reorder.drop(latest, connection) }
-                            }
-                        }
-                        detectDragGestures(
-                            onDragStart = {
-                                lifted = true
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                reorder.start(latest, item.uid)
-                            },
-                            onDragEnd = { drop() },
-                            onDragCancel = { drop() },
-                        ) { _, amount -> reorder.drag(amount.y, rowPx) }
-                    },
-            ) { Icon(painterResource(R.drawable.ic_drag_indicator), contentDescription = null, tint = muted, modifier = Modifier.size(20.dp)) }
+            QueueHandle(queue, item.uid, title, reorder, connection, muted, { it.items.indices }) { rowPx }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1381,6 +1362,49 @@ private fun QueueSongRow(
             }
         }
     }
+}
+
+/**
+ * A queue row's handle (fx15), a 48 dp target at the row's start that TalkBack calls "Move [title]": dragged any way, it
+ * lifts the song of [uid] at once with a tick and moves it through [reorder] within the [places] of [queue] it may take
+ * (read as the drag starts), [row] px a place; let go, [connection] moves it in the queue.
+ */
+@Composable
+internal fun QueueHandle(queue: Queue, uid: Long, title: String, reorder: Reorder, connection: PlayerConnection, tint: Color, places: (Queue) -> IntRange, row: () -> Float) {
+    val resources = LocalResources.current
+    val latest by rememberUpdatedState(queue)
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val fingers = LocalSheetFingers.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(48.dp)
+            .semantics { contentDescription = resources.getString(R.string.queue_move, title) }
+            // In a sheet (the Camp queue) a finger on the handle is the handle's, never the sheet's drag down.
+            .pointerInput(fingers) {
+                if (fingers != null) awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (it.changedToDownIgnoreConsumed()) fingers += it.id } }
+            }
+            .pointerInput(queue.id, uid) {
+                // The gesture also ends when the row leaves the list, so it drops only a song it lifted.
+                var lifted = false
+                val drop = {
+                    if (lifted) {
+                        lifted = false
+                        scope.launch { reorder.drop(latest, connection) }
+                    }
+                }
+                detectDragGestures(
+                    onDragStart = {
+                        lifted = true
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        reorder.start(latest, uid, places(latest))
+                    },
+                    onDragEnd = { drop() },
+                    onDragCancel = { drop() },
+                ) { _, amount -> reorder.drag(amount.y, row()) }
+            },
+    ) { Icon(painterResource(R.drawable.ic_drag_indicator), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp)) }
 }
 
 /** What a queue's row swiped to the start shows: More and Delete (or the lock), each half of it (.qacts, 152 dp). */
