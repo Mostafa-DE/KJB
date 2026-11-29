@@ -372,12 +372,15 @@ internal fun AcceptInviteSheet(link: String, onDismiss: () -> Unit, onPlay: (Str
             }
             it.note?.let { note -> Fact(R.drawable.ic_notes, stringResource(R.string.huddle_note_quoted, note)) }
         }
-        Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 14.dp, vertical = 12.dp),
-        ) {
-            TicketFact(R.drawable.ic_visibility, stringResource(R.string.huddle_join_sees, invite.name), bold = true)
-            TicketFact(R.drawable.ic_tune, stringResource(R.string.huddle_join_stop, invite.name))
+        // What joining means gives way to the answer, so it shows above the buttons on a narrow phone with a large font.
+        if (failed == null) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                TicketFact(R.drawable.ic_visibility, stringResource(R.string.huddle_join_sees, invite.name), bold = true)
+                TicketFact(R.drawable.ic_tune, stringResource(R.string.huddle_join_stop, invite.name))
+            }
         }
         if (needsName && failed == null) {
             LyrifyField(typed, { typed = it.take(Invites.NAME_MAX) }, Modifier.fillMaxWidth(), label = stringResource(R.string.huddle_name_title))
