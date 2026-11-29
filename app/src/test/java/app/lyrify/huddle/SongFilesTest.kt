@@ -1229,6 +1229,8 @@ class SongFilesTest {
         book.writeText("{ not a book")
         receiver.files(backgroundScope).start()
         assertEquals("{ not a book", receiver.root.listFiles().orEmpty().single { it.name.startsWith("huddle-files-corrupt-") }.readText())
+        // Grok's review: the new book is on the disk at once, not only in memory over a file still unreadable.
+        assertFalse(book.readText().contains("not a book"))
         assertTrue(receiver.files(backgroundScope).getCopy(juniper.id, lantern))
         assertEquals(juniper.id, receiver.files(backgroundScope).also { it.start() }.wants.value.single().friendId)
     }
@@ -1242,23 +1244,91 @@ class SongFilesTest {
         val receiver = Side("receiver", server, listOf(juniper))
         val files = receiver.files(backgroundScope)
         files.received(juniper, Message.Share("m1", 2_000, card))
-        // A full disk: the book's next copy cannot be written beside it.
-        val full = File(receiver.root, "huddle-files.json.new/full").apply { parentFile!!.mkdirs(); writeText("x") }
+        receiver.full(true)
 
         assertEquals(FileStep.RETRY, files.receive(fileId))
         val entry = files.incoming.value.getValue(fileId)
         assertEquals("as the disk has it", FileStage.WAITING, entry.stage)
         assertNotNull("its token kept", entry.file.token)
-        full.parentFile!!.deleteRecursively()
+        receiver.full(false)
         assertEquals("room again: the next run finishes it", FileStep.DONE, files.receive(fileId))
         assertEquals(FileStage.SAVED, files.incoming.value.getValue(fileId).stage)
 
         // A song sent while the book cannot be written: not sent, and its file goes from the server, as nothing would upload it.
         val sender = Side("sender-full", server, listOf(wren))
-        File(sender.root, "huddle-files.json.new/full").apply { parentFile!!.mkdirs(); writeText("x") }
+        sender.full(true)
         assertEquals(SendAnswer.NO_ANSWER, sender.files(backgroundScope).send(sender.song(Random(33).nextBytes(200_000)), listOf(wren.id)))
         assertTrue(server.files.isEmpty())
         assertTrue(sender.phone.uploads.isEmpty())
+    }
+
+    @Test
+    fun `a book write that fails sends no card for an upload not marked done, and queues no download for a card not kept (Grok review)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val files = sender.files(backgroundScope)
+        files.send(sender.song(Random(36).nextBytes(2 * Messages.FILE_PART_BYTES.toInt())), listOf(wren.id))
+        val fileId = server.files.keys.single()
+        // Every part in, then the disk is full: done cannot be kept, so the cards wait and the job tries again.
+        server.afterPut = { if (server.objects.size == 2) sender.full(true) }
+        assertEquals(FileStep.RETRY, files.upload(fileId))
+        assertTrue(sender.friends.cards.isEmpty())
+        sender.full(false)
+        assertEquals(FileStep.DONE, files.upload(fileId))
+        assertEquals("each card once", listOf(wren.id), sender.friends.cards.map { it.first })
+
+        val receiver = Side("receiver", server, listOf(juniper))
+        receiver.full(true)
+        receiver.files(backgroundScope).received(juniper, Message.Share("m1", 2_000, sender.friends.cards.single().second))
+        assertTrue("nothing in the book to fetch", receiver.phone.receives.isEmpty())
+    }
+
+    @Test
+    fun `while the book cannot be read an upload's and a download's job try again, never fail for good (Grok review)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        sender.files(backgroundScope).send(sender.song(Random(37).nextBytes(300_000)), listOf(wren.id))
+        val fileId = server.files.keys.single()
+        val receiver = Side("receiver", server, listOf(juniper))
+        receiver.files(backgroundScope).received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = SongFile("h-lantern", "mp3", fileId, host, 300_000, 1, 9_999_999, "key", "token"))))
+        for (side in listOf(sender, receiver)) assertTrue(File(side.root, "huddle-files.json").setReadable(false))
+        assertEquals(FileStep.RETRY, sender.files(backgroundScope).upload(fileId))
+        assertEquals(FileStep.RETRY, receiver.files(backgroundScope).receive(fileId))
+        for (side in listOf(sender, receiver)) assertTrue(File(side.root, "huddle-files.json").setReadable(true))
+    }
+
+    @Test
+    fun `a temporary copy whose book write fails lands again from its part, and a Save that cannot be kept keeps the copy (Grok review)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val (file) = campFiles(server, scope, 49)
+            val receiver = Side("receiver", server, listOf(juniper))
+            val files = receiver.files(scope, windowRecords = 8)
+            server.getsLeft = 0
+            files.fetch(file, CampFetch.TEMPORARY)
+            withTimeout(5_000) {
+                while (files.incoming.value[file.fileId] == null) kotlinx.coroutines.delay(10)
+            }
+            // The fetch's own run, with no network, is over.
+            kotlinx.coroutines.delay(300)
+            server.getsLeft = Int.MAX_VALUE
+            receiver.full(true)
+            assertEquals(FileStep.RETRY, files.receive(file.fileId))
+            receiver.full(false)
+            assertEquals(FileStep.DONE, files.receive(file.fileId))
+            val landed = files.incoming.value.getValue(file.fileId)
+            assertEquals(FileStage.SAVED, landed.stage)
+            assertTrue(File(landed.saved!!).isFile)
+
+            receiver.full(true)
+            assertFalse(files.keep(file.fileId))
+            assertTrue("still the temporary copy", files.incoming.value.getValue(file.fileId).temporary)
+            assertTrue("its file stays", File(landed.saved!!).isFile)
+            receiver.full(false)
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test
@@ -1354,6 +1424,12 @@ class SongFilesTest {
             waitMs = 2_000,
             windowRecords = windowRecords,
         )
+
+        /** A full disk for the book ([on]): its next copy cannot be written beside it. */
+        fun full(on: Boolean) {
+            val aside = File(root, "huddle-files.json.new")
+            if (on) File(aside.apply { mkdirs() }, "full").writeText("x") else aside.deleteRecursively()
+        }
 
         /** [bytes] as the song Paper Lantern at [at] below this phone's folder. */
         fun song(bytes: ByteArray, at: String = "Paper Lantern.mp3"): Song {
@@ -1454,6 +1530,7 @@ class SongFilesTest {
         var acksLeft = Int.MAX_VALUE
         var grantsLeft = Int.MAX_VALUE
         var tamper: (String, ByteArray) -> ByteArray = { _, part -> part }
+        var afterPut: () -> Unit = {}
 
         fun expire() {
             files.keys.toList().forEach { file -> objects.keys.removeAll { it.startsWith("f/$file/") } }
@@ -1521,6 +1598,7 @@ class SongFilesTest {
             if (putsLeft-- <= 0) return null
             objects[name(url)] = body
             puts += name(url).takeLast(4).toInt()
+            afterPut()
             return 200
         }
 
