@@ -80,11 +80,10 @@ class FakeServer : HuddleServer {
 
     override suspend fun deleteInvite(owner: String): Boolean {
         requests += "deleteInvite"
-        if (online) {
-            invites.filterValues { it.first == owner }.forEach { (invite, slot) -> slot.second?.let { used[invite] = it } }
-            invites.entries.removeAll { it.value.first == owner }
-        }
-        return online
+        if (!online || "deleteInvite" in silent) return false
+        invites.filterValues { it.first == owner }.forEach { (invite, slot) -> slot.second?.let { used[invite] = it } }
+        invites.entries.removeAll { it.value.first == owner }
+        return true
     }
 
     override suspend fun send(box: String, kind: Kind, data: String, wake: String?): PostAnswer {

@@ -803,15 +803,24 @@ class HuddleTest {
     }
 
     @Test
-    fun `an invite past the newest 20 goes from the server too, so its link no longer adds a friend Wren never sees`() = runTest {
+    fun `past the newest 20 invites the oldest waiting ones go from the server at the next sync, a join among them is still seen, and one the server did not hear stays`() = runTest {
         val (wren, wrenState) = phone("Wren")
-        val (juniper, juniperState) = phone("Juniper")
+        val (juniper, _) = phone("Juniper")
+        val (rook, _) = phone("Rook")
         val first = juniper.parse(link(wren))!!
+        val second = rook.parse(link(wren))!!
         repeat(20) { link(wren) }
+        // Juniper joins the oldest before Wren's KJB looks: it is still seen (Grok review of inv1).
+        assertTrue(juniper.accept(first) is Accepted.Joined)
+        server.silent = setOf("deleteInvite")
+        assertTrue(wren.sync())
+        assertEquals(listOf("Juniper"), wrenState.now.friends.map { it.name })
+        assertEquals("kept while the server did not hear its delete", 21, wrenState.now.invites.size)
+        server.silent = emptySet()
+        assertTrue(wren.sync())
         assertEquals(20, wrenState.now.invites.size)
-        assertEquals(20, server.invites.size)
-        assertEquals(Accepted.Expired, juniper.accept(first))
-        assertTrue(juniperState.now.friends.isEmpty())
+        assertEquals(20, server.invites.values.count { it.second == null })
+        assertEquals(Accepted.Expired, rook.accept(second))
     }
 
     @Test
