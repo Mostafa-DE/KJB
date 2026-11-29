@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -16,9 +17,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -44,8 +48,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -451,6 +457,19 @@ private fun TagInput(field: TagField, form: TagForm, problems: Map<TagField, Fie
     var open by remember { mutableStateOf(true) }
     ExposedDropdownMenuBox(expanded = open && offered.isNotEmpty(), onExpandedChange = { open = it }, modifier = modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // The field's label, as LyrifyField draws it, with Reset at its end: in the label's line, so it never takes
+            // room from a narrow field's text (Year, Track, Disc) and nothing moves as it comes and goes.
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = RESET_ICON).padding(bottom = 2.dp)) {
+                Text(stringResource(field.label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                if (form.changed(field)) {
+                    Icon(
+                        painterResource(R.drawable.ic_undo),
+                        contentDescription = stringResource(R.string.edit_reset),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(RESET_ICON).clickable(role = Role.Button) { onChange(form.start[field].orEmpty()) },
+                    )
+                }
+            }
             LyrifyField(
                 value = shown,
                 onValueChange = { next ->
@@ -461,13 +480,7 @@ private fun TagInput(field: TagField, form: TagForm, problems: Map<TagField, Fie
                         onChange(next.text.take(length))
                     }
                 },
-                label = stringResource(field.label),
                 placeholder = if (field in form.mixed) stringResource(R.string.edit_keep_as_is) else null,
-                trailing = if (form.changed(field)) {
-                    { ChromeIconButton(R.drawable.ic_undo, stringResource(R.string.edit_reset), { onChange(form.start[field].orEmpty()) }, glass = false, size = 36.dp) }
-                } else {
-                    null
-                },
                 isError = problem != null,
                 keyboardOptions = if (number) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                 modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable).onFocusChanged { focused = it.isFocused },
@@ -795,6 +808,7 @@ private val FORM_SAVER: Saver<TagForm, String> = Saver(
 )
 
 private val COVER = 124.dp
+private val RESET_ICON = 16.dp
 private const val TEXT_LENGTH = 200
 private const val NUMBER_LENGTH = 4
 private const val PHOTO_MAX_BYTES = 64 * 1024 * 1024
