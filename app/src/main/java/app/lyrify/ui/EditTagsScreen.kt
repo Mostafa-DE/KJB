@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import androidx.compose.ui.draw.shadow
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.content.res.Resources
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -63,6 +64,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.lyrify.R
+import app.lyrify.tags.leftAsTheyWere
+import app.lyrify.tags.Why
+import app.lyrify.tags.SongResult
+import app.lyrify.tags.BatchResult
+import app.lyrify.player.embeddedPictureBytes
+import app.lyrify.player.MAX_COVER_BYTES
+import androidx.compose.foundation.layout.Spacer
 import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.albumKey
@@ -71,7 +79,6 @@ import app.lyrify.lyrics.readCapped
 import app.lyrify.settings.SortSongs
 import app.lyrify.tags.CoverEdit
 import app.lyrify.tags.EditKind
-import app.lyrify.tags.FRONT_COVER
 import app.lyrify.tags.FieldProblem
 import app.lyrify.tags.OpusHeader
 import app.lyrify.tags.PreviewLine
@@ -84,12 +91,8 @@ import app.lyrify.tags.TagSuggestions
 import app.lyrify.tags.TagsGraph
 import app.lyrify.tags.lookup.AlbumLookup
 import app.lyrify.tags.lookup.AndroidImageCodec
-import app.lyrify.tags.lookup.CoverPipeline
-import app.lyrify.tags.lookup.ImageSize
-import app.lyrify.tags.lookup.Lookup
 import app.lyrify.tags.lookup.MbRelease
 import app.lyrify.tags.lookup.MetaAnswer
-import app.lyrify.tags.lookup.Proposal
 import app.lyrify.tags.pickedCover
 import app.lyrify.tags.wroteAny
 import kotlinx.coroutines.Dispatchers
@@ -130,11 +133,14 @@ fun EditTagsView(view: FullScreen.EditTags) {
     var problems by remember { mutableStateOf(emptyMap<TagField, FieldProblem>()) }
     var asking by remember { mutableStateOf<List<SongPlan>?>(null) }
     var saving by remember { mutableStateOf(false) }
-    val plans = remember(songs, form, cover, opus) { opus?.let { TagEdits.songs(songs, form, cover, it) }.orEmpty() }
+    var left by remember { mutableStateOf(emptyList<SongResult>()) }
+    val plans = remember(songs, form, cover, opus) { opus?.let { TagEdits.songs(songs.filter(TagEdits::changeable), form, cover, it) }.orEmpty() }
     val suggestions = rememberTagSuggestions(library)
 
     EditorFrame(
         title = stringResource(R.string.lib_edit_tags),
+        songs = songs,
+        left = left,
         edited = form.edited || cover != CoverEdit.Keep,
         ready = opus != null,
         saving = saving,
@@ -188,7 +194,13 @@ fun EditTagsView(view: FullScreen.EditTags) {
         ConfirmWrite(asked.size, pluralStringResource(R.plurals.edit_confirm_tags, asked.size), onDismiss = { asking = null }) {
             asking = null
             saving = true
-            startWrite(context, toasts, resources, asked, EditKind.SONG, label, saved) { nav.close(view) }
+            left = emptyList()
+            startWrite(context, toasts, resources, asked, EditKind.SONG, label, saved) { result ->
+                // Every song changed: done. Else the editor stays, saying for each song why it was left as it was.
+                val notChanged = (result as? BatchResult.Done)?.leftAsTheyWere()
+                if (notChanged?.isEmpty() == true) nav.close(view) else left = notChanged.orEmpty()
+                saving = false
+            }
         }
     }
 }
@@ -219,11 +231,14 @@ fun EditAlbumView(view: FullScreen.EditAlbum) {
     var problems by remember { mutableStateOf(emptyMap<TagField, FieldProblem>()) }
     var asking by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
-    val plans = remember(songs, form, cover, numberInOrder, opus) { opus?.let { TagEdits.album(songs, form, cover, numberInOrder, it) }.orEmpty() }
+    var left by remember { mutableStateOf(emptyList<SongResult>()) }
+    val plans = remember(songs, form, cover, numberInOrder, opus) { opus?.let { TagEdits.album(songs.filter(TagEdits::changeable), form, cover, numberInOrder, it) }.orEmpty() }
     val suggestions = rememberTagSuggestions(library)
 
     EditorFrame(
         title = stringResource(R.string.lib_edit_album),
+        songs = songs,
+        left = left,
         edited = form.edited || cover != CoverEdit.Keep || numberInOrder,
         ready = opus != null,
         saving = saving,
@@ -264,8 +279,16 @@ fun EditAlbumView(view: FullScreen.EditAlbum) {
         ConfirmWrite(plans.size, stringResource(R.string.edit_confirm_album, album.title), onDismiss = { asking = false }) {
             asking = false
             saving = true
+            left = emptyList()
             val moved = plans.first().after.let(::albumKey)?.takeIf { it != view.key }
             startWrite(context, toasts, resources, plans, EditKind.ALBUM, resources.getString(R.string.edit_label_album, name), resources.getString(R.string.edit_album_saved)) { result ->
+                // A song left as it was keeps the editor open, saying why; the album's page stays where its songs are.
+                val notChanged = (result as? BatchResult.Done)?.leftAsTheyWere()
+                saving = false
+                if (notChanged?.isEmpty() != true) {
+                    left = notChanged.orEmpty()
+                    return@startWrite
+                }
                 nav.close(view)
                 // The album's page follows it to its new name, once a song has it.
                 if (moved != null && result.wroteAny() && awaitLibrary(context) { it.album(moved) != null }) nav.replaceTop(Page.Album(view.key), Page.Album(moved))
@@ -277,13 +300,24 @@ fun EditAlbumView(view: FullScreen.EditAlbum) {
 // The editor's parts
 
 /**
- * An editor over everything: Close, the title, History and Save in the top bar, the notification access line when it
- * is off (no tag is written without it), the scrolling [content], the footer sentence and the message slot. Leaving
- * with something typed ([edited]), for History too, asks first; Save waits until the editor is [ready] and while
- * [saving].
+ * An editor over [songs], over everything: Close, the title, History and Save in the top bar, the notification access
+ * line when it is off (no tag is written without it), the songs KJB can't change (their kind of file) and, after a
+ * Save, the songs it [left] as they were, each with why; then the scrolling [content], the footer sentence and the
+ * message slot. Leaving with something typed ([edited]), for History too, asks first; Save waits until the editor is
+ * [ready] and while [saving], and stays off when none of the songs can be changed.
  */
 @Composable
-private fun EditorFrame(title: String, edited: Boolean, ready: Boolean, saving: Boolean, onClose: () -> Unit, onSave: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+private fun EditorFrame(
+    title: String,
+    songs: List<Song>,
+    left: List<SongResult>,
+    edited: Boolean,
+    ready: Boolean,
+    saving: Boolean,
+    onClose: () -> Unit,
+    onSave: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val nav = LocalNavigator.current
     val access = rememberNotificationAccess()
     var leaving by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -305,7 +339,7 @@ private fun EditorFrame(title: String, edited: Boolean, ready: Boolean, saving: 
                         onClick = onSave,
                         icon = R.drawable.ic_save,
                         compact = true,
-                        enabled = access && ready && !saving,
+                        enabled = access && ready && !saving && songs.any(TagEdits::changeable),
                     )
                 },
             )
@@ -324,6 +358,20 @@ private fun EditorFrame(title: String, edited: Boolean, ready: Boolean, saving: 
                 .padding(start = ScreenPadding, end = ScreenPadding, top = 4.dp, bottom = 8.dp),
         ) {
             if (!access) AccessLine()
+            val kinds = songs.filterNot(TagEdits::changeable)
+            if (kinds.size == songs.size && songs.size == 1) {
+                Fact(R.drawable.ic_error, stringResource(R.string.edit_kind_one, songs.single().fileName.substringAfterLast('.', "").uppercase()))
+            } else if (kinds.isNotEmpty()) {
+                Fact(R.drawable.ic_error, pluralStringResource(R.plurals.edit_kind_some, kinds.size, kinds.size))
+            }
+            if (left.isNotEmpty()) {
+                Text(stringResource(R.string.edit_left_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                left.forEach { result ->
+                    // By the song's title as the editor shows it; a song no longer in the library by its file's name.
+                    val name = songs.firstOrNull { it.path == result.song.path }?.title ?: result.song.path.substringAfterLast('/')
+                    Fact(R.drawable.ic_error, stringResource(R.string.edit_two_parts, name, stringResource(result.words())))
+                }
+            }
             content()
             Sentence(stringResource(R.string.edit_footer))
         }
@@ -499,6 +547,17 @@ private fun FieldProblem.words(field: TagField): Int = when (this) {
     FieldProblem.NUMBER -> R.string.edit_problem_number
 }
 
+/** Why a write left a song as it was, as the editor says it: the writer's reason, else its outcome's words. */
+private fun SongResult.words(): Int = when (why) {
+    Why.FORMAT -> R.string.edit_why_format
+    Why.UNSAFE -> R.string.edit_why_unsafe
+    Why.PERMISSION -> R.string.edit_why_permission
+    Why.CHANGED -> R.string.edit_why_changed
+    Why.UNREADABLE -> R.string.edit_why_unreadable
+    Why.SAFETY_COPY -> R.string.edit_why_safety_copy
+    null -> outcomeWords(outcome)
+}
+
 @Composable
 internal fun Sentence(text: String) {
     Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -506,8 +565,9 @@ internal fun Sentence(text: String) {
 
 /**
  * The cover: as it is (the first song's), the new one, or none; Change (the phone's photo picker), Find online (Covers
- * & tags' lookup, for [album] by [artist]) and Remove. Either new cover is made by Covers & tags' cover pipeline; the
- * Opus songs it would not fit ([opus]) keep theirs, and a line says so.
+ * & tags' lookup, for [album] by [artist]), From your library (the cover of another album by the songs' artist) and
+ * Remove, all off for songs KJB can't change. Each new cover is made by Covers & tags' cover pipeline; the Opus songs it
+ * would not fit ([opus]) keep theirs, and a line says so.
  */
 @Composable
 private fun CoverEditor(songs: List<Song>, opus: Map<String, Int>, cover: CoverEdit, onCover: (CoverEdit) -> Unit, album: String, artist: String) {
@@ -516,6 +576,8 @@ private fun CoverEditor(songs: List<Song>, opus: Map<String, Int>, cover: CoverE
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     var finding by rememberSaveable { mutableStateOf(false) }
+    var browsing by rememberSaveable { mutableStateOf(false) }
+    val changeable = songs.any(TagEdits::changeable)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -538,16 +600,18 @@ private fun CoverEditor(songs: List<Song>, opus: Map<String, Int>, cover: CoverE
                 onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 kind = ButtonKind.GHOST,
                 icon = R.drawable.ic_photo_library,
+                enabled = changeable,
                 compact = true,
             )
-            LyrifyButton(stringResource(R.string.edit_cover_find), onClick = { finding = true }, kind = ButtonKind.GHOST, icon = R.drawable.ic_travel_explore, compact = true)
+            LyrifyButton(stringResource(R.string.edit_cover_find), onClick = { finding = true }, kind = ButtonKind.GHOST, icon = R.drawable.ic_travel_explore, enabled = changeable, compact = true)
+            LyrifyButton(stringResource(R.string.edit_cover_library), onClick = { browsing = true }, kind = ButtonKind.GHOST, icon = R.drawable.ic_library_music, enabled = changeable, compact = true)
             LyrifyButton(
                 stringResource(R.string.edit_cover_remove),
                 onClick = { onCover(CoverEdit.Remove) },
                 kind = ButtonKind.GHOST,
                 icon = R.drawable.ic_hide_image,
                 compact = true,
-                enabled = cover != CoverEdit.Remove,
+                enabled = changeable && cover != CoverEdit.Remove,
             )
         }
     }
@@ -555,6 +619,12 @@ private fun CoverEditor(songs: List<Song>, opus: Map<String, Int>, cover: CoverE
     if (finding) {
         FindOnlineSheet(songs, album, artist, onDismiss = { finding = false }) {
             finding = false
+            onCover(CoverEdit.Replace(it))
+        }
+    }
+    if (browsing) {
+        LibraryCoversSheet(songs, onDismiss = { browsing = false }) {
+            browsing = false
             onCover(CoverEdit.Replace(it))
         }
     }
@@ -567,6 +637,23 @@ private fun picked(context: Context, uri: Uri): ByteArray? = try {
     null
 } catch (_: SecurityException) {
     null
+}
+
+/**
+ * [song]'s cover as the song holds it (Android's retriever, as an opened file's cover is read); null when it has none,
+ * or one larger than a cover should be ([MAX_COVER_BYTES]).
+ */
+private fun embedded(song: Song): ByteArray? {
+    val room = embeddedPictureBytes(File(song.path)) ?: return null
+    if (room !in 1..MAX_COVER_BYTES) return null
+    return try {
+        MediaMetadataRetriever().use { tags ->
+            tags.setDataSource(song.path)
+            tags.embeddedPicture
+        }
+    } catch (_: RuntimeException) {
+        null
+    }
 }
 
 /** What Find online has found so far. */
@@ -586,15 +673,21 @@ private sealed interface Found {
     }
 }
 
-private class FoundCover(val release: MbRelease, val picture: TagPicture, val size: ImageSize)
+/** An album's cover Find online found: its release, and the small thumbnail shown until it is picked. */
+private class FoundCover(val release: MbRelease, val thumbnail: ByteArray)
 
 /**
- * Find online: Covers & tags' lookup for [album] by [artist] (the songs' own when nothing is typed, a single by its
- * title), and the front covers of the releases it finds, each ready to use. Leaving stops the lookup.
+ * Find online: the covers of the albums named [album] by [artist] (the songs' own when nothing is typed, a single by its
+ * title), as small thumbnails, each shown as it arrives ([AlbumLookup.onlineCovers]); Use fetches that one cover at the
+ * size written and makes it ready. Leaving stops the lookup.
  */
 @Composable
 private fun FindOnlineSheet(songs: List<Song>, album: String, artist: String, onDismiss: () -> Unit, onUse: (TagPicture) -> Unit) {
     val context = LocalContext.current
+    val resources = LocalResources.current
+    val toasts = LocalToasts.current
+    val scope = rememberCoroutineScope()
+    var getting by remember { mutableStateOf<MbRelease?>(null) }
     val found by produceState<Found>(Found.Looking(), songs, album, artist) {
         value = findCovers(TagsGraph.lookup(context), songs, album.trim(), artist.trim()) { value = it }
     }
@@ -604,61 +697,87 @@ private fun FindOnlineSheet(songs: List<Song>, album: String, artist: String, on
         Sentence(if (artist.isBlank()) stringResource(R.string.edit_find_sentence, what) else stringResource(R.string.edit_find_sentence_by, what, artist))
         found.covers.forEach { candidate ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SongCover(candidate.picture.data, size = 64.dp, shape = RoundedCornerShape(14.dp))
+                SongCover(candidate.thumbnail, size = 64.dp, shape = RoundedCornerShape(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(candidate.release.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val size = stringResource(R.string.edit_cover_size, candidate.size.width, candidate.size.height)
                     val about = listOfNotNull(candidate.release.year?.toString(), candidate.release.formats.firstOrNull()).joinToString(", ")
-                    Text(
-                        if (about.isEmpty()) size else stringResource(R.string.edit_two_parts, about, size),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (about.isNotEmpty()) Text(about, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 val named = stringResource(R.string.edit_use_named, candidate.release.title)
-                LyrifyButton(stringResource(R.string.edit_use), onClick = { onUse(candidate.picture) }, compact = true, modifier = Modifier.semantics { contentDescription = named })
+                LyrifyButton(
+                    stringResource(R.string.edit_use),
+                    onClick = {
+                        getting = candidate.release
+                        scope.launch {
+                            // The cover as it is written (1200 px, else 500), fetched only now, for this one.
+                            val picture = (TagsGraph.lookup(context).cover(candidate.release) as? MetaAnswer.Ok)?.value?.let { withContext(Dispatchers.Default) { pickedCover(it, AndroidImageCodec) } }
+                            getting = null
+                            if (picture != null) onUse(picture) else toasts.say(resources, R.string.edit_cover_failed)
+                        }
+                    },
+                    compact = true,
+                    enabled = getting == null,
+                    modifier = Modifier.semantics { contentDescription = named },
+                )
             }
         }
-        val looking = stringResource(R.string.edit_find_looking)
+        val looking = stringResource(if (getting != null) R.string.edit_find_getting else R.string.edit_find_looking)
         when (val now = found) {
             is Found.Looking -> SungBar(null, Modifier.fillMaxWidth().semantics { contentDescription = looking })
-            is Found.Done -> if (now.covers.isEmpty()) Sentence(stringResource(R.string.edit_find_none))
+            is Found.Done -> if (getting != null) SungBar(null, Modifier.fillMaxWidth().semantics { contentDescription = looking }) else if (now.covers.isEmpty()) Sentence(stringResource(R.string.edit_find_none))
             Found.Busy -> Sentence(stringResource(R.string.edit_find_busy))
             Found.Failed -> Sentence(stringResource(R.string.edit_find_failed))
         }
     }
 }
 
-/** The lookup, then the covers of up to [MAX_COVERS] of its releases, each shown as soon as it is ready. */
+/** Find online's lookup for [album] by [artist], each cover handed to [shown] as it arrives; editions sharing one cover once. */
 private suspend fun findCovers(lookup: AlbumLookup, songs: List<Song>, album: String, artist: String, shown: (Found) -> Unit): Found {
     val phone = TagEdits.phoneAlbum(songs)
-    val result = if (album.isNotEmpty()) lookup.search(phone, album, artist.ifEmpty { null }) else lookup.check(phone)
-    val matches = when (result) {
-        Lookup.Busy -> return Found.Busy
-        is Lookup.Failed -> return Found.Failed
-        is Lookup.Done -> when (val proposal = result.proposal) {
-            is Proposal.Ready -> listOf(proposal.match)
-            is Proposal.PickOne -> proposal.candidates
-        }
-    }
     val covers = mutableListOf<FoundCover>()
-    for (match in matches.distinctBy { it.release.id }.take(MAX_TRIED)) {
-        if (covers.size >= MAX_COVERS) break
-        when (val answer = lookup.cover(match.release)) {
-            is MetaAnswer.Ok -> {
-                val cover = withContext(Dispatchers.Default) { CoverPipeline(AndroidImageCodec).prepare(answer.value) } ?: continue
-                val picture = TagPicture(cover.jpeg, "", FRONT_COVER, "image/jpeg")
-                // Editions often share their cover: each picture once.
-                if (covers.none { it.picture.sha256 == picture.sha256 }) {
-                    covers += FoundCover(match.release, picture, cover.size)
-                    shown(Found.Looking(covers.toList()))
-                }
-            }
-            MetaAnswer.Busy -> return if (covers.isEmpty()) Found.Busy else Found.Done(covers)
-            MetaAnswer.NotFound, is MetaAnswer.Failed -> Unit
+    val answer = lookup.onlineCovers(phone, album.ifEmpty { phone.title.orEmpty() }, artist.ifEmpty { null }) { release, thumbnail ->
+        if (covers.none { it.thumbnail.contentEquals(thumbnail) }) {
+            covers += FoundCover(release, thumbnail)
+            shown(Found.Looking(covers.toList()))
         }
     }
-    return Found.Done(covers)
+    return when {
+        answer == MetaAnswer.Busy && covers.isEmpty() -> Found.Busy
+        answer is MetaAnswer.Failed && covers.isEmpty() -> Found.Failed
+        else -> Found.Done(covers)
+    }
+}
+
+/**
+ * From your library: the covers of the other albums by the songs' album artist (else their artist) in the library, on
+ * Library's album cards ([TagEdits.libraryAlbums]); a tap takes that album's cover, as its songs hold it, through the
+ * cover pipeline as a picked photo is.
+ */
+@Composable
+private fun LibraryCoversSheet(songs: List<Song>, onDismiss: () -> Unit, onUse: (TagPicture) -> Unit) {
+    val resources = LocalResources.current
+    val toasts = LocalToasts.current
+    val scope = rememberCoroutineScope()
+    val library = rememberLibraryUi()?.library ?: return
+    val albums = remember(library, songs) { TagEdits.libraryAlbums(library, songs) }
+    val name = songs.first().let { it.albumArtist?.takeIf(String::isNotBlank) ?: it.artist }.orEmpty()
+    LyrifySheet(onDismiss = onDismiss, spacing = 12.dp) {
+        Text(stringResource(R.string.edit_cover_library), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        Sentence(stringResource(if (albums.isEmpty()) R.string.edit_library_none else R.string.edit_library_sentence, name))
+        albums.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                pair.forEach { other ->
+                    AlbumCard(other.title, other.year?.toString(), other.songs.firstOrNull(), Modifier.weight(1f)) {
+                        scope.launch {
+                            val picture = withContext(Dispatchers.IO) { other.songs.firstNotNullOfOrNull(::embedded) }?.let { withContext(Dispatchers.Default) { pickedCover(it, AndroidImageCodec) } }
+                            if (picture != null) onUse(picture) else toasts.say(resources, R.string.edit_cover_failed)
+                        }
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
 }
 
 /**
@@ -770,6 +889,4 @@ private const val KEYBOARD_SETTLE_MS = 100L
 private const val TEXT_LENGTH = 200
 private const val NUMBER_LENGTH = 4
 private const val PHOTO_MAX_BYTES = 64 * 1024 * 1024
-private const val MAX_COVERS = 3
-private const val MAX_TRIED = 5
 private const val PREVIEW_LINES = 6

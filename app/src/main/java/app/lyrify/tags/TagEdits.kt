@@ -312,9 +312,22 @@ object TagEdits {
 
     /**
      * "From your library": the other albums in [library] by the album artist of [songs] (else their artist), the newest
-     * first, whose covers the songs can take; never the songs' own album.
+     * first; never the songs' own album.
      */
-    fun libraryAlbums(library: Library, songs: List<Song>): List<Album> = emptyList()
+    fun libraryAlbums(library: Library, songs: List<Song>): List<Album> {
+        val own = songs.mapNotNullTo(HashSet(), ::albumKey)
+        val first = songs.first()
+        return library.artistNames(first.albumArtist?.takeIf(String::isNotBlank) ?: first.artist)
+            .flatMap { library.artist(it)?.albums.orEmpty() }
+            .distinct()
+            .filter { it.key !in own }
+    }
+
+    /**
+     * Whether the writer can change [song]: a kind of file it writes ([AudioFormat.EXTENSIONS]), so the editor says so up
+     * front instead of failing at Save.
+     */
+    fun changeable(song: Song): Boolean = song.fileName.substringAfterLast('.', "").lowercase() in AudioFormat.EXTENSIONS
 
     /** Each song's plan from [fields] (given the song and its place), with the cover; songs with nothing to change left out. */
     private fun plans(songs: List<Song>, cover: CoverEdit, opus: Map<String, Int>, fields: (Song, Int) -> Map<TagField, String>): List<SongPlan> =
@@ -478,10 +491,15 @@ fun EditReport.writeWords(): EditWords = when {
     paused > 0 -> EditWords.PAUSED
     written == 0 && busy == 0 && failed == 0 -> EditWords.NOTHING_CHANGED
     written == 0 && failed == 0 -> EditWords.IN_USE
+    written == 0 && busy > 0 -> EditWords.IN_USE_AND_NOT_CHANGED
     written == 0 -> EditWords.NOT_CHANGED
     busy + failed > 0 -> EditWords.PARTLY
     else -> EditWords.SAVED
 }
+
+/** The songs a write left as they were, in the order asked, each with its outcome and reason: what the editor lists. */
+fun BatchResult.Done.leftAsTheyWere(): List<SongResult> =
+    songs.filter { it.outcome != SongOutcome.WRITTEN && it.outcome != SongOutcome.UNDO_NOT_SAVED && it.outcome != SongOutcome.UNCHANGED }
 
 fun BatchResult.Done.report(): EditReport {
     var written = 0

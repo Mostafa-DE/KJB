@@ -703,6 +703,19 @@ class TagEditsTest {
     }
 
     @Test
+    fun `the editor knows up front which songs the writer can change, and lists the ones a write left as they were`() {
+        assertTrue(TagEdits.changeable(lantern))
+        listOf("Paper Lantern.FLAC", "a.m4a", "a.ogg", "a.opus").forEach { assertTrue(it, TagEdits.changeable(song("Music/$it"))) }
+        listOf("Paper Lantern.wav", "a.aac", "a.wma", "a.webm", "a.mka", "a.amr", "noextension").forEach { assertFalse(it, TagEdits.changeable(song("Music/$it"))) }
+
+        val written = SongTarget("/storage/emulated/0/Music/a.mp3", 1)
+        val failed = SongResult(SongTarget("/storage/emulated/0/Music/b.mp3", 2), SongOutcome.COULD_NOT_CHANGE, Why.FORMAT)
+        val busy = SongResult(SongTarget("/storage/emulated/0/Music/c.mp3", 3), SongOutcome.BUSY)
+        val result = BatchResult.Done(listOf(SongResult(written, SongOutcome.WRITTEN), failed, SongResult(written, SongOutcome.UNCHANGED), busy), entryId = 5)
+        assertEquals(listOf(failed, busy), result.leftAsTheyWere())
+    }
+
+    @Test
     fun `From your library offers the other albums by the album artist, else the artist, never the songs' own`() {
         val salt = song("Music/Salt Clock/01 Salt Clock.mp3", artist = "Mira Okafor", album = "Salt Clock", albumArtist = "Kit Calloway", year = 2021, id = 51)
         val lamp = song("Music/Lamp Oil/01 Lamp Oil.mp3", artist = "Kit Calloway", album = "Lamp Oil", year = 2015, id = 52)
