@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import coil3.compose.AsyncImage
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.platform.LocalDensity
@@ -850,7 +851,7 @@ internal fun FavouritesPage(ui: LibraryUi, library: Library, root: Boolean) {
         val index = rememberSongIndex(songs, order.key, ui.settings.library)
         if (tabs.isEmpty()) {
             IndexedList(index.takeIf { shown == FavouritesTab.SONGS }, rows, padding) {
-                LazyColumn(Modifier.fillMaxSize(), state = rows, contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
+                LazyColumn(Modifier.fillMaxSize().imePadding(), state = rows, contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
                     item(key = "hero", contentType = "hero") { Column(rowMotion(reduced)) { hero(list) } }
                     if (shown != null && shown != FavouritesTab.SONGS) {
                         item(key = "heading", contentType = "heading") { Box(rowMotion(reduced)) { ListHeading(stringResource(shown.words), favourites.count(shown)) } }
@@ -878,7 +879,7 @@ internal fun FavouritesPage(ui: LibraryUi, library: Library, root: Boolean) {
                 TabPages(pager, Modifier.fillMaxSize(), swipe = !list.selection.active) { tab ->
                     val state = if (tab == FavouritesTab.SONGS) rows else rememberLazyListState()
                     IndexedList(index.takeIf { tab == FavouritesTab.SONGS }, state, PaddingValues(bottom = padding.calculateBottomPadding())) {
-                        LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 16.dp)) {
+                        LazyColumn(Modifier.fillMaxSize().imePadding(), state = state, contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 16.dp)) {
                             when (tab) {
                                 FavouritesTab.SONGS -> {
                                     item(key = "find", contentType = "find") { FindInListField(words, { words = it }, rowMotion(reduced)) }
