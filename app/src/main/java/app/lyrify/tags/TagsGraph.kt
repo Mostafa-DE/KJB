@@ -33,8 +33,12 @@ import java.io.IOException
  * Covers & tags (T2) and Edit tags (T3) get the writer, the lookup and History from here.
  */
 object TagsGraph {
-    /** KJB's own open songs: the tone preview holds its song here, and KJB's player its current song (milestone P1). */
+    /** KJB's own open songs: the tone preview holds its song here. */
     val held: HeldPaths = HeldPaths()
+
+    /** KJB's own player while its service runs ([app.lyrify.player.PlayerYield]): a song it has open is written around it. */
+    @Volatile
+    var player: PlaybackYield? = null
 
     private val background: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + logFailures)
     private val recovered = CompletableDeferred<Unit>()
@@ -101,6 +105,7 @@ object TagsGraph {
             log = ::log,
             io = Dispatchers.IO.limitedParallelism(1),
             ready = { recovered.await() },
+            player = { player },
         ).also { writer = it }
     }
 
@@ -116,6 +121,7 @@ object TagsGraph {
             sessions = if (once) lazy(sessions)::value else sessions,
             held = held,
             ai = Lyrify.pipeline(app).aiPaths,
+            player = { player?.holding().orEmpty() },
         )
     }
 

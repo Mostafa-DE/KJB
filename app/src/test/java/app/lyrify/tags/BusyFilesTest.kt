@@ -47,6 +47,28 @@ class BusyFilesTest {
     }
 
     @Test
+    fun `a song only KJB's own player has open is in use by KJB, one another app or KJB's tools hold stays in use`() {
+        var sessions: Set<String>? = emptySet()
+        val held = HeldPaths()
+        val ai = AiPaths()
+        val busy = PhoneBusyFiles(sessions = { sessions }, held = held, ai = ai, player = { setOf(song) })
+
+        assertEquals(Busy.IN_USE_BY_KJB, busy.check(song))
+        assertEquals(Busy.FREE, busy.check(other))
+        // Another app plays the same file.
+        sessions = setOf(song)
+        assertEquals(Busy.IN_USE, busy.check(song))
+        sessions = emptySet()
+        held.hold(song)
+        assertEquals(Busy.IN_USE, busy.check(song))
+        held.release(song)
+        ai.hold(song)
+        assertEquals(Busy.IN_USE, busy.check(song))
+        sessions = null
+        assertEquals(Busy.UNKNOWN, busy.check(song))
+    }
+
+    @Test
     fun `a song held twice, by the preview and the player, stays held until both let go`() {
         val held = HeldPaths()
         held.hold(song)

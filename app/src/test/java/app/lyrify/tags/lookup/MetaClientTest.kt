@@ -100,6 +100,25 @@ class MetaClientTest {
     // The gate
 
     @Test
+    fun `Find online's request goes before the background check's next ones at MusicBrainz's gate, still 1_1 s after the last`() = runTest {
+        val gate = gate()
+        val order = mutableListOf<Pair<String, Long>>()
+        fun asked(name: String) = order.add(name to testScheduler.currentTime)
+        launch { gate.send({ false }) { asked("check 1"); delay(300) } }
+        launch { gate.send({ false }) { asked("check 2") } }
+        launch { gate.send({ false }) { asked("check 3") } }
+        testScheduler.runCurrent()
+
+        // The user opens Find online while the check's first request runs and two more wait.
+        launch(MetaGate.Foreground) { gate.send({ false }) { asked("find") } }
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(listOf("check 1", "find", "check 2", "check 3"), order.map { it.first })
+        // MusicBrainz's rule holds for every request: each starts 1.1 s after the previous one ended.
+        assertEquals(listOf(0L, 1_400L, 2_500L, 3_600L), order.map { it.second })
+    }
+
+    @Test
     fun `requests run one at a time, each 1,1 s after the previous one ends`() = runTest {
         val gate = gate()
         val spans = mutableListOf<LongRange>()

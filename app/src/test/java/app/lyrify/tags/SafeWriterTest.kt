@@ -111,8 +111,10 @@ class SafeWriterTest {
         // The rescan runs with the descriptor still open: a put-back would go through it.
         val order = listOf("busy check", "mounted", "same file", "copy backup", "copy work", "tags read", "tags write", "open rw", "scan", "closed")
         assertEquals(order, order.sortedBy(::at))
-        // A second busy check right before the write, after the private copy was verified.
-        assertTrue(events.lastIndexOf("busy check") in at("tags write")..at("open rw"))
+        // A second busy check after the private copy was verified, and a last one with the song open, right before the
+        // first byte (the checks between read the whole song).
+        assertTrue(events.subList(at("tags write"), at("open rw")).contains("busy check"))
+        assertTrue(events.lastIndexOf("busy check") in at("open rw")..at("scan"))
         assertEquals("one intent, written before the original was opened", 1, journalAtOpen)
         assertEquals(emptyList<String>(), rig.leftovers())
     }
@@ -133,6 +135,104 @@ class SafeWriterTest {
         assertArrayEquals(before[1], rig.bytes(locked))
         assertTrue(locked.path in rig.locks)
         assertEquals(listOf(free.path), rig.undo.memory().entries.single().songs.map { it.path })
+    }
+
+    @Test
+    fun `a song KJB's own player holds is written while the player lets go of it for a moment, and the player always comes back`() {
+        val playing = rig.song("Paper Lantern", 41, fields)
+        rig.busy.kjb += playing.path
+
+        assertEquals(listOf(SongOutcome.WRITTEN), outcomes(write(WriteJob(playing, edit))))
+        assertEquals(listOf("Paper Lantern"), rig.fields(playing)["TITLE"])
+        val events = rig.events.toList()
+        fun at(event: String) = events.indexOf(event).also { assertTrue("$event in $events", it >= 0) }
+        // The backup and the private copy are made while it plays on; it stops only for the write in place, and plays on
+        // before the rescan.
+        val order = listOf("copy backup", "tags write", "open rw", "player let go", "player back", "scan", "closed")
+        assertEquals(order, order.sortedBy(::at))
+
+        // A write that fails is put back, and the player still comes back.
+        val failing = rig.song("Tin Roof", 42, fields)
+        rig.busy.kjb += failing.path
+        rig.songs.plans += WritePlan.FailAfter(700)
+        assertEquals(listOf(SongOutcome.LEFT_AS_IT_WAS), outcomes(write(WriteJob(failing, edit))))
+
+        // A free song never stops the player, and a song another app plays stays busy.
+        val free = rig.song("Salt Clock", 43, fields)
+        val elsewhere = rig.song("Lamp Oil", 44, fields)
+        rig.busy.inUse += elsewhere.path
+        assertEquals(listOf(SongOutcome.WRITTEN, SongOutcome.BUSY), outcomes(write(WriteJob(free, edit), WriteJob(elsewhere, edit))))
+        assertEquals(2, rig.events.count { it == "player let go" })
+        assertEquals(2, rig.events.count { it == "player back" })
+    }
+
+    @Test
+    fun `a song another app or KJB's player starts while the song is checked is left alone, or written around KJB's player`() {
+        val song = rig.song("Paper Lantern", 41, fields)
+        val before = rig.bytes(song)
+        // Another app starts the song as KJB opens it to write: nothing written.
+        rig.songs.onOpen = { rig.busy.inUse += song.path }
+        assertEquals(listOf(SongOutcome.BUSY), outcomes(write(WriteJob(song, edit))))
+        assertArrayEquals(before, rig.bytes(song))
+
+        // KJB's own player moves on to it meanwhile: written, the player letting go of it.
+        rig.busy.inUse.clear()
+        rig.songs.onOpen = { rig.busy.kjb += song.path }
+        assertEquals(listOf(SongOutcome.WRITTEN), outcomes(write(WriteJob(song, edit))))
+        assertEquals(listOf("player let go", "player back"), rig.events.filter { it.startsWith("player") })
+    }
+
+    @Test
+    fun `undoing an edit of the song KJB is playing works the same way`() {
+        val song = rig.song("Paper Lantern", 41, fields)
+        val written = write(WriteJob(song, edit)) as BatchResult.Done
+        rig.busy.kjb += song.path
+
+        val undone = runBlocking { rig.writer.undo(checkNotNull(written.entryId)) } as BatchResult.Done
+
+        assertEquals(listOf(SongOutcome.WRITTEN), undone.songs.map { it.outcome })
+        assertEquals(fields, rig.fields(song))
+        assertEquals(listOf("player let go", "player back"), rig.events.filter { it.startsWith("player") })
+    }
+
+    @Test
+    fun `KJB's player stops for well under half a second while a 10 MB song is written`() {
+        val file = File(rig.music, "Paper Lantern.mp3")
+        file.writeBytes(FakeTagFile.song(fields, audio = TagFixtures.mp3Audio(frames = 25_000)))
+        rig.songs.ids[file.path] = 41
+        rig.busy.kjb += file.path
+
+        assertEquals(listOf(SongOutcome.WRITTEN), outcomes(write(WriteJob(SongTarget(file.path, 41), edit))))
+
+        val silence = rig.player.silences.single()
+        println("TAG1 measure: KJB's player stopped for $silence ms around the write in place of a ${file.length() / 1_000_000} MB song (laptop JVM)")
+        assertTrue("$silence ms", silence < 500)
+    }
+
+    @Test
+    fun `a song that can't be changed says why - a kind of file KJB does not change, tags it can't write safely, no permission`() {
+        val wav = File(rig.music, "Paper Lantern.wav").apply { writeBytes(FakeTagFile.song(fields)) }
+        rig.songs.ids[wav.path] = 41
+        val song = rig.song("Tin Roof", 42, fields)
+        fun result(target: SongTarget) = (write(WriteJob(target, edit)) as BatchResult.Done).songs.single()
+
+        assertEquals(Why.FORMAT, result(SongTarget(wav.path, 41)).why)
+        rig.tags.failWrite = true
+        assertEquals(Why.UNSAFE, result(song).why)
+        rig.tags.failWrite = false
+        // The new tags would lose a field: they do not verify.
+        rig.tags.dropField = "COMMENT"
+        assertEquals(Why.UNSAFE, result(song).why)
+        rig.tags.dropField = null
+        rig.songs.plans += WritePlan.Refuse
+        assertEquals(Why.PERMISSION, result(song).why)
+        rig.songs.mounted = false
+        assertEquals(Why.CHANGED, result(song).why)
+        rig.songs.mounted = true
+        // A song written, or one in use, needs no reason of its own: its outcome says it.
+        assertEquals(SongResult(song, SongOutcome.WRITTEN), result(song))
+        rig.busy.inUse += song.path
+        assertEquals(SongResult(song, SongOutcome.BUSY), result(song))
     }
 
     @Test

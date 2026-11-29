@@ -6,13 +6,15 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -23,6 +25,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import kotlin.coroutines.CoroutineContext
 
 /** What a MusicBrainz or Cover Art Archive request came back with. Failures that are expected are values. */
 sealed interface MetaAnswer<out T> {
@@ -88,7 +91,9 @@ object MetaHosts {
 /**
  * MusicBrainz's rule (https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting): one request at a time, each starting at
  * least [SPACING_MS] after the previous one ENDED. A 503 holds the gate: nobody asks again until the backoff
- * ([BACKOFF_MS]) is over, and [busy] says so. Covers never pass here ([MetaClient]).
+ * ([BACKOFF_MS]) is over, and [busy] says so. Covers never pass here ([MetaClient]). A request asked for someone waiting
+ * on screen ([Foreground]: Find online) goes before the others still waiting (the Covers & tags check), never sooner
+ * than the rule allows.
  */
 class MetaGate(private val now: () -> Long, private val log: (String) -> Unit = {}) {
     private val mutex = Mutex()
@@ -96,25 +101,42 @@ class MetaGate(private val now: () -> Long, private val log: (String) -> Unit = 
     /** End of the previous request; only read and written while holding [mutex]. */
     private var lastEnd: Long? = null
 
+    /** The [Foreground] requests waiting or sent: while there is one, no other takes the gate. */
+    private val ahead = MutableStateFlow(0)
+
     private val _busy = MutableStateFlow(false)
 
     /** True while a 503 is being waited out. */
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
     /** Sends [request] when its turn comes; while its answer [isBusy], waits 2 s, 4 s, ... 60 s and asks again. */
-    suspend fun <T> send(isBusy: (T) -> Boolean, request: suspend () -> T): T = mutex.withLock {
+    suspend fun <T> send(isBusy: (T) -> Boolean, request: suspend () -> T): T {
+        val first = currentCoroutineContext()[Foreground] != null
+        if (first) ahead.update { it + 1 }
         try {
-            var answer = inTurn(request)
-            for (wait in BACKOFF_MS) {
-                if (!isBusy(answer)) break
-                _busy.value = true
-                log("tags: MusicBrainz busy (HTTP 503), next try in ${wait / MS_PER_SECOND} s")
-                delay(wait)
-                answer = inTurn(request)
+            // Another request that took the gate while a Foreground one waits lets it go again, and waits behind it.
+            while (true) {
+                if (!first) ahead.first { it == 0 }
+                mutex.lock()
+                if (first || ahead.value == 0) break
+                mutex.unlock()
             }
-            answer
+            try {
+                var answer = inTurn(request)
+                for (wait in BACKOFF_MS) {
+                    if (!isBusy(answer)) break
+                    _busy.value = true
+                    log("tags: MusicBrainz busy (HTTP 503), next try in ${wait / MS_PER_SECOND} s")
+                    delay(wait)
+                    answer = inTurn(request)
+                }
+                return answer
+            } finally {
+                _busy.value = false
+                mutex.unlock()
+            }
         } finally {
-            _busy.value = false
+            if (first) ahead.update { it - 1 }
         }
     }
 
@@ -126,6 +148,11 @@ class MetaGate(private val now: () -> Long, private val log: (String) -> Unit = 
         } finally {
             lastEnd = now()
         }
+    }
+
+    /** A coroutine asking for someone waiting on screen (Find online): its MusicBrainz requests go first ([send]). */
+    data object Foreground : CoroutineContext.Element, CoroutineContext.Key<Foreground> {
+        override val key: CoroutineContext.Key<*> get() = this
     }
 
     companion object {

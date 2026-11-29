@@ -747,6 +747,45 @@ class TagEditsTest {
     }
 
     @Test
+    fun `a song playing in another app beside one that could not be changed says both, never hiding the playing one`() {
+        val first = SongTarget("/storage/emulated/0/Music/a.mp3", 1)
+        val second = SongTarget("/storage/emulated/0/Music/b.mp3", 2)
+        fun words(vararg outcomes: Pair<SongTarget, SongOutcome>) = BatchResult.Done(outcomes.map { SongResult(it.first, it.second) }, entryId = null).report().writeWords()
+
+        assertEquals(EditWords.IN_USE_AND_NOT_CHANGED, words(first to SongOutcome.BUSY, second to SongOutcome.COULD_NOT_CHANGE))
+        assertEquals(EditWords.IN_USE, words(first to SongOutcome.BUSY))
+        assertEquals(EditWords.NOT_CHANGED, words(first to SongOutcome.COULD_NOT_CHANGE))
+    }
+
+    @Test
+    fun `the editor knows up front which songs the writer can change, and lists the ones a write left as they were`() {
+        assertTrue(TagEdits.changeable(lantern))
+        listOf("Paper Lantern.FLAC", "a.m4a", "a.ogg", "a.opus").forEach { assertTrue(it, TagEdits.changeable(song("Music/$it"))) }
+        listOf("Paper Lantern.wav", "a.aac", "a.wma", "a.webm", "a.mka", "a.amr", "noextension").forEach { assertFalse(it, TagEdits.changeable(song("Music/$it"))) }
+
+        val written = SongTarget("/storage/emulated/0/Music/a.mp3", 1)
+        val failed = SongResult(SongTarget("/storage/emulated/0/Music/b.mp3", 2), SongOutcome.COULD_NOT_CHANGE, Why.FORMAT)
+        val busy = SongResult(SongTarget("/storage/emulated/0/Music/c.mp3", 3), SongOutcome.BUSY)
+        val result = BatchResult.Done(listOf(SongResult(written, SongOutcome.WRITTEN), failed, SongResult(written, SongOutcome.UNCHANGED), busy), entryId = 5)
+        assertEquals(listOf(failed, busy), result.leftAsTheyWere())
+    }
+
+    @Test
+    fun `From your library offers the other albums by the album artist, else the artist, never the songs' own`() {
+        val salt = song("Music/Salt Clock/01 Salt Clock.mp3", artist = "Mira Okafor", album = "Salt Clock", albumArtist = "Kit Calloway", year = 2021, id = 51)
+        val lamp = song("Music/Lamp Oil/01 Lamp Oil.mp3", artist = "Kit Calloway", album = "Lamp Oil", year = 2015, id = 52)
+        val roof = song("Music/Tin Roof/01 Tin Roof.mp3", artist = "Rowan Fennick", album = "Tin Roof", albumArtist = "Rowan Fennick", id = 53)
+        val loose = song("Music/Loose/Kestrel Lights.mp3", artist = "Rowan Fennick", id = 54)
+        val library = Library.of(listOf(lantern, tide, salt, lamp, roof, loose), Settings())
+
+        // Harbour Glass's album artist is Kit Calloway: his other albums, the newest first.
+        assertEquals(listOf("Salt Clock", "Lamp Oil"), TagEdits.libraryAlbums(library, listOf(lantern)).map { it.title })
+        // A song without an album artist goes by its artist, its own album left out.
+        assertEquals(listOf("Tin Roof"), TagEdits.libraryAlbums(library, listOf(loose)).map { it.title })
+        assertEquals(emptyList<String>(), TagEdits.libraryAlbums(library, listOf(roof)).map { it.title })
+    }
+
+    @Test
     fun `every outcome but unchanged counts in a write's report, so a song set aside is never nothing changed`() {
         val target = SongTarget("/storage/emulated/0/Music/a.mp3", 1)
         for (outcome in SongOutcome.entries - SongOutcome.UNCHANGED) {

@@ -51,6 +51,9 @@ class PathLocks {
     /** Keeps [path] held for the rest of the process (see the class). */
     fun pin(path: String) = pins.update { it + path }
 
+    /** Lets [path] go from its pin, once its tag write was settled after all ([app.lyrify.tags.JournalRecovery.retry]). */
+    fun unpin(path: String) = pins.update { it - path }
+
     fun pinned(path: String): Boolean = path in pins.value
 
     operator fun contains(path: String): Boolean = path in held.value || pinned(path)

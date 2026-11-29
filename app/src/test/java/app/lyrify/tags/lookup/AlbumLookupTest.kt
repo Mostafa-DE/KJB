@@ -434,4 +434,51 @@ class AlbumLookupTest {
         val asked = listOf(MusicBrainzUrls.front(ID_A, CoverSize.FRONT_250), MusicBrainzUrls.front(ID_B, CoverSize.FRONT_250), MusicBrainzUrls.front(ID_B, CoverSize.FRONT_500))
         assertEquals(asked.map { it.toString() }, web.requests.map { it.uri })
     }
+
+    // Find online (Edit tags' cover picker)
+
+    /** One song of "Lanterns of Ulso", as Edit tags' Find online looks it up. */
+    private val one = PhoneAlbum("Lanterns of Ulso", "Mira Solen", songs().take(1))
+
+    /** The search Find online sends: albums only, by title and artist, no track count. */
+    private val albumsSearch = MusicBrainzUrls.releaseSearch("Lanterns of Ulso", "Mira Solen", null, albumsOnly = true)
+
+    @Test
+    fun `Find online asks MusicBrainz once, albums only, then each release group's 250 px thumbnail, all at once`() = runTest {
+        val web = web()
+        web.on(albumsSearch, ok(searchJson(Triple(ID_C, 6, 100), Triple(ID_B, 5, 90), Triple(ID_A, 5, 95), groupOf = { if (it == ID_C) GROUP_B else GROUP_A })))
+        listOf(ID_A, ID_B, ID_C).forEach { web.on(MusicBrainzUrls.front(it, CoverSize.FRONT_250), ok(JPEG_BYTES)) }
+        val found = mutableListOf<String>()
+
+        val answer = lookup(web).onlineCovers(one, "Lanterns of Ulso", "Mira Solen") { release, thumbnail ->
+            assertArrayEquals(JPEG_BYTES, thumbnail)
+            found += release.id
+        }
+
+        assertEquals(MetaAnswer.Ok(Unit), answer)
+        // A and B are editions of one album: its best one (A) once. C is another album.
+        assertEquals(listOf(ID_C, ID_A), found)
+        // One MusicBrainz request, never a release's details or a browse, and no 1200 px cover until one is picked.
+        val asked = listOf(albumsSearch, MusicBrainzUrls.front(ID_C, CoverSize.FRONT_250), MusicBrainzUrls.front(ID_A, CoverSize.FRONT_250))
+        assertEquals(asked.map { it.toString() }, web.requests.map { it.uri })
+        // The thumbnails go out together, outside MusicBrainz's gate, as soon as the search is back.
+        assertEquals(1, web.requests.drop(1).map { it.at }.distinct().size)
+        assertTrue(albumsSearch.toString(), "primarytype:album" in java.net.URLDecoder.decode(albumsSearch.toString(), "UTF-8"))
+    }
+
+    @Test
+    fun `Find online tries the next edition of an album whose best one has no cover, and searches again without the albums-only filter when it finds nothing`() = runTest {
+        val web = web()
+        web.on(albumsSearch, ok("""{"count":0,"offset":0,"releases":[]}"""))
+        val anySearch = MusicBrainzUrls.releaseSearch("Lanterns of Ulso", "Mira Solen", null)
+        web.on(anySearch, ok(searchJson(Triple(ID_B, 1, 90), Triple(ID_A, 1, 95))))
+        web.on(MusicBrainzUrls.front(ID_B, CoverSize.FRONT_250), ok(JPEG_BYTES))
+        val found = mutableListOf<String>()
+
+        lookup(web).onlineCovers(one, "Lanterns of Ulso", "Mira Solen") { release, _ -> found += release.id }
+
+        assertEquals(listOf(ID_B), found)
+        val asked = listOf(albumsSearch, anySearch, MusicBrainzUrls.front(ID_A, CoverSize.FRONT_250), MusicBrainzUrls.front(ID_A, CoverSize.FRONT_500), MusicBrainzUrls.front(ID_B, CoverSize.FRONT_250))
+        assertEquals(asked.map { it.toString() }, web.requests.map { it.uri })
+    }
 }

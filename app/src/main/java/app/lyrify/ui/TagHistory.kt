@@ -199,8 +199,9 @@ private fun writtenToast(resources: Resources, result: BatchResult, saved: Strin
         when (report.writeWords()) {
             EditWords.PAUSED -> Toast(resources.getString(R.string.tags_paused), R.drawable.ic_error, Tone.ERROR)
             EditWords.NOTHING_CHANGED -> Toast(resources.getString(R.string.edit_nothing_changed), R.drawable.ic_sell)
-            EditWords.IN_USE -> Toast(resources.getString(R.string.edit_in_use), R.drawable.ic_error, Tone.ERROR)
-            EditWords.NOT_CHANGED -> Toast(resources.getString(R.string.edit_not_changed), R.drawable.ic_error, Tone.ERROR)
+            EditWords.IN_USE -> Toast(resources.getQuantityString(R.plurals.edit_in_use, report.busy, report.busy), R.drawable.ic_error, Tone.ERROR)
+            EditWords.IN_USE_AND_NOT_CHANGED -> Toast(resources.getString(R.string.edit_in_use_not_changed), R.drawable.ic_error, Tone.ERROR)
+            EditWords.NOT_CHANGED -> Toast(resources.getQuantityString(R.plurals.edit_not_changed_songs, report.failed, report.failed), R.drawable.ic_error, Tone.ERROR)
             EditWords.PARTLY -> Toast(resources.getQuantityString(R.plurals.edit_partly, asked, report.written, asked), R.drawable.ic_sell)
             EditWords.SAVED -> Toast(saved, R.drawable.ic_sell)
         }

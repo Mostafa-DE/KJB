@@ -3,7 +3,10 @@ package app.lyrify.tags.lookup
 import app.lyrify.lyrics.TrackNames
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** How a check of one album ended. */
 sealed interface Lookup {
@@ -81,6 +84,59 @@ class AlbumLookup(
         }
         return MetaAnswer.NotFound
     }
+
+    /**
+     * Edit tags' Find online: covers for [title] by [artist] (for one song with no album typed, its recording search, as
+     * [check] does). One release search, albums only (of any kind when that finds none), and never a release's details,
+     * which only matching songs needs. Its hits count once per release group, best first, as editions share their
+     * cover; each group's 250 px thumbnail ([thumbnail]) is asked for at once, outside MusicBrainz's gate, the next
+     * edition tried when one has none, and [found] hears each as it arrives; one slower than [COVER_WAIT_MS] is skipped.
+     * The cover written is fetched only for the one picked ([cover]). Its MusicBrainz requests go before the background
+     * check's ([MetaGate.Foreground]), still one a second.
+     */
+    suspend fun onlineCovers(album: PhoneAlbum, title: String, artist: String?, found: (MbRelease, ByteArray) -> Unit): MetaAnswer<Unit> =
+        withContext(MetaGate.Foreground) {
+            val releases = when {
+                title.isNotBlank() -> {
+                    val albums = musicBrainz.releaseHits(title, artist, null, albumsOnly = true)
+                    // No album by that name: it may be an EP, a single or a compilation.
+                    when (val answer = if (albums == MetaAnswer.NotFound || (albums as? MetaAnswer.Ok)?.value?.releases?.isEmpty() == true) musicBrainz.releaseHits(title, artist, null) else albums) {
+                        is MetaAnswer.Ok -> answer.value.releases
+                        MetaAnswer.NotFound -> emptyList()
+                        MetaAnswer.Busy -> return@withContext MetaAnswer.Busy
+                        is MetaAnswer.Failed -> return@withContext answer
+                    }
+                }
+                album.isSingle -> when (val result = check(album)) {
+                    is Lookup.Done -> when (val proposal = result.proposal) {
+                        is Proposal.Ready -> listOf(proposal.match.release)
+                        is Proposal.PickOne -> proposal.candidates.map { it.release }
+                    }
+                    Lookup.Busy -> return@withContext MetaAnswer.Busy
+                    is Lookup.Failed -> return@withContext MetaAnswer.Failed(result.reason)
+                }
+                else -> emptyList()
+            }
+            log("tags: covers searched: ${releases.size} releases")
+            coroutineScope {
+                releases.sortedByDescending { it.score ?: 0 }.groupBy { it.releaseGroup?.id ?: it.id }.values.take(ONLINE_COVERS).forEach { editions ->
+                    launch {
+                        for (release in editions.take(EDITIONS_TRIED)) {
+                            when (val answer = withTimeoutOrNull(COVER_WAIT_MS) { thumbnail(release) }) {
+                                is MetaAnswer.Ok -> {
+                                    found(release, answer.value)
+                                    return@launch
+                                }
+                                MetaAnswer.NotFound -> continue
+                                // Too slow, or the Cover Art Archive failed: the next album's cover is not kept waiting.
+                                null, MetaAnswer.Busy, is MetaAnswer.Failed -> return@launch
+                            }
+                        }
+                    }
+                }
+            }
+            MetaAnswer.Ok(Unit)
+        }
 
     /** The search, the details of what it found (and of the files' own id), then the match. */
     private suspend fun releases(album: PhoneAlbum, title: String, artist: String?, fresh: Boolean, searched: Boolean): Lookup {
@@ -207,6 +263,15 @@ class AlbumLookup(
          * is fetched whatever this says (a search lists at most [MusicBrainzUrls.SEARCH_LIMIT]), plus any id in the files.
          */
         const val MAX_DETAILED: Int = 5
+
+        /** Albums whose covers Find online shows. */
+        const val ONLINE_COVERS: Int = 6
+
+        /** Editions of one album Find online tries, in turn, when the best has no cover. */
+        const val EDITIONS_TRIED: Int = 3
+
+        /** How long Find online waits for one thumbnail before it leaves it out (the client's own timeouts are longer). */
+        const val COVER_WAIT_MS: Long = 8_000
 
         private const val VARIOUS_ARTISTS = "Various Artists"
     }

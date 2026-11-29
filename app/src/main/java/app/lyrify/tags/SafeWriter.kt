@@ -264,7 +264,29 @@ enum class SongOutcome {
     PAUSED,
 }
 
-data class SongResult(val song: SongTarget, val outcome: SongOutcome)
+/** Why a song could not be changed ([SongOutcome.COULD_NOT_CHANGE]): what its result says beside its title. */
+enum class Why {
+    /** Not a kind of file KJB changes, or one not well formed for its kind ([PayloadHash]). */
+    FORMAT,
+
+    /** Its tags could not be written so that everything else stays as it was: TagLib failed, or the new tags did not verify. */
+    UNSAFE,
+
+    /** MediaStore would not open it for writing: All files access is off, or it is a file KJB may not change. */
+    PERMISSION,
+
+    /** It moved, or changed, since the library read it. */
+    CHANGED,
+
+    /** It could not be read. */
+    UNREADABLE,
+
+    /** KJB could not make its safety copy or record of the change (its private folders, the backup, the journal, Undo). */
+    SAFETY_COPY,
+}
+
+/** What happened to one song, and for one that could not be changed, [why]. */
+data class SongResult(val song: SongTarget, val outcome: SongOutcome, val why: Why? = null)
 
 /** What a batch (one album, a selection, or one History entry's Undo) did. */
 sealed interface BatchResult {
@@ -294,11 +316,13 @@ sealed interface BatchResult {
  * 4. make the new song in a second private copy ([TagFile] runs only there) and verify it ([verifies]): the fields
  *    asked for read back, every other field and no new one as before, the pictures as intended (bytes, type,
  *    description, MIME, in order), no ID3v2 frame the property map can't show lost, the same audio length, the same
- *    audio payload (M4A: chunk offsets included). An ID3v2.4 tag holding frames v2.3 can't keep stays v2.4;
+ *    audio payload (M4A: chunk offsets included). A tag ID3v2.3 cannot hold whole is written as v2.4 ([id3Version]);
  * 5. check [busy] once more, and that the song is still exactly what was backed up and still MediaStore's row; then
  *    record the whole intent, with the new content's state and the History record the write makes, fsynced with its
  *    folder;
- * 6. write the copy into the song in place through MediaStore ("rw": seek 0, write, truncate, fsync, close), never by
+ * 6. with the song open, check [busy] a last time (a song only KJB's own player has is written all the same: the player
+ *    stops right before the first byte and comes back once the song reads back as written or was put back,
+ *    [PlaybackYield]); write the copy into the song in place through MediaStore ("rw": seek 0, write, truncate, fsync, close), never by
  *    renaming a file over it and never touching its modified time;
  * 7. verify the song through the same descriptor (every byte is the verified copy's), commit the intent, and rescan:
  *    no id, or another id, leaves the song as written for the start-up recovery;
@@ -337,16 +361,24 @@ class SafeWriter(
     private val ready: suspend () -> Unit = {},
     /** How a song is copied to the private folders; tests make it fail. */
     private val copy: (from: File, to: File) -> Unit = { from, to -> durableCopy(from, to, dirs.syncDir) },
+    /** KJB's own player, while it runs: it lets go of a song it holds around that song's write in place. */
+    private val player: () -> PlaybackYield? = { null },
 ) {
     /** One batch at a time, process-wide (TagsGraph builds one writer). */
     private val oneAtATime = Mutex()
 
     /** The one door through which a backup is deleted. */
     private val backups = Backups(dirs, journal, undo, songs, log)
+
+    /** Settles a song pinned by an earlier write of this process once more, at its next edit ([JournalRecovery.retry]). */
+    private val recovery = JournalRecovery(dirs, journal, undo, songs, locks, writes, log)
     private var intents = 0L
 
     /** Whether the writer's folders were made and fsynced into the app's folder ([TagDirs.ensure]) in this process. */
     private var foldersReady = false
+
+    /** Why the song being tried could not be changed, as [couldNot] last said; [run] reads it after each song. */
+    private var whyNot: Why? = null
 
     /**
      * Applies each job's edit to its song, and records them as one History entry of [kind], shown as [label]; [progress]
@@ -356,7 +388,7 @@ class SafeWriter(
         val entry = EntryInfo(undo.newEntryId(clock()), kind, label, clock())
         val outcomes = run(jobs.map { it.song }, progress) { song ->
             val edit = jobs.first { it.song == song }.edit
-            if (refused(edit, kind)) return@run couldNot("refused, it would take something away")
+            if (refused(edit, kind)) return@run couldNot(Why.UNSAFE, "refused, it would take something away")
             change(song, SharedWrite.TAG_WRITE, Make.Tags(expected = null) { edit }) { done -> record(entry, song, done) }
         }
         undo.prune(clock(), keep = entry.id)
@@ -395,7 +427,7 @@ class SafeWriter(
                         }
                     }
                 } catch (e: IOException) {
-                    return@run couldNot("read", e)
+                    return@run couldNot(Why.UNREADABLE, "read", e)
                 }
                 val outcome = change(song, SharedWrite.TAG_RESTORE, make) { UndoRecord(undoneEntry = entryId) }
                 if (outcome == SongOutcome.UNCHANGED) SongOutcome.CHANGED_SINCE else outcome
@@ -438,12 +470,17 @@ class SafeWriter(
      */
     private suspend fun run(songs: List<SongTarget>, progress: Progress, one: suspend (SongTarget) -> SongOutcome): List<SongResult> {
         val outcomes = linkedMapOf<SongTarget, SongOutcome>()
+        val whys = mutableMapOf<SongTarget, Why>()
         var stopped = false
         var tried = 0
         for (round in 0..1) {
             for (song in songs) {
                 if (round == 1 && (outcomes[song] != SongOutcome.BUSY || progress.stop())) continue
+                whyNot = null
                 outcomes[song] = if (stopped || progress.stop()) SongOutcome.NOT_TRIED else withContext(NonCancellable) { one(song) }
+                // A song that ended otherwise (set aside, left for the recovery, tried again) keeps no earlier reason.
+                val why = whyNot.takeIf { outcomes[song] == SongOutcome.COULD_NOT_CHANGE }
+                if (why != null) whys[song] = why else whys.remove(song)
                 if (outcomes[song] == SongOutcome.NOT_TRIED) {
                     stopped = true
                 } else if (round == 0) {
@@ -453,7 +490,7 @@ class SafeWriter(
         }
         val counts = outcomes.values.groupingBy { it }.eachCount().entries.joinToString { (outcome, count) -> "$count ${outcome.name.lowercase()}" }
         log("tags: ${songs.size} songs: $counts")
-        return songs.map { SongResult(it, outcomes.getValue(it)) }
+        return songs.map { SongResult(it, outcomes.getValue(it), whys[it]) }
     }
 
     /** How a song's new content is made, from its private copy. */
@@ -482,8 +519,9 @@ class SafeWriter(
         val path = song.path
         // KJB can't change its safety records: no song is written blind.
         if (journal.paused) return SongOutcome.PAUSED
-        // An earlier write of this song still waits for the start-up recovery: never edited, nor snapshotted, now.
-        if (locks.pinned(path)) return SongOutcome.RECOVERY_PENDING
+        // An earlier write of this song still waits for the start-up recovery: never edited, nor snapshotted, now; unless
+        // it was written and verified and only its rescan or record was left, which is settled now.
+        if (locks.pinned(path) && !recovery.retry(path)) return SongOutcome.RECOVERY_PENDING
         if (!locks.tryHold(path)) return SongOutcome.BUSY
         var pin = false
         try {
@@ -500,27 +538,28 @@ class SafeWriter(
                     dirs.ensure()
                     foldersReady = true
                 } catch (e: IOException) {
-                    return couldNot("folders", e)
+                    return couldNot(Why.SAFETY_COPY, "folders", e)
                 }
             }
             when (busy.check(path)) {
                 Busy.IN_USE -> return SongOutcome.BUSY
                 Busy.UNKNOWN -> return SongOutcome.NOT_TRIED
-                Busy.FREE -> Unit
+                // KJB's own player plays on while the backup and the new tags are made.
+                Busy.FREE, Busy.IN_USE_BY_KJB -> Unit
             }
             if (!writes.allows(kind, path)) return SongOutcome.NOT_ALLOWED
             val file = File(path)
             val original = try {
                 if (!songs.mounted(path) || !regularFile(file) || !songs.sameFile(song.mediaStoreId, path)) {
-                    return couldNot("check")
+                    return couldNot(Why.CHANGED, "check")
                 }
-                fileState(file) ?: return couldNot("format")
+                fileState(file) ?: return couldNot(Why.FORMAT, "format")
             } catch (e: IOException) {
-                return couldNot("read", e)
+                return couldNot(Why.UNREADABLE, "read", e)
             }
             if (make.expected != null && original.payload != make.expected) return SongOutcome.DIFFERENT_FILE
             // Changed in the moment since Undo chose the full copy: not written over.
-            if (make is Make.Bytes && original.sha256 != make.from) return couldNot("changed")
+            if (make is Make.Bytes && original.sha256 != make.from) return couldNot(Why.CHANGED, "changed")
 
             val extension = file.extension.lowercase()
             // Never a name already used: a snapshot or an earlier process's backup is never written over. The intent
@@ -533,11 +572,11 @@ class SafeWriter(
                 val taken = try {
                     attributesOf(File(dirs.backups, "$id.$extension")) != null || attributesOf(File(dirs.work, "$id.$extension")) != null || journal.has(id)
                 } catch (e: IOException) {
-                    return couldNot("check", e)
+                    return couldNot(Why.SAFETY_COPY, "check", e)
                 }
                 if (taken) continue
                 val intent = WriteIntent(id, path, song.mediaStoreId, "$id.$extension", original)
-                if (!journal.open(intent)) return couldNot("journal")
+                if (!journal.open(intent)) return couldNot(Why.SAFETY_COPY, "journal")
                 begun = intent
                 copied = try {
                     copy(file, File(dirs.backups, intent.backup))
@@ -547,7 +586,7 @@ class SafeWriter(
                     try {
                         journal.close(intent.id)
                     } catch (closed: IOException) {
-                        return couldNot("journal", closed)
+                        return couldNot(Why.SAFETY_COPY, "journal", closed)
                     }
                     begun = null
                     continue
@@ -556,7 +595,7 @@ class SafeWriter(
                 }
                 break
             }
-            val intentBegun = begun ?: return couldNot("backup")
+            val intentBegun = begun ?: return couldNot(Why.SAFETY_COPY, "backup")
             val id = intentBegun.id
             val backup = File(dirs.backups, intentBegun.backup)
             val work = File(dirs.work, "$id.$extension")
@@ -585,48 +624,48 @@ class SafeWriter(
                 return release(original, outcome)
             }
 
-            copied?.let { return nothingWritten(couldNot("backup", it)) }
+            copied?.let { return nothingWritten(couldNot(Why.SAFETY_COPY, "backup", it)) }
             try {
                 // A backup that is not the song, byte for byte: the song is never opened.
-                if (fileState(backup) != original) return nothingWritten(couldNot("backup"))
+                if (fileState(backup) != original) return nothingWritten(couldNot(Why.SAFETY_COPY, "backup"))
             } catch (e: IOException) {
-                return nothingWritten(couldNot("backup", e))
+                return nothingWritten(couldNot(Why.SAFETY_COPY, "backup", e))
             }
 
             val made = try {
                 makeContent(make, backup, work, original)
             } catch (e: IOException) {
-                return nothingWritten(couldNot("copy", e))
+                return nothingWritten(couldNot(Why.UNSAFE, "copy", e))
             }
-            if (made !is Made.Content) return nothingWritten(if (made == Made.Nothing) SongOutcome.UNCHANGED else couldNot("copy"))
+            if (made !is Made.Content) return nothingWritten(if (made == Made.Nothing) SongOutcome.UNCHANGED else couldNot(Why.UNSAFE, "copy"))
             val written = Written(original, made.state, made.applied, backup)
             // The record can't be made (an old cover not kept, Undo's list unreadable): nothing is written.
             val undoRecord = try {
                 record(written)
             } catch (e: IOException) {
-                return nothingWritten(couldNot("undo", e))
+                return nothingWritten(couldNot(Why.SAFETY_COPY, "undo", e))
             }
 
             when (busy.check(path)) {
                 Busy.IN_USE -> return nothingWritten(SongOutcome.BUSY)
                 Busy.UNKNOWN -> return nothingWritten(SongOutcome.NOT_TRIED)
-                Busy.FREE -> Unit
+                Busy.FREE, Busy.IN_USE_BY_KJB -> Unit
             }
             // The last look before the whole intent and the first byte: still the song that was backed up, still its row,
             // and the file at the path now (lstat), which the intent records: nothing is written once another is there.
             val pathId = try {
-                if (fileState(file) != original || !songs.sameFile(song.mediaStoreId, path)) return nothingWritten(couldNot("changed"))
+                if (fileState(file) != original || !songs.sameFile(song.mediaStoreId, path)) return nothingWritten(couldNot(Why.CHANGED, "changed"))
                 songs.fileId(path)
             } catch (e: IOException) {
-                return nothingWritten(couldNot("check", e))
+                return nothingWritten(couldNot(Why.UNREADABLE, "check", e))
             }
             val intent = intentBegun.copy(expected = made.state, record = undoRecord, source = made.source.path, fileId = pathId)
-            if (!journal.update(intent)) return nothingWritten(couldNot("journal"))
+            if (!journal.update(intent)) return nothingWritten(couldNot(Why.SAFETY_COPY, "journal"))
 
             val open = try {
-                songs.openInPlace(song) ?: return nothingWritten(couldNot("open"))
+                songs.openInPlace(song) ?: return nothingWritten(couldNot(Why.PERMISSION, "open"))
             } catch (e: IOException) {
-                return nothingWritten(couldNot("open", e))
+                return nothingWritten(couldNot(Why.PERMISSION, "open", e))
             }
             // Once more with the descriptor open, right before the first byte: the same file at the path, still the song
             // backed up, still its row, and the descriptor reading exactly the song's bytes, so the row and the path
@@ -637,39 +676,62 @@ class SafeWriter(
                 }
             } catch (e: IOException) {
                 open.close()
-                return nothingWritten(couldNot("check", e))
+                return nothingWritten(couldNot(Why.UNREADABLE, "check", e))
             }
             if (openId == null) {
                 open.close()
-                return nothingWritten(couldNot("changed"))
+                return nothingWritten(couldNot(Why.CHANGED, "changed"))
+            }
+            // The last busy check, right before the first byte (the checks above read the whole song): another app may
+            // have started the song meanwhile, or KJB's player moved on to it.
+            val yielding = when (busy.check(path)) {
+                Busy.IN_USE -> {
+                    open.close()
+                    return nothingWritten(SongOutcome.BUSY)
+                }
+                Busy.UNKNOWN -> {
+                    open.close()
+                    return nothingWritten(SongOutcome.NOT_TRIED)
+                }
+                Busy.IN_USE_BY_KJB -> player()
+                Busy.FREE -> null
             }
             // One descriptor from the first byte to the last, a put-back included: it names the file written, never
             // whatever another app may have put at the path meanwhile.
             val step = open.use {
-                val threw = try {
-                    writeInPlace(open.channel, made.source, made.state.length)
-                    false
-                } catch (e: IOException) {
-                    log("tags: write failed (${e.javaClass.simpleName})")
-                    true
-                }
-                if (!threw) {
-                    // Verified through the same descriptor. A read that fails decides nothing: nothing is written back.
-                    val right = try {
-                        open.holds(made.state)
+                // KJB's own player lets go of the song while its bytes change: stopped where it is right before the first
+                // byte, and back as soon as the song reads back as written, or was put back; always.
+                try {
+                    yielding?.letGo()
+                    val threw = try {
+                        writeInPlace(open.channel, made.source, made.state.length)
+                        false
                     } catch (e: IOException) {
-                        log("tags: the written song could not be read, left for the start-up recovery (${e.javaClass.simpleName})")
-                        return@use Step.LEFT
+                        log("tags: write failed (${e.javaClass.simpleName})")
+                        true
                     }
-                    if (right) {
-                        // Written and verified: committed, so its backup is never written back over it.
-                        if (!journal.commit(intent)) log("tags: intent not committed")
-                        if (songs.scan(path) == song.mediaStoreId) return@use Step.WRITTEN
-                        log("tags: the rescan did not name the song, left for the start-up recovery")
-                        return@use Step.LEFT
+                    if (!threw) {
+                        // Verified through the same descriptor. A read that fails decides nothing: nothing is written back.
+                        val right = try {
+                            open.holds(made.state)
+                        } catch (e: IOException) {
+                            log("tags: the written song could not be read, left for the start-up recovery (${e.javaClass.simpleName})")
+                            return@use Step.LEFT
+                        }
+                        if (right) {
+                            // Written and verified: committed, so its backup is never written back over it. The player
+                            // plays on before the rescan.
+                            if (!journal.commit(intent)) log("tags: intent not committed")
+                            yielding?.comeBack()
+                            if (songs.scan(path) == song.mediaStoreId) return@use Step.WRITTEN
+                            log("tags: the rescan did not name the song, left for the start-up recovery")
+                            return@use Step.LEFT
+                        }
                     }
+                    putBack(open, openId, pathId, song, intent, backup)
+                } finally {
+                    yielding?.comeBack()
                 }
-                putBack(open, openId, pathId, song, intent, backup)
             }
             when (step) {
                 Step.WRITTEN -> Unit
@@ -827,8 +889,10 @@ class SafeWriter(
     /** The SHA-256 of the song's bytes now. Throws when it can't be read. */
     private fun currentSha(song: SongTarget): String = PayloadHash.fileSha256(File(song.path).toPath())
 
-    private fun couldNot(step: String, e: Exception? = null): SongOutcome {
+    /** "Couldn't change" at [step], for the log, and [why] for the song's result ([whyNot]). */
+    private fun couldNot(why: Why, step: String, e: Exception? = null): SongOutcome {
         log("tags: couldn't change, $step" + (e?.let { " (${it.javaClass.simpleName})" } ?: ""))
+        whyNot = why
         return SongOutcome.COULD_NOT_CHANGE
     }
 
@@ -849,11 +913,18 @@ class SafeWriter(
         val CONVERTED_BY_V23: Set<String> = setOf("TDRC", "TDOR", "TIPL", "TMCL", "TCON")
 
         /**
-         * The ID3v2 version a song is written as: [default], except that an ID3v2.4 tag holding frames v2.3 would drop
-         * or convert stays v2.4, so nothing is lost and no full date is refused or cut to a year.
+         * The ID3v2 version a song is written as: [default], except v2.4 for a tag v2.3 can't hold whole, so nothing is
+         * lost and the verify passes: any tag holding frames v2.3 would drop (an old v2.2 tag's iTunes release date reads
+         * as TDRL, and some taggers put TDRL, TMOO or TSST in v2.3 tags), any tag with several genres (v2.3 keeps one
+         * that is not an ID3v1 genre), and a v2.4 tag holding frames v2.3 would convert, so no full date is cut to a year.
+         * The audio is never touched either way: TagLib rewrites only the tag.
          */
-        fun id3Version(song: SongTags, default: Id3Version): Id3Version =
-            if (song.id3v2Version == 4 && song.frames.any { it in DROPPED_BY_V23 || it in CONVERTED_BY_V23 }) Id3Version.V2_4 else default
+        fun id3Version(song: SongTags, default: Id3Version): Id3Version = when {
+            song.frames.any { it in DROPPED_BY_V23 } -> Id3Version.V2_4
+            song.fields["GENRE"].orEmpty().size > 1 -> Id3Version.V2_4
+            song.id3v2Version == 4 && song.frames.any { it in CONVERTED_BY_V23 } -> Id3Version.V2_4
+            else -> default
+        }
 
         /**
          * Whether the private copy reads back as intended ([before] is the copy before TagLib wrote it): every field the

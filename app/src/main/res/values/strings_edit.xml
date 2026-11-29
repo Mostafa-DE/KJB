@@ -26,23 +26,32 @@
     <string name="edit_album_sentence">Every song on this album at once. The music itself never changes.</string>
     <string name="edit_footer">Only the tags and the cover change, never the music. KJB asks before it writes.</string>
     <string name="edit_no_access">Changes need notification access</string>
+    <string name="edit_kind_one">KJB can\'t change this kind of file (%1$s). It changes MP3, FLAC, M4A, Ogg and Opus songs.</string>
+    <plurals name="edit_kind_some">
+        <item quantity="one">KJB can\'t change %d of these songs: it isn\'t a kind of file KJB changes. It stays as it is.</item>
+        <item quantity="other">KJB can\'t change %d of these songs: they aren\'t a kind of file KJB changes. They stay as they are.</item>
+    </plurals>
     <string name="edit_turn_on">Turn on</string>
 
     <!-- The cover -->
     <string name="edit_cover_change">Change</string>
     <string name="edit_cover_find">Find online</string>
+    <string name="edit_cover_library">From your library</string>
     <string name="edit_cover_remove">Remove</string>
     <string name="edit_photo_failed">Couldn\'t use that photo</string>
     <string name="edit_opus_note">Opus songs keep their own cover: the new one is too big for them.</string>
     <string name="edit_find_sentence">Covers for “%1$s”, from MusicBrainz and the Cover Art Archive. Pick one to use.</string>
     <string name="edit_find_sentence_by">Covers for “%1$s” by %2$s, from MusicBrainz and the Cover Art Archive. Pick one to use.</string>
     <string name="edit_find_looking">Looking for covers</string>
+    <string name="edit_find_getting">Getting the full size cover</string>
+    <string name="edit_cover_failed">Couldn\'t use that cover</string>
+    <string name="edit_library_sentence">Covers of other albums by %1$s in your library. Pick one to use.</string>
+    <string name="edit_library_none">No other albums by %1$s in your library.</string>
     <string name="edit_find_none">No covers found online.</string>
     <string name="edit_find_busy">MusicBrainz is busy. Try again in a minute.</string>
     <string name="edit_find_failed">Couldn\'t look online. Check your connection.</string>
     <string name="edit_use">Use</string>
     <string name="edit_use_named">Use the cover of %1$s</string>
-    <string name="edit_cover_size">%1$d × %2$d</string>
     <string name="edit_two_parts">%1$s · %2$s</string>
 
     <!-- Edit album -->
@@ -112,8 +121,23 @@
         <item quantity="one">Changed %1$d of %2$d song. The rest were left as they were.</item>
         <item quantity="other">Changed %1$d of %2$d songs. The rest were left as they were.</item>
     </plurals>
-    <string name="edit_in_use">Those songs were playing, so they were left as they were.</string>
+    <plurals name="edit_in_use">
+        <item quantity="one">Playing in another app, so it was left as it was</item>
+        <item quantity="other">%d songs playing in another app were left as they were</item>
+    </plurals>
+    <plurals name="edit_not_changed_songs">
+        <item quantity="one">Couldn\'t change the song. It was left as it was</item>
+        <item quantity="other">Couldn\'t change %d songs. They were left as they were</item>
+    </plurals>
+    <string name="edit_in_use_not_changed">Nothing changed: some songs are playing in another app, others couldn\'t be changed</string>
     <string name="edit_not_changed">Couldn\'t change the songs. They were left as they were.</string>
+    <string name="edit_left_title">Not changed</string>
+    <string name="edit_why_format">KJB can\'t change this kind of file</string>
+    <string name="edit_why_unsafe">Its tags couldn\'t be written safely, so KJB left them</string>
+    <string name="edit_why_permission">KJB isn\'t allowed to change this file. Check All files access</string>
+    <string name="edit_why_changed">It moved or changed since KJB read it. Try again</string>
+    <string name="edit_why_unreadable">KJB couldn\'t read it</string>
+    <string name="edit_why_safety_copy">KJB couldn\'t make its safety copy. Check free space</string>
     <string name="edit_need_access">Turn on notification access first</string>
     <string name="edit_no_space">Not enough space on your phone</string>
     <string name="edit_undone">Undone</string>
