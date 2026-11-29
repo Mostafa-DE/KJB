@@ -13,6 +13,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
@@ -28,6 +29,7 @@ import app.lyrify.settings.DockTab
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -99,10 +101,35 @@ class PeekSheetTest {
 
     @Test
     fun theFriendsMenuSendsThemASongAndNamesTheirHistoryAsTheSheetDoes() {
-        compose.setContent { Shell { FriendMenuSheet(wren, onPage = {}, onSheet = {}) } }
+        compose.setContent { Shell { FriendMenuSheet(wren, onPage = {}, onCamp = null, onSheet = {}) } }
         compose.onNodeWithText("Send Wren a song").assertExists()
         compose.onNodeWithText("Shared between you").assertExists()
         assertEquals(0, count("Find on YouTube"))
+    }
+
+    @Test
+    fun theFriendsMenuStartsACampWithThemAndAnOlderKjbSaysItNeeds42() {
+        var friend by mutableStateOf(wren)
+        var camp by mutableStateOf(true)
+        var started = 0
+        var closed = false
+        compose.setContent { Shell { FriendMenuSheet(friend, onPage = {}, onCamp = { started += 1 }.takeIf { camp }, onSheet = { closed = it == null }) } }
+        compose.onNodeWithText("Start a Camp with Wren").assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(1, started)
+            assertTrue(closed)
+        }
+        assertEquals(0, count("Needs KJB 4.2"))
+        // A friend on KJB 4.1 cannot join a Camp: the row says why and does nothing.
+        friend = wren.copy(level = 1)
+        compose.waitForIdle()
+        compose.onNodeWithText("Start a Camp with Wren").assertIsNotEnabled().performClick()
+        compose.onNodeWithText("Needs KJB 4.2").assertExists()
+        compose.runOnIdle { assertEquals(1, started) }
+        // In a Camp already, or outside the shell: no row.
+        camp = false
+        compose.waitForIdle()
+        assertEquals(0, count("Start a Camp with Wren"))
     }
 
     @Test

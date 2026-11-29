@@ -136,7 +136,7 @@ class CampScreenDeviceTest {
         val able = names.drop(1).take(9).map { friend(it) }
         compose.setContent {
             Shell(2f) {
-                StartCampSheet(able, listOf(friend("Rook", level = 1)), "Paper Lantern", CampSettings(), onDismiss = {}) { ids, rules -> started = ids to rules }
+                StartCampSheet(able, listOf(friend("Rook", level = 1)), "Paper Lantern", CampSettings(), null, onDismiss = {}) { ids, rules -> started = ids to rules }
             }
         }
         compose.onNodeWithText(context.getString(R.string.camp_invite_count, 10)).assertExists()
@@ -158,7 +158,7 @@ class CampScreenDeviceTest {
 
     @Test
     fun startACampWithNothingPlayingAsksForASongFirst() {
-        compose.setContent { Shell(1f) { StartCampSheet(listOf(friend("Aya")), emptyList(), null, CampSettings(), onDismiss = {}) { _, _ -> } } }
+        compose.setContent { Shell(1f) { StartCampSheet(listOf(friend("Aya")), emptyList(), null, CampSettings(), null, onDismiss = {}) { _, _ -> } } }
         compose.onNodeWithText(context.getString(R.string.camp_start_nothing)).assertExists()
         compose.onNode(androidx.compose.ui.test.hasText(context.getString(R.string.camp_start)) and androidx.compose.ui.test.hasClickAction()).assertIsNotEnabled()
     }

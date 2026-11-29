@@ -1127,8 +1127,11 @@ class SongFiles(
         return true
     }
 
-    /** Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. Send then sends it. */
-    suspend fun canSend(ask: ResendAsk): Boolean = if (ask.fileId == null) phone.songs()?.let { copyOf(ask.song, it) } != null else sentFor(ask) != null
+    /**
+     * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. Send then sends it.
+     * Null while the library cannot be read, which says nothing either way (fx16).
+     */
+    suspend fun canSend(ask: ResendAsk): Boolean? = if (ask.fileId == null) phone.songs()?.let { copyOf(ask.song, it) != null } else sentFor(ask) != null
 
     private suspend fun sentFor(ask: ResendAsk): SentFile? {
         val sent = book().sent.filter { it.fileId == ask.fileId || it.hash == ask.hash }
@@ -1536,7 +1539,8 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
 
     override suspend fun autoDownload(): Boolean = Lyrify.settings(context).settings.first().huddle.autoDownload
 
-    override suspend fun songs(): List<Song>? = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.songs.orEmpty()
+    // Unreadable (no All files access yet) is null, never empty: a friend's ask then waits for the owner (fx16).
+    override suspend fun songs(): List<Song>? = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.songs
 
     override suspend fun song(ref: SongRef): Song? = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.resolver?.find(ref)
 

@@ -541,6 +541,25 @@ class HuddleScreenTest {
     }
 
     @Test
+    fun `a friend's ask on the Huddle page asks again whether the song is here once the library can be read (Grok, fx16)`() {
+        val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().substringAfter("fun HuddlePage(")
+        // canSend is null while the library cannot be read; the kept page reads it again when the library changes.
+        assertTrue(page.contains("val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()"))
+        assertTrue(page.contains("produceState<Boolean?>(null, ask, library) { value = files.canSend(ask) }"))
+    }
+
+    @Test
+    fun `a friend's menu opens the Camp's start sheet with that friend (fx16), in the shell and outside a Camp only`() {
+        val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
+        // The Camp's sheets use the shell's navigator: HuddleHost, outside it, has no page and no Camp row.
+        val host = sheets.substringAfter("internal fun HuddleSheetsHost(").substringBefore("internal fun playIt(")
+        assertTrue(host.contains("CampSheet.Start(friend.id)"))
+        assertTrue(host.contains("if (onPage != null) CampSheetsHost(campSheet)"))
+        assertTrue(host.contains("!campPlayer(campView) && !campRejoin(campView)"))
+        assertTrue(File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().contains("read.camp, sheet.friend, onDismiss = close"))
+    }
+
+    @Test
     fun `a friend's song and their menu open the history, and Sent to you has View all`() {
         val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
         val peek = sheets.substringAfter("internal fun PeekSheet(").substringBefore("internal fun RowScope.PeekTile(")

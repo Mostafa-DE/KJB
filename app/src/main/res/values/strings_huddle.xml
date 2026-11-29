@@ -332,6 +332,8 @@
     <string name="set_huddle_download_off">Songs friends send wait 3 days for you to download them</string>
     <!-- Camp (lane A4, KJB 4.2): the Campfire header and the Camp's row in the player, its sheets, the Library card, the Rejoin and Filling in bars (handoff/camp/preview-camp-v1.html, header A, button B). -->
     <string name="camp_start">Start a Camp</string>
+    <!-- A friend's "⋯" (fx16): the Camp's start sheet with that friend ticked. -->
+    <string name="camp_start_with">Start a Camp with %1$s</string>
     <string name="camp_yours">Your Camp</string>
     <string name="camp_with">Camp with %1$s</string>
     <!-- The host's sync pill: "Live · 3 in sync". -->

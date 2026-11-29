@@ -229,8 +229,12 @@ fun campHeirs(view: CampView, huddle: HuddleState): List<Friend> =
 /** Start a Camp's friends: those whose KJB can join ([Messages.LEVEL]), then the others, listed apart. */
 fun campFriends(huddle: HuddleState): Pair<List<Friend>, List<Friend>> = huddle.friends.partition { it.level >= Messages.LEVEL }
 
-/** The friends ticked at first: all who can join, up to [Messages.CAMP_MEMBERS_MAX] (spec 2.2). */
-fun campInvited(able: List<Friend>): Set<String> = able.take(Messages.CAMP_MEMBERS_MAX).mapTo(LinkedHashSet()) { it.id }
+/**
+ * The friends ticked at first: [friend] alone, from their "⋯" (fx16), while they can join; else all who can, up to
+ * [Messages.CAMP_MEMBERS_MAX] (spec 2.2).
+ */
+fun campInvited(able: List<Friend>, friend: String?): Set<String> =
+    able.filter { it.id == friend }.ifEmpty { able.take(Messages.CAMP_MEMBERS_MAX) }.mapTo(LinkedHashSet()) { it.id }
 
 /** What a song tapped in a Camp can do, besides Cancel. */
 enum class CampPick { ADD, NOW, JUST_ME }
@@ -671,7 +675,7 @@ internal fun CampCardHost(modifier: Modifier, start: Boolean = false) {
         is CampCard.In -> CampCardRow(stringResource(R.string.camp_with, card.hostName), card.song, stringResource(R.string.camp_open), modifier, onClick = player)
         null -> if (start) {
             CampBandCard(stringResource(R.string.camp_new), stringResource(R.string.camp_start), stringResource(R.string.camp_card_text), modifier) {
-                LyrifyButton(stringResource(R.string.camp_start), onClick = { sheet = CampSheet.Start }, modifier = Modifier.weight(1f), icon = R.drawable.ic_local_fire_department, compact = true)
+                LyrifyButton(stringResource(R.string.camp_start), onClick = { sheet = CampSheet.Start() }, modifier = Modifier.weight(1f), icon = R.drawable.ic_local_fire_department, compact = true)
             }
         }
     }

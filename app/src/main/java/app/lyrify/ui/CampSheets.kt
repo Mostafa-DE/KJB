@@ -93,8 +93,9 @@ import kotlin.math.roundToInt
 /** A Camp sheet asked for from the player or a card ([CampSheetsHost]); kept across a turn of the phone. */
 @Serializable
 sealed interface CampSheet {
+    /** Start a Camp; from a friend's "⋯" (fx16), that [friend] alone is ticked at first. */
     @Serializable @SerialName("start")
-    data object Start : CampSheet
+    data class Start(val friend: String? = null) : CampSheet
 
     @Serializable @SerialName("settings")
     data object Settings : CampSheet
@@ -178,10 +179,10 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
     val host = view.hostName.orEmpty()
     when (sheet) {
         null -> Unit
-        CampSheet.Start -> {
+        is CampSheet.Start -> {
             val read = settings ?: return
             val (able, unable) = campFriends(huddle)
-            StartCampSheet(able, unable, ui?.let { shownTitle(it, read.library) }.takeIf { ui?.song != null }, read.camp, onDismiss = close) { ids, rules ->
+            StartCampSheet(able, unable, ui?.let { shownTitle(it, read.library) }.takeIf { ui?.song != null }, read.camp, sheet.friend, onDismiss = close) { ids, rules ->
                 close()
                 if (rules.autoSend && !read.huddle.sendNoteSeen) noted = ids to rules else start(ids, rules)
             }
@@ -322,13 +323,13 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
 
 /**
  * Start a Camp (flow 1): the song it starts with ([song]; none, and it asks for one first), Invite with every friend whose
- * KJB can join ticked (up to 9, "4 of 10 people") and the others greyed with "Needs KJB 4.2", Who controls, Friends can
- * add songs, Send songs friends don't have and, while it sends them, Friends can keep the songs (fx14), from the host's
- * last choices ([defaults]); Start a Camp hands them on.
+ * KJB can join ticked (up to 9, "4 of 10 people"; from a friend's "⋯", that [friend] alone, fx16) and the others greyed
+ * with "Needs KJB 4.2", Who controls, Friends can add songs, Send songs friends don't have and, while it sends them,
+ * Friends can keep the songs (fx14), from the host's last choices ([defaults]); Start a Camp hands them on.
  */
 @Composable
-internal fun StartCampSheet(able: List<Friend>, unable: List<Friend>, song: String?, defaults: CampSettings, onDismiss: () -> Unit, onStart: (Set<String>, CampSettings) -> Unit) {
-    var picked by rememberSaveable { mutableStateOf(campInvited(able).toList()) }
+internal fun StartCampSheet(able: List<Friend>, unable: List<Friend>, song: String?, defaults: CampSettings, friend: String?, onDismiss: () -> Unit, onStart: (Set<String>, CampSettings) -> Unit) {
+    var picked by rememberSaveable { mutableStateOf(campInvited(able, friend).toList()) }
     var control by rememberSaveable { mutableStateOf(defaults.control) }
     var add by rememberSaveable { mutableStateOf(defaults.membersAdd) }
     var send by rememberSaveable { mutableStateOf(defaults.autoSend) }

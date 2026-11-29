@@ -449,6 +449,24 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun startACampFromAFriendsMenuTicksThatFriendAloneAndTheHostsOtherChoicesStay() {
+        val kit = friend.copy(id = "f-kit", name = "Kit", self = "s-kit")
+        val moss = friend.copy(id = "f-moss", name = "Moss", self = "s-moss")
+        var started: Pair<Set<String>, CampSettings>? = null
+        compose.setContent {
+            Shell(1f) {
+                StartCampSheet(listOf(kit, friend, moss), emptyList(), "Paper Lantern", CampSettings(membersKeep = false), "f-aya", onDismiss = {}) { ids, rules -> started = ids to rules }
+            }
+        }
+        val activity = compose.activity
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_invite))).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(activity.getString(R.string.camp_invite_count, 2)).assertExists()
+        compose.onNode(hasText(activity.getString(R.string.camp_start)) and hasClickAction()).performClick()
+        // Aya and the host; "Friends can keep the songs" off, as the host last chose (fx14).
+        compose.runOnIdle { assertEquals(setOf("f-aya") to CampSettings(membersKeep = false), started) }
+    }
+
+    @Test
     fun theHostChoosesWhetherFriendsCanKeepTheSongsAtTheStartAndInCampSettingsWhileItSendsThem() {
         var started: CampSettings? = null
         var changed: CampSettings? = null
@@ -459,7 +477,7 @@ class CampPlayerLayoutTest {
                 if (settings) {
                     CampSettingsSheet(true, controls = true, playing = true, rules = rules, lateMs = 0, keep = true, hostName = "", onRules = { changed = it }, onKeep = {}, onLate = {}, onPauseAll = {}, onLeave = {}, onEnd = {}, onDismiss = {})
                 } else {
-                    StartCampSheet(listOf(friend), emptyList(), "Paper Lantern", CampSettings(membersKeep = false), onDismiss = {}) { _, picked -> started = picked }
+                    StartCampSheet(listOf(friend), emptyList(), "Paper Lantern", CampSettings(membersKeep = false), null, onDismiss = {}) { _, picked -> started = picked }
                 }
             }
         }

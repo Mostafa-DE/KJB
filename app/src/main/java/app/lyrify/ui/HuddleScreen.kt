@@ -101,6 +101,7 @@ import app.lyrify.huddle.NowState
 import app.lyrify.huddle.PendingInvite
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.Want
+import app.lyrify.library.LibraryGraph
 import app.lyrify.library.Song
 import app.lyrify.lyrics.TrackNames
 import app.lyrify.settings.DockTab
@@ -516,6 +517,8 @@ fun HuddlePage(onBack: (() -> Unit)?) {
     val asks by files.asks.collectAsStateWithLifecycle()
     val wants by files.wants.collectAsStateWithLifecycle()
     val incoming by files.incoming.collectAsStateWithLifecycle()
+    // A friend's ask asks again whether its song is here once the library can be read (fx16).
+    val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
     val state = rememberHuddleState()
     val cards = rememberHuddleInbox()
     val now by rememberNow()
@@ -601,7 +604,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
             // with Song requests from friends on Ask me (item 140, fx13): Send, if the song is here, or Not now.
             items(asks.filter { it.friendId in names }, key = { "ask ${it.friendId} ${it.fileId} ${it.song}" }, contentType = { "banner" }) { ask ->
                 val name = names.getValue(ask.friendId)
-                val have by produceState<Boolean?>(null, ask) { value = files.canSend(ask) }
+                val have by produceState<Boolean?>(null, ask, library) { value = files.canSend(ask) }
                 LyrifyCard(Modifier.padding(horizontal = ScreenPadding).fillMaxWidth(), color = LocalBrandColors.current.highlightContainer, contentColor = LocalBrandColors.current.onHighlightContainer) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(stringResource(if (ask.fileId == null) R.string.huddle_file_wants else R.string.huddle_file_asks, name, ask.song.title), style = MaterialTheme.typography.bodyLarge)
