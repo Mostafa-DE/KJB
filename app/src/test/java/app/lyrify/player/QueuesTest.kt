@@ -408,7 +408,7 @@ class QueuesTest {
         val on = playing(0).toggleShuffle(Random(7))
         val gone = on.current!!.items.first { it.song == album[3] }
         val removed = on.remove(on.currentId!!, gone.uid)!!
-        val back = removed.book.putBack(removed.queueId, removed.item, removed.at, removed.unshuffledAt)
+        val back = removed.book.putBack(removed.queueId, removed.item, removed.at, removed.order)
         assertEquals(paths(on.current), paths(back.current))
         // Shuffle off: the album's own order, the song at its own place again rather than at the end.
         assertEquals((1..6).map { "Harbour Glass $it" }, paths(back.toggleShuffle(Random(7)).current))
@@ -419,14 +419,14 @@ class QueuesTest {
         val on = playing(0).toggleShuffle(Random(7))
         val removed = on.remove(on.currentId!!, on.current!!.items.first { it.song == album[3] }.uid)!!
         val off = removed.book.toggleShuffle(Random(7))
-        assertEquals((1..6).map { "Harbour Glass $it" }, paths(off.putBack(removed.queueId, removed.item, removed.at, removed.unshuffledAt).current))
+        assertEquals((1..6).map { "Harbour Glass $it" }, paths(off.putBack(removed.queueId, removed.item, removed.at, removed.order).current))
     }
 
     @Test
     fun `Undo after Shuffle was turned on since the remove puts the song back where Shuffle off restores it`() {
         val book = playing(0)
         val removed = book.remove(book.currentId!!, book.current!!.items[3].uid)!!
-        val back = removed.book.toggleShuffle(Random(7)).let { on -> on.putBack(removed.queueId, removed.item, removed.at, removed.unshuffledAt) }
+        val back = removed.book.toggleShuffle(Random(7)).let { on -> on.putBack(removed.queueId, removed.item, removed.at, removed.order) }
         assertEquals(6, back.current!!.items.size)
         assertEquals((1..6).map { "Harbour Glass $it" }, paths(back.toggleShuffle(Random(7)).current))
     }
@@ -435,7 +435,7 @@ class QueuesTest {
     private fun undoneAfterShuffleOff(start: Int, next: List<SongRef>, gone: SongRef): QueueBook {
         val on = playing(start).toggleShuffle(Random(7)).playNext(next, picked, now = 2)!!.book
         val removed = on.remove(on.currentId!!, on.current!!.items.first { it.song == gone }.uid)!!
-        return removed.book.toggleShuffle(Random(7)).putBack(removed.queueId, removed.item, removed.at, removed.unshuffledAt)
+        return removed.book.toggleShuffle(Random(7)).putBack(removed.queueId, removed.item, removed.at, removed.order)
     }
 
     @Test
@@ -473,7 +473,7 @@ class QueuesTest {
         val book = playing(0)
         val removed = book.remove(book.currentId!!, book.current!!.items[3].uid)!!
         val next = removed.book.playNext(listOf(folder[0]), picked, now = 2)!!.book
-        val back = next.putBack(removed.queueId, removed.item, removed.at, removed.unshuffledAt)
+        val back = next.putBack(removed.queueId, removed.item, removed.at, removed.order)
         assertEquals(listOf("Harbour Glass 1", "Rips 1") + (2..6).map { "Harbour Glass $it" }, paths(back.current))
         assertEquals("Harbour Glass 1", currentName(back))
     }
