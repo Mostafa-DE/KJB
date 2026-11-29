@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.Lyrify
 import app.lyrify.R
@@ -70,6 +71,7 @@ import app.lyrify.library.albumKey
 import app.lyrify.player.PlaybackCommands
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.Queue
+import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.QueueTarget
 import app.lyrify.player.SourceKind
@@ -566,7 +568,7 @@ sealed interface OpenSheet {
  */
 val OpenSheet.inSheet: Boolean
     get() = this is OpenSheet.Menu || this is OpenSheet.AddTo || this is OpenSheet.Lyrics || this is OpenSheet.Info || this is OpenSheet.More || this is OpenSheet.ShareLyrics ||
-        this is OpenSheet.SendTo
+        this is OpenSheet.SendTo || this is OpenSheet.Why
 
 /** Which sheet a page has open ([SongSheetsHost] draws it). Main thread only. */
 @Stable
@@ -766,9 +768,9 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
         onActed()
         scope.launch { toasts.say(resources, action()) }
     }
-    // The queue a queue's sheet was opened in, and where the song's row is in it now; null elsewhere, or once the row is gone.
-    fun queued(place: SheetPlace): Pair<Queue, Int>? = (place as? SheetPlace.Queue)?.let { at ->
-        connection.book.value.queue(at.id)?.let { queue -> queue.items.indexOfFirst { it.uid == at.uid }.takeIf { it >= 0 }?.let { queue to it } }
+    // The queue a queue's sheet was opened in, and where the song's row is in it in [book]; null elsewhere, or once the row is gone.
+    fun queued(place: SheetPlace, book: QueueBook = connection.book.value): Pair<Queue, Int>? = (place as? SheetPlace.Queue)?.let { at ->
+        book.queue(at.id)?.let { queue -> queue.items.indexOfFirst { it.uid == at.uid }.takeIf { it >= 0 }?.let { queue to it } }
     }
     // Not now and Never: a suggestion in a queue leaves the queue too, but for the song here, which plays on; Undo puts it back.
     fun hold(song: SongRef, never: Boolean, place: SheetPlace) {
@@ -790,7 +792,9 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                 val cut = CutFormats.reads(song.path) && library.bookOf(song.path) == null
                 val artists = library.artistsOf(song).map { it.name }
                 val album = albumPageOf(song, library)
-                val suggested = step.place is SheetPlace.Suggestion || queued(step.place)?.let { (queue, index) -> queue.items[index].suggested } != null
+                // Read as the queues change: a sheet kept across a restart can show before they are read.
+                val book by connection.book.collectAsStateWithLifecycle()
+                val suggested = step.place is SheetPlace.Suggestion || queued(step.place, book)?.let { (queue, index) -> queue.items[index].suggested } != null
                 SongMenuSheet(
                     song = song,
                     title = ui.title(song),
@@ -830,8 +834,10 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                             sheets.close()
                             SongSheetSlots.coversTags?.invoke(song, nav)
                         }
+                        // A row gone meanwhile (another copy of the queue, a restart) is not said to be removed.
                         SheetRow.REMOVE_FROM_QUEUE -> (step.place as? SheetPlace.Queue)?.let { place ->
                             sheets.close()
+                            if (queued(place) == null) return@let
                             onActed()
                             val undo = connection.remove(place.id, place.uid)
                             lasting.launch { toasts.say(resources, Outcome(Said.RemovedFromQueue, undo?.let { taken -> { taken.undo(); true } })) }
@@ -864,7 +870,8 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
             // A queue's suggestion is asked after the song before it, as its row's reason is.
             is OpenSheet.Why -> {
                 val song = songOf(step.song) ?: return@SheetFlow Gone(sheets)
-                val inQueue = queued(step.place)
+                val book by connection.book.collectAsStateWithLifecycle()
+                val inQueue = queued(step.place, book)
                 WhySheet(
                     song,
                     after = inQueue?.let { (queue, index) -> queue.items.getOrNull(index - 1) }?.let { songOf(it.song) },

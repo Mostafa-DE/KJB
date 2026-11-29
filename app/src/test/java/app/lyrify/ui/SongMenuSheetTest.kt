@@ -1,6 +1,8 @@
 package app.lyrify.ui
 
+import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -10,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.library.Library
@@ -17,14 +20,21 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerGraph
+import app.lyrify.player.Queue
+import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
+import app.lyrify.player.Suggested
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -79,6 +89,60 @@ class SongMenuSheetTest {
         compose.onNodeWithText(text(R.string.player_menu_go_to)).assertExists()
         compose.onNodeWithText(text(R.string.lib_remove_from_queue)).assertExists()
         compose.onAllNodesWithText(text(R.string.lib_remove_from_playlist)).assertCountEquals(0)
+    }
+
+    @Test
+    fun aQueuesSuggestionHasItsChoicesOnceTheQueuesAreReadAndWhyThisOpensItsSheet() {
+        // The sheet kept across a restart, drawn before the queues are read (Grok, ux1): its rows follow them.
+        queue(read = false)
+        val sheets = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 2)))
+        compose.setContent { Shell { SongSheetsHost(sheets, ui) } }
+        compose.waitForIdle()
+        compose.onAllNodesWithText(text(R.string.suggest_not_now)).assertCountEquals(0)
+        queue()
+        compose.onNodeWithText(text(R.string.suggest_not_now)).assertExists()
+        compose.onNodeWithText(text(R.string.suggest_why)).performClick()
+        compose.waitForIdle()
+        // Why this? in the sheet's window, the song sheet gone from it.
+        compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
+        compose.onNodeWithText(text(R.string.suggest_why)).assertExists()
+    }
+
+    @Test
+    fun removeFromQueueTakesTheSongOutWithUndoAndSaysNothingForARowAlreadyGone() {
+        queue()
+        val gone = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 9)))
+        compose.setContent { Shell { Box { ToastSlot(); SongSheetsHost(gone, ui) } } }
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.lib_remove_from_queue)).performScrollTo().performClick()
+        settle()
+        compose.onAllNodesWithText(text(R.string.lib_removed_from_queue)).assertCountEquals(0)
+        compose.runOnIdle { gone.show(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 2))) }
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.lib_remove_from_queue)).performScrollTo().performClick()
+        settle()
+        assertEquals(listOf(1L), book().items.map { it.uid })
+        compose.onNodeWithText(text(R.string.lib_removed_from_queue)).assertExists()
+        compose.onNodeWithText(text(R.string.lib_undo)).performClick()
+        settle()
+        assertEquals(listOf(1L, 2L), book().items.map { it.uid })
+    }
+
+    /** A made-up queue playing Paper Lantern, then Tide Bell, which Autoplay put there; none while the queues are not [read]. */
+    private fun queue(read: Boolean = true) {
+        val core = PlayerGraph.core(compose.activity)
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+        val items = listOf(QueueItem(1, lantern.ref), QueueItem(2, bell.ref, suggested = Suggested.AUTOPLAY))
+        compose.runOnUiThread { core.change { if (read) QueueBook(queues = listOf(Queue("made-up queue", QueueSource(SourceKind.SONGS, "made-up", "Made up"), items)), currentId = "made-up queue") else QueueBook() } }
+        settle()
+    }
+
+    private fun book(): Queue = PlayerGraph.core(compose.activity).book.value.queue("made-up queue")!!
+
+    private fun settle() {
+        compose.waitForIdle()
+        shadowOf(Looper.getMainLooper()).idle()
+        compose.waitForIdle()
     }
 
     @Test
