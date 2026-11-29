@@ -46,16 +46,22 @@ class HuddleClient(
     override suspend fun createInvite(invite: String, owner: String): Boolean =
         call("invites/create", body(INVITE to JsonPrimitive(invite), OWNER to JsonPrimitive(owner)))?.code == CREATED
 
-    override suspend fun acceptInvite(invite: String, data: String): JoinAnswer = when (call("invites/accept", body(INVITE to JsonPrimitive(invite), DATA to JsonPrimitive(data)))?.code) {
-        OK -> JoinAnswer.JOINED
-        CONFLICT -> JoinAnswer.TAKEN
-        NOT_FOUND -> JoinAnswer.GONE
-        else -> JoinAnswer.NO_ANSWER
+    override suspend fun acceptInvite(invite: String, data: String): JoinAnswer {
+        val answer = call("invites/accept", body(INVITE to JsonPrimitive(invite), DATA to JsonPrimitive(data))) ?: return JoinAnswer.NO_ANSWER
+        return when {
+            answer.code == OK -> JoinAnswer.JOINED
+            // Used and read by its maker (a 4.3 server); any other 409 is taken, as before.
+            answer.code == CONFLICT && answer.json?.text(ERROR) == USED -> JoinAnswer.USED
+            answer.code == CONFLICT -> JoinAnswer.TAKEN
+            // The server's own not_found only: a 404 without it (Railway's edge) never reached the server.
+            answer.code == NOT_FOUND && answer.json?.text(ERROR) == NOT_FOUND_ERROR -> JoinAnswer.GONE
+            else -> JoinAnswer.NO_ANSWER
+        }
     }
 
     override suspend fun inviteStatus(owner: String): InviteStatus? {
         val answer = call("invites/status", body(OWNER to JsonPrimitive(owner))) ?: return null
-        if (answer.code == NOT_FOUND) return InviteStatus.Gone
+        if (answer.code == NOT_FOUND && answer.json?.text(ERROR) == NOT_FOUND_ERROR) return InviteStatus.Gone
         val json = answer.json?.takeIf { answer.code == OK } ?: return null
         return when (json.text(STATE)) {
             WAITING -> InviteStatus.Waiting
@@ -405,6 +411,8 @@ class HuddleClient(
         private const val NOW = "now"
         private const val SENT_AT = "sentAt"
         private const val ERROR = "error"
+        private const val NOT_FOUND_ERROR = "not_found"
+        private const val USED = "used"
         private const val WAKE = "wake"
         private const val GONE = "gone"
         private const val TOKEN = "token"

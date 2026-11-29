@@ -74,10 +74,10 @@
     <!-- "Paper Lantern by Kit Calloway". -->
     <string name="huddle_song_by">%1$s by %2$s</string>
     <!-- What the chat app's message says with an invite link. -->
-    <string name="huddle_invite_message">Join me on KJB, so we can send each other songs: %1$s</string>
-    <string name="huddle_invite_message_song">I\'m sending you %1$s on KJB: %2$s</string>
-    <string name="huddle_invite_message_album">I\'m sending you the album %1$s on KJB: %2$s</string>
-    <string name="huddle_invite_message_playlist">I\'m sending you my playlist %1$s on KJB: %2$s</string>
+    <string name="huddle_invite_message">Join me on KJB, so we can send each other songs. This link is for one person: %1$s</string>
+    <string name="huddle_invite_message_song">I\'m sending you %1$s on KJB. This link is for one person: %2$s</string>
+    <string name="huddle_invite_message_album">I\'m sending you the album %1$s on KJB. This link is for one person: %2$s</string>
+    <string name="huddle_invite_message_playlist">I\'m sending you my playlist %1$s on KJB. This link is for one person: %2$s</string>
 
     <!-- The start screen's row, and a card sent to you. -->
     <string name="huddle_from">From %1$s</string>
@@ -119,6 +119,7 @@
     <string name="huddle_accept_text">Friends in a Huddle see what each other plays and send each other songs.</string>
     <string name="huddle_not_now">Not now</string>
     <string name="huddle_accept_taken">Someone already used this invite. Ask %1$s for a new one.</string>
+    <string name="huddle_accept_used">This invite was already used. Ask %1$s for a new link.</string>
     <string name="huddle_accept_expired">This invite has expired. Ask %1$s for a new one.</string>
     <string name="huddle_accept_own">This is your own invite. Send it to a friend.</string>
     <string name="huddle_accept_bad">This invite link doesn\'t work. It may have been cut short.</string>

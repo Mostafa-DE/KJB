@@ -265,7 +265,8 @@ private fun TicketFact(@DrawableRes icon: Int, text: String, bold: Boolean = fal
  * hopping between them, "<name> invites you to Huddle", the song that came with it (found in your library or not), what
  * joining means in plain words (they see what you play and you see theirs; stop sharing or listen privately any time),
  * and your name the first time. Join and play <song> joins and plays it; Join only joins; Not now keeps the link. Someone
- * else's invite used already, one expired, your own, one from a friend already, or no answer from Huddle says so. [onPlay]:
+ * else's invite used already, one used and read by its maker, one expired, your own, one from a friend already, or no
+ * answer from Huddle says so. [onPlay]:
  * the card to open.
  */
 @Composable
@@ -297,6 +298,7 @@ internal fun AcceptInviteSheet(link: String, onDismiss: () -> Unit, onPlay: (Str
     val failed = answer?.let {
         when (it) {
             Accepted.Taken -> stringResource(R.string.huddle_accept_taken, invite.name)
+            Accepted.Used -> stringResource(R.string.huddle_accept_used, invite.name)
             Accepted.Expired -> stringResource(R.string.huddle_accept_expired, invite.name)
             Accepted.Own -> stringResource(R.string.huddle_accept_own)
             else -> stringResource(R.string.huddle_no_answer)
