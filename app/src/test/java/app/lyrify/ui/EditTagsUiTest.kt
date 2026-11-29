@@ -13,6 +13,12 @@ import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -99,6 +105,8 @@ class EditTagsUiTest {
         genre.performTextReplacement("F")
         settle()
         compose.onNodeWithContentDescription(use("Folk")).assertExists()
+        // The menu leaves the focus, and so the keyboard, on the field.
+        genre.assertIsFocused()
         assertEquals(top, top(genre))
 
         genre.performTextReplacement("Fz")
@@ -210,6 +218,22 @@ class EditTagsUiTest {
         compose.onNodeWithText(compose.activity.getString(R.string.edit_others_all)).assertExists()
         compose.onNodeWithText(compose.activity.getString(R.string.edit_others_only_one)).assertExists()
         compose.onAllNodesWithText(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 1, 1)).fetchSemanticsNodes().let { assertEquals(0, it.size) }
+    }
+
+    @Test
+    fun `leaving the question writes nothing, and Save asks it again about the edit as it is`() {
+        open(listOf(lantern), library = listOf(lantern, porch, reed, moth))
+        field(ARTIST).performTextReplacement("Kit Callaway")
+        save()
+
+        // A tap on the scrim, outside the card.
+        compose.onAllNodes(isRoot()).onLast().performTouchInput { click(Offset(8f, 8f)) }
+        compose.waitForIdle()
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_others_all)).assertDoesNotExist()
+
+        field(ARTIST).performTextReplacement("Kit Kalloway")
+        save()
+        compose.onNodeWithText(compose.activity.resources.getQuantityString(R.plurals.edit_others_title, 2, 2, "Kit Calloway", "Kit Kalloway")).assertExists()
     }
 
     @Test

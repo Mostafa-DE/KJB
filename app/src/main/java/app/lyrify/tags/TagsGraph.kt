@@ -106,12 +106,14 @@ object TagsGraph {
 
     /**
      * The busy check every tag write asks first: a song a player, the tone preview or the AI has is left alone. Edit
-     * tags asks it too, to leave those songs out of "Also change the others".
+     * tags asks it too, to leave those songs out of "Also change the others": [once], over many songs at one moment, it
+     * lists the media sessions on the first check only; the writer's lists them at each check.
      */
-    fun busy(context: Context): BusyFiles {
+    fun busy(context: Context, once: Boolean = false): BusyFiles {
         val app = context.applicationContext
+        val sessions = { sessionFiles(app, TrackResolver(app.contentResolver)) }
         return PhoneBusyFiles(
-            sessions = { sessionFiles(app, TrackResolver(app.contentResolver)) },
+            sessions = if (once) lazy(sessions)::value else sessions,
             held = held,
             ai = Lyrify.pipeline(app).aiPaths,
         )

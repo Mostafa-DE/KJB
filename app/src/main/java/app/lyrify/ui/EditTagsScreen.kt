@@ -128,7 +128,9 @@ fun EditTagsView(view: FullScreen.EditTags) {
     val opus = rememberOpusHeaders(songs)
     var problems by remember { mutableStateOf(emptyMap<TagField, FieldProblem>()) }
     var asking by remember { mutableStateOf<List<SongPlan>?>(null) }
-    var offering by remember { mutableStateOf<List<SongPlan>?>(null) }
+    // The edit and the other songs that share what it renames, while "Also change" asks; looking while they are found.
+    var offering by remember { mutableStateOf<Pair<List<SongPlan>, List<SongPlan>>?>(null) }
+    var looking by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val plans = remember(songs, form, cover, opus) { opus?.let { TagEdits.songs(songs, form, cover, it) }.orEmpty() }
     val suggestions = rememberTagSuggestions(library)
@@ -153,15 +155,19 @@ fun EditTagsView(view: FullScreen.EditTags) {
         onClose = { nav.close(view) },
         onSave = {
             problems = form.problems(needed)
-            if (problems.isEmpty()) {
+            if (problems.isEmpty() && !looking) {
                 if (plans.isEmpty()) {
                     nav.close(view)
                     toasts.later(Toast(resources.getString(R.string.edit_nothing_changed), R.drawable.ic_sell))
                 } else {
-                    // A rename other songs share asks whether to change them too, in place of the usual question.
+                    // A rename other songs share asks whether to change them too, in place of the usual question; either
+                    // asks about the edit as it was at this tap, and a second tap meanwhile does nothing.
+                    val typed = form
+                    looking = true
                     scope.launch {
-                        val others = withContext(Dispatchers.IO) { TagEdits.others(songs, form, library.songs, TagsGraph.busy(context)) }
-                        if (others.isEmpty()) asking = plans else offering = others
+                        val others = withContext(Dispatchers.IO) { TagEdits.others(songs, typed, library.songs, TagsGraph.busy(context, once = true)) }
+                        looking = false
+                        if (others.isEmpty()) asking = plans else offering = plans to others
                     }
                 }
             }
@@ -203,23 +209,23 @@ fun EditTagsView(view: FullScreen.EditTags) {
 
     // "Also change 3 other songs from “Kit Caloway” to “Kit Calloway”?": Change all writes them with the edit, as one
     // History entry; Only this one writes the edit alone; leaving writes nothing.
-    offering?.let { others ->
-        val renamed = TagField.entries.filter { field -> others.any { field in it.fields } }
-        val first = renamed.first()
+    offering?.let { (asked, others) ->
+        // Each field renamed, as its old and new value: the old one is what every song it renames has.
+        val renamed = TagField.entries.mapNotNull { field -> others.firstOrNull { field in it.fields }?.let { field.of(it.song) to it.fields.getValue(field) } }
         ConfirmDialog(
-            title = pluralStringResource(R.plurals.edit_others_title, others.size, others.size, form.start.getValue(first), first.clean(form.value(first))),
-            text = (renamed.drop(1).map { resources.getString(R.string.edit_others_also, form.start.getValue(it), it.clean(form.value(it))) } + pluralStringResource(R.plurals.edit_confirm_tags, 2))
+            title = pluralStringResource(R.plurals.edit_others_title, others.size, others.size, renamed.first().first, renamed.first().second),
+            text = (renamed.drop(1).map { (old, new) -> resources.getString(R.string.edit_others_also, old, new) } + pluralStringResource(R.plurals.edit_confirm_tags, asked.size + others.size))
                 .joinToString("\n"),
             confirm = stringResource(R.string.edit_others_all),
             dismiss = stringResource(if (one) R.string.edit_others_only_one else R.string.edit_others_only_these),
             onConfirm = {
                 offering = null
-                write(plans + others)
+                write(asked + others)
             },
             onDismiss = { offering = null },
             onDismissButton = {
                 offering = null
-                write(plans)
+                write(asked)
             },
             icon = R.drawable.ic_sell,
             destructive = false,
