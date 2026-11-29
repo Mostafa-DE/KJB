@@ -367,6 +367,9 @@ class SafeWriter(
 
     /** The one door through which a backup is deleted. */
     private val backups = Backups(dirs, journal, undo, songs, log)
+
+    /** Settles a song pinned by an earlier write of this process once more, at its next edit ([JournalRecovery.retry]). */
+    private val recovery = JournalRecovery(dirs, journal, undo, songs, locks, writes, log)
     private var intents = 0L
 
     /** Whether the writer's folders were made and fsynced into the app's folder ([TagDirs.ensure]) in this process. */
@@ -506,8 +509,9 @@ class SafeWriter(
         val path = song.path
         // KJB can't change its safety records: no song is written blind.
         if (journal.paused) return SongOutcome.PAUSED
-        // An earlier write of this song still waits for the start-up recovery: never edited, nor snapshotted, now.
-        if (locks.pinned(path)) return SongOutcome.RECOVERY_PENDING
+        // An earlier write of this song still waits for the start-up recovery: never edited, nor snapshotted, now; unless
+        // it was written and verified and only its rescan or record was left, which is settled now.
+        if (locks.pinned(path) && !recovery.retry(path)) return SongOutcome.RECOVERY_PENDING
         if (!locks.tryHold(path)) return SongOutcome.BUSY
         var pin = false
         try {

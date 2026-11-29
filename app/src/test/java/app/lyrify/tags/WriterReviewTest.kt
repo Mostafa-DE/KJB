@@ -1440,9 +1440,10 @@ class WriterReviewTest {
         rig.songs.scanned = { null }
         assertEquals(SongOutcome.RECOVERY_PENDING, write(song))
         rig.songs.scanned = { rig.songs.ids[it] }
+        rig.now += 60_000
 
-        // The next edit, in the same process: the first write is settled as written (its History record saved, its
-        // backup kept as the song's snapshot), then this one is written.
+        // The next edit, a minute later, in the same process: the first write is settled as written (its History record
+        // saved, its backup kept as the song's snapshot), then this one is written.
         assertEquals(SongOutcome.WRITTEN, write(song, TagEdit(fields = mapOf("ALBUM" to listOf("Harbour Glass")))))
         assertEquals(listOf("Paper Lantern"), rig.fields(song)["TITLE"])
         assertEquals(listOf("Harbour Glass"), rig.fields(song)["ALBUM"])
