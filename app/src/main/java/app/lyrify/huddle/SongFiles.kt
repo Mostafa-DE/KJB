@@ -67,6 +67,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.GeneralSecurityException
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -500,7 +501,8 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
 /**
  * A song file this phone sent ([path], its audio [hash]): its id and end on the server, its owner id and key (dropped
  * once it [expiresAt]), each friend's [tokens], and the [waiting] cards that go once the upload is [done]. Kept
- * [SongFiles.KEEP_MS] after it ended, so a friend's Ask again finds the song.
+ * [SongFiles.KEEP_MS] after it ended, so a friend's Ask again finds the song. While it uploads, the SHA-256 of each part's
+ * plain bytes as first [sealed] (fx17): a part's records always take the same nonces, so it only ever goes from those bytes.
  */
 @Serializable
 data class SentFile(
@@ -518,6 +520,7 @@ data class SentFile(
     val tokens: Map<String, String> = emptyMap(),
     val waiting: List<WaitingCard> = emptyList(),
     val done: Boolean = false,
+    val sealed: Map<Int, String> = emptyMap(),
 )
 
 /**
@@ -644,7 +647,7 @@ class SongFiles(
         // A book not read or not written stops here: its parts stay, and what is under way goes on at the next start (fx17).
         val book = change { book ->
             book.copy(
-                sent = book.sent.filter { now - it.expiresAt < KEEP_MS }.map { if (it.expiresAt <= now) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList()) else it },
+                sent = book.sent.filter { now - it.expiresAt < KEEP_MS }.map { if (it.expiresAt <= now) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList(), sealed = emptyMap()) else it },
                 // A Camp's temporary copies are over with the run they came in (fx14, a crash too).
                 incoming = book.incoming.filter { now - it.at < KEEP_MS && !it.temporary }.map { if ((it.stage in UNDER_WAY || it.stage == FileStage.HELD) && it.file.expiresAt <= now) it.copy(stage = FileStage.EXPIRED) else it },
                 wants = book.wants.filter { now - it.at < KEEP_MS },
@@ -766,7 +769,7 @@ class SongFiles(
             if (urls.isEmpty()) {
                 when (val done = server.doneFile(owner, fileId)) {
                     FileDone.Complete -> {
-                        change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId) it.copy(done = true) else it }) }
+                        change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId) it.copy(done = true, sealed = emptyMap()) else it }) }
                         return cards(fileId)
                     }
                     is FileDone.Missing -> urls = done.parts.zip(done.urls).toMap()
@@ -779,23 +782,36 @@ class SongFiles(
                 }
             }
             val file = File(sent.path)
-            // The song changed since: its records would be sealed anew under the same nonces. It goes.
-            if (withContext(Dispatchers.IO) { file.length() != sent.size || file.lastModified() != sent.modifiedAt }) {
+            val parallel = Semaphore(PARALLEL_PARTS)
+            val uploaded = AtomicInteger(sent.parts - urls.size)
+            val answers = if (withContext(Dispatchers.IO) { file.length() != sent.size || file.lastModified() != sent.modifiedAt }) {
+                listOf(CHANGED)
+            } else {
+                coroutineScope {
+                    urls.map { (part, url) ->
+                        async {
+                            parallel.withPermit {
+                                val (digest, body) = sealPart(file, key, sent.size, part)
+                                // The part's bytes as first sealed, kept before it goes (fx17): only those ever go under its nonces.
+                                val first = change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId && part !in it.sealed) it.copy(sealed = it.sealed + (part to digest)) else it }) }?.sent?.firstOrNull { it.fileId == fileId }?.sealed?.get(part)
+                                when (first) {
+                                    // Not kept: not sent this run.
+                                    null -> null
+                                    digest -> putPart(url, body).also { if (it == OK) progress(uploaded.incrementAndGet(), sent.parts) }
+                                    else -> CHANGED
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
+            // The song changed since (its size or time, or a part's bytes since first sealed): its records would be sealed anew
+            // under the same nonces, which GCM must never do. It goes.
+            if (CHANGED in answers) {
                 log("song file: the song changed during its upload, not sent")
                 server.deleteFile(owner, fileId)
                 drop(fileId)
                 return FileStep.FAILED
-            }
-            val parallel = Semaphore(PARALLEL_PARTS)
-            val uploaded = AtomicInteger(sent.parts - urls.size)
-            val answers = coroutineScope {
-                urls.map { (part, url) ->
-                    async {
-                        parallel.withPermit {
-                            putPart(url, sealPart(file, key, sent.size, part)).also { if (it == OK) progress(uploaded.incrementAndGet(), sent.parts) }
-                        }
-                    }
-                }.awaitAll()
             }
             // Every part in: done says so. A link refused (expired): new ones from done.
             if (answers.any { it == null }) return FileStep.RETRY
@@ -817,21 +833,23 @@ class SongFiles(
         return null
     }
 
-    /** Part [part] of the song at [file], [size] bytes, each record sealed with [key]. */
-    private fun sealPart(file: File, key: ByteArray, size: Long, part: Int): ByteArray {
+    /** Part [part] of the song at [file], [size] bytes: the SHA-256 of its plain bytes, and each record sealed with [key]. */
+    private fun sealPart(file: File, key: ByteArray, size: Long, part: Int): Pair<String, ByteArray> {
         val records = FileSeal.records(size)
         val first = part * FileSeal.PART_RECORDS
         val last = minOf(records, first + FileSeal.PART_RECORDS) - 1
         val sealed = ByteArrayOutputStream()
+        val digest = MessageDigest.getInstance("SHA-256")
         RandomAccessFile(file, "r").use { song ->
             for (record in first..last) {
                 val plain = ByteArray(FileSeal.length(size, record))
                 song.seek(record.toLong() * FileSeal.RECORD_BYTES)
                 song.readFully(plain)
+                digest.update(plain)
                 sealed.write(FileSeal.seal(key, record, record == records - 1, plain))
             }
         }
-        return sealed.toByteArray()
+        return HuddleCrypto.encode(digest.digest()) to sealed.toByteArray()
     }
 
     /** The cards waiting for [fileId]'s upload, sent; done once each went (or its friend is gone). */
@@ -846,7 +864,7 @@ class SongFiles(
 
     /** A file sent forgotten: its owner and key dropped, so it is never granted again. */
     private suspend fun drop(fileId: String) {
-        change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList()) else it }) }
+        change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList(), sealed = emptyMap()) else it }) }
     }
 
     override suspend fun received(friend: Friend, message: Message) {
@@ -1413,6 +1431,9 @@ class SongFiles(
         private const val PARTIAL = 206
         private const val NOT_FOUND = 404
         private val CLIENT_ERRORS = 400..499
+
+        /** No HTTP status: a part's bytes are not the ones first sealed under its nonces (fx17). */
+        private const val CHANGED = -1
         private val UNDER_WAY = setOf(FileStage.WAITING, FileStage.RECEIVING)
         private const val BACKUP_PREFIX = "huddle-files-corrupt-"
         private const val BACKUP_SUFFIX = ".json"
