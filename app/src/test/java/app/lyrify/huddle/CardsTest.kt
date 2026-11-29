@@ -2,6 +2,7 @@ package app.lyrify.huddle
 
 import app.lyrify.backup.ImportSong
 import app.lyrify.backup.SongMatcher
+import app.lyrify.data.LyricsStatus
 import app.lyrify.dl.api.AudioQuality
 import app.lyrify.dl.api.DlKind
 import app.lyrify.downloads.CardAnswer
@@ -641,6 +642,66 @@ class CardsTest {
         val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":"""
         val odd = Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","o":3,"r":1000,"p":0,"b":true,"m":[{"n":"Rook","e":"listening","w":"short"}]}}""")) as Message.CampState
         assertEquals("an id that is not one reads as none", listOf(CampMember("Rook", CampMemberState.LISTENING)), odd.members)
+    }
+
+    // A song file's synced lyrics (4.3). Made-up lines only.
+
+    private val lrc = "[00:10.00]Paper boats at dawn\n[00:20.5]Harbour lights below\n[00:31.25]Rowing home again\n"
+    private val rendered = "[00:10.000]Paper boats at dawn\n[00:20.500]Harbour lights below\n[00:31.250]Rowing home again\n"
+
+    @Test
+    fun `a song file's synced lyrics go beside its card, Samsung-safe, the AI's told as the AI's, and only with a file (4_3)`() {
+        assertEquals(CardLyrics(rendered, LyricsStatus.SYNCED), Messages.lyrics(lrc, lantern.durationMs, LyricsStatus.SYNCED))
+        for (status in listOf(LyricsStatus.SYNCED, LyricsStatus.AI_ALIGNED, LyricsStatus.AI_TRANSCRIBED)) {
+            val share = Message.Share("m1", 1, Card(CardKind.SONG, listOf(lantern), file = file), CardLyrics(rendered, status))
+            assertEquals(share, Messages.decode(Messages.encode(share)))
+            assertEquals(status, Messages.lyrics(lrc, lantern.durationMs, status)?.status)
+        }
+        // Only the AI's are told apart: a file of the owner's, or no entry, reads as synced.
+        assertEquals(LyricsStatus.SYNCED, Messages.lyrics(lrc, lantern.durationMs, LyricsStatus.EXISTING)?.status)
+        assertEquals(LyricsStatus.SYNCED, Messages.lyrics(lrc, lantern.durationMs, null)?.status)
+        // A card without a song's file carries none.
+        val bare = Message.Share("m1", 1, Card(CardKind.SONG, listOf(lantern)), CardLyrics(rendered, LyricsStatus.SYNCED))
+        assertNull((Messages.decode(Messages.encode(bare)) as Message.Share).lyrics)
+    }
+
+    @Test
+    fun `a friend's lyrics too long, timed past the song, or none Samsung shows are dropped, never the card or its file (4_3)`() {
+        val card = Card(CardKind.SONG, listOf(lantern), file = file)
+        fun read(lyrics: String) = Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"share","c":${Messages.cardJson(card)},"l":$lyrics}""")) as Message.Share
+        assertEquals(CardLyrics(rendered, LyricsStatus.AI_ALIGNED), read("""{"t":${JsonPrimitive(lrc)},"y":"ai_aligned"}""").lyrics)
+        assertEquals("a kind this KJB does not know reads as synced", LyricsStatus.SYNCED, read("""{"t":${JsonPrimitive(lrc)},"y":"removed"}""").lyrics?.status)
+        val tooLong = (0 until 600).joinToString("") { "[00:${"%02d".format(it / 10)}.${it % 10}0]Paper boats at dawn\n" }
+        // 1,500 stamps on one line fit as sent, but would be 1,500 lines once rendered.
+        val stamps = (0 until 1_500).joinToString("") { "[%02d:%02d.%02d]".format(it / 600, it / 10 % 60, it % 10 * 10) } + "Paper boats at dawn"
+        val bad = listOf(
+            JsonPrimitive(tooLong).toString(),
+            JsonPrimitive(stamps).toString(),
+            JsonPrimitive("Paper boats at dawn\nHarbour lights below\nRowing home again").toString(),
+            JsonPrimitive("[59:00.00]Paper boats\n[59:01.00]Harbour lights\n[59:02.00]Rowing home").toString(),
+            "5",
+            "null",
+        )
+        assertTrue(tooLong.length > Messages.LYRICS_MAX_BYTES)
+        assertTrue(stamps.length < Messages.LYRICS_MAX_BYTES)
+        for (text in bad) {
+            val share = read("""{"t":$text}""")
+            assertEquals(text.take(40), card, share.card)
+            assertNull(text.take(40), share.lyrics)
+        }
+        assertNull((Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"share","c":${Messages.cardJson(card)},"l":"x"}""")) as Message.Share).lyrics)
+        assertNull(Messages.lyrics("x".repeat(Messages.LYRICS_MAX_BYTES + 1), lantern.durationMs, null))
+    }
+
+    @Test
+    fun `a song's card with the longest lyrics, its longest tags and note still fits a message, within the server's 64 KiB card (4_3)`() {
+        // Every character JSON writes as two, every tag and note character as six.
+        val worst = "\"".repeat(Messages.LYRICS_MAX_BYTES)
+        val tag = "\u0001".repeat(Messages.TEXT_MAX)
+        val song = CardSong(tag, tag, tag, 201_000)
+        val share = Message.Share("m1", 1, Card(CardKind.SONG, listOf(song), note = "\u0001".repeat(Messages.NOTE_MAX), file = file), CardLyrics(worst, LyricsStatus.SYNCED))
+        val boxed = Messages.encode(share)
+        assertTrue("${boxed.size}", boxed.size <= 48 * 1024)
     }
 
     @Test

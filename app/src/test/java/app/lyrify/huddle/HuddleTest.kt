@@ -1,5 +1,6 @@
 package app.lyrify.huddle
 
+import app.lyrify.data.LyricsStatus
 import app.lyrify.player.CoverFound
 import app.lyrify.suggestions.FriendPlay as SuggestionsPlay
 import kotlinx.coroutines.CompletableDeferred
@@ -2484,6 +2485,40 @@ class HuddleTest {
         assertEquals(Messages.LEVEL, wrenState.now.level)
         juniper.sync()
         assertEquals(Messages.LEVEL, juniperState.now.friends.single().level)
+        val sends = server.requests.count { it == "send" }
+        wren.sync()
+        assertEquals("told once", sends, server.requests.count { it == "send" })
+    }
+
+    @Test
+    fun `a song file's synced lyrics go beside its card to the friend's features, never into the history (4_3)`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (_, wrenOnJuniper) = friends(wren, juniper)
+        val handed = ArrayList<Message>()
+        wren.plug { _, message -> handed += message }
+        val file = SongFile("audio-mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", host, 8_400_000, 9, now + 3 * 86_400_000L, key = "k".repeat(43), token = "t".repeat(43))
+        val card = Card(CardKind.SONG, listOf(lantern), file = file)
+        val lyrics = CardLyrics("[00:10.000]Paper boats at dawn\n[00:20.500]Harbour lights below\n[00:31.250]Rowing home again\n", LyricsStatus.AI_TRANSCRIBED)
+        juniper.send(wrenOnJuniper.id, card, lyrics = lyrics)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        wren.sync()
+        assertEquals(lyrics, (handed.single() as Message.Share).lyrics)
+        assertEquals(listOf(card), wren.cards().map { it.card })
+        assertEquals(listOf(card), juniper.cards().map { it.card })
+    }
+
+    @Test
+    fun `friends of a 4_2 phone learn at its first sync on 4_3 that it reads a song file's lyrics, once`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, juniperState) = phone("Juniper")
+        friends(wren, juniper)
+        // As a 4.2 phone left them.
+        wrenState.change { it.copy(level = Messages.FILE_LEVEL, friends = it.friends.map { friend -> friend.copy(level = Messages.FILE_LEVEL) }) }
+        juniperState.change { it.copy(friends = it.friends.map { friend -> friend.copy(level = Messages.FILE_LEVEL) }) }
+        wren.sync()
+        juniper.sync()
+        assertEquals(Messages.LYRICS_LEVEL, juniperState.now.friends.single().level)
         val sends = server.requests.count { it == "send" }
         wren.sync()
         assertEquals("told once", sends, server.requests.count { it == "send" })

@@ -1,13 +1,18 @@
 package app.lyrify.huddle
 
 import android.content.ContextWrapper
+import app.lyrify.data.LyricsStatus
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibrarySource
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
+import app.lyrify.lyrics.LrcFormat
 import app.lyrify.settings.Settings
+import app.lyrify.ui.PanelLyrics
+import app.lyrify.ui.readLrc
+import app.lyrify.ui.songLyrics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -1171,6 +1176,131 @@ class SongFilesTest {
         }
     }
 
+    // A song file's synced lyrics (4.3). Made-up lines only.
+
+    private val lyrics = CardLyrics("[00:10.000]Paper boats at dawn\n[00:20.500]Harbour lights below\n[00:31.250]Rowing home again\n", LyricsStatus.AI_ALIGNED)
+
+    @Test
+    fun `a song's synced lyrics go with its file to a KJB that reads them, a 4_2 one gets the file as before, an older one the card alone`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val kit = friend("f-kit", "Kit", level = Messages.LYRICS_LEVEL)
+        val sender = Side("sender", server, listOf(wren, kit, rook))
+        sender.phone.ownLyrics = lyrics
+        val song = sender.song(Random(51).nextBytes(Messages.FILE_PART_BYTES.toInt() + 7))
+
+        // Only a friend at 4.2: nothing of the song's lyrics is read.
+        assertEquals(SendAnswer.SENT, sender.files(backgroundScope).send(song, listOf(wren.id)))
+        assertTrue(sender.phone.lyricsAsked.isEmpty())
+
+        assertEquals(SendAnswer.SENT, sender.files(backgroundScope).send(song, listOf(wren.id, kit.id, rook.id)))
+        assertEquals(listOf(song.path), sender.phone.lyricsAsked)
+        for (fileId in server.files.keys.toList()) assertEquals(FileStep.DONE, sender.files(backgroundScope).upload(fileId))
+        val cards = sender.friends.cards.zip(sender.friends.lyrics).map { (card, lyrics) -> Triple(card.first, card.second, lyrics.second) }
+        // Rook's KJB is older than 4.2: the song's card alone, as before.
+        assertEquals(listOf(rook.id), cards.filter { it.second.file == null }.map { it.first })
+        assertNull(cards.single { it.first == rook.id }.third)
+        // Wren's is 4.2: the song's file as before, never its lyrics.
+        assertEquals(2, cards.count { it.first == wren.id && it.second.file != null })
+        assertTrue(cards.filter { it.first == wren.id }.all { it.third == null })
+        // Kit's reads them: beside the song's file.
+        val forKit = cards.single { it.first == kit.id }
+        assertNotNull(forKit.second.file)
+        assertEquals(lyrics, forKit.third)
+        // This KJB tells friends it reads them: a 4.2 phone sends a song's file to it as before.
+        assertTrue(Messages.LEVEL >= Messages.LYRICS_LEVEL)
+        assertEquals(2, Messages.FILE_LEVEL)
+    }
+
+    @Test
+    fun `a received song's synced lyrics go to the lyrics pipeline with it once saved, and a song without any, a 4_2 sender's, goes to the usual lookup`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val (withLyrics, card) = sent(server, Random(52).nextBytes(Messages.FILE_PART_BYTES.toInt() + 3), backgroundScope)
+        val (without, plain) = sent(server, Random(53).nextBytes(Messages.FILE_PART_BYTES.toInt() + 5), backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+
+        files.received(juniper, Message.Share("m1", 2_000, card, lyrics))
+        assertEquals("kept till the song is saved", lyrics, files.incoming.value.getValue(withLyrics).lyrics)
+        assertEquals(FileStep.DONE, files.receive(withLyrics))
+        val saved = files.incoming.value.getValue(withLyrics)
+        assertEquals(listOf(Triple(saved.saved!!, lantern, lyrics)), receiver.phone.pipeline.toList())
+        assertNull("handed on, not kept in the book", saved.lyrics)
+
+        files.received(juniper, Message.Share("m2", 2_000, plain))
+        assertEquals(FileStep.DONE, files.receive(without))
+        assertEquals(Triple(files.incoming.value.getValue(without).saved!!, lantern, null), receiver.phone.pipeline.last())
+    }
+
+    @Test
+    fun `a friend's lyrics too long or not lyrics at all are dropped as they arrive, and the song still comes, saved and looked up as usual`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        for ((seed, bad) in listOf(54 to "Paper boats at dawn\nHarbour lights below\nRowing home again", 55 to lyrics.lrc.repeat(Messages.LYRICS_MAX_BYTES / lyrics.lrc.length + 1))) {
+            val (fileId, card) = sent(server, Random(seed).nextBytes(Messages.FILE_PART_BYTES.toInt() + seed), backgroundScope)
+            // As it comes from the friend's phone: through the message's own reading.
+            val share = Messages.decode(Messages.encode(Message.Share("m$seed", 2_000, card, CardLyrics(bad, LyricsStatus.SYNCED)))) as Message.Share
+            assertNull(share.lyrics)
+            files.received(juniper, share)
+            assertEquals(FileStep.DONE, files.receive(fileId))
+            val saved = files.incoming.value.getValue(fileId)
+            assertEquals(FileStage.SAVED, saved.stage)
+            assertEquals(Triple(saved.saved!!, lantern, null), receiver.phone.pipeline.last())
+        }
+        assertEquals(2, receiver.phone.pipeline.size)
+    }
+
+    @Test
+    fun `a temporary copy's lyrics lie beside it for the player and go with it, one without any shows none, and Save carries them to the kept song`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val (synced, bare, ending) = campFiles(server, scope, 56, 57, 58)
+            val receiver = Side("receiver", server, listOf(juniper))
+            val files = receiver.files(scope, windowRecords = 8)
+            // A Camp's cards: the Camp fetches their files.
+            for (file in listOf(synced, ending)) files.received(juniper, Message.Share("m-${file.fileId}", 2_000, Card(CardKind.SONG, listOf(lantern), file = file), lyrics))
+            files.received(juniper, Message.Share("m-bare", 2_000, Card(CardKind.SONG, listOf(lantern), file = bare)))
+            for (file in listOf(synced, bare, ending)) files.fetch(file, CampFetch.TEMPORARY)
+            withTimeout(5_000) {
+                while (listOf(synced, bare, ending).any { files.incoming.value[it.fileId]?.stage != FileStage.SAVED }) kotlinx.coroutines.delay(10)
+            }
+            val copy = files.incoming.value.getValue(synced.fileId).saved!!
+            val lrc = File(LrcFormat.sidecarPath(copy)!!)
+            assertEquals(lyrics.lrc, lrc.readText())
+            // The lyrics panel reads it: synced lines, as the sender's phone shows them.
+            assertEquals(PanelLyrics.Synced(LrcFormat.parseLrclib(lyrics.lrc)), songLyrics(copy, null, false, lrc = { readLrc(it) }, plain = { null }, looked = false))
+            // One without lyrics, or a song file not here: none, never still to find, as no lookup is made for them.
+            val bareCopy = files.incoming.value.getValue(bare.fileId).saved!!
+            assertFalse(File(LrcFormat.sidecarPath(bareCopy)!!).exists())
+            assertEquals(PanelLyrics.None, songLyrics(bareCopy, null, false, lrc = { readLrc(it) }, plain = { null }, looked = false))
+            assertEquals(PanelLyrics.None, songLyrics("kjbfile://${bare.fileId}", null, false, lrc = { readLrc(it) }, plain = { null }, looked = false))
+            assertTrue("a temporary copy is no song of the library", receiver.phone.pipeline.isEmpty())
+
+            // Save: the song kept, its lyrics handed on with it; the temporary file and its .lrc gone.
+            assertTrue(files.keep(synced.fileId))
+            val kept = files.incoming.value.getValue(synced.fileId)
+            withTimeout(5_000) {
+                while (receiver.phone.pipeline.isEmpty()) kotlinx.coroutines.delay(10)
+            }
+            assertEquals(listOf(Triple(kept.saved!!, lantern, lyrics)), receiver.phone.pipeline.toList())
+            assertNull(kept.lyrics)
+            assertFalse(File(copy).exists())
+            assertFalse(lrc.exists())
+
+            // The Camp ends: the others go, their .lrc with them.
+            val endingLrc = File(LrcFormat.sidecarPath(files.incoming.value.getValue(ending.fileId).saved!!)!!)
+            assertTrue(endingLrc.exists())
+            files.ended()
+            withTimeout(5_000) {
+                while (File(receiver.root, "camp").list().orEmpty().isNotEmpty()) kotlinx.coroutines.delay(10)
+            }
+            assertFalse(endingLrc.exists())
+        } finally {
+            scope.cancel()
+        }
+    }
+
     @Test
     fun `the player reads a partial file, waiting for a record it lacks and asking for it first`() {
         val bytes = Random(14).nextBytes(4 * FileSeal.RECORD_BYTES + 10)
@@ -1476,13 +1606,17 @@ class SongFilesTest {
 
     private class FakeFriends(private val list: List<Friend>) : FileFriends {
         val cards = ArrayList<Pair<String, Card>>()
+
+        /** The synced lyrics beside each card in [cards], by friend (4.3). */
+        val lyrics = ArrayList<Pair<String, CardLyrics?>>()
         val posts = ArrayList<Triple<String, Boolean, Message>>()
         var answer = PostAnswer.POSTED
 
         override suspend fun friends(): List<Friend> = list
 
-        override suspend fun send(friendId: String, card: Card): Boolean {
+        override suspend fun send(friendId: String, card: Card, lyrics: CardLyrics?): Boolean {
             cards += friendId to card
+            this.lyrics += friendId to lyrics
             return true
         }
 
@@ -1506,6 +1640,13 @@ class SongFilesTest {
         val saves = ArrayList<String>()
         val uploads = ArrayList<String>()
         val receives = ArrayList<Pair<String, Boolean>>()
+
+        /** This phone's `.lrc` for each song sent ([lyricsOf]), and the songs whose was asked for. */
+        var ownLyrics: CardLyrics? = null
+        val lyricsAsked = ArrayList<String>()
+
+        /** Each received song handed to the lyrics pipeline: where it was saved, as what, with the lyrics that came with it. */
+        val pipeline = java.util.Collections.synchronizedList(ArrayList<Triple<String, CardSong, CardLyrics?>>())
 
         /** The thread each download's job was queued on: WorkManager's look-up waits for its database. */
         val queuedOn = ArrayList<Thread>()
@@ -1542,6 +1683,15 @@ class SongFilesTest {
         override suspend fun songs(): List<Song>? = library.takeUnless { unreadable }
 
         override suspend fun song(ref: SongRef): Song? = library.firstOrNull { it.ref == ref }
+
+        override suspend fun lyricsOf(path: String, durationMs: Long): CardLyrics? {
+            lyricsAsked += path
+            return ownLyrics
+        }
+
+        override suspend fun lyrics(path: String, song: CardSong, lyrics: CardLyrics?) {
+            pipeline += Triple(path, song, lyrics)
+        }
     }
 
     /**

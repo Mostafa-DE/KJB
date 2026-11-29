@@ -10,12 +10,15 @@ import app.lyrify.backup.SectionJson.jsonObject
 import app.lyrify.backup.SectionJson.long
 import app.lyrify.backup.SectionJson.text
 import app.lyrify.backup.SongMatcher
+import app.lyrify.data.LyricsStatus
 import app.lyrify.downloads.CardAnswer
 import app.lyrify.downloads.DownloadItem
 import app.lyrify.downloads.DownloadState
 import app.lyrify.downloads.DownloadsUi
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
+import app.lyrify.lyrics.Conversion
+import app.lyrify.lyrics.LrcFormat
 import app.lyrify.lyrics.TrackNames
 import app.lyrify.player.coverSample
 import kotlinx.coroutines.CoroutineDispatcher
@@ -69,6 +72,15 @@ data class SongFile(
     val campId: String? = null,
 )
 
+/**
+ * A song file's synced lyrics, sent beside its card to a friend whose KJB reads them ([Message.Share.lyrics], 4.3,
+ * [Messages.LYRICS_LEVEL]): the sender's `.lrc` as [LrcFormat] makes it Samsung-safe ([lrc]), and who made it there
+ * ([status]): [LyricsStatus.SYNCED] (LRCLIB, the song's own tags, a file of the owner's), or KJB's AI
+ * ([LyricsStatus.AI_ALIGNED], [LyricsStatus.AI_TRANSCRIBED]). Never in a card kept in the history or a backup.
+ */
+@Serializable
+data class CardLyrics(val lrc: String, val status: LyricsStatus)
+
 /** Who controls a Camp's player (spec 2.2): only its host, or every member. */
 enum class CampControl { HOST, EVERYONE }
 
@@ -104,8 +116,8 @@ sealed interface Message {
     val id: String
     val at: Long
 
-    /** A song, an album or a playlist, with its note. */
-    data class Share(override val id: String, override val at: Long, val card: Card) : Message
+    /** A song, an album or a playlist, with its note; a song's file with its synced [lyrics] (4.3), none from a KJB before. */
+    data class Share(override val id: String, override val at: Long, val card: Card, val lyrics: CardLyrics? = null) : Message
 
     /** The friend played [song] (from [at]), a [favourite] of theirs or not, shared only when they chose to share their plays with you. */
     data class Play(override val id: String, override val at: Long, val song: CardSong, val favourite: Boolean = false) : Message
@@ -237,6 +249,19 @@ object Messages {
      */
     const val LEVEL: Int = 2
 
+    /** A friend's KJB at this level or more gets a song's file and Camp invites: KJB 4.2. */
+    const val FILE_LEVEL: Int = 2
+
+    /** A friend's KJB at this level or more gets a song file's synced lyrics with it ([Message.Share.lyrics]): KJB 4.3. */
+    const val LYRICS_LEVEL: Int = 3
+
+    /**
+     * The longest synced lyrics a song's file carries, in bytes of UTF-8 as sent and once rendered ([lyrics]): 16 KiB, five
+     * times a long song's LRCLIB lyrics. JSON at most doubles them (a quote, a backslash or a line end), so a song's card
+     * with them, its tags and its note stays within [SIZES]' largest, and the server's 64 KiB card.
+     */
+    const val LYRICS_MAX_BYTES: Int = 16 * 1024
+
     /** The largest song file sent, in bytes before sealing (spec 3.1): a card telling of a larger one reads without it. */
     const val FILE_MAX_BYTES: Long = 150L * 1024 * 1024
 
@@ -255,6 +280,13 @@ object Messages {
     /** A card of [songs] from the library, their tags as they are (a friend's KJB matches by tags, not by KJB's renames), trimmed to the limits. */
     fun card(kind: CardKind, songs: List<Song>, name: String? = null, note: String? = null): Card =
         Card(kind = kind, songs = songs.take(SONGS_MAX).map(::song), name = clip(name, TEXT_MAX), note = clip(note, NOTE_MAX))
+
+    /**
+     * [lrc] as the synced lyrics a song's file carries ([CardLyrics]) for a song of [durationMs]: at most [LYRICS_MAX_BYTES]
+     * as it is and as [LrcFormat] renders it, Samsung-safe ([LrcFormat.convert]); [status] the AI's, or else
+     * [LyricsStatus.SYNCED]. Null for lyrics too long, or none Samsung Music would show.
+     */
+    fun lyrics(lrc: String, durationMs: Long, status: LyricsStatus?): CardLyrics? = null
 
     /** [song] as a card or a shared play carries it: its tags, trimmed to [TEXT_MAX], and its length. */
     fun song(song: Song): CardSong = CardSong(clip(song.title, TEXT_MAX).orEmpty(), clip(song.artist, TEXT_MAX), clip(song.album, TEXT_MAX), song.durationMs)

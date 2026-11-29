@@ -262,6 +262,12 @@ class LyricsPipeline(
     }
 
     /**
+     * Writes the synced [lrc] a friend's KJB sent with [track]'s song file (4.3, huddle/SongFiles.kt) as its `.lrc`. Null
+     * when nothing was written: [process] then does as it always does.
+     */
+    suspend fun received(track: LocalTrack, lrc: String, status: LyricsStatus): LyricsStatus? = null
+
+    /**
      * Records what the AI made of [track] and writes its lyrics, through the same marker, exclusive create and hash as
      * LRCLIB's: only while the song still waits for the AI ([LyricsStatus.waitsForAi]), its lookup is this version's
      * ([LedgerEntry.lookupStale]) and it has no `.lrc`. A song that changed during the run (lyrics written or removed

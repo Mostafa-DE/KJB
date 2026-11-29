@@ -249,6 +249,7 @@ suspend fun songLyrics(
     lrc: suspend (String) -> String?,
     plain: suspend (Long) -> String?,
     tags: suspend (String) -> String? = { tagPlainText(it) },
+    looked: Boolean = true,
 ): PanelLyrics? {
     if (book == null) return null
     if (book) return PanelLyrics.Book

@@ -402,10 +402,10 @@ class Huddle(
     }
 
     /**
-     * Sends [card] to the friend [friendId] once [holdMs] is over (the toast's time, its Undo; [UNDO_MS] at least): its
-     * message's id (for [unsend]), or null for a friend gone.
+     * Sends [card] to the friend [friendId] once [holdMs] is over (the toast's time, its Undo; [UNDO_MS] at least), a song
+     * file's synced [lyrics] beside it (4.3): its message's id (for [unsend]), or null for a friend gone.
      */
-    suspend fun send(friendId: String, card: Card, holdMs: Long = UNDO_MS): String? {
+    suspend fun send(friendId: String, card: Card, holdMs: Long = UNDO_MS, lyrics: CardLyrics? = null): String? {
         val now = clock()
         val friend = now().friends.firstOrNull { it.id == friendId } ?: return null
         val message = Message.Share(newId(MESSAGE_ID_BYTES), now, card)

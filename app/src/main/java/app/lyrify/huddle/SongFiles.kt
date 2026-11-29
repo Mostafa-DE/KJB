@@ -193,8 +193,8 @@ interface Bucket {
 interface FileFriends {
     suspend fun friends(): List<Friend>
 
-    /** Sends [card] to [friendId]; false for a friend gone. */
-    suspend fun send(friendId: String, card: Card): Boolean
+    /** Sends [card] to [friendId], with its song file's synced [lyrics] beside it (4.3); false for a friend gone. */
+    suspend fun send(friendId: String, card: Card, lyrics: CardLyrics? = null): Boolean
 
     suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer?
 }
@@ -230,6 +230,18 @@ interface FilePhone {
 
     /** The library's song [ref] names. */
     suspend fun song(ref: SongRef): Song?
+
+    /**
+     * The synced lyrics of the song at [path], [durationMs] long, to send with its file (4.3): its `.lrc` and who made it
+     * ([Messages.lyrics]); null without one that can go.
+     */
+    suspend fun lyricsOf(path: String, durationMs: Long): CardLyrics?
+
+    /**
+     * The received song saved at [path] ([save]) handed to KJB's lyrics pipeline as [song], as a download is (4.3): the
+     * synced [lyrics] its friend sent written as its `.lrc` where it has none, else the usual lookup.
+     */
+    suspend fun lyrics(path: String, song: CardSong, lyrics: CardLyrics?)
 }
 
 /**
@@ -241,7 +253,8 @@ enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM, HELD
 /**
  * A song file a friend sent ([friendId]; none for a Camp's, which the Camp fetches): the card's [song] and [file], where it
  * stands, how many of its records are [got], and the path it was [saved] at. A Camp's [temporary] copy (fx14) is saved in
- * the app's own folder instead of the kjb folder, and goes on leave, end or the next start.
+ * the app's own folder instead of the kjb folder, and goes on leave, end or the next start. The synced [lyrics] that came
+ * with it (4.3), till they go to the lyrics pipeline with the song saved; a temporary copy keeps them for Save.
  */
 @Serializable
 data class IncomingFile(
@@ -254,6 +267,7 @@ data class IncomingFile(
     val saved: String? = null,
     val at: Long = 0,
     val temporary: Boolean = false,
+    val lyrics: CardLyrics? = null,
 )
 
 /**
@@ -525,10 +539,11 @@ data class SentFile(
 
 /**
  * A song file's card for [friendId], with its [note], for the Camp [campId] or none, naming the [song] as this send named
- * it (a friend's "Get <name>'s copy" names it as their card does, item 140); none from before: the file's own.
+ * it (a friend's "Get <name>'s copy" names it as their card does, item 140); none from before: the file's own. The song's
+ * synced [lyrics] go beside it to a friend whose KJB reads them (4.3, [Messages.LYRICS_LEVEL]).
  */
 @Serializable
-data class WaitingCard(val friendId: String, val note: String? = null, val campId: String? = null, val song: CardSong? = null)
+data class WaitingCard(val friendId: String, val note: String? = null, val campId: String? = null, val song: CardSong? = null, val lyrics: CardLyrics? = null)
 
 /** What `huddle-files.json` holds: song files sent, song files received, and friends' asks to send one again. */
 @Serializable
@@ -1606,6 +1621,10 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
     override suspend fun songs(): List<Song>? = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.songs
 
     override suspend fun song(ref: SongRef): Song? = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.resolver?.find(ref)
+
+    override suspend fun lyricsOf(path: String, durationMs: Long): CardLyrics? = null
+
+    override suspend fun lyrics(path: String, song: CardSong, lyrics: CardLyrics?) = Unit
 
     private companion object {
         /** The room a received song leaves free, as an opened file's copy does. */
