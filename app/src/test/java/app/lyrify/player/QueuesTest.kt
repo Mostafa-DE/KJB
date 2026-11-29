@@ -431,6 +431,53 @@ class QueuesTest {
         assertEquals((1..6).map { "Harbour Glass $it" }, paths(back.toggleShuffle(Random(7)).current))
     }
 
+    /** Shuffle on at song [start] of the album, Play next [next], [gone] removed, Shuffle off, then the remove's Undo. */
+    private fun undoneAfterShuffleOff(start: Int, next: List<SongRef>, gone: SongRef): QueueBook {
+        val on = playing(start).toggleShuffle(Random(7)).playNext(next, picked, now = 2)!!.book
+        val removed = on.remove(on.currentId!!, on.current!!.items.first { it.song == gone }.uid)!!
+        return removed.book.toggleShuffle(Random(7)).putBack(removed.queueId, removed.item, removed.at, removed.unshuffledAt)
+    }
+
+    @Test
+    fun `Undo after a Play next while shuffled, a remove and Shuffle off puts the song back after the Play next song, where it was`() {
+        val back = undoneAfterShuffleOff(0, listOf(folder[0]), album[3])
+        assertEquals(listOf("Harbour Glass 1", "Rips 1") + (2..6).map { "Harbour Glass $it" }, paths(back.current))
+        assertEquals("Harbour Glass 1", currentName(back))
+    }
+
+    @Test
+    fun `Undo after two Play next songs while shuffled, a remove and Shuffle off puts the song back after both`() {
+        val back = undoneAfterShuffleOff(0, listOf(folder[0], folder[1]), album[3])
+        assertEquals(listOf("Harbour Glass 1", "Rips 1", "Rips 2") + (2..6).map { "Harbour Glass $it" }, paths(back.current))
+        assertEquals("Harbour Glass 1", currentName(back))
+    }
+
+    @Test
+    fun `Undo after a Play next while shuffled and Shuffle off puts a song from before the song playing back where it was`() {
+        val back = undoneAfterShuffleOff(3, listOf(folder[0]), album[1])
+        assertEquals((1..4).map { "Harbour Glass $it" } + listOf("Rips 1", "Harbour Glass 5", "Harbour Glass 6"), paths(back.current))
+        assertEquals(3, back.current!!.index)
+    }
+
+    @Test
+    fun `Undo after a Play next while shuffled and Shuffle off puts the song right after the song playing, or the last, back after the Play next song`() {
+        listOf(album[4], album[5]).forEach { gone ->
+            val back = undoneAfterShuffleOff(3, listOf(folder[0]), gone)
+            assertEquals((1..4).map { "Harbour Glass $it" } + listOf("Rips 1", "Harbour Glass 5", "Harbour Glass 6"), paths(back.current))
+            assertEquals(3, back.current!!.index)
+        }
+    }
+
+    @Test
+    fun `Undo after a Play next since the remove puts the song back after the Play next song, where it was`() {
+        val book = playing(0)
+        val removed = book.remove(book.currentId!!, book.current!!.items[3].uid)!!
+        val next = removed.book.playNext(listOf(folder[0]), picked, now = 2)!!.book
+        val back = next.putBack(removed.queueId, removed.item, removed.at, removed.unshuffledAt)
+        assertEquals(listOf("Harbour Glass 1", "Rips 1") + (2..6).map { "Harbour Glass $it" }, paths(back.current))
+        assertEquals("Harbour Glass 1", currentName(back))
+    }
+
     @Test
     fun `removing the last song takes the queue with it`() {
         val book = QueueBook().play(listOf(folder[0]), 0, folderSource, now = 1).book
