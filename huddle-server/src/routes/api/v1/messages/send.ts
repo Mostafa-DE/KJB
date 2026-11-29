@@ -30,10 +30,23 @@ export async function checkedSend({ mailbox, kind, data, wake }: z.output<typeof
   else enforceRate(`sends:${storageKey(mailbox)}`, LIMITS.rate.mailboxSends)
   enforceRate(`bytes:${ip}`, LIMITS.rate.ipBytes, size)
   enforceRate(`bytes-day:${ip}`, LIMITS.rate.ipBytesDay, size)
-  if (await storeIsFull()) throw new ApiError(503, "storage_full")
+  // Cards and profiles stay 30 days unless read, so the store's room they take from one address has a day's cap of its
+  // own, whatever mailboxes they go to. A send that stores nothing gives it back: a phone tries a card a full mailbox
+  // refused again at each sync.
+  const giveBack = kind === "card" || kind === "profile" ? enforceRate(`card-bytes:${ip}`, LIMITS.rate.ipCardBytes, size) : undefined
+  if (await storeIsFull()) {
+    giveBack?.()
+    throw new ApiError(503, "storage_full")
+  }
 
-  const sent = await sendMessage(mailbox, kind, data, size)
-  if (sent.outcome === "mailbox_full") throw new ApiError(409, "mailbox_full")
+  const sent = await sendMessage(mailbox, kind, data, size).catch((error: unknown) => {
+    giveBack?.()
+    throw error
+  })
+  if (sent.outcome === "mailbox_full") {
+    giveBack?.()
+    throw new ApiError(409, "mailbox_full")
+  }
   return { ...sent, wake: wake && (kind === "card" || kind === "signal") ? await wakePhone(wake, kind, mailbox, ip) : undefined }
 }
 

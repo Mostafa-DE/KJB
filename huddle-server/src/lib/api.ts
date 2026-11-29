@@ -45,47 +45,65 @@ export function dataSize(data: string) {
   return Math.floor((data.length * 3) / 4)
 }
 
-// In-process, fixed-window counters for the one Railway replica. They reset on a redeploy; a second replica would
-// need a shared store. The Map keeps them in order of last use.
-const rateWindows = new Map<string, { used: number; endsAt: number }>()
+/** A rate window this long or longer is a daily quota. */
+const DAY_MS = 24 * 60 * 60 * 1000
 
-function makeRoomForRateWindows(now: number) {
-  for (const [key, window] of rateWindows) {
-    if (window.endsAt <= now) rateWindows.delete(key)
+// In-process, fixed-window counters for the one Railway replica. They reset on a redeploy; a second replica would
+// need a shared store. Each Map keeps them in order of last use. The daily quotas have a Map of their own, so a flood
+// of shorter windows (a new one for each mailbox a send goes to) can never push one out and start its day again; only
+// file creates and new addresses make daily ones, too slowly to fill theirs within a day from a few addresses.
+const rateWindows = new Map<string, { used: number; endsAt: number }>()
+const dayWindows = new Map<string, { used: number; endsAt: number }>()
+
+function makeRoomForRateWindows(windows: typeof rateWindows, most: number, now: number) {
+  for (const [key, window] of windows) {
+    if (window.endsAt <= now) windows.delete(key)
   }
   // Still too many live windows means a flood of distinct addresses or mailboxes: forget the least recently used
   // tenth, never all of them, so the busy windows (a flood's own among them) keep counting.
-  for (const key of rateWindows.keys()) {
-    if (rateWindows.size < LIMITS.rateKeys * 0.9) break
-    rateWindows.delete(key)
+  for (const key of windows.keys()) {
+    if (windows.size < most * 0.9) break
+    windows.delete(key)
   }
 }
 
-/** Counts `cost` against `key`, or throws `429 rate_limited` with the seconds left in the window. */
+/**
+ * Counts `cost` against `key`, or throws `429 rate_limited` with the seconds left in the window. Answers a function
+ * that takes the count back, for a call that ends up storing nothing (it does nothing once the window has ended).
+ */
 export function enforceRate(key: string, rule: { limit: number; windowMs: number }, cost = 1) {
   const now = Date.now()
-  const window = rateWindows.get(key)
+  const [windows, most] = rule.windowMs >= DAY_MS ? [dayWindows, LIMITS.rateDayKeys] : [rateWindows, LIMITS.rateKeys]
+  const window = windows.get(key)
   const current = window && window.endsAt > now ? window : { used: 0, endsAt: now + rule.windowMs }
-  rateWindows.delete(key)
+  windows.delete(key)
   if (current.used + cost > rule.limit) {
     // A refused key is in use too: it stays among the newest, so a flood cannot age its own spent window out.
-    rateWindows.set(key, current)
+    windows.set(key, current)
     const retryAfter = Math.max(1, Math.ceil((current.endsAt - now) / 1000))
     throw new ApiError(429, "rate_limited", { "Retry-After": String(retryAfter) })
   }
-  if (rateWindows.size >= LIMITS.rateKeys) makeRoomForRateWindows(now)
-  rateWindows.set(key, { used: current.used + cost, endsAt: current.endsAt })
+  if (windows.size >= most) makeRoomForRateWindows(windows, most, now)
+  windows.set(key, { used: current.used + cost, endsAt: current.endsAt })
+  return () => {
+    const counted = windows.get(key)
+    if (counted?.endsAt === current.endsAt) windows.set(key, { used: counted.used - cost, endsAt: counted.endsAt })
+  }
 }
 
-/** `enforceRate` for several windows at once: counts `cost` in all of them, or in none when one is over. */
+/**
+ * `enforceRate` for several windows at once: counts `cost` in all of them, or in none when one is over. Answers a
+ * function that takes all the counts back.
+ */
 export function enforceRates(windows: Array<{ key: string; rule: { limit: number; windowMs: number }; cost: number }>) {
   const now = Date.now()
   for (const { key, rule, cost } of windows) {
-    const window = rateWindows.get(key)
+    const window = (rule.windowMs >= DAY_MS ? dayWindows : rateWindows).get(key)
     // The one over throws with its own Retry-After.
     if ((window && window.endsAt > now ? window.used : 0) + cost > rule.limit) enforceRate(key, rule, cost)
   }
-  for (const { key, rule, cost } of windows) enforceRate(key, rule, cost)
+  const counted = windows.map(({ key, rule, cost }) => enforceRate(key, rule, cost))
+  return () => counted.forEach((giveBack) => giveBack())
 }
 
 /**

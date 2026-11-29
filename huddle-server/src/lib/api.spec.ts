@@ -130,6 +130,19 @@ describe("the rate counters", () => {
     expect(() => enforceRate(busy, rule)).toThrow(ApiError)
     expect(() => enforceRate(spent, rule)).toThrow(ApiError)
   })
+
+  it("keep a spent daily quota through any flood of shorter windows, and forget the least used ones only past their own count", () => {
+    const day = { limit: 2, windowMs: 24 * 60 * MINUTE_MS }
+    const cold = `test-day-cold:${randomId()}`
+    const spent = `test-day-spent:${randomId()}`
+    enforceRate(cold, day)
+    enforceRate(spent, day, 2)
+    for (let i = 0; i < LIMITS.rateKeys; i++) enforceRate(`test-fill:${i}:${randomId()}`, rule)
+
+    expect(() => enforceRate(spent, day)).toThrow(ApiError)
+    for (let i = 0; i < LIMITS.rateDayKeys; i++) enforceRate(`test-day-fill:${i}:${randomId()}`, day)
+    expect(() => enforceRate(cold, day, 2)).not.toThrow()
+  })
 })
 
 describe("the address a limit counts", () => {
@@ -158,6 +171,12 @@ describe("the address a limit counts", () => {
     expect(clientIpFrom("2001:db8:1:2::1")).toBe(addressOf("2001:db8:1:2::9"))
     expect(clientIpFrom(" 10.1.2.3 ")).toBe("10.1.2.3")
     expect(clientIpFrom(undefined)).toBe("unknown")
+  })
+
+  it("is the same /64 or IPv4 address in upper-case hex and in the IPv4-mapped form written out in full", () => {
+    expect(addressOf("2001:DB8:1:2::1")).toBe(addressOf("2001:db8:1:2:ffff:ffff:ffff:ffff"))
+    expect(addressOf("0:0:0:0:0:FFFF:10.1.2.3")).toBe("10.1.2.3")
+    expect(addressOf("0:0:0:0:0:ffff:a01:203")).toBe("10.1.2.3")
   })
 
   it("keeps an IPv4 tail on another IPv6 network in that network", () => {

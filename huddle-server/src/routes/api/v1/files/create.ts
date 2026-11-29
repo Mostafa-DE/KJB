@@ -23,14 +23,22 @@ export const handleCreateFile = apiRoute(
     enforceRate(`file-create:${ip}`, LIMITS.rate.fileCreate)
     if (size > LIMITS.fileBytes) throw new ApiError(413, "too_large")
     if (await bucketIsFull(size)) throw new ApiError(503, "storage_full")
-    // The song counts once in each recipient's mailbox and once for the address, or nowhere when one is over.
-    enforceRates([
+    // The song counts once in each recipient's mailbox and once for the address, or nowhere when one is over. Counted
+    // before the file is made, so two creates at once cannot both pass; given back when none is made.
+    const giveBack = enforceRates([
       ...recipients.map(({ mailbox }) => ({ key: `file-bytes:${storageKey(mailbox)}`, rule: LIMITS.rate.mailboxFileBytes, cost: size })),
       { key: `file-bytes-ip:${ip}`, rule: LIMITS.rate.ipFileBytes, cost: size },
+      { key: `file-bytes-ip-hour:${ip}`, rule: LIMITS.rate.ipFileBytesHour, cost: size },
     ])
 
-    const created = await createFile(owner, size, recipients)
-    if (!created) throw new ApiError(409, "file_exists")
+    const created = await createFile(owner, size, recipients).catch((error: unknown) => {
+      giveBack()
+      throw error
+    })
+    if (!created) {
+      giveBack()
+      throw new ApiError(409, "file_exists")
+    }
     return json(201, { file: created.file, parts: created.parts, expiresAt: created.expiresAt.getTime(), urls: created.urls })
   },
 )

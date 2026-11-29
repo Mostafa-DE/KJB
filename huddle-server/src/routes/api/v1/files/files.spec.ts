@@ -194,6 +194,8 @@ describe("POST /api/v1/files/create", () => {
     const ip = randomIp()
     const size = 150 * MIB
     for (let i = 0; i < Math.floor((10 * GIB) / size); i++) {
+      // Spread over the day, inside the 2 GiB an hour.
+      if (i > 0 && i % Math.floor((2 * GIB) / size) === 0) advanceClock(HOUR_MS)
       const created = await call(handleCreateFile, { owner: randomId(), size, recipients: [recipient(), recipient()] }, { ip })
       expect(created.status).toBe(201)
     }
@@ -201,6 +203,83 @@ describe("POST /api/v1/files/create", () => {
     const refused = await call(handleCreateFile, { owner: randomId(), size, recipients: [recipient()] }, { ip })
 
     expect(refused).toMatchObject({ status: 429, body: { error: "rate_limited" } })
+  })
+
+  it("lets 2 GiB of songs an hour from one address, so files it never uploads hold little of the bucket", async () => {
+    const ip = randomIp()
+    const size = 150 * MIB
+    for (let i = 0; i < Math.floor((2 * GIB) / size); i++) {
+      const created = await call(handleCreateFile, { owner: randomId(), size, recipients: [recipient()] }, { ip })
+      expect(created.status).toBe(201)
+    }
+
+    const refused = await call(handleCreateFile, { owner: randomId(), size, recipients: [recipient()] }, { ip })
+    advanceClock(HOUR_MS)
+    const nextHour = await call(handleCreateFile, { owner: randomId(), size, recipients: [recipient()] }, { ip })
+
+    expect(refused).toMatchObject({ status: 429, body: { error: "rate_limited" } })
+    expect(Number(refused.headers.get("Retry-After"))).toBeLessThanOrEqual(HOUR_MS / 1000)
+    expect(nextHour.status).toBe(201)
+  })
+
+  it("counts none of the daily amounts for a file refused as file_exists", async () => {
+    const sent = await createdFile(10)
+    const ip = randomIp()
+    const mailbox = randomId()
+    const size = 150 * MIB
+    const answers = []
+    for (let i = 0; i <= Math.floor((2 * GIB) / size); i++) {
+      answers.push((await call(handleCreateFile, { owner: sent.owner, size, recipients: [{ mailbox, token: randomId() }] }, { ip })).body)
+    }
+
+    const fresh = await call(handleCreateFile, { owner: randomId(), size, recipients: [{ mailbox, token: randomId() }] }, { ip })
+
+    expect(answers).toEqual(Array(answers.length).fill({ error: "file_exists" }))
+    expect(fresh.status).toBe(201)
+  })
+
+  it("counts a file against the bucket guard while its upload links work, and for its days once done", async () => {
+    vi.stubEnv("HUDDLE_MAX_BUCKET_MB", "3")
+    const done = await createdFile(2 * MIB)
+    await uploadAll(done)
+    expect((await call(handleFileDone, { owner: done.owner, file: done.file })).status).toBe(200)
+
+    const declared = await call(handleCreateFile, { owner: randomId(), size: MIB, recipients: [recipient()] })
+    const whileUploading = await call(handleCreateFile, { owner: randomId(), size: 1, recipients: [recipient()] })
+    advanceClock(LIMITS.fileLinkMs)
+    const linksEnded = await call(handleCreateFile, { owner: randomId(), size: MIB, recipients: [recipient()] })
+    const overDone = await call(handleCreateFile, { owner: randomId(), size: 1, recipients: [recipient()] })
+
+    expect(declared.status).toBe(201)
+    expect(whileUploading).toMatchObject({ status: 503, body: { error: "storage_full" } })
+    expect(linksEnded.status).toBe(201)
+    expect(overDone).toMatchObject({ status: 503, body: { error: "storage_full" } })
+  })
+
+  it("counts a file again for the hour of the new upload links done gives it", async () => {
+    vi.stubEnv("HUDDLE_MAX_BUCKET_MB", "3")
+    const sent = await createdFile(2 * MIB)
+
+    advanceClock(LIMITS.fileLinkMs)
+    const incomplete = await call(handleFileDone, { owner: sent.owner, file: sent.file })
+    const over = await call(handleCreateFile, { owner: randomId(), size: 2 * MIB, recipients: [recipient()] })
+
+    expect(incomplete).toMatchObject({ status: 409, body: { error: "incomplete", missing: [0, 1] } })
+    expect(over).toMatchObject({ status: 503, body: { error: "storage_full" } })
+  })
+
+  it("counts none of the amounts for a file refused while the server has no bucket", async () => {
+    const ip = randomIp()
+    const size = 150 * MIB
+    vi.stubEnv("HUDDLE_BUCKET", "")
+    for (let i = 0; i <= Math.floor((2 * GIB) / size); i++) {
+      expect((await call(handleCreateFile, { owner: randomId(), size, recipients: [recipient()] }, { ip })).status).toBe(503)
+    }
+    useFakeBucket()
+
+    const created = await call(handleCreateFile, { owner: randomId(), size, recipients: [recipient()] }, { ip })
+
+    expect(created.status).toBe(201)
   })
 
   it("refuses new files once the songs kept reach HUDDLE_MAX_BUCKET_MB", async () => {

@@ -82,6 +82,22 @@ describe("deleteExpiredRows for song files", () => {
     expect(sent.file).toMatch(/^[A-Za-z0-9_-]{22}$/)
   })
 
+  it("keeps a file not done in the bucket guard past its links' hour while it holds a part, and not one that holds none", async () => {
+    useFakeBucket()
+    vi.stubEnv("HUDDLE_MAX_BUCKET_MB", "1")
+    await uploadedFile()
+    const declared = await call(handleCreateFile, { owner: randomId(), size: MIB - 10, recipients: [{ mailbox: randomId(), token: randomId() }] })
+
+    advanceClock(LIMITS.fileLinkMs + LIMITS.cleanupEveryMs)
+    await deleteExpiredRows(new Date())
+    const fits = await call(handleCreateFile, { owner: randomId(), size: MIB - 10, recipients: [{ mailbox: randomId(), token: randomId() }] })
+    const over = await call(handleCreateFile, { owner: randomId(), size: 1, recipients: [{ mailbox: randomId(), token: randomId() }] })
+
+    expect(declared.status).toBe(201)
+    expect(fits.status).toBe(201)
+    expect(over).toMatchObject({ status: 503, body: { error: "storage_full" } })
+  })
+
   it("deletes a part an upload link still put after its owner deleted the file", async () => {
     const bucket = useFakeBucket()
     const sent = await uploadedFile()
