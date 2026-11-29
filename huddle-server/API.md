@@ -180,8 +180,8 @@ album or playlist lists before sealing.
 
 `201 {"id": "1734", "sentAt": 1763820000000, "expiresAt": 1766412000000}`. Keep `id` and `mailbox` for "Undo".
 Errors: `400`, `409 mailbox_full`, `413 too_large`, `429` (240 sends per hour into one mailbox, and counted apart
-1,200 nows, 1,200 Camp states and 600 signals; 64 MiB of data per hour and 640 MiB per day per IP), `503
-storage_full`. Each send wakes the reads held on that mailbox (see `wait` below) and the sockets watching it.
+1,200 nows, 1,200 Camp states and 600 signals; 64 MiB of data per hour and 640 MiB per day per IP, and of that
+10 MiB of cards and profiles per day per IP), `503 storage_full`. Each send wakes the reads held on that mailbox (see `wait` below) and the sockets watching it.
 
 `wake` (optional) wakes the friend's phone through Firebase, once the message is stored: see "Wake-ups".
 
@@ -432,10 +432,11 @@ song's bytes before sealing, 1 to 157,286,400 (150 MiB). `recipients`: 1 to 9, e
 
 `file` is 16 random bytes the server made, base64url. `urls` has one link per part, in order. Errors: `400`, `409
 file_exists`, `413 too_large` (over 150 MiB), `429` (120 files per hour per IP; 2 GiB of songs per day into one
-mailbox; 10 GiB per day per IP), `503 storage_full` (the bucket guard), `503 files_unavailable`.
+mailbox; 2 GiB per hour and 10 GiB per day per IP), `503 storage_full` (the bucket guard), `503 files_unavailable`.
 
-The daily amounts count `size`. A file to 3 friends counts once in each of their 3 mailboxes, and once for the IP.
-A file refused for one mailbox counts in none. A mailbox is one direction, A to B: "2 GiB a day per friend" is what
+The amounts count `size`. A file to 3 friends counts once in each of their 3 mailboxes, and once for the IP.
+A file refused for one mailbox counts in none, and so does one refused as `file_exists` or never made. The bucket
+guard counts a file once `done` succeeded, and before that only for the hour its first upload links work. A mailbox is one direction, A to B: "2 GiB a day per friend" is what
 one phone sends one friend, as the server knows no person.
 
 ### `POST /api/v1/files/done`
@@ -570,14 +571,15 @@ hour and 369 MiB in a heavy day (8 hours of music). A song skipped within 5 s se
 | `invites/create`, per IP | 60 per hour |
 | `invites/accept`, per IP | 60 per hour |
 | Data sent (`messages/send` plus `invites/accept`), per IP | 64 MiB per hour, and 640 MiB per day |
+| Cards and profiles sent, per IP, counted apart too | 10 MiB per day |
 | Sends into one mailbox | 240 per hour, and counted apart 1,200 nows, 1,200 Camp states and 600 signals per hour |
 | Sockets (`/ws`) | See "Socket limits" |
 | Wake-ups (`wake`) | 120 per hour per token, 600 per hour per IP; past either, `wake: "failed"` and the message is still sent |
 | Storage guard (all messages and invites) | 1 GiB by default (`HUDDLE_MAX_STORE_MB`); writes get `503 storage_full` above it |
 | Song file | 150 MiB before sealing; 9 recipients; kept 3 days at most; links work 1 hour |
-| Song files, per IP | `files/create` 120 per hour, `files/download` 600 per hour, 10 GiB of songs per day |
+| Song files, per IP | `files/create` 120 per hour, `files/download` 600 per hour, 2 GiB of songs per hour and 10 GiB per day |
 | Song files into one mailbox | 2 GiB per day |
-| Bucket guard (song files kept) | 20 GiB by default (`HUDDLE_MAX_BUCKET_MB`); `files/create` gets `503 storage_full` above it |
+| Bucket guard (song files kept) | 20 GiB by default (`HUDDLE_MAX_BUCKET_MB`); `files/create` gets `503 storage_full` above it. A file counts once done, and before that only for the hour after `files/create` |
 
 Rate limits are counted in the server's memory (one Railway replica), in fixed windows, and reset on a redeploy.
 "Per IP" is the address Railway's edge reports; an IPv6 address counts by its /64 network.
