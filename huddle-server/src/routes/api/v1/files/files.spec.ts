@@ -256,6 +256,32 @@ describe("POST /api/v1/files/create", () => {
     expect(overDone).toMatchObject({ status: 503, body: { error: "storage_full" } })
   })
 
+  it("counts a file again for the hour of the new upload links done gives it", async () => {
+    vi.stubEnv("HUDDLE_MAX_BUCKET_MB", "3")
+    const sent = await createdFile(2 * MIB)
+
+    advanceClock(LIMITS.fileLinkMs)
+    const incomplete = await call(handleFileDone, { owner: sent.owner, file: sent.file })
+    const over = await call(handleCreateFile, { owner: randomId(), size: 2 * MIB, recipients: [recipient()] })
+
+    expect(incomplete).toMatchObject({ status: 409, body: { error: "incomplete", missing: [0, 1] } })
+    expect(over).toMatchObject({ status: 503, body: { error: "storage_full" } })
+  })
+
+  it("counts none of the amounts for a file refused while the server has no bucket", async () => {
+    const ip = randomIp()
+    const size = 150 * MIB
+    vi.stubEnv("HUDDLE_BUCKET", "")
+    for (let i = 0; i <= Math.floor((2 * GIB) / size); i++) {
+      expect((await call(handleCreateFile, { owner: randomId(), size, recipients: [recipient()] }, { ip })).status).toBe(503)
+    }
+    useFakeBucket()
+
+    const created = await call(handleCreateFile, { owner: randomId(), size, recipients: [recipient()] }, { ip })
+
+    expect(created.status).toBe(201)
+  })
+
   it("refuses new files once the songs kept reach HUDDLE_MAX_BUCKET_MB", async () => {
     vi.stubEnv("HUDDLE_MAX_BUCKET_MB", "300")
 

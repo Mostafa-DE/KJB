@@ -318,6 +318,21 @@ describe("POST /api/v1/messages/send", () => {
     expect(nextDay.status).toBe(201)
   })
 
+  it("counts no card a full mailbox refused in the address's 10 MiB a day, as the phone tries it again at each sync", async () => {
+    const ip = randomIp()
+    const full = randomId()
+    for (let i = 0; i < LIMITS.mailboxBytes / LIMITS.dataBytes.card; i++) await send(full, "card", sealed(LIMITS.dataBytes.card))
+    const answers = []
+    for (let i = 0; i <= (10 * MIB) / LIMITS.dataBytes.card; i++) {
+      answers.push((await call(handleSendMessage, { mailbox: full, kind: "card", data: sealed(LIMITS.dataBytes.card) }, { ip })).status)
+    }
+
+    const other = await call(handleSendMessage, { mailbox: randomId(), kind: "card", data: sealed(LIMITS.dataBytes.card) }, { ip })
+
+    expect(answers).toEqual(Array(answers.length).fill(409))
+    expect(other.status).toBe(201)
+  })
+
   it("allows 64 MiB of data an hour from one address", async () => {
     const ip = randomIp()
     // All but two cards' worth of the hour spent already, as some 5,000 earlier nows with covers would have.
