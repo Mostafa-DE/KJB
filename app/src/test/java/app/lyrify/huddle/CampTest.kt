@@ -756,6 +756,22 @@ class CampTest {
     }
 
     @Test
+    fun `a song file that comes after this phone left the Camp, or after it ended, is not fetched`() = runTest {
+        // Grok review of fx14: the Camp's id stays after Leave and End, so a late card downloaded a whole song nothing deletes.
+        val net = camped(members = listOf("kit", "aya"))
+        val file = SongFile("h-lantern", "flac", "f".repeat(22), "files.example", 30_000_000, 30, 1, campId = camp(net))
+        net["kit"].camp.leave()
+        runCurrent()
+        net["kit"].camp.received(friendOf("wren"), share(file))
+        net["wren"].camp.end()
+        runCurrent()
+        assertEquals(CampPhase.ENDED, net["aya"].view.phase)
+        net["aya"].camp.received(friendOf("wren"), share(file))
+        assertTrue(net["kit"].files.fetched.isEmpty())
+        assertTrue(net["aya"].files.fetched.isEmpty())
+    }
+
+    @Test
     fun `a Camp started with Friends can keep the songs off says so in every state, also once it is handed over`() = runTest {
         val net = camped(members = listOf("kit", "aya"), settings = CampSettings(membersKeep = false))
         assertFalse(net["wren"].view.state!!.membersKeep)
