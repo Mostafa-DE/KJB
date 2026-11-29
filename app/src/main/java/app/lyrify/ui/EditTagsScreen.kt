@@ -394,7 +394,8 @@ private fun Changes(plans: List<SongPlan>, lines: List<ChangeLine>) {
 }
 
 /**
- * One field: its label above, "Keep as is" while the songs do not share it, its problem under it. While it is typed in,
+ * One field: its label above, "Keep as is" while the songs do not share it, its problem under it, and Reset to original
+ * while it differs from where it began (a field the songs do not share goes back to Keep as is). While it is typed in,
  * the library's values that match ([suggestions], for the fields whose values repeat) show in KJB's menu anchored to it,
  * over the fields below, so nothing moves as they come and go; a tap fills it with the caret after the value and the
  * keyboard up, and a tap outside closes the menu until the next key.
@@ -407,7 +408,7 @@ private fun TagInput(field: TagField, form: TagForm, problems: Map<TagField, Fie
     val length = if (number) NUMBER_LENGTH else TEXT_LENGTH
     val value = form.value(field)
     // The form keeps the text; this the caret and the keyboard's word in progress. A value set here (a suggestion, a
-    // text cut to length) starts with the caret at its end.
+    // text cut to length, a reset) starts with the caret at its end.
     var typed by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     val shown = if (typed.text == value) typed else TextFieldValue(value, TextRange(value.length))
     var focused by remember { mutableStateOf(false) }
@@ -427,6 +428,11 @@ private fun TagInput(field: TagField, form: TagForm, problems: Map<TagField, Fie
                 },
                 label = stringResource(field.label),
                 placeholder = if (field in form.mixed) stringResource(R.string.edit_keep_as_is) else null,
+                trailing = if (form.changed(field)) {
+                    { ChromeIconButton(R.drawable.ic_undo, stringResource(R.string.edit_reset), { onChange(form.start[field].orEmpty()) }, glass = false, size = 36.dp) }
+                } else {
+                    null
+                },
                 isError = problem != null,
                 keyboardOptions = if (number) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                 modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable).onFocusChanged { focused = it.isFocused },
