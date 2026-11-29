@@ -55,8 +55,8 @@ interface PlaybackYield {
 }
 
 /**
- * Songs KJB itself has open, by path: the tone preview, and KJB's own player's current song (milestone P1). One per
- * process ([TagsGraph.held]); a song held twice stays held until both let go.
+ * Songs KJB itself has open, by path, besides its player ([PlaybackYield]): the tone preview's. One per process
+ * ([TagsGraph.held]); a song held twice stays held until both let go.
  */
 class HeldPaths {
     private val counts = MutableStateFlow<Map<String, Int>>(emptyMap())
@@ -87,14 +87,19 @@ class PhoneBusyFiles(
 ) : BusyFiles {
     override fun check(path: String): Busy {
         val playing = sessions() ?: return Busy.UNKNOWN
-        return if (path in playing || path in held || path in ai) Busy.IN_USE else Busy.FREE
+        return when {
+            path in playing || path in held || path in ai -> Busy.IN_USE
+            path in player() -> Busy.IN_USE_BY_KJB
+            else -> Busy.FREE
+        }
     }
 }
 
 /**
- * The files behind the current item of every media session on the phone, KJB's own included, playing or paused: each
- * file [TrackResolver] says the item may be. Null when the sessions can't be listed: that needs notification access,
- * and without it nothing is written. An item that names no file on the phone (a stream) adds none. Blocking.
+ * The files behind the current item of every other app's media session on the phone, playing or paused: each file
+ * [TrackResolver] says the item may be. KJB's own session is left out: its player says exactly which songs it has open
+ * ([PlaybackYield.holding]). Null when the sessions can't be listed: that needs notification access, and without it
+ * nothing is written. An item that names no file on the phone (a stream) adds none. Blocking.
  */
 fun sessionFiles(context: Context, resolver: TrackResolver): Set<String>? {
     val manager = context.getSystemService(MediaSessionManager::class.java) ?: return null
@@ -103,7 +108,7 @@ fun sessionFiles(context: Context, resolver: TrackResolver): Set<String>? {
     } catch (_: SecurityException) {
         return null // safe: null is "unknown" here, never "none": the writer then writes nothing (NOT_TRIED)
     }
-    return controllers.flatMapTo(mutableSetOf()) { controller ->
+    return controllers.filter { it.packageName != context.packageName }.flatMapTo(mutableSetOf()) { controller ->
         val metadata = controller.metadata ?: return@flatMapTo emptyList()
         val title = metadata.getString(MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() } ?: return@flatMapTo emptyList()
         val track = SessionTrack(

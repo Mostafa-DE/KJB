@@ -55,8 +55,8 @@ sealed interface Edit {
     data class Replace(val at: Int, val item: Projected) : Edit
 
     /**
-     * The songs side by side from [at] are [items] again, the same songs from the same files with new details (a cover
-     * Covers & tags changed): the player takes them in place, and the song playing goes on undisturbed.
+     * The songs side by side from [at] are [items] again, the same songs from the same files with new details (new tags,
+     * a new cover): the player takes them in place, and the song playing goes on undisturbed.
      */
     data class Refresh(val at: Int, val items: List<Projected>) : Edit
 }
@@ -208,12 +208,13 @@ fun plan(from: List<Long>, to: List<Projected>, playing: Long?, paths: Map<Long,
 }
 
 /**
- * The songs of [to] whose cover changed since the player was handed them ([before] and [now]: each song's cover version
- * then and now, by uid, 0 left out), handed again as runs of songs side by side ([Edit.Refresh]) at their places in [to],
- * once [planned] is applied: a song [planned] brings in or replaces is handed with its cover as it is now. More runs than
- * fit in [MAX_EDITS] beside [planned] are one run, from the first to the last, the songs between taken as they are.
+ * The songs of [to] whose tags or cover changed since the player was handed them ([before] and [now]: each song as the
+ * library read it and its cover version, then and now, by uid), handed again as runs of songs side by side
+ * ([Edit.Refresh]) at their places in [to], once [planned] is applied: a song [planned] brings in or replaces is handed
+ * as it is now. More runs than fit in [MAX_EDITS] beside [planned] are one run, from the first to the last, the songs
+ * between taken as they are.
  */
-fun refreshes(to: List<Projected>, before: Map<Long, Int>, now: Map<Long, Int>, planned: List<Edit>): List<Edit.Refresh> {
+fun refreshes(to: List<Projected>, before: Map<Long, Pair<Song, Int>>, now: Map<Long, Pair<Song, Int>>, planned: List<Edit>): List<Edit.Refresh> {
     if (before.isEmpty() && now.isEmpty()) return emptyList()
     val fresh = planned.flatMapTo(HashSet()) { edit ->
         when (edit) {
@@ -260,10 +261,10 @@ interface PlayerPort {
 /**
  * Applies the queue model to the player ([sync] on every change of the book or the library): another queue is loaded at
  * its place; a change to the queue playing reaches the player as a few edits ([plan]), however large, so the song
- * playing never stops; a song whose file moved is replaced with its new path ([Edit.Replace]), and one whose cover
- * changed ([coverVersion]: its version in this process, by path) is handed again in place ([refreshes]); a jump in the
- * book ([QueueBook.jumps]) moves the player to the current song at its position. The player moving on by itself comes
- * back through [QueueBook.at], which leaves the player as it is.
+ * playing never stops; a song whose file moved is replaced with its new path ([Edit.Replace]), and one whose tags (an
+ * edit's new title) or cover ([coverVersion]: its version in this process, by path) changed is handed again in place
+ * ([refreshes]); a jump in the book ([QueueBook.jumps]) moves the player to the current song at its position. The player
+ * moving on by itself comes back through [QueueBook.at], which leaves the player as it is.
  *
  * The song playing that leaves (Remove from queue, the trash, a controller's remove, its file gone from the phone) is
  * never taken from under the player: it moves to the queue's song first, and only then the songs change. Media3 goes on
@@ -284,8 +285,8 @@ class QueueBridge(
     /** The path the player was handed for each song it holds, by uid. */
     private var paths: Map<Long, String> = emptyMap()
 
-    /** The cover version the player was handed for each song it holds, by uid; 0 left out. */
-    private var versions: Map<Long, Int> = emptyMap()
+    /** What the player was handed for each song it holds, by uid: the song as the library read it, and its cover version. */
+    private var handed: Map<Long, Pair<Song, Int>> = emptyMap()
 
     fun sync(book: QueueBook, find: (SongRef) -> Song?) {
         val queue = book.current
@@ -293,12 +294,12 @@ class QueueBridge(
             if (loadedId != null || port.loaded.isNotEmpty()) port.load(emptyList(), -1, 0)
             loadedId = null
             paths = emptyMap()
-            versions = emptyMap()
+            handed = emptyMap()
             return
         }
         val projected = projection(queue, find)
         // Read before any song is handed over: a cover changed meanwhile is handed again at the next sync.
-        val covers = coversOf(projected)
+        val now = projected.associate { it.uid to (it.song to coverVersion(it.song.path)) }
         val start = startOf(queue, projected)
         val position = if (start >= 0 && projected[start].uid == queue.current?.uid) queue.positionMs else 0
         if (queue.id != loadedId) {
@@ -306,7 +307,7 @@ class QueueBridge(
             loadedId = queue.id
             jumps = book.jumps
             paths = projected.associate { it.uid to it.song.path }
-            versions = covers
+            handed = now
             return
         }
         val jumped = book.jumps != jumps
@@ -320,7 +321,7 @@ class QueueBridge(
             val at = projected.getOrNull(start)?.let { port.loaded.indexOf(it.uid) } ?: -1
             if (at < 0) {
                 paths = projected.associate { it.uid to it.song.path }
-                versions = covers
+                handed = now
                 port.load(projected, start, position)
                 return
             }
@@ -330,18 +331,14 @@ class QueueBridge(
         paths = projected.associate { it.uid to it.song.path }
         if (plan == null) {
             port.load(projected, start, position)
-            versions = covers
+            handed = now
             return
         }
-        val edits = plan + refreshes(projected, versions, covers, plan)
-        versions = covers
+        val edits = plan + refreshes(projected, handed, now, plan)
+        handed = now
         if (edits.isNotEmpty()) port.applyAll(edits)
         if (jumped && !leaves && start >= 0) port.seek(start, position)
     }
-
-    /** The cover version of each of [projected] that is not 0, by uid. */
-    private fun coversOf(projected: List<Projected>): Map<Long, Int> =
-        projected.mapNotNull { item -> coverVersion(item.song.path).takeIf { it != 0 }?.let { item.uid to it } }.toMap()
 }
 
 /**
