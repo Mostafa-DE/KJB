@@ -443,7 +443,6 @@
     <string name="camp_queue_host">Shared by everyone in the Camp. %1$s controls it.</string>
     <string name="camp_added_by">Added by %1$s</string>
     <string name="camp_play_row">Play %1$s now</string>
-    <string name="camp_move_up">Move %1$s up</string>
     <string name="camp_take_out">Take %1$s out</string>
     <!-- A member's Next while only the host controls. -->
     <string name="camp_controls_title">%1$s controls this Camp</string>

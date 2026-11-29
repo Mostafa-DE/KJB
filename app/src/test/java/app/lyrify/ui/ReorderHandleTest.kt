@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.content.ComponentName
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -16,7 +17,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -31,17 +36,26 @@ import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
 import app.lyrify.R
 import app.lyrify.data.LedgerState
+import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampSong
+import app.lyrify.huddle.CampView
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.Message
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.arranged
+import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
@@ -49,6 +63,8 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -225,6 +241,174 @@ class ReorderHandleTest {
         compose.waitForIdle()
     }
 
+    // The Camp queue (v4.3, the owner: "this should be draggable like the regular queue list")
+
+    @Test
+    fun theCampQueueGivesTheHostAHandleOnEachNextSongInPlaceOfTheUpArrowAndAOneLineTitle() {
+        campQueue(host = true)
+        // The song playing stays first: it has no handle.
+        handle("Lantern Moss 1.mp3").assertDoesNotExist()
+        for (title in listOf("Lantern Moss 2.mp3", "Lantern Moss 3.mp3", LONG)) {
+            val handle = handle(title).getUnclippedBoundsInRoot()
+            assertEquals(48.dp, handle.width)
+            assertTrue("$title: ${handle.right} ${compose.onNodeWithText(title).getUnclippedBoundsInRoot().left}", handle.right <= compose.onNodeWithText(title).getUnclippedBoundsInRoot().left)
+            compose.onNodeWithContentDescription("Move $title up").assertDoesNotExist()
+        }
+        // The title has its room back: one line, cut at its end, as on the queue's rows.
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(LONG, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+        assertEquals(1, results.single().lineCount)
+    }
+
+    @Test
+    fun aCampMemberSeesTheCampQueueInTheHostsOrderWithNoHandleAndNoControls() {
+        campQueue(host = false, next = listOf(3, 2, 4))
+        assertTrue(compose.onAllNodes(hasContentDescriptionPrefix("Move ")).fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_take_out, "Lantern Moss 2")).assertDoesNotExist()
+        val tops = listOf("Lantern Moss 1", "Lantern Moss 3", "Lantern Moss 2", "Lantern Moss 4").map { compose.onNodeWithText(it).getUnclippedBoundsInRoot().top }
+        assertEquals(tops.sorted(), tops)
+    }
+
+    @Test
+    fun aDragOnTheCampQueuesHandleMovesTheSongInTheHostsQueueAtOnce() {
+        val before = campQueue(host = true)
+        handle("Lantern Moss 2.mp3").performTouchInput {
+            down(center)
+            repeat(25) { moveBy(Offset(0f, CAMP_ROW.toPx() / 10)) }
+            up()
+        }
+        settle()
+        assertEquals(before.items.map { it.uid }.toMutableList().apply { add(3, removeAt(1)) }, uids())
+        assertEquals(0, book().index)
+    }
+
+    @Test
+    fun theCampQueuesSongPlayingNeverMovesAndNoSongGoesAboveIt() {
+        val before = campQueue(host = true)
+        // Lantern Moss 3 dragged four rows up stops under the song playing.
+        handle("Lantern Moss 3.mp3").performTouchInput {
+            down(center)
+            repeat(40) { moveBy(Offset(0f, -CAMP_ROW.toPx() / 10)) }
+            up()
+        }
+        settle()
+        assertEquals(before.items.map { it.uid }.toMutableList().apply { add(1, removeAt(2)) }, uids())
+        assertEquals(0, book().index)
+        assertEquals(before.items[0].uid, book().current?.uid)
+    }
+
+    @Test
+    fun aDragDownOnACampQueueRowsWordsStillDragsTheSheetAndMovesNoSong() {
+        val before = campQueue(host = true)
+        val title = { compose.onNodeWithText(compose.activity.getString(R.string.camp_queue_title)).getUnclippedBoundsInRoot().top }
+        val top = title()
+        compose.onNodeWithText("Lantern Moss 3.mp3").performTouchInput {
+            down(center)
+            repeat(8) { moveBy(Offset(0f, CAMP_ROW.toPx() / 10)) }
+        }
+        compose.waitForIdle()
+        assertTrue("the sheet follows the finger: ${title()} after $top", title() > top)
+        compose.onNodeWithText("Lantern Moss 3.mp3").performTouchInput { up() }
+        settle()
+        assertEquals(before.items.map { it.uid }, uids())
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun talkBackMovesACampQueueSongUpAndDownUnderTheSongPlaying() {
+        val before = campQueue(host = true)
+        handle("Lantern Moss 2.mp3").onParent().performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.queue_move_down))
+        settle()
+        assertEquals(before.items.map { it.uid }.toMutableList().apply { add(2, removeAt(1)) }, uids())
+        // The first next song has no Move up: above it is the song playing.
+        val actions = handle("Lantern Moss 3.mp3").onParent().fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).orEmpty().map { it.label }
+        assertEquals(listOf(compose.activity.getString(R.string.queue_move_down)), actions)
+        handle("Lantern Moss 2.mp3").onParent().performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.queue_move_up))
+        settle()
+        assertEquals(before.items.map { it.uid }, uids())
+    }
+
+    @Test
+    fun aSongThatComesToPlayDuringACampQueueDragStaysPlayingAndTheHeldSongStaysUnderIt() {
+        val before = campQueue(host = true)
+        // Lantern Moss 3 held and moved a row and a half down; meanwhile Lantern Moss 2 comes to play.
+        handle("Lantern Moss 3.mp3").performTouchInput {
+            down(center)
+            repeat(15) { moveBy(Offset(0f, CAMP_ROW.toPx() / 10)) }
+        }
+        compose.runOnUiThread { PlayerGraph.connection(compose.activity).jump(before.id, 1) }
+        compose.waitForIdle()
+        // Dragged four rows up, it stops under the song playing now, and lands there: where it was.
+        handle("Lantern Moss 3.mp3").performTouchInput {
+            repeat(40) { moveBy(Offset(0f, -CAMP_ROW.toPx() / 10)) }
+            up()
+        }
+        settle()
+        assertEquals(before.items.map { it.uid }, uids())
+        assertEquals(before.items[1].uid, book().current?.uid)
+    }
+
+    @Test
+    fun aCampQueueTakeOutDuringADragAndAPlayAfterItActOnTheirOwnSongs() {
+        val before = campQueue(host = true)
+        val density = compose.activity.resources.displayMetrics.density
+        // Fingers placed from the sheet's title, which stays where it is.
+        val title = compose.onNodeWithText(compose.activity.getString(R.string.camp_queue_title)).getUnclippedBoundsInRoot()
+        fun from(bounds: androidx.compose.ui.unit.DpRect) = Offset(((bounds.left + bounds.right) / 2 - title.left).value * density, ((bounds.top + bounds.bottom) / 2 - title.top).value * density)
+        val grip = from(handle("Lantern Moss 3.mp3").getUnclippedBoundsInRoot())
+        val out = from(compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_take_out, "Lantern Moss 2.mp3")).getUnclippedBoundsInRoot())
+        compose.onNodeWithText(compose.activity.getString(R.string.camp_queue_title)).performTouchInput {
+            // Lantern Moss 3 held a row and a half down (shown under Lantern Moss 4), and another finger takes Lantern Moss 2,
+            // above it, out: every place under it moves up one.
+            down(0, grip)
+            repeat(15) { moveBy(0, Offset(0f, CAMP_ROW.toPx() / 10)) }
+            down(1, out)
+            up(1)
+            up(0)
+        }
+        settle()
+        // Lantern Moss 3 lands under Lantern Moss 4, not a place too far (the places it was lifted from).
+        val order = before.items.map { it.uid }.toMutableList().apply { add(3, removeAt(2)) } - before.items[1].uid
+        assertEquals(order, uids())
+        // A tap on a row after the drag plays that song.
+        compose.onNodeWithText("Lantern Moss 5.mp3").performClick()
+        settle()
+        assertEquals(before.items[4].uid, book().current?.uid)
+    }
+
+    private fun hasContentDescriptionPrefix(prefix: String) = SemanticsMatcher("starts with $prefix") { node -> node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.startsWith(prefix) } }
+
+    /**
+     * The Camp queue sheet ([CampSheetsHost]): for the [host], its own queue of made-up songs playing from the first (one
+     * with a long name); for a member, the Camp's state with the first song playing and the songs at [next] after it.
+     */
+    private fun campQueue(host: Boolean, next: List<Int> = listOf(2, 3, 4)): Queue {
+        val names = listOf("Lantern Moss 1", "Lantern Moss 2", "Lantern Moss 3", "Lantern Moss 4", "Lantern Moss 5", LONG.removeSuffix(".mp3"))
+        // A tap plays the song through the player's service, which Robolectric cannot run: the queue shows it.
+        shadowOf(compose.activity.application).declareComponentUnbindable(ComponentName(compose.activity, PlaybackService::class.java))
+        val core = PlayerGraph.core(compose.activity)
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+        compose.runOnUiThread { core.change { QueueBook().play(names.map { SongRef("/storage/emulated/0/Music/KJB test/Made up/$it.mp3") }, 0, source, now = 1).book } }
+        val card = { at: Int -> CardSong(names[at - 1], "Made-up Band", null, 600_000) }
+        val state = Message.CampState("s1", 0, "camp-1", 1, System.currentTimeMillis(), 0, true, card(1), "h-1", next = next.map { CampSong(card(it), "h-$it") })
+        camp(if (host) CampView(CampPhase.HOSTING, "camp-1", null, "Wren", state, ownQueue = true) else CampView(CampPhase.LISTENING, "camp-1", "f-wren", "Wren", state))
+        compose.setContent { Shell { CampSheetsHost(CampSheet.Queue) {} } }
+        compose.waitForIdle()
+        settle()
+        return book()
+    }
+
+    /** The app's Camp as this phone sees it, set as its own changes set it (CampPlayerLayoutTest's). */
+    @Suppress("UNCHECKED_CAST")
+    private fun camp(view: CampView) {
+        (Camp::class.java.getDeclaredField("_view").apply { isAccessible = true }.get(HuddleGraph.camp(compose.activity)) as MutableStateFlow<CampView>).value = view
+        compose.waitForIdle()
+    }
+
+    /** The Camp lives on past the test: each one ends out of it. */
+    @After
+    fun outOfTheCamp() = camp(CampView())
+
     // A custom order's song rows: a playlist's and Favourites'
 
     private val lantern = made("01 Paper Lantern", "Paper Lantern")
@@ -394,5 +578,11 @@ class ReorderHandleTest {
         /** A queue row's and a song row's height at font 1.0 (QueueScreens' ROW, SongRow's 64 dp). */
         val QUEUE_ROW: Dp = 60.dp
         val SONG_ROW: Dp = 64.dp
+
+        /** A Camp queue row's height at font 1.0 (its 60 dp, as a queue row's). */
+        val CAMP_ROW: Dp = 60.dp
+
+        /** A made-up song whose name is longer than a row. */
+        const val LONG = "A Made-up Song Whose Title Runs On and On Past the Row.mp3"
     }
 }

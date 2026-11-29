@@ -90,6 +90,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollDispatcher
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
@@ -444,12 +445,12 @@ private fun SheetWindow(onDismiss: () -> Unit, content: @Composable ColumnScope.
 @Composable
 private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?, spacing: Dp, padding: Dp, scroll: ScrollState, content: @Composable ColumnScope.() -> Unit) {
     val sheet = remember { NestedScrollDispatcher() }
-    Column(Modifier.weight(1f, fill = false).nestedScroll(NoNestedScroll, sheet).dragDownCloses(sheet) { scroll.value == 0 }) {
+    val kept = remember { mutableSetOf<PointerId>() }
+    Column(Modifier.weight(1f, fill = false).nestedScroll(NoNestedScroll, sheet).dragDownCloses(sheet, kept) { scroll.value == 0 }) {
         Column(
             Modifier.weight(1f, fill = false).verticalScroll(scroll).padding(start = padding, end = padding, top = 2.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(spacing),
-            content = content,
-        )
+        ) { CompositionLocalProvider(LocalSheetFingers provides kept) { content() } }
         ToastSlot(Modifier.padding(horizontal = 12.dp), padding = PaddingValues(bottom = 8.dp))
         if (footer != null) {
             Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = footer)
@@ -461,10 +462,12 @@ private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?,
  * A drag down on a sheet's content, its cover, rows and buttons included, while the content is scrolled to its top
  * ([atTop]): taken before anything in the content can claim it ([sheetDrag]), it is handed to the sheet as a scrolling
  * list hands its overscroll ([sheet] dispatches it to the sheet's own nested scroll), so the sheet follows the finger,
- * and the fling at the lift settles it back or closes it. Taps, and drags up or sideways, stay the content's.
+ * and the fling at the lift settles it back or closes it. Taps, and drags up or sideways, stay the content's, and so does
+ * a finger the content [kept] as it landed ([LocalSheetFingers]).
  */
-private fun Modifier.dragDownCloses(sheet: NestedScrollDispatcher, atTop: () -> Boolean): Modifier = pointerInput(sheet) {
+private fun Modifier.dragDownCloses(sheet: NestedScrollDispatcher, kept: MutableSet<PointerId>, atTop: () -> Boolean): Modifier = pointerInput(sheet) {
     awaitEachGesture {
+        kept.clear()
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         if (!atTop()) return@awaitEachGesture
         // Tracked from each change's own movement, not its place: the sheet, and this content with it, follows the finger.
@@ -480,7 +483,7 @@ private fun Modifier.dragDownCloses(sheet: NestedScrollDispatcher, atTop: () -> 
             if (taken) {
                 sheet.dispatchPostScroll(Offset.Zero, Offset(0f, delta.y), NestedScrollSource.UserInput)
             } else {
-                if (change.isConsumed) return@awaitEachGesture
+                if (change.isConsumed || down.id in kept) return@awaitEachGesture
                 moved += delta
                 when (sheetDrag(moved, slop, atTop())) {
                     SheetDrag.WAIT -> continue
@@ -501,6 +504,13 @@ private fun Modifier.dragDownCloses(sheet: NestedScrollDispatcher, atTop: () -> 
         }
     }
 }
+
+/**
+ * The fingers a sheet's content keeps from the sheet's drag down ([dragDownCloses]), each added as it lands (in the
+ * first pass, which the sheet sees first): a reorder handle's ([QueueHandle]), so a drag down on it moves its song, not
+ * the sheet. Null outside a sheet.
+ */
+internal val LocalSheetFingers = staticCompositionLocalOf<MutableSet<PointerId>?> { null }
 
 /** A nested scroll node that consumes nothing: the sheet's drag only dispatches through it. */
 private val NoNestedScroll = object : NestedScrollConnection {}

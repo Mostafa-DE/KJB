@@ -920,6 +920,25 @@ class CampTest {
     }
 
     @Test
+    fun `the host's new order of its Camp queue reaches every member in the state 4_2_0 already reads, and each shows that order`() = runTest {
+        // v4.3 cq1: a drag in the host's Camp queue moves the song in its own queue, whose next songs the state lists.
+        val net = camped()
+        val host = net["wren"]
+        val tin = CampSong(lantern, "h-tin")
+        host.player.now = playing.copy(next = listOf(CampSong(bell, "h-bell"), CampSong(ferry, "h-ferry"), tin))
+        host.camp.changed()
+        advanceTimeBy(200)
+        host.player.now = playing.copy(next = listOf(tin, CampSong(bell, "h-bell"), CampSong(ferry, "h-ferry")))
+        host.camp.changed()
+        advanceTimeBy(200)
+        for (member in listOf("kit", "aya")) {
+            assertEquals(member, listOf("h-tin", "h-bell", "h-ferry"), net.states(member).last().next.map { it.hash })
+            assertEquals(member, listOf("h-tin", "h-bell", "h-ferry"), net[member].view.state!!.next.map { it.hash })
+            assertEquals("the song playing stays", "h-lantern", net[member].view.state!!.hash)
+        }
+    }
+
+    @Test
     fun `a member on their own music pauses and plays it as their own, and only Rejoin brings them back`() = runTest {
         val net = camped(members = listOf("kit"))
         val kit = net["kit"]

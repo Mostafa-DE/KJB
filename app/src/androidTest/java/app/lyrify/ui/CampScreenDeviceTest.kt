@@ -3,6 +3,7 @@ package app.lyrify.ui
 import android.content.res.Configuration
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -16,6 +17,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -34,6 +37,8 @@ import app.lyrify.R
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Friend
+import app.lyrify.library.SongRef
+import app.lyrify.player.QueueItem
 import app.lyrify.settings.CampSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -216,27 +221,38 @@ class CampScreenDeviceTest {
     }
 
     @Test
-    fun theCampQueueSaysWhoAddedEachSongAndGivesTheHostPlayNowMoveUpAndTakeOut() {
+    fun theCampQueueSaysWhoAddedEachSongAndGivesTheHostAHandleATapToPlayNowAndTakeOut() {
+        val items = (1..3).map { QueueItem(it.toLong(), SongRef("/storage/emulated/0/Music/Made up/$it.mp3")) }
         val rows = listOf(
-            CampQueueRow(CardSong("Paper Lantern", "Glass Rooms", null, 214_000), "You", now = true, local = null),
-            CampQueueRow(CardSong("Copper Sky", "Kestrel", null, 187_000), "You", now = false, local = null),
-            CampQueueRow(CardSong("Harbour Bells", "Saltmarsh Choir", null, 233_000), "Aya", now = false, local = null),
+            CampQueueRow(CardSong("Paper Lantern", "Glass Rooms", null, 214_000), "You", now = true, local = null, item = items[0]),
+            CampQueueRow(CardSong("Copper Sky", "Kestrel", null, 187_000), "You", now = false, local = null, item = items[1]),
+            CampQueueRow(CardSong("Harbour Bells", "Saltmarsh Choir", null, 233_000), "Aya", now = false, local = null, item = items[2]),
         )
         val done = mutableListOf<String>()
         compose.setContent {
             Shell(1f) {
-                CampQueueSheet(rows, context.getString(R.string.camp_queue_you), onAdd = { done += "add" }, onPlay = { done += "play $it" }, onUp = { done += "up $it" }, onOut = { done += "out $it" }, onDismiss = {})
+                CampQueueSheet(
+                    rows,
+                    context.getString(R.string.camp_queue_you),
+                    onAdd = { done += "add" },
+                    onPlay = { done += "play ${it.uid}" },
+                    onOut = { done += "out ${it.uid}" },
+                    onMove = { item, by -> done += "move ${item.uid} $by" },
+                    reorder = remember { Reorder() },
+                    handle = { _, title, _ -> Box(Modifier.size(48.dp).semantics { contentDescription = "Move $title" }) },
+                    onDismiss = {},
+                )
             }
         }
         compose.onNodeWithText(context.getString(R.string.camp_added_by, "Aya") + " · Saltmarsh Choir").assertExists()
-        // The song playing has no controls; the first next one cannot move up.
-        compose.onNodeWithContentDescription(context.getString(R.string.camp_play_row, "Paper Lantern")).assertDoesNotExist()
-        compose.onNodeWithContentDescription(context.getString(R.string.camp_move_up, "Copper Sky")).assertDoesNotExist()
-        compose.onNodeWithContentDescription(context.getString(R.string.camp_play_row, "Harbour Bells")).performClick()
-        compose.onNodeWithContentDescription(context.getString(R.string.camp_move_up, "Harbour Bells")).performClick()
+        // The song playing has no handle and no controls; each next song starts with its handle.
+        compose.onNodeWithContentDescription("Move Paper Lantern").assertDoesNotExist()
+        compose.onNodeWithContentDescription(context.getString(R.string.camp_take_out, "Paper Lantern")).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Move Copper Sky").assertExists()
+        compose.onNodeWithText("Harbour Bells").performClick()
         compose.onNodeWithContentDescription(context.getString(R.string.camp_take_out, "Copper Sky")).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_add_song)).performClick()
-        compose.runOnIdle { assertEquals(listOf("play 2", "up 2", "out 1", "add"), done) }
+        compose.runOnIdle { assertEquals(listOf("play 3", "out 2", "add"), done) }
     }
 
     @Test
