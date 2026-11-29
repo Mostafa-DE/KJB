@@ -641,6 +641,7 @@ class SongFiles(
      */
     suspend fun start() {
         val now = clock()
+        // A book not written stops here: its parts stay, and what is under way goes on at the next start (fx17).
         val book = change { book ->
             book.copy(
                 sent = book.sent.filter { now - it.expiresAt < KEEP_MS }.map { if (it.expiresAt <= now) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList()) else it },
@@ -648,7 +649,7 @@ class SongFiles(
                 incoming = book.incoming.filter { now - it.at < KEEP_MS && !it.temporary }.map { if ((it.stage in UNDER_WAY || it.stage == FileStage.HELD) && it.file.expiresAt <= now) it.copy(stage = FileStage.EXPIRED) else it },
                 wants = book.wants.filter { now - it.at < KEEP_MS },
             )
-        }
+        } ?: return
         val live = book.incoming.filter { it.stage in UNDER_WAY }.mapTo(HashSet()) { it.fileId }
         withContext(Dispatchers.IO) {
             dir.listFiles().orEmpty().filter { it.name.substringBefore('.') !in live }.forEach { it.delete() }
@@ -706,7 +707,11 @@ class SongFiles(
             is FileMade.Made -> {
                 val mine = cards.filter { it.friendId in tokens }
                 val sent = SentFile(made.file, owner, HuddleCrypto.encode(key), hash, path, ext, size, modifiedAt, made.parts, made.expiresAt, song, tokens, waiting = mine.filter { it.campId == null })
-                change { it.copy(sent = it.sent + sent) }
+                // Not in the book, nothing would upload it: it goes from the server too, and the send did not go (fx17).
+                if (change { it.copy(sent = it.sent + sent) } == null) {
+                    server.deleteFile(owner, made.file)
+                    return SendAnswer.NO_ANSWER
+                }
                 links[made.file] = made.urls
                 // A Camp's card goes now: the member streams while the host uploads.
                 mine.filter { it.campId != null }.forEach { friends.send(it.friendId, cardOf(sent, it)) }
@@ -725,7 +730,8 @@ class SongFiles(
                 FileGrant.GRANTED -> {
                     val card = cards.first { it.friendId == friend.id }
                     val now = change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(tokens = it.tokens + (friend.id to token), waiting = if (it.done) it.waiting else it.waiting + card) else it }) }
-                    now.sent.first { it.fileId == sent.fileId }.takeIf { it.done }?.let { friends.send(friend.id, cardOf(it, card)) }
+                    // Not kept in the book: a new file for them, as for a friend the server could not grant (fx17).
+                    if (now == null) left += friend else now.sent.first { it.fileId == sent.fileId }.takeIf { it.done }?.let { friends.send(friend.id, cardOf(it, card)) }
                 }
                 // Ended on the server: a new file for all of them, the ones granted a moment ago too.
                 FileGrant.GONE -> {
@@ -1006,7 +1012,8 @@ class SongFiles(
             } ?: return FileStep.RETRY
             // The token stays till its ack went: the next run sends it again.
             val acked = entry.file.token?.let { server.ackFile(entry.fileId, it) } ?: true
-            change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(stage = FileStage.SAVED, saved = saved, got = arrival.records, file = it.file.copy(key = null, token = it.file.token.takeUnless { acked })) else it }) }
+            // Not written: the book stays as the disk has it, under way with its token, and the part stays for the next run (fx17).
+            change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(stage = FileStage.SAVED, saved = saved, got = arrival.records, file = it.file.copy(key = null, token = it.file.token.takeUnless { acked })) else it }) } ?: return FileStep.RETRY
             acked
         }
         // A reader still open keeps the part till it lets go; any new one reads the saved song.
@@ -1301,25 +1308,27 @@ class SongFiles(
 
     private suspend fun book(): FileBook = lock.withLock { loaded() }
 
-    /** Changes the book and writes it whole, aside then moved over; the flows see it at once. */
-    private suspend fun change(change: (FileBook) -> FileBook): FileBook = withContext(NonCancellable) {
+    /**
+     * Changes the book and writes it whole, aside then moved over; the flows see it once written. Null when it could not be
+     * written (a full disk): the book stays as the disk has it, never ahead of it, and the caller hears so (fx17).
+     */
+    private suspend fun change(change: (FileBook) -> FileBook): FileBook? = withContext(NonCancellable) {
         lock.withLock {
             val next = change(loaded())
-            if (next != kept) {
-                withContext(Dispatchers.IO) {
-                    val aside = File(book.path + ".new")
-                    try {
-                        book.parentFile?.mkdirs()
-                        aside.writeText(JSON.encodeToString(FileBook.serializer(), next))
-                        Files.move(aside.toPath(), book.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-                    } catch (e: IOException) {
-                        aside.delete()
-                        log("song files: not written (${e.javaClass.simpleName})")
-                    }
+            if (next == kept) return@withLock next
+            withContext(Dispatchers.IO) {
+                val aside = File(book.path + ".new")
+                try {
+                    book.parentFile?.mkdirs()
+                    aside.writeText(JSON.encodeToString(FileBook.serializer(), next))
+                    Files.move(aside.toPath(), book.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                    next.also(::show)
+                } catch (e: IOException) {
+                    aside.delete()
+                    log("song files: not written (${e.javaClass.simpleName})")
+                    null
                 }
-                show(next)
             }
-            next
         }
     }
 
