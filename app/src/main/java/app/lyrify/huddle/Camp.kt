@@ -777,7 +777,8 @@ class Camp(
         when (message) {
             is Message.CampState -> heard(friend, message)
             is Message.CampSignal -> signal(friend, message)
-            is Message.Share -> message.card.file?.takeIf { it.campId != null && it.campId == _view.value.campId }?.let { file ->
+            // Only while live: after Leave or End the Camp's id stays, and a late card would download a song nothing plays.
+            is Message.Share -> message.card.file?.takeIf { it.campId != null && it.campId == _view.value.campId && _view.value.phase in LIVE }?.let { file ->
                 // A member's song kept as the host lets it (known from its first state) and it answered (its last answer till
                 // then), else a temporary copy (fx14); a host keeps a member's song it lacks. Only on a disk with room: else
                 // it streams (fx12).

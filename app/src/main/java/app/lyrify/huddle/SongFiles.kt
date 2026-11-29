@@ -358,8 +358,9 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
     /** Whether a window has room for [record]: from where the player reads, [window] on. A file kept has room for all. */
     fun fits(record: Int): Boolean = keep || lock.withLock { record in cursor until cursor + window }
 
-    /** Record [record], opened. */
+    /** Record [record], opened; none once its part is deleted (a Camp's temporary copy let go mid-run, fx14). */
     fun put(record: Int, plain: ByteArray) = lock.withLock {
+        if (deleted) return@withLock
         if (keep) {
             if (!part.isFile) part.parentFile?.mkdirs()
             open().apply {
@@ -931,8 +932,9 @@ class SongFiles(
         if (entry.file.host !in hosts) return stage(fileId, FileStage.FAILED).let { FileStep.FAILED }
         val arrival = arrival(entry)
         return pulling.getOrPut(fileId) { Mutex() }.withLock {
-            // Another run finished it meanwhile.
-            book().incoming.firstOrNull { it.fileId == fileId }?.takeIf { it.stage !in UNDER_WAY }?.let { return@withLock if (it.stage == FileStage.SAVED) FileStep.DONE else FileStep.FAILED }
+            // Another run finished it meanwhile, or it is gone (a Camp's temporary copy once the Camp ended, fx14).
+            val now = book().incoming.firstOrNull { it.fileId == fileId } ?: return@withLock FileStep.FAILED
+            if (now.stage !in UNDER_WAY) return@withLock if (now.stage == FileStage.SAVED) FileStep.DONE else FileStep.FAILED
             // Room for the records still to come; the spare room covers the saved copy beside the part.
             if (!arrival.complete && !phone.room(entry.file.size - arrival.count.toLong() * FileSeal.RECORD_BYTES)) {
                 log("song file: no room on the disk")
@@ -941,7 +943,7 @@ class SongFiles(
                 return@withLock FileStep.FAILED
             }
             stage(fileId, FileStage.RECEIVING)
-            when (val end = pull(entry.file, arrival) { got -> progress(got, arrival.records); _incoming.update { it + (fileId to (it[fileId] ?: entry).copy(got = got)) } }) {
+            when (val end = pull(entry.file, arrival) { got -> progress(got, arrival.records); _incoming.update { all -> all[fileId]?.let { all + (fileId to it.copy(got = got)) } ?: all } }) {
                 Pulled.DONE -> finish(entry, arrival)
                 Pulled.RETRY -> FileStep.RETRY
                 Pulled.GONE, Pulled.BROKEN -> {
@@ -1225,15 +1227,18 @@ class SongFiles(
      */
     override fun ended() {
         streams.values.map { it.first.hash }.forEach(::played)
+        // After any landing or Save under way (Grok review): none is left half done in the folder.
         scope.launch {
-            book().incoming.filter { it.temporary }.forEach { entry ->
-                arrivals.remove(entry.fileId)?.let { arrival ->
-                    arrival.failed = true
-                    arrival.delete()
+            landing.withLock {
+                book().incoming.filter { it.temporary }.forEach { entry ->
+                    arrivals.remove(entry.fileId)?.let { arrival ->
+                        arrival.failed = true
+                        arrival.delete()
+                    }
                 }
+                change { book -> book.copy(incoming = book.incoming.filterNot { it.temporary }) }
+                withContext(Dispatchers.IO) { temporaryDir.listFiles().orEmpty().forEach { it.delete() } }
             }
-            change { book -> book.copy(incoming = book.incoming.filterNot { it.temporary }) }
-            withContext(Dispatchers.IO) { temporaryDir.listFiles().orEmpty().forEach { it.delete() } }
         }
     }
 
