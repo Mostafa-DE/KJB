@@ -283,6 +283,9 @@ sealed interface CampSaid {
 
     /** "<host> isn't sending songs": a song this phone lacks plays a filler. */
     data class NotSending(val name: String) : CampSaid
+
+    /** The host: "Your Camp ended because no one was in it" (no one but the host, its player paused or stopped, for [Camp.EMPTY_PAUSED_MS]). */
+    data object EndedEmpty : CampSaid
 }
 
 /**
@@ -421,6 +424,8 @@ class Camp(
     private val scope: CoroutineScope,
     /** The phone's monotonic clock in nanos, as the clock samples' ([ClockSample]). */
     private val ticks: () -> Long = System::nanoTime,
+    /** The phone's clock since boot in ms, deep sleep counted (SystemClock.elapsedRealtime): an empty Camp's pause runs out while the phone sleeps. */
+    private val bootMs: () -> Long,
     private val random: SecureRandom = SecureRandom(),
     private val log: (String) -> Unit = {},
     /** This phone's last answer to "Keep this Camp's songs on your phone?", for the songs that come before it answers (fx14). */
@@ -1218,6 +1223,9 @@ class Camp(
         const val WAITING_MS: Long = 45_000
         const val HAND_OVER_MS: Long = 60_000
         const val GONE_MS: Long = 180_000
+
+        /** A host's Camp with no one else in it, its player paused or stopped this long, ends (cp1). */
+        const val EMPTY_PAUSED_MS: Long = 15 * 60_000
 
         /** Clock samples: 8 at the start, [SAMPLE_GAP_MS] apart; then 3 every [SAMPLES_EVERY_MS]. */
         private const val JOIN_SAMPLES = 8
