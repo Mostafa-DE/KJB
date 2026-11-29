@@ -316,7 +316,7 @@ sealed interface BatchResult {
  * 4. make the new song in a second private copy ([TagFile] runs only there) and verify it ([verifies]): the fields
  *    asked for read back, every other field and no new one as before, the pictures as intended (bytes, type,
  *    description, MIME, in order), no ID3v2 frame the property map can't show lost, the same audio length, the same
- *    audio payload (M4A: chunk offsets included). An ID3v2.4 tag holding frames v2.3 can't keep stays v2.4;
+ *    audio payload (M4A: chunk offsets included). A tag ID3v2.3 cannot hold whole is written as v2.4 ([id3Version]);
  * 5. check [busy] once more, and that the song is still exactly what was backed up and still MediaStore's row; then
  *    record the whole intent, with the new content's state and the History record the write makes, fsynced with its
  *    folder;
@@ -873,11 +873,18 @@ class SafeWriter(
         val CONVERTED_BY_V23: Set<String> = setOf("TDRC", "TDOR", "TIPL", "TMCL", "TCON")
 
         /**
-         * The ID3v2 version a song is written as: [default], except that an ID3v2.4 tag holding frames v2.3 would drop
-         * or convert stays v2.4, so nothing is lost and no full date is refused or cut to a year.
+         * The ID3v2 version a song is written as: [default], except v2.4 for a tag v2.3 can't hold whole, so nothing is
+         * lost and the verify passes: any tag holding frames v2.3 would drop (an old v2.2 tag's iTunes release date reads
+         * as TDRL, and some taggers put TDRL, TMOO or TSST in v2.3 tags), any tag with several genres (v2.3 keeps one
+         * that is not an ID3v1 genre), and a v2.4 tag holding frames v2.3 would convert, so no full date is cut to a year.
+         * The audio is never touched either way: TagLib rewrites only the tag.
          */
-        fun id3Version(song: SongTags, default: Id3Version): Id3Version =
-            if (song.id3v2Version == 4 && song.frames.any { it in DROPPED_BY_V23 || it in CONVERTED_BY_V23 }) Id3Version.V2_4 else default
+        fun id3Version(song: SongTags, default: Id3Version): Id3Version = when {
+            song.frames.any { it in DROPPED_BY_V23 } -> Id3Version.V2_4
+            song.fields["GENRE"].orEmpty().size > 1 -> Id3Version.V2_4
+            song.id3v2Version == 4 && song.frames.any { it in CONVERTED_BY_V23 } -> Id3Version.V2_4
+            else -> default
+        }
 
         /**
          * Whether the private copy reads back as intended ([before] is the copy before TagLib wrote it): every field the

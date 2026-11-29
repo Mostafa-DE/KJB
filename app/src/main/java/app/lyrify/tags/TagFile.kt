@@ -30,7 +30,7 @@ data class SongTags(
     val fields: Map<String, List<String>>,
     val pictures: List<TagPicture>,
     val durationMs: Long,
-    /** An MP3's ID3v2 major version (3 or 4); 0 for other formats or no ID3v2 tag. */
+    /** An MP3's ID3v2 major version (2, 3 or 4); 0 for other formats or no ID3v2 tag. */
     val id3v2Version: Int = 0,
     /** An MP3's ID3v2 frame IDs, in order, frames the property map can't show included; empty for other formats. */
     val frames: List<String> = emptyList(),
