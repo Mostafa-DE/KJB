@@ -190,6 +190,20 @@ class DoubleTapTest {
     }
 
     @Test
+    fun `a double tap on a temporary copy the host lets this phone keep pops no heart and asks to save it, favouriting nothing yet`() {
+        // fx14: "Save this song to keep it?" (CampSaveAsk); the love comes once it is saved.
+        var asked = 0
+        val temporary = FavouriteTarget.Unavailable("Save this song to keep it?", R.drawable.ic_info, ask = { asked++ })
+        var turned = 0
+        taps.tapped(temporary, 1_000, row) { turned++ }
+        assertTrue(touch(1_200))
+        assertEquals(1, asked)
+        assertEquals(emptyList<FavouriteTarget>(), favourited)
+        assertEquals(emptyList<HeartPop>(), taps.pops)
+        assertEquals("the cover still turns back", 1, turned)
+    }
+
+    @Test
     fun `with TalkBack on nothing changes, as no tap is recorded and no touch is taken`() {
         taps.enabled = false
         taps.tapped(lantern, 1_000, row)

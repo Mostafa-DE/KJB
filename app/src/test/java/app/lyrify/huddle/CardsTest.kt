@@ -486,7 +486,7 @@ class CardsTest {
     private val camp = Message.CampState(
         "m1", 1_700_000_000_000, "Y2FtcC1vbmUtMTIzNDU2Nw", seq = 12, serverMs = 1_700_000_000_250, positionMs = 61_000, playing = true,
         song = lantern, hash = "audio-mp3:" + "a1".repeat(32), fileId = "Zm9vYmFyYmF6cXV4MTIzNA",
-        next = listOf(CampSong(bell, "audio-flac:" + "b2".repeat(32))), control = CampControl.EVERYONE, membersAdd = true, autoSend = false,
+        next = listOf(CampSong(bell, "audio-flac:" + "b2".repeat(32))), control = CampControl.EVERYONE, membersAdd = true, autoSend = false, membersKeep = false,
         members = listOf(CampMember("Juniper", CampMemberState.LISTENING), CampMember("Rook", CampMemberState.STEPPED_OUT)),
     )
 

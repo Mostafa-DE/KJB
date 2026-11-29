@@ -145,8 +145,9 @@ sealed interface Message {
      * copy the host sent, if any) at [serverMs] on the server's clock, [playing] or paused for everyone; none of a song
      * while the host plays a book or a podcast. The [next] songs, up to [Messages.CAMP_NEXT_MAX] (over an hour), each with
      * its length and hash: every phone works out from them when each starts, so the Camp plays on without its host, and a
-     * new host has the queue (spec Amendments 1 and 2). Who controls, whether members add songs ([membersAdd]) and the host
-     * sends songs members lack ([autoSend]), its [members], and [ended] once it is over.
+     * new host has the queue (spec Amendments 1 and 2). Who controls, whether members add songs ([membersAdd]), the host
+     * sends songs members lack ([autoSend]) and lets them keep those songs ([membersKeep]; else temporary copies, fx14), its
+     * [members], and [ended] once it is over.
      */
     data class CampState(
         override val id: String,
@@ -163,6 +164,7 @@ sealed interface Message {
         val control: CampControl = CampControl.HOST,
         val membersAdd: Boolean = false,
         val autoSend: Boolean = true,
+        val membersKeep: Boolean = true,
         val members: List<CampMember> = emptyList(),
         val ended: Boolean = false,
     ) : Message
@@ -214,10 +216,10 @@ class NowCover(val jpeg: ByteArray) {
  * a song is "t" title, "a" artist, "l" album, "d" length in millis. A Camp's state or signal is "q": "c" the Camp, "o" a
  * state's or an ask to skip's seq, "r" the server's time of a state or an invite's start, "p" place, "b" playing, "s"
  * song, "h" its audio's hash, "g" its file, "n" the next songs ("s", "h"), "y" who controls or the signal's type, "d"
- * members add, "u" the host sends songs, "m" members ("n" name, "e" state, "w" who), "z" ended, "a" a control's action. A card's
- * song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e" expiry, "k" key, "w" token, "c"
- * the Camp. A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not know
- * is passed over.
+ * members add, "u" the host sends songs, "k" members keep them (fx14), "m" members ("n" name, "e" state, "w" who), "z" ended,
+ * "a" a control's action. A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e"
+ * expiry, "k" key, "w" token, "c" the Camp. A message of an unknown kind or format (a newer KJB's) reads as null and is
+ * dropped; a field it does not know is passed over.
  */
 object Messages {
     /** The most songs a card carries, as Share's limit ([app.lyrify.ui.SHARE_SONGS_MAX]); fewer when they do not fit [SIZES]'s largest. */
@@ -354,6 +356,7 @@ object Messages {
                     control = CampControl.entries.firstOrNull { it.name.lowercase() == camp.text(CONTROL_KEY) } ?: CampControl.HOST,
                     membersAdd = camp.flag(MEMBERS_ADD_KEY) == true,
                     autoSend = camp.flag(AUTO_SEND_KEY) ?: true,
+                    membersKeep = camp.flag(MEMBERS_KEEP_KEY) ?: true,
                     // A member in a state a newer KJB tells is left out.
                     members = (camp[MEMBERS_KEY] as? JsonArray)?.mapNotNull { element ->
                         val member = element as? JsonObject ?: return@mapNotNull null
@@ -502,6 +505,7 @@ object Messages {
                                 put(CONTROL_KEY, JsonPrimitive(message.control.name.lowercase()))
                                 if (message.membersAdd) put(MEMBERS_ADD_KEY, JsonPrimitive(true))
                                 if (!message.autoSend) put(AUTO_SEND_KEY, JsonPrimitive(false))
+                                if (!message.membersKeep) put(MEMBERS_KEEP_KEY, JsonPrimitive(false))
                                 if (message.members.isNotEmpty()) {
                                     put(
                                         MEMBERS_KEY,
@@ -640,6 +644,7 @@ object Messages {
     private const val TYPE_KEY = "y"
     private const val MEMBERS_ADD_KEY = "d"
     private const val AUTO_SEND_KEY = "u"
+    private const val MEMBERS_KEEP_KEY = "k"
     private const val MEMBERS_KEY = "m"
     private const val ENDED_KEY = "z"
     private const val ACTION_KEY = "a"

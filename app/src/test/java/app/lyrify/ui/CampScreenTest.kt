@@ -250,12 +250,12 @@ class CampScreenTest {
         // Short enough to stay whole beside one face at 360 dp and font 1.5, as "Getting Kit's copy" does (renders).
         assertEquals("Not saved, no room", words)
         val streamed = SongRef("${SongFiles.SCHEME}://file-1")
-        assertEquals(R.string.camp_not_saved_room, campWaitWords(streamed, emptyMap(), mapOf("file-1" to "h-lantern")))
-        assertEquals("a song file still arriving waits", R.string.camp_wait_download, campWaitWords(streamed, emptyMap(), mapOf("file-2" to "h-bell")))
+        assertEquals(R.string.camp_not_saved_room, campWaitWords(streamed, emptyMap(), mapOf("file-1" to "h-lantern"), member()))
+        assertEquals("a song file still arriving waits", R.string.camp_wait_download, campWaitWords(streamed, emptyMap(), mapOf("file-2" to "h-bell"), member()))
         // The heart and More (CampRow) and the cover's double tap all say it with the same words.
         for ((file, start) in listOf("CampScreen.kt" to "internal fun CampRow(", "PlayerScreen.kt" to "internal fun CoverFace(")) {
             val body = File("src/main/java/app/lyrify/ui/$file").readText().substringAfter(start).substringBefore("\n}\n")
-            assertTrue(file, body.contains("val reason = campWaitWords(ui.item.song, incoming, streaming)\n    val wait = stringResource(reason)"))
+            assertTrue(file, body.contains("val reason = campWaitWords(ui.item.song, incoming, streaming, "))
         }
     }
 
@@ -264,7 +264,7 @@ class CampScreenTest {
         // fx12 (the lead): one long sentence for every case was cut in the one-line toast; each case says its own reason.
         val arriving = SongRef("${SongFiles.SCHEME}://file-1")
         val file = SongFile("h-lantern", "mp3", "file-1", "huddle.example", 4_000_000, parts = 1, expiresAt = 9_999, key = "key", token = "token")
-        fun stage(stage: FileStage) = campWaitWords(arriving, mapOf("file-1" to IncomingFile("file-1", null, lantern, file, stage)), emptyMap())
+        fun stage(stage: FileStage) = campWaitWords(arriving, mapOf("file-1" to IncomingFile("file-1", null, lantern, file, stage)), emptyMap(), member())
         assertEquals(R.string.camp_not_saved_room, stage(FileStage.NO_ROOM))
         // Huddle's own words for a song file that could not be received or expired.
         assertEquals(R.string.huddle_file_failed, stage(FileStage.FAILED))
@@ -280,16 +280,59 @@ class CampScreenTest {
         val row = File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().substringAfter("internal fun CampRow(").substringBefore("\n}\n")
         assertTrue(row.contains("Toast(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info)"))
         val cover = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("internal fun CoverFace(").substringBefore("\n}\n")
-        assertTrue(cover.contains("FavouriteTarget.Unavailable(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info)"))
+        assertTrue(cover.contains("FavouriteTarget.Unavailable(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info, "))
     }
 
     @Test
-    fun `a member is told once, at their first Camp, that its songs come to their phone`() {
-        assertTrue(campJoinNote(member(CampPhase.JOINING), seen = false))
-        assertTrue(campJoinNote(member(), seen = false))
-        assertFalse(campJoinNote(member(), seen = true))
-        assertFalse("the host plays its own songs", campJoinNote(host(), seen = false))
-        for (phase in listOf(CampPhase.NONE, CampPhase.INVITED, CampPhase.LEFT, CampPhase.ENDED)) assertFalse(campJoinNote(member(phase), seen = false))
+    fun `a member is asked once per join whether to keep the Camp's songs, only when the host sends songs and lets them keep them`() {
+        // fx14: in place of fx5's one-time note; Keep or Don't keep, the last answer first (CampAnswerSheets).
+        assertTrue(campKeepAsk(member()))
+        assertTrue("as the first state comes in, before the clock", campKeepAsk(member(CampPhase.JOINING)))
+        assertTrue(campKeepAsk(member(CampPhase.STEPPED_OUT, StepOut.PAUSED)))
+        assertFalse("answered", campKeepAsk(member().copy(keep = false)))
+        assertFalse("no state yet: whether the host lets them keep is not known", campKeepAsk(member(CampPhase.JOINING).copy(state = null)))
+        assertFalse("the host keeps songs temporary: nothing to ask", campKeepAsk(member(state = state().copy(membersKeep = false))))
+        assertFalse("the host sends no songs", campKeepAsk(member(state = state().copy(autoSend = false))))
+        assertFalse("the host plays its own songs", campKeepAsk(host()))
+        for (phase in listOf(CampPhase.NONE, CampPhase.INVITED, CampPhase.LEFT, CampPhase.ENDED)) assertFalse(campKeepAsk(member(phase)))
+    }
+
+    @Test
+    fun `the host's Friends can keep the songs is kept for the next Camp, as its other start choices are`() {
+        // fx14: stored at the start and at each change in Camp settings.
+        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText()
+        assertEquals(2, Regex("autoSend = rules.autoSend, membersKeep = rules.membersKeep\\)").findAll(sheets).count())
+    }
+
+    @Test
+    fun `a temporary copy says so on the pill, offers Save on the heart when the host lets members keep songs, and says why not when not`() {
+        // fx14: a Camp song this phone gets only as a temporary copy downloads whole into the app's own folder
+        // (IncomingFile.temporary); it is never this phone's own song.
+        val playing = SongRef("${SongFiles.SCHEME}://file-1")
+        val file = SongFile("h-lantern", "mp3", "file-1", "huddle.example", 4_000_000, parts = 1, expiresAt = 9_999, key = "key", token = "token")
+        fun entry(stage: FileStage, temporary: Boolean = true) = mapOf("file-1" to IncomingFile("file-1", null, lantern, file, stage, saved = "/data/camp/file-1.mp3".takeIf { stage == FileStage.SAVED }, temporary = temporary))
+        val temporary = member()
+        assertEquals(CampSync.Temporary, campSync(temporary, me, missing = false, temporary = true))
+        assertEquals("its first records still to come", CampSync.Getting, campSync(temporary, me, missing = true, temporary = true))
+        assertEquals("a weak connection still shows", CampSync.Weak, campSync(temporary.copy(weak = true), me, missing = false, temporary = true))
+        assertEquals("filling in still shows", CampSync.Filling, campSync(temporary.copy(filling = true), me, missing = true, temporary = true))
+        assertEquals("a full disk's stream is unchanged", CampSync.Streaming, campSync(member(), me, missing = false, streams = true))
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        assertEquals("Temporary copy", strings.substringAfter("name=\"camp_sync_temporary\">").substringBefore("</string>"))
+        for (stage in listOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED)) {
+            assertEquals(R.string.camp_save_ask, campWaitWords(playing, entry(stage), emptyMap(), temporary))
+            assertEquals(R.string.camp_temp_host, campWaitWords(playing, entry(stage), emptyMap(), temporary.copy(state = state().copy(membersKeep = false))))
+        }
+        assertNull("a temporary copy landed is not this phone's song", campOwnSong(playing, entry(FileStage.SAVED)))
+        assertEquals(R.string.huddle_file_failed, campWaitWords(playing, entry(FileStage.FAILED), emptyMap(), temporary))
+        // Saved meanwhile (Save): it waits for the download as any Camp song (fx5).
+        assertEquals(R.string.camp_wait_download, campWaitWords(playing, entry(FileStage.RECEIVING, temporary = false), emptyMap(), temporary))
+        assertEquals("a full disk is still no room", R.string.camp_not_saved_room, campWaitWords(playing, emptyMap(), mapOf("file-1" to "h-lantern"), member()))
+        // The heart, More and the cover's double tap offer Save for it (CampSaveAsk).
+        val row = File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().substringAfter("internal fun CampRow(").substringBefore("\n}\n")
+        assertEquals(2, Regex("reason == R.string.camp_save_ask").findAll(row).count())
+        val cover = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("internal fun CoverFace(").substringBefore("\n}\n")
+        assertTrue(cover.contains("ask = { saving = true }.takeIf { reason == R.string.camp_save_ask }"))
     }
 
     @Test

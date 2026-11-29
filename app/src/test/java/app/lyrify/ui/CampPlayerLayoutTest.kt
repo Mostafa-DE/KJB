@@ -39,6 +39,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performScrollTo
+import app.lyrify.huddle.FileStage
+import app.lyrify.huddle.Friend
+import app.lyrify.huddle.IncomingFile
+import app.lyrify.huddle.SongFile
+import java.io.File
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import app.lyrify.library.Library
 import app.lyrify.library.song
 import app.lyrify.settings.LibrarySettings
@@ -112,6 +121,8 @@ class CampPlayerLayoutTest {
 
     private val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
 
+    private val friend = Friend("f-aya", "Aya", "o-aya", "i-aya", "ok", "ik", "j-aya", addedAt = 1, self = "s-aya", level = 2)
+
     private val state = Message.CampState("s1", 0, "camp-1", 1, 1_000, 0, true, lantern, "h-lantern", members = listOf(CampMember("Aya", CampMemberState.LISTENING, "s-aya")))
     private val hosting = CampView(CampPhase.HOSTING, "camp-1", null, "Wren", state, ownQueue = true)
     private val member = CampView(CampPhase.LISTENING, "camp-1", "f-kit", "Kit", state)
@@ -122,6 +133,9 @@ class CampPlayerLayoutTest {
     }
 
     private val own = "/storage/emulated/0/Music/Made up/Paper Lantern.mp3"
+
+    /** A Camp song saved from a temporary copy (fx14), in the kjb folder. */
+    private val saved = "/storage/emulated/0/Music/kjb/Kit Calloway - Paper Lantern.mp3"
 
     private val songs = listOf(TITLE, NEXT, "Cedar Moss.mp3").map { SongRef("/storage/emulated/0/Music/Made up/$it") }
 
@@ -312,7 +326,7 @@ class CampPlayerLayoutTest {
         // fx12 (the lead): the heart's reason was cut ("...It isn't sa..."). Measured with the toast's own text style; the
         // room is a 360 dp screen less the narrowest toast slot's sides (ScreenPadding) and the pill's 8 dp, 24 dp icon,
         // 8 dp gap and 16 dp end (Chrome.kt ToastPill).
-        val reasons = listOf(R.string.camp_wait_download, R.string.camp_not_saved_room, R.string.huddle_file_failed, R.string.huddle_file_expired)
+        val reasons = listOf(R.string.camp_wait_download, R.string.camp_not_saved_room, R.string.huddle_file_failed, R.string.huddle_file_expired, R.string.camp_temp_host)
         var widths = emptyMap<Int, Float>()
         compose.setContent {
             Shell(1.5f) {
@@ -389,24 +403,180 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun aMemberIsToldInCampSettingsAndOnceAtTheirFirstCampThatItsSongsComeToTheirPhone() {
-        val words = compose.activity.getString(R.string.camp_download_text)
-        runBlocking { Lyrify.settings(compose.activity).update { it.copy(huddle = it.huddle.copy(joinNoteSeen = false)) } }
-        var sheet by mutableStateOf(true)
+    fun aMemberIsAskedOncePerJoinToKeepTheCampsSongsTheirLastAnswerFirstWholeAtFont15() {
+        // fx14: in place of fx5's one-time note. The last answer is the filled button, at the end (ConfirmDialog's order).
+        runBlocking { Lyrify.settings(compose.activity).update { it.copy(camp = it.camp.copy(keep = false)) } }
+        camp(member.copy(phase = CampPhase.JOINING))
+        compose.setContent { Shell(1.5f) { CampAnswerSheets(rememberCampView()) } }
+        val activity = compose.activity
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_keep_ask))).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText(activity.getString(R.string.camp_keep_ask_text, "Kit")).assertExists()
+        val keep = compose.onNodeWithText(activity.getString(R.string.camp_keep_yes)).getBoundsInRoot()
+        val not = compose.onNodeWithText(activity.getString(R.string.camp_keep_no)).getBoundsInRoot()
+        assertTrue("Don't keep, the last answer, comes last (the filled one)", not.top > keep.top || not.left > keep.left)
+        for (words in listOf(R.string.camp_keep_yes, R.string.camp_keep_no)) {
+            val results = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(activity.getString(words), useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+            assertTrue("${activity.getString(words)} whole on one line at font 1.5", results.single().lineCount == 1 && !results.single().isLineEllipsized(0))
+        }
+        compose.onNodeWithText(activity.getString(R.string.camp_keep_yes)).performClick()
+        compose.waitForIdle()
+        compose.waitUntil(10_000) { HuddleGraph.camp(activity).view.value.keep == true && runBlocking { Lyrify.settings(activity).settings.first() }.camp.keep }
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_keep_ask))).fetchSemanticsNodes().isEmpty() }
+        // A Camp whose host keeps songs temporary asks nothing.
+        camp(member.copy(state = state.copy(membersKeep = false)))
+        compose.waitForIdle()
+        compose.onNodeWithText(activity.getString(R.string.camp_keep_ask)).assertDoesNotExist()
+    }
+
+    @Test
+    fun campSettingsLetAMemberChangeWhetherTheyKeepTheSongsOrSayPlainlyTheHostKeepsThemTemporary() {
+        var allowed by mutableStateOf(true)
+        var kept: Boolean? = null
         compose.setContent {
             Shell(1f) {
-                if (sheet) {
-                    CampSettingsSheet(false, controls = false, playing = true, rules = CampSettings(), lateMs = 0, onRules = {}, onLate = {}, onPauseAll = {}, onLeave = {}, onEnd = {}, onDismiss = {})
+                CampSettingsSheet(false, controls = false, playing = true, rules = CampSettings(membersKeep = allowed), lateMs = 0, keep = true, hostName = "Kit", onRules = {}, onKeep = { kept = it }, onLate = {}, onPauseAll = {}, onLeave = {}, onEnd = {}, onDismiss = {})
+            }
+        }
+        val activity = compose.activity
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_keep_songs))).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText(activity.getString(R.string.camp_keep_songs)).performClick()
+        compose.runOnIdle { assertEquals(false, kept) }
+        allowed = false
+        compose.waitForIdle()
+        compose.onNodeWithText(activity.getString(R.string.camp_keep_songs)).assertDoesNotExist()
+        compose.onNodeWithText(activity.getString(R.string.camp_keep_host_off, "Kit")).assertExists()
+    }
+
+    @Test
+    fun theHostChoosesWhetherFriendsCanKeepTheSongsAtTheStartAndInCampSettingsWhileItSendsThem() {
+        var started: CampSettings? = null
+        var changed: CampSettings? = null
+        var settings by mutableStateOf(false)
+        var rules by mutableStateOf(CampSettings())
+        compose.setContent {
+            Shell(1f) {
+                if (settings) {
+                    CampSettingsSheet(true, controls = true, playing = true, rules = rules, lateMs = 0, keep = true, hostName = "", onRules = { changed = it }, onKeep = {}, onLate = {}, onPauseAll = {}, onLeave = {}, onEnd = {}, onDismiss = {})
                 } else {
-                    CampAnswerSheets(member.copy(phase = CampPhase.JOINING, state = null))
+                    StartCampSheet(listOf(friend), emptyList(), "Paper Lantern", CampSettings(membersKeep = false), onDismiss = {}) { _, picked -> started = picked }
                 }
             }
         }
-        compose.waitUntil(10_000) { compose.onAllNodes(hasText(words)).fetchSemanticsNodes().size == 1 }
-        sheet = false
-        compose.waitUntil(10_000) { compose.onAllNodes(hasText(words)).fetchSemanticsNodes().size == 1 }
-        compose.onNodeWithText(compose.activity.getString(R.string.camp_download_ok)).performClick()
-        compose.waitUntil(10_000) { runBlocking { Lyrify.settings(compose.activity).settings.first() }.huddle.joinNoteSeen }
+        val activity = compose.activity
+        val keep = activity.getString(R.string.camp_members_keep)
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(keep)).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText(keep).performScrollTo().performClick()
+        compose.onNode(hasText(activity.getString(R.string.camp_start)) and hasClickAction()).performClick()
+        compose.runOnIdle { assertEquals(true, started?.membersKeep) }
+        // Nothing to keep while it sends nothing.
+        compose.onNodeWithText(activity.getString(R.string.camp_auto_send)).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(keep).assertDoesNotExist()
+        settings = true
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(keep)).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText(keep).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(false, changed?.membersKeep) }
+        rules = CampSettings(autoSend = false)
+        compose.waitForIdle()
+        compose.onNodeWithText(keep).assertDoesNotExist()
+    }
+
+    @Test
+    fun aMembersHeartOnATemporaryCopyAsksToSaveItAndLovesTheSavedSongOnceItIsHere() {
+        // fx14: the host lets members keep songs; this one said Don't keep, so the song came as a temporary copy.
+        temporary("file-9", "h-lantern")
+        camp(member)
+        val playing = "${SongFiles.SCHEME}://file-9"
+        var more: SongRef? = null
+        compose.setContent { Shell(1f) { CampRow(rememberCampView(), ui(playing), onQueue = {}, onLibrary = {}, onMore = { more = it }, onEnd = {}) } }
+        val activity = compose.activity
+        val ask = activity.getString(R.string.camp_save_ask)
+        assertEquals("the heart and More", 2, compose.onAllNodes(hasContentDescription(ask) and hasClickAction()).fetchSemanticsNodes().size)
+        compose.onAllNodes(hasContentDescription(ask)).onFirst().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(ask)).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText(activity.getString(R.string.camp_save)).performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(ask)).fetchSemanticsNodes().isEmpty() }
+        // It goes on downloading as a kept Camp song: the heart waits meanwhile, as for any (fx5).
+        compose.waitUntil(10_000) {
+            // Save runs on the activity's scope, handed back through the main looper (as player() waits).
+            shadowOf(Looper.getMainLooper()).idle()
+            HuddleGraph.files(activity).incoming.value["file-9"]?.temporary == false
+        }
+        compose.onAllNodes(hasContentDescription(activity.getString(R.string.camp_wait_download))).onFirst().assertExists()
+        val file = HuddleGraph.files(activity).incoming.value.getValue("file-9").file
+        assertFalse(runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == saved })
+        // Saved: the love the tap asked for lands on the saved song, never the temporary address.
+        incoming(mapOf("file-9" to IncomingFile("file-9", null, lantern, file, FileStage.SAVED, saved = saved)))
+        compose.waitUntil(10_000) { runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == saved } }
+        assertFalse(runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == playing })
+        compose.runOnIdle { assertNull("the heart's Save opens no More", more) }
+    }
+
+    @Test
+    fun theSaveQuestionGoesWhenTheCampMovesToAnotherSong() {
+        // Grok review of fx14: it stayed up and its Save acted on whatever played then.
+        temporary("file-9", "h-lantern")
+        camp(member)
+        var playing by mutableStateOf("${SongFiles.SCHEME}://file-9")
+        compose.setContent { Shell(1f) { CampRow(rememberCampView(), ui(playing), onQueue = {}, onLibrary = {}, onMore = {}, onEnd = {}) } }
+        val ask = compose.activity.getString(R.string.camp_save_ask)
+        compose.onAllNodes(hasContentDescription(ask)).onFirst().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(ask)).fetchSemanticsNodes().size == 1 }
+        playing = "${SongFiles.SCHEME}://file-8"
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(ask)).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun aMembersMoreOnATemporaryCopyAsksToSaveItAndOpensOnTheSavedSong() {
+        temporary("file-9", "h-lantern")
+        camp(member)
+        var more: SongRef? = null
+        compose.setContent { Shell(1f) { CampRow(rememberCampView(), ui("${SongFiles.SCHEME}://file-9"), onQueue = {}, onLibrary = {}, onMore = { more = it }, onEnd = {}) } }
+        val activity = compose.activity
+        val ask = activity.getString(R.string.camp_save_ask)
+        compose.onAllNodes(hasContentDescription(ask))[1].performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(ask)).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText(activity.getString(R.string.camp_save)).performClick()
+        compose.waitUntil(10_000) {
+            // Save runs on the activity's scope, handed back through the main looper (as player() waits).
+            shadowOf(Looper.getMainLooper()).idle()
+            HuddleGraph.files(activity).incoming.value["file-9"]?.temporary == false
+        }
+        compose.runOnIdle { assertNull("nothing till it is saved", more) }
+        val file = HuddleGraph.files(activity).incoming.value.getValue("file-9").file
+        incoming(mapOf("file-9" to IncomingFile("file-9", null, lantern, file, FileStage.SAVED, saved = saved)))
+        compose.waitUntil(10_000) { more?.path == saved }
+    }
+
+    @Test
+    fun aMembersHeartOnATemporaryCopyTheHostKeepsTemporarySaysWhyAndKeepsNothing() {
+        temporary("file-9", "h-lantern")
+        camp(member.copy(state = state.copy(membersKeep = false)))
+        val playing = "${SongFiles.SCHEME}://file-9"
+        compose.setContent { Shell(1f) { CampRow(rememberCampView(), ui(playing), onQueue = {}, onLibrary = {}, onMore = { error("nothing to open") }, onEnd = {}) } }
+        val activity = compose.activity
+        val why = activity.getString(R.string.camp_temp_host)
+        assertEquals("the heart and More", 2, compose.onAllNodes(hasContentDescription(why) and hasClickAction()).fetchSemanticsNodes().size)
+        compose.onAllNodes(hasContentDescription(why)).onFirst().performClick()
+        compose.waitUntil(5_000) { toasts.current?.toast?.text == why }
+        compose.onNodeWithText(activity.getString(R.string.camp_save_ask)).assertDoesNotExist()
+        assertFalse(runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == playing })
+    }
+
+    @Test
+    fun theTemporaryCopysPillIsWholeBesideTheHostsFaceAt360DpAndFont15() {
+        compose.setContent {
+            Shell(1.5f) {
+                Box(Modifier.width(360.dp)) {
+                    CampBand(compose.activity.getString(R.string.camp_with, "Kit"), CampSync.Temporary, compose.activity.getString(R.string.camp_control_host), "Kit", listOf(CampFace("Kit", "f-kit", you = false, host = true, away = false)), onClose = {}, onSettings = {})
+                }
+            }
+        }
+        val words = compose.activity.getString(R.string.camp_sync_temporary)
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+        assertFalse("\"$words\" is cut", results.single().isLineEllipsized(0))
     }
 
     @Test
@@ -544,10 +714,50 @@ class CampPlayerLayoutTest {
         compose.waitForIdle()
     }
 
+    /**
+     * A temporary copy of the song of [hash] downloading as [fileId] (fx14), in the app's song files' book as a fetch puts
+     * it there; its host is no server of the app's, so nothing downloads and the test moves it on with [incoming].
+     */
+    private fun temporary(fileId: String, hash: String) {
+        val file = SongFile(hash, "mp3", fileId, "huddle.example", 4_000_000, parts = 1, expiresAt = Long.MAX_VALUE, key = "key", token = "token")
+        book(listOf(IncomingFile(fileId, null, lantern, file, FileStage.WAITING, at = System.currentTimeMillis(), temporary = true)))
+    }
+
+    /**
+     * The app's song files' book holding [incoming], read again: the files live on past the test, so it ends with none. The
+     * app's own start of its song files, once as they are made, drops a Camp's temporary copies: set again till it ran.
+     */
+    private fun book(incoming: List<IncomingFile>) {
+        val files = HuddleGraph.files(compose.activity)
+        Thread.sleep(BOOK_SETTLE_MS)
+        // The book the app's song files were made with (a test before this one's folder).
+        val book = SongFiles::class.java.getDeclaredField("book").apply { isAccessible = true }.get(files) as File
+        repeat(BOOK_TRIES) {
+            book.writeText(Json.encodeToString(JsonObject(mapOf("incoming" to Json.encodeToJsonElement(ListSerializer(IncomingFile.serializer()), incoming)))))
+            SongFiles::class.java.getDeclaredField("kept").apply { isAccessible = true }.set(files, null)
+            runBlocking { files.resume() }
+            // Twice, apart: the start may come in between.
+            repeat(2) {
+                Thread.sleep(BOOK_SETTLE_MS)
+                compose.waitForIdle()
+            }
+            if (files.incoming.value.keys == incoming.mapTo(HashSet()) { it.fileId }) return
+        }
+        error("the book was not set")
+    }
+
+    /** The app's song files received, as its downloads set them: the files live on past the test, so it ends with none. */
+    @Suppress("UNCHECKED_CAST")
+    private fun incoming(files: Map<String, IncomingFile>) {
+        (SongFiles::class.java.getDeclaredField("_incoming").apply { isAccessible = true }.get(HuddleGraph.files(compose.activity)) as MutableStateFlow<Map<String, IncomingFile>>).value = files
+        compose.waitForIdle()
+    }
+
     @After
     fun outOfTheCamp() {
         camp(CampView())
         streaming(emptyMap())
+        book(emptyList())
     }
 
     private fun queuePane() = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, compose.activity.getString(R.string.queue_title)))
@@ -557,7 +767,10 @@ class CampPlayerLayoutTest {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
         val lyrics = LyricsUi(LedgerState(), PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
         CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalToasts provides toasts, LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-            LyrifyTheme(content = content)
+            // The shell's double taps, whose favourite a Camp's Save hands its love to (fx14).
+            CompositionLocalProvider(LocalDoubleTaps provides rememberDoubleTaps()) {
+                LyrifyTheme(content = content)
+            }
         }
     }
 
@@ -569,5 +782,7 @@ class CampPlayerLayoutTest {
         const val TITLE = "Amber Lantern.mp3"
         const val NEXT = "Birch Harbour.mp3"
         val PARTS = listOf("the cover", "the title", "the progress bar", "Play", "the heart")
+        const val BOOK_TRIES = 5
+        const val BOOK_SETTLE_MS = 200L
     }
 }

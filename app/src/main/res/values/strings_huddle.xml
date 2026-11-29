@@ -396,10 +396,24 @@
     <string name="camp_note_title">Send only songs you\'re allowed to share.</string>
     <string name="camp_note_text">Shown once, the first time your songs may go to friends.</string>
     <string name="camp_note_ok">Got it, start</string>
-    <!-- fx5: what a member is told once, at their first Camp, and in their Camp settings (huddle/SongFiles.kt fetch). -->
-    <string name="camp_download_title">Camp songs come to your phone</string>
-    <string name="camp_download_text">When the host sends songs you don\'t have, they download to your phone, even on mobile data, so you hear them in sync. They stay in your library after you leave, if your phone has room.</string>
-    <string name="camp_download_ok">Got it</string>
+    <!-- fx14: whether the songs a host sends stay on friends' phones, or come as temporary copies (huddle/Camp.kt received). -->
+    <string name="camp_members_keep">Friends can keep the songs</string>
+    <string name="camp_members_keep_text">Off, they get temporary copies that play in sync and are removed after. A change applies to the next song.</string>
+    <!-- A member's question as they join, once per join, when the host lets them keep songs. -->
+    <string name="camp_keep_ask">Keep this Camp\'s songs on your phone?</string>
+    <string name="camp_keep_ask_text">Songs you don\'t have come from %1$s so you hear them in sync, even on mobile data. Kept, they stay in your library. Not kept, they\'re temporary copies, removed after.</string>
+    <string name="camp_keep_yes">Keep</string>
+    <string name="camp_keep_no">Don\'t keep</string>
+    <!-- A member's Camp settings. -->
+    <string name="camp_keep_songs">Keep this Camp\'s songs</string>
+    <string name="camp_keep_songs_text">Songs you don\'t have download so you hear them in sync, even on mobile data. Off, they\'re temporary copies, removed after. A change applies to the next song.</string>
+    <string name="camp_keep_host_off">%1$s keeps songs temporary. Songs your phone doesn\'t have play as temporary copies, even on mobile data, and are removed after.</string>
+    <!-- The pill, and the heart, Add to and the cover's double tap, on a temporary copy. -->
+    <string name="camp_sync_temporary">Temporary copy</string>
+    <string name="camp_save_ask">Save this song to keep it?</string>
+    <string name="camp_save_ask_text">It downloads to your phone and stays in your library.</string>
+    <string name="camp_save">Save</string>
+    <string name="camp_temp_host">Host keeps it temporary</string>
     <string name="camp_wait_download">Available once downloaded</string>
     <!-- Why a Camp song is not saved on this phone, full or only streaming (fx12): whole in the one-line toast at 360 dp
          and font 1.5, as Huddle's "Couldn't receive this song" and "This song expired" are for the other two cases. -->

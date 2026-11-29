@@ -131,9 +131,9 @@ class SettingsStoreTest {
             weeklyHiddenUntil = NOW + 7 * 86_400_000L,
         ),
         widget = WidgetSettings(theme = WidgetTheme.SYSTEM, transparency = 35, cover = false, controls = setOf(WidgetControl.SHUFFLE, WidgetControl.ADD)),
-        camp = CampSettings(CampControl.EVERYONE, membersAdd = true, autoSend = false, lateMs = mapOf("bluetooth:Harbour Buds" to 180, "wired" to 20)),
+        camp = CampSettings(CampControl.EVERYONE, membersAdd = true, autoSend = false, membersKeep = false, lateMs = mapOf("bluetooth:Harbour Buds" to 180, "wired" to 20), keep = false),
         // Changed on purpose (fx13): Ask me is the default now, so the changed value is Send automatically.
-        huddle = HuddleSettings(wifiOnly = true, sendNoteSeen = true, joinNoteSeen = true, sendFile = false, askFirst = false, autoDownload = false),
+        huddle = HuddleSettings(wifiOnly = true, sendNoteSeen = true, sendFile = false, askFirst = false, autoDownload = false),
     )
 
     // Defaults
@@ -181,7 +181,7 @@ class SettingsStoreTest {
         assertEquals((10..100 step 10).toList(), PlaybackSettings.PLAY_SHARES)
         assertEquals(listOf(5, 10, 15, 30), PlaybackSettings.SKIP_SECONDS)
         // A Camp (4.2, spec 2.2): only the host controls, members add nothing, songs members lack are sent; no speaker late.
-        assertEquals(CampSettings(CampControl.HOST, membersAdd = false, autoSend = true, lateMs = emptyMap()), s.camp)
+        assertEquals(CampSettings(CampControl.HOST, membersAdd = false, autoSend = true, membersKeep = true, lateMs = emptyMap(), keep = true), s.camp)
         assertEquals(51, CampSettings.LATE_MS.count())
         assertEquals(listOf(0, 10, 500), listOf(CampSettings.LATE_MS.first, CampSettings.LATE_MS.elementAt(1), CampSettings.LATE_MS.last))
     }
