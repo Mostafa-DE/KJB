@@ -57,7 +57,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -66,6 +65,7 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
@@ -641,7 +641,7 @@ class SongFiles(
      */
     suspend fun start() {
         val now = clock()
-        // A book not written stops here: its parts stay, and what is under way goes on at the next start (fx17).
+        // A book not read or not written stops here: its parts stay, and what is under way goes on at the next start (fx17).
         val book = change { book ->
             book.copy(
                 sent = book.sent.filter { now - it.expiresAt < KEEP_MS }.map { if (it.expiresAt <= now) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList()) else it },
@@ -1306,7 +1306,8 @@ class SongFiles(
         change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(stage = stage) else it }) }
     }
 
-    private suspend fun book(): FileBook = lock.withLock { loaded() }
+    /** The book; empty while it cannot be read (fx17). */
+    private suspend fun book(): FileBook = lock.withLock { loaded() ?: FileBook() }
 
     /**
      * Changes the book and writes it whole, aside then moved over; the flows see it once written. Null when it could not be
@@ -1314,7 +1315,7 @@ class SongFiles(
      */
     private suspend fun change(change: (FileBook) -> FileBook): FileBook? = withContext(NonCancellable) {
         lock.withLock {
-            val next = change(loaded())
+            val next = change(loaded() ?: return@withLock null)
             if (next == kept) return@withLock next
             withContext(Dispatchers.IO) {
                 val aside = File(book.path + ".new")
@@ -1332,21 +1333,31 @@ class SongFiles(
         }
     }
 
-    /** The book, read once. Holding [lock]. */
-    private suspend fun loaded(): FileBook = kept ?: withContext(Dispatchers.IO) {
+    /**
+     * The book, read once. Null while it cannot be read (an I/O error): read again next time, never written over, its parts
+     * kept (fx17). One that is no book at all is first copied beside it as `huddle-files-corrupt-<epochMillis>.json` (the
+     * newest copy only), as HuddleStore keeps its own, then started over. Holding [lock].
+     */
+    private suspend fun loaded(): FileBook? = kept ?: withContext(Dispatchers.IO) {
         try {
-            if (book.isFile) JSON.decodeFromString(FileBook.serializer(), book.readText()) else FileBook()
+            val bytes = if (book.isFile) book.readBytes() else return@withContext FileBook()
+            try {
+                JSON.decodeFromString(FileBook.serializer(), bytes.decodeToString())
+            } catch (e: IllegalArgumentException) {
+                // A SerializationException is one too. On storage before the book starts over.
+                val copies = book.parentFile?.listFiles().orEmpty().filter { it.name.startsWith(BACKUP_PREFIX) && it.name.endsWith(BACKUP_SUFFIX) }
+                val copy = copies.firstOrNull { it.length() == bytes.size.toLong() && it.readBytes().contentEquals(bytes) } ?: book.resolveSibling("$BACKUP_PREFIX${clock()}$BACKUP_SUFFIX").also { copy ->
+                    Files.write(copy.toPath(), bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, StandardOpenOption.SYNC)
+                    copies.forEach { it.delete() }
+                }
+                log("song files unreadable (${e.javaClass.simpleName}): kept as ${copy.name} (${bytes.size} bytes), starting over")
+                FileBook()
+            }
         } catch (e: IOException) {
-            log("song files: unreadable (${e.javaClass.simpleName})")
-            FileBook()
-        } catch (e: SerializationException) {
-            log("song files: unreadable (${e.javaClass.simpleName})")
-            FileBook()
-        } catch (e: IllegalArgumentException) {
-            log("song files: unreadable (${e.javaClass.simpleName})")
-            FileBook()
+            log("song files: unreadable (${e.javaClass.simpleName}), left as it is")
+            null
         }
-    }.also(::show)
+    }?.also(::show)
 
     private fun show(book: FileBook) {
         kept = book
@@ -1401,6 +1412,8 @@ class SongFiles(
         private const val NOT_FOUND = 404
         private val CLIENT_ERRORS = 400..499
         private val UNDER_WAY = setOf(FileStage.WAITING, FileStage.RECEIVING)
+        private const val BACKUP_PREFIX = "huddle-files-corrupt-"
+        private const val BACKUP_SUFFIX = ".json"
         private val EXT = Regex("[a-z0-9]{1,8}")
         private val JSON = Json {
             ignoreUnknownKeys = true
