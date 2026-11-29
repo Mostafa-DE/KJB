@@ -1550,7 +1550,13 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
             Files.copy(part.toPath(), hidden.toPath(), StandardCopyOption.REPLACE_EXISTING)
             // The name is taken by creating it, so nothing is ever replaced.
             Files.createFile(target.toPath())
-            Files.move(hidden.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            try {
+                Files.move(hidden.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (e: IOException) {
+                // The name taken goes too, so no empty song stays in the kjb folder (fx17).
+                if (Lyrify.writes.allows(SharedWrite.RECEIVED_DELETE, target.path)) target.delete()
+                throw e
+            }
         } catch (e: IOException) {
             Log.w(LOG_TAG, "song file: not saved (${e.javaClass.simpleName})")
             if (Lyrify.writes.allows(SharedWrite.RECEIVED_DELETE, hidden.path)) hidden.delete()
