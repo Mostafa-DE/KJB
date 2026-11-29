@@ -130,6 +130,19 @@ describe("the rate counters", () => {
     expect(() => enforceRate(busy, rule)).toThrow(ApiError)
     expect(() => enforceRate(spent, rule)).toThrow(ApiError)
   })
+
+  it("keep a spent daily quota through any flood of shorter windows, and forget the least used ones only past their own count", () => {
+    const day = { limit: 2, windowMs: 24 * 60 * MINUTE_MS }
+    const cold = `test-day-cold:${randomId()}`
+    const spent = `test-day-spent:${randomId()}`
+    enforceRate(cold, day)
+    enforceRate(spent, day, 2)
+    for (let i = 0; i < LIMITS.rateKeys; i++) enforceRate(`test-fill:${i}:${randomId()}`, rule)
+
+    expect(() => enforceRate(spent, day)).toThrow(ApiError)
+    for (let i = 0; i < LIMITS.rateDayKeys; i++) enforceRate(`test-day-fill:${i}:${randomId()}`, day)
+    expect(() => enforceRate(cold, day, 2)).not.toThrow()
+  })
 })
 
 describe("the address a limit counts", () => {

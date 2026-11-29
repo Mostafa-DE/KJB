@@ -45,6 +45,7 @@ export const LIMITS = {
     inviteAccept: { limit: 60, windowMs: HOUR_MS },
     ipBytes: { limit: 64 * MIB, windowMs: HOUR_MS },
     ipBytesDay: { limit: 640 * MIB, windowMs: DAY_MS },
+    ipCardBytes: { limit: 10 * MIB, windowMs: DAY_MS },
     mailboxSends: { limit: 240, windowMs: HOUR_MS },
     mailboxNows: { limit: 1200, windowMs: HOUR_MS },
     inboxWaits: { limit: 3000, windowMs: 10 * MINUTE_MS },
@@ -63,11 +64,13 @@ export const LIMITS = {
     fileDownload: { limit: 600, windowMs: HOUR_MS },
     mailboxFileBytes: { limit: 2 * GIB, windowMs: DAY_MS },
     ipFileBytes: { limit: 10 * GIB, windowMs: DAY_MS },
+    ipFileBytesHour: { limit: 2 * GIB, windowMs: HOUR_MS },
     // Wake-ups (src/lib/push.ts): per phone, counted by its token's SHA-256, and per sending address.
     tokenPushes: { limit: 120, windowMs: HOUR_MS },
     ipPushes: { limit: 600, windowMs: HOUR_MS },
   },
   rateKeys: 50_000,
+  rateDayKeys: 100_000,
   storeMbDefault: 1024,
   storeCheckMs: 5 * MINUTE_MS,
   // Expired rows and ended song files; often enough that a file is gone from the bucket minutes after its end.

@@ -291,10 +291,39 @@ describe("POST /api/v1/messages/send", () => {
     expect((await call(handleSendMessage, { mailbox: randomId(), kind: "now", data: sealed(10_269) }, { ip })).status).toBe(201)
   })
 
+  it("takes a heavy day of cards from 10 phones on one address, each sharing 30 a day with all 9 friends", () => {
+    const ip = randomIp()
+    // Most cards hold one song (padded to 1 KiB, 1,053 bytes sealed), some a few (4 KiB, 4,125 sealed), a few a long
+    // list (16 KiB, 16,413 sealed); and a 3-hour Camp's song-file cards, 60 songs to 9 members, on top.
+    const heavyDay = 10 * 30 * 9 * (0.85 * 1_053 + 0.1 * 4_125 + 0.05 * 16_413) + 60 * 9 * 1_053
+
+    expect(() => enforceRate(`card-bytes:${ip}`, LIMITS.rate.ipCardBytes, Math.ceil(heavyDay))).not.toThrow()
+  })
+
+  it("allows 10 MiB of cards and profiles a day from one address, whatever mailboxes they go to", async () => {
+    const ip = randomIp()
+    const cardsInBudget = (10 * MIB) / LIMITS.dataBytes.card
+    for (let i = 0; i < cardsInBudget; i++) await send(randomId(), "card", sealed(LIMITS.dataBytes.card), ip)
+
+    const card = await call(handleSendMessage, { mailbox: randomId(), kind: "card", data: sealed(1) }, { ip })
+    const profile = await call(handleSendMessage, { mailbox: randomId(), kind: "profile", data: sealed(20) }, { ip })
+    const play = await call(handleSendMessage, { mailbox: randomId(), kind: "play", data: sealed(20) }, { ip })
+    advanceClock(DAY_MS)
+    const nextDay = await call(handleSendMessage, { mailbox: randomId(), kind: "card", data: sealed(1) }, { ip })
+
+    expect(card).toMatchObject({ status: 429, body: { error: "rate_limited" } })
+    expect(Number(card.headers.get("Retry-After"))).toBeGreaterThan(DAY_MS / 1000 - HOUR_MS / 1000)
+    expect(profile).toMatchObject({ status: 429, body: { error: "rate_limited" } })
+    expect(play.status).toBe(201)
+    expect(nextDay.status).toBe(201)
+  })
+
   it("allows 64 MiB of data an hour from one address", async () => {
     const ip = randomIp()
-    const cardsInBudget = (64 * MIB) / LIMITS.dataBytes.card
-    for (let i = 0; i < cardsInBudget; i++) await send(randomId(), "card", sealed(LIMITS.dataBytes.card), ip)
+    // All but two cards' worth of the hour spent already, as some 5,000 earlier nows with covers would have.
+    expect(() => enforceRate(`bytes:${ip}`, LIMITS.rate.ipBytes, 64 * MIB - 2 * LIMITS.dataBytes.card)).not.toThrow()
+    await send(randomId(), "card", sealed(LIMITS.dataBytes.card), ip)
+    await send(randomId(), "card", sealed(LIMITS.dataBytes.card), ip)
 
     const refused = await call(handleSendMessage, { mailbox: randomId(), kind: "card", data: sealed(1) }, { ip })
 
