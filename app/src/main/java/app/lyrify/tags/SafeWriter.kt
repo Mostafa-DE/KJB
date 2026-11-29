@@ -264,7 +264,29 @@ enum class SongOutcome {
     PAUSED,
 }
 
-data class SongResult(val song: SongTarget, val outcome: SongOutcome)
+/** Why a song could not be changed ([SongOutcome.COULD_NOT_CHANGE]): what its result says beside its title. */
+enum class Why {
+    /** Not a kind of file KJB changes, or one not well formed for its kind ([PayloadHash]). */
+    FORMAT,
+
+    /** Its tags could not be written so that everything else stays as it was: TagLib failed, or the new tags did not verify. */
+    UNSAFE,
+
+    /** MediaStore would not open it for writing: All files access is off, or it is a file KJB may not change. */
+    PERMISSION,
+
+    /** It moved, or changed, since the library read it. */
+    CHANGED,
+
+    /** It could not be read. */
+    UNREADABLE,
+
+    /** KJB could not make its safety copy or record of the change (its private folders, the backup, the journal, Undo). */
+    SAFETY_COPY,
+}
+
+/** What happened to one song, and for one that could not be changed, [why]. */
+data class SongResult(val song: SongTarget, val outcome: SongOutcome, val why: Why? = null)
 
 /** What a batch (one album, a selection, or one History entry's Undo) did. */
 sealed interface BatchResult {
@@ -337,6 +359,8 @@ class SafeWriter(
     private val ready: suspend () -> Unit = {},
     /** How a song is copied to the private folders; tests make it fail. */
     private val copy: (from: File, to: File) -> Unit = { from, to -> durableCopy(from, to, dirs.syncDir) },
+    /** KJB's own player, while it runs: it lets go of a song it holds around that song's write in place. */
+    private val player: () -> PlaybackYield? = { null },
 ) {
     /** One batch at a time, process-wide (TagsGraph builds one writer). */
     private val oneAtATime = Mutex()
@@ -504,7 +528,7 @@ class SafeWriter(
                 }
             }
             when (busy.check(path)) {
-                Busy.IN_USE -> return SongOutcome.BUSY
+                Busy.IN_USE, Busy.IN_USE_BY_KJB -> return SongOutcome.BUSY
                 Busy.UNKNOWN -> return SongOutcome.NOT_TRIED
                 Busy.FREE -> Unit
             }
@@ -608,7 +632,7 @@ class SafeWriter(
             }
 
             when (busy.check(path)) {
-                Busy.IN_USE -> return nothingWritten(SongOutcome.BUSY)
+                Busy.IN_USE, Busy.IN_USE_BY_KJB -> return nothingWritten(SongOutcome.BUSY)
                 Busy.UNKNOWN -> return nothingWritten(SongOutcome.NOT_TRIED)
                 Busy.FREE -> Unit
             }

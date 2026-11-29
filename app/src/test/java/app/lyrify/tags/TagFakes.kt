@@ -82,10 +82,16 @@ class FakeTagFile(private val events: MutableList<String> = Collections.synchron
             lastVersion = id3
             if (failWrite) return false
             val (stored, audio) = split(file.readBytes()) ?: return false
-            val kept = (dropField?.let { fields - it } ?: fields) + listOfNotNull(sneakField)
+            // As the vendored TagLib writes these (handoff/tag1-taglib-host): as v2.3 the v2.4-only frames go with the
+            // fields they held, and of several genres one is kept; a v2.2 frame it has no 4-letter name for goes whatever
+            // the version.
+            val v23 = id3 == Id3Version.V2_3
+            val lost = if (v23) stored.frames.mapNotNull(V23_LOSES::get) else emptyList()
+            val genres = fields["GENRE"].orEmpty().takeIf { v23 && it.size > 1 }?.let { mapOf("GENRE" to it.take(1)) }.orEmpty()
+            val kept = (dropField?.let { fields - it } ?: fields) - lost.toSet() + genres + listOfNotNull(sneakField)
             val written = (pictures ?: stored.pictures.map(::picture)).toMutableList()
             alterPicture?.let { change -> if (written.isNotEmpty()) written[0] = change(written[0]) }
-            val frames = stored.frames.filterNot { (id3 == Id3Version.V2_3 && it in SafeWriter.DROPPED_BY_V23) || it == dropFrame }
+            val frames = stored.frames.filterNot { (v23 && it in SafeWriter.DROPPED_BY_V23) || it == dropFrame || it.length == 3 }
             file.writeBytes(encode(kept, written, id3.number, frames = frames) + audio.copyOf().also { if (damageAudio) it[it.size / 2] = (it[it.size / 2] + 1).toByte() })
             return true
         } finally {
@@ -95,6 +101,9 @@ class FakeTagFile(private val events: MutableList<String> = Collections.synchron
 
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
+
+        /** The fields TagLib reads from v2.4-only frames, which a v2.3 write drops. */
+        private val V23_LOSES = mapOf("TDRL" to "RELEASEDATE", "TMOO" to "MOOD", "TSST" to "DISCSUBTITLE")
 
         private fun picture(stored: StoredPicture) = TagPicture(Base64.getDecoder().decode(stored.data), stored.description, stored.type, stored.mime)
 
@@ -136,9 +145,13 @@ class FolderSync {
     }
 }
 
-/** [BusyFiles] with the answer set by the test: [inUse] paths, or [unknown] when the sessions can't be listed. */
+/**
+ * [BusyFiles] with the answer set by the test: [inUse] paths, [kjb] paths only KJB's own player has, or [unknown] when
+ * the sessions can't be listed.
+ */
 class FakeBusyFiles(private val events: MutableList<String> = mutableListOf()) : BusyFiles {
     val inUse = Collections.synchronizedSet(mutableSetOf<String>())
+    val kjb = Collections.synchronizedSet(mutableSetOf<String>())
     var unknown = false
 
     /** Called on each check, so a test can free a file or make it busy as the batch goes. */
@@ -150,8 +163,33 @@ class FakeBusyFiles(private val events: MutableList<String> = mutableListOf()) :
         return when {
             unknown -> Busy.UNKNOWN
             path in inUse -> Busy.IN_USE
+            path in kjb -> Busy.IN_USE_BY_KJB
             else -> Busy.FREE
         }
+    }
+}
+
+/** KJB's own player for the writer: its let go and come back noted in [events], and how long each stop lasted, in ms. */
+class FakeYield(private val events: MutableList<String>) : PlaybackYield {
+    val silences: MutableList<Long> = Collections.synchronizedList(mutableListOf())
+    private var since: Long? = null
+
+    override fun holding(): Set<String> = emptySet()
+
+    override suspend fun letGo() {
+        events += "player let go"
+        since = System.nanoTime()
+    }
+
+    override suspend fun comeBack() {
+        val stopped = since ?: return
+        since = null
+        events += "player back"
+        silences += (System.nanoTime() - stopped) / NANOS_PER_MS
+    }
+
+    private companion object {
+        const val NANOS_PER_MS = 1_000_000L
     }
 }
 
@@ -399,6 +437,7 @@ class WriterRig(root: File, var writes: app.lyrify.data.SharedWrites = app.lyrif
     val tags = FakeTagFile(events)
     val songs = FakeSongFiles(events)
     val busy = FakeBusyFiles(events)
+    val player = FakeYield(events)
     var locks = app.lyrify.data.PathLocks()
     var free: Long = 10L shl 30
     var now: Long = 1_800_000_000_000L
@@ -435,6 +474,7 @@ class WriterRig(root: File, var writes: app.lyrify.data.SharedWrites = app.lyrif
                 events += if (to.parentFile == dirs.backups) "copy backup" else "copy work"
                 copy(from, to)
             },
+            player = { player },
         )
     }
 

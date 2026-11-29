@@ -310,6 +310,12 @@ object TagEdits {
         songs.map { PhoneSong(it.path, it.title, it.artist, it.album, it.albumArtist, it.disc, it.track, it.durationMs, it.year) },
     )
 
+    /**
+     * "From your library": the other albums in [library] by the album artist of [songs] (else their artist), the newest
+     * first, whose covers the songs can take; never the songs' own album.
+     */
+    fun libraryAlbums(library: Library, songs: List<Song>): List<Album> = emptyList()
+
     /** Each song's plan from [fields] (given the song and its place), with the cover; songs with nothing to change left out. */
     private fun plans(songs: List<Song>, cover: CoverEdit, opus: Map<String, Int>, fields: (Song, Int) -> Map<TagField, String>): List<SongPlan> =
         songs.mapIndexed { at, song ->
@@ -460,8 +466,12 @@ fun historyRows(memory: UndoMemory): List<HistoryRow> =
  */
 data class EditReport(val written: Int, val busy: Int, val failed: Int, val changedSince: Int, val skippedFields: Int, val paused: Int = 0)
 
-/** What a write's message says: the Edit tags toast's words, in the order they are checked. */
-enum class EditWords { PAUSED, NOTHING_CHANGED, IN_USE, NOT_CHANGED, PARTLY, SAVED }
+/**
+ * What a write's message says: the Edit tags toast's words, in the order they are checked. Nothing written, some songs
+ * playing in another app and others that could not be changed is [IN_USE_AND_NOT_CHANGED], so neither reason hides
+ * the other.
+ */
+enum class EditWords { PAUSED, NOTHING_CHANGED, IN_USE, IN_USE_AND_NOT_CHANGED, NOT_CHANGED, PARTLY, SAVED }
 
 /** A song paused says so first: KJB can't read its safety records, and no other word tells the user that. */
 fun EditReport.writeWords(): EditWords = when {

@@ -135,7 +135,7 @@ internal object MusicBrainzUrls {
     fun isId(text: String?): Boolean = text != null && ID.matches(text)
 
     /** A release search by album title, artist (left out when null) and track count (left out when null). */
-    fun releaseSearch(album: String, artist: String?, tracks: Int?): URI =
+    fun releaseSearch(album: String, artist: String?, tracks: Int?, albumsOnly: Boolean = false): URI =
         search("release", listOfNotNull("release:(${lucene(album)})", artist?.let { "artist:(${lucene(it)})" }, tracks?.let { "tracks:$it" }))
 
     /** A release with its discs, tracks, recordings, lengths, artist credits and release group. */

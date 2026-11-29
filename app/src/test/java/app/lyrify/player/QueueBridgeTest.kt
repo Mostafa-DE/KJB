@@ -805,6 +805,29 @@ class QueueBridgeTest {
     }
 
     @Test
+    fun `a song whose tags alone changed (a new title in Edit tags) is handed to the player again in place, the song playing going on`() {
+        val book = QueueBook().play(refs, 2, playlistSource, now = 1).book.place(2, 42_000)
+        bridge.sync(book, find)
+        val uids = port.loaded
+        port.calls.clear()
+
+        // The library read the songs again after the write: the session, the notification, the lock screen and the
+        // widget show the new title, as for a new cover.
+        val renamed = songs[2].copy(title = "Paper Lantern (live)")
+        val findRenamed: (SongRef) -> Song? = { ref -> if (ref.path == renamed.path) renamed else find(ref) }
+        bridge.sync(book, findRenamed)
+        assertEquals(listOf("refresh 2 1"), port.calls)
+        assertEquals(uids, port.loaded)
+        assertEquals(2, port.index)
+        assertEquals(42_000L, port.positionMs)
+
+        // Read again with the same tags: nothing handed again.
+        port.calls.clear()
+        bridge.sync(book, findRenamed)
+        assertEquals(emptyList<String>(), port.calls)
+    }
+
+    @Test
     fun `a song whose cover Covers & tags changed is handed to the player again in place, the song playing going on`() {
         val versions = mutableMapOf<String, Int>()
         val bridge = QueueBridge(port, coverVersion = { versions[it] ?: 0 })

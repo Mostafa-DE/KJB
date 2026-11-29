@@ -368,6 +368,46 @@ class TagEngineDeviceTest {
         }
     }
 
+    /**
+     * The three MP3s the verify refused on 4.2.0 ("Couldn't change the songs"), built here with made-up names as
+     * handoff/tag1-taglib-host/make_fixtures.py builds them: an old ID3v2.2 tag with iTunes's release date, a v2.3 tag
+     * holding v2.4-only frames, and a v2.3 tag with two genres. Written as v2.4 on the real TagLib, they keep every field.
+     */
+    @Test
+    fun anOldV22TagAV23TagWithV24FramesAndTwoGenresAreWrittenAsV24KeepingEveryField() {
+        fun text(value: String) = byteArrayOf(0) + value.toByteArray(Charsets.ISO_8859_1)
+        fun frame22(id: String, body: ByteArray) = id.toByteArray() + byteArrayOf((body.size shr 16).toByte(), (body.size shr 8).toByte(), body.size.toByte()) + body
+        fun frame23(id: String, body: ByteArray) = id.toByteArray() + java.nio.ByteBuffer.allocate(4).putInt(body.size).array() + byteArrayOf(0, 0) + body
+        fun tag(version: Int, frames: List<ByteArray>): ByteArray {
+            val body = frames.fold(ByteArray(0)) { all, frame -> all + frame } + ByteArray(256)
+            val size = byteArrayOf((body.size shr 21 and 0x7F).toByte(), (body.size shr 14 and 0x7F).toByte(), (body.size shr 7 and 0x7F).toByte(), (body.size and 0x7F).toByte())
+            return "ID3".toByteArray() + byteArrayOf(version.toByte(), 0, 0) + size + body
+        }
+        val audio = (0 until 200).fold(ByteArray(0)) { all, i -> all + byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0) + ByteArray(413) { ((i * 7 + it) % 251).toByte() } }
+        val songs = listOf(
+            tag(2, listOf(frame22("TT2", text("Paper Lantern")), frame22("TP1", text("Kit Calloway")), frame22("TYE", text("2003")), frame22("TDR", text("2003-03-04")))),
+            tag(3, listOf(frame23("TIT2", text("Salt Clock")), frame23("TDRL", text("2003-03-04")), frame23("TMOO", text("Calm")), frame23("TSST", text("Side A")))),
+            tag(3, listOf(frame23("TIT2", text("Lamp Oil")), frame23("TCON", text("Harbour Wave\u0000Lantern Pop")))),
+        )
+        for ((index, bytes) in songs.withIndex()) {
+            root.deleteRecursively()
+            songsDir.mkdirs()
+            val file = File(songsDir, "old-tag-$index.mp3").apply { writeBytes(bytes + audio) }
+            val before = checkNotNull(tags.read(file))
+            val (writer, _) = writer()
+
+            val result = runBlocking {
+                writer.write(listOf(WriteJob(SongTarget(file.path, 41), TagEdit(fields = mapOf("TITLE" to listOf("Tin Roof"))))), EditKind.SONG, "Tin Roof")
+            } as BatchResult.Done
+
+            assertEquals("old tag $index", SongOutcome.WRITTEN, result.songs.single().outcome)
+            val after = checkNotNull(tags.read(file))
+            assertEquals("old tag $index", 4, after.id3v2Version)
+            assertEquals("old tag $index", before.fields - "TITLE", after.fields - "TITLE")
+            assertArrayEquals("old tag $index", audio, file.readBytes().copyOfRange(file.length().toInt() - audio.size, file.length().toInt()))
+        }
+    }
+
     @Test
     fun removingTheFrontCoverRemovesTheApeTagsFrontCoverAndKeepsItsBackCover() {
         val file = fixture("kelp-lighthouse-v24-ape.mp3")

@@ -98,6 +98,35 @@ class WriterReviewTest {
         assertEquals(setOf("ASPI", "EQU2", "RVA2", "SEEK", "SIGN", "TDRL", "TDTG", "TMOO", "TPRO", "TSST"), SafeWriter.DROPPED_BY_V23)
     }
 
+    @Test
+    fun `an old ID3v2_2 tag, a v2_3 tag holding v2_4 frames and a tag with two genres are written as v2_4 and keep every field`() {
+        // Written as v2.3 the vendored TagLib drops the release date, the mood and the subtitle, or all genres but one
+        // (handoff/tag1-taglib-host), so the verify refused these songs every time: "Couldn't change the songs".
+        val old = rig.song("Paper Lantern", 41, fields + ("RELEASEDATE" to listOf("2003-03-04")), version = 2, frames = listOf("TIT2", "TDRC", "TDRL", "COMM"))
+        val newer = mapOf("RELEASEDATE" to listOf("2003-03-04"), "MOOD" to listOf("Calm"), "DISCSUBTITLE" to listOf("Side A"))
+        val tagged = rig.song("Tin Roof", 42, fields + newer, version = 3, frames = listOf("TIT2", "TDRL", "TMOO", "TSST"))
+        val genres = listOf("Harbour Wave", "Lantern Pop")
+        val mixed = rig.song("Salt Clock", 43, fields + ("GENRE" to genres), version = 3, frames = listOf("TIT2", "TCON"))
+
+        assertEquals(SongOutcome.WRITTEN, write(old))
+        assertEquals(Id3Version.V2_4, rig.tags.lastVersion)
+        assertEquals(listOf("2003-03-04"), rig.fields(old)["RELEASEDATE"])
+        assertEquals(SongOutcome.WRITTEN, write(tagged))
+        assertEquals(Id3Version.V2_4, rig.tags.lastVersion)
+        assertEquals(newer, rig.fields(tagged).filterKeys { it in newer })
+        assertEquals(SongOutcome.WRITTEN, write(mixed))
+        assertEquals(Id3Version.V2_4, rig.tags.lastVersion)
+        assertEquals(genres, rig.fields(mixed)["GENRE"])
+    }
+
+    @Test
+    fun `a v2_2 frame TagLib has no name for is lost by any write, so its song is refused and left unopened`() {
+        val song = rig.song("Lamp Oil", 44, fields, version = 2, frames = listOf("TIT2", "XYZ"))
+        val before = rig.bytes(song)
+        assertEquals(SongOutcome.COULD_NOT_CHANGE, write(song))
+        unopened(song, before)
+    }
+
     // 2. The last check before the first byte changes
 
     @Test
@@ -1403,6 +1432,24 @@ class WriterReviewTest {
         assertArrayEquals(torn, rig.bytes(song))
         assertEquals(backups, rig.dirs.backups.listFiles()!!.map { it.name })
         assertEquals(emptyList<Snapshot>(), rig.undo.memory().snapshots)
+    }
+
+    @Test
+    fun `a song whose rescan did not name it is settled at its next edit, without a restart`() {
+        val song = rig.song("Paper Lantern", 41, fields)
+        rig.songs.scanned = { null }
+        assertEquals(SongOutcome.RECOVERY_PENDING, write(song))
+        rig.songs.scanned = { rig.songs.ids[it] }
+
+        // The next edit, in the same process: the first write is settled as written (its History record saved, its
+        // backup kept as the song's snapshot), then this one is written.
+        assertEquals(SongOutcome.WRITTEN, write(song, TagEdit(fields = mapOf("ALBUM" to listOf("Harbour Glass")))))
+        assertEquals(listOf("Paper Lantern"), rig.fields(song)["TITLE"])
+        assertEquals(listOf("Harbour Glass"), rig.fields(song)["ALBUM"])
+        assertEquals(0, rig.journal.pending().size)
+        assertEquals(2, rig.undo.memory().entries.size)
+        assertFalse(rig.locks.pinned(song.path))
+        assertEquals(emptyList<String>(), rig.leftovers())
     }
 
     // 6. The start-up gate

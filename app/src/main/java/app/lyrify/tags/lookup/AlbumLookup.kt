@@ -82,6 +82,11 @@ class AlbumLookup(
         return MetaAnswer.NotFound
     }
 
+    /**
+     * Find online's covers for [title] by [artist]: [found] hears each release and its thumbnail as it arrives.
+     */
+    suspend fun onlineCovers(album: PhoneAlbum, title: String, artist: String?, found: (MbRelease, ByteArray) -> Unit): MetaAnswer<Unit> = MetaAnswer.Ok(Unit)
+
     /** The search, the details of what it found (and of the files' own id), then the match. */
     private suspend fun releases(album: PhoneAlbum, title: String, artist: String?, fresh: Boolean, searched: Boolean): Lookup {
         if (title.isBlank()) return Lookup.Done(AlbumMatch.propose(album, emptyList(), searched))

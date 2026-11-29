@@ -23,6 +23,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import kotlin.coroutines.CoroutineContext
 
 /** What a MusicBrainz or Cover Art Archive request came back with. Failures that are expected are values. */
 sealed interface MetaAnswer<out T> {
@@ -126,6 +127,11 @@ class MetaGate(private val now: () -> Long, private val log: (String) -> Unit = 
         } finally {
             lastEnd = now()
         }
+    }
+
+    /** A coroutine asking for someone waiting on screen (Find online): its MusicBrainz requests go first. */
+    data object Foreground : CoroutineContext.Element, CoroutineContext.Key<Foreground> {
+        override val key: CoroutineContext.Key<*> get() = this
     }
 
     companion object {
