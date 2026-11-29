@@ -1743,7 +1743,7 @@ internal fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit,
     val path = ui.item.song.path
     val entry = LocalLyrics.current.ledger.entries[path]
     val book = knownBookPart(path, ui.library)
-    val lyrics = rememberSongLyrics(path, entry, book)
+    val lyrics = rememberSongLyrics(path, LocalLyrics.current.ledger.entries, book)
     // Quote's card, above the lyrics' kinds: it stays open with its song when the next one's lyrics are another kind.
     val quote = remember { mutableStateOf<Quote?>(null) }
     val now = rememberClock(ui.playing)

@@ -262,10 +262,29 @@ class LyricsPipeline(
     }
 
     /**
-     * Writes the synced [lrc] a friend's KJB sent with [track]'s song file (4.3, huddle/SongFiles.kt) as its `.lrc`. Null
-     * when nothing was written: [process] then does as it always does.
+     * Writes the synced [lrc] a friend's KJB sent with [track]'s song file (4.3, huddle/SongFiles.kt) as its `.lrc`, through
+     * the same marker, exclusive create and hash as LRCLIB's, so KJB can remove it; recorded as [status], the sender's
+     * ([LyricsStatus.SYNCED], or the AI's two), as from the song file itself ([LyricsSource.TAGS]: they came with it) or
+     * the AI. Only where the song has no `.lrc` and no lyrics the user made or removed, and only lyrics Samsung Music shows
+     * for its length ([LrcFormat.convert]). Returns the status recorded, or null when nothing was written: [process] then
+     * does as it always does.
      */
-    suspend fun received(track: LocalTrack, lrc: String, status: LyricsStatus): LyricsStatus? = null
+    suspend fun received(track: LocalTrack, lrc: String, status: LyricsStatus): LyricsStatus? = exclusive(track.path) {
+        if (isBook(track.path)) return@exclusive null
+        val sidecarPath = LrcFormat.sidecarPath(track.path) ?: return@exclusive null
+        if (!writes.allows(SharedWrite.LRC_CREATE, sidecarPath)) return@exclusive null
+        val sidecar = File(sidecarPath).toPath()
+        val state = ledger.ledger.first()
+        val previous = state.entries[track.path]
+        val text = (LrcFormat.convert(lrc, track.durationMs) as? Conversion.Ready)?.text
+        when {
+            !state.readable || text == null -> null
+            previous != null && (previous.mine || previous.status == LyricsStatus.REMOVED || previous.status == LyricsStatus.WRITING) -> null
+            Files.exists(sidecar, LinkOption.NOFOLLOW_LINKS) -> null
+            // The file and its ledger entries go together, even if the caller moves on.
+            else -> withContext(NonCancellable) { write(track, sidecar, previous, text, Written(status, if (status.byAi) LyricsSource.AI else LyricsSource.TAGS, lrclibId = null)) }
+        }
+    }
 
     /**
      * Records what the AI made of [track] and writes its lyrics, through the same marker, exclusive create and hash as

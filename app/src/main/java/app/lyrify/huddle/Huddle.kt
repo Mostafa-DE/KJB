@@ -408,7 +408,7 @@ class Huddle(
     suspend fun send(friendId: String, card: Card, holdMs: Long = UNDO_MS, lyrics: CardLyrics? = null): String? {
         val now = clock()
         val friend = now().friends.firstOrNull { it.id == friendId } ?: return null
-        val message = Message.Share(newId(MESSAGE_ID_BYTES), now, card)
+        val message = Message.Share(newId(MESSAGE_ID_BYTES), now, card, lyrics)
         val hold = holdMs.coerceAtLeast(UNDO_MS)
         val out = outgoing(friend, message, Kind.CARD, notBefore = now + hold) ?: return null
         val kept = storage.change { state ->

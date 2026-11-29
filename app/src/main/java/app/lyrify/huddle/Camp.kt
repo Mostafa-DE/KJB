@@ -522,7 +522,7 @@ class Camp(
     suspend fun start(friendIds: List<String>, settings: CampSettings): Boolean {
         if (_view.value.phase in LIVE) return false
         val huddle = link.huddle()
-        val friends = friendIds.distinct().mapNotNull { id -> huddle.friends.firstOrNull { it.id == id && it.level >= Messages.LEVEL } }.take(Messages.CAMP_MEMBERS_MAX)
+        val friends = friendIds.distinct().mapNotNull { id -> huddle.friends.firstOrNull { it.id == id && it.level >= Messages.FILE_LEVEL } }.take(Messages.CAMP_MEMBERS_MAX)
         if (friends.isEmpty()) return false
         val now = player?.playing() ?: return false
         link.serverClock()?.let(clock::add)
@@ -547,7 +547,7 @@ class Camp(
 
     /** The host invites one more friend at level 2; false for anyone else, or with no song playing. */
     suspend fun invite(friendId: String): Boolean {
-        val friend = link.huddle().friends.firstOrNull { it.id == friendId && it.level >= Messages.LEVEL } ?: return false
+        val friend = link.huddle().friends.firstOrNull { it.id == friendId && it.level >= Messages.FILE_LEVEL } ?: return false
         val (campId, song, at) = lock.withLock {
             val v = _view.value
             if (v.phase != CampPhase.HOSTING) return false

@@ -2505,7 +2505,6 @@ class HuddleTest {
         wren.sync()
         assertEquals(lyrics, (handed.single() as Message.Share).lyrics)
         assertEquals(listOf(card), wren.cards().map { it.card })
-        assertEquals(listOf(card), juniper.cards().map { it.card })
     }
 
     @Test

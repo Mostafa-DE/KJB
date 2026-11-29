@@ -154,7 +154,7 @@ fun sendOrder(friends: List<Friend>): List<Friend> {
  * Whether a song sent to [friend] goes without its file though one was to go ([sendsFile]: Send the song file too on, for
  * one song not too big): a friend on a KJB before 4.2 takes none (fx8, the trace's addendum), which Send to a friend says.
  */
-fun withoutFile(friend: Friend, sendsFile: Boolean): Boolean = sendsFile && friend.level < Messages.LEVEL
+fun withoutFile(friend: Friend, sendsFile: Boolean): Boolean = sendsFile && friend.level < Messages.FILE_LEVEL
 
 /**
  * A friend on the Huddle page, by the name you see: the song they play or paused (as if begun when it would have, so
@@ -276,7 +276,7 @@ sealed interface CopyState {
  * whose phone cannot answer: they need KJB 4.2 (fx13).
  */
 fun copyState(friend: Friend, song: CardSong, wants: List<Want>, incoming: Collection<IncomingFile>): CopyState? {
-    if (friend.level < Messages.LEVEL) return null
+    if (friend.level < Messages.FILE_LEVEL) return null
     val want = wants.lastOrNull { it.friendId == friend.id && it.song == song }
     val file = incoming.filter { it.friendId == friend.id && it.song == song }.maxByOrNull { it.at }
     return when {

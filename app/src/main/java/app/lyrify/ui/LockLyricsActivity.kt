@@ -307,7 +307,7 @@ private fun LockLyricsScreen(ledger: LedgerState, onClose: () -> Unit) {
                 }
             },
             lyrics = {
-                LockLines(rememberSongLyrics(path, ledger.entries[path], knownBookPart(path, ui.library)), ui.positionAt(rememberClock(playing))) { line ->
+                LockLines(rememberSongLyrics(path, ledger.entries, knownBookPart(path, ui.library)), ui.positionAt(rememberClock(playing))) { line ->
                     val tap = lineTap(line, playing)
                     connection.seekTo(tap.seekMs)
                     if (tap.play) connection.play()
