@@ -18,6 +18,8 @@ export const handleAcceptInvite = apiRoute(
     const accepted = await acceptInvite(invite, data)
     if (accepted.outcome === "not_found") throw new ApiError(404, "not_found")
     if (accepted.outcome === "already_accepted") throw new ApiError(409, "already_accepted")
+    // 409, not a new status: 4.1 and 4.2 phones read any 409 as taken ("Someone already used this invite").
+    if (accepted.outcome === "used") throw new ApiError(409, "used")
     return json(200, { acceptedAt: accepted.acceptedAt.getTime() })
   },
 )

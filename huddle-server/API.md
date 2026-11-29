@@ -70,6 +70,7 @@ Every error is `{"error": "<code>"}`. `bad_request` also names the first bad fie
 | 405 | `method_not_allowed` | Anything but `POST` on an `/api` path. The `Allow` header says `POST`. |
 | 409 | `invite_exists` | `invites/create` with an invite or owner id already in use. |
 | 409 | `already_accepted` | `invites/accept` on an invite someone already accepted with other data. |
+| 409 | `used` | `invites/accept` with other data on an invite whose owner already read the accept. |
 | 409 | `mailbox_full` | The friend's mailbox already holds 200 cards and profiles or 4 MiB of them. |
 | 409 | `file_exists` | `files/create` with an owner id already in use. |
 | 409 | `incomplete` | `files/done` before every part is in the bucket; the answer also has `missing` and `urls`. |
@@ -115,10 +116,12 @@ The friend's phone, after opening the link.
 
 `data` is whatever KJB needs to hand the inviter, for example the friend's public key and a sealed hello with the
 display name. `200 {"acceptedAt": 1763820000000}`. Only the first accept wins. The same `data` again answers `200`
-with the first `acceptedAt`, so an accept whose answer was lost is safe to retry with the same body (until the owner
-deletes the invite: then `404`). An accepted invite is kept for 7 more days from the accept, until the owner deletes
-it. Errors: `400`, `404 not_found` (unknown or expired), `409 already_accepted` (accepted with other data), `413
-too_large`, `429` (60 per hour per IP), `503 storage_full`.
+with the first `acceptedAt`, so an accept whose answer was lost is safe to retry with the same body, also once the
+owner read it. An accepted invite is kept for 7 more days from the accept: once the owner read it (`invites/delete`)
+it is used, and only the SHA-256 of `data` stays, until then. Errors: `400`, `404 not_found` (unknown, expired, or
+cancelled before anyone accepted), `409 already_accepted` (accepted with other data, not read by the owner yet), `409
+used` (accepted with other data and read by the owner), `413 too_large`, `429` (60 per hour per IP), `503
+storage_full`.
 
 ### `POST /api/v1/invites/status`
 
@@ -135,7 +138,7 @@ The inviting phone, while it waits.
 { "state": "accepted", "data": "<base64url>", "acceptedAt": 1763820000000, "expiresAt": 1764424800000 }
 ```
 
-Errors: `400`, `404 not_found` (unknown, expired, or deleted).
+Errors: `400`, `404 not_found` (unknown, expired, deleted, or used).
 
 ### `POST /api/v1/invites/delete`
 
@@ -144,7 +147,8 @@ Errors: `400`, `404 not_found` (unknown, expired, or deleted).
 ```
 
 `200 {"deleted": 1}` or `{"deleted": 0}` when there was nothing to delete (safe to retry). Delete as soon as the
-accept has been read, and when the user cancels an invite.
+accept has been read, and when the user cancels an invite. An invite nobody accepted is deleted; an accepted one is
+used: its `data` goes, and a later accept with other data gets `409 used` instead of `404`, until its expiry.
 
 ## Mailboxes and messages
 
@@ -590,7 +594,7 @@ every 10 minutes.
 ## What the server can see
 
 - Stored: SHA-256 hashes of mailbox, invite and owner ids; the kind, size, send time and expiry of each message; the
-  encrypted data. No names, no song details, no keys, no IP addresses.
+  encrypted data, of a used invite only its SHA-256. No names, no song details, no keys, no IP addresses.
 - The size of a `now` shows whether it carries a cover (about 10 KiB, once a song that has one played 5 s) or not
   (about 1 KiB): that a song played 5 s, never which one, nor anything of the picture (every cover pads to one size).
 - The times of `now` messages show when someone's music plays, pauses and stops (never what plays), as the times of

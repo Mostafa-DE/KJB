@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull } from "drizzle-orm"
+import { and, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm"
 import { db, storageKey } from "@/db"
 import { invites } from "@/db/schema"
 import { LIMITS } from "@/lib/limits"
@@ -21,7 +21,8 @@ export async function createInvite(invite: string, owner: string) {
 
 /**
  * Stores the friend's answer on a live invite, once; the invite then lives 7 more days for its owner. The same answer
- * again is a retry whose reply was lost, and gets the first accept's time.
+ * again is a retry whose reply was lost, and gets the first accept's time, also once the owner read it. Any other
+ * answer finds the invite taken (`already_accepted`) or, once the owner read the first, `used`.
  */
 export async function acceptInvite(invite: string, data: string) {
   const now = new Date()
@@ -34,26 +35,47 @@ export async function acceptInvite(invite: string, data: string) {
     .returning({ acceptedAt: invites.acceptedAt })
   if (accepted) return { outcome: "accepted", acceptedAt: now } as const
 
-  const [taken] = await db.select({ data: invites.data, acceptedAt: invites.acceptedAt }).from(invites).where(live)
+  const [taken] = await db
+    .select({ data: invites.data, dataHash: invites.dataHash, acceptedAt: invites.acceptedAt })
+    .from(invites)
+    .where(live)
   if (!taken) return { outcome: "not_found" } as const
   // Compared as hashes, so the time the comparison takes tells nothing about the stored answer.
-  if (taken.acceptedAt && taken.data !== null && storageKey(taken.data) === storageKey(data)) {
+  if (taken.acceptedAt && (taken.data === null ? taken.dataHash : storageKey(taken.data)) === storageKey(data)) {
     return { outcome: "accepted", acceptedAt: taken.acceptedAt } as const
   }
+  if (taken.data === null) return { outcome: "used" } as const
   return { outcome: "already_accepted" } as const
 }
 
-/** The live invite this owner id created, or undefined. */
+/** The live invite this owner id created and has not read the accept of, or undefined. */
 export async function findInvite(owner: string) {
   const [found] = await db
     .select({ data: invites.data, acceptedAt: invites.acceptedAt, expiresAt: invites.expiresAt })
     .from(invites)
-    .where(and(eq(invites.ownerHash, storageKey(owner)), gt(invites.expiresAt, new Date())))
+    .where(
+      and(
+        eq(invites.ownerHash, storageKey(owner)),
+        gt(invites.expiresAt, new Date()),
+        or(isNull(invites.acceptedAt), isNotNull(invites.data)),
+      ),
+    )
   return found
 }
 
-/** Deletes the invite this owner id created; answers how many rows went (0 or 1). */
+/**
+ * Ends the invite this owner id created: one nobody accepted is deleted (a cancel); an accepted one is used, its answer
+ * read, so only the answer's hash stays until its expiry, and a friend who opens the link again learns it was used
+ * rather than unknown. Answers how many invites ended (0 or 1). Deleted first, so an accept landing between the two
+ * statements is used, never left with its answer.
+ */
 export async function deleteInvite(owner: string) {
-  const deleted = await db.delete(invites).where(eq(invites.ownerHash, storageKey(owner)))
-  return deleted.rowCount ?? 0
+  const ownerHash = storageKey(owner)
+  const deleted = await db.delete(invites).where(and(eq(invites.ownerHash, ownerHash), isNull(invites.acceptedAt)))
+  if (deleted.rowCount) return deleted.rowCount
+  const used = await db
+    .update(invites)
+    .set({ data: null, dataHash: sql`encode(sha256(convert_to(${invites.data}, 'UTF8')), 'hex')` })
+    .where(and(eq(invites.ownerHash, ownerHash), isNotNull(invites.data)))
+  return used.rowCount ?? 0
 }
