@@ -1134,10 +1134,11 @@ fun reorderStep(index: Int, size: Int, offset: Float, row: Float): Pair<Int, Flo
 /**
  * A queue being reordered by a row's handle: while a row is [held] (by its uid) the list shows [order], in which the row
  * takes its neighbours' places as it passes them ([reorderStep]) while they slide out of its way (their placement
- * animates), within the places it was given (the Camp queue's under the song playing); the held row follows the finger,
- * [offset] px from its place, lifted. Let go, it settles into its place and the queue moves it after the song it was let
- * go under, so a song added or taken out meanwhile (a friend's in a Camp, another row's Take out) moves no other; the order
- * shown stays until the queue's own order is the same, or a moment has passed.
+ * animates), within the places the queue as it is now gives it (the Camp queue's: under the song playing, even once
+ * another song plays); the held row follows the finger, [offset] px from its place, lifted. Let go, it settles into its
+ * place and the queue as it is then moves it after the song it was let go under, so a song added or taken out meanwhile
+ * (a friend's in a Camp, another row's Take out) moves no other; the order shown stays until the queue's own order is the
+ * same, or a moment has passed.
  */
 @Stable
 internal class Reorder {
@@ -1150,35 +1151,45 @@ internal class Reorder {
     var offset: Float by mutableFloatStateOf(0f)
         private set
 
-    private var places = IntRange.EMPTY
+    private var places: (Queue) -> IntRange = { it.items.indices }
 
     fun shown(queue: Queue): List<QueueItem> = order ?: queue.items
 
-    fun start(queue: Queue, uid: Long, places: IntRange) {
+    fun start(queue: Queue, uid: Long, places: (Queue) -> IntRange) {
         order = queue.items
         this.places = places
         held = uid
         offset = 0f
     }
 
-    fun drag(dy: Float, row: Float) {
+    /** The held row moved [dy] px with the finger, each row [row] px tall, in [queue] as it is now. */
+    fun drag(queue: Queue, dy: Float, row: Float) {
         val list = order ?: return
         val at = list.indexOfFirst { it.uid == held }
-        if (at !in places) return
-        val (to, left) = reorderStep(at - places.first, places.last - places.first + 1, offset + dy, row)
-        if (to + places.first != at) order = list.toMutableList().apply { add(to + places.first, removeAt(at)) }
+        val within = places(queue)
+        if (at !in within) return
+        val (to, left) = reorderStep(at - within.first, within.last - within.first + 1, offset + dy, row)
+        if (to + within.first != at) order = list.toMutableList().apply { add(to + within.first, removeAt(at)) }
         offset = left
     }
 
     /** The held row let go: it eases into its place and lands, unless another row was taken meanwhile, which it then leaves held. */
     suspend fun drop(queue: Queue, connection: PlayerConnection) {
         val uid = held ?: return
-        val from = queue.items.indexOfFirst { it.uid == uid }
-        val here = queue.items.mapTo(HashSet()) { it.uid }
+        // The queue as it is now, not as the list last drew it: a row taken out a moment ago is gone from it.
+        val now = connection.book.value.queue(queue.id) ?: queue
+        val from = now.items.indexOfFirst { it.uid == uid }
+        val here = now.items.mapTo(HashSet()) { it.uid }
         val shown = order.orEmpty().filter { it.uid in here }
-        val under = shown.getOrNull(shown.indexOfFirst { it.uid == uid } - 1)?.let { above -> queue.items.indexOfFirst { it.uid == above.uid } } ?: -1
-        val to = if (from > under) under + 1 else under
-        if (from >= 0 && to != from) connection.move(queue.id, from, to) else order = null
+        val under = shown.getOrNull(shown.indexOfFirst { it.uid == uid } - 1)?.let { above -> now.items.indexOfFirst { it.uid == above.uid } } ?: -1
+        val within = places(now)
+        // A song the queue has come to meanwhile (the Camp's song playing) stays where it is, and none goes above it.
+        if (from in within) {
+            order = shown
+            connection.move(now.id, from, (if (from > under) under + 1 else under).coerceIn(within))
+        } else {
+            order = null
+        }
         try {
             animate(offset, 0f, animationSpec = tween(Motion.SHORT_MS, easing = Motion.Standard)) { value, _ -> if (held == uid) offset = value }
         } finally {
@@ -1367,7 +1378,7 @@ private fun QueueSongRow(
 /**
  * A queue row's handle (fx15), a 48 dp target at the row's start that TalkBack calls "Move [title]": dragged any way, it
  * lifts the song of [uid] at once with a tick and moves it through [reorder] within the [places] of [queue] it may take
- * (read as the drag starts), [row] px a place; let go, [connection] moves it in the queue.
+ * (read as the queue is at each move), [row] px a place; let go, [connection] moves it in the queue.
  */
 @Composable
 internal fun QueueHandle(queue: Queue, uid: Long, title: String, reorder: Reorder, connection: PlayerConnection, tint: Color, places: (Queue) -> IntRange, row: () -> Float) {
@@ -1398,11 +1409,11 @@ internal fun QueueHandle(queue: Queue, uid: Long, title: String, reorder: Reorde
                     onDragStart = {
                         lifted = true
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        reorder.start(latest, uid, places(latest))
+                        reorder.start(latest, uid, places)
                     },
                     onDragEnd = { drop() },
                     onDragCancel = { drop() },
-                ) { _, amount -> reorder.drag(amount.y, row()) }
+                ) { _, amount -> reorder.drag(latest, amount.y, row()) }
             },
     ) { Icon(painterResource(R.drawable.ic_drag_indicator), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp)) }
 }

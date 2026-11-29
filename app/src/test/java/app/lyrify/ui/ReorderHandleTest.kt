@@ -323,6 +323,29 @@ class ReorderHandleTest {
         // The first next song has no Move up: above it is the song playing.
         val actions = handle("Lantern Moss 3.mp3").onParent().fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).orEmpty().map { it.label }
         assertEquals(listOf(compose.activity.getString(R.string.queue_move_down)), actions)
+        handle("Lantern Moss 2.mp3").onParent().performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.queue_move_up))
+        settle()
+        assertEquals(before.items.map { it.uid }, uids())
+    }
+
+    @Test
+    fun aSongThatComesToPlayDuringACampQueueDragStaysPlayingAndTheHeldSongStaysUnderIt() {
+        val before = campQueue(host = true)
+        // Lantern Moss 3 held and moved a row and a half down; meanwhile Lantern Moss 2 comes to play.
+        handle("Lantern Moss 3.mp3").performTouchInput {
+            down(center)
+            repeat(15) { moveBy(Offset(0f, CAMP_ROW.toPx() / 10)) }
+        }
+        compose.runOnUiThread { PlayerGraph.connection(compose.activity).jump(before.id, 1) }
+        compose.waitForIdle()
+        // Dragged four rows up, it stops under the song playing now, and lands there: where it was.
+        handle("Lantern Moss 3.mp3").performTouchInput {
+            repeat(40) { moveBy(Offset(0f, -CAMP_ROW.toPx() / 10)) }
+            up()
+        }
+        settle()
+        assertEquals(before.items.map { it.uid }, uids())
+        assertEquals(before.items[1].uid, book().current?.uid)
     }
 
     @Test
@@ -332,10 +355,11 @@ class ReorderHandleTest {
         // Fingers placed from the sheet's title, which stays where it is.
         val title = compose.onNodeWithText(compose.activity.getString(R.string.camp_queue_title)).getUnclippedBoundsInRoot()
         fun from(bounds: androidx.compose.ui.unit.DpRect) = Offset(((bounds.left + bounds.right) / 2 - title.left).value * density, ((bounds.top + bounds.bottom) / 2 - title.top).value * density)
-        val grip = from(handle("Lantern Moss 2.mp3").getUnclippedBoundsInRoot())
-        val out = from(compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_take_out, "Lantern Moss 5.mp3")).getUnclippedBoundsInRoot())
+        val grip = from(handle("Lantern Moss 3.mp3").getUnclippedBoundsInRoot())
+        val out = from(compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_take_out, "Lantern Moss 2.mp3")).getUnclippedBoundsInRoot())
         compose.onNodeWithText(compose.activity.getString(R.string.camp_queue_title)).performTouchInput {
-            // Lantern Moss 2 held a row and a half down (shown under Lantern Moss 3), and another finger takes Lantern Moss 5 out.
+            // Lantern Moss 3 held a row and a half down (shown under Lantern Moss 4), and another finger takes Lantern Moss 2,
+            // above it, out: every place under it moves up one.
             down(0, grip)
             repeat(15) { moveBy(0, Offset(0f, CAMP_ROW.toPx() / 10)) }
             down(1, out)
@@ -343,12 +367,13 @@ class ReorderHandleTest {
             up(0)
         }
         settle()
-        val order = before.items.map { it.uid }.toMutableList().apply { add(2, removeAt(1)) } - before.items[4].uid
+        // Lantern Moss 3 lands under Lantern Moss 4, not a place too far (the places it was lifted from).
+        val order = before.items.map { it.uid }.toMutableList().apply { add(3, removeAt(2)) } - before.items[1].uid
         assertEquals(order, uids())
         // A tap on a row after the drag plays that song.
-        compose.onNodeWithText("Lantern Moss 4.mp3").performClick()
+        compose.onNodeWithText("Lantern Moss 5.mp3").performClick()
         settle()
-        assertEquals(before.items[3].uid, book().current?.uid)
+        assertEquals(before.items[4].uid, book().current?.uid)
     }
 
     private fun hasContentDescriptionPrefix(prefix: String) = SemanticsMatcher("starts with $prefix") { node -> node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.startsWith(prefix) } }

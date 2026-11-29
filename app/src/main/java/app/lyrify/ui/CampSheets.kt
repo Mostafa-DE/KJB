@@ -583,9 +583,10 @@ internal fun CampQueueSheet(
                         .heightIn(min = 60.dp)
                         .padding(start = if (item != null) 0.dp else 8.dp, end = if (item != null) 0.dp else 8.dp, top = 6.dp, bottom = 6.dp),
                 ) {
-                    // The handle starts a next song's row, as on the queue's rows; the song playing keeps its place.
+                    // The handle starts a next song's row, as on the queue's rows; the song playing keeps its place. A held song that
+                    // comes to play keeps its handle till let go, so the finger's drag goes on (and moves nothing).
                     if (item != null && reorder != null) {
-                        if (row.now) Spacer(Modifier.size(48.dp)) else handle(item, row.song.title) { rowPx }
+                        if (row.now && !held) Spacer(Modifier.size(48.dp)) else handle(item, row.song.title) { rowPx }
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
