@@ -1,19 +1,235 @@
 package app.lyrify.ui
 
+import android.content.ComponentName
+import android.graphics.Insets
+import android.provider.Settings.Secure
+import android.view.WindowInsets
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.SaverScope
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
+import app.lyrify.R
+import app.lyrify.data.LedgerState
+import app.lyrify.library.LibraryGraph
+import app.lyrify.library.LibraryRepository
+import app.lyrify.library.LibrarySource
+import app.lyrify.library.Song
+import app.lyrify.library.SongsRead
+import app.lyrify.library.song
+import app.lyrify.media.NowPlayingListener
+import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
 import app.lyrify.tags.CoverEdit
 import app.lyrify.tags.FRONT_COVER
 import app.lyrify.tags.TagPicture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
-/** Edit tags' cover choice across a turn of the phone: only a word goes into the saved state, the picture stays in memory. */
+/**
+ * Edit tags: its fields with the keyboard up (the trace of 4.2's "the keyboard pushes the content up and down"), Reset
+ * to original, "Also change the others" on Save, and the cover choice across a turn of the phone. Made-up names only.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h640dp-xxhdpi")
 class EditTagsUiTest {
-    private val scope = SaverScope { true }
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val repository = LibraryGraph::class.java.getDeclaredField("repository").apply { isAccessible = true }
+    private val before = repository.get(LibraryGraph)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val lantern = song("Music/Harbour Glass/03 Paper Lantern.mp3", artist = "Kit Calloway", album = "Harbour Glass", albumArtist = "Kit Calloway", genre = "Ambient", year = 2019, id = 41)
+    private val tide = song("Music/Harbour Glass/05 Northbound Tide.mp3", artist = "Mira Okafor", album = "Harbour Glass", albumArtist = "Kit Calloway", genre = "Folk", year = 2019, id = 42)
+    private val porch = song("Music/Porch Wire/01 Porch Wire.mp3", artist = "Kit Calloway", album = "Porch Wire", genre = "Folk", id = 43)
+    private val reed = song("Music/Porch Wire/02 Reed Gate.mp3", artist = "Kit Calloway", album = "Porch Wire", genre = "Folk", id = 44)
+    private val moth = song("Music/Porch Wire/03 Moth Signal.mp3", artist = "kit calloway", album = "Porch Wire", genre = "Folk", id = 45)
+
+    @After
+    fun putBack() {
+        repository.set(LibraryGraph, before)
+        scope.cancel()
+    }
+
+    // The keyboard
+
+    @Test
+    fun `the keyboard resizes KJB's window, so the editor's own padding is the one thing that moves its fields`() {
+        val info = compose.activity.packageManager.getActivityInfo(ComponentName(compose.activity, MainActivity::class.java), 0)
+
+        assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE, info.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
+    }
+
+    @Test
+    fun `suggestions that come and go while typing never move the field being typed in`() {
+        open(listOf(lantern), library = listOf(lantern, porch))
+        val genre = field(GENRE)
+        genre.performScrollTo()
+        genre.performClick()
+        settle()
+        val top = top(genre)
+
+        genre.performTextReplacement("F")
+        settle()
+        compose.onNodeWithContentDescription(use("Folk")).assertExists()
+        assertEquals(top, top(genre))
+
+        genre.performTextReplacement("Fz")
+        settle()
+        compose.onNodeWithContentDescription(use("Folk")).assertDoesNotExist()
+        assertEquals(top, top(genre))
+
+        genre.performTextReplacement("Fo")
+        settle()
+        compose.onNodeWithContentDescription(use("Folk")).assertExists()
+        assertEquals(top, top(genre))
+    }
+
+    @Test
+    fun `with the keyboard up a field scrolls into sight once as it takes focus, and neither typing nor the keyboard settling moves it again`() {
+        open(listOf(lantern), library = listOf(lantern, porch))
+        keyboard(KEYBOARD_DP)
+        val genre = field(GENRE)
+
+        genre.performSemanticsAction(SemanticsActions.RequestFocus)
+        settle()
+        val top = top(genre)
+        val above = compose.onRoot().fetchSemanticsNode().boundsInRoot.bottom - KEYBOARD_DP * density()
+        assertTrue("the field is above the keyboard", genre.fetchSemanticsNode().boundsInRoot.bottom <= above + 1f)
+
+        genre.performTextReplacement("F")
+        settle()
+        compose.onNodeWithContentDescription(use("Folk")).assertExists()
+        assertEquals(top, top(genre))
+
+        // The keyboard's own row of words goes: it settles a little lower.
+        keyboard(KEYBOARD_DP - 10)
+        keyboard(KEYBOARD_DP - 20)
+        assertEquals(top, top(genre))
+    }
+
+    @Test
+    fun `a suggestion picked fills the field and closes the list`() {
+        open(listOf(lantern), library = listOf(lantern, porch))
+        val genre = field(GENRE)
+        genre.performScrollTo()
+        genre.performClick()
+        genre.performTextReplacement("Fo")
+        settle()
+
+        compose.onNodeWithContentDescription(use("Folk")).performClick()
+        settle()
+
+        assertEquals("Folk", text(field(GENRE)))
+        compose.onNodeWithContentDescription(use("Folk")).assertDoesNotExist()
+    }
+
+    // Reset to original
+
+    @Test
+    fun `a field cleared comes back with Reset to original, and a field as it began has no reset`() {
+        open(listOf(lantern), library = listOf(lantern, porch))
+        compose.onNodeWithContentDescription(reset).assertDoesNotExist()
+
+        field(ARTIST).performTextReplacement("")
+        compose.waitForIdle()
+        assertEquals("", text(field(ARTIST)))
+        compose.onNodeWithContentDescription(reset).performClick()
+        compose.waitForIdle()
+
+        assertEquals("Kit Calloway", text(field(ARTIST)))
+        compose.onNodeWithContentDescription(reset).assertDoesNotExist()
+
+        field(ALBUM).performTextReplacement("Harbour Glass (Live)")
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(reset).performClick()
+        compose.waitForIdle()
+        assertEquals("Harbour Glass", text(field(ALBUM)))
+    }
+
+    @Test
+    fun `several songs reset a shared field to the value they share, and a mixed one to Keep as is`() {
+        open(listOf(lantern, tide), library = listOf(lantern, tide, porch))
+        // Several songs: no title and no track, so Artist comes first.
+        val artist = 0
+        val album = 1
+
+        field(album).performTextReplacement("")
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(reset).performClick()
+        compose.waitForIdle()
+        assertEquals("Harbour Glass", text(field(album)))
+
+        field(artist).performTextReplacement("Kit Callaway")
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(reset).performClick()
+        compose.waitForIdle()
+        assertEquals("", text(field(artist)))
+        compose.onNodeWithContentDescription(reset).assertDoesNotExist()
+        compose.onAllNodesWithText(compose.activity.getString(R.string.edit_keep_as_is)).fetchSemanticsNodes().let { assertTrue(it.isNotEmpty()) }
+    }
+
+    // Also change the others
+
+    @Test
+    fun `a rename that other songs share asks once whether to change them too`() {
+        open(listOf(lantern), library = listOf(lantern, porch, reed, moth))
+
+        field(ARTIST).performTextReplacement("Kit Callaway")
+        save()
+
+        val question = compose.activity.resources.getQuantityString(R.plurals.edit_others_title, 2, 2, "Kit Calloway", "Kit Callaway")
+        compose.onNodeWithText(question).assertExists()
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_others_all)).assertExists()
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_others_only_one)).assertExists()
+        compose.onAllNodesWithText(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 1, 1)).fetchSemanticsNodes().let { assertEquals(0, it.size) }
+    }
+
+    @Test
+    fun `a change no other song shares asks as before, with no Change all`() {
+        open(listOf(lantern), library = listOf(lantern, porch, reed, moth))
+
+        field(TITLE).performTextReplacement("Paper Lanterns")
+        save()
+
+        compose.onNodeWithText(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 1, 1)).assertExists()
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_others_all)).assertDoesNotExist()
+    }
+
+    // The cover across a turn of the phone
+
+    private val saverScope = SaverScope { true }
 
     private fun roundTrip(token: String, cover: CoverEdit): CoverEdit? {
         val saver = coverSaver(token)
-        val saved = with(saver) { scope.save(cover) } ?: return null
+        val saved = with(saver) { saverScope.save(cover) } ?: return null
         return coverSaver(token).restore(saved)
     }
 
@@ -30,9 +246,90 @@ class EditTagsUiTest {
     fun `the saved state holds a word, never the picture, and a picture lost with the process restores as Keep`() {
         val picture = TagPicture(ByteArray(300 * 1024) { 7 }, "", FRONT_COVER, "image/jpeg")
 
-        val saved = with(coverSaver("editor-2")) { scope.save(CoverEdit.Replace(picture)) }
+        val saved = with(coverSaver("editor-2")) { saverScope.save(CoverEdit.Replace(picture)) }
 
         assertEquals(true, saved!!.length < 64)
         assertEquals(CoverEdit.Keep, coverSaver("editor-from-a-dead-process").restore(saved))
+    }
+
+    // The editor on a made-up library
+
+    private val reset get() = compose.activity.getString(R.string.edit_reset)
+
+    private fun use(name: String) = compose.activity.getString(R.string.edit_suggestion_use, name)
+
+    /** Edit tags for [edited], over [library], with notification access on and the window edge to edge as KJB's is. */
+    private fun open(edited: List<Song>, library: List<Song>) {
+        val source = object : LibrarySource {
+            override fun read() = SongsRead.Songs(library)
+            override fun stamp(): String? = "1"
+            override val changes = emptyFlow<Unit>()
+        }
+        repository.set(LibraryGraph, LibraryRepository(source, flowOf(Settings()), scope))
+        Secure.putString(compose.activity.contentResolver, "enabled_notification_listeners", ComponentName(compose.activity, NowPlayingListener::class.java).flattenToString())
+        compose.runOnUiThread { compose.activity.enableEdgeToEdge() }
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+            val toasts = remember { ToastState() }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalToasts provides toasts) {
+                EditTagsView(FullScreen.EditTags(edited.map { it.ref }))
+            }
+        }
+        compose.waitUntil(30_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** The [index]th text field, in the editor's order. */
+    private fun field(index: Int): SemanticsNodeInteraction = compose.onAllNodes(hasSetTextAction())[index]
+
+    private fun text(field: SemanticsNodeInteraction): String = field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
+    private fun top(field: SemanticsNodeInteraction): Float = field.fetchSemanticsNode().boundsInRoot.top
+
+    /** Lets the screen run on well past any wait it keeps (a keyboard settling), then waits for it to be still. */
+    private fun settle() {
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+    }
+
+    private fun density(): Float = compose.activity.resources.displayMetrics.density
+
+    /** Save, then waits for what it asks: the usual "Change 1 song?", or whether to change the others too. */
+    private fun save() {
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
+        val asked = listOf(compose.activity.getString(R.string.edit_others_all), compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 1, 1))
+        compose.waitUntil(10_000) { asked.any { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
+    }
+
+    /** The keyboard up [dp] high, as a phone reports it to the window: an IME inset, visible (0: down). */
+    private fun keyboard(dp: Int) {
+        compose.runOnUiThread {
+            val decor = compose.activity.window.decorView
+            val px = (dp * density()).toInt()
+            decor.setOnApplyWindowInsetsListener { view, insets ->
+                view.onApplyWindowInsets(WindowInsets.Builder(insets).setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, px)).setVisible(WindowInsets.Type.ime(), px > 0).build())
+            }
+            decor.requestApplyInsets()
+        }
+        settle()
+    }
+
+    private fun lyrics() = LyricsUi(
+        ledger = LedgerState(),
+        timing = PlainTiming.NO_AI,
+        removal = RemovalState(leftOnDisk = { emptySet() }, remove = {}),
+        connected = true,
+        retrying = false,
+        onRetryFailed = {},
+        notWatching = false,
+        onOpenNotificationAccess = {},
+    )
+
+    private companion object {
+        // One song's fields, in the editor's order.
+        const val TITLE = 0
+        const val ARTIST = 1
+        const val ALBUM = 2
+        const val GENRE = 7
+        const val KEYBOARD_DP = 280
     }
 }

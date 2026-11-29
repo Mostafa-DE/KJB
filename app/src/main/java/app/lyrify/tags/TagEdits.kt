@@ -201,6 +201,15 @@ object TagEdits {
     }
 
     /**
+     * Edit tags' "Also change the others" (user feedback 2026-11-29, item 8): for each of Artist, Album and Album artist
+     * that [form] renames, from a value [songs] share to one that is not empty, the plans of [library]'s other songs
+     * whose tag is exactly the old value, case and spacing included; each gets only the fields it matched. Songs the
+     * writer can't change are left out: one MediaStore gave no id, a format outside [AudioFormat.EXTENSIONS], or one
+     * [busy] says is in use. Blocking: [busy] may ask the media sessions.
+     */
+    fun others(songs: List<Song>, form: TagForm, library: List<Song>, busy: BusyFiles): List<SongPlan> = emptyList()
+
+    /**
      * Edit album for [songs] in the album page's order: each shared field changed (an emptied one removed, a mixed one
      * left empty kept) in every song that differs; with [numberInOrder], the tracks numbered 1, 2, 3 in that order on
      * disc 1 (a song without a disc number keeps none).
