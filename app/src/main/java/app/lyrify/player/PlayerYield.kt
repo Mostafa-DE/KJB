@@ -11,8 +11,9 @@ import kotlin.coroutines.CoroutineContext
 
 /**
  * KJB's player as the tag writer sees it ([PlaybackYield], [TagsGraph.player]) while the player's service runs, so a song
- * can be edited, and undone, while KJB plays it. The songs it has open are the one playing or paused and the next one
- * (round to the first), which gapless playback or Crossfade's second player may have opened already; kept as the
+ * can be edited, and undone, while KJB plays it. The songs it has open are the one playing or paused, the next one
+ * (round to the first), which gapless playback or Crossfade's second player may have opened already, and the one
+ * before it, which Crossfade may still be fading out; kept as the
  * engine changes, so the writer's thread reads them without asking the main thread. Around a write in place the engine
  * stops where it is, its queue and place kept and every song file let go (Crossfade's waiting player too), and then
  * comes back to the same song and place, playing if it played. The engine on [main] only.
@@ -47,7 +48,8 @@ class PlayerYield(private val main: CoroutineContext = Dispatchers.Main.immediat
         val follow = {
             val loaded = engine.loaded
             val at = engine.index
-            open = if (at < 0) emptySet() else listOfNotNull(loaded.getOrNull(at), loaded.getOrNull((at + 1) % loaded.size)).mapNotNullTo(HashSet(), pathOf)
+            // The one before, round to the last, may still be fading out on Crossfade's other player.
+            open = if (at < 0) emptySet() else listOf(at - 1 + loaded.size, at, at + 1).mapNotNullTo(HashSet()) { pathOf(loaded[it % loaded.size]) }
         }
         engine.addListener(object : EngineListener {
             override fun onChanged() = follow()
@@ -57,11 +59,15 @@ class PlayerYield(private val main: CoroutineContext = Dispatchers.Main.immediat
 
     override fun holding(): Set<String> = open
 
-    override suspend fun letGo() = withContext(main) {
-        val engine = engine ?: return@withContext
-        // A player stopped already (an error, the queue's end) has nothing open, and nothing to come back to.
-        stopped = engine.loaded.getOrNull(engine.index)?.takeIf { engine.playbackState != Player.STATE_IDLE }?.let { Spot(it, engine.positionMs, engine.playWhenReady) }
-        engine.stop()
+    override suspend fun letGo() {
+        withContext(main) {
+            val engine = engine ?: return@withContext
+            // A player stopped already (an error, the queue's end) has nothing open, and nothing to come back to.
+            stopped = engine.loaded.getOrNull(engine.index)?.takeIf { engine.playbackState != Player.STATE_IDLE }?.let { Spot(it, engine.positionMs, engine.playWhenReady) }
+            engine.stop()
+        }
+        // One more turn of the main thread: a player the engine let go of (Crossfade's waiting one) is released on it.
+        withContext(main) {}
     }
 
     override suspend fun comeBack() = withContext(NonCancellable + main) {

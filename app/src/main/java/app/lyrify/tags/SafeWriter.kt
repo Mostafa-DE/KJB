@@ -317,12 +317,12 @@ sealed interface BatchResult {
  *    asked for read back, every other field and no new one as before, the pictures as intended (bytes, type,
  *    description, MIME, in order), no ID3v2 frame the property map can't show lost, the same audio length, the same
  *    audio payload (M4A: chunk offsets included). A tag ID3v2.3 cannot hold whole is written as v2.4 ([id3Version]);
- * 5. check [busy] once more (a song only KJB's own player has is written all the same: the player stops right before
- *    the first byte and comes back once the song reads back as written or was put back, [PlaybackYield]), and that the
- *    song is still exactly what was backed up and still MediaStore's row; then
+ * 5. check [busy] once more, and that the song is still exactly what was backed up and still MediaStore's row; then
  *    record the whole intent, with the new content's state and the History record the write makes, fsynced with its
  *    folder;
- * 6. write the copy into the song in place through MediaStore ("rw": seek 0, write, truncate, fsync, close), never by
+ * 6. with the song open, check [busy] a last time (a song only KJB's own player has is written all the same: the player
+ *    stops right before the first byte and comes back once the song reads back as written or was put back,
+ *    [PlaybackYield]); write the copy into the song in place through MediaStore ("rw": seek 0, write, truncate, fsync, close), never by
  *    renaming a file over it and never touching its modified time;
  * 7. verify the song through the same descriptor (every byte is the verified copy's), commit the intent, and rescan:
  *    no id, or another id, leaves the song as written for the start-up recovery;
@@ -646,11 +646,10 @@ class SafeWriter(
                 return nothingWritten(couldNot(Why.SAFETY_COPY, "undo", e))
             }
 
-            val yielding = when (busy.check(path)) {
+            when (busy.check(path)) {
                 Busy.IN_USE -> return nothingWritten(SongOutcome.BUSY)
                 Busy.UNKNOWN -> return nothingWritten(SongOutcome.NOT_TRIED)
-                Busy.IN_USE_BY_KJB -> player()
-                Busy.FREE -> null
+                Busy.FREE, Busy.IN_USE_BY_KJB -> Unit
             }
             // The last look before the whole intent and the first byte: still the song that was backed up, still its row,
             // and the file at the path now (lstat), which the intent records: nothing is written once another is there.
@@ -683,13 +682,27 @@ class SafeWriter(
                 open.close()
                 return nothingWritten(couldNot(Why.CHANGED, "changed"))
             }
+            // The last busy check, right before the first byte (the checks above read the whole song): another app may
+            // have started the song meanwhile, or KJB's player moved on to it.
+            val yielding = when (busy.check(path)) {
+                Busy.IN_USE -> {
+                    open.close()
+                    return nothingWritten(SongOutcome.BUSY)
+                }
+                Busy.UNKNOWN -> {
+                    open.close()
+                    return nothingWritten(SongOutcome.NOT_TRIED)
+                }
+                Busy.IN_USE_BY_KJB -> player()
+                Busy.FREE -> null
+            }
             // One descriptor from the first byte to the last, a put-back included: it names the file written, never
             // whatever another app may have put at the path meanwhile.
             val step = open.use {
                 // KJB's own player lets go of the song while its bytes change: stopped where it is right before the first
                 // byte, and back as soon as the song reads back as written, or was put back; always.
-                yielding?.letGo()
                 try {
+                    yielding?.letGo()
                     val threw = try {
                         writeInPlace(open.channel, made.source, made.state.length)
                         false

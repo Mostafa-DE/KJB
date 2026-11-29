@@ -682,8 +682,8 @@ class JournalRecovery(
     /**
      * Settles [path]'s intents once more, in this process, when each was written and verified ([WriteIntent.committed])
      * and only its rescan, History record or the backup's release was left (a rescan that did not name the song, a read
-     * that failed): the song, pinned since, is let go without a restart once none is left open. A try that can't read the
-     * song now is not counted against it. An intent whose write was cut short waits for the start-up recovery. The caller
+     * that failed): the song, pinned since, is let go without a restart once none is left open and a rescan names it. A
+     * try that can't read the song now is not counted against it. An intent whose write was cut short waits for the start-up recovery. The caller
      * holds the path's pin meanwhile. True when the path is no longer pinned.
      */
     suspend fun retry(path: String): Boolean {
@@ -708,6 +708,9 @@ class JournalRecovery(
             return false // safe: an intent that can't be read may be this song's; it stays pinned
         }
         if (path in open) return false
+        // Let go only once MediaStore has read the song as written, so the library shows the new tags; a rescan that
+        // still names nothing leaves it pinned (its intent closed), and the next edit asks again.
+        if (songs.scan(path) == null) return false
         // Their private copies (never a backup or a snapshot an Undo's copy came from), which nothing needs any more.
         val sources = intents.mapNotNull { it.source }.toSet()
         try {
