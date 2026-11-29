@@ -298,6 +298,9 @@ class HuddleScreenTest {
         }
         val sheet = File("src/main/java/app/lyrify/ui/HuddleInvite.kt").readText().substringAfter("internal fun AcceptInviteSheet(")
         assertTrue(sheet.contains("Accepted.Used -> stringResource(R.string.huddle_accept_used, invite.name)"))
+        // What joining means gives way to the answer, so it shows above the buttons at 360 dp and font 1.5 (inv1 renders).
+        assertTrue(sheet.contains("        if (failed == null) {\n            Column(\n"))
+        assertTrue(sheet.substringAfter("        if (failed == null) {\n            Column(\n").substringBefore("        failed?.let").contains("TicketFact(R.drawable.ic_visibility, stringResource(R.string.huddle_join_sees, invite.name), bold = true)"))
     }
 
     @Test
