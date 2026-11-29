@@ -91,11 +91,7 @@ object TagsGraph {
             dirs = parts.dirs,
             tags = TagLibFile(app.filesDir),
             songs = parts.songs,
-            busy = PhoneBusyFiles(
-                sessions = { sessionFiles(app, TrackResolver(app.contentResolver)) },
-                held = held,
-                ai = Lyrify.pipeline(app).aiPaths,
-            ),
+            busy = busy(app),
             locks = Lyrify.locks,
             writes = Lyrify.writes,
             journal = parts.journal,
@@ -106,6 +102,19 @@ object TagsGraph {
             io = Dispatchers.IO.limitedParallelism(1),
             ready = { recovered.await() },
         ).also { writer = it }
+    }
+
+    /**
+     * The busy check every tag write asks first: a song a player, the tone preview or the AI has is left alone. Edit
+     * tags asks it too, to leave those songs out of "Also change the others".
+     */
+    fun busy(context: Context): BusyFiles {
+        val app = context.applicationContext
+        return PhoneBusyFiles(
+            sessions = { sessionFiles(app, TrackResolver(app.contentResolver)) },
+            held = held,
+            ai = Lyrify.pipeline(app).aiPaths,
+        )
     }
 
     /**

@@ -122,9 +122,22 @@ fun EditTagsView(view: FullScreen.EditTags) {
     val opus = rememberOpusHeaders(songs)
     var problems by remember { mutableStateOf(emptyMap<TagField, FieldProblem>()) }
     var asking by remember { mutableStateOf<List<SongPlan>?>(null) }
+    var offering by remember { mutableStateOf<List<SongPlan>?>(null) }
     var saving by remember { mutableStateOf(false) }
     val plans = remember(songs, form, cover, opus) { opus?.let { TagEdits.songs(songs, form, cover, it) }.orEmpty() }
     val suggestions = rememberTagSuggestions(library)
+    val scope = rememberCoroutineScope()
+
+    fun write(asked: List<SongPlan>) {
+        val label = if (one && asked.size == 1) {
+            resources.getString(R.string.edit_label_song, asked.single().after.title)
+        } else {
+            resources.getQuantityString(R.plurals.edit_label_songs, asked.size, asked.size)
+        }
+        val saved = if (asked.size == 1) resources.getString(R.string.edit_saved) else resources.getQuantityString(R.plurals.edit_saved_songs, asked.size, asked.size)
+        saving = true
+        startWrite(context, toasts, resources, asked, EditKind.SONG, label, saved) { nav.close(view) }
+    }
 
     EditorFrame(
         title = stringResource(R.string.lib_edit_tags),
@@ -139,7 +152,11 @@ fun EditTagsView(view: FullScreen.EditTags) {
                     nav.close(view)
                     toasts.later(Toast(resources.getString(R.string.edit_nothing_changed), R.drawable.ic_sell))
                 } else {
-                    asking = plans
+                    // A rename other songs share asks whether to change them too, in place of the usual question.
+                    scope.launch {
+                        val others = withContext(Dispatchers.IO) { TagEdits.others(songs, form, library.songs, TagsGraph.busy(context)) }
+                        if (others.isEmpty()) asking = plans else offering = others
+                    }
                 }
             }
         },
@@ -172,17 +189,35 @@ fun EditTagsView(view: FullScreen.EditTags) {
     }
 
     asking?.let { asked ->
-        val label = if (one) {
-            resources.getString(R.string.edit_label_song, asked.single().after.title)
-        } else {
-            resources.getQuantityString(R.plurals.edit_label_songs, asked.size, asked.size)
-        }
-        val saved = if (asked.size == 1) resources.getString(R.string.edit_saved) else resources.getQuantityString(R.plurals.edit_saved_songs, asked.size, asked.size)
         ConfirmWrite(asked.size, pluralStringResource(R.plurals.edit_confirm_tags, asked.size), onDismiss = { asking = null }) {
             asking = null
-            saving = true
-            startWrite(context, toasts, resources, asked, EditKind.SONG, label, saved) { nav.close(view) }
+            write(asked)
         }
+    }
+
+    // "Also change 3 other songs from “Kit Caloway” to “Kit Calloway”?": Change all writes them with the edit, as one
+    // History entry; Only this one writes the edit alone; leaving writes nothing.
+    offering?.let { others ->
+        val renamed = TagField.entries.filter { field -> others.any { field in it.fields } }
+        val first = renamed.first()
+        ConfirmDialog(
+            title = pluralStringResource(R.plurals.edit_others_title, others.size, others.size, form.start.getValue(first), first.clean(form.value(first))),
+            text = (renamed.drop(1).map { resources.getString(R.string.edit_others_also, form.start.getValue(it), it.clean(form.value(it))) } + pluralStringResource(R.plurals.edit_confirm_tags, 2))
+                .joinToString("\n"),
+            confirm = stringResource(R.string.edit_others_all),
+            dismiss = stringResource(if (one) R.string.edit_others_only_one else R.string.edit_others_only_these),
+            onConfirm = {
+                offering = null
+                write(plans + others)
+            },
+            onDismiss = { offering = null },
+            onDismissButton = {
+                offering = null
+                write(plans)
+            },
+            icon = R.drawable.ic_sell,
+            destructive = false,
+        )
     }
 }
 

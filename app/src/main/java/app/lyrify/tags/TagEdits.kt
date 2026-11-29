@@ -207,7 +207,16 @@ object TagEdits {
      * writer can't change are left out: one MediaStore gave no id, a format outside [AudioFormat.EXTENSIONS], or one
      * [busy] says is in use. Blocking: [busy] may ask the media sessions.
      */
-    fun others(songs: List<Song>, form: TagForm, library: List<Song>, busy: BusyFiles): List<SongPlan> = emptyList()
+    fun others(songs: List<Song>, form: TagForm, library: List<Song>, busy: BusyFiles): List<SongPlan> {
+        val renamed = listOf(TagField.ARTIST, TagField.ALBUM, TagField.ALBUM_ARTIST)
+            .filter { it !in form.mixed && form.start[it].orEmpty().isNotEmpty() && form.changed(it) }
+            .associateWith { it.clean(form.value(it)) }
+            .filterValues(String::isNotEmpty)
+        if (renamed.isEmpty()) return emptyList()
+        val own = songs.mapTo(HashSet()) { it.path }
+        return plans(library.filter { it.path !in own }, CoverEdit.Keep, emptyMap()) { song, _ -> renamed.filterKeys { it.of(song) == form.start[it] } }
+            .filter { it.job != null && it.song.path.substringAfterLast('.').lowercase() in AudioFormat.EXTENSIONS && busy.check(it.song.path) == Busy.FREE }
+    }
 
     /**
      * Edit album for [songs] in the album page's order: each shared field changed (an emptied one removed, a mixed one
