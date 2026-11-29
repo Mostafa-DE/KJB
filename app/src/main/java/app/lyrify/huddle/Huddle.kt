@@ -310,18 +310,11 @@ class Huddle(
         val pending = PendingInvite(HuddleCrypto.encode(pair.public), HuddleCrypto.encode(pair.private), HuddleCrypto.encode(token), newId(OWNER_ID_BYTES), clock(), card.takeIf { inLink == null }, inLink)
         if (!server.createInvite(Invites.joinId(token, pair.public), pending.owner)) return Invited.NoAnswer
         // The link tells what this KJB speaks: with no friend yet, every friend knows it from their invite or join on.
-        var dropped = emptyList<PendingInvite>()
-        val kept = storage.change { state ->
-            dropped = (state.invites + pending).dropLast(INVITES_MAX)
-            state.copy(invites = (state.invites + pending).takeLast(INVITES_MAX), level = if (state.friends.isEmpty()) Messages.LEVEL else state.level)
-        }
-        if (!kept) {
+        // Past the newest INVITES_MAX, the oldest go at the next sync ([joins]), once the server says nobody joined them.
+        if (!storage.change { it.copy(invites = it.invites + pending, level = if (it.friends.isEmpty()) Messages.LEVEL else it.level) }) {
             server.deleteInvite(pending.owner)
             return Invited.NoAnswer
         }
-        // Past the newest INVITES_MAX this phone no longer asks about them: gone from the server too, so nobody joins one
-        // whose join this phone would never see.
-        dropped.forEach { server.deleteInvite(it.owner) }
         return Invited.Link(Invites.link(host, Invite(pair.public, token, name, inLink, self, Messages.LEVEL), random))
     }
 
@@ -886,17 +879,19 @@ class Huddle(
     /**
      * Pending invites: the server says waiting, accepted (the friend is added, with the card that did not fit the link, and
      * the slot deleted) or gone (it expired there). Asked also past their week by this phone's clock, so a join late in
-     * the week is still seen; the server ends them by its own.
+     * the week is still seen; the server ends them by its own. Past the newest [INVITES_MAX] still waiting, the oldest go
+     * from the server first, so nobody joins one this phone stopped asking about; one whose delete it did not hear stays.
      */
     private suspend fun joins(): Boolean {
         val now = clock()
+        val waiting = ArrayList<PendingInvite>()
         for (invite in now().invites) {
             val status = server.inviteStatus(invite.owner) ?: run {
                 log("huddle: invites not checked (no_answer)")
                 return false
             }
             when (status) {
-                InviteStatus.Waiting -> Unit
+                InviteStatus.Waiting -> waiting += invite
                 InviteStatus.Gone -> forget(listOf(invite))
                 is InviteStatus.Accepted -> {
                     val joined = joinedOf(invite, status.data)
@@ -934,6 +929,7 @@ class Huddle(
                 }
             }
         }
+        forget(waiting.dropLast(INVITES_MAX).filter { server.deleteInvite(it.owner) })
         return true
     }
 
