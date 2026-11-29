@@ -14,6 +14,7 @@
     <string name="edit_field_disc">Disc</string>
     <string name="edit_field_genre">Genre</string>
     <string name="edit_keep_as_is">Keep as is</string>
+    <string name="edit_reset">Reset to original</string>
     <string name="edit_problem_title">Type a title</string>
     <string name="edit_problem_album">Type an album name</string>
     <string name="edit_problem_year">Four digits</string>
@@ -74,6 +75,14 @@
     <string name="edit_confirm_merge_artists">Songs by “%1$s” become “%2$s”. The music itself never changes, and you can undo.</string>
     <string name="edit_confirm_merge_albums">Songs on “%1$s” become “%2$s”. The music itself never changes, and you can undo.</string>
     <string name="edit_change">Change</string>
+    <plurals name="edit_others_title">
+        <item quantity="one">Also change %1$d other song from “%2$s” to “%3$s”?</item>
+        <item quantity="other">Also change %1$d other songs from “%2$s” to “%3$s”?</item>
+    </plurals>
+    <string name="edit_others_also">And from “%1$s” to “%2$s”.</string>
+    <string name="edit_others_all">Change all</string>
+    <string name="edit_others_only_one">Only this one</string>
+    <string name="edit_others_only_these">Only these</string>
     <string name="edit_cancel">Cancel</string>
     <string name="edit_leave_title">Leave without saving?</string>
     <string name="edit_leave_text">The changes you typed are not written.</string>

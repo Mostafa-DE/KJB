@@ -8,26 +8,25 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -41,16 +40,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -60,6 +57,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.lyrify.R
@@ -93,8 +91,6 @@ import app.lyrify.tags.lookup.Proposal
 import app.lyrify.tags.pickedCover
 import app.lyrify.tags.wroteAny
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
@@ -129,9 +125,24 @@ fun EditTagsView(view: FullScreen.EditTags) {
     val opus = rememberOpusHeaders(songs)
     var problems by remember { mutableStateOf(emptyMap<TagField, FieldProblem>()) }
     var asking by remember { mutableStateOf<List<SongPlan>?>(null) }
+    // The edit and the other songs that share what it renames, while "Also change" asks; looking while they are found.
+    var offering by remember { mutableStateOf<Pair<List<SongPlan>, List<SongPlan>>?>(null) }
+    var looking by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val plans = remember(songs, form, cover, opus) { opus?.let { TagEdits.songs(songs, form, cover, it) }.orEmpty() }
     val suggestions = rememberTagSuggestions(library)
+    val scope = rememberCoroutineScope()
+
+    fun write(asked: List<SongPlan>) {
+        val label = if (one && asked.size == 1) {
+            resources.getString(R.string.edit_label_song, asked.single().after.title)
+        } else {
+            resources.getQuantityString(R.plurals.edit_label_songs, asked.size, asked.size)
+        }
+        val saved = if (asked.size == 1) resources.getString(R.string.edit_saved) else resources.getQuantityString(R.plurals.edit_saved_songs, asked.size, asked.size)
+        saving = true
+        startWrite(context, toasts, resources, asked, EditKind.SONG, label, saved) { nav.close(view) }
+    }
 
     EditorFrame(
         title = stringResource(R.string.lib_edit_tags),
@@ -141,12 +152,20 @@ fun EditTagsView(view: FullScreen.EditTags) {
         onClose = { nav.close(view) },
         onSave = {
             problems = form.problems(needed)
-            if (problems.isEmpty()) {
+            if (problems.isEmpty() && !looking) {
                 if (plans.isEmpty()) {
                     nav.close(view)
                     toasts.later(Toast(resources.getString(R.string.edit_nothing_changed), R.drawable.ic_sell))
                 } else {
-                    asking = plans
+                    // A rename other songs share asks whether to change them too, in place of the usual question; either
+                    // asks about the edit as it was at this tap, and a second tap meanwhile does nothing.
+                    val typed = form
+                    looking = true
+                    scope.launch {
+                        val others = withContext(Dispatchers.IO) { TagEdits.others(songs, typed, library.songs, TagsGraph.busy(context, once = true)) }
+                        looking = false
+                        if (others.isEmpty()) asking = plans else offering = plans to others
+                    }
                 }
             }
         },
@@ -179,17 +198,35 @@ fun EditTagsView(view: FullScreen.EditTags) {
     }
 
     asking?.let { asked ->
-        val label = if (one) {
-            resources.getString(R.string.edit_label_song, asked.single().after.title)
-        } else {
-            resources.getQuantityString(R.plurals.edit_label_songs, asked.size, asked.size)
-        }
-        val saved = if (asked.size == 1) resources.getString(R.string.edit_saved) else resources.getQuantityString(R.plurals.edit_saved_songs, asked.size, asked.size)
         ConfirmWrite(asked.size, pluralStringResource(R.plurals.edit_confirm_tags, asked.size), onDismiss = { asking = null }) {
             asking = null
-            saving = true
-            startWrite(context, toasts, resources, asked, EditKind.SONG, label, saved) { nav.close(view) }
+            write(asked)
         }
+    }
+
+    // "Also change 3 other songs from “Kit Caloway” to “Kit Calloway”?": Change all writes them with the edit, as one
+    // History entry; Only this one writes the edit alone; leaving writes nothing.
+    offering?.let { (asked, others) ->
+        // Each field renamed, as its old and new value: the old one is what every song it renames has.
+        val renamed = TagField.entries.mapNotNull { field -> others.firstOrNull { field in it.fields }?.let { field.of(it.song) to it.fields.getValue(field) } }
+        ConfirmDialog(
+            title = pluralStringResource(R.plurals.edit_others_title, others.size, others.size, renamed.first().first, renamed.first().second),
+            text = (renamed.drop(1).map { (old, new) -> resources.getString(R.string.edit_others_also, old, new) } + pluralStringResource(R.plurals.edit_confirm_tags, asked.size + others.size))
+                .joinToString("\n"),
+            confirm = stringResource(R.string.edit_others_all),
+            dismiss = stringResource(if (one) R.string.edit_others_only_one else R.string.edit_others_only_these),
+            onConfirm = {
+                offering = null
+                write(asked + others)
+            },
+            onDismiss = { offering = null },
+            onDismissButton = {
+                offering = null
+                write(asked)
+            },
+            icon = R.drawable.ic_sell,
+            destructive = false,
+        )
     }
 }
 
@@ -315,7 +352,8 @@ private fun EditorFrame(title: String, edited: Boolean, ready: Boolean, saving: 
     ) { padding ->
         Column(
             verticalArrangement = Arrangement.spacedBy(14.dp),
-            // Above the keyboard, so a field being typed in and its suggestions scroll into sight.
+            // Above the keyboard: the one padding for it (the window is resized, never panned), so the field being typed in
+            // stays in sight by itself; its suggestions float over the fields below and never move it.
             modifier = Modifier
                 .padding(padding)
                 .consumeWindowInsets(padding)
@@ -400,10 +438,13 @@ private fun Changes(plans: List<SongPlan>, lines: List<ChangeLine>) {
 }
 
 /**
- * One field: its label above, "Keep as is" while the songs do not share it, its problem under it; while it is typed in,
- * the library's values that match ([suggestions], for the fields whose values repeat) as chips under it, a tap filling
- * it with the caret after the value and the keyboard up.
+ * One field: its label above, "Keep as is" while the songs do not share it, its problem under it, and Reset to original
+ * while it differs from where it began (a field the songs do not share goes back to Keep as is). While it is typed in,
+ * the library's values that match ([suggestions], for the fields whose values repeat) show in KJB's menu anchored to it,
+ * over the fields below, so nothing moves as they come and go; a tap fills it with the caret after the value and the
+ * keyboard up, and a tap outside closes the menu until the next key.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TagInput(field: TagField, form: TagForm, problems: Map<TagField, FieldProblem>, suggestions: TagSuggestions?, modifier: Modifier, onChange: (String) -> Unit) {
     val problem = problems[field]
@@ -411,47 +452,78 @@ private fun TagInput(field: TagField, form: TagForm, problems: Map<TagField, Fie
     val length = if (number) NUMBER_LENGTH else TEXT_LENGTH
     val value = form.value(field)
     // The form keeps the text; this the caret and the keyboard's word in progress. A value set here (a suggestion, a
-    // text cut to length) starts with the caret at its end.
+    // text cut to length, a reset) starts with the caret at its end.
     var typed by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     val shown = if (typed.text == value) typed else TextFieldValue(value, TextRange(value.length))
     var focused by remember { mutableStateOf(false) }
     val offered = remember(suggestions, field, value, focused) { if (focused) suggestions?.of(field, value).orEmpty() else emptyList() }
-    // The chips scroll into sight as they appear, and again once the keyboard has come up under them (not on each of its
-    // frames: each one starts the wait over).
-    val reveal = remember { BringIntoViewRequester() }
-    val keyboard = WindowInsets.ime
-    val density = LocalDensity.current
-    val showing = offered.isNotEmpty()
-    LaunchedEffect(showing) {
-        if (showing) {
-            snapshotFlow { keyboard.getBottom(density) }.collectLatest {
-                delay(KEYBOARD_SETTLE_MS)
-                reveal.bringIntoView()
+    var open by remember { mutableStateOf(true) }
+    ExposedDropdownMenuBox(expanded = open && offered.isNotEmpty(), onExpandedChange = { open = it }, modifier = modifier) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // The field's label, as LyrifyField draws it, with Reset at its end: in the label's line, so it never takes
+            // room from a narrow field's text (Year, Track, Disc) and nothing moves as it comes and goes.
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = RESET_ICON).padding(bottom = 2.dp)) {
+                Text(stringResource(field.label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                if (form.changed(field)) {
+                    ChromeIconButton(
+                        R.drawable.ic_undo,
+                        stringResource(R.string.edit_reset),
+                        { onChange(form.start[field].orEmpty()) },
+                        // Its 48 dp touch target reaches past the line, which keeps the icon's height.
+                        modifier = Modifier.layout { measurable, constraints ->
+                            val target = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                            val line = RESET_ICON.roundToPx()
+                            layout(target.width, line) { target.place(0, (line - target.height) / 2) }
+                        },
+                        glass = false,
+                        size = RESET_ICON,
+                        iconSize = RESET_ICON,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            LyrifyField(
+                value = shown,
+                onValueChange = { next ->
+                    val changed = next.text != shown.text
+                    typed = next
+                    if (changed) {
+                        open = true
+                        onChange(next.text.take(length))
+                    }
+                },
+                placeholder = if (field in form.mixed) stringResource(R.string.edit_keep_as_is) else null,
+                isError = problem != null,
+                keyboardOptions = if (number) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable).onFocusChanged { focused = it.isFocused },
+            )
+            if (problem != null) {
+                Text(stringResource(problem.words(field)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 16.dp))
             }
         }
-    }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        LyrifyField(
-            value = shown,
-            onValueChange = { next ->
-                val changed = next.text != shown.text
-                typed = next
-                if (changed) onChange(next.text.take(length))
-            },
-            label = stringResource(field.label),
-            placeholder = if (field in form.mixed) stringResource(R.string.edit_keep_as_is) else null,
-            isError = problem != null,
-            keyboardOptions = if (number) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-            modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
-        )
-        if (problem != null) {
-            Text(stringResource(problem.words(field)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 16.dp))
-        }
-        if (offered.isNotEmpty()) {
-            SuggestionChips(offered, Modifier.bringIntoViewRequester(reveal)) { picked ->
-                val text = picked.take(length)
-                typed = TextFieldValue(text, TextRange(text.length))
-                onChange(text)
+        // LyrifyMenu's look; the Material menu for a field being typed in keeps the focus, and the keyboard, on the field.
+        ExposedDropdownMenu(
+            expanded = open && offered.isNotEmpty(),
+            onDismissRequest = { open = false },
+            matchAnchorWidth = false,
+            shape = RoundedCornerShape(20.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 0.dp,
+            shadowElevation = 16.dp,
+            border = BorderStroke(1.dp, LocalChromeColors.current.glassEdge),
+        ) {
+            offered.forEach { suggestion ->
+                MenuRow(
+                    suggestion.name,
+                    icon = null,
+                    onClick = {
+                        val text = suggestion.value.take(length)
+                        typed = TextFieldValue(text, TextRange(text.length))
+                        open = false
+                        onChange(text)
+                    },
+                    description = stringResource(R.string.edit_suggestion_use, suggestion.name),
+                )
             }
         }
     }
@@ -462,23 +534,6 @@ private fun TagInput(field: TagField, form: TagForm, problems: Map<TagField, Fie
 private fun rememberTagSuggestions(library: Library): TagSuggestions? {
     val built by produceState<TagSuggestions?>(null, library) { value = withContext(Dispatchers.Default) { TagSuggestions.of(library) } }
     return built
-}
-
-/** The values offered under a field being typed in: chips in a row that scrolls sideways, each read as "Use" its name. */
-@Composable
-private fun SuggestionChips(found: List<TagSuggestions.Suggestion>, modifier: Modifier, onPick: (String) -> Unit) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-    ) {
-        found.forEach { suggestion ->
-            val use = stringResource(R.string.edit_suggestion_use, suggestion.name)
-            LyrifyChip(selected = false, onClick = { onPick(suggestion.value) }, role = Role.Button, modifier = Modifier.semantics { contentDescription = use }) {
-                Text(suggestion.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = SUGGESTION_MAX))
-            }
-        }
-    }
 }
 
 internal val TagField.label: Int
@@ -765,8 +820,7 @@ private val FORM_SAVER: Saver<TagForm, String> = Saver(
 )
 
 private val COVER = 124.dp
-private val SUGGESTION_MAX = 220.dp
-private const val KEYBOARD_SETTLE_MS = 100L
+private val RESET_ICON = 16.dp
 private const val TEXT_LENGTH = 200
 private const val NUMBER_LENGTH = 4
 private const val PHOTO_MAX_BYTES = 64 * 1024 * 1024

@@ -168,6 +168,61 @@ class TagEditsTest {
         assertEquals(listOf(PreviewLine(TagField.GENRE, "Folk", "")), TagEdits.preview(plans))
     }
 
+    // Also change the others
+
+    private val porch = song("Music/Porch Wire/01 Porch Wire.mp3", artist = "Kit Calloway", album = "Porch Wire", albumArtist = "Kit Calloway", id = 43)
+    private val lamp = song("Music/Harbour Glass/07 Lamp Oil.mp3", artist = "Mira Okafor", album = "Harbour Glass", albumArtist = "Kit Calloway", id = 44)
+
+    @Test
+    fun `a rename in Edit tags finds the other songs with exactly the old value, and only those the writer can change`() {
+        val lower = song("Music/Porch Wire/02 Moth Signal.mp3", artist = "kit calloway", id = 45)
+        val spaced = song("Music/Porch Wire/03 Reed Gate.mp3", artist = "Kit Calloway ", id = 46)
+        val credit = song("Music/Porch Wire/04 Salt Road.mp3", artist = "Kit Calloway feat. Mira Okafor", id = 47)
+        val noId = song("Music/Porch Wire/05 Tin Roof.mp3", artist = "Kit Calloway")
+        val wav = song("Music/Porch Wire/06 Hollow Pine.wav", artist = "Kit Calloway", id = 48)
+        val playing = song("Music/Porch Wire/07 Lantern Moss.flac", artist = "Kit Calloway", id = 49)
+        val busy = FakeBusyFiles().apply { inUse += playing.path }
+        val form = TagForm.of(listOf(lantern)).with(TagField.ARTIST, " Kit Callaway ")
+
+        val others = TagEdits.others(listOf(lantern), form, listOf(lantern, porch, lower, spaced, credit, noId, wav, playing, tide), busy)
+
+        assertEquals(listOf(porch.path to mapOf(TagField.ARTIST to "Kit Callaway")), others.map { it.song.path to it.fields })
+    }
+
+    @Test
+    fun `each other song gets only the fields it matched`() {
+        val form = TagForm.of(listOf(lantern)).with(TagField.ARTIST, "Kit Callaway").with(TagField.ALBUM, "Harbour Glass (Live)").with(TagField.GENRE, "Chamber Folk")
+
+        val others = TagEdits.others(listOf(lantern), form, listOf(lantern, porch, lamp), FakeBusyFiles())
+
+        assertEquals(
+            listOf(porch.path to mapOf(TagField.ARTIST to "Kit Callaway"), lamp.path to mapOf(TagField.ALBUM to "Harbour Glass (Live)")),
+            others.map { it.song.path to it.fields },
+        )
+    }
+
+    @Test
+    fun `a field left as it was, emptied, mixed, or one that is no name asks about no other song`() {
+        val library = listOf(lantern, tide, porch, lamp)
+        val one = TagForm.of(listOf(lantern))
+
+        assertEquals(emptyList<SongPlan>(), TagEdits.others(listOf(lantern), one, library, FakeBusyFiles()))
+        assertEquals(emptyList<SongPlan>(), TagEdits.others(listOf(lantern), one.with(TagField.ARTIST, " "), library, FakeBusyFiles()))
+        assertEquals(emptyList<SongPlan>(), TagEdits.others(listOf(lantern), one.with(TagField.GENRE, "Chamber Folk").with(TagField.YEAR, "2020"), library, FakeBusyFiles()))
+        // Lantern and Tide do not share an artist: there is no one old name to look for.
+        assertEquals(emptyList<SongPlan>(), TagEdits.others(listOf(lantern, tide), TagForm.of(listOf(lantern, tide)).with(TagField.ARTIST, "Kit Callaway"), library, FakeBusyFiles()))
+    }
+
+    @Test
+    fun `several songs renamed together look for the value they share, never among themselves`() {
+        val form = TagForm.of(listOf(lantern, tide)).with(TagField.ALBUM_ARTIST, "Kit Callaway")
+
+        val others = TagEdits.others(listOf(lantern, tide), form, listOf(lantern, tide, porch, lamp), FakeBusyFiles())
+
+        assertEquals(listOf(porch.path, lamp.path), others.map { it.song.path })
+        assertEquals(listOf(mapOf(TagField.ALBUM_ARTIST to "Kit Callaway"), mapOf(TagField.ALBUM_ARTIST to "Kit Callaway")), others.map { it.fields })
+    }
+
     @Test
     fun `a new cover goes to every song, even one whose fields stay`() {
         val front = TagPicture(byteArrayOf(1, 2, 3), "", FRONT_COVER, "image/jpeg")
@@ -784,6 +839,44 @@ class TagEditsTest {
         assertEquals(listOf(listOf("ARTIST"), listOf("ARTIST")), recorded.songs.map { song -> song.fields.map { it.key } })
         assertEquals(listOf("Kit Calloway feat. Mira Okafor"), rig.fields(one)["ARTIST"])
         assertEquals(listOf("Folk"), rig.fields(one)["GENRE"])
+    }
+
+    /** Three made-up songs in the writer's folder, the first two by "Kit Caloway", the third by "kit caloway". */
+    private fun renamedArtist(): List<Pair<SongTarget, Song>> = listOf("Lamp Oil" to "Kit Caloway", "Porch Wire" to "Kit Caloway", "Reed Gate" to "kit caloway")
+        .mapIndexed { at, (title, artist) ->
+            val target = rig.song(title, 81L + at, mapOf("TITLE" to listOf(title), "ARTIST" to listOf(artist)))
+            target to libraryOf(target, title, artist, "", null).copy(album = null, albumArtist = null)
+        }
+
+    @Test
+    fun `Change all writes the edited song and the others as one History entry, and its Undo puts every one back`() {
+        val songs = renamedArtist()
+        val (lamp, porch, reed) = songs
+        val edited = listOf(lamp.second)
+        val form = TagForm.of(edited).with(TagField.ARTIST, "Kit Calloway")
+
+        val entry = write(TagEdits.songs(edited, form, CoverEdit.Keep) + TagEdits.others(edited, form, songs.map { it.second }, rig.busy), EditKind.SONG)
+
+        assertEquals(listOf("Kit Calloway"), rig.fields(lamp.first)["ARTIST"])
+        assertEquals(listOf("Kit Calloway"), rig.fields(porch.first)["ARTIST"])
+        assertEquals(listOf("kit caloway"), rig.fields(reed.first)["ARTIST"])
+        assertEquals(listOf(lamp.first.path, porch.first.path), rig.undo.memory().entries.single { it.id == entry }.songs.map { it.path })
+
+        runBlocking { rig.writer.undo(entry) }
+
+        assertEquals(listOf("Kit Caloway"), rig.fields(lamp.first)["ARTIST"])
+        assertEquals(listOf("Kit Caloway"), rig.fields(porch.first)["ARTIST"])
+    }
+
+    @Test
+    fun `Only this one writes the edited song alone`() {
+        val (lamp, porch) = renamedArtist()
+        val edited = listOf(lamp.second)
+
+        write(TagEdits.songs(edited, TagForm.of(edited).with(TagField.ARTIST, "Kit Calloway"), CoverEdit.Keep), EditKind.SONG)
+
+        assertEquals(listOf("Kit Calloway"), rig.fields(lamp.first)["ARTIST"])
+        assertEquals(listOf("Kit Caloway"), rig.fields(porch.first)["ARTIST"])
     }
 
     @Test
