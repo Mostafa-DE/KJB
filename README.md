@@ -186,14 +186,14 @@ over.
 
 ## Install
 
-1. On your phone, download `KJB-4.1.0.apk` (about 11 MB) from the
+1. On your phone, download `KJB-4.2.0.apk` (about 25 MB) from the
    [release page](https://github.com/Mostafa-DE/KJB/releases/latest).
 2. Open it. If asked, allow your browser or file manager to install apps.
 3. Open KJB and allow All files access. "See what's playing" and "Keep running" are optional.
 4. If a switch is greyed out ("Restricted setting"), your phone blocks it for apps from outside an app store: in KJB tap
    **Greyed out?**, open App info, tap the three dots at the top right, then **Allow restricted settings**, and try again.
 
-With adb instead: `adb install -r KJB-4.1.0.apk`.
+With adb instead: `adb install -r KJB-4.2.0.apk`.
 
 ## Add-ons
 
@@ -251,7 +251,7 @@ echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # if ANDROID_HOME is not s
 
 - The debug APK (`app/build/outputs/apk/debug/app-debug.apk`) is `app.lyrify.debug`, named "KJB dev". It installs
   beside the release app with its own data, and changes shared storage only in `Music/KJB test/`.
-- The release APK is `app/build/outputs/apk/release/KJB-<version>.apk`, arm64-v8a only, about 11 MB. The add-ons
+- The release APK is `app/build/outputs/apk/release/KJB-<version>.apk`, arm64-v8a only, about 25 MB. The add-ons
   build beside it, to `ai-addon/build/outputs/apk/release/KJB-AI-<version>.apk` and
   `dl-addon/build/outputs/apk/release/KJB-Downloads-<version>.apk`. All three are signed when
   `~/.android-keys/lyrify-keystore.properties` (or the file named by `LYRIFY_KEYSTORE_PROPS`) gives `storeFile`,
