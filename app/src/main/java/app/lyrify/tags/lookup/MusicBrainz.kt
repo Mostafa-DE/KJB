@@ -134,9 +134,15 @@ internal object MusicBrainzUrls {
 
     fun isId(text: String?): Boolean = text != null && ID.matches(text)
 
-    /** A release search by album title, artist (left out when null) and track count (left out when null). */
+    /**
+     * A release search by album title, artist (left out when null) and track count (left out when null); [albumsOnly]
+     * leaves out singles, EPs and the rest whose release group is not an album.
+     */
     fun releaseSearch(album: String, artist: String?, tracks: Int?, albumsOnly: Boolean = false): URI =
-        search("release", listOfNotNull("release:(${lucene(album)})", artist?.let { "artist:(${lucene(it)})" }, tracks?.let { "tracks:$it" }))
+        search(
+            "release",
+            listOfNotNull("release:(${lucene(album)})", artist?.let { "artist:(${lucene(it)})" }, tracks?.let { "tracks:$it" }, "primarytype:album".takeIf { albumsOnly }),
+        )
 
     /** A release with its discs, tracks, recordings, lengths, artist credits and release group. */
     fun release(id: String): URI = URI("$API/release/${checked(id)}?inc=artists+recordings+artist-credits+release-groups&fmt=json")
@@ -369,8 +375,8 @@ class MusicBrainz(private val client: MetaClient) {
         client.get(MusicBrainzUrls.releaseSearch(album, artist, tracks), Body.JSON, fresh, keep = { it.isNotEmpty() }, read = MusicBrainzJson::releases)
 
     /** [searchReleases] with the number of releases found in all, beyond the [MusicBrainzUrls.SEARCH_LIMIT] listed. */
-    suspend fun releaseHits(album: String, artist: String?, tracks: Int?, fresh: Boolean = false): MetaAnswer<ReleaseHits> =
-        client.get(MusicBrainzUrls.releaseSearch(album, artist, tracks), Body.JSON, fresh, keep = { it.releases.isNotEmpty() }, read = MusicBrainzJson::releaseHits)
+    suspend fun releaseHits(album: String, artist: String?, tracks: Int?, fresh: Boolean = false, albumsOnly: Boolean = false): MetaAnswer<ReleaseHits> =
+        client.get(MusicBrainzUrls.releaseSearch(album, artist, tracks, albumsOnly), Body.JSON, fresh, keep = { it.releases.isNotEmpty() }, read = MusicBrainzJson::releaseHits)
 
     suspend fun release(id: String, fresh: Boolean = false): MetaAnswer<MbRelease> =
         ifId(id) { client.get(MusicBrainzUrls.release(id), Body.JSON, fresh, read = MusicBrainzJson::release) }
