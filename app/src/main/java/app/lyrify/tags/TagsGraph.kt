@@ -110,9 +110,10 @@ object TagsGraph {
     }
 
     /**
-     * The busy check every tag write asks first: a song a player, the tone preview or the AI has is left alone. Edit
-     * tags asks it too, to leave those songs out of "Also change the others": [once], over many songs at one moment, it
-     * lists the media sessions on the first check only; the writer's lists them at each check.
+     * The busy check every tag write asks first: a song another app's player, the tone preview or the AI has is left
+     * alone; one only KJB's own player has is written around it. Edit tags asks it too, to leave those songs out of
+     * "Also change the others": [once], over many songs at one moment, it lists the media sessions on the first check
+     * only; the writer's lists them at each check.
      */
     fun busy(context: Context, once: Boolean = false): BusyFiles {
         val app = context.applicationContext

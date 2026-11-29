@@ -190,6 +190,21 @@ class TagEditsTest {
     }
 
     @Test
+    fun `Change all also changes a matching song KJB is playing, never one another app holds`() {
+        val held = song("Music/Porch Wire/08 Copper Bell.mp3", artist = "Kit Calloway", id = 50)
+        // The writer changes KJB's own song around its player (IN_USE_BY_KJB); another app's song stays as it is.
+        val busy = FakeBusyFiles().apply {
+            kjb += porch.path
+            inUse += held.path
+        }
+        val form = TagForm.of(listOf(lantern)).with(TagField.ARTIST, "Kit Callaway")
+
+        val others = TagEdits.others(listOf(lantern), form, listOf(lantern, porch, held), busy)
+
+        assertEquals(listOf(porch.path), others.map { it.song.path })
+    }
+
+    @Test
     fun `each other song gets only the fields it matched`() {
         val form = TagForm.of(listOf(lantern)).with(TagField.ARTIST, "Kit Callaway").with(TagField.ALBUM, "Harbour Glass (Live)").with(TagField.GENRE, "Chamber Folk")
 
