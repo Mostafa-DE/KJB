@@ -1201,6 +1201,119 @@ class SongFilesTest {
         assertTrue("no file left open", open() < before + 5)
     }
 
+    // The 4.2 release review (fx17)
+
+    @Test
+    fun `a book that is not one is kept aside before it starts over, and one that could not be read is never written over nor its parts deleted`() = runTest {
+        // Finding 4: an unreadable huddle-files.json read as an empty book, start() deleted every part and the next change
+        // wrote the empty book over it, every key and token gone. HuddleStore keeps its own unreadable file aside the same way.
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(31).nextBytes(300_000), backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        receiver.files(backgroundScope).received(juniper, Message.Share("m1", 2_000, card))
+        val book = File(receiver.root, "huddle-files.json")
+        val bytes = book.readBytes()
+        val part = File(receiver.dir.apply { mkdirs() }, "$fileId.mp3").apply { writeBytes(ByteArray(10)) }
+
+        // Not readable now (an I/O error): left as it is, its part too, and a change meanwhile writes nothing over it.
+        assertTrue(book.setReadable(false))
+        val unread = receiver.files(backgroundScope)
+        unread.start()
+        unread.getCopy(juniper.id, lantern)
+        assertTrue(book.setReadable(true))
+        assertTrue("its part stays", part.isFile)
+        assertArrayEquals("nothing written over it", bytes, book.readBytes())
+        assertEquals("readable again: the song is there as it was", FileStage.WAITING, receiver.files(backgroundScope).also { it.start() }.incoming.value.getValue(fileId).stage)
+
+        // Not a book at all: its bytes kept aside as they were, then a new book, so song files work again.
+        book.writeText("{ not a book")
+        receiver.files(backgroundScope).start()
+        assertEquals("{ not a book", receiver.root.listFiles().orEmpty().single { it.name.startsWith("huddle-files-corrupt-") }.readText())
+        assertTrue(receiver.files(backgroundScope).getCopy(juniper.id, lantern))
+        assertEquals(juniper.id, receiver.files(backgroundScope).also { it.start() }.wants.value.single().friendId)
+    }
+
+    @Test
+    fun `a book write that fails leaves the state as the disk has it, the song saved meanwhile tried again, and a send not sent`() = runTest {
+        // Finding 5: change() logged the failed write, then showed the new book anyway: memory said SAVED while the disk
+        // said under way, and the part was gone, so the next start called a song in the kjb folder expired.
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(32).nextBytes(300_000), backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        // A full disk: the book's next copy cannot be written beside it.
+        val full = File(receiver.root, "huddle-files.json.new/full").apply { parentFile!!.mkdirs(); writeText("x") }
+
+        assertEquals(FileStep.RETRY, files.receive(fileId))
+        val entry = files.incoming.value.getValue(fileId)
+        assertEquals("as the disk has it", FileStage.WAITING, entry.stage)
+        assertNotNull("its token kept", entry.file.token)
+        full.parentFile!!.deleteRecursively()
+        assertEquals("room again: the next run finishes it", FileStep.DONE, files.receive(fileId))
+        assertEquals(FileStage.SAVED, files.incoming.value.getValue(fileId).stage)
+
+        // A song sent while the book cannot be written: not sent, and its file goes from the server, as nothing would upload it.
+        val sender = Side("sender-full", server, listOf(wren))
+        File(sender.root, "huddle-files.json.new/full").apply { parentFile!!.mkdirs(); writeText("x") }
+        assertEquals(SendAnswer.NO_ANSWER, sender.files(backgroundScope).send(sender.song(Random(33).nextBytes(200_000)), listOf(wren.id)))
+        assertTrue(server.files.isEmpty())
+        assertTrue(sender.phone.uploads.isEmpty())
+    }
+
+    @Test
+    fun `WorkManager's look-up behind a download's job runs off the thread that asks, KJB's main thread on its return and on Download`() = runTest {
+        // Finding 8: SongFileWorker.receive waits on WorkManager's database (.get()); resume() and download() ran it on the
+        // main thread, once per song file under way, each time KJB came to the front.
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(34).nextBytes(300_000), backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        receiver.phone.autoDownload = false
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        assertTrue("held: no job yet", receiver.phone.queuedOn.isEmpty())
+
+        files.download(fileId)
+        files.resume()
+        assertEquals(2, receiver.phone.queuedOn.size)
+        assertTrue(receiver.phone.queuedOn.none { it == Thread.currentThread() })
+    }
+
+    @Test
+    fun `a part to be sealed again from other bytes, the song changed in place with its size and time kept, is never sent and the upload fails`() = runTest {
+        // Finding 10: each record's nonce is its index under the file's one key, so a part sealed again from other bytes
+        // reuses those nonces. A part whose answer was lost is sealed again at the next run, from the disk.
+        val bytes = Random(35).nextBytes(4 * Messages.FILE_PART_BYTES.toInt())
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val song = sender.song(bytes)
+        sender.files(backgroundScope).send(song, listOf(wren.id))
+        val fileId = server.files.keys.single()
+        // Parts 2 and 3 sealed and sent, no answer.
+        server.putsLeft = 2
+        assertEquals(FileStep.RETRY, sender.files(backgroundScope).upload(fileId))
+        server.putsLeft = Int.MAX_VALUE
+        server.puts.clear()
+        // Another app rewrites a byte of part 2 in place and keeps the size and the time.
+        val file = File(song.path)
+        val at = file.lastModified()
+        file.writeBytes(bytes.copyOf().also { it[2 * Messages.FILE_PART_BYTES.toInt() + 10] = (it[2 * Messages.FILE_PART_BYTES.toInt() + 10] + 1).toByte() })
+        assertTrue(file.setLastModified(at))
+
+        assertEquals(FileStep.FAILED, sender.files(backgroundScope).upload(fileId))
+        assertFalse("part 2 never goes sealed from other bytes", 2 in server.puts)
+        assertTrue("the file goes from the server", fileId !in server.files)
+        assertTrue(sender.friends.cards.isEmpty())
+    }
+
+    @Test
+    fun `a save whose last move fails lets go of the name it took, so no empty song stays in the kjb folder`() {
+        // Finding 11: the save takes its name by creating the file, then moves the copy over it; a move that failed left a
+        // 0-byte "<Artist> - <Title>.<ext>" in the kjb folder. PhoneFiles needs the phone's storage, so its text is read.
+        val save = File("src/main/java/app/lyrify/huddle/SongFiles.kt").readText().substringAfter("override suspend fun save(").substringBefore("\n    override fun room(")
+        assertTrue(save.substringAfter("Files.createFile(target.toPath())").substringBefore("return@withContext null").contains("if (Lyrify.writes.allows(SharedWrite.RECEIVED_DELETE, target.path)) target.delete()"))
+    }
+
     // Helpers
 
     /** A song file sent and uploaded by a sender: its id and the card a friend gets. */
@@ -1282,6 +1395,9 @@ class SongFilesTest {
         val uploads = ArrayList<String>()
         val receives = ArrayList<Pair<String, Boolean>>()
 
+        /** The thread each download's job was queued on: WorkManager's look-up waits for its database. */
+        val queuedOn = ArrayList<Thread>()
+
         fun hashOf(bytes: ByteArray): String = "test:" + MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
         override suspend fun hash(path: String, size: Long): String? = if (wrongHash) "test:other" else File(path).takeIf { it.length() == size }?.readBytes()?.let(::hashOf)
@@ -1298,6 +1414,7 @@ class SongFilesTest {
 
         override fun receiveLater(fileId: String, wifiOnly: Boolean) {
             receives += fileId to wifiOnly
+            queuedOn += Thread.currentThread()
         }
 
         override fun sendLater(fileId: String) {

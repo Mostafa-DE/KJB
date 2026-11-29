@@ -586,26 +586,27 @@ class Camp(
      * Leaves the Camp. A member tells the host; the host hands it to the member [handTo] ("Hand the Camp to:"), or ends it
      * for everyone without one ([end]).
      */
-    suspend fun leave(handTo: String? = null) {
+    suspend fun leave(handTo: String? = null): Boolean {
         val v = _view.value
-        if (v.phase == CampPhase.HOSTING && joined.none { it.friendId == handTo }) return end()
-        val campId = v.campId ?: return
+        if (v.phase == CampPhase.HOSTING && joined.none { it.friendId == handTo }) return end().let { true }
+        val campId = v.campId ?: return true
         val to = lock.withLock {
             val now = _view.value
-            if (now.phase !in LIVE || now.campId != campId) return
+            if (now.phase !in LIVE || now.campId != campId) return true
             stop()
             files.ended()
             _view.update { it.copy(phase = CampPhase.LEFT, away = null, waiting = false, asking = null) }
             if (now.phase == CampPhase.HOSTING) handTo else now.hostId
-        } ?: return
+        } ?: return true
         val type = if (v.phase == CampPhase.HOSTING) CampSignalType.HAND_OVER else CampSignalType.LEAVE
         log("camp: left, ${type.name.lowercase()}")
         link.post(to) { id, at -> Message.CampSignal(id, at, campId, type) }
+        return true
     }
 
     /** The host's End for everyone: a last state with `ended` to the members, an END to every friend invited. A member leaves. */
     suspend fun end() {
-        if (_view.value.phase != CampPhase.HOSTING) return leave()
+        if (_view.value.phase != CampPhase.HOSTING) return leave().let { }
         sendState(ended = true)
         val (campId, told) = lock.withLock {
             val v = _view.value

@@ -19,6 +19,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import kotlin.math.abs
 
 /**
@@ -828,6 +829,29 @@ class CampTest {
         assertEquals(CampPhase.ENDED, net["aya"].view.phase)
         assertEquals(1, net["aya"].files.ended)
         assertEquals(1, net["wren"].files.ended)
+    }
+
+    @Test
+    fun `a hand-over to a member who left a moment ago keeps the Camp the host's, never ends it for everyone, and the toast says so`() = runTest {
+        // The 4.2 release review's finding 9 (fx17): Leave's heirs are the last state's members, while a LEAVE takes one out
+        // at once and the state saying so goes out a little later. A Hand over in between ended the Camp for everyone, and
+        // the toast said it was handed over.
+        val net = camped()
+        net["kit"].camp.leave()
+        runCurrent()
+        assertEquals("the sheet still lists Kit", listOf("kit", "aya"), net["wren"].view.state!!.members.map { it.name })
+
+        assertFalse(net["wren"].camp.leave(handTo = "f-kit"))
+        advanceTimeBy(200)
+        assertEquals(CampPhase.HOSTING, net["wren"].view.phase)
+        assertEquals(CampPhase.LISTENING, net["aya"].view.phase)
+        assertTrue(net.signals(CampSignalType.END).isEmpty())
+        assertTrue(net.signals(CampSignalType.HAND_OVER).isEmpty())
+        assertTrue(File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().contains("if (camp.leave(friend.id)) R.string.camp_handed else R.string.camp_not_handed"))
+        // To a member still there, as before.
+        assertTrue(net["wren"].camp.leave(handTo = "f-aya"))
+        advanceTimeBy(200)
+        assertEquals(CampPhase.HOSTING, net["aya"].view.phase)
     }
 
     @Test
