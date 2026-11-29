@@ -541,6 +541,14 @@ class HuddleScreenTest {
     }
 
     @Test
+    fun `a friend's ask on the Huddle page asks again whether the song is here once the library can be read (Grok, fx16)`() {
+        val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().substringAfter("fun HuddlePage(")
+        // canSend is null while the library cannot be read; the kept page reads it again when the library changes.
+        assertTrue(page.contains("val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()"))
+        assertTrue(page.contains("produceState<Boolean?>(null, ask, library) { value = files.canSend(ask) }"))
+    }
+
+    @Test
     fun `a friend's menu opens the Camp's start sheet with that friend (fx16), in the shell and outside a Camp only`() {
         val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
         // The Camp's sheets use the shell's navigator: HuddleHost, outside it, has no page and no Camp row.
