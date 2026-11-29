@@ -183,6 +183,19 @@ class EditTagsUiTest {
     }
 
     @Test
+    fun `Reset is a 48 dp touch target, and it coming and going moves no field`() {
+        open(listOf(lantern), library = listOf(lantern, porch))
+        val tops = (0..GENRE).map { top(field(it)) }
+
+        field(ARTIST).performTextReplacement("")
+        compose.waitForIdle()
+
+        val target = compose.onNodeWithContentDescription(reset).fetchSemanticsNode().boundsInRoot
+        assertTrue("the reset is ${target.width / density()} x ${target.height / density()} dp", target.width >= 48 * density() - 1f && target.height >= 48 * density() - 1f)
+        assertEquals(tops, (0..GENRE).map { top(field(it)) })
+    }
+
+    @Test
     fun `several songs reset a shared field to the value they share, and a mixed one to Keep as is`() {
         open(listOf(lantern, tide), library = listOf(lantern, tide, porch))
         // Several songs: no title and no track, so Artist comes first.
