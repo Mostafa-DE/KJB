@@ -1,4 +1,4 @@
-import { lte, sql } from "drizzle-orm"
+import { gt, isNotNull, lte, or, sql } from "drizzle-orm"
 import { deleteEndedFiles } from "@/data-access/files"
 import { db } from "@/db"
 import { files, invites, messages } from "@/db/schema"
@@ -16,12 +16,17 @@ export async function deleteExpiredRows(now: Date) {
 
 /**
  * True when the song files kept, with `adding` more song bytes, would pass `HUDDLE_MAX_BUCKET_MB` (20 GiB by default),
- * so new files stop before the bucket's bill grows. Ended files count until the cleanup deleted them.
+ * so new files stop before the bucket's bill grows. A file counts once done, until the cleanup deleted it, and before
+ * that only while the upload links `files/create` gave it still work (an hour): a file declared and never uploaded
+ * holds no room for its 3 days. Each address declares 2 GiB an hour at most (`LIMITS.rate.ipFileBytesHour`).
  */
 export async function bucketIsFull(adding: number) {
   const configured = Number(process.env.HUDDLE_MAX_BUCKET_MB || LIMITS.bucketMbDefault)
   const maxBytes = (Number.isFinite(configured) && configured >= 0 ? configured : LIMITS.bucketMbDefault) * 1024 * 1024
-  const [kept] = await db.select({ bytes: sql<string>`coalesce(sum(${files.size}), 0)` }).from(files)
+  const [kept] = await db
+    .select({ bytes: sql<string>`coalesce(sum(${files.size}), 0)` })
+    .from(files)
+    .where(or(isNotNull(files.completedAt), gt(files.createdAt, new Date(Date.now() - LIMITS.fileLinkMs))))
   return Number(kept.bytes) + adding > maxBytes
 }
 

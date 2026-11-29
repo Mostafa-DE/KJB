@@ -30,6 +30,9 @@ export async function checkedSend({ mailbox, kind, data, wake }: z.output<typeof
   else enforceRate(`sends:${storageKey(mailbox)}`, LIMITS.rate.mailboxSends)
   enforceRate(`bytes:${ip}`, LIMITS.rate.ipBytes, size)
   enforceRate(`bytes-day:${ip}`, LIMITS.rate.ipBytesDay, size)
+  // Cards and profiles stay 30 days unless read, so the store's room they take from one address has a day's cap of its
+  // own, whatever mailboxes they go to.
+  if (kind === "card" || kind === "profile") enforceRate(`card-bytes:${ip}`, LIMITS.rate.ipCardBytes, size)
   if (await storeIsFull()) throw new ApiError(503, "storage_full")
 
   const sent = await sendMessage(mailbox, kind, data, size)

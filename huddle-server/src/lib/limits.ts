@@ -45,6 +45,11 @@ export const LIMITS = {
     inviteAccept: { limit: 60, windowMs: HOUR_MS },
     ipBytes: { limit: 64 * MIB, windowMs: HOUR_MS },
     ipBytesDay: { limit: 640 * MIB, windowMs: DAY_MS },
+    // Cards and profiles from one address, into any mailboxes: they stay 30 days unless read, so this is what one
+    // address can hold of the store. 10 phones behind it, each sharing 30 cards a day with all 9 friends (most of one
+    // song, 1,053 bytes sealed, some of a few or a long list) and a 3-hour Camp's song-file cards, send about 6 MiB; 50
+    // a day each about 9.7 MiB. Kept 30 days and stored as base64url (4/3), two addresses at this cap every day hold
+    // at most 2 x 31 x 10 x 4/3 = 827 MiB, under the 1 GiB store guard with room for everyone else's.
     ipCardBytes: { limit: 10 * MIB, windowMs: DAY_MS },
     mailboxSends: { limit: 240, windowMs: HOUR_MS },
     mailboxNows: { limit: 1200, windowMs: HOUR_MS },
@@ -64,11 +69,17 @@ export const LIMITS = {
     fileDownload: { limit: 600, windowMs: HOUR_MS },
     mailboxFileBytes: { limit: 2 * GIB, windowMs: DAY_MS },
     ipFileBytes: { limit: 10 * GIB, windowMs: DAY_MS },
+    // Song bytes declared from one address an hour: about 50 lossless songs or 250 MP3s. A file not done yet holds
+    // room in the bucket guard only while its upload links work (an hour, `fileLinkMs`), so one address holds at most
+    // 4 GiB of files never uploaded (two hours' worth across an hour's edge), and two addresses 8 of the 20 GiB.
     ipFileBytesHour: { limit: 2 * GIB, windowMs: HOUR_MS },
     // Wake-ups (src/lib/push.ts): per phone, counted by its token's SHA-256, and per sending address.
     tokenPushes: { limit: 120, windowMs: HOUR_MS },
     ipPushes: { limit: 600, windowMs: HOUR_MS },
   },
+  // Rate windows kept at once (src/lib/api.ts): those of an hour or less, and the daily quotas apart. A day's windows
+  // come from new addresses and from mailboxes a file goes to (9 per create, 120 creates an hour): about 26,000 a day
+  // from one address, so filling 100,000 within a day takes 4 addresses creating files without a stop.
   rateKeys: 50_000,
   rateDayKeys: 100_000,
   storeMbDefault: 1024,
