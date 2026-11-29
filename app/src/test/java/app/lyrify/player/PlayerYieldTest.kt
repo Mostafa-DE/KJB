@@ -16,7 +16,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlayerYieldTest {
     @Test
-    fun `KJB's player has the song playing and the next one open, lets go of both for a write and comes back where it was`() = runTest {
+    fun `KJB's player has the song playing, the one before and the next one open, lets go of both for a write and comes back where it was`() = runTest {
         for (crossfade in listOf(0, 6)) {
             val rig = FadeRig(this, crossfade)
             val yielding = PlayerYield(StandardTestDispatcher(testScheduler))
@@ -25,7 +25,8 @@ class PlayerYieldTest {
             val playing = rig.engine.loaded[rig.engine.index]
             val place = rig.engine.positionMs
 
-            assertEquals("crossfade $crossfade", setOf(rig.songs[0].path, rig.songs[1].path), yielding.holding())
+            // The song before it too (round to the last), which Crossfade may still be fading out.
+            assertEquals("crossfade $crossfade", setOf(rig.songs[3].path, rig.songs[0].path, rig.songs[1].path), yielding.holding())
 
             yielding.letGo()
             // Crossfade's second player, waiting with the next song, is let go on the engine's next turn.

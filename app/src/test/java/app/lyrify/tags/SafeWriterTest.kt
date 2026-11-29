@@ -111,8 +111,10 @@ class SafeWriterTest {
         // The rescan runs with the descriptor still open: a put-back would go through it.
         val order = listOf("busy check", "mounted", "same file", "copy backup", "copy work", "tags read", "tags write", "open rw", "scan", "closed")
         assertEquals(order, order.sortedBy(::at))
-        // A second busy check right before the write, after the private copy was verified.
-        assertTrue(events.lastIndexOf("busy check") in at("tags write")..at("open rw"))
+        // A second busy check after the private copy was verified, and a last one with the song open, right before the
+        // first byte (the checks between read the whole song).
+        assertTrue(events.subList(at("tags write"), at("open rw")).contains("busy check"))
+        assertTrue(events.lastIndexOf("busy check") in at("open rw")..at("scan"))
         assertEquals("one intent, written before the original was opened", 1, journalAtOpen)
         assertEquals(emptyList<String>(), rig.leftovers())
     }
@@ -162,6 +164,22 @@ class SafeWriterTest {
         assertEquals(listOf(SongOutcome.WRITTEN, SongOutcome.BUSY), outcomes(write(WriteJob(free, edit), WriteJob(elsewhere, edit))))
         assertEquals(2, rig.events.count { it == "player let go" })
         assertEquals(2, rig.events.count { it == "player back" })
+    }
+
+    @Test
+    fun `a song another app or KJB's player starts while the song is checked is left alone, or written around KJB's player`() {
+        val song = rig.song("Paper Lantern", 41, fields)
+        val before = rig.bytes(song)
+        // Another app starts the song as KJB opens it to write: nothing written.
+        rig.songs.onOpen = { rig.busy.inUse += song.path }
+        assertEquals(listOf(SongOutcome.BUSY), outcomes(write(WriteJob(song, edit))))
+        assertArrayEquals(before, rig.bytes(song))
+
+        // KJB's own player moves on to it meanwhile: written, the player letting go of it.
+        rig.busy.inUse.clear()
+        rig.songs.onOpen = { rig.busy.kjb += song.path }
+        assertEquals(listOf(SongOutcome.WRITTEN), outcomes(write(WriteJob(song, edit))))
+        assertEquals(listOf("player let go", "player back"), rig.events.filter { it.startsWith("player") })
     }
 
     @Test

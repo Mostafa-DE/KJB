@@ -1453,6 +1453,23 @@ class WriterReviewTest {
         assertEquals(emptyList<String>(), rig.leftovers())
     }
 
+    @Test
+    fun `a pinned song whose rescan still does not name it stays pinned, and its next edit writes nothing`() {
+        val song = rig.song("Paper Lantern", 41, fields)
+        rig.songs.scanned = { null }
+        assertEquals(SongOutcome.RECOVERY_PENDING, write(song))
+        val written = rig.bytes(song)
+        rig.now += 60_000
+
+        // MediaStore would keep the old tags: the song is not let go, and nothing is written over it.
+        assertEquals(SongOutcome.RECOVERY_PENDING, write(song, TagEdit(fields = mapOf("ALBUM" to listOf("Harbour Glass")))))
+        assertArrayEquals(written, rig.bytes(song))
+        assertTrue(rig.locks.pinned(song.path))
+        // Once a rescan names it, its next edit goes through.
+        rig.songs.scanned = { rig.songs.ids[it] }
+        assertEquals(SongOutcome.WRITTEN, write(song, TagEdit(fields = mapOf("ALBUM" to listOf("Harbour Glass")))))
+    }
+
     // 6. The start-up gate
 
     @Test
