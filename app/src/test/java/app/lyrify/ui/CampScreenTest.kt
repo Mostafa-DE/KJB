@@ -348,10 +348,10 @@ class CampScreenTest {
     fun `the Camp's More shows only what is safe while the Camp plays, Add to, Share, Send and Song info`() {
         // fx5 (item 8): Share and Send to a friend leave the title line; in a Camp they are in More, as in the player's "⋯".
         assertEquals(
-            listOf(PlayerMenuRow.ADD_TO, PlayerMenuRow.SHARE, PlayerMenuRow.SEND, PlayerMenuRow.SONG_INFO),
+            listOf(SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND, SheetRow.SONG_INFO),
             playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true, bookmarks = true, camp = true),
         )
-        assertTrue(PlayerMenuRow.SPEED in playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true))
+        assertTrue(SheetRow.SPEED in playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true))
     }
 
     @Test

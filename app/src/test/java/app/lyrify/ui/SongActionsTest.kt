@@ -108,53 +108,95 @@ class SongActionsTest {
     private val roadTrip = Playlist("p1", "Road trip", listOf(lantern.ref), createdAt = 1)
     private val sunday = Playlist("p2", "Sunday chores", emptyList(), createdAt = 2)
 
-    // The song sheet
+    // The song sheet: every list's "⋯" is the player's (ux1, the owner's 4.2 notes item 6)
+
+    /** The rows a list's "⋯" had in 4.2 for a song with every page and slot, the song sheet's. */
+    private val listRows = listOf(
+        SheetRow.PLAY_NEXT, SheetRow.ADD_TO, SheetRow.MORE_LIKE, SheetRow.KEEP_MOOD, SheetRow.FAVOURITE, SheetRow.LYRICS, SheetRow.TONE, SheetRow.CUT, SheetRow.SHARE,
+        SheetRow.SEND, SheetRow.SONG_INFO, SheetRow.EDIT_TAGS, SheetRow.BOOK, SheetRow.COVERS_TAGS, SheetRow.HIDE, SheetRow.MOVE_TO_TRASH,
+    )
+
+    /** Each place's 4.2 rows, and whether its song is a suggestion: a queue's song had a menu of its own. */
+    private val before = listOf(
+        Triple(SheetPlace.List, false, listRows),
+        Triple(SheetPlace.Playlist("p1", 0), false, listRows + SheetRow.REMOVE_FROM_PLAYLIST),
+        Triple(SheetPlace.Suggestion, true, listRows + listOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY)),
+        Triple(SheetPlace.Queue("q1", 7), false, listOf(SheetRow.REMOVE_FROM_QUEUE)),
+        Triple(SheetPlace.Queue("q1", 7), true, listOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.MORE_LIKE, SheetRow.WHY, SheetRow.REMOVE_FROM_QUEUE)),
+    )
+
+    /** The player's own rows: what changes how the song playing plays, and its bookmarks. */
+    private val playerOnly = listOf(SheetRow.SPEED, SheetRow.SLEEP, SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.BOOKMARKS, SheetRow.PLAY_ON, SheetRow.EQUALIZER)
 
     @Test
-    fun `the song sheet shows every row for a song in a list, and the rows of its place, Hide and Move to trash last`() {
-        // More like this (v4) for every song, after Add to; Keep this mood (4.2) right after it.
-        val common = listOf(SheetRow.PLAY_NEXT, SheetRow.ADD_TO, SheetRow.MORE_LIKE, SheetRow.KEEP_MOOD, SheetRow.FAVOURITE, SheetRow.LYRICS, SheetRow.MAKE_TONE, SheetRow.SHARE, SheetRow.SEND, SheetRow.SONG_INFO, SheetRow.EDIT_TAGS, SheetRow.BOOK)
-        assertEquals(common + SheetRow.HIDE + SheetRow.MOVE_TO_TRASH, sheetRows(SheetPlace.List, coversTags = false, removeFromQueue = false))
-        assertEquals(common + SheetRow.COVERS_TAGS + SheetRow.HIDE + SheetRow.MOVE_TO_TRASH, sheetRows(SheetPlace.List, coversTags = true, removeFromQueue = true))
-        assertEquals(
-            common + SheetRow.REMOVE_FROM_PLAYLIST + SheetRow.HIDE + SheetRow.MOVE_TO_TRASH,
-            sheetRows(SheetPlace.Playlist("p1", 0), coversTags = false, removeFromQueue = true),
-        )
-        assertEquals(
-            common + SheetRow.COVERS_TAGS + SheetRow.REMOVE_FROM_QUEUE + SheetRow.HIDE + SheetRow.MOVE_TO_TRASH,
-            sheetRows(SheetPlace.Queue("q1", 3), coversTags = true, removeFromQueue = true),
-        )
-        // Until P2 fills its slot, a queue's song has no Remove from queue.
-        assertEquals(common + SheetRow.HIDE + SheetRow.MOVE_TO_TRASH, sheetRows(SheetPlace.Queue("q1", 3), coversTags = false, removeFromQueue = false))
-    }
-
-    @Test
-    fun `a suggestion's sheet starts with Not now, Never suggest this, More like this and Why this?, which no other sheet has`() {
-        val rows = sheetRows(SheetPlace.Suggestion, coversTags = false, removeFromQueue = false)
-        assertEquals(SUGGESTION_ROWS, rows.take(4))
-        assertEquals(listOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.MORE_LIKE, SheetRow.WHY), SUGGESTION_ROWS)
-        assertEquals(listOf(SheetRow.PLAY_NEXT, SheetRow.ADD_TO, SheetRow.KEEP_MOOD, SheetRow.FAVOURITE), rows.subList(4, 8))
-        assertEquals(SheetRow.MOVE_TO_TRASH, rows.last())
-        listOf(SheetPlace.List, SheetPlace.Playlist("p1", 0), SheetPlace.Queue("q1", 3)).forEach { place ->
-            assertTrue(sheetRows(place, coversTags = true, removeFromQueue = true).none { it == SheetRow.NOT_NOW || it == SheetRow.NEVER || it == SheetRow.WHY })
+    fun `no action a list's menu had before is lost from its song sheet`() {
+        before.forEach { (place, suggested, rows) ->
+            val now = sheetRows(place, album = true, artist = true, coversTags = true, cut = true, suggested = suggested)
+            assertEquals("$place, suggested $suggested", emptyList<SheetRow>(), rows - now.toSet())
         }
     }
 
     @Test
-    fun `the song sheet has one Share for every song, in Share's place, with lyrics or without, and Send to a friend after it`() {
-        // A song with lyrics asks Song or Lyrics at the row itself (ShareChoice): no second Share row.
-        val rows = sheetRows(SheetPlace.List, coversTags = false, removeFromQueue = false)
-        assertEquals(listOf(SheetRow.MAKE_TONE, SheetRow.SHARE, SheetRow.SEND, SheetRow.SONG_INFO), rows.subList(rows.indexOf(SheetRow.MAKE_TONE), rows.indexOf(SheetRow.SONG_INFO) + 1))
-        val cut = sheetRows(SheetPlace.Playlist("p1", 0), coversTags = true, removeFromQueue = false, cut = true)
-        assertEquals(listOf(SheetRow.MAKE_TONE, SheetRow.CUT, SheetRow.SHARE, SheetRow.SEND, SheetRow.SONG_INFO), cut.subList(cut.indexOf(SheetRow.MAKE_TONE), cut.indexOf(SheetRow.SONG_INFO) + 1))
+    fun `a list's song sheet is the player's, Add to, Share and Send on top, then its parts in the player's order`() {
+        val all = sheetRows(SheetPlace.List, album = true, artist = true, coversTags = true, cut = true)
+        assertEquals(
+            mapOf(
+                SheetPart.TOP to listOf(SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND),
+                SheetPart.WIDE to listOf(SheetRow.FAVOURITE),
+                SheetPart.GO_TO to listOf(SheetRow.ALBUM, SheetRow.ARTIST, SheetRow.MORE_LIKE),
+                SheetPart.PLAYBACK to listOf(SheetRow.PLAY_NEXT, SheetRow.KEEP_MOOD),
+                SheetPart.EDIT to listOf(SheetRow.LYRICS, SheetRow.TONE, SheetRow.CUT, SheetRow.SONG_INFO, SheetRow.EDIT_TAGS, SheetRow.COVERS_TAGS, SheetRow.BOOK),
+                SheetPart.TRASH to listOf(SheetRow.HIDE, SheetRow.MOVE_TO_TRASH),
+            ),
+            all.groupBy { it.part },
+        )
+        assertEquals(all.groupBy { it.part }.values.flatten(), all)
+        // Every place, a suggestion too: the big buttons first, every part in its order, Move to trash last.
+        before.forEach { (place, suggested, _) ->
+            val rows = sheetRows(place, album = false, artist = false, coversTags = false, suggested = suggested)
+            assertEquals(listOf(SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND), rows.take(3))
+            assertEquals(rows.sortedBy { it.part }, rows)
+            assertEquals(SheetRow.MOVE_TO_TRASH, rows.last())
+        }
+        // A suggestion's own choices across the sheet, before the heart, under the big buttons.
+        assertEquals(
+            listOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY, SheetRow.FAVOURITE),
+            sheetRows(SheetPlace.Suggestion, album = false, artist = false, coversTags = false).filter { it.part == SheetPart.WIDE },
+        )
     }
 
     @Test
-    fun `the song sheet has Cut right after Make a tone, only for a song KJB can cut`() {
-        val with = sheetRows(SheetPlace.List, coversTags = false, removeFromQueue = false, cut = true)
-        assertEquals(listOf(SheetRow.MAKE_TONE, SheetRow.CUT, SheetRow.SHARE), with.subList(with.indexOf(SheetRow.MAKE_TONE), with.indexOf(SheetRow.SHARE) + 1))
-        assertTrue(SheetRow.CUT in sheetRows(SheetPlace.Queue("q1", 3), coversTags = true, removeFromQueue = true, cut = true))
-        assertFalse(SheetRow.CUT in sheetRows(SheetPlace.List, coversTags = false, removeFromQueue = false, cut = false))
+    fun `the player's own rows show only in the player's sheet, and the lists' own never in it`() {
+        before.forEach { (place, suggested, _) ->
+            assertEquals(emptyList<SheetRow>(), sheetRows(place, album = true, artist = true, coversTags = true, cut = true, suggested = suggested).filter { it in playerOnly })
+        }
+        val player = playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true, bookmarks = true)
+        assertTrue(player.containsAll(playerOnly))
+        assertEquals(
+            emptyList<SheetRow>(),
+            player.filter { it in listOf(SheetRow.PLAY_NEXT, SheetRow.FAVOURITE, SheetRow.LYRICS, SheetRow.EDIT_TAGS, SheetRow.COVERS_TAGS, SheetRow.BOOK, SheetRow.HIDE) },
+        )
+    }
+
+    @Test
+    fun `Remove from playlist shows only in a playlist and Remove from queue only in a queue`() {
+        listOf(SheetPlace.List, SheetPlace.Suggestion, SheetPlace.Playlist("p1", 2), SheetPlace.Queue("q1", 7)).forEach { place ->
+            val rows = sheetRows(place, album = true, artist = true, coversTags = true, cut = true)
+            assertEquals(place.toString(), place is SheetPlace.Playlist, SheetRow.REMOVE_FROM_PLAYLIST in rows)
+            assertEquals(place.toString(), place is SheetPlace.Queue, SheetRow.REMOVE_FROM_QUEUE in rows)
+        }
+    }
+
+    @Test
+    fun `Go to album and Go to artist show when their pages exist, Cut for a song KJB can cut, a suggestion's choices for a suggestion`() {
+        val bare = sheetRows(SheetPlace.List, album = false, artist = false, coversTags = false)
+        assertFalse(SheetRow.ALBUM in bare || SheetRow.ARTIST in bare || SheetRow.CUT in bare || SheetRow.COVERS_TAGS in bare)
+        assertEquals(listOf(SheetRow.MORE_LIKE), bare.filter { it.part == SheetPart.GO_TO })
+        assertEquals(listOf(SheetRow.ARTIST, SheetRow.MORE_LIKE), sheetRows(SheetPlace.List, album = false, artist = true, coversTags = false).filter { it.part == SheetPart.GO_TO })
+        // A queue's song is a suggestion only when Autoplay, Smart shuffle or a mood put it there.
+        assertFalse(SheetRow.NOT_NOW in sheetRows(SheetPlace.Queue("q1", 7), album = false, artist = false, coversTags = false))
+        assertTrue(SheetRow.NOT_NOW in sheetRows(SheetPlace.Queue("q1", 7), album = false, artist = false, coversTags = false, suggested = true))
+        assertFalse(SheetRow.WHY in sheetRows(SheetPlace.Playlist("p1", 0), album = false, artist = false, coversTags = false))
     }
 
     // An album's or an artist's "⋯"

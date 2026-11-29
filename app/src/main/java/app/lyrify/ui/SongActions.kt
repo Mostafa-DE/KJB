@@ -48,6 +48,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.cut.CutFormats
@@ -66,6 +69,9 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.albumKey
 import app.lyrify.player.PlaybackCommands
+import app.lyrify.player.PlayerGraph
+import app.lyrify.player.Queue
+import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.QueueTarget
 import app.lyrify.player.SourceKind
@@ -95,40 +101,80 @@ sealed interface SheetPlace {
     @Serializable @SerialName("playlist")
     data class Playlist(val id: String, val position: Int) : SheetPlace
 
-    /** A queue's page or the Queue sheet (P1), the song at [position] in queue [id]. */
+    /** A queue's page or the Queue sheet (P1), the song of row [uid] in queue [id]. */
     @Serializable @SerialName("queue")
-    data class Queue(val id: String, val position: Int) : SheetPlace
+    data class Queue(val id: String, val uid: Long) : SheetPlace
 
-    /** A list of suggestions (For you, More like this; SG1): Not now, Never suggest this and Why this? come first. */
+    /** A list of suggestions (For you, More like this; SG1): Not now, Never suggest this and Why this? under the big buttons. */
     @Serializable @SerialName("suggestion")
     data object Suggestion : SheetPlace
 }
 
 /**
- * The song sheet's rows, in the order they show. Move to trash sits apart at the bottom. On a suggestion the choices it
- * has ([SUGGESTION_ROWS]) come first.
+ * The parts of the song sheet, in the order they show (the player's "⋯" since user feedback 2026-11-25 item 86, every
+ * list's since the owner's 4.2 notes item 6): Add to, Share and Send as three big buttons on top; a suggestion's own
+ * choices and the heart across the sheet; Go to, Playback and Edit under their titles, two to a row; and the rows that
+ * take the song out apart at the bottom.
  */
-enum class SheetRow { PLAY_NEXT, ADD_TO, NOT_NOW, NEVER, MORE_LIKE, KEEP_MOOD, WHY, FAVOURITE, LYRICS, MAKE_TONE, CUT, SHARE, SEND, SONG_INFO, EDIT_TAGS, BOOK, COVERS_TAGS, REMOVE_FROM_QUEUE, REMOVE_FROM_PLAYLIST, HIDE, MOVE_TO_TRASH }
+enum class SheetPart { TOP, WIDE, GO_TO, PLAYBACK, EDIT, TRASH }
+
+/** The song sheet's rows, in the order they show, each in its [part]: the player's ([playerMenuRows]) and the lists' ([sheetRows]). */
+enum class SheetRow(val part: SheetPart) {
+    ADD_TO(SheetPart.TOP),
+    SHARE(SheetPart.TOP),
+    SEND(SheetPart.TOP),
+    NOT_NOW(SheetPart.WIDE),
+    NEVER(SheetPart.WIDE),
+    WHY(SheetPart.WIDE),
+    FAVOURITE(SheetPart.WIDE),
+    ALBUM(SheetPart.GO_TO),
+    ARTIST(SheetPart.GO_TO),
+    MORE_LIKE(SheetPart.GO_TO),
+    PLAY_NEXT(SheetPart.PLAYBACK),
+    KEEP_MOOD(SheetPart.PLAYBACK),
+    SPEED(SheetPart.PLAYBACK),
+    SLEEP(SheetPart.PLAYBACK),
+    REPEAT_PART(SheetPart.PLAYBACK),
+    BOOKMARK(SheetPart.PLAYBACK),
+    BOOKMARKS(SheetPart.PLAYBACK),
+    PLAY_ON(SheetPart.PLAYBACK),
+    EQUALIZER(SheetPart.PLAYBACK),
+    LYRICS(SheetPart.EDIT),
+    TONE(SheetPart.EDIT),
+    CUT(SheetPart.EDIT),
+    SONG_INFO(SheetPart.EDIT),
+    EDIT_TAGS(SheetPart.EDIT),
+    COVERS_TAGS(SheetPart.EDIT),
+    BOOK(SheetPart.EDIT),
+    REMOVE_FROM_QUEUE(SheetPart.TRASH),
+    REMOVE_FROM_PLAYLIST(SheetPart.TRASH),
+    HIDE(SheetPart.TRASH),
+    MOVE_TO_TRASH(SheetPart.TRASH),
+}
 
 /**
- * The rows the song sheet shows when opened at [place]. [coversTags] and [removeFromQueue]: their slots are filled
- * ([SongSheetSlots]); an empty slot's row does not show. Cut only for a song KJB can [cut] (a format the phone decodes,
- * not a book). One Share for every song: Song or Lyrics is asked from it for a song with lyrics ([ShareChoice]). More like
- * this and Keep this mood (4.2) for every song; a suggestion's own choices only on a suggestion, and first there.
+ * The rows the song sheet shows when opened at [place]: the player's sheet less the player's own rows (Speed, Sleep and
+ * the rest change how the song playing plays), with the lists' own. Go to album and Go to artist when their pages exist
+ * ([album], [artist]); [coversTags]: its slot is filled ([SongSheetSlots]); an empty slot's row does not show. Cut only
+ * for a song KJB can [cut] (a format the phone decodes, not a book). One Share for every song: Song or Lyrics is asked
+ * from it for a song with lyrics ([ShareChoice]). More like this and Keep this mood (4.2) for every song; a
+ * [suggested] song's own choices (a suggestion's list, or a queue's song Autoplay, Smart shuffle or a mood put there),
+ * under the big buttons. Remove from playlist only in a playlist, Remove from queue only in a queue.
  */
-fun sheetRows(place: SheetPlace, coversTags: Boolean, removeFromQueue: Boolean, cut: Boolean = false): List<SheetRow> = SheetRow.entries.filter { row ->
-    when (row) {
-        SheetRow.CUT -> cut
-        SheetRow.COVERS_TAGS -> coversTags
-        SheetRow.REMOVE_FROM_QUEUE -> removeFromQueue && place is SheetPlace.Queue
-        SheetRow.REMOVE_FROM_PLAYLIST -> place is SheetPlace.Playlist
-        SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY -> place is SheetPlace.Suggestion
-        else -> true
+fun sheetRows(place: SheetPlace, album: Boolean, artist: Boolean, coversTags: Boolean, cut: Boolean = false, suggested: Boolean = place is SheetPlace.Suggestion): List<SheetRow> =
+    SheetRow.entries.filter { row ->
+        when (row) {
+            SheetRow.ALBUM -> album
+            SheetRow.ARTIST -> artist
+            SheetRow.CUT -> cut
+            SheetRow.COVERS_TAGS -> coversTags
+            SheetRow.REMOVE_FROM_QUEUE -> place is SheetPlace.Queue
+            SheetRow.REMOVE_FROM_PLAYLIST -> place is SheetPlace.Playlist
+            SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY -> suggested
+            SheetRow.SPEED, SheetRow.SLEEP, SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.BOOKMARKS, SheetRow.PLAY_ON, SheetRow.EQUALIZER -> false
+            else -> true
+        }
     }
-}.let { rows -> if (place is SheetPlace.Suggestion) rows.sortedBy { it !in SUGGESTION_ROWS } else rows }
-
-/** A suggestion's own choices, in their order (the mockup's "Hold a suggested song"). */
-val SUGGESTION_ROWS: List<SheetRow> = listOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.MORE_LIKE, SheetRow.WHY)
 
 /** The rows of an album's or an artist's "⋯", in the order they show. */
 enum class CollectionRow { PLAY_NEXT, ADD_TO, SHUFFLE, SEND, GO_TO_ARTIST, COVERS_TAGS, EDIT_ALBUM, RENAME_ARTIST, MERGE_WITH }
@@ -455,9 +501,6 @@ private fun withoutAppended(songs: List<SongRef>, appended: List<SongRef>): List
  * Nav.kt, which those milestones fill, so their rows show already; Song info's plays line reads [Lyrify.plays] (S1).
  */
 internal object SongSheetSlots {
-    /** P2: "Remove from queue" for the song at [position] in queue [queueId], the visible twin of the swipe; its Undo. */
-    val removeFromQueue: ((queueId: String, position: Int) -> Undo?)? = null
-
     /** P2: the song's bookmarks under the rows, each jumping there; [close] closes the sheet. */
     val bookmarks: (@Composable (song: SongRef, close: () -> Unit) -> Unit)? = { song, close -> SongBookmarks(song, close) }
 
@@ -474,9 +517,9 @@ sealed interface OpenSheet {
     @Serializable @SerialName("song")
     data class Menu(val song: SongRef, val place: SheetPlace = SheetPlace.List) : OpenSheet
 
-    /** Why this? for a suggested song (SG1). */
+    /** Why this? for a suggested song (SG1), from the song sheet at [place]: a queue's song is asked after the song before it. */
     @Serializable @SerialName("why")
-    data class Why(val song: SongRef) : OpenSheet
+    data class Why(val song: SongRef, val place: SheetPlace = SheetPlace.Suggestion) : OpenSheet
 
     /** Add to, for [songs] from [source]; [name] is where a new queue's name starts. */
     @Serializable @SerialName("addTo")
@@ -525,7 +568,7 @@ sealed interface OpenSheet {
  */
 val OpenSheet.inSheet: Boolean
     get() = this is OpenSheet.Menu || this is OpenSheet.AddTo || this is OpenSheet.Lyrics || this is OpenSheet.Info || this is OpenSheet.More || this is OpenSheet.ShareLyrics ||
-        this is OpenSheet.SendTo
+        this is OpenSheet.SendTo || this is OpenSheet.Why
 
 /** Which sheet a page has open ([SongSheetsHost] draws it). Main thread only. */
 @Stable
@@ -706,6 +749,9 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
     val trash = rememberDuplicates().trash
     val phoneTrash = rememberPhoneTrash(trash, toasts)
     val suggestions = rememberSuggestions()
+    val connection = remember(context) { PlayerGraph.connection(context) }
+    // A queue's changes from the sheet in the activity's scope, as the queue's own swipe: their toasts and Undo outlive the page.
+    val lasting = LocalLifecycleOwner.current.lifecycleScope
     // This host's place in the composition, which is the same when its page comes back, as rememberSaveable's keys are.
     val at = currentCompositeKeyHash.toString(36)
     LaunchedEffect(nav, sheets, at) { snapshotFlow { nav.state.reopen }.collect { nav.takeSheet(at)?.let(sheets::show) } }
@@ -722,6 +768,21 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
         onActed()
         scope.launch { toasts.say(resources, action()) }
     }
+    // The queue a queue's sheet was opened in, and where the song's row is in it in [book]; null elsewhere, or once the row is gone.
+    fun queued(place: SheetPlace, book: QueueBook = connection.book.value): Pair<Queue, Int>? = (place as? SheetPlace.Queue)?.let { at ->
+        book.queue(at.id)?.let { queue -> queue.items.indexOfFirst { it.uid == at.uid }.takeIf { it >= 0 }?.let { queue to it } }
+    }
+    // Not now and Never: a suggestion in a queue leaves the queue too, but for the song here, which plays on; Undo puts it back.
+    fun hold(song: SongRef, never: Boolean, place: SheetPlace) {
+        sheets.close()
+        val inQueue = queued(place)
+        if (inQueue == null) {
+            scope.launch { toasts.hold(context, suggestions, song, never) }
+            return
+        }
+        val (queue, index) = inQueue
+        lasting.launch { toasts.hold(context, suggestions, song, never, if (index == queue.index) null else connection.remove(queue.id, queue.items[index].uid)) }
+    }
     // The sheets lead to one another in one window; the dialogs, the Tone editor and the cutter open over it once it has gone.
     SheetFlow(open.takeIf { it.inSheet }, onDismiss = sheets::close) { step ->
         when (step) {
@@ -729,17 +790,22 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                 val song = songOf(step.song) ?: return@SheetFlow Gone(sheets)
                 val lyrics = rememberLyricsShare(song.path, ui.ledger.entries[song.path])
                 val cut = CutFormats.reads(song.path) && library.bookOf(song.path) == null
-                val rows = sheetRows(step.place, SongSheetSlots.coversTags != null, SongSheetSlots.removeFromQueue != null, cut = cut)
+                val artists = library.artistsOf(song).map { it.name }
+                val album = albumPageOf(song, library)
+                // Read as the queues change: a sheet kept across a restart can show before they are read.
+                val book by connection.book.collectAsStateWithLifecycle()
+                val suggested = step.place is SheetPlace.Suggestion || queued(step.place, book)?.let { (queue, index) -> queue.items[index].suggested } != null
                 SongMenuSheet(
                     song = song,
-                    ui = ui,
-                    rows = rows,
-                    artists = library.artistsOf(song).map { it.name },
+                    title = ui.title(song),
+                    artists = artists,
+                    rows = sheetRows(step.place, album != null, artists.isNotEmpty(), SongSheetSlots.coversTags != null, cut, suggested),
                     onArtist = { name -> sheets.close(); nav.open(Page.Artist(name), SheetReturn(at, step)) },
-                    onAlbum = albumPageOf(song, library)?.let { page -> { sheets.close(); nav.open(page, SheetReturn(at, step)) } },
-                    bookmarks = SongSheetSlots.bookmarks?.let { slot -> { slot(song.ref, sheets::close) } },
+                    onAlbum = album?.let { page -> { sheets.close(); nav.open(page, SheetReturn(at, step)) } },
                     onShareLyrics = lyrics?.let { share -> { sheets.show(OpenSheet.ShareLyrics(song.ref, share == LyricsShare.SYNCED)) } },
                     onDismiss = sheets::close,
+                    ui = ui,
+                    bookmarks = SongSheetSlots.bookmarks?.let { slot -> { slot(song.ref, sheets::close) } },
                 ) { row ->
                     when (row) {
                         SheetRow.PLAY_NEXT -> done(actions.playNext(listOf(song.ref)))
@@ -749,7 +815,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                             StatsGraph.interactions(context).lyrics(song.path)
                             sheets.show(OpenSheet.Lyrics(song.ref))
                         }
-                        SheetRow.MAKE_TONE -> sheets.show(OpenSheet.MakeTone(song.ref))
+                        SheetRow.TONE -> sheets.show(OpenSheet.MakeTone(song.ref))
                         SheetRow.CUT -> sheets.show(OpenSheet.Cut(song.ref))
                         SheetRow.SHARE -> {
                             sheets.close()
@@ -768,8 +834,13 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                             sheets.close()
                             SongSheetSlots.coversTags?.invoke(song, nav)
                         }
+                        // A row gone meanwhile (another copy of the queue, a restart) is not said to be removed.
                         SheetRow.REMOVE_FROM_QUEUE -> (step.place as? SheetPlace.Queue)?.let { place ->
-                            done(SongSheetSlots.removeFromQueue?.invoke(place.id, place.position)?.let { undo -> Outcome(Said.RemovedFromQueue) { undo.undo(); true } })
+                            sheets.close()
+                            if (queued(place) == null) return@let
+                            onActed()
+                            val undo = connection.remove(place.id, place.uid)
+                            lasting.launch { toasts.say(resources, Outcome(Said.RemovedFromQueue, undo?.let { taken -> { taken.undo(); true } })) }
                         }
                         SheetRow.REMOVE_FROM_PLAYLIST -> (step.place as? SheetPlace.Playlist)?.let { place ->
                             ui.playlists.playlist(place.id)?.let { playlist -> doneLater { actions.removeFromPlaylist(playlist, place.position) } }
@@ -781,10 +852,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                             val book = library.bookOf(song.path)
                             scope.launch { toasts.markBooks(context, resources, marked = book == null) { it.toggled(song, book) } }
                         }
-                        SheetRow.NOT_NOW, SheetRow.NEVER -> {
-                            sheets.close()
-                            scope.launch { toasts.hold(context, suggestions, song.ref, never = row == SheetRow.NEVER) }
-                        }
+                        SheetRow.NOT_NOW, SheetRow.NEVER -> hold(song.ref, never = row == SheetRow.NEVER, step.place)
                         SheetRow.MORE_LIKE -> {
                             sheets.close()
                             nav.open(Page.MoreLike(SeedKind.SONG, song.path), SheetReturn(at, step))
@@ -793,12 +861,25 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                             sheets.close()
                             actions.keepMood(song.ref, resources.getString(R.string.suggest_keep_mood))
                         }
-                        SheetRow.WHY -> sheets.show(OpenSheet.Why(song.ref))
+                        SheetRow.WHY -> sheets.show(OpenSheet.Why(song.ref, step.place))
+                        // Go to album and Go to artist are the head's links (onAlbum, onArtist); the player's own rows are no list's.
+                        SheetRow.ALBUM, SheetRow.ARTIST, SheetRow.SPEED, SheetRow.SLEEP, SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.BOOKMARKS, SheetRow.PLAY_ON, SheetRow.EQUALIZER -> Unit
                     }
                 }
             }
-            is OpenSheet.Why -> WhySheet(songOf(step.song) ?: return@SheetFlow Gone(sheets), after = null, by = null, onDismiss = sheets::close) { never ->
-                scope.launch { toasts.hold(context, suggestions, step.song, never) }
+            // A queue's suggestion is asked after the song before it, as its row's reason is.
+            is OpenSheet.Why -> {
+                val song = songOf(step.song) ?: return@SheetFlow Gone(sheets)
+                val book by connection.book.collectAsStateWithLifecycle()
+                val inQueue = queued(step.place, book)
+                WhySheet(
+                    song,
+                    after = inQueue?.let { (queue, index) -> queue.items.getOrNull(index - 1) }?.let { songOf(it.song) },
+                    by = inQueue?.let { (queue, index) -> queue.items[index].suggested },
+                    onDismiss = sheets::close,
+                ) { never ->
+                    hold(step.song, never, step.place)
+                }
             }
             is OpenSheet.AddTo -> AddToSheet(step.songs, addToTitle(step.songs, ui, library), ui, onDismiss = sheets::close) { target ->
                 when (target) {

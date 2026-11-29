@@ -175,24 +175,32 @@ class PlayerScreenTest {
     @Test
     fun `the player's menu has the sleep timer after Speed, and Song info and tags in one row for every song`() {
         val all = playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true, bookmarks = true)
-        assertEquals(PlayerMenuRow.entries, all)
-        assertEquals(PlayerMenuRow.SLEEP, all[all.indexOf(PlayerMenuRow.SPEED) + 1])
-        assertEquals(PlayerMenuRow.MOVE_TO_TRASH, all.last())
+        // Every row of the player's own, in the song sheet's order (the lists' own rows are not the player's, ux1).
+        assertEquals(
+            listOf(
+                SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND, SheetRow.ALBUM, SheetRow.ARTIST, SheetRow.MORE_LIKE, SheetRow.KEEP_MOOD, SheetRow.SPEED, SheetRow.SLEEP,
+                SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.BOOKMARKS, SheetRow.PLAY_ON, SheetRow.EQUALIZER, SheetRow.TONE, SheetRow.CUT, SheetRow.SONG_INFO,
+                SheetRow.MOVE_TO_TRASH,
+            ),
+            all,
+        )
+        assertEquals(SheetRow.SLEEP, all[all.indexOf(SheetRow.SPEED) + 1])
+        assertEquals(SheetRow.MOVE_TO_TRASH, all.last())
         // More like this (v4) after Go to artist, for a song of the library.
-        assertEquals(PlayerMenuRow.MORE_LIKE, all[all.indexOf(PlayerMenuRow.ARTIST) + 1])
+        assertEquals(SheetRow.MORE_LIKE, all[all.indexOf(SheetRow.ARTIST) + 1])
         // Keep this mood (4.2) right after it, at the head of Playback.
-        assertEquals(PlayerMenuRow.KEEP_MOOD, all[all.indexOf(PlayerMenuRow.MORE_LIKE) + 1])
+        assertEquals(SheetRow.KEEP_MOOD, all[all.indexOf(SheetRow.MORE_LIKE) + 1])
         // A song of the library with no album or artist page, no lyrics, a book's part (no tone).
         assertEquals(
             listOf(
-                PlayerMenuRow.ADD_TO, PlayerMenuRow.SHARE, PlayerMenuRow.SEND, PlayerMenuRow.MORE_LIKE, PlayerMenuRow.KEEP_MOOD, PlayerMenuRow.SPEED, PlayerMenuRow.SLEEP,
-                PlayerMenuRow.REPEAT_PART, PlayerMenuRow.BOOKMARK, PlayerMenuRow.PLAY_ON, PlayerMenuRow.EQUALIZER, PlayerMenuRow.SONG_INFO, PlayerMenuRow.MOVE_TO_TRASH,
+                SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND, SheetRow.MORE_LIKE, SheetRow.KEEP_MOOD, SheetRow.SPEED, SheetRow.SLEEP,
+                SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.PLAY_ON, SheetRow.EQUALIZER, SheetRow.SONG_INFO, SheetRow.MOVE_TO_TRASH,
             ),
             playerMenuRows(song = true, album = false, artist = false, tone = false, cut = false),
         )
         // A file another app opened, not in the library: nothing KJB could write to, share or trash.
         assertEquals(
-            listOf(PlayerMenuRow.ADD_TO, PlayerMenuRow.SPEED, PlayerMenuRow.SLEEP, PlayerMenuRow.REPEAT_PART, PlayerMenuRow.BOOKMARK, PlayerMenuRow.PLAY_ON, PlayerMenuRow.EQUALIZER, PlayerMenuRow.TONE, PlayerMenuRow.SONG_INFO),
+            listOf(SheetRow.ADD_TO, SheetRow.SPEED, SheetRow.SLEEP, SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.PLAY_ON, SheetRow.EQUALIZER, SheetRow.TONE, SheetRow.SONG_INFO),
             playerMenuRows(song = false, album = false, artist = false, tone = true, cut = false),
         )
     }
@@ -204,22 +212,22 @@ class PlayerScreenTest {
         val all = playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true, bookmarks = true)
         assertEquals(
             mapOf(
-                PlayerMenuPart.TOP to listOf(PlayerMenuRow.ADD_TO, PlayerMenuRow.SHARE, PlayerMenuRow.SEND),
-                PlayerMenuPart.GO_TO to listOf(PlayerMenuRow.ALBUM, PlayerMenuRow.ARTIST, PlayerMenuRow.MORE_LIKE),
-                PlayerMenuPart.PLAYBACK to listOf(PlayerMenuRow.KEEP_MOOD, PlayerMenuRow.SPEED, PlayerMenuRow.SLEEP, PlayerMenuRow.REPEAT_PART, PlayerMenuRow.BOOKMARK, PlayerMenuRow.BOOKMARKS, PlayerMenuRow.PLAY_ON, PlayerMenuRow.EQUALIZER),
-                PlayerMenuPart.EDIT to listOf(PlayerMenuRow.TONE, PlayerMenuRow.CUT, PlayerMenuRow.SONG_INFO),
-                PlayerMenuPart.TRASH to listOf(PlayerMenuRow.MOVE_TO_TRASH),
+                SheetPart.TOP to listOf(SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND),
+                SheetPart.GO_TO to listOf(SheetRow.ALBUM, SheetRow.ARTIST, SheetRow.MORE_LIKE),
+                SheetPart.PLAYBACK to listOf(SheetRow.KEEP_MOOD, SheetRow.SPEED, SheetRow.SLEEP, SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.BOOKMARKS, SheetRow.PLAY_ON, SheetRow.EQUALIZER),
+                SheetPart.EDIT to listOf(SheetRow.TONE, SheetRow.CUT, SheetRow.SONG_INFO),
+                SheetPart.TRASH to listOf(SheetRow.MOVE_TO_TRASH),
             ),
             all.groupBy { it.part },
         )
-        // The parts show in their own order.
-        assertEquals(PlayerMenuPart.entries, all.groupBy { it.part }.keys.toList())
+        // The parts show in their own order; none across the sheet (WIDE, the lists' heart and a suggestion's choices).
+        assertEquals(SheetPart.entries - SheetPart.WIDE, all.groupBy { it.part }.keys.toList())
         // A file another app opened: Add to alone on top, no Go to, no trash.
         assertEquals(
             mapOf(
-                PlayerMenuPart.TOP to listOf(PlayerMenuRow.ADD_TO),
-                PlayerMenuPart.PLAYBACK to listOf(PlayerMenuRow.SPEED, PlayerMenuRow.SLEEP, PlayerMenuRow.REPEAT_PART, PlayerMenuRow.BOOKMARK, PlayerMenuRow.PLAY_ON, PlayerMenuRow.EQUALIZER),
-                PlayerMenuPart.EDIT to listOf(PlayerMenuRow.SONG_INFO),
+                SheetPart.TOP to listOf(SheetRow.ADD_TO),
+                SheetPart.PLAYBACK to listOf(SheetRow.SPEED, SheetRow.SLEEP, SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.PLAY_ON, SheetRow.EQUALIZER),
+                SheetPart.EDIT to listOf(SheetRow.SONG_INFO),
             ),
             playerMenuRows(song = false, album = false, artist = false, tone = false, cut = false).groupBy { it.part },
         )
@@ -253,19 +261,19 @@ class PlayerScreenTest {
     @Test
     fun `the player's menu has Bookmarks right after Bookmark, only while what plays has bookmarks`() {
         val marked = playerMenuRows(song = true, album = false, artist = false, tone = false, cut = false, bookmarks = true)
-        assertEquals(PlayerMenuRow.BOOKMARKS, marked[marked.indexOf(PlayerMenuRow.BOOKMARK) + 1])
+        assertEquals(SheetRow.BOOKMARKS, marked[marked.indexOf(SheetRow.BOOKMARK) + 1])
         // A file another app opened keeps its bookmarks too.
-        assertTrue(PlayerMenuRow.BOOKMARKS in playerMenuRows(song = false, album = false, artist = false, tone = false, cut = false, bookmarks = true))
-        assertFalse(PlayerMenuRow.BOOKMARKS in playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true, bookmarks = false))
+        assertTrue(SheetRow.BOOKMARKS in playerMenuRows(song = false, album = false, artist = false, tone = false, cut = false, bookmarks = true))
+        assertFalse(SheetRow.BOOKMARKS in playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true, bookmarks = false))
     }
 
     @Test
     fun `the player's menu has no Keep this mood while the live Camp's own queue plays, where it would do nothing`() {
         // 4.2 integration (a4's seam, int12's moodOn): Speed follows More like this at once, as Shuffle and Repeat go from the Camp's row.
         val camp = playerMenuRows(song = true, album = false, artist = true, tone = false, cut = false, mood = false)
-        assertFalse(PlayerMenuRow.KEEP_MOOD in camp)
-        assertEquals(PlayerMenuRow.SPEED, camp[camp.indexOf(PlayerMenuRow.MORE_LIKE) + 1])
-        assertTrue(PlayerMenuRow.KEEP_MOOD in playerMenuRows(song = true, album = false, artist = false, tone = false, cut = false))
+        assertFalse(SheetRow.KEEP_MOOD in camp)
+        assertEquals(SheetRow.SPEED, camp[camp.indexOf(SheetRow.MORE_LIKE) + 1])
+        assertTrue(SheetRow.KEEP_MOOD in playerMenuRows(song = true, album = false, artist = false, tone = false, cut = false))
         // The sheet asks the queue playing against the live Camp, as Queues.moodOn does: a host's own queue keeps its tile.
         val sheet = java.io.File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("private fun PlayerMenuSheet(")
         assertTrue(sheet.contains("mood = !(ui.queue.source.kind == SourceKind.CAMP && ui.queue.source.key == liveCamp)"))
@@ -274,12 +282,12 @@ class PlayerScreenTest {
     @Test
     fun `the player's menu has Cut right after Make a tone, for a song of the library KJB can cut and no book's part`() {
         val rows = playerMenuRows(song = true, album = false, artist = false, tone = true, cut = true)
-        assertEquals(PlayerMenuRow.CUT, rows[rows.indexOf(PlayerMenuRow.TONE) + 1])
-        assertEquals(PlayerMenuRow.SONG_INFO, rows[rows.indexOf(PlayerMenuRow.CUT) + 1])
-        assertFalse(PlayerMenuRow.CUT in playerMenuRows(song = true, album = false, artist = false, tone = true, cut = false))
+        assertEquals(SheetRow.CUT, rows[rows.indexOf(SheetRow.TONE) + 1])
+        assertEquals(SheetRow.SONG_INFO, rows[rows.indexOf(SheetRow.CUT) + 1])
+        assertFalse(SheetRow.CUT in playerMenuRows(song = true, album = false, artist = false, tone = true, cut = false))
         // One Share, first with Add to and Send, Song or Lyrics asked from it for a song with lyrics (ShareMenu): no Share lyrics row.
         val all = playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true)
-        assertEquals(listOf(PlayerMenuRow.ADD_TO, PlayerMenuRow.SHARE, PlayerMenuRow.SEND), all.take(3))
+        assertEquals(listOf(SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND), all.take(3))
         // The song sheet's rule: a format the phone decodes, not a book.
         val harbour = song("Music/Kite Weather/Paper Harbour.mp3")
         assertTrue(cutsSong(harbour, book = false))

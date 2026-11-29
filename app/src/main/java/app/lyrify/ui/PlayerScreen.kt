@@ -793,7 +793,7 @@ fun PlayerView() {
     CampSheetsHost(campSheet) { campSheet = it }
     campMore?.let { own ->
         val mine = ui.copy(item = ui.item.copy(song = own), song = ui.library?.resolver?.find(own) ?: ui.song)
-        PlayerMenuSheet(mine, shownTitle(ui, settings.library), lyricsShare, tone = false, cut = false, onArtists = {}, onDismiss = { campMore = null }, onRoute = { extras.route(it, mine, settings.library, lyricsShare) }, camp = true)
+        PlayerMenuSheet(mine, shownTitle(ui, settings.library), lyricsShare, tone = false, cut = false, onDismiss = { campMore = null }, onRoute = { extras.route(it, mine, settings.library, lyricsShare) }, camp = true)
     }
 }
 
@@ -1288,38 +1288,6 @@ internal fun Backdrop(path: String, mediaStoreId: Long?) {
     }
 }
 
-/** The rows of the player's "⋯", in the order they show; Move to trash sits apart at the bottom, as on the song sheet. */
-/**
- * The parts of the player's "⋯" sheet, in the order they show (user feedback 2026-11-25, item 86): Add to, Share and
- * Send as three big buttons on top, then Go to, Playback and Edit under their titles, and Move to trash apart.
- */
-enum class PlayerMenuPart { TOP, GO_TO, PLAYBACK, EDIT, TRASH }
-
-/**
- * The rows of the player's "⋯", in the order they show, each in its [part]. Song info opens the song's info with Edit
- * tags in it, the one row "Song info and tags" (item 86).
- */
-enum class PlayerMenuRow(val part: PlayerMenuPart) {
-    ADD_TO(PlayerMenuPart.TOP),
-    SHARE(PlayerMenuPart.TOP),
-    SEND(PlayerMenuPart.TOP),
-    ALBUM(PlayerMenuPart.GO_TO),
-    ARTIST(PlayerMenuPart.GO_TO),
-    MORE_LIKE(PlayerMenuPart.GO_TO),
-    KEEP_MOOD(PlayerMenuPart.PLAYBACK),
-    SPEED(PlayerMenuPart.PLAYBACK),
-    SLEEP(PlayerMenuPart.PLAYBACK),
-    REPEAT_PART(PlayerMenuPart.PLAYBACK),
-    BOOKMARK(PlayerMenuPart.PLAYBACK),
-    BOOKMARKS(PlayerMenuPart.PLAYBACK),
-    PLAY_ON(PlayerMenuPart.PLAYBACK),
-    EQUALIZER(PlayerMenuPart.PLAYBACK),
-    TONE(PlayerMenuPart.EDIT),
-    CUT(PlayerMenuPart.EDIT),
-    SONG_INFO(PlayerMenuPart.EDIT),
-    MOVE_TO_TRASH(PlayerMenuPart.TRASH),
-}
-
 /**
  * The rows the player's "⋯" shows. A [song] of the library has Share (one button, Song or Lyrics asked from it when it
  * has lyrics), Send to a friend (Huddle), More like this, Keep this mood (or Stop keeping this mood, 4.2) and Move
@@ -1329,36 +1297,37 @@ enum class PlayerMenuRow(val part: PlayerMenuPart) {
  * can keep one ([mood]): not on the live Camp's own queue, which keeps the Camp's order ([app.lyrify.player.QueueBook.moodOn]).
  * A Camp's More ([camp]) has Add to, Share, Send to a friend and Song info only.
  */
-fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean, cut: Boolean, bookmarks: Boolean = false, mood: Boolean = true, camp: Boolean = false): List<PlayerMenuRow> = PlayerMenuRow.entries.filter { row ->
+fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean, cut: Boolean, bookmarks: Boolean = false, mood: Boolean = true, camp: Boolean = false): List<SheetRow> = SheetRow.entries.filter { row ->
     // In a Camp (fx5): only what leaves the Camp's playing as it is.
     if (camp && row !in CAMP_MENU) return@filter false
     when (row) {
-        PlayerMenuRow.BOOKMARKS -> bookmarks
-        PlayerMenuRow.ALBUM -> album
-        PlayerMenuRow.ARTIST -> artist
-        PlayerMenuRow.TONE -> tone
-        PlayerMenuRow.CUT -> cut
-        PlayerMenuRow.KEEP_MOOD -> song && mood
-        PlayerMenuRow.SHARE, PlayerMenuRow.SEND, PlayerMenuRow.MOVE_TO_TRASH, PlayerMenuRow.MORE_LIKE -> song
+        SheetRow.BOOKMARKS -> bookmarks
+        SheetRow.ALBUM -> album
+        SheetRow.ARTIST -> artist
+        SheetRow.TONE -> tone
+        SheetRow.CUT -> cut
+        SheetRow.KEEP_MOOD -> song && mood
+        SheetRow.SHARE, SheetRow.SEND, SheetRow.MOVE_TO_TRASH, SheetRow.MORE_LIKE -> song
+        // The lists' own ([sheetRows]): the player has the heart, the lyrics and the queue on its face, and Song info holds Edit tags.
+        SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY, SheetRow.FAVOURITE, SheetRow.PLAY_NEXT, SheetRow.LYRICS, SheetRow.EDIT_TAGS,
+        SheetRow.COVERS_TAGS, SheetRow.BOOK, SheetRow.REMOVE_FROM_QUEUE, SheetRow.REMOVE_FROM_PLAYLIST, SheetRow.HIDE,
+        -> false
         else -> true
     }
 }
 
 /** The player's "⋯" rows a Camp's More keeps ([playerMenuRows]): none that changes how the Camp plays here. */
-private val CAMP_MENU = setOf(PlayerMenuRow.ADD_TO, PlayerMenuRow.SHARE, PlayerMenuRow.SEND, PlayerMenuRow.SONG_INFO)
+private val CAMP_MENU = setOf(SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND, SheetRow.SONG_INFO)
 
 /**
- * The chevron, "From Album · Name", and "⋯", which opens the player's menu as a sheet ([PlayerMenuSheet]). Go to artist
- * for a song of several artists asks which one under the "⋯" ([ArtistsMenu]). Outside a Camp, Start a Camp's campfire
- * before "⋯" ([onCamp], button B). Dragged down, as anywhere on it, the player follows ([PlayerFrame]).
+ * The chevron, "From Album · Name", and "⋯", which opens the player's menu as a sheet ([PlayerMenuSheet]). Outside a
+ * Camp, Start a Camp's campfire before "⋯" ([onCamp], button B). Dragged down, as anywhere on it, the player follows
+ * ([PlayerFrame]).
  */
 @Composable
 private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?, tone: Boolean, cut: Boolean, onClose: () -> Unit, onRoute: (PlayerRoute) -> Unit, onCamp: (() -> Unit)?) {
     val context = LocalContext.current
-    val nav = LocalNavigator.current
     var menu by remember { mutableStateOf(false) }
-    // Go to artist for a song of several artists: which one, under the "⋯" (ArtistNames.kt).
-    var artists by remember { mutableStateOf<List<String>?>(null) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -1382,20 +1351,14 @@ private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?,
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
         )
         onCamp?.let { CampfireButton(it) }
-        Box {
-            ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.player_more), { menu = true })
-            ArtistsMenu(artists, { artists = null }) { nav.open(Page.Artist(it)) }
-        }
+        ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.player_more), { menu = true })
     }
-    if (menu) PlayerMenuSheet(ui, title, lyricsShare, tone, cut, onArtists = { artists = it }, onDismiss = { menu = false }, onRoute = onRoute)
+    if (menu) PlayerMenuSheet(ui, title, lyricsShare, tone, cut, onDismiss = { menu = false }, onRoute = onRoute)
 }
 
 /**
- * The player's "⋯" as a sheet in parts (user feedback 2026-11-25, item 86; the mockup's choice): the song at its head,
- * then Add to, Share and Send to a friend as three big buttons, then Go to, Playback and Edit under their titles, two to
- * a row (one left alone takes the whole row), and Move to trash apart at the bottom in red, as on the song sheet. The
- * rows are [playerMenuRows]'s, each in its [PlayerMenuRow.part]; each closes the sheet and does what it did in the old
- * menu. Share asks Song or Lyrics first for a song with lyrics to share ([ShareChoice]); "Song info and tags" opens Song
+ * The player's "⋯": the song sheet ([SongMenuSheet], user feedback 2026-11-25 item 86; every list's since 4.3) with
+ * [playerMenuRows]'s rows, each closing the sheet and doing what it did in the old menu. "Song info and tags" opens Song
  * info, which has Edit tags at its foot. A file another app opened has no head, as it is not in the library.
  */
 @Composable
@@ -1405,7 +1368,6 @@ private fun PlayerMenuSheet(
     lyricsShare: LyricsShare?,
     tone: Boolean,
     cut: Boolean,
-    onArtists: (List<String>) -> Unit,
     onDismiss: () -> Unit,
     onRoute: (PlayerRoute) -> Unit,
     camp: Boolean = false,
@@ -1414,89 +1376,52 @@ private fun PlayerMenuSheet(
     val nav = LocalNavigator.current
     val connection = remember(context) { PlayerGraph.connection(context) }
     val song = ui.song
-    val pick: (() -> Unit) -> () -> Unit = { action -> { onDismiss(); action() } }
     val album = song?.let(::albumKey)
     val pages = song?.let { ui.library?.artistsOf(it) }.orEmpty().map { it.name }
-    val artist = artistTap(pages, { nav.open(Page.Artist(it)) }, onArtists)
     val liveCamp by CampPart.liveCamp.collectAsStateWithLifecycle()
     val rows = playerMenuRows(
         song != null,
         album != null,
-        artist != null,
+        pages.isNotEmpty(),
         tone,
         cut,
         bookmarks = rememberPlayingMarks(ui).isNotEmpty(),
         mood = !(ui.queue.source.kind == SourceKind.CAMP && ui.queue.source.key == liveCamp),
         camp = camp,
     )
-    LyrifySheet(onDismiss = onDismiss, spacing = 8.dp, padding = 12.dp) {
-        song?.let {
-            SongSheetHeader(it, title, pages, onArtist = { name -> onDismiss(); nav.open(Page.Artist(name)) }, onAlbum = album?.let { at -> pick { nav.open(Page.Album(at)) } }, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp))
-        }
-        rows.groupBy { it.part }.forEach { (part, inPart) ->
-            key(part) {
-                when (part) {
-                    PlayerMenuPart.TOP -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        inPart.forEach { row ->
-                            when (row) {
-                                PlayerMenuRow.ADD_TO -> PeekTile(R.drawable.ic_playlist_add, stringResource(R.string.player_menu_add_to), onClick = pick { onRoute(PlayerRoute.ADD_TO) })
-                                // With lyrics to share, Song or Lyrics in a small menu under the button; else the song at once.
-                                PlayerMenuRow.SHARE -> ShareChoice(lyricsShare != null, onSong = pick { onRoute(PlayerRoute.SHARE) }, onLyrics = pick { onRoute(PlayerRoute.SHARE_LYRICS) }, Modifier.weight(1f)) { tap ->
-                                    PeekTile(R.drawable.ic_share, stringResource(R.string.share), modifier = Modifier.fillMaxWidth(), onClick = tap)
-                                }
-                                PlayerMenuRow.SEND -> PeekTile(R.drawable.ic_send, stringResource(R.string.huddle_send), onClick = pick { onRoute(PlayerRoute.SEND) })
-                                else -> Unit
-                            }
-                        }
-                    }
-                    PlayerMenuPart.TRASH -> {
-                        HorizontalDivider(Modifier.padding(horizontal = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                        ActionRow(R.drawable.ic_delete, stringResource(R.string.lib_move_to_trash), danger = true, onClick = pick { onRoute(PlayerRoute.MOVE_TO_TRASH) })
-                    }
-                    else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SectionTitle(
-                            stringResource(
-                                when (part) {
-                                    PlayerMenuPart.GO_TO -> R.string.player_menu_go_to
-                                    PlayerMenuPart.PLAYBACK -> R.string.player_menu_playback
-                                    else -> R.string.player_menu_edit
-                                },
-                            ),
-                            Modifier.padding(start = 8.dp, top = 8.dp, bottom = 2.dp),
-                        )
-                        inPart.chunked(2).forEach { pair ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.height(IntrinsicSize.Min)) {
-                                pair.forEach { row ->
-                                    when (row) {
-                                        PlayerMenuRow.ALBUM -> album?.let { at -> MenuTile(R.drawable.ic_album, stringResource(R.string.player_menu_album), pick { nav.open(Page.Album(at)) }) }
-                                        PlayerMenuRow.ARTIST -> artist?.let { go -> MenuTile(R.drawable.ic_person, stringResource(R.string.player_menu_artist), pick(go)) }
-                                        PlayerMenuRow.MORE_LIKE -> song?.let { MenuTile(R.drawable.ic_explore, stringResource(R.string.suggest_more_like), pick { nav.open(Page.MoreLike(SeedKind.SONG, it.path)) }) }
-                                        PlayerMenuRow.KEEP_MOOD -> song?.let {
-                                            val kept = ui.queue.mood != null
-                                            MenuTile(R.drawable.ic_graphic_eq, stringResource(if (kept) R.string.suggest_keep_mood_stop else R.string.suggest_keep_mood), pick { connection.keepMood(!kept) })
-                                        }
-                                        PlayerMenuRow.SPEED -> MenuTile(R.drawable.ic_speed, stringResource(R.string.player_menu_speed), pick { onRoute(PlayerRoute.SPEED) })
-                                        // Out of the second row since 3.1; what a running timer has left shows under its name.
-                                        PlayerMenuRow.SLEEP -> SleepTile(ui, pick { onRoute(PlayerRoute.SLEEP) })
-                                        PlayerMenuRow.REPEAT_PART -> MenuTile(R.drawable.ic_repeat, stringResource(if (rememberPartOn(ui)) R.string.part_stop else R.string.player_menu_ab), pick { onRoute(PlayerRoute.REPEAT_PART) })
-                                        PlayerMenuRow.BOOKMARK -> MenuTile(R.drawable.ic_bookmark_add, stringResource(R.string.player_menu_bookmark), pick { onRoute(PlayerRoute.BOOKMARK) })
-                                        PlayerMenuRow.BOOKMARKS -> MenuTile(R.drawable.ic_bookmark, stringResource(R.string.bookmarks_title), pick { onRoute(PlayerRoute.BOOKMARKS) })
-                                        PlayerMenuRow.PLAY_ON -> MenuTile(R.drawable.ic_speaker, stringResource(R.string.player_menu_play_on), pick { onRoute(PlayerRoute.PLAY_ON) })
-                                        // KJB's equalizer (AudioScreens.kt); the phone's own sound effects open from inside it.
-                                        PlayerMenuRow.EQUALIZER -> MenuTile(R.drawable.ic_equalizer, stringResource(R.string.player_menu_equalizer), pick { nav.show(FullScreen.Equalizer) })
-                                        PlayerMenuRow.TONE -> MenuTile(R.drawable.ic_ring_volume, stringResource(R.string.player_menu_tone), pick { onRoute(PlayerRoute.MAKE_TONE) })
-                                        // The song sheet's cutter, over the player.
-                                        PlayerMenuRow.CUT -> MenuTile(R.drawable.ic_content_cut, stringResource(R.string.cut_row), pick { onRoute(PlayerRoute.CUT) })
-                                        // Song info, with Edit tags at its foot (the tag editor over the player; Back comes back here).
-                                        PlayerMenuRow.SONG_INFO -> MenuTile(R.drawable.ic_info, stringResource(R.string.player_menu_info), pick { onRoute(PlayerRoute.SONG_INFO) })
-                                        else -> Unit
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    SongMenuSheet(
+        song = song,
+        title = title,
+        artists = pages,
+        rows = rows,
+        onArtist = { name -> onDismiss(); nav.open(Page.Artist(name)) },
+        onAlbum = album?.let { at -> { onDismiss(); nav.open(Page.Album(at)) } },
+        onShareLyrics = lyricsShare?.let { { onDismiss(); onRoute(PlayerRoute.SHARE_LYRICS) } },
+        onDismiss = onDismiss,
+        player = ui,
+    ) { row ->
+        onDismiss()
+        when (row) {
+            SheetRow.ADD_TO -> onRoute(PlayerRoute.ADD_TO)
+            SheetRow.SHARE -> onRoute(PlayerRoute.SHARE)
+            SheetRow.SEND -> onRoute(PlayerRoute.SEND)
+            SheetRow.MORE_LIKE -> song?.let { nav.open(Page.MoreLike(SeedKind.SONG, it.path)) }
+            SheetRow.KEEP_MOOD -> connection.keepMood(ui.queue.mood == null)
+            SheetRow.SPEED -> onRoute(PlayerRoute.SPEED)
+            SheetRow.SLEEP -> onRoute(PlayerRoute.SLEEP)
+            SheetRow.REPEAT_PART -> onRoute(PlayerRoute.REPEAT_PART)
+            SheetRow.BOOKMARK -> onRoute(PlayerRoute.BOOKMARK)
+            SheetRow.BOOKMARKS -> onRoute(PlayerRoute.BOOKMARKS)
+            SheetRow.PLAY_ON -> onRoute(PlayerRoute.PLAY_ON)
+            // KJB's equalizer (AudioScreens.kt); the phone's own sound effects open from inside it.
+            SheetRow.EQUALIZER -> nav.show(FullScreen.Equalizer)
+            SheetRow.TONE -> onRoute(PlayerRoute.MAKE_TONE)
+            // The song sheet's cutter, over the player.
+            SheetRow.CUT -> onRoute(PlayerRoute.CUT)
+            // Song info, with Edit tags at its foot (the tag editor over the player; Back comes back here).
+            SheetRow.SONG_INFO -> onRoute(PlayerRoute.SONG_INFO)
+            SheetRow.MOVE_TO_TRASH -> onRoute(PlayerRoute.MOVE_TO_TRASH)
+            else -> Unit
         }
     }
 }
