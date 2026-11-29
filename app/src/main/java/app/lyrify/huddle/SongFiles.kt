@@ -901,7 +901,7 @@ class SongFiles(
                     // Download songs friends send me off: left on the server till Download, unless it was asked for (fx13).
                     held = stage == FileStage.WAITING && !auto && book.wants.none { it.friendId == friend.id && it.song == song }
                     book.copy(incoming = book.incoming.filterNot { it.fileId == file.fileId } + IncomingFile(file.fileId, friend.id, song, file, if (held) FileStage.HELD else stage, at = clock()), wants = wants)
-                }
+                } ?: return // Not kept: nothing to fetch (Grok review).
                 if (added && !held && stage == FileStage.WAITING) phone.receiveLater(file.fileId, phone.wifiOnly())
             }
             is Message.CampSignal -> {
@@ -1289,7 +1289,8 @@ class SongFiles(
     suspend fun keep(fileId: String): Boolean = landing.withLock {
         val entry = book().incoming.firstOrNull { it.fileId == fileId && it.temporary } ?: return false
         val saved = if (entry.stage == FileStage.SAVED) phone.save(File(entry.saved ?: return false), entry.song, entry.file.ext) ?: return false else entry.saved
-        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = saved) else it }) }
+        // Not kept: still the temporary copy, its file too (Grok review).
+        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = saved) else it }) } ?: return false
         if (entry.stage == FileStage.SAVED) withContext(Dispatchers.IO) { entry.saved?.let(::File)?.delete() }
         true
     }
