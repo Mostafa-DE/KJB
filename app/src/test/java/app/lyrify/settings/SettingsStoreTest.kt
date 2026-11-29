@@ -132,7 +132,8 @@ class SettingsStoreTest {
         ),
         widget = WidgetSettings(theme = WidgetTheme.SYSTEM, transparency = 35, cover = false, controls = setOf(WidgetControl.SHUFFLE, WidgetControl.ADD)),
         camp = CampSettings(CampControl.EVERYONE, membersAdd = true, autoSend = false, lateMs = mapOf("bluetooth:Harbour Buds" to 180, "wired" to 20)),
-        huddle = HuddleSettings(wifiOnly = true, sendNoteSeen = true, joinNoteSeen = true, sendFile = false, askFirst = true),
+        // Changed on purpose (fx13): Ask me is the default now, so the changed value is Send automatically.
+        huddle = HuddleSettings(wifiOnly = true, sendNoteSeen = true, joinNoteSeen = true, sendFile = false, askFirst = false, autoDownload = false),
     )
 
     // Defaults
@@ -332,7 +333,8 @@ class SettingsStoreTest {
             return SettingsJson.decode("""{$head"playback":{$field}}""")?.playback?.rememberPlace
         }
 
-        assertEquals(5, SettingsJson.VERSION)
+        // Changed on purpose (fx13): version 6 since Song requests from friends asks first.
+        assertEquals(6, SettingsJson.VERSION)
         // Version 3 (dev builds only) wrote All songs, its default, into every file: no choice, so Long songs again.
         assertEquals(RememberPlace.LONG_SONGS, place(3, "ALL_SONGS"))
         // Its other values were choices the user made.
@@ -861,18 +863,41 @@ class SettingsStoreTest {
         val store = store(file)
 
         assertEquals(HuddleSettings(wifiOnly = true, sendFile = true), store.data.first().huddle)
-        // The switch turned off on the Send sheet: stored as version 5, where off is a choice.
+        // The switch turned off on the Send sheet: stored as this version (5 and later), where off is a choice. Changed on
+        // purpose (fx13): version 6.
         store.updateData { it.copy(huddle = it.huddle.copy(sendFile = false)) }
-        assertTrue(file.readText().contains(""""version":5"""))
+        assertTrue(file.readText().contains(""""version":${SettingsJson.VERSION}"""))
         assertEquals(false, SettingsJson.decode(file.readText())?.huddle?.sendFile)
     }
 
     @Test
-    fun `Ask me before sending starts off, so a friend's ask for a song is sent at once, and is stored`() {
-        // Item 140: auto-send by default, the switch for control.
-        assertFalse(Settings().huddle.askFirst)
-        assertFalse(SettingsJson.decode("""{"huddle":{"wifiOnly":true}}""")?.huddle?.askFirst == true)
-        assertEquals(HuddleSettings(askFirst = true), SettingsJson.decode("""{"huddle":{"askFirst":true}}""")?.huddle)
-        assertTrue(""""askFirst":true""" in SettingsJson.encode(Settings(huddle = HuddleSettings(askFirst = true))))
+    fun `Song requests from friends start on Ask me, a file before version 6 reads Ask me, and Send automatically from 6 is kept`() {
+        // Changed on purpose (fx13, the owner): Ask me is the default (item 140 sent at once), for phones that had it too.
+        assertTrue(Settings().huddle.askFirst)
+        fun askFirst(version: Int?, stored: Boolean?): Boolean? {
+            val field = stored?.let { """"askFirst":$it""" } ?: """"wifiOnly":false"""
+            val head = version?.let { """"version":$it,""" } ?: ""
+            return SettingsJson.decode("""{$head"huddle":{$field}}""")?.huddle?.askFirst
+        }
+        // Before version 6 every file wrote off, its default then: no choice, so Ask me, as a missing one reads.
+        assertEquals(true, askFirst(5, false))
+        assertEquals(true, askFirst(4, false))
+        assertEquals(true, askFirst(5, true))
+        assertEquals(true, askFirst(5, null))
+        // From version 6, Send automatically is the user's own, and so is a file without a version (this version).
+        assertEquals(false, askFirst(6, false))
+        assertEquals(true, askFirst(6, true))
+        assertEquals(false, askFirst(null, false))
+        val sendAtOnce = Settings(huddle = HuddleSettings(askFirst = false))
+        assertEquals(sendAtOnce, SettingsJson.decode(SettingsJson.encode(sendAtOnce)))
+    }
+
+    @Test
+    fun `Download songs friends send me starts on, reads on from a file without it, and off is kept`() {
+        // fx13: a new key, so a file before it reads the default.
+        assertTrue(Settings().huddle.autoDownload)
+        assertEquals(true, SettingsJson.decode("""{"version":5,"huddle":{"wifiOnly":true}}""")?.huddle?.autoDownload)
+        assertEquals(false, SettingsJson.decode("""{"version":6,"huddle":{"autoDownload":false}}""")?.huddle?.autoDownload)
+        assertTrue(""""autoDownload":false""" in SettingsJson.encode(Settings(huddle = HuddleSettings(autoDownload = false))))
     }
 }

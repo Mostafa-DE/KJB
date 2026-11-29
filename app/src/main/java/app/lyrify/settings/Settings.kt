@@ -438,8 +438,13 @@ data class HuddleSettings(
      * (lead, 2026-11-28, after the owner's r5; spec 3.6 had it off).
      */
     val sendFile: Boolean = true,
-    /** "Ask me before sending" (item 140): off, so a friend's "Get <name>'s copy" is sent at once. */
-    val askFirst: Boolean = false,
+    /**
+     * "Song requests from friends" (item 140): Ask me (true) or Send automatically. Ask me at first, so a friend's "Get
+     * <name>'s copy" waits for your Send (the owner, fx13; it was sent at once before).
+     */
+    val askFirst: Boolean = true,
+    /** "Download songs friends send me": on, so a song's file comes at once; off, it waits on the server for Download (fx13). */
+    val autoDownload: Boolean = true,
 )
 
 /** A song held out of suggestions: [song] by its path with its id hint, and [at] (since when, or until when). */
@@ -501,10 +506,12 @@ enum class WidgetControl(val optional: Boolean = true) { LOVE, QUEUE, ADD, SHUFF
  * the defaults. So did Huddle's song files (4.2): a file without them reads any network, the note unseen and the song
  * file sent. Version 5 made "Send the song file too" on by default: every file before wrote off, its default then, so off
  * there is no choice and reads as a missing one does (on for `settings.json`, the phone's own for a backup); from version
- * 5 off is kept.
+ * 5 off is kept. Version 6 made "Song requests from friends" Ask me by default (fx13) the same way: every file before wrote
+ * Send automatically, so it reads as a missing one does; from version 6 Send automatically is kept. "Download songs friends
+ * send me" came with it as a new key: a file without it reads on.
  */
 object SettingsJson {
-    const val VERSION: Int = 5
+    const val VERSION: Int = 6
 
     fun encode(settings: Settings): String = Json.encodeToString(
         JsonObject.serializer(),
@@ -626,7 +633,7 @@ object SettingsJson {
                         "lateMs" to JsonObject(it.lateMs.mapValues { (_, late) -> JsonPrimitive(late) }),
                     )
                 },
-                "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "joinNoteSeen" to it.joinNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst) },
+                "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "joinNoteSeen" to it.joinNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst, "autoDownload" to it.autoDownload) },
             ),
         ),
     )
@@ -772,7 +779,8 @@ object SettingsJson {
                     sendNoteSeen = it.flag("sendNoteSeen", d.huddle.sendNoteSeen),
                     joinNoteSeen = it.flag("joinNoteSeen", d.huddle.joinNoteSeen),
                     sendFile = sendFile(it, version, d.huddle.sendFile),
-                    askFirst = it.flag("askFirst", d.huddle.askFirst),
+                    askFirst = askFirst(it, version, d.huddle.askFirst),
+                    autoDownload = it.flag("autoDownload", d.huddle.autoDownload),
                 )
             } ?: d.huddle,
         )
@@ -933,6 +941,19 @@ object SettingsJson {
     private fun sendFile(huddle: JsonObject, version: Int, base: Boolean): Boolean {
         val stored = huddle.flag("sendFile", base)
         return if (version < SEND_FILE_ON && !stored) base else stored
+    }
+
+    /** The version from which "Song requests from friends" on Send automatically is the user's choice, Ask me the default. */
+    private const val ASK_FIRST_ON: Int = 6
+
+    /**
+     * "Song requests from friends" as stored: before [ASK_FIRST_ON] every file wrote Send automatically (false), its default
+     * then, so it was no choice and reads as [base] (today's default, Ask me, for `settings.json`; the phone's own for a
+     * backup), as a missing one does.
+     */
+    private fun askFirst(huddle: JsonObject, version: Int, base: Boolean): Boolean {
+        val stored = huddle.flag("askFirst", base)
+        return if (version < ASK_FIRST_ON && !stored) base else stored
     }
 
     /** The picked devices: entries with a whole positive id and a name, the first one of each id. */

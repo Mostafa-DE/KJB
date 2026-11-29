@@ -567,7 +567,9 @@ class CardsTest {
         // Item 140: the song as the card names it, nothing else; the answer when the phone has none names it back.
         val want = Message.CampSignal("m1", 1, null, CampSignalType.WANT, song = lantern)
         val notHere = Message.CampSignal("m2", 2, null, CampSignalType.NOT_HERE, song = lantern)
-        for (message in listOf(want, notHere)) {
+        // Not now, the owner's answer while they choose (fx13), the same way.
+        val notNow = Message.CampSignal("m3", 3, null, CampSignalType.NOT_NOW, song = lantern)
+        for (message in listOf(want, notHere, notNow)) {
             val box = Messages.encode(message)
             assertEquals(1024, box.size)
             assertEquals(message, Messages.decode(box))
@@ -594,6 +596,8 @@ class CardsTest {
             Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"want","s":{"t":"Paper Lantern","d":1},"h":"x","g":"Zm9vYmFyYmF6cXV4MTIzNA","later":true}}""")),
         )
         assertEquals(Message.CampSignal("m1", 1, null, CampSignalType.NOT_HERE, song = song), Messages.decode(boxed(head + """{"y":"not_here","s":{"t":"Paper Lantern","d":1}}}""")))
+        assertNull("a not now without its song", Messages.decode(boxed(head + """{"y":"not_now"}}""")))
+        assertEquals(Message.CampSignal("m1", 1, null, CampSignalType.NOT_NOW, song = song), Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"not_now","s":{"t":"Paper Lantern","d":1}}}""")))
     }
 
     @Test

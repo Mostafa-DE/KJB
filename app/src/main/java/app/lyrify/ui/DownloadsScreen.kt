@@ -121,7 +121,6 @@ import app.lyrify.downloads.Thumbnails
 import app.lyrify.dupes.AudioFile
 import app.lyrify.dupes.LibraryRead
 import app.lyrify.dupes.MediaStoreLibrary
-import app.lyrify.huddle.CardSong
 import app.lyrify.library.SongRef
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
@@ -923,11 +922,10 @@ private class LinkLookup(private val context: Context, private val scope: Corout
  * itself). With full info, a song KJB's Duplicates rules find on the phone asks first (Warn about copies). A playlist's
  * link (a list, an album, a Mix) lists its songs, all ticked, and saves each one ticked as a download of its own, in the
  * format and quality picked as for one song; a song's link that names a playlist too asks first which is meant.
- * [card]: the friend's song it is saved for (Huddle's Search on YouTube), which a song saved alone remembers
- * ([DownloadItem.card]). [onStarted] hears a download that started.
+ * [onStarted] hears a download that started.
  */
 @Composable
-fun SaveSheet(url: String, onDismiss: () -> Unit, card: CardSong? = null, onStarted: () -> Unit) {
+fun SaveSheet(url: String, onDismiss: () -> Unit, onStarted: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val ui by Downloads.state.collectAsStateWithLifecycle()
@@ -958,7 +956,7 @@ fun SaveSheet(url: String, onDismiss: () -> Unit, card: CardSong? = null, onStar
         val info = lookup.info
         val go = {
             if (playlist == null) {
-                Downloads.add(context, listOf(DlSearchResult(url, info?.title.orEmpty(), info?.artist.orEmpty(), info?.durationSec ?: 0, info?.thumbnail)), kind, height, quality, card = card)
+                Downloads.add(context, listOf(DlSearchResult(url, info?.title.orEmpty(), info?.artist.orEmpty(), info?.durationSec ?: 0, info?.thumbnail)), kind, height, quality)
             } else {
                 Downloads.add(context, playlist.songs.filterIndexed { index, _ -> index !in unticked }, kind, height, quality, playlist.title)
             }
@@ -1140,7 +1138,7 @@ private fun openDownloads(context: Context) {
     context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(EXTRA_DESTINATION, DESTINATION_DOWNLOADS))
 }
 
-// The search sheet: the page's Search YouTube, and Huddle's Search on YouTube
+// The search sheet: the page's Search YouTube
 
 /**
  * YouTube searches in the Downloads add-on for the search sheet ([DlLookup.search]), one at a time: a new one lets go of
@@ -1196,15 +1194,13 @@ private class YouTubeSearch(private val context: Context, private val scope: Cor
 }
 
 /**
- * The search sheet: YouTube's videos for [query] ("<artist> <title>" from Huddle's Search on YouTube, or the page's
- * words), searched at once, and the words to change and search again. A video's title, channel and length; a tap opens
- * the save sheet for its link (the usual download, the copy warning too). Without the add-on, or with one too old to
- * search, it says so and opens Downloads, where KJB gets or updates it. [card]: the friend's song searched for, which
- * the song saved remembers, so their card plays it ([SaveSheet]). [onStarted] hears a download that started, after
- * which the sheet goes ([onDismiss]).
+ * The search sheet: YouTube's videos for [query] (the page's words), searched at once, and the words to change and
+ * search again. A video's title, channel and length; a tap opens the save sheet for its link (the usual download, the
+ * copy warning too). Without the add-on, or with one too old to search, it says so and opens Downloads, where KJB gets or
+ * updates it. [onStarted] hears a download that started, after which the sheet goes ([onDismiss]).
  */
 @Composable
-fun YouTubeSearchSheet(query: String, onDismiss: () -> Unit, card: CardSong? = null, onStarted: () -> Unit) {
+fun YouTubeSearchSheet(query: String, onDismiss: () -> Unit, onStarted: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val search = remember { YouTubeSearch(context.applicationContext, scope) }
@@ -1215,7 +1211,7 @@ fun YouTubeSearchSheet(query: String, onDismiss: () -> Unit, card: CardSong? = n
         onDispose { search.close() }
     }
     picked?.let {
-        SaveSheet(it.url, card = card, onDismiss = { picked = null }) {
+        SaveSheet(it.url, onDismiss = { picked = null }) {
             onStarted()
             onDismiss()
         }

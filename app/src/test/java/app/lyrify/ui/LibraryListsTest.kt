@@ -502,7 +502,8 @@ class LibraryListsTest {
         val huddle = ui.getValue("HuddleSheets.kt")
         assertTrue(huddle.contains("listOfNotNull(song.title, song.artist, song.album, rowLength(song.durationMs))"))
         assertTrue(huddle.contains("Text(clock(at), ") && huddle.contains("Text(clock(play.song.durationMs), "))
-        assertTrue(huddle.contains("R.string.huddle_play_along_foot, clock(playAlongMs(play, now)), name"))
+        // Changed on purpose (fx13): Play along's line went with Play along.
+        assertFalse(huddle.contains("huddle_play_along_foot"))
         // A video found on YouTube, and a link's.
         val downloads = ui.getValue("DownloadsScreen.kt")
         assertTrue(downloads.contains("lengthMs = result.durationSec * 1_000L,"))

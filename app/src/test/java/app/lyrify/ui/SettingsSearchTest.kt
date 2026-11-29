@@ -87,16 +87,17 @@ class SettingsSearchTest {
     }
 
     @Test
-    fun `Huddle's Ask me before sending and Pause sound analysis are rows search finds, by their titles, as their lines change`() {
+    fun `Huddle's Song requests from friends and Pause sound analysis are rows search finds, by their titles, as their lines change`() {
         assertEquals(SettingsSection.HUDDLE, SettingItem.HUDDLE_ASK.section)
         assertEquals(R.string.set_huddle_ask, SettingItem.HUDDLE_ASK.title)
-        assertNull(SettingItem.HUDDLE_ASK.words)
+        // Changed on purpose (fx13): a choice of two, found by its sheet's line too, as Remember my place is.
+        assertEquals(R.string.set_huddle_ask_sheet, SettingItem.HUDDLE_ASK.words)
         assertEquals(SettingsSection.SUGGESTIONS, SettingItem.SOUND_PAUSE.section)
         assertEquals(R.string.set_sound_pause, SettingItem.SOUND_PAUSE.title)
         assertNull(SettingItem.SOUND_PAUSE.words)
-        val rows = listOf(text(SettingItem.SOUND_PAUSE, "Pause sound analysis", section = "Suggestions"), text(SettingItem.HUDDLE_ASK, "Ask me before sending", section = "Huddle"))
+        val rows = listOf(text(SettingItem.SOUND_PAUSE, "Pause sound analysis", section = "Suggestions"), text(SettingItem.HUDDLE_ASK, "Song requests from friends", section = "Huddle"))
         assertEquals(listOf(SettingItem.SOUND_PAUSE), findSettings("sound", rows))
-        assertEquals(listOf(SettingItem.HUDDLE_ASK), findSettings("ask", rows))
+        assertEquals(listOf(SettingItem.HUDDLE_ASK), findSettings("requests", rows))
     }
 
     @Test

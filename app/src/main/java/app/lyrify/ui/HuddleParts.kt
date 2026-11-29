@@ -482,13 +482,15 @@ internal fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<I
 
 /**
  * A friend playing now, as a big card (Listening now): their song glowing behind, their face with its live ring, "Playing
- * now" with the bars, the song's cover ([song]: yours, else their colour's pattern), title, artist and length, then Play along
- * and Send. Paused, the face is still with a quiet ring, "Paused" without the bars, and Play it in place of Play along.
- * The card's ground is dark in either theme.
+ * now" with the bars, the song's cover (yours, else their colour's pattern), title, artist and length, then their song's
+ * one main button ([FriendSongButton], fx13: Play for a song you have, [offer]; else where their copy stands, [copy]) and
+ * Send. A loose match asks "Is this the song?" on their song's sheet ([onOpen]). Paused, the face is still with a quiet
+ * ring and "Paused" without the bars. The card's ground is dark in either theme.
  */
 @Composable
-internal fun FriendCard(friend: FriendNow, song: Song?, name: String, onPlayAlong: () -> Unit, onSend: () -> Unit, onMore: () -> Unit) {
+internal fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, name: String, onPlay: (Song) -> Unit, onOpen: () -> Unit, onSend: () -> Unit, onMore: () -> Unit) {
     val play = friend.play ?: return
+    val song = (offer as? PeekOffer.Play)?.song
     val resources = LocalResources.current
     val color = friendColor(friend.friend.id)
     Box(Modifier.width(FRIEND_CARD_WIDTH).clip(RoundedCornerShape(28.dp)).background(HuddleCardGround)) {
@@ -520,13 +522,11 @@ internal fun FriendCard(friend: FriendNow, song: Song?, name: String, onPlayAlon
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp, end = 6.dp)) {
-                    LyrifyButton(
-                        stringResource(if (friend.paused) R.string.huddle_play_it else R.string.huddle_play_along),
-                        onClick = onPlayAlong,
-                        modifier = Modifier.weight(1f),
-                        icon = if (friend.paused) R.drawable.ic_replay else R.drawable.ic_headphones,
-                        compact = true,
-                    )
+                    if (offer is PeekOffer.Ask) {
+                        LyrifyButton(stringResource(R.string.huddle_maybe_title), onClick = onOpen, modifier = Modifier.weight(1f), icon = R.drawable.ic_help, compact = true)
+                    } else {
+                        FriendSongButton(friend.friend, play.song, offer, copy, Modifier.weight(1f), compact = true, onPlay = onPlay)
+                    }
                     ChromeIconButton(R.drawable.ic_send, stringResource(R.string.huddle_send_song_to, name), onSend, tint = BrandLilac)
                 }
             }

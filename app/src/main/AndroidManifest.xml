@@ -449,6 +449,9 @@
         <receiver
             android:name=".huddle.CampNotNowReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".huddle.SongAskReceiver"
+            android:exported="false" />
 
         <!-- WorkManager starts on its first use (LyrifyApplication is its Configuration.Provider), off the main thread
              when that is the similar artists' schedule, instead of on the main thread before every process start's

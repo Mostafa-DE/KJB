@@ -609,7 +609,61 @@ class SongFilesTest {
         files.received(wren, want.copy(id = "w4"))
         files.dismiss(files.asks.value.single())
         assertTrue(files.asks.value.isEmpty())
-        assertEquals("Not now tells the friend nothing", listOf(CampSignalType.NOT_HERE), owner.friends.posts.map { (it.third as Message.CampSignal).type })
+        // Changed on purpose (fx13): Not now tells the friend, whose button says so; it waits for their next look.
+        assertEquals(listOf(CampSignalType.NOT_HERE, CampSignalType.NOT_NOW), owner.friends.posts.map { (it.third as Message.CampSignal).type })
+        val (to, wake, notNow) = owner.friends.posts.last()
+        assertEquals(wren.id, to)
+        assertFalse(wake)
+        assertEquals(Message.CampSignal(notNow.id, notNow.at, null, CampSignalType.NOT_NOW, song = lantern), notNow)
+    }
+
+    @Test
+    fun `a friend's Not now comes back to the asker's card, and asking again waits for them again`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val asker = Side("asker", server, listOf(juniper))
+        val files = asker.files(backgroundScope)
+        assertTrue(files.getCopy(juniper.id, lantern))
+        files.received(juniper, Message.CampSignal("n1", 1_000, null, CampSignalType.NOT_NOW, song = lantern))
+        assertEquals(listOf(Want(juniper.id, lantern, 1_000, notNow = true)), files.wants.value)
+        // Another friend's, or another song's, changes nothing.
+        files.received(robin, Message.CampSignal("n2", 1_000, null, CampSignalType.NOT_NOW, song = lantern))
+        files.received(juniper, Message.CampSignal("n3", 1_000, null, CampSignalType.NOT_NOW, song = lantern.copy(title = "Copper Moon")))
+        assertEquals(listOf(Want(juniper.id, lantern, 1_000, notNow = true)), files.wants.value)
+        assertTrue(files.getCopy(juniper.id, lantern))
+        assertEquals(listOf(Want(juniper.id, lantern, 1_000)), files.wants.value)
+    }
+
+    @Test
+    fun `the notification's Send sends the friend's ask and its Not now tells them, as the Huddle page's do`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val owner = Side("owner", server, listOf(wren))
+        owner.phone.askFirst = true
+        owner.phone.library += owner.song(Random(29).nextBytes(110_000))
+        val files = owner.files(backgroundScope)
+        val want = Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern)
+
+        val answered = ArrayList<Boolean>()
+        files.received(wren, want)
+        files.reply(wren.id, lantern, send = true, done = answered::add).join()
+        assertTrue(files.asks.value.isEmpty())
+        assertEquals(listOf("create"), server.calls)
+
+        files.received(wren, want.copy(id = "w2"))
+        files.reply(wren.id, lantern, send = false, done = answered::add).join()
+        assertTrue(files.asks.value.isEmpty())
+        assertEquals(listOf("create"), server.calls)
+        assertEquals(listOf(CampSignalType.NOT_NOW), owner.friends.posts.map { (it.third as Message.CampSignal).type })
+        // An ask already answered in KJB: nothing more, and its notification may go.
+        files.reply(wren.id, lantern, send = false, done = answered::add).join()
+        assertEquals(1, owner.friends.posts.size)
+        // A Not now that could not reach the friend keeps the ask, and its notification (Grok review).
+        files.received(wren, want.copy(id = "w3"))
+        owner.friends.answer = PostAnswer.NO_ANSWER
+        files.reply(wren.id, lantern, send = false, done = answered::add).join()
+        assertEquals(1, files.asks.value.size)
+        assertFalse(files.dismiss(files.asks.value.single()))
+        assertEquals(1, files.asks.value.size)
+        assertEquals(listOf(true, true, true, false), answered)
     }
 
     @Test
@@ -674,6 +728,53 @@ class SongFilesTest {
 
         files.wifiOnlyChanged(false)
         assertEquals("only the song still waiting", listOf(fileId to false), receiver.phone.receives)
+    }
+
+    // Download songs friends send me (fx13)
+
+    @Test
+    fun `with Download songs friends send me off a song's file waits on the server, Download fetches it, and one asked for comes at once`() = runTest {
+        var now = 2_000L
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(30).nextBytes(10_000), backgroundScope)
+        val (otherId, other) = sent(server, Random(31).nextBytes(10_000), backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper), clock = { now })
+        receiver.phone.autoDownload = false
+        receiver.phone.wifiOnly = true
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        assertEquals(FileStage.HELD, files.incoming.value.getValue(fileId).stage)
+        assertTrue("not fetched", receiver.phone.receives.isEmpty())
+        // Download: fetched as any song, Wi-Fi only as set.
+        files.download(fileId)
+        assertEquals(FileStage.WAITING, files.incoming.value.getValue(fileId).stage)
+        assertEquals(listOf(fileId to true), receiver.phone.receives)
+        // Get <name>'s copy asked for it: it comes at once.
+        assertTrue(files.getCopy(juniper.id, other.songs.single()))
+        files.received(juniper, Message.Share("m2", 2_000, other))
+        assertEquals(FileStage.WAITING, files.incoming.value.getValue(otherId).stage)
+        assertEquals(listOf(fileId to true, otherId to true), receiver.phone.receives)
+        // Left on the server, then asked for with Get <name>'s copy: the same file granted again comes at once (Grok review).
+        val (askedId, asked) = sent(server, Random(33).nextBytes(10_000), backgroundScope)
+        files.received(juniper, Message.Share("m4", 2_000, asked))
+        assertEquals(FileStage.HELD, files.incoming.value.getValue(askedId).stage)
+        now = 2_500
+        assertTrue(files.getCopy(juniper.id, asked.songs.single()))
+        files.received(juniper, Message.Share("m5", 2_500, asked))
+        assertEquals(FileStage.WAITING, files.incoming.value.getValue(askedId).stage)
+        assertTrue(files.wants.value.isEmpty())
+        assertEquals(askedId to true, receiver.phone.receives.last())
+        receiver.phone.receives.removeAt(receiver.phone.receives.lastIndex)
+
+        // One left on the server past its end: expired once KJB starts again.
+        val (heldId, held) = sent(server, Random(32).nextBytes(10_000), backgroundScope)
+        files.received(juniper, Message.Share("m3", 2_000, held))
+        assertEquals(FileStage.HELD, files.incoming.value.getValue(heldId).stage)
+        now = held.file!!.expiresAt + 1
+        val again = receiver.files(backgroundScope)
+        again.start()
+        assertEquals(FileStage.EXPIRED, again.incoming.value.getValue(heldId).stage)
+        assertFalse("never fetched by itself", receiver.phone.receives.any { it.first == heldId })
     }
 
     // The full disk, and the player reading a file still arriving
@@ -967,6 +1068,7 @@ class SongFilesTest {
     private class FakeFriends(private val list: List<Friend>) : FileFriends {
         val cards = ArrayList<Pair<String, Card>>()
         val posts = ArrayList<Triple<String, Boolean, Message>>()
+        var answer = PostAnswer.POSTED
 
         override suspend fun friends(): List<Friend> = list
 
@@ -977,7 +1079,7 @@ class SongFilesTest {
 
         override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer {
             posts += Triple(friendId, wake, make("p${posts.size}", 1_000))
-            return PostAnswer.POSTED
+            return answer
         }
     }
 
@@ -989,6 +1091,7 @@ class SongFilesTest {
         var free = Long.MAX_VALUE
         var wifiOnly = false
         var askFirst = false
+        var autoDownload = true
         var unreadable = false
         val library = ArrayList<Song>()
         val saves = ArrayList<String>()
@@ -1020,6 +1123,8 @@ class SongFilesTest {
         override suspend fun wifiOnly(): Boolean = wifiOnly
 
         override suspend fun askFirst(): Boolean = askFirst
+
+        override suspend fun autoDownload(): Boolean = autoDownload
 
         override suspend fun songs(): List<Song>? = library.takeUnless { unreadable }
 

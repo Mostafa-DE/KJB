@@ -853,6 +853,10 @@ class BackupNewPhoneTest {
         assertEquals(true, restoreSettings("""{"version":4,"huddle":{"sendFile":false}}""").huddle.sendFile)
         assertEquals(false, restoreSettings("""{"version":4,"huddle":{"sendFile":false}}""", phone = mine.copy(huddle = HuddleSettings(sendFile = false))).huddle.sendFile)
         assertEquals(false, restoreSettings("""{"version":5,"huddle":{"sendFile":false}}""").huddle.sendFile)
+        // So did Ask me before version 6 (fx13): the phone keeps its own; from version 6 Send automatically is the user's.
+        assertEquals(true, restoreSettings("""{"version":5,"huddle":{"askFirst":false}}""", phone = Settings()).huddle.askFirst)
+        assertEquals(false, restoreSettings("""{"version":5,"huddle":{"askFirst":false}}""", phone = mine.copy(huddle = HuddleSettings(askFirst = false))).huddle.askFirst)
+        assertEquals(false, restoreSettings("""{"version":6,"huddle":{"askFirst":false}}""", phone = Settings()).huddle.askFirst)
         // Version 1 had Playlists last among the Library tabs: it moves right after Songs, as on disk.
         val tabs = restoreSettings("""{"version":1,"library":{"tabs":[{"tab":"SONGS","shown":true},{"tab":"ALBUMS","shown":true},{"tab":"PLAYLISTS","shown":true}]}}""").library.tabs
         assertEquals(listOf(LibraryTab.SONGS, LibraryTab.PLAYLISTS, LibraryTab.ALBUMS), tabs.take(3).map { it.tab })
