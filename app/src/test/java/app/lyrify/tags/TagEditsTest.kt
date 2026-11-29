@@ -205,6 +205,23 @@ class TagEditsTest {
     }
 
     @Test
+    fun `Change all offers exactly the songs Edit tags can change, by the same rule`() {
+        val upper = song("Music/Porch Wire/09 Cedar Smoke.FLAC", artist = "Kit Calloway", id = 51)
+        val mixedCase = song("Music/Porch Wire/10 Glass Harbour.Opus", artist = "Kit Calloway", id = 52)
+        val aac = song("Music/Porch Wire/11 Ember Lane.aac", artist = "Kit Calloway", id = 53)
+        val noExtension = song("Music/Porch Wire/12 Willow Kite", artist = "Kit Calloway", id = 54)
+        // A file named only "opus": no extension, so the editor calls it unchangeable; a check on the whole path saw "opus".
+        val bare = song("opus", artist = "Kit Calloway", id = 55).copy(ref = SongRef("opus", 55))
+        val library = listOf(lantern, porch, upper, mixedCase, aac, noExtension, bare)
+        val form = TagForm.of(listOf(lantern)).with(TagField.ARTIST, "Kit Callaway")
+
+        val others = TagEdits.others(listOf(lantern), form, library, FakeBusyFiles())
+
+        assertEquals(listOf(porch.path, upper.path, mixedCase.path), others.map { it.song.path })
+        assertEquals(library.filter { it != lantern && TagEdits.changeable(it) }, others.map { it.song })
+    }
+
+    @Test
     fun `each other song gets only the fields it matched`() {
         val form = TagForm.of(listOf(lantern)).with(TagField.ARTIST, "Kit Callaway").with(TagField.ALBUM, "Harbour Glass (Live)").with(TagField.GENRE, "Chamber Folk")
 
