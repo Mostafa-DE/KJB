@@ -471,6 +471,12 @@ class Camp(
     /** The host's state when it went away: its player's song is its first. */
     private var awayFrom: Message.CampState? = null
 
+    /** This phone's player paused, by its user or a Pause for everyone ([paused], [played]). */
+    private var playerPaused = false
+
+    /** Since when ([bootMs]) the host's Camp has had no one else in it and its player paused or stopped ([EMPTY_PAUSED_MS]). */
+    private var emptySince: Long? = null
+
     /** Hashes looked for (and asked for when missing), by a member. */
     private val looked = HashSet<String>()
 
@@ -754,6 +760,7 @@ class Camp(
 
     /** The player paused, not for the Camp: a personal Pause ([stepOut]). One the Camp made (paused for everyone) is none. */
     suspend fun paused() {
+        lock.withLock { playerPaused = true }
         if (pausedAll || _view.value.state?.playing == false) return
         stepOut(StepOut.PAUSED)
     }
@@ -763,6 +770,7 @@ class Camp(
      * everyone, is paused again: only Resume for everyone starts the Camp.
      */
     suspend fun played() {
+        lock.withLock { playerPaused = false }
         val v = _view.value
         when {
             v.away == StepOut.PAUSED -> rejoin()
@@ -1105,18 +1113,28 @@ class Camp(
         }
     }
 
-    /** Each second (to the heartbeat while hosting): the host's heartbeat and an ask to skip running out; a member's timers. */
+    /**
+     * Each second (to the heartbeat while hosting): the host's heartbeat, an ask to skip running out, and its Camp with no
+     * one else in it ending after [EMPTY_PAUSED_MS] paused or stopped (the host's own End); a member's timers.
+     */
     private suspend fun tick() {
         val self = link.huddle().self
         val now = nowMs()
+        val boot = bootMs()
         var beat = false
         var take = false
+        var empty = false
         lock.withLock {
             val v = _view.value
             when (v.phase) {
                 CampPhase.HOSTING -> {
                     if (v.asking != null && now - askedAt >= ASK_MS) _view.update { it.copy(asking = null) }
                     beat = now - lastSent >= HEARTBEAT_MS
+                    // A handed-over host's player, following its timeline, is held paused for everyone without a Pause of its own.
+                    val still = player == null || playerPaused || pausedAll && v.away == null
+                    emptySince = if (joined.isEmpty() && still) emptySince ?: boot else null
+                    empty = emptySince?.let { boot - it >= EMPTY_PAUSED_MS } == true
+                    if (empty) emptySince = null
                 }
                 CampPhase.JOINING -> if (now - joinedAt >= JOIN_WAIT_MS) {
                     stop()
@@ -1138,6 +1156,14 @@ class Camp(
                     }
                 }
                 else -> Unit
+            }
+        }
+        if (empty) {
+            log("camp: no one in it, paused, ending")
+            // Out of the timers' job, which the End stops.
+            scope.launch {
+                end()
+                _said.tryEmit(CampSaid.EndedEmpty)
             }
         }
         if (beat) sendState()
@@ -1197,6 +1223,8 @@ class Camp(
         seq = 0
         pausedAll = false
         awayFrom = null
+        playerPaused = false
+        emptySince = null
         looked.clear()
         sentFiles.clear()
         mine.clear()
