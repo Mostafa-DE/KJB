@@ -76,6 +76,9 @@ class CampClock {
 
     val ready: Boolean @Synchronized get() = samples.isNotEmpty()
 
+    /** Good enough to follow by: [SETTLED_SAMPLES] samples, or one of a round trip under [WEAK_MS] (camp-sync-audit.md 10). */
+    val settled: Boolean @Synchronized get() = samples.size >= SETTLED_SAMPLES || (rttMs ?: Long.MAX_VALUE) <= WEAK_MS
+
     /** Keeps [sample]; false when its round trip is too long to use. */
     @Synchronized
     fun add(sample: ClockSample): Boolean {
@@ -94,6 +97,7 @@ class CampClock {
         const val WINDOW: Int = 16
         const val RTT_MAX_MS: Long = 1_000
         const val WEAK_MS: Long = 300
+        private const val SETTLED_SAMPLES = 3
         private const val NANOS: Long = 1_000_000
     }
 }
@@ -852,7 +856,7 @@ class Camp(
             }
             lastHeard = nowMs()
             if (v.state?.playing == false && state.playing) resample()
-            val phase = if (v.phase == CampPhase.JOINING && clock.ready) CampPhase.LISTENING else v.phase
+            val phase = if (v.phase == CampPhase.JOINING && clock.settled) CampPhase.LISTENING else v.phase
             _view.update { it.copy(phase = phase, state = state, hostId = friend.id, hostName = friend.shownName, waiting = false, hostAway = it.hostAway && v.hostId == friend.id) }
             if (v.hostId != friend.id) _said.tryEmit(CampSaid.HostingNow(friend.shownName))
         }
@@ -1131,12 +1135,15 @@ class Camp(
         if (gone.isNotEmpty()) lock.withLock { joined = joined.filterNot { it.friendId in gone } }
     }
 
-    /** One clock sample; the first with a state here makes a join a listener. */
+    /** Where the host's song is now: its place when read ([CampNow.readMs]), played on since, as its songs' hashes took a while. */
+    private fun CampNow.placeMs(): Long = positionMs + if (playing && readMs != null) (bootMs() - readMs).coerceAtLeast(0) else 0
+
+    /** One clock sample; once the clock is [CampClock.settled] with a state here, a join is a listener. */
     private suspend fun sample() {
         link.serverClock()?.let(clock::add)
         lock.withLock {
             val v = _view.value
-            val listening = v.phase == CampPhase.JOINING && v.state != null && clock.ready
+            val listening = v.phase == CampPhase.JOINING && v.state != null && clock.settled
             _view.update { it.copy(weak = clock.weak, phase = if (listening) CampPhase.LISTENING else it.phase) }
         }
     }
