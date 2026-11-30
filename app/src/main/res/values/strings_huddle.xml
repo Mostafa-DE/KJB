@@ -363,6 +363,8 @@
     <string name="camp_rejoin_yours">Your Camp is playing</string>
     <string name="camp_rejoin">Rejoin</string>
     <string name="camp_filling">Filling in. You\'ll rejoin Camp at the next song.</string>
+    <!-- While other music plays on for the Camp's song (4.3): "Getting Paper Lantern from Kit", over how much of it came. -->
+    <string name="camp_getting">Getting %1$s from %2$s</string>
     <string name="camp_back">Back in sync</string>
     <!-- Library's card, and the Huddle page's. -->
     <string name="camp_join">Join</string>

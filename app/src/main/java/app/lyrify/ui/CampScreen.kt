@@ -159,7 +159,7 @@ fun campControlWords(control: CampControl?, hosting: Boolean): Int = when {
  * on a phone almost full ([SongFiles.streaming]), so nothing is downloaded to wait for; or it plays as a [temporary] copy
  * (fx14).
  */
-fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boolean = false, temporary: Boolean = false): CampSync = when {
+fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boolean = false, temporary: Boolean = false, getting: Boolean = false): CampSync = when {
     view.phase == CampPhase.JOINING -> CampSync.Joining
     view.away == StepOut.PAUSED -> CampSync.PausedHere
     view.state?.playing == false -> CampSync.PausedForEveryone
@@ -172,6 +172,12 @@ fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boo
     temporary -> CampSync.Temporary
     else -> CampSync.InSync
 }
+
+/** The Camp's song this phone gets while other music plays on for it (C). */
+data class CampGetting(val song: CardSong, val from: String, val progress: Float?)
+
+/** What [view]'s member gets while other music plays on (C). */
+fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<String, IncomingFile>, streaming: Map<String, String>): CampGetting? = null
 
 /**
  * A face in the Camp's row: [name] as this phone calls them ("You" for [you]), [key] for their colour (a friend's id, else
