@@ -490,6 +490,11 @@ class Camp(
 
     private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState)
 
+    /** The Camp as this phone sees it set to [view], as its own changes set it: for tests. */
+    internal fun putView(view: CampView) {
+        _view.value = view
+    }
+
     /** The player fills in for a Camp song that cannot arrive, or no longer does ([CampStep.filling]). */
     fun filling(on: Boolean) = _view.update { it.copy(filling = on) }
 

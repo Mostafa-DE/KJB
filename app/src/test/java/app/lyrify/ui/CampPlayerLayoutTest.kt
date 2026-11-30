@@ -10,9 +10,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.click
-import app.lyrify.huddle.Camp
 import app.lyrify.huddle.HuddleGraph
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.robolectric.Shadows.shadowOf
 import androidx.compose.foundation.layout.Box
@@ -44,10 +42,6 @@ import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.SongFile
-import java.io.File
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import app.lyrify.library.Library
 import app.lyrify.library.song
 import app.lyrify.settings.LibrarySettings
@@ -301,6 +295,13 @@ class CampPlayerLayoutTest {
         compose.onAllNodes(hasContentDescription(wait))[1].performClick()
         compose.runOnIdle { assertNull(more) }
         assertFalse(runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == playing })
+        // Leave asks nothing first: one tap leaves, and says so.
+        compose.onNodeWithContentDescription(activity.getString(R.string.camp_leave)).performClick()
+        compose.waitUntil(5_000) {
+            // Leave runs on the activity's scope, handed back through the main looper (as player() waits).
+            shadowOf(Looper.getMainLooper()).idle()
+            toasts.current?.toast?.text == activity.getString(R.string.camp_left)
+        }
     }
 
     @Test
@@ -421,7 +422,11 @@ class CampPlayerLayoutTest {
         }
         compose.onNodeWithText(activity.getString(R.string.camp_keep_yes)).performClick()
         compose.waitForIdle()
-        compose.waitUntil(10_000) { HuddleGraph.camp(activity).view.value.keep == true && runBlocking { Lyrify.settings(activity).settings.first() }.camp.keep }
+        compose.waitUntil(10_000) {
+            // The answer is stored on the activity's scope, handed back through the main looper (as player() waits).
+            shadowOf(Looper.getMainLooper()).idle()
+            HuddleGraph.camp(activity).view.value.keep == true && runBlocking { Lyrify.settings(activity).settings.first() }.camp.keep
+        }
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_keep_ask))).fetchSemanticsNodes().isEmpty() }
         // A Camp whose host keeps songs temporary asks nothing.
         camp(member.copy(state = state.copy(membersKeep = false)))
@@ -719,16 +724,14 @@ class CampPlayerLayoutTest {
     }
 
     /** The app's Camp as this phone sees it, set as its own changes set it: the Camp lives on past the test, so it ends out of one. */
-    @Suppress("UNCHECKED_CAST")
     private fun camp(view: CampView) {
-        (Camp::class.java.getDeclaredField("_view").apply { isAccessible = true }.get(HuddleGraph.camp(compose.activity)) as MutableStateFlow<CampView>).value = view
+        HuddleGraph.camp(compose.activity).putView(view)
         compose.waitForIdle()
     }
 
     /** The app's song files' streams on a full disk, as its fetches set them: the files live on past the test, so it ends with none. */
-    @Suppress("UNCHECKED_CAST")
     private fun streaming(streams: Map<String, String>) {
-        (SongFiles::class.java.getDeclaredField("_streaming").apply { isAccessible = true }.get(HuddleGraph.files(compose.activity)) as MutableStateFlow<Map<String, String>>).value = streams
+        HuddleGraph.files(compose.activity).putStreaming(streams)
         compose.waitForIdle()
     }
 
@@ -742,18 +745,15 @@ class CampPlayerLayoutTest {
     }
 
     /**
-     * The app's song files' book holding [incoming], read again: the files live on past the test, so it ends with none. The
-     * app's own start of its song files, once as they are made, drops a Camp's temporary copies: set again till it ran.
+     * The app's song files' book holding [incoming], written as its changes write it: the files live on past the test, so
+     * it ends with none. The app's own start of its song files, once as they are made, drops a Camp's temporary copies: set
+     * again till it ran.
      */
     private fun book(incoming: List<IncomingFile>) {
         val files = HuddleGraph.files(compose.activity)
         Thread.sleep(BOOK_SETTLE_MS)
-        // The book the app's song files were made with (a test before this one's folder).
-        val book = SongFiles::class.java.getDeclaredField("book").apply { isAccessible = true }.get(files) as File
         repeat(BOOK_TRIES) {
-            book.writeText(Json.encodeToString(JsonObject(mapOf("incoming" to Json.encodeToJsonElement(ListSerializer(IncomingFile.serializer()), incoming)))))
-            SongFiles::class.java.getDeclaredField("kept").apply { isAccessible = true }.set(files, null)
-            runBlocking { files.resume() }
+            runBlocking { files.putIncoming(incoming) }
             // Twice, apart: the start may come in between.
             repeat(2) {
                 Thread.sleep(BOOK_SETTLE_MS)
@@ -765,9 +765,8 @@ class CampPlayerLayoutTest {
     }
 
     /** The app's song files received, as its downloads set them: the files live on past the test, so it ends with none. */
-    @Suppress("UNCHECKED_CAST")
     private fun incoming(files: Map<String, IncomingFile>) {
-        (SongFiles::class.java.getDeclaredField("_incoming").apply { isAccessible = true }.get(HuddleGraph.files(compose.activity)) as MutableStateFlow<Map<String, IncomingFile>>).value = files
+        runBlocking { HuddleGraph.files(compose.activity).putIncoming(files.values.toList()) }
         compose.waitForIdle()
     }
 

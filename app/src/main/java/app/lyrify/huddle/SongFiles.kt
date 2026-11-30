@@ -1386,6 +1386,16 @@ class SongFiles(
         change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(stage = stage) else it }) }
     }
 
+    /** The book's song files received set to [incoming], written as a download's change writes them: for tests. */
+    internal suspend fun putIncoming(incoming: List<IncomingFile>) {
+        checkNotNull(change { it.copy(incoming = incoming) }) { "song files: the book was not written" }
+    }
+
+    /** A full disk's Camp songs ([streaming]) set to [streams], as a fetch sets them: for tests. */
+    internal fun putStreaming(streams: Map<String, String>) {
+        _streaming.value = streams
+    }
+
     /** The book; empty while it cannot be read (fx17). */
     private suspend fun book(): FileBook = lock.withLock { loaded() ?: FileBook() }
 
