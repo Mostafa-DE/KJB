@@ -50,6 +50,9 @@ import kotlin.math.sin
 /** The fade of a song changed by hand (Next, Previous, a tap in the queue), and of a seek during a fade. */
 const val SHORT_FADE_MS: Long = 300
 
+/** A fade asked for the next change by hand ([CrossfadeEngine.fadeNextChange]) lapses after this. */
+private const val ONCE_FOR_MS: Long = 2_000
+
 /** The next song is loaded on the second player this long before its fade starts. */
 const val PREPARE_LEAD_MS: Long = 5_000
 
@@ -422,27 +425,55 @@ class CrossfadeEngine(
 
     /** A live Camp's own gain over both players (its dips, player/CampPart.kt), apart from the sleep timer's [volume]. */
     var campGain: Float = 1f
+        set(value) {
+            field = value
+            if (!on && !fading) active.volume = master * value else applyVolumes()
+        }
 
     /**
-     * A change by hand to another song while the music plays fades over this, Crossfade on or off (a live Camp's 300 ms,
-     * [SHORT_FADE_MS]); 0 for none with Crossfade off.
+     * With Crossfade off, a change by hand to another song while the music plays fades over this, as with it on over
+     * [SHORT_FADE_MS] (a live Camp's, PlaybackService); 0: none, a cut.
      */
     var handFadeMs: Long = 0
 
-    /** The next change by hand to another song, within [ONCE_FOR_MS], fades over [ms] instead (a Camp's song coming in over the music played meanwhile). */
-    fun fadeNextChange(ms: Long) = Unit
+    /** A fade asked for the next change by hand ([fadeNextChange]), and until when it may come. */
+    private var onceMs: Long? = null
+    private var onceUntil: Long = 0
+
+    /**
+     * The next change by hand to another song, within [ONCE_FOR_MS], fades over [ms] instead, Crossfade on or off (a
+     * Camp's song coming in over the music played meanwhile, player/CampPart.kt).
+     */
+    fun fadeNextChange(ms: Long) {
+        onceMs = ms
+        onceUntil = clock() + ONCE_FOR_MS
+    }
+
+    /** With Crossfade off, a change by hand fades: in a live Camp, or one asked for. */
+    private val fadesByHand: Boolean get() = handFadeMs > 0 || onceMs != null && clock() <= onceUntil
+
+    /** The fade of a change by hand now: the one asked for, used once; else the short fade, or [handFadeMs] with Crossfade off. */
+    private fun handFade(): Long {
+        val once = onceMs?.takeIf { clock() <= onceUntil }
+        onceMs = null
+        return once ?: if (on) SHORT_FADE_MS else handFadeMs
+    }
 
     /** The sleep timer's volume, over both players. */
     override var volume: Float
         get() = master
         set(value) {
             master = value
-            if (!on && !fading) active.volume = value else applyVolumes()
+            if (!on && !fading) active.volume = value * campGain else applyVolumes()
         }
 
     override fun load(items: List<Projected>, index: Int, positionMs: Long) {
         songs = if (index < 0) emptyList() else items
-        if (!on && !fading) return active.load(items, index, positionMs)
+        if (!on && !fading) {
+            // A live Camp, Crossfade off: another queue's song while the music plays comes in over a fade.
+            if (index >= 0 && active.isPlaying && fadesByHand) return swap(index, positionMs, handFade())
+            return active.load(items, index, positionMs)
+        }
         if (on) {
             // The engine holds the queue (none at -1). The song waiting is the queue before's: its player stays, for this
             // queue's song a Next goes to.
@@ -458,7 +489,7 @@ class CrossfadeEngine(
                 activeRamp = null
                 active.load(items, index, positionMs)
             }
-            on && !fading && sounding && active.isPlaying -> return swap(index, positionMs)
+            on && !fading && sounding && active.isPlaying -> return swap(index, positionMs, handFade())
             else -> {
                 if (fading) shorten(fromSilence = true)
                 // Crossfade on, the player takes the song and the next ones; turned off in a fade, the whole queue.
@@ -531,7 +562,11 @@ class CrossfadeEngine(
     }
 
     override fun seek(index: Int, positionMs: Long) {
-        if (!on && !fading) return active.seek(index, positionMs)
+        if (!on && !fading) {
+            // A live Camp, Crossfade off: a Next, a Previous or a song picked while the music plays fades as with it on.
+            if (index != this.index && index in loaded.indices && active.isPlaying && !settling && fadesByHand) return swap(index, positionMs, handFade())
+            return active.seek(index, positionMs)
+        }
         if (index !in loaded.indices) return
         // The song waiting stays: after a seek inside the song it is still the one a Next goes to, and after a move to
         // another song its player loads that one at the look.
@@ -541,7 +576,7 @@ class CrossfadeEngine(
                 shorten(fromSilence = other)
                 goTo(index, positionMs)
             }
-            on && other && sounding && active.isPlaying && !settling -> return swap(index, positionMs)
+            on && other && sounding && active.isPlaying && !settling -> return swap(index, positionMs, handFade())
             else -> goTo(index, positionMs)
         }
         applyVolumes()
@@ -813,32 +848,41 @@ class CrossfadeEngine(
     }
 
     /**
-     * A song changed by hand while one plays and nothing fades: it goes out over the short fade as the queue's song at
-     * [index] comes in on the player waiting, at once when that song waits there, else loaded there first (PW2). A new
-     * player only when none waits, in the music's first moment: no Next makes one, or hands one the queue.
+     * A song changed by hand while one plays and nothing fades: it goes out over [lengthMs] (the short fade, or one asked
+     * for) as the queue's song at [index] comes in on the player waiting, at once when that song waits there, else loaded
+     * there first (PW2). A new player only when none waits, in the music's first moment: no Next makes one, or hands one
+     * the queue. With Crossfade off (a live Camp) the song coming in is the one player again: the whole queue, and its own
+     * focus, as before the change.
      */
-    private fun swap(index: Int, positionMs: Long) {
+    private fun swap(index: Int, positionMs: Long, lengthMs: Long) {
         advance()
-        val uid = loaded[index]
+        val uid = if (held == null) songs[index].uid else loaded[index]
         val parameters = rules.parametersOf(uid) ?: active.playbackParameters
         val waiting = standby?.takeIf { standbyFor == uid }
         val incoming = standby ?: makeSlot(parameters)
         standby = null
         standbyFor = null
         when {
+            held == null -> incoming.load(songs, index, positionMs)
             waiting == null -> loadAt(incoming, index, positionMs)
             standbyAt != positionMs -> incoming.seek(incoming.index, positionMs)
         }
         if (incoming.playbackParameters != parameters) incoming.setPlaybackParameters(parameters)
+        if (held == null) {
+            // The song going out lets go of the focus first, so the one coming in never takes it from it mid-fade.
+            active.setFocusHandled(false)
+            incoming.setFocusHandled(true)
+            offloadAtNextSong = offload
+        }
         incoming.setPlayWhenReady(true)
         val out = active
         out.setPauseAtEndOfItems(true)
         tail = out
-        tailRamp = Ramp(up = false, lengthMs = SHORT_FADE_MS)
+        tailRamp = Ramp(up = false, lengthMs = lengthMs)
         active = incoming
         mayBePlaying.clear()
         lean = false
-        activeRamp = Ramp(up = true, lengthMs = SHORT_FADE_MS)
+        activeRamp = Ramp(up = true, lengthMs = lengthMs)
         applyVolumes()
         incoming.loaded.getOrNull(incoming.index)?.let { uid -> tell { it.onSongStarted(uid, lap = false, natural = false) } }
         tellPlaying()
@@ -952,7 +996,7 @@ class CrossfadeEngine(
 
     /** The gains of the moment. A player's volume alone tells the engine nothing (GaplessEngine keeps it quiet). */
     private fun applyVolumes() {
-        val level = master * duck
+        val level = master * duck * campGain
         active.volume = level * (activeRamp?.gain ?: 1f)
         tail?.let { it.volume = level * (tailRamp?.gain ?: 0f) }
     }

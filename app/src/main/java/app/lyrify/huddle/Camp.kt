@@ -1,5 +1,6 @@
 package app.lyrify.huddle
 
+import app.lyrify.audio.Ramp
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.CampSettings
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.SecureRandom
 import java.util.EnumMap
 import kotlin.math.abs
@@ -313,15 +315,16 @@ class CampFollower(private val ticks: () -> Long) {
         val drift = drift(d, at.speed, aim, leadMs(kind))
         // Seeks that keep missing (a song arriving about as fast as it plays): the member catches up by speed instead.
         if (drift.seekTo != null && misses >= MISSES_MAX) return CampStep(speed = if (d > 0) 1f - FAST_STEP else 1f + FAST_STEP, next = next, done = done)
-        if (drift.seekTo != null) {
-            sought(kind)
-            checking = true
-        }
-        return CampStep(seekTo = drift.seekTo, speed = drift.speed, next = next, done = done)
+        if (drift.seekTo == null) return CampStep(speed = drift.speed, next = next, done = done)
+        // A dip ([campDip]): the seek goes once the music faded out, that much further on.
+        sought(kind, dip = true)
+        checking = true
+        return CampStep(seekTo = drift.seekTo + DIP_OUT_MS, speed = drift.speed, next = next, done = done, dip = true)
     }
 
-    private fun sought(kind: CampSeek) {
-        seekAt = nowMs()
+    /** A move of [kind] goes now, or after a [dip]'s fade out: its time to play is measured from then. */
+    private fun sought(kind: CampSeek, dip: Boolean = false) {
+        seekAt = nowMs() + if (dip) DIP_OUT_MS else 0
         measuring = kind
     }
 
@@ -361,8 +364,26 @@ class CampFollower(private val ticks: () -> Long) {
     }
 }
 
-/** A catch-up seek heard as a dip ([CampStep.dip]): [gain] down, the [move], [gain] back up once [played]. */
-suspend fun campDip(gain: (Float) -> Unit, move: () -> Unit, played: suspend () -> Unit) = move()
+/**
+ * A catch-up seek heard as a dip, not a jump ([CampStep.dip]; the owner's "natural, smooth"): the Camp's [gain] down to
+ * silence over [CampFollower.DIP_OUT_MS], the [move] (the seek), then back up over [CampFollower.DIP_IN_MS] once the
+ * player [played] after it, or after [DIP_WAIT_MS] anyway. On the equal-power curve ([Ramp]), a step every [DIP_FRAME_MS].
+ */
+suspend fun campDip(gain: (Float) -> Unit, move: () -> Unit, played: suspend () -> Unit) {
+    suspend fun ramp(up: Boolean, lengthMs: Long) {
+        var ramp = Ramp(up, lengthMs)
+        while (!ramp.done) {
+            gain(ramp.gain)
+            delay(DIP_FRAME_MS)
+            ramp = ramp.played(DIP_FRAME_MS)
+        }
+        gain(ramp.gain)
+    }
+    ramp(up = false, CampFollower.DIP_OUT_MS)
+    move()
+    withTimeoutOrNull(DIP_WAIT_MS) { played() }
+    ramp(up = true, CampFollower.DIP_IN_MS)
+}
 
 // The machines (spec 2.1, Amendments 1 and 2)
 
@@ -1429,6 +1450,10 @@ private const val FASTER_FROM_MS: Long = 150
 private const val SETTLED_MS: Long = 20
 private const val SLOW_STEP: Float = 0.02f
 private const val FAST_STEP: Float = 0.04f
+
+/** A dip waits this long at most for the player to play after its seek; its gain moves every [DIP_FRAME_MS]. */
+private const val DIP_WAIT_MS: Long = 2_000
+private const val DIP_FRAME_MS: Long = 10
 
 /** The seek lead's start, its move toward each measured seek, and its most; a song still arriving's most. */
 private const val SEEK_LEAD_MS: Long = 120

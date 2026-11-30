@@ -22,6 +22,7 @@ import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
+import app.lyrify.huddle.campDip
 import app.lyrify.huddle.filler
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
@@ -31,6 +32,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +42,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -82,6 +85,8 @@ class CampPart : ServicePart, CampPlayer {
         val settings = Lyrify.settings(service).settings.stateIn(scope, SharingStarted.Eagerly, Settings())
         val output = LiveEq.of(service).output
         val follower = CampFollower(System::nanoTime)
+        // Each time the player begins to play: a dip comes back in once its seek plays.
+        val plays = MutableStateFlow(0L)
         val hostMoved = { if (camp.view.value.let { it.phase == CampPhase.HOSTING && it.ownQueue }) scope.launch { camp.changed() } }
         val listener = object : EngineListener {
             override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
@@ -93,7 +98,9 @@ class CampPart : ServicePart, CampPlayer {
             }
 
             override fun onPlayingChanged(playing: Boolean) {
-                if (playing) follower.ready()
+                if (!playing) return
+                follower.ready()
+                plays.value++
             }
         }
         engine.addListener(listener)
@@ -118,6 +125,8 @@ class CampPart : ServicePart, CampPlayer {
                 var faded = false
                 // The Camp's queue played at the last step: another one now is the user's own.
                 var wasOnCamp = false
+                // A catch-up seek's dip under way ([campDip]).
+                var dip: Job? = null
                 try {
                     while (true) {
                         val view = camp.view.value
@@ -147,7 +156,18 @@ class CampPart : ServicePart, CampPlayer {
                             )
                             val late = settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0
                             val step = follower.step(state, serverNow, late, at, { hash -> camp.view.value.copies[hash] ?: camp.files.playable(hash) }) { song, left -> fillerFor(song, left, camp.view.value) }
-                            step.play?.let { song -> core.switch { it.playAlong(song, step.seekTo ?: 0, source, core.now()) } } ?: step.seekTo?.let { engine.seek(engine.index, it) }
+                            if (step.play != null || step.seekTo != null) {
+                                dip?.cancel()
+                                engine.campGain = 1f
+                            }
+                            when {
+                                step.play != null -> core.switch { it.playAlong(step.play, step.seekTo ?: 0, source, core.now()) }
+                                step.seekTo != null && step.dip -> {
+                                    val seen = plays.value
+                                    dip = launch { campDip({ engine.campGain = it }, { engine.seek(engine.index, step.seekTo) }) { plays.first { it != seen } } }
+                                }
+                                step.seekTo != null -> engine.seek(engine.index, step.seekTo)
+                            }
                             step.next?.let { next ->
                                 core.book.value.current?.takeIf { it.from(source) && it.items.none { item -> item.song.path == next.path } }?.let { ours -> core.change { book -> book.addTo(ours.id, listOf(next))?.book ?: book } }
                             }
@@ -176,8 +196,10 @@ class CampPart : ServicePart, CampPlayer {
                         delay(CampFollower.STEP_MS)
                     }
                 } finally {
-                    // The Camp over, or the player stopping, mid-fade.
+                    // The Camp over, or the player stopping, mid-fade or mid-dip.
                     if (faded) engine.volume = 1f
+                    dip?.cancel()
+                    engine.campGain = 1f
                 }
             }
         }

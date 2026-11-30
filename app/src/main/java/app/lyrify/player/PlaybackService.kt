@@ -37,6 +37,7 @@ import app.lyrify.audio.MediaFocus
 import app.lyrify.audio.OutputKind
 import app.lyrify.audio.OutputRoutesPart
 import app.lyrify.audio.QueueFadeRules
+import app.lyrify.audio.SHORT_FADE_MS
 import app.lyrify.audio.memoryLow
 import app.lyrify.audio.readOutput
 import app.lyrify.auto.CarBrowse
@@ -152,8 +153,8 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var core: PlayerCore
     private lateinit var engine: CrossfadeEngine
 
-    /** The engine, for the parts that work on the player itself (speed, the sleep timer's fade). */
-    internal val playbackEngine: PlaybackEngine get() = engine
+    /** The engine, for the parts that work on the player itself (speed, the sleep timer's fade, a live Camp's gain and fades). */
+    internal val playbackEngine: CrossfadeEngine get() = engine
     private lateinit var player: LyrifyPlayer
     private lateinit var bridge: QueueBridge
     private lateinit var settings: StateFlow<Settings>
@@ -247,11 +248,13 @@ class PlaybackService : MediaLibraryService() {
             }
                 .collect { engine.setRepeat(it); player.changed() }
         }
-        // A live Camp plays without Crossfade (CampPart).
+        // A live Camp plays without Crossfade (CampPart), each change by hand to another song (Next, Previous, a song
+        // picked, the Camp's own song put on) over the short fade.
         scope.launch {
-            combine(settings, CampPart.live) { now, camp -> now.takeUnless { camp } ?: now.copy(audio = now.audio.copy(crossfadeSeconds = 0)) }.collect {
-                engine.setCrossfade(it.audio.crossfadeSeconds)
-                engine.setGapless(it.advanced.gaplessPlayback)
+            combine(settings, CampPart.live) { now, camp -> now to camp }.collect { (now, camp) ->
+                engine.setCrossfade(if (camp) 0 else now.audio.crossfadeSeconds)
+                engine.handFadeMs = if (camp) SHORT_FADE_MS else 0
+                engine.setGapless(now.advanced.gaplessPlayback)
                 player.changed()
             }
         }
