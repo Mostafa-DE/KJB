@@ -530,8 +530,10 @@ class CampTest {
         val jumps = mutableListOf<Pair<Int, Long>>()
         var hashMs = 0L
         var buffering = false
+        var reads = 0
 
         override suspend fun playing(): CampNow? {
+            reads++
             val now = at()?.copy(readMs = boot(), buffering = buffering)
             if (hashMs > 0) delay(hashMs)
             return now
@@ -1736,13 +1738,78 @@ class CampTest {
         runCurrent()
         val before = net.states("kit").size
         net["wren"].player.buffering = true
+        val reads = net["wren"].player.reads
         advanceTimeBy(Camp.HEARTBEAT_MS + 5_000)
         runCurrent()
         assertEquals("no heartbeat while it waits", before, net.states("kit").size)
+        assertTrue("it looks again each second, never in a spin: ${net["wren"].player.reads - reads} reads", net["wren"].player.reads - reads <= 10)
         net["wren"].player.buffering = false
         advanceTimeBy(1_100)
         runCurrent()
         assertEquals(before + 1, net.states("kit").size)
+    }
+
+    // Instant control (owner, 2026-11-30; camp-v43-research.md item 5)
+
+    @Test
+    fun `under Everyone controls a member's Next shows at once, keeping the real seq, and the host's state takes over`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        val seq = kit.view.state!!.seq
+        kit.camp.control(CampAction.NEXT)
+        // Before the host heard it: the bell, from its start, and the host's seq, so its next state is taken.
+        assertEquals(CampPlace(0, bell, "h-bell", 0, SERVER + currentTime), campPlace(kit.view.state!!, kit.camp.serverNow()!!))
+        assertEquals(seq, kit.view.state!!.seq)
+        runCurrent()
+        assertEquals(listOf(CampAction.NEXT to null), net["wren"].player.controls)
+        net["wren"].player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")))
+        advanceTimeBy(Camp.COALESCE_MS + 50)
+        runCurrent()
+        assertEquals(net.states("kit").last(), kit.view.state)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals("no roll back", "h-bell", campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.hash)
+    }
+
+    @Test
+    fun `a member's control no state confirms rolls back after 2_5 s, and a state the host sent a second on says what holds`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        val before = kit.view.state
+        net["wren"].link.online = false
+        kit.camp.control(CampAction.PAUSE)
+        assertFalse("paused at once", kit.view.state!!.playing)
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertFalse(kit.view.state!!.playing)
+        advanceTimeBy(600)
+        runCurrent()
+        assertEquals("rolled back", before, kit.view.state)
+        // Again, and the host, back 1.2 s on, sends its Camp as it is: that holds at once.
+        kit.camp.control(CampAction.SEEK, 150_000)
+        assertEquals(150_000L, campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.positionMs)
+        advanceTimeBy(1_200)
+        runCurrent()
+        net["wren"].link.online = true
+        net["wren"].camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 50)
+        runCurrent()
+        assertEquals(net.states("kit").last(), kit.view.state)
+    }
+
+    @Test
+    fun `a member's Previous shows the song's start at once past its first 3 s, and nothing shows for one not let control`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        kit.camp.control(CampAction.PREVIOUS)
+        assertEquals(0L, campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.positionMs)
+        val only = camped(members = listOf("kit"))
+        val shown = only["kit"].view.state
+        only["kit"].camp.control(CampAction.NEXT)
+        assertEquals(shown, only["kit"].view.state)
+        // The host's own Next goes to its player at once, before its state.
+        only["wren"].camp.control(CampAction.NEXT)
+        assertEquals(listOf(CampAction.NEXT to null), only["wren"].player.controls)
     }
 
     private companion object {
