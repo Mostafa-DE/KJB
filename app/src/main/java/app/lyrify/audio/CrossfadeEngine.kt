@@ -420,6 +420,18 @@ class CrossfadeEngine(
     override val durationMs: Long get() = active.durationMs
     override val playbackParameters: PlaybackParameters get() = active.playbackParameters
 
+    /** A live Camp's own gain over both players (its dips, player/CampPart.kt), apart from the sleep timer's [volume]. */
+    var campGain: Float = 1f
+
+    /**
+     * A change by hand to another song while the music plays fades over this, Crossfade on or off (a live Camp's 300 ms,
+     * [SHORT_FADE_MS]); 0 for none with Crossfade off.
+     */
+    var handFadeMs: Long = 0
+
+    /** The next change by hand to another song, within [ONCE_FOR_MS], fades over [ms] instead (a Camp's song coming in over the music played meanwhile). */
+    fun fadeNextChange(ms: Long) = Unit
+
     /** The sleep timer's volume, over both players. */
     override var volume: Float
         get() = master

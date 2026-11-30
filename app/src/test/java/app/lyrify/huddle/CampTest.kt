@@ -3,7 +3,9 @@ package app.lyrify.huddle
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.CampSettings
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -396,6 +398,54 @@ class CampTest {
         // Its player stopped (a record that never came): the saved copy goes on.
         now = 3_000
         assertEquals(lanternCopy, follower.step(state(positionMs = 60_000), SERVER + 3_000, 0, at(stream.path, 62_100, playing = false), copies::get) { _, _ -> null }.play)
+    }
+
+    @Test
+    fun `a catch-up seek dips the music out over 120 ms, lands that much further on, and comes back over 250 ms once it plays`() = runTest {
+        // Owner, 2026-11-30: "natural, smooth"; KJB 4.2 jumped hard.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy)
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        follower.ready()
+        now = 1_200
+        val seek = follower.step(state(positionMs = 60_000), SERVER + 1_200, 0, at(lanternCopy.path, 60_000), copies::get) { _, _ -> null }
+        assertEquals(CampStep(seekTo = 61_200 + 120 + CampFollower.DIP_OUT_MS, dip = true), seek)
+        // The seek goes as the dip ends: its time to play counts from there.
+        now = 1_200 + CampFollower.DIP_OUT_MS + 200
+        follower.ready()
+        assertEquals(seekLead(120, 200), follower.leadMs(CampSeek.IN_SONG))
+
+        val gains = mutableListOf<Pair<Long, Float>>()
+        var moved = -1L
+        val played = CompletableDeferred<Unit>()
+        val start = currentTime
+        val dip = launch { campDip({ gains += currentTime - start to it }, { moved = currentTime - start }) { played.await() } }
+        runCurrent()
+        assertEquals(1f, gains.first().second, 0.01f)
+        advanceTimeBy(CampFollower.DIP_OUT_MS + 1)
+        runCurrent()
+        assertEquals("the seek at the dip's end", CampFollower.DIP_OUT_MS, moved)
+        assertEquals(0f, gains.last().second)
+        assertTrue("down all the way", gains.zipWithNext().all { (a, b) -> b.second <= a.second })
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals("silent till it plays", 0f, gains.last().second)
+        played.complete(Unit)
+        advanceTimeBy(CampFollower.DIP_IN_MS / 2)
+        runCurrent()
+        assertTrue("on its way back", gains.last().second in 0.3f..0.95f)
+        advanceTimeBy(CampFollower.DIP_IN_MS)
+        runCurrent()
+        assertEquals(1f, gains.last().second)
+        assertTrue(dip.isCompleted)
+        // A player that never says it plays: back in after 2 s anyway.
+        gains.clear()
+        launch { campDip({ gains += currentTime to it }, {}) { awaitCancellation() } }
+        advanceTimeBy(CampFollower.DIP_OUT_MS + 2_000 + CampFollower.DIP_IN_MS + 50)
+        runCurrent()
+        assertEquals(1f, gains.last().second)
     }
 
     // The machines, on phones joined by a fake Huddle

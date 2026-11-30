@@ -169,6 +169,7 @@ data class CampStep(
     val next: SongRef? = null,
     val filling: Boolean = false,
     val done: String? = null,
+    val dip: Boolean = false,
 )
 
 /**
@@ -336,6 +337,10 @@ class CampFollower(private val ticks: () -> Long) {
         /** A missing song that comes within this much of its start is joined live. */
         const val LIVE_JOIN_MS: Long = 30_000
 
+        /** A catch-up seek's dip ([campDip]): out over this, its seek then, back in over [DIP_IN_MS] once playing. */
+        const val DIP_OUT_MS: Long = 120
+        const val DIP_IN_MS: Long = 250
+
         /** No drift is corrected within this much of a seek's playing (doubled for each seek that missed). */
         const val SETTLE_MS: Long = 1_000
 
@@ -355,6 +360,9 @@ class CampFollower(private val ticks: () -> Long) {
         private const val FADE_MS: Long = 1_000
     }
 }
+
+/** A catch-up seek heard as a dip ([CampStep.dip]): [gain] down, the [move], [gain] back up once [played]. */
+suspend fun campDip(gain: (Float) -> Unit, move: () -> Unit, played: suspend () -> Unit) = move()
 
 // The machines (spec 2.1, Amendments 1 and 2)
 

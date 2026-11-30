@@ -85,6 +85,86 @@ class CrossfadeEngineTest {
         assertTrue(rig.engine.isPlaying)
     }
 
+    // A live Camp (camp-sync-audit.md, smooth corrections)
+
+    @Test
+    fun `a live Camp's gain lowers the music over the sleep timer's volume, never in its place`() = runTest {
+        for (seconds in listOf(0, 6)) {
+            val rig = FadeRig(this, crossfadeSeconds = seconds)
+            rig.run(1_000)
+            val playing = rig.made(0)
+            rig.engine.volume = 0.5f
+            rig.engine.campGain = 0.2f
+            assertEquals("Crossfade $seconds", 0.1f, playing.volume, 0.001f)
+            assertEquals("the sleep timer's volume stays its own", 0.5f, rig.engine.volume)
+            rig.engine.campGain = 1f
+            assertEquals(0.5f, playing.volume, 0.001f)
+            rig.engine.volume = 1f
+            assertEquals(1f, playing.volume, 0.001f)
+        }
+    }
+
+    @Test
+    fun `in a live Camp a Next by hand fades over 300 ms with Crossfade off, the song coming in taking the queue and the focus`() = runTest {
+        val rig = FadeRig(this, crossfadeSeconds = 0)
+        rig.engine.handFadeMs = SHORT_FADE_MS
+        rig.run(10_000)
+        val first = rig.made(0)
+        rig.engine.seek(0, 20_000)
+        assertEquals("a seek in the song is a seek", 1, rig.slots.size)
+        rig.engine.seek(1, 0)
+        val (out, coming) = rig.two(rig.live)
+        assertEquals(first, out)
+        assertEquals("the one player holds the whole queue, as with Crossfade off", rig.uids, coming.loaded)
+        assertEquals(1, rig.engine.index)
+        assertFalse(out.focusHandled)
+        assertTrue(coming.focusHandled)
+        assertFalse(rig.focus.handled)
+        rig.run(150)
+        assertEquals(fadeOutGain(0.5f), out.volume, 0.05f)
+        rig.run(FakeSlot.BUFFER_MS + SHORT_FADE_MS + 50)
+        assertTrue(out.released)
+        assertEquals(listOf(coming), rig.live)
+        assertEquals(1f, coming.volume, 0f)
+        assertEquals(listOf(rig.start(0), rig.start(1)), rig.heard.starts)
+        // Paused, a Next is a plain move; out of a Camp, a cut as before.
+        rig.engine.setPlayWhenReady(false)
+        rig.engine.seek(2, 0)
+        rig.engine.setPlayWhenReady(true)
+        rig.run(1_000)
+        rig.engine.handFadeMs = 0
+        rig.engine.seek(3, 0)
+        assertEquals(listOf(coming), rig.live)
+    }
+
+    @Test
+    fun `in a live Camp the Camp's song comes in over the music played meanwhile with the fade asked for, once and only soon after`() = runTest {
+        val rig = FadeRig(this, crossfadeSeconds = 0)
+        rig.engine.handFadeMs = SHORT_FADE_MS
+        rig.run(10_000)
+        rig.engine.fadeNextChange(3_000)
+        // Another queue (the Camp's) loads while the member's own music plays.
+        val camp = rig.uids.reversed().map { Projected(it, rig.songOf(it)) }
+        rig.engine.load(camp, 0, 30_000)
+        val (own, coming) = rig.two(rig.live)
+        assertEquals(camp.map { it.uid }, coming.loaded)
+        rig.run(1_500)
+        assertEquals("half way through the 3 s fade", fadeOutGain(0.5f), own.volume, 0.05f)
+        rig.run(1_600)
+        assertTrue(own.released)
+        // Asked once: the next change fades over the short fade.
+        rig.engine.seek(1, 0)
+        val (_, next) = rig.two(rig.live)
+        rig.run(FakeSlot.BUFFER_MS + SHORT_FADE_MS + 50)
+        assertEquals(listOf(next), rig.live)
+        // Asked, and no song changes within 2 s: it lapses.
+        rig.engine.fadeNextChange(3_000)
+        rig.run(2_500)
+        rig.engine.seek(2, 0)
+        rig.run(FakeSlot.BUFFER_MS + SHORT_FADE_MS + 50)
+        assertEquals(1, rig.live.size)
+    }
+
     // Natural changes
 
     @Test
