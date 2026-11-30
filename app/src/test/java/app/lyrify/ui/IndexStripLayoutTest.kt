@@ -779,6 +779,45 @@ class IndexStripLayoutTest {
     }
 
     @Test
+    fun aDragOnTheThumbGoesOnWhileThePageReadsItsNextPlays() {
+        // 150 plays, two pages: a drag far enough down reads the next page while the finger is still on the thumb.
+        val now = System.currentTimeMillis()
+        history(plays = (1..150).map { FriendPlay(juniper.id, now - it * 2 * DAY_MS, CardSong("Made-up play %03d".format(it), "Made-up artist", null, 200_000)) })
+        backEdges(32.dp)
+        compose.setContent { Shell { HuddleHistoryPage(Page.HuddlePlays(juniper.id)) } }
+        awaitRow("Made-up play 001")
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            moveBy(Offset(0f, -40.dp.toPx()))
+            advanceEventTime(300)
+            up()
+        }
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithContentDescription(handleWords).performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 300.dp.toPx()))
+        }
+        // The next page is read meanwhile (off the main thread).
+        repeat(10) {
+            compose.mainClock.advanceTimeBy(200)
+            Thread.sleep(100)
+        }
+        compose.onRoot().performTouchInput { moveBy(Offset(0f, 10.dp.toPx())) }
+        compose.mainClock.advanceTimeBy(300)
+        // Still held: the bubble says where the list is.
+        val says = compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        assertEquals("the bubble", 1, compose.onAllNodesWithText(says).fetchSemanticsNodes().size)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        // The next page was read under the finger.
+        compose.waitUntil(5_000) {
+            jump(1f)
+            compose.onAllNodesWithContentDescription("Made-up play 1", substring = true).fetchSemanticsNodes().any { "Made-up play 14" in it.config[SemanticsProperties.ContentDescription].joinToString() }
+        }
+    }
+
+    @Test
     fun aShortHistoryHasNoThumb() {
         history(cards = (1..5).map { card(it, juniper.id, sent = it % 2 == 1) })
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
