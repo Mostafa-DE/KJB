@@ -35,7 +35,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -48,6 +47,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * A Camp in the player (spec 2.7, lane A3; the machines are huddle/Camp.kt's). While a Camp is live the player plays
@@ -195,7 +195,8 @@ class CampPart : ServicePart, CampPlayer {
                             _following.value = false
                         }
                         wasOnCamp = source != null && core.book.value.current?.from(source) == true
-                        delay(CampFollower.STEP_MS)
+                        // The next step, or at once when the Camp's state changes (a host's state, a member's own control).
+                        withTimeoutOrNull(CampFollower.STEP_MS) { camp.view.first { it.state != view.state } }
                     }
                 } finally {
                     // The Camp over, or the player stopping, mid-dip.

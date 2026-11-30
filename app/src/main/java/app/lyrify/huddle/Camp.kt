@@ -463,6 +463,12 @@ data class CampView(
 }
 
 /**
+ * Whether a member of [state]'s Camp may play, pause, skip and seek it for everyone (its CONTROL): today while everyone
+ * controls. The one place that says so, for the Camp and its screen.
+ */
+fun campControls(state: Message.CampState?): Boolean = state?.control == CampControl.EVERYONE
+
+/**
  * What a host's player plays now, as its Camp's state tells it: the song and its hash, its place, and the next songs;
  * [readMs], when its place was read, on the phone's clock since boot (the Camp's [Camp.serverNow] runs on it), null when
  * not known; [buffering], its player waits for the song's data (a song still arriving).
@@ -600,6 +606,9 @@ class Camp(
     private var hold: Job? = null
     private var live: Job? = null
 
+    /** Fresh clock samples under way ([resample]). */
+    private var resampling: Job? = null
+
     /** A state waiting its [COALESCE_MS] or on its way, and a change since the last one was made ([changed]). */
     private var pending: Job? = null
     private var again = false
@@ -617,6 +626,14 @@ class Camp(
     private var seq = 0L
     private var pausedAll = false
     private var askedAt = 0L
+
+    /**
+     * A member's own control shown at once (E, [guess]): the host's last real state while the Camp's view shows the change
+     * guessed from it, when (server's clock) it was made, and its roll back after [GUESS_MS].
+     */
+    private var real: Message.CampState? = null
+    private var guessedAt = 0L
+    private var guessing: Job? = null
 
     /** The host's state when it went away: its player's song is its first. */
     private var awayFrom: Message.CampState? = null
@@ -880,12 +897,70 @@ class Camp(
         return link.post(v.hostId ?: return false) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.ADD, song = added.song, hash = added.hash) } != null
     }
 
-    /** A control on the Camp's player: the host's own; a member's goes to the host while everyone controls. */
+    /**
+     * A control on the Camp's player: the host's own, at once; a member's goes to the host while it may control
+     * ([campControls]), and shows (and plays) at once as the host will make it ([guess]).
+     */
     suspend fun control(action: CampAction, positionMs: Long? = null) {
         val v = _view.value
         if (v.phase == CampPhase.HOSTING) return apply(action, positionMs)
-        if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT || v.state?.control != CampControl.EVERYONE) return
-        link.post(v.hostId ?: return) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.CONTROL, action = action, positionMs = positionMs) }
+        if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT || !campControls(v.state)) return
+        val host = v.hostId ?: return
+        guess(action, positionMs)
+        if (link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.CONTROL, action = action, positionMs = positionMs) } == null) lock.withLock { rollBack() }
+    }
+
+    /**
+     * The Camp's view shows a member's [action] at once (4.3, E): the timeline as the host will make it, keeping the host's
+     * seq so its next state is taken. A Previous within a song's first [PREVIOUS_RESTARTS_MS] goes to a song this phone does
+     * not know: none then. The next real state the host sent after it ([heard]) takes over; none in [GUESS_MS] (refused or
+     * lost), the real one shows again, through the usual short fade.
+     */
+    private suspend fun guess(action: CampAction, positionMs: Long?) = lock.withLock {
+        val shown = _view.value.state ?: return@withLock
+        val serverNow = serverNow() ?: return@withLock
+        val now = shown.rebased(serverNow).takeIf { it.song != null } ?: return@withLock
+        val guess = when (action) {
+            CampAction.PLAY -> now.copy(playing = true)
+            CampAction.PAUSE -> now.copy(playing = false)
+            CampAction.NEXT -> now.next.firstOrNull()?.let { now.copy(song = it.song, hash = it.hash, fileId = null, positionMs = 0, next = now.next.drop(1)) }
+            CampAction.PREVIOUS -> now.takeIf { it.positionMs > PREVIOUS_RESTARTS_MS }?.copy(positionMs = 0)
+            CampAction.SEEK -> positionMs?.let { now.copy(positionMs = it) }
+        } ?: return@withLock
+        if (real == null) real = shown
+        guessedAt = serverNow
+        _view.update { it.copy(state = guess.copy(seq = shown.seq)) }
+        guessing?.cancel()
+        guessing = scope.launch {
+            delay(GUESS_MS)
+            lock.withLock { rollBack() }
+        }
+    }
+
+    /** A guess no state came for: the host's real state shows again. Under [lock]. */
+    private fun rollBack() {
+        guessing?.cancel()
+        guessing = null
+        val back = real ?: return
+        real = null
+        _view.update { it.copy(state = back) }
+    }
+
+    /**
+     * What a member shows for the host's [state] while a guess shows: the state, once it has the guess (same song, playing
+     * or not, within [GUESS_NEAR_MS]) or the host sent it [GUESS_ANSWER_MS] after the guess (its answer, whatever it says);
+     * else, an older state still on its way, the guess, with that state's seq. Under [lock].
+     */
+    private fun shown(state: Message.CampState, guess: Message.CampState): Message.CampState {
+        val serverNow = serverNow() ?: state.serverMs
+        val (said, guessed) = campPlace(state, serverNow) to campPlace(guess, serverNow)
+        val same = state.playing == guess.playing && said?.hash == guessed?.hash && abs((said?.positionMs ?: 0) - (guessed?.positionMs ?: 0)) <= GUESS_NEAR_MS
+        if (!same && state.serverMs < guessedAt + GUESS_ANSWER_MS) {
+            real = state
+            return guess.copy(seq = state.seq)
+        }
+        rollBack()
+        return state
     }
 
     /** "Pause for everyone": the timeline stops at its place (a member's goes to the host while everyone controls). */
@@ -979,9 +1054,10 @@ class Camp(
                 return
             }
             lastHeard = nowMs()
-            if (v.state?.playing == false && state.playing) resample()
+            if ((real ?: v.state)?.playing == false && state.playing) resample()
             val phase = if (v.phase == CampPhase.JOINING && clock.settled) CampPhase.LISTENING else v.phase
-            _view.update { it.copy(phase = phase, state = state, hostId = friend.id, hostName = friend.shownName, waiting = false, hostAway = it.hostAway && v.hostId == friend.id) }
+            val shown = if (real != null && v.state != null) shown(state, v.state) else state
+            _view.update { it.copy(phase = phase, state = shown, hostId = friend.id, hostName = friend.shownName, waiting = false, hostAway = it.hostAway && v.hostId == friend.id) }
             if (v.hostId != friend.id) _said.tryEmit(CampSaid.HostingNow(friend.shownName))
         }
         resolve()
@@ -1195,6 +1271,7 @@ class Camp(
     private suspend fun takeOver() {
         val huddle = link.huddle()
         val oldHost = lock.withLock {
+            rollBack()
             val v = _view.value
             val base = v.state ?: return
             if (v.phase !in MEMBER) return
@@ -1377,8 +1454,9 @@ class Camp(
      * moved to another network, or slept. Under [lock], while live.
      */
     private fun resample() {
-        val live = live ?: return
-        scope.launch(live) {
+        if (live == null) return
+        resampling?.cancel()
+        resampling = scope.launch {
             repeat(LATER_SAMPLES) {
                 sample()
                 delay(SAMPLE_GAP_MS)
@@ -1388,6 +1466,9 @@ class Camp(
 
     /** No longer live: the live link let go, the timers stopped, nothing playing on for a Camp song and no host away. Under [lock]. */
     private fun stop() {
+        rollBack()
+        resampling?.cancel()
+        resampling = null
         _view.update { it.copy(filling = false, hostAway = false) }
         hold?.cancel()
         hold = null
@@ -1419,6 +1500,16 @@ class Camp(
     private fun nowMs(): Long = ticks() / 1_000_000
 
     companion object {
+        /**
+         * A member's control shown at once ([guess]) rolls back after this without a state; a state the host sent this
+         * long after it is its answer; one this near (same song, playing or not) has it. A Previous this far into a song
+         * starts it again.
+         */
+        const val GUESS_MS: Long = 2_500
+        private const val GUESS_ANSWER_MS: Long = 1_000
+        private const val GUESS_NEAR_MS: Long = 2_000
+        private const val PREVIOUS_RESTARTS_MS: Long = 3_000
+
         /** A state goes this long after the change that started it, with the changes since. */
         const val COALESCE_MS: Long = 150
 

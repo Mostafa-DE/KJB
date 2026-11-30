@@ -77,6 +77,7 @@ import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
+import app.lyrify.huddle.campControls
 import app.lyrify.huddle.campPlace
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUi
@@ -225,7 +226,7 @@ enum class CampTap { PLAYER, CAMP, ASK }
 
 fun campTap(view: CampView): CampTap = when {
     view.phase == CampPhase.HOSTING -> if (view.ownQueue && view.away == null) CampTap.PLAYER else CampTap.CAMP
-    view.state?.control == CampControl.EVERYONE -> CampTap.CAMP
+    campControls(view.state) -> CampTap.CAMP
     else -> CampTap.ASK
 }
 
