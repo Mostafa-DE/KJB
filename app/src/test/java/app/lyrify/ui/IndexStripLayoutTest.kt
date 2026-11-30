@@ -23,9 +23,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -34,12 +39,27 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import app.lyrify.R
 import app.lyrify.data.LedgerState
+import app.lyrify.huddle.Card
+import app.lyrify.huddle.CardKind
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.Friend
+import app.lyrify.huddle.FriendPlay
+import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddleLog
+import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.HuddleStorage
+import app.lyrify.huddle.KeptCard
+import app.lyrify.huddle.Received
+import app.lyrify.huddle.Sent
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
@@ -50,8 +70,10 @@ import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -60,8 +82,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.YearMonth
+import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 /**
  * The index strip as a phone with gesture navigation lays it out and touches reach it (fx1 and fx2, the owner's 4.2 r1
@@ -659,6 +685,279 @@ class IndexStripLayoutTest {
         compose.mainClock.autoAdvance = true
     }
 
+    @Test
+    fun youAndAFriendHasTheDateThumbAndADragOnItSaysAndLandsOnEachMonth() {
+        // 60 cards, one a month back from Nov 2026, yours and theirs in turn: a list by date, so the thumb and not the strip.
+        history(cards = (1..60).map { card(it, juniper.id, sent = it % 2 == 1) })
+        backEdges(32.dp)
+        compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
+        awaitRow("Made-up note 001")
+        assertEquals("the thumb", 1, compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().size)
+        assertEquals("no strip", 0, compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().size)
+
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            moveBy(Offset(0f, -40.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithContentDescription(handleWords).performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 2.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Nov 2026").assertExists()
+        // Down to the end: the oldest card shows, and the bubble says the month of the card at the top.
+        compose.onRoot().performTouchInput { moveBy(Offset(0f, 2_000.dp.toPx())) }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Made-up note 060", substring = true).assertExists()
+        assertSaysTheTopRow("Made-up note", 1f) { cardMonth(it) }
+        compose.onNodeWithText(compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.StateDescription]).assertExists()
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+
+        // TalkBack's slider lands where it says too, anywhere on the way.
+        listOf(0.5f, 0.2f, 0.8f, 0f).forEach { at ->
+            jump(at)
+            assertSaysTheTopRow("Made-up note", at) { cardMonth(it) }
+        }
+        compose.onNodeWithText("Made-up note 001", substring = true).assertExists()
+    }
+
+    @Test
+    fun sentToYouHasTheDateThumbOverTheCardsItShowsAndItsWordsFollowTheTopCard() {
+        // Two friends' cards, one a month back each, and six of someone who is no friend any more, which the page leaves out.
+        val cards = (1..60).map { card(it, if (it % 2 == 0) juniper.id else rook.id) }
+        history(cards = cards + (55..60).map { Received("az1-gone-$it", "az1-gone", monthAt(it) + 1_000, Card(CardKind.SONG, listOf(made), note = "Gone made-up note $it")) })
+        backEdges(32.dp)
+        compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
+        awaitRow("Made-up note 001")
+        assertEquals("the thumb", 1, compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().size)
+        assertEquals("no strip", 0, compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().size)
+        listOf(0.5f, 0.3f, 0.9f, 1f).forEach { at ->
+            jump(at)
+            assertSaysTheTopRow("Made-up note", at) { cardMonth(it) }
+        }
+        // The page reads 60 cards at a time, the six left out among them: the thumb reaches the cards read so far, and near
+        // their end the next page is read; a flick goes on to the oldest.
+        compose.waitUntil(5_000) {
+            jump(1f)
+            compose.onRoot().performTouchInput { swipeUp() }
+            compose.waitForIdle()
+            compose.onAllNodesWithText("Made-up note 060", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertSaysTheTopRow("Made-up note", 1f) { cardMonth(it) }
+    }
+
+    @Test
+    fun whatAFriendPlayedHasTheDateThumbFromTheTopAndItsWordsFollowTheTopPlay() {
+        // A play every 6 days for a year, each under its day's heading.
+        val now = System.currentTimeMillis()
+        history(plays = (1..60).map { FriendPlay(juniper.id, now - it * 6 * DAY_MS, CardSong("Made-up play %03d".format(it), "Made-up artist", null, 200_000)) })
+        backEdges(32.dp)
+        compose.setContent { Shell { HuddleHistoryPage(Page.HuddlePlays(juniper.id)) } }
+        awaitRow("Made-up play 001")
+        assertEquals("the thumb", 1, compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().size)
+        assertEquals("no strip", 0, compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().size)
+        // Its rows start at the top, under their headings: a finger on the list there shows it.
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            repeat(4) { moveBy(Offset(0f, -20.dp.toPx())) }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals(1, exclusions().size)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(5_000)
+        compose.mainClock.autoAdvance = true
+        listOf(0.5f, 0.25f, 0.75f, 1f).forEach { at ->
+            jump(at)
+            assertSaysTheTopRow("Made-up play", at) { YearMonth.from(Instant.ofEpochMilli(now - it * 6 * DAY_MS).atZone(ZoneId.systemDefault())).format(MONTH) }
+        }
+    }
+
+    @Test
+    fun aDragOnTheThumbGoesOnWhileThePageReadsItsNextPlays() {
+        // 150 plays, two pages: a drag far enough down reads the next page while the finger is still on the thumb.
+        val now = System.currentTimeMillis()
+        history(plays = (1..150).map { FriendPlay(juniper.id, now - it * 2 * DAY_MS, CardSong("Made-up play %03d".format(it), "Made-up artist", null, 200_000)) })
+        backEdges(32.dp)
+        compose.setContent { Shell { HuddleHistoryPage(Page.HuddlePlays(juniper.id)) } }
+        awaitRow("Made-up play 001")
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            moveBy(Offset(0f, -40.dp.toPx()))
+            advanceEventTime(300)
+            up()
+        }
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithContentDescription(handleWords).performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 300.dp.toPx()))
+        }
+        // The next page is read meanwhile, off the main thread: with the same row at the top, the list is longer, so the
+        // thumb is less far along its way.
+        val before = thumbAt()
+        repeat(20) {
+            if (thumbAt() > before * 0.7f) {
+                compose.mainClock.advanceTimeBy(200)
+                Thread.sleep(100)
+            }
+        }
+        assertTrue("the thumb at ${thumbAt()}, before the next page at $before", thumbAt() < before * 0.7f)
+        compose.onRoot().performTouchInput { moveBy(Offset(0f, 10.dp.toPx())) }
+        compose.mainClock.advanceTimeBy(300)
+        // Still held through it: the bubble says where the list is.
+        val says = compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        assertEquals("the bubble", 1, compose.onAllNodesWithText(says).fetchSemanticsNodes().size)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+    }
+
+    /** How far along its way the thumb is, 0 to 1, as TalkBack has it. */
+    private fun thumbAt(): Float = compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+
+    @Test
+    fun aShortHistoryHasNoThumb() {
+        history(cards = (1..5).map { card(it, juniper.id, sent = it % 2 == 1) })
+        compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
+        awaitRow("Made-up note 005")
+        assertEquals(0, compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun yourCardsAtTheEdgeOpenFromWhereTheThumbSitsOnceItHasFadedOut() {
+        // Yours sit at the end, under the thumb's lane: a tap there opens the card once it is gone.
+        history(cards = (1..60).map { card(it, juniper.id, sent = true) })
+        backEdges(32.dp)
+        compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
+        awaitRow("Made-up note 001")
+        assertEquals(emptyList<Rect>(), exclusions())
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            moveBy(Offset(0f, -40.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(300)
+        val thumb = compose.onNodeWithContentDescription(handleWords).getBoundsInRoot()
+        assertEquals(1, exclusions().size)
+        // 1.5 s after the list stops it fades, then takes no touch and keeps no part of Back's edge.
+        compose.mainClock.advanceTimeBy(1_500 + 280 + 200)
+        compose.mainClock.autoAdvance = true
+        assertEquals(emptyList<Rect>(), exclusions())
+        val card = compose.onNodeWithText("Made-up note 001", substring = true).getBoundsInRoot()
+        assertTrue("$card under $thumb", card.right > thumb.left && card.top < thumb.bottom && card.bottom > thumb.top)
+        val y = (maxOf(card.top, thumb.top) + minOf(card.bottom, thumb.bottom)) / 2
+        compose.onRoot().performTouchInput { click(Offset((card.right - 4.dp).toPx(), y.toPx())) }
+        awaitOpened("Made-up note 001")
+    }
+
+    @Test
+    fun whileTheThumbShowsYourCardBesideItStillOpens() {
+        history(cards = (1..60).map { card(it, juniper.id, sent = true) })
+        backEdges(32.dp)
+        compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
+        awaitRow("Made-up note 001")
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.6f))
+            moveBy(Offset(0f, -40.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(300)
+        assertEquals(1, exclusions().size)
+        // Shown, it takes no more than its thumb: the card's part beside it opens the card.
+        val thumb = compose.onNodeWithContentDescription(handleWords).getBoundsInRoot()
+        val card = compose.onNodeWithText("Made-up note 001", substring = true).getBoundsInRoot()
+        assertTrue("$card under $thumb", card.right > thumb.left && card.top < thumb.bottom && card.bottom > thumb.top)
+        val y = (maxOf(card.top, thumb.top) + minOf(card.bottom, thumb.bottom)) / 2
+        compose.onRoot().performTouchInput { click(Offset((thumb.left - 6.dp).toPx(), y.toPx())) }
+        compose.mainClock.advanceTimeBy(300)
+        compose.mainClock.autoAdvance = true
+        awaitOpened("Made-up note 001")
+    }
+
+    /** Two made-up friends, whose cards and plays the Huddle tests keep in the history; both let go after each ([forget]). */
+    private val juniper = Friend("az1-juniper", "Made-up Juniper", "out-j", "in-j", "ok", "ik", "join-j", addedAt = 1)
+    private val rook = Friend("az1-rook", "Made-up Rook", "out-r", "in-r", "ok", "ik", "join-r", addedAt = 1)
+    private val made = CardSong("Made-up song", "Made-up artist", "Made up", 200_000)
+
+    /** Huddle's state before a test made its friends, put back after it. */
+    private var before: HuddleState? = null
+
+    /** The card [n] months back from Nov 2026 (n 1 is Nov 2026), sent by you or by [friend], with its number in its note. */
+    private fun card(n: Int, friend: String, sent: Boolean = false): KeptCard {
+        val card = Card(CardKind.SONG, listOf(made), note = "Made-up note %03d".format(n))
+        return if (sent) Sent("az1-$n", friend, monthAt(n), card) else Received("az1-$n", friend, monthAt(n), card)
+    }
+
+    /** Noon UTC on the 15th of the month [n] - 1 months before Nov 2026: the same month on every phone's clock. */
+    private fun monthAt(n: Int): Long = YearMonth.of(2026, 11).minusMonths(n - 1L).atDay(15).atTime(12, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+
+    private fun cardMonth(n: Int): String = YearMonth.of(2026, 11).minusMonths(n - 1L).format(MONTH)
+
+    private fun huddleField(name: String): Any = Huddle::class.java.getDeclaredField(name).apply { isAccessible = true }.get(HuddleGraph.huddle(compose.activity))
+
+    /** [cards] and [plays] in Huddle's history, with you as Made-up Wren and the two friends. */
+    private fun history(cards: List<KeptCard> = emptyList(), plays: List<FriendPlay> = emptyList()) = runBlocking {
+        val storage = huddleField("storage") as HuddleStorage
+        before = storage.state.first()
+        assertTrue(storage.change { it.copy(name = "Made-up Wren", friends = listOf(juniper, rook)) })
+        assertTrue((huddleField("history") as HuddleLog).keep(cards, plays, 0))
+    }
+
+    @After
+    fun forget() {
+        val kept = before ?: return
+        runBlocking {
+            assertTrue((huddleField("storage") as HuddleStorage).change { kept })
+            val log = huddleField("history") as HuddleLog
+            listOf(juniper.id, rook.id, "az1-gone").forEach { assertTrue(it, log.forget(it)) }
+        }
+    }
+
+    /** Where the list's first row starts, under the page's top bar, before it moves: the top of its rows ([awaitRow]). */
+    private var listTop = 0f
+
+    /** Waits for the page to read its rows, [row] the first of them. */
+    private fun awaitRow(row: String) {
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(row, substring = true) or hasContentDescription(row, substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        listTop = compose.onAllNodes(hasText(row, substring = true) or hasContentDescription(row, substring = true)).onFirst().getBoundsInRoot().top.value
+    }
+
+    /** The card whose note is [note] opened: its sheet says the note under the postcard's. */
+    private fun awaitOpened(note: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(note, substring = true).fetchSemanticsNodes().size == 2 }
+
+    /** TalkBack moves the thumb to [at] of its way. */
+    private fun jump(at: Float) {
+        compose.onNodeWithContentDescription(handleWords).performSemanticsAction(SemanticsActions.SetProgress) { it(at) }
+        compose.waitForIdle()
+    }
+
+    /**
+     * The thumb says the month of the list's top row, as Library's does: the first row of [prefix] and a number that reaches
+     * below the top of the rows (under the top bar, [listTop]), or the one before, while only its margin or heading is there;
+     * [month] of that number.
+     */
+    private fun assertSaysTheTopRow(prefix: String, at: Float, month: (Int) -> String) {
+        val says = compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        val number = Regex("$prefix (\\d+)")
+        val top = compose.onAllNodes(hasText(prefix, substring = true) or hasContentDescription(prefix, substring = true)).fetchSemanticsNodes()
+            .filter { it.boundsInRoot.bottom > listTop * compose.activity.resources.displayMetrics.density }
+            .minBy { it.boundsInRoot.top }
+            .let { node -> (node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()).firstNotNullOf { number.find(it) } }
+            .groupValues[1].toInt()
+        assertTrue("at $at: says $says, row $top is ${month(top)}", says == month(top) || says == month(top - 1))
+    }
+
     /** How many pixels inside [bounds] (dp) differ from the list's plain background beside them: 0 when nothing is drawn there. */
     private fun ink(bounds: DpRect): Int {
         val image = compose.onRoot().captureToImage().asAndroidBitmap()
@@ -744,5 +1043,7 @@ class IndexStripLayoutTest {
 
     private companion object {
         const val TILES = "tiles"
+        const val DAY_MS = 86_400_000L
+        val MONTH: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy")
     }
 }
