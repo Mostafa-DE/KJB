@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasText
@@ -38,6 +39,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performScrollTo
+import app.lyrify.huddle.FileSeal
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.IncomingFile
@@ -670,6 +672,28 @@ class CampPlayerLayoutTest {
             queuePane().assertExists().performSemanticsAction(SemanticsActions.Dismiss)
             compose.waitForIdle()
         }
+    }
+
+    @Test
+    fun theGettingBarSaysWhichSongComesFromWhomWholeOnceAndShowsHowMuchCame() {
+        // Owner, 2026-11-30: music plays on while the Camp's song comes, with clear words that KJB is getting it.
+        camp(member.copy(state = state.copy(serverMs = System.currentTimeMillis(), autoSend = true), filling = true))
+        val file = SongFile("h-lantern", "mp3", "file-9", "huddle.example", 62L * FileSeal.RECORD_BYTES, parts = 4, expiresAt = Long.MAX_VALUE, key = "key", token = "token")
+        incoming(mapOf("file-9" to IncomingFile("file-9", null, lantern, file, FileStage.RECEIVING, got = 31)))
+        compose.setContent { Shell(1.5f) { Box(Modifier.width(360.dp)) { CampBars() } } }
+        compose.waitForIdle()
+        val words = compose.activity.getString(R.string.camp_getting, lantern.title, "Kit")
+        val text = compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode()
+        val results = mutableListOf<TextLayoutResult>()
+        text.config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+        assertTrue("\"$words\" whole at 360 dp, font 1.5", (0 until results.single().lineCount).none { results.single().isLineEllipsized(it) })
+        // TalkBack says it once, as it comes: a polite live region on words that stay as more of the song comes.
+        assertEquals(LiveRegionMode.Polite, text.config[SemanticsProperties.LiveRegion])
+        val bar = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true)
+        assertEquals(0.5f, bar.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current, 0.01f)
+        incoming(mapOf("file-9" to IncomingFile("file-9", null, lantern, file, FileStage.RECEIVING, got = 50)))
+        compose.onNodeWithText(words, useUnmergedTree = true).assertExists()
+        assertEquals(50f / 62, bar.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current, 0.01f)
     }
 
     @Test

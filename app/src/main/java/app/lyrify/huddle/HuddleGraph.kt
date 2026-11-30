@@ -145,8 +145,9 @@ object HuddleGraph {
     @Synchronized
     fun huddle(context: Context): Huddle = huddle ?: run {
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
-        val server = HuddleClient(BuildConfig.HUDDLE_HOST, USER_AGENT, log = log)
-        val socket = HuddleSocket("wss://${BuildConfig.HUDDLE_HOST}/ws", USER_AGENT, scope, log)
+        // The server's clock is sampled on the clock since boot, which runs on in deep sleep (a Camp reads it there, camp-sync-audit.md 2).
+        val server = HuddleClient(BuildConfig.HUDDLE_HOST, USER_AGENT, log = log, ticks = SystemClock::elapsedRealtimeNanos)
+        val socket = HuddleSocket("wss://${BuildConfig.HUDDLE_HOST}/ws", USER_AGENT, scope, log, ticks = SystemClock::elapsedRealtimeNanos)
         context.applicationContext.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) = socket.networkChanged()
