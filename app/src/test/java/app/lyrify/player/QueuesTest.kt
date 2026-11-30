@@ -479,6 +479,46 @@ class QueuesTest {
     }
 
     @Test
+    fun `Undo after the song that followed it was dragged to the top puts the song back after the one before it`() {
+        val book = playing(0)
+        val removed = book.remove(book.currentId!!, book.current!!.items[4].uid)!!
+        val dragged = removed.book.move(removed.queueId, 4, 0)
+        val back = dragged.putBack(removed.queueId, removed.item, removed.at, removed.order)
+        assertEquals(listOf("Harbour Glass 6") + (1..5).map { "Harbour Glass $it" }, paths(back.current))
+        assertEquals("Harbour Glass 1", currentName(back))
+    }
+
+    @Test
+    fun `Undo of the last song after its Play next song started puts it back after that song, which plays on`() {
+        val book = playing(4)
+        val removed = book.remove(book.currentId!!, book.current!!.items[5].uid)!!
+        val next = removed.book.playNext(listOf(folder[0]), picked, now = 2)!!.book
+        val started = next.at(next.current!!.items.last().uid, now = 3)
+        val back = started.putBack(removed.queueId, removed.item, removed.at, removed.order)
+        assertEquals((1..5).map { "Harbour Glass $it" } + listOf("Rips 1", "Harbour Glass 6"), paths(back.current))
+        assertEquals("Rips 1", currentName(back))
+    }
+
+    @Test
+    fun `Undo of the last song puts it back after the mood's songs that came in after the song playing`() {
+        val book = playing(4).moodOn()
+        val removed = book.remove(book.currentId!!, book.current!!.items[5].uid)!!
+        val fed = removed.book.moodAhead(removed.queueId, listOf(song("Glass Steps")), keep = 0)
+        val back = fed.putBack(removed.queueId, removed.item, removed.at, removed.order)
+        assertEquals((1..5).map { "Harbour Glass $it" } + listOf("Glass Steps", "Harbour Glass 6"), paths(back.current))
+    }
+
+    @Test
+    fun `Undo after the song was played next or added again leaves it there once`() {
+        val book = playing(0)
+        val removed = book.remove(book.currentId!!, book.current!!.items[3].uid)!!
+        val next = removed.book.playNext(listOf(album[3]), picked, now = 2)!!.book
+        assertEquals(paths(next.current), paths(next.putBack(removed.queueId, removed.item, removed.at, removed.order).current))
+        val added = removed.book.addToCurrent(listOf(album[3]), picked, now = 2)!!.book
+        assertEquals(paths(added.current), paths(added.putBack(removed.queueId, removed.item, removed.at, removed.order).current))
+    }
+
+    @Test
     fun `removing the last song takes the queue with it`() {
         val book = QueueBook().play(listOf(folder[0]), 0, folderSource, now = 1).book
         val removed = book.remove(book.currentId!!, book.current!!.items.single().uid)!!
