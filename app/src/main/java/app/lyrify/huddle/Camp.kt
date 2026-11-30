@@ -433,8 +433,8 @@ sealed interface CampSaid {
  * [waiting] for a host gone quiet ("Waiting for <host>"), a [weak] connection, a member [asking] to skip (the host), this
  * phone's [copies] of the Camp's songs by hash, its other versions of them ([duplicates], spec 2.6), and whether the
  * Camp follows this host's own queue ([ownQueue]) or a handed-over timeline. A member sees the host away for a while
- * ([hostAway], its own Pause or music), and its own player [filling] in for a song that cannot arrive ("Filling in.
- * You'll rejoin Camp at the next song."). The host knows who added each song a member added ([addedBy], the Camp queue's
+ * ([hostAway], its own Pause or music), and its own player [filling]: other music plays on for the Camp's song, not here
+ * yet ("Getting <song> from <host>", or "Playing your music" when it cannot come). The host knows who added each song a member added ([addedBy], the Camp queue's
  * "Added by": by the song's hash on a handed-over timeline, by the path of the host's copy on its own queue, whatever tags
  * the member's copy has); a member's phone is not told. A member's answer to "Keep this Camp's songs on your phone?" is
  * [keep] (null till it answers, once per join, fx14).
@@ -640,7 +640,7 @@ class Camp(
 
     private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState)
 
-    /** The player fills in for a Camp song that cannot arrive, or no longer does ([CampStep.filling]). */
+    /** Other music plays on for the Camp's song not here yet, or no longer does ([CampStep.filling]). */
     fun filling(on: Boolean) = _view.update { it.copy(filling = on) }
 
     /** The user chose Delete mine or Keep both for their other version of the song of [hash]: it is no longer listed. */
@@ -1379,7 +1379,7 @@ class Camp(
         }
     }
 
-    /** No longer live: the live link let go, the timers stopped, nothing filling in and no host away. Under [lock]. */
+    /** No longer live: the live link let go, the timers stopped, nothing playing on for a Camp song and no host away. Under [lock]. */
     private fun stop() {
         _view.update { it.copy(filling = false, hostAway = false) }
         hold?.cancel()

@@ -331,7 +331,7 @@
     <string name="set_huddle_download">Download songs friends send me</string>
     <string name="set_huddle_download_on">Songs friends send come to your phone at once</string>
     <string name="set_huddle_download_off">Songs friends send wait 3 days for you to download them</string>
-    <!-- Camp (lane A4, KJB 4.2): the Campfire header and the Camp's row in the player, its sheets, the Library card, the Rejoin and Filling in bars (handoff/camp/preview-camp-v1.html, header A, button B). -->
+    <!-- Camp (lane A4, KJB 4.2): the Campfire header and the Camp's row in the player, its sheets, the Library card, the Rejoin and Getting bars (handoff/camp/preview-camp-v1.html, header A, button B). -->
     <string name="camp_start">Start a Camp</string>
     <!-- A friend's "⋯" (fx16): the Camp's start sheet with that friend ticked. -->
     <string name="camp_start_with">Start a Camp with %1$s</string>
@@ -346,7 +346,7 @@
     <string name="camp_sync_waiting">Waiting for %1$s</string>
     <string name="camp_sync_weak">Weak connection, Camp may drift</string>
     <string name="camp_sync_getting">Getting %1$s\'s copy</string>
-    <string name="camp_sync_filling">Filling in</string>
+    <string name="camp_sync_filling">Playing your music</string>
     <!-- fx12: a full phone plays the Camp's song as it comes, and keeps none of it. -->
     <string name="camp_sync_streaming">Not saved, no room</string>
     <string name="camp_you">You</string>
@@ -362,7 +362,7 @@
     <string name="camp_rejoin_line">Camp with %1$s is playing</string>
     <string name="camp_rejoin_yours">Your Camp is playing</string>
     <string name="camp_rejoin">Rejoin</string>
-    <string name="camp_filling">Filling in. You\'ll rejoin Camp at the next song.</string>
+    <string name="camp_filling">Playing your music. You\'ll rejoin Camp at the next song you have.</string>
     <!-- While other music plays on for the Camp's song (4.3): "Getting Paper Lantern from Kit", over how much of it came. -->
     <string name="camp_getting">Getting %1$s from %2$s</string>
     <string name="camp_back">Back in sync</string>
