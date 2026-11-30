@@ -1149,7 +1149,7 @@ class Huddle(
                 is Message.Play, is Message.Now -> state
                 is Message.Profile -> state.profiled(seen, message, now)
                 is Message.Bye -> state.parted(seen, now)
-                is Message.CampState, is Message.CampSignal -> state
+                is Message.CampState, is Message.CampSignal, is Message.CampReact -> state
             }
         }
         return state.copy(plays = state.plays.filter { now - it.at <= PLAYS_KEPT_MS })

@@ -437,6 +437,11 @@ class Camp(
     private val _said = MutableSharedFlow<CampSaid>(extraBufferCapacity = SAID_BUFFER)
     val said: SharedFlow<CampSaid> = _said.asSharedFlow()
 
+    private val _reactions = MutableSharedFlow<CampReaction>(extraBufferCapacity = SAID_BUFFER)
+    val reactions: SharedFlow<CampReaction> = _reactions.asSharedFlow()
+
+    suspend fun react(emoji: String): Boolean = false
+
     /** The player while it runs ([attach]). */
     @Volatile
     private var player: CampPlayer? = null

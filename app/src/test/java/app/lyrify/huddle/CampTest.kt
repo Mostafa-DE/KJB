@@ -352,14 +352,17 @@ class CampTest {
 
     private inner class Phone(val name: String, val state: HuddleState, val camp: Camp, val player: FakePlayer, val files: FakeFiles, val link: FakeLink) {
         val said = mutableListOf<CampSaid>()
+
+        /** The reactions its Camp screen floats, in order. */
+        val shown = mutableListOf<CampReaction>()
         val view: CampView get() = camp.view.value
     }
 
     private fun friendOf(name: String, level: Int = 2) =
         Friend("f-$name", name, "o-$name", "i-$name", "ok", "ik", "j-$name", addedAt = 1, self = "s-$name", level = level)
 
-    /** Phones that are each other's friends, at level 2 unless named in [old]; [phoneOffsetMs] apart on their monotonic clocks. */
-    private inner class Net(private val scope: TestScope, names: List<String>, old: Set<String> = emptySet()) {
+    /** Phones that are each other's friends, at level 2 unless named in [old] (1) or [newer] (3, KJB 4.3); [phoneOffsetMs] apart on their monotonic clocks. */
+    private inner class Net(private val scope: TestScope, names: List<String>, old: Set<String> = emptySet(), newer: Set<String> = emptySet()) {
         val sent = mutableListOf<Sent>()
 
         /** Each phone's last answer to "Keep this Camp's songs on your phone?" (Keep unless set). */
@@ -368,7 +371,7 @@ class CampTest {
         /** How long the phones slept: their clocks since boot ran on while their monotonic ones stood. */
         var asleepMs = 0L
         val phones: Map<String, Phone> = names.withIndex().associate { (i, name) ->
-            val me = HuddleState(name = name, self = "s-$name", friends = names.filter { it != name }.map { friendOf(it, if (it in old) 1 else 2) })
+            val me = HuddleState(name = name, self = "s-$name", friends = names.filter { it != name }.map { friendOf(it, if (it in old) 1 else if (it in newer) Messages.LYRICS_LEVEL else 2) })
             val ticks = { (scope.currentTime + i * 7_000_000L) * 1_000_000 }
             val files = FakeFiles()
             lateinit var link: FakeLink
@@ -380,7 +383,10 @@ class CampTest {
             val camp = Camp(link, files, scope.backgroundScope, ticks, bootMs = { scope.currentTime + asleepMs }, keeps = { keeps[name] ?: true })
             val player = FakePlayer { scope.currentTime }
             camp.attach(player)
-            name to Phone(name, me, camp, player, files, link).also { phone -> scope.backgroundScope.launch { camp.said.collect { phone.said += it } } }
+            name to Phone(name, me, camp, player, files, link).also { phone ->
+                scope.backgroundScope.launch { camp.said.collect { phone.said += it } }
+                scope.backgroundScope.launch { camp.reactions.collect { phone.shown += it } }
+            }
         }
 
         init {
@@ -398,8 +404,8 @@ class CampTest {
     private val playing = CampNow(lantern, "h-lantern", 60_000, true, listOf(CampSong(bell, "h-bell"), CampSong(ferry, "h-ferry")))
 
     /** Wren hosts for [members] (each joined), Kit and Aya listen; the clock samples taken. */
-    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "aya"), settings: CampSettings = CampSettings()): Net {
-        val net = Net(this, listOf("wren") + members + listOfNotNull("rook".takeIf { "rook" !in members }))
+    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "aya"), settings: CampSettings = CampSettings(), newer: Set<String> = emptySet()): Net {
+        val net = Net(this, listOf("wren") + members + listOfNotNull("rook".takeIf { "rook" !in members }), newer = newer)
         net["wren"].player.now = playing
         net["wren"].player.mine = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy, "h-ferry" to SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))
         members.forEach { net[it].player.mine = mapOf("h-bell" to bellCopy) }
@@ -1424,6 +1430,162 @@ class CampTest {
         assertEquals(CampPhase.ENDED, kit.view.phase)
         assertFalse(kit.camp.stepOut(StepOut.OWN))
         assertFalse(kit.camp.askSkip())
+    }
+
+    // Reactions (4.3, rx1)
+
+    @Test
+    fun `a reaction floats on your own screen at once, before any answer, and none waits for a screen that opens later`() = runTest {
+        val net = camped(newer = setOf("wren", "kit", "aya"))
+        val kit = net["kit"]
+        kit.link.online = false
+        assertTrue(kit.camp.react("🔥"))
+        runCurrent()
+        assertEquals(listOf("🔥" to "s-kit"), kit.shown.map { it.emoji to it.self })
+        assertTrue("nothing went: the link is down", net.sent.none { it.message is Message.CampReact })
+        assertTrue(net["wren"].shown.isEmpty())
+        assertTrue("a Camp screen opened later finds none waiting", kit.camp.reactions.replayCache.isEmpty())
+        // Not one of the six, or out of a Camp: nothing.
+        assertFalse(kit.camp.react("💩"))
+        assertFalse(net["rook"].camp.react("🔥"))
+        runCurrent()
+        assertEquals(1, kit.shown.size)
+    }
+
+    @Test
+    fun `a reaction goes through the host to every member at level 3 with who sent it, and never to a member on 4_2`() = runTest {
+        val net = camped(members = listOf("kit", "aya", "rook"), newer = setOf("wren", "kit", "aya"))
+        val (wren, kit, aya, rook) = listOf("wren", "kit", "aya", "rook").map { net[it] }
+        assertTrue(kit.camp.react("❤️"))
+        assertTrue(wren.camp.react("🤘"))
+        advanceTimeBy(1_500)
+        runCurrent()
+        // Kit's goes to the host only, in a Camp message: nothing to acknowledge, nothing kept, no signal.
+        val reacts = net.sent.filter { it.message is Message.CampReact }
+        assertEquals(setOf("kit" to "wren"), reacts.map { it.from to it.to }.toSet())
+        assertTrue(reacts.all { sent -> (sent.message as Message.CampReact).reactions.all { it.self == null } })
+        val both = setOf("s-kit" to "❤️", "s-wren" to "🤘")
+        assertEquals(both, wren.shown.map { it.self to it.emoji }.toSet())
+        assertEquals(2, wren.shown.size)
+        // Kit's own first, at once, and not again when the host sends it on.
+        assertEquals(listOf("s-kit" to "❤️", "s-wren" to "🤘"), kit.shown.map { it.self to it.emoji })
+        assertEquals(both, aya.shown.map { it.self to it.emoji }.toSet())
+        assertEquals(2, aya.shown.size)
+        assertTrue(net.states("aya").any { it.reactions.isNotEmpty() })
+        // Rook's KJB is 4.2: the same states, never a reaction in one, and nothing else of them.
+        assertTrue(net.states("rook").isNotEmpty())
+        assertTrue(net.sent.filter { it.to == "rook" }.none { it.message is Message.CampReact || (it.message as? Message.CampState)?.reactions?.isNotEmpty() == true })
+        assertTrue(rook.shown.isEmpty())
+        // What a member keeps of a state carries none, so one who comes to host sends none of them on.
+        assertTrue(aya.view.state!!.reactions.isEmpty())
+        assertTrue(wren.view.state!!.reactions.isEmpty())
+    }
+
+    @Test
+    fun `a member whose host is on 4_2 sends no reaction, and sees only their own`() = runTest {
+        val net = camped(newer = setOf("kit", "aya"))
+        assertTrue(net["kit"].camp.react("👏"))
+        advanceTimeBy(1_500)
+        runCurrent()
+        assertTrue(net.sent.none { it.message is Message.CampReact })
+        assertEquals(listOf("👏"), net["kit"].shown.map { it.emoji })
+        assertTrue(net["wren"].shown.isEmpty())
+        assertTrue(net["aya"].shown.isEmpty())
+    }
+
+    @Test
+    fun `a phone sends 5 reactions a second at most, one more each fifth of a second after, and a tap past that shows nothing`() = runTest {
+        val net = camped(newer = setOf("wren", "kit", "aya"))
+        val kit = net["kit"]
+        repeat(5) { assertTrue(kit.camp.react("👏")) }
+        assertFalse(kit.camp.react("👏"))
+        advanceTimeBy(200)
+        assertTrue(kit.camp.react("👏"))
+        assertFalse(kit.camp.react("👏"))
+        runCurrent()
+        assertEquals(6, kit.shown.size)
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(6, net["wren"].shown.size)
+        assertEquals(6, net["aya"].shown.size)
+    }
+
+    @Test
+    fun `reactions go at most once a second each way, each send with those of the last 2 seconds`() = runTest {
+        val net = camped(newer = setOf("wren", "kit", "aya"))
+        val kit = net["kit"]
+        val start = net.sent.size
+        val states = net.states("aya").size
+        // Kit taps every 250 ms for 3 s.
+        repeat(12) {
+            assertTrue(kit.camp.react("🔥"))
+            advanceTimeBy(250)
+        }
+        runCurrent()
+        val reacts = net.sent.drop(start).mapNotNull { it.message as? Message.CampReact }
+        assertTrue("${reacts.size}", reacts.size in 3..4)
+        assertTrue(reacts.all { it.reactions.size <= 8 })
+        assertEquals(12, reacts.flatMap { it.reactions }.map { it.id }.toSet().size)
+        val relayed = net.states("aya").size - states
+        assertTrue("$relayed", relayed in 3..4)
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(12, net["wren"].shown.size)
+        assertEquals(12, net["aya"].shown.size)
+    }
+
+    @Test
+    fun `on arrival a reaction over 5 s old, one seen already, your own, and a sender's past 5 at once are dropped`() = runTest {
+        val net = camped(newer = setOf("wren", "kit", "aya"))
+        val kit = net["kit"]
+        val now = kit.camp.serverNow()!!
+        fun reaction(n: Int, agoMs: Long, self: String = "s-aya", at: Long = now) = CampReaction("cmVhY3Qtb25lLTEyMzQ1N${'A' + n}", "🔥", at - agoMs, self)
+        val base = kit.view.state!!
+        val host = friendOf("wren", Messages.LYRICS_LEVEL)
+        kit.camp.received(host, base.copy(seq = base.seq + 10, reactions = listOf(reaction(0, 5_001), reaction(1, 100, "s-kit")) + List(7) { reaction(2 + it, 100) }))
+        runCurrent()
+        assertEquals((2..6).map { "cmVhY3Qtb25lLTEyMzQ1N${'A' + it}" }, kit.shown.map { it.id })
+        // The same again in the next state: none twice, nor those past the 5.
+        kit.camp.received(host, base.copy(seq = base.seq + 11, reactions = List(7) { reaction(2 + it, 100) }))
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(5, kit.shown.size)
+        // A second on, Aya's next one shows; one in an older state does not.
+        kit.camp.received(host, base.copy(seq = base.seq + 12, reactions = listOf(reaction(20, 50, at = kit.camp.serverNow()!!))))
+        kit.camp.received(host, base.copy(seq = base.seq + 5, reactions = listOf(reaction(21, 50, at = kit.camp.serverNow()!!))))
+        runCurrent()
+        assertEquals(6, kit.shown.size)
+        // The host drops the same from a member, and anything from a friend not in its Camp.
+        val wren = net["wren"]
+        val hostNow = wren.camp.serverNow()!!
+        val from = List(7) { CampReaction("cmVhY3QtdHdvLTEyMzQ1N${'A' + it}", "👏", hostNow - if (it == 0) 6_000 else 10) }
+        wren.camp.received(friendOf("kit", Messages.LYRICS_LEVEL), Message.CampReact("x1", 0, camp(net), from))
+        wren.camp.received(friendOf("rook", Messages.LYRICS_LEVEL), Message.CampReact("x2", 0, camp(net), listOf(CampReaction("cmVhY3QtdGhyZWUtMTIzNA", "👏", hostNow))))
+        wren.camp.received(friendOf("aya", Messages.LYRICS_LEVEL), Message.CampReact("x3", 0, "d".repeat(22), listOf(CampReaction("cmVhY3QtZm91ci0xMjM0NQ", "👏", hostNow))))
+        runCurrent()
+        assertEquals(5, wren.shown.size)
+        assertTrue(wren.shown.all { it.self == "s-kit" })
+    }
+
+    @Test
+    fun `tapping on for 20 minutes, each mailbox gets well under the server's Camp messages an hour, and reactions still come`() = runTest {
+        val net = camped(newer = setOf("wren", "kit", "aya"))
+        val start = net.sent.size
+        repeat(20 * 60 * 5) {
+            net["kit"].camp.react("🔥")
+            net["aya"].camp.react("👏")
+            advanceTimeBy(200)
+        }
+        runCurrent()
+        val sent = net.sent.drop(start)
+        // huddle-server takes 1,200 Camp messages an hour into one mailbox (limits.ts mailboxCamps): a third of an hour here.
+        for ((from, to) in listOf("kit" to "wren", "aya" to "wren", "wren" to "kit", "wren" to "aya")) {
+            val count = sent.count { it.from == from && it.to == to && (it.message is Message.CampState || it.message is Message.CampReact) }
+            assertTrue("$from to $to: $count", count < 1_200 / 3)
+        }
+        // Past the first minutes' burst, some still come.
+        assertTrue(net["aya"].shown.filter { it.self == "s-kit" }.size > 150)
+        assertEquals(CampPhase.LISTENING, net["aya"].view.phase)
     }
 
     private companion object {

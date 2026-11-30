@@ -226,6 +226,10 @@ fun campCard(view: CampView, now: Long, huddle: HuddleState): CampCard? = when (
 fun campHeirs(view: CampView, huddle: HuddleState): List<Friend> =
     view.state?.members.orEmpty().mapNotNull { member -> huddle.friends.firstOrNull { it.self != null && it.self == member.self } }
 
+fun campReacts(view: CampView, huddle: HuddleState): Boolean = false
+
+fun campReactor(view: CampView, huddle: HuddleState, self: String?): CampFace? = null
+
 /** Start a Camp's friends: those whose KJB can join ([Messages.FILE_LEVEL]), then the others, listed apart. */
 fun campFriends(huddle: HuddleState): Pair<List<Friend>, List<Friend>> = huddle.friends.partition { it.level >= Messages.FILE_LEVEL }
 

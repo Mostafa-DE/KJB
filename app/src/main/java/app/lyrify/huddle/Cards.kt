@@ -98,6 +98,13 @@ data class CampMember(val name: String, val state: CampMemberState, val self: St
 data class CampSong(val song: CardSong, val hash: String)
 
 /**
+ * One tap on a Camp's reactions (4.3, rx1): its random [id], one of [Messages.CAMP_REACTIONS], when on the server's clock
+ * ([at], ms), and who sent it ([self], their [HuddleState.self]; the host names each member's from who sent it, so a
+ * member's own message carries none).
+ */
+data class CampReaction(val id: String, val emoji: String, val at: Long, val self: String? = null)
+
+/**
  * What a Camp's signal says (spec 2.3): each type with its own extras ([Message.CampSignal]). [HAND_OVER]: the host who
  * leaves hands the Camp to the member it goes to (spec Amendment 1). Of no Camp: [RESEND]; [WANT], "Get <name>'s copy"
  * (item 140), a friend asks this phone for its copy of a song, [NOT_HERE], the answer when it has none, and [NOT_NOW], the
@@ -159,7 +166,8 @@ sealed interface Message {
      * its length and hash: every phone works out from them when each starts, so the Camp plays on without its host, and a
      * new host has the queue (spec Amendments 1 and 2). Who controls, whether members add songs ([membersAdd]), the host
      * sends songs members lack ([autoSend]) and lets them keep those songs ([membersKeep]; else temporary copies, fx14), its
-     * [members], and [ended] once it is over.
+     * [members], and [ended] once it is over. To a member at [Messages.LYRICS_LEVEL], the [reactions] of the last moments
+     * (4.3), everyone's; to any other, none.
      */
     data class CampState(
         override val id: String,
@@ -179,7 +187,15 @@ sealed interface Message {
         val membersKeep: Boolean = true,
         val members: List<CampMember> = emptyList(),
         val ended: Boolean = false,
+        val reactions: List<CampReaction> = emptyList(),
     ) : Message
+
+    /**
+     * A member's [reactions] to its host's Camp [campId] (4.3, server kind `camp`: the member's own Camp slot to its host,
+     * which no state uses, never acknowledged and never kept on the phone), only to a host at [Messages.LYRICS_LEVEL]. The
+     * host floats them and sends them on in its states.
+     */
+    data class CampReact(override val id: String, override val at: Long, val campId: String, val reactions: List<CampReaction>) : Message
 
     /**
      * A Camp's signal (spec 2.3, server kind `signal`, kept until acknowledged): its [type] in the Camp [campId] (none for
@@ -272,6 +288,9 @@ object Messages {
     /** The songs after the one playing that a Camp's state carries, at most: over an hour (spec Amendment 2). */
     const val CAMP_NEXT_MAX: Int = 20
 
+    /** A Camp's reactions, the only ones sent or shown (4.3, rx1). */
+    val CAMP_REACTIONS: List<String> = listOf("\u2764\uFE0F", "\uD83D\uDD25", "\uD83D\uDE02", "\uD83D\uDE2E", "\uD83D\uDC4F", "\uD83E\uDD18")
+
     /** A now's cover is cut square to this many pixels a side: a friend's face on the friends row. */
     const val COVER_PX: Int = 96
 
@@ -314,7 +333,7 @@ object Messages {
         // The tags' room: the smallest size (a Camp's state its own), and a now's cover on top of it.
         val room = (if (message is Message.CampState) CAMP_SIZE else SIZES.first()) + if (cover == null) 0 else plain.size - json(message.copy(cover = null)).size
         val oneSize = when (message) {
-            is Message.Play, is Message.Now, is Message.CampState, is Message.CampSignal -> true
+            is Message.Play, is Message.Now, is Message.CampState, is Message.CampSignal, is Message.CampReact -> true
             is Message.Share -> message.card.file != null && plain.size >= room && json(message.cut(1)).size < room
             is Message.Bye, is Message.Profile -> false
         }
@@ -588,6 +607,7 @@ object Messages {
                         ),
                     )
                 }
+                is Message.CampReact -> Unit
             }
         },
     ).toString().encodeToByteArray()
@@ -603,7 +623,7 @@ object Messages {
             is Message.Share -> copy(card = card.copy(songs = card.songs.map { it.cut() }))
             is Message.CampState -> copy(song = song?.cut(), next = next.map { it.copy(song = it.song.cut()) })
             is Message.CampSignal -> copy(song = song?.cut())
-            is Message.Bye, is Message.Profile -> this
+            is Message.Bye, is Message.Profile, is Message.CampReact -> this
         }
     }
 
