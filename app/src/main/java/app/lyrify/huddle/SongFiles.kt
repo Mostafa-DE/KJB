@@ -417,11 +417,13 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
 
     /**
      * The last record of one fetch from [first] (one GET): [first] alone when the player waits for it, else on over the
-     * records not here (with room in a window) to the end of its part.
+     * records not here (with room in a window) to the end of its part; while a player reads it, [READ_RUN] records at most,
+     * so a record it comes to wait for never waits behind a whole part's GET (camp-sync-audit.md 1).
      */
     fun runEnd(first: Int): Int = lock.withLock {
         if (first in wanted) return first
-        val end = minOf(records, (first / FileSeal.PART_RECORDS + 1) * FileSeal.PART_RECORDS) - 1
+        val partEnd = minOf(records, (first / FileSeal.PART_RECORDS + 1) * FileSeal.PART_RECORDS) - 1
+        val end = if (readers > 0) minOf(partEnd, first + READ_RUN - 1) else partEnd
         var last = first
         while (last < end && !has(last + 1) && fits(last + 1)) last++
         last
@@ -521,6 +523,9 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
     companion object {
         /** A window's records: 4 MiB, the full disk's small cache. */
         const val WINDOW_RECORDS: Int = 64
+
+        /** The most records one fetch takes while a player reads the file: 256 KiB. */
+        private const val READ_RUN = 4
         private const val MAP = ".got"
     }
 }
