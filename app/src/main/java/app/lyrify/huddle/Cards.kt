@@ -245,7 +245,8 @@ class NowCover(val jpeg: ByteArray) {
  * state's or an ask to skip's seq, "r" the server's time of a state or an invite's start, "p" place, "b" playing, "s"
  * song, "h" its audio's hash, "g" its file, "n" the next songs ("s", "h"), "y" who controls or the signal's type, "d"
  * members add, "u" the host sends songs, "k" members keep them (fx14), "m" members ("n" name, "e" state, "w" who), "z" ended,
- * "a" a control's action. A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e"
+ * "a" a control's action, "x" a state's or a member's reactions ("i" id, "e" emoji, "r" time, "w" who; 4.3, kind "react" for
+ * a member's). A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e"
  * expiry, "k" key, "w" token, "c" the Camp; its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the
  * AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is
  * dropped; a field it does not know is passed over.
@@ -288,8 +289,11 @@ object Messages {
     /** The songs after the one playing that a Camp's state carries, at most: over an hour (spec Amendment 2). */
     const val CAMP_NEXT_MAX: Int = 20
 
-    /** A Camp's reactions, the only ones sent or shown (4.3, rx1). */
+    /** A Camp's reactions, the only ones sent or shown (4.3, rx1): a heart, fire, laughing, wow, clapping and rock on. */
     val CAMP_REACTIONS: List<String> = listOf("\u2764\uFE0F", "\uD83D\uDD25", "\uD83D\uDE02", "\uD83D\uDE2E", "\uD83D\uDC4F", "\uD83E\uDD18")
+
+    /** The reactions a Camp's state or a member's reactions carry at most, the newest: a few seconds' worth of everyone's. */
+    const val CAMP_REACTIONS_MAX: Int = 12
 
     /** A now's cover is cut square to this many pixels a side: a friend's face on the friends row. */
     const val COVER_PX: Int = 96
@@ -332,6 +336,8 @@ object Messages {
         var plain = json(message)
         // The tags' room: the smallest size (a Camp's state its own), and a now's cover on top of it.
         val room = (if (message is Message.CampState) CAMP_SIZE else SIZES.first()) + if (cover == null) 0 else plain.size - json(message.copy(cover = null)).size
+        // A full state leaves its reactions out before it cuts a song's tags.
+        if (message is Message.CampState && message.reactions.isNotEmpty() && plain.size >= room) return encode(message.copy(reactions = emptyList()))
         val oneSize = when (message) {
             is Message.Play, is Message.Now, is Message.CampState, is Message.CampSignal, is Message.CampReact -> true
             is Message.Share -> message.card.file != null && plain.size >= room && json(message.cut(1)).size < room
@@ -428,7 +434,13 @@ object Messages {
                         member.text(NAME_KEY)?.let(Invites::cleanName)?.let { CampMember(it, state, member.text(SELF_KEY)?.takeIf(Invites.SELF::matches)) }
                     }?.take(CAMP_MEMBERS_MAX).orEmpty(),
                     ended = camp.flag(ENDED_KEY) == true,
+                    reactions = reactionsOf(camp[REACTIONS_KEY]),
                 )
+            }
+            // A member's reactions to its host (4.3): a kind 4.2 does not know, never sent to it.
+            REACT -> {
+                val react = root[CAMP_KEY] as? JsonObject ?: return null
+                Message.CampReact(id, at, react.text(CAMP_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null, reactionsOf(react[REACTIONS_KEY]))
             }
             SIGNAL -> {
                 val signal = root[CAMP_KEY] as? JsonObject ?: return null
@@ -584,6 +596,7 @@ object Messages {
                                     )
                                 }
                                 if (message.ended) put(ENDED_KEY, JsonPrimitive(true))
+                                if (message.reactions.isNotEmpty()) put(REACTIONS_KEY, reactionsJson(message.reactions))
                             },
                         ),
                     )
@@ -607,7 +620,10 @@ object Messages {
                         ),
                     )
                 }
-                is Message.CampReact -> Unit
+                is Message.CampReact -> {
+                    put(KIND_KEY, JsonPrimitive(REACT))
+                    put(CAMP_KEY, JsonObject(mapOf(CAMP_ID_KEY to JsonPrimitive(message.campId), REACTIONS_KEY to reactionsJson(message.reactions))))
+                }
             }
         },
     ).toString().encodeToByteArray()
@@ -642,6 +658,23 @@ object Messages {
         json.text(ALBUM_KEY)?.let(::shown),
         json.long(LENGTH_KEY)?.takeIf { it >= 0 } ?: return null,
     )
+
+    private fun reactionsJson(reactions: List<CampReaction>): JsonElement = JsonArray(
+        reactions.takeLast(CAMP_REACTIONS_MAX).map { reaction ->
+            JsonObject(listOfNotNull(ID_KEY to JsonPrimitive(reaction.id), EMOJI_KEY to JsonPrimitive(reaction.emoji), SERVER_MS_KEY to JsonPrimitive(reaction.at), reaction.self?.let { SELF_KEY to JsonPrimitive(it) }).toMap())
+        },
+    )
+
+    /** The reactions [json] holds that read, each with its id, one of [CAMP_REACTIONS] and its time; a sender that is not one reads as none. */
+    private fun reactionsOf(json: JsonElement?): List<CampReaction> = (json as? JsonArray)?.mapNotNull { element ->
+        val reaction = element as? JsonObject ?: return@mapNotNull null
+        CampReaction(
+            reaction.text(ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return@mapNotNull null,
+            reaction.text(EMOJI_KEY)?.takeIf { it in CAMP_REACTIONS } ?: return@mapNotNull null,
+            reaction.long(SERVER_MS_KEY) ?: return@mapNotNull null,
+            reaction.text(SELF_KEY)?.takeIf(Invites.SELF::matches),
+        )
+    }?.takeLast(CAMP_REACTIONS_MAX).orEmpty()
 
     /**
      * A friend's [text] as KJB shows it: without control characters, nor the marks that reorder what follows (embeddings,
@@ -715,6 +748,8 @@ object Messages {
     private const val MEMBERS_KEEP_KEY = "k"
     private const val MEMBERS_KEY = "m"
     private const val ENDED_KEY = "z"
+    private const val REACTIONS_KEY = "x"
+    private const val EMOJI_KEY = "e"
     private const val ACTION_KEY = "a"
     private const val FILE_KEY = "f"
     private const val EXT_KEY = "x"
@@ -742,6 +777,7 @@ object Messages {
     private const val NOW = "now"
     private const val CAMP = "camp"
     private const val SIGNAL = "signal"
+    private const val REACT = "react"
 }
 
 /** [text] trimmed and at most [max] characters, never cutting a character of two halves; null when blank. */

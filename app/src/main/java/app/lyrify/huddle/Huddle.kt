@@ -610,15 +610,15 @@ class Huddle(
     }
 
     /**
-     * Sends a Camp's state or signal, [make] given its id and time, to the friend [friendId] at once, never stored: through
-     * the live link when it is open, else HTTP; [wake] wakes their phone (a Camp invite or a RESEND, spec 4). Null for a
-     * friend gone.
+     * Sends a Camp's state or signal, or a member's reactions (as the server's kind `camp`, 4.3), [make] given its id and
+     * time, to the friend [friendId] at once, never stored: through the live link when it is open, else HTTP; [wake] wakes
+     * their phone (a Camp invite or a RESEND, spec 4). Null for a friend gone.
      */
     suspend fun post(friendId: String, wake: Boolean = false, make: (id: String, at: Long) -> Message): PostAnswer? {
         val friend = now().friends.firstOrNull { it.id == friendId } ?: return null
         val message = make(newId(MESSAGE_ID_BYTES), clock())
-        require(message is Message.CampState || message is Message.CampSignal) { "a Camp's state or signal only" }
-        val kind = if (message is Message.CampState) Kind.CAMP else Kind.SIGNAL
+        require(message is Message.CampState || message is Message.CampSignal || message is Message.CampReact) { "a Camp's state, signal or reactions only" }
+        val kind = if (message is Message.CampSignal) Kind.SIGNAL else Kind.CAMP
         val out = outgoing(friend, message, kind, notBefore = message.at) ?: return null
         return sendTo(out.box, kind, out.data, friend.push?.takeIf { wake })
     }
@@ -994,7 +994,7 @@ class Huddle(
      * opened with its friend's key, kept once, then acknowledged; a goodbye makes the friend a past friend, and what came
      * after it is not read; a now goes to [live] only. One that does not open is read again at [NOT_OPENED_RETRIES] syncs,
      * unacknowledged with what came after it, then acknowledged too. A play goes from the server once read and a now or a
-     * Camp's state stays until a newer one: a box of only those asks no acknowledgement. Each box is read after where this
+     * Camp's state (or a member's reactions, 4.3) stays until a newer one: a box of only those asks no acknowledgement. Each box is read after where this
      * run got to ([readTo]), once kept. Then, outside the lock, each Camp's state read and each new Camp signal and song
      * file's card go to the parts plugged in ([plugged]), in the order read. False when the server did not answer, the
      * acknowledgement included.
@@ -1039,7 +1039,7 @@ class Huddle(
                     val message = key?.let { HuddleCrypto.decode(one.data)?.let { data -> HuddleCrypto.open(key, data, friend.inBox.encodeToByteArray()) } }?.let(Messages::decode)
                     // A now as of when the server got it: as old as the server says, whatever either phone's clock says.
                     if (message == null) closed += one.seq else read += friend.id to ((message as? Message.Now)?.copy(at = one.at) ?: message)
-                    if (message !is Message.Play && message !is Message.Now && message !is Message.CampState) acks = true
+                    if (message !is Message.Play && message !is Message.Now && message !is Message.CampState && message !is Message.CampReact) acks = true
                     // Their last word: what came after it is never read, so a past friend's history takes nothing new.
                     if (message is Message.Bye) break
                 }
@@ -1090,7 +1090,7 @@ class Huddle(
             for ((friendId, message) in read) {
                 val friend = friendsAfter[friendId] ?: continue
                 val once = message is Message.CampSignal || message is Message.Share
-                if (message is Message.CampState || (once && message.id !in seen[friendId].orEmpty() && handOn.none { it.second.id == message.id })) handOn += friend to message
+                if (message is Message.CampState || message is Message.CampReact || (once && message.id !in seen[friendId].orEmpty() && handOn.none { it.second.id == message.id })) handOn += friend to message
             }
             val acknowledged = upTo.isEmpty() || (socket?.ack(upTo) ?: server.ack(upTo))
             if (!acknowledged) log("huddle: inbox not acknowledged (no_answer)")
@@ -1131,8 +1131,9 @@ class Huddle(
             val friend = state.friends.firstOrNull { it.id == friendId } ?: continue
             // A friend's clock may be ahead: nothing is kept as from later than now.
             val at = minOf(message.at, now)
-            // A now is live only ([live]), never kept; a Camp's state goes to the Camp only ([plugged]), each one read.
-            if (message is Message.Now || message is Message.CampState) continue
+            // A now is live only ([live]), never kept; a Camp's state and a member's reactions go to the Camp only ([plugged]),
+            // each one read: no id of theirs is kept, so a burst of reactions never pushes a card's out of [Friend.seen].
+            if (message is Message.Now || message is Message.CampState || message is Message.CampReact) continue
             if (message is Message.Play) {
                 // Each friend's latest play only (every play is in the history, [fetch]); the one just read first, so it wins
                 // a tie (two cut to now from a clock ahead: read in order, the later is the newer). Plays are many: the ids

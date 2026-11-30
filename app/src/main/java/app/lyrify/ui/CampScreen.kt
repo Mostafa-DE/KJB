@@ -81,6 +81,17 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.launch
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.unit.sp
+import app.lyrify.huddle.CampReaction
+import kotlin.math.sin
 
 // The Camp on screen (KJB 4.2, lane A4; the approved mockup handoff/camp/preview-camp-v1.html with header A "Campfire"
 // and button B, items 101 to 113 and 127 to 129): the Campfire header and the Camp's row in the player, the player's
@@ -226,9 +237,21 @@ fun campCard(view: CampView, now: Long, huddle: HuddleState): CampCard? = when (
 fun campHeirs(view: CampView, huddle: HuddleState): List<Friend> =
     view.state?.members.orEmpty().mapNotNull { member -> huddle.friends.firstOrNull { it.self != null && it.self == member.self } }
 
-fun campReacts(view: CampView, huddle: HuddleState): Boolean = false
+/**
+ * The react button (4.3, rx1) shows in the Camp's player ([campPlayer]) of its host, and of a member whose host's KJB sends
+ * reactions on ([Messages.LYRICS_LEVEL]): a host on 4.2 sends none on, so its members have none, and nothing says so.
+ */
+fun campReacts(view: CampView, huddle: HuddleState): Boolean =
+    campPlayer(view) && (view.phase == CampPhase.HOSTING || huddle.friends.any { it.id == view.hostId && it.level >= Messages.LYRICS_LEVEL })
 
-fun campReactor(view: CampView, huddle: HuddleState, self: String?): CampFace? = null
+/** Who sent a reaction ([CampReaction.self]): their face among [campFaces], the host first; null for someone not in the Camp. */
+fun campReactor(view: CampView, huddle: HuddleState, self: String?): CampFace? {
+    if (self == null) return null
+    val faces = campFaces(view, huddle)
+    val host = if (view.phase == CampPhase.HOSTING) huddle.self else huddle.friends.firstOrNull { it.id == view.hostId }?.self
+    if (self == host) return faces.first()
+    return faces.getOrNull(1 + (view.state?.members.orEmpty().indexOfFirst { it.self == self }.takeIf { it >= 0 } ?: return null))
+}
 
 /** Start a Camp's friends: those whose KJB can join ([Messages.FILE_LEVEL]), then the others, listed apart. */
 fun campFriends(huddle: HuddleState): Pair<List<Friend>, List<Friend>> = huddle.friends.partition { it.level >= Messages.FILE_LEVEL }
@@ -581,6 +604,89 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
     saving?.let { then -> CampSaveAsk(ui.item.song, onDismiss = { saving = null }, then = then) }
 }
 
+/**
+ * A Camp's reactions over the cover (4.3, rx1; the owner's "emojis flowing from the song details from who"): each rises
+ * from the song's details with a little sideways drift and fades out in [REACTION_MS], the face of who sent it on it; at
+ * most [Messages.CAMP_REACTIONS_MAX] at once, so a burst never floods the cover. With animations removed each shows a
+ * moment where it starts, without moving. The react button ([campReacts]) sits at the corner away from the lyrics chip
+ * and opens the six on one row, each a tap to send, until it closes them. Reactions that come while no Camp screen is open
+ * are never shown. Decorative to TalkBack, but the buttons, which it reads by name.
+ */
+@Composable
+internal fun CampReactions(view: CampView, modifier: Modifier) {
+    val camp = rememberCamp()
+    val huddle = rememberHuddleState() ?: HuddleState()
+    val reduced = LocalReducedMotion.current
+    val scope = rememberCoroutineScope()
+    val floating = remember { mutableStateListOf<CampReaction>() }
+    var open by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(camp) { camp.reactions.collect { if (floating.size < Messages.CAMP_REACTIONS_MAX) floating += it } }
+    BoxWithConstraints(modifier) {
+        if (campReacts(view, huddle)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp)) {
+                ChromeIconButton(if (open) R.drawable.ic_close else R.drawable.ic_add_reaction, stringResource(if (open) R.string.camp_react_close else R.string.camp_react), { open = !open })
+                if (open) {
+                    // Six of 44 dp, narrower on a narrow phone so the row always fits.
+                    Row(Modifier.weight(1f, fill = false).padding(start = 6.dp).background(HuddleCardGround.copy(alpha = 0.9f), CircleShape)) {
+                        Messages.CAMP_REACTIONS.zip(REACTION_WORDS).forEach { (emoji, words) ->
+                            val label = stringResource(words)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button) { scope.launch { camp.react(emoji) } }
+                                    .clearAndSetSemantics {
+                                        contentDescription = label
+                                        role = Role.Button
+                                    },
+                            ) { Text(emoji, fontSize = 24.sp) }
+                        }
+                    }
+                }
+            }
+        }
+        val rise = maxHeight * 0.7f
+        val lanes = maxWidth * 0.3f
+        floating.forEach { reaction ->
+            key(reaction.id) {
+                val face = campReactor(view, huddle, reaction.self)
+                val time = remember { Animatable(0f) }
+                LaunchedEffect(Unit) {
+                    time.animateTo(1f, tween(if (reduced) REACTION_STILL_MS else REACTION_MS, easing = LinearEasing))
+                    floating.remove(reaction)
+                }
+                // Its own lane across the middle and its own sway, from its random id.
+                val seed = reaction.id.hashCode()
+                val lane = Math.floorMod(seed, 101) / 50f - 1f
+                val sway = Math.floorMod(seed / 101, 628) / 100f
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 8.dp)
+                        .graphicsLayer {
+                            val t = time.value
+                            translationX = lane * lanes.toPx() + if (reduced) 0f else sin(t * 7.5f + sway) * REACTION_SWAY.toPx()
+                            translationY = if (reduced) 0f else -(1f - (1f - t) * (1f - t)) * rise.toPx()
+                            alpha = minOf(1f, t * 8f, (1f - t) * 2.5f)
+                            val pop = if (reduced) 1f else minOf(1f, 0.6f + t * 4f)
+                            scaleX = pop
+                            scaleY = pop
+                        }
+                        .clearAndSetSemantics { }
+                        .background(HuddleCardGround.copy(alpha = 0.85f), CircleShape)
+                        .padding(start = 8.dp, end = if (face == null) 8.dp else 4.dp, top = 4.dp, bottom = 4.dp),
+                ) {
+                    Text(reaction.emoji, fontSize = 26.sp)
+                    face?.let { FriendFace(it.name, if (it.you) OwnFaceColor else friendColor(it.key), 22.dp, Modifier.padding(start = 4.dp), gap = Color.Transparent) }
+                }
+            }
+        }
+    }
+}
+
 /** Start a Camp's own button in the player's top bar (button B, item 127): a small campfire next to "⋯". */
 @Composable
 internal fun CampfireButton(onClick: () -> Unit) {
@@ -794,6 +900,14 @@ const val CAMP_WHO_TAG: String = "camp who"
 
 /** The faces row's tag, for the device tests (CampScreenDeviceTest). */
 const val CAMP_FACES_TAG: String = "camp faces"
+
+/** A reaction rises and fades in [REACTION_MS], swaying [REACTION_SWAY] each way; with animations removed it shows [REACTION_STILL_MS]. */
+private const val REACTION_MS = 2_300
+private const val REACTION_STILL_MS = 1_200
+private val REACTION_SWAY = 14.dp
+
+/** What TalkBack says for each of [Messages.CAMP_REACTIONS]. */
+private val REACTION_WORDS = listOf(R.string.camp_react_love, R.string.camp_react_fire, R.string.camp_react_laugh, R.string.camp_react_wow, R.string.camp_react_clap, R.string.camp_react_rock)
 
 /** How long an invite shows on Library's card (spec 5). */
 private const val INVITE_SHOWN_MS: Long = 6 * 3_600_000L
