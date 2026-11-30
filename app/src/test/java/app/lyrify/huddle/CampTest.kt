@@ -662,6 +662,45 @@ class CampTest {
         assertEquals(CampPhase.ENDED, host.view.phase)
     }
 
+    /** Kit, Wren's only member, hosts once Wren goes quiet: alone, on Wren's timeline, playing; [paused] Kit's own Pause first. */
+    private suspend fun TestScope.handedOver(paused: Boolean): Phone {
+        val net = camped(members = listOf("kit"))
+        val kit = net["kit"]
+        if (paused) kit.camp.paused()
+        net["wren"].link.online = false
+        wait(Camp.HAND_OVER_MS + 2_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        assertTrue(kit.view.follows)
+        return kit
+    }
+
+    @Test
+    fun `a member who paused and then hosts follows the playing timeline, so its Camp alone does not end until paused for everyone`() = runTest {
+        // Its player follows the timeline from the hand-over, playing: its old Pause is over (Grok review, cp1).
+        val kit = handedOver(paused = true)
+        wait(2 * Camp.EMPTY_PAUSED_MS)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        kit.camp.pauseForEveryone()
+        wait(Camp.EMPTY_PAUSED_MS - 1_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        wait(3_000)
+        assertEquals(CampPhase.ENDED, kit.view.phase)
+        assertEquals(listOf<CampSaid>(CampSaid.HostingNow(null), CampSaid.EndedEmpty), kit.said)
+    }
+
+    @Test
+    fun `a handed-over host on its own music ends its empty Camp only once that music is paused 15 minutes`() = runTest {
+        val kit = handedOver(paused = false)
+        assertTrue(kit.camp.stepOut(StepOut.OWN))
+        wait(2 * Camp.EMPTY_PAUSED_MS)
+        assertEquals("its own music plays", CampPhase.HOSTING, kit.view.phase)
+        kit.camp.paused()
+        wait(Camp.EMPTY_PAUSED_MS - 1_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        wait(3_000)
+        assertEquals(CampPhase.ENDED, kit.view.phase)
+    }
+
     @Test
     fun `the host sends its state every 15 s while live, playing or paused for everyone`() = runTest {
         val net = camped(members = listOf("kit"))
