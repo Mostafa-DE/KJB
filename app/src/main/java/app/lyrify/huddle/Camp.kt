@@ -283,6 +283,9 @@ sealed interface CampSaid {
 
     /** "<host> isn't sending songs": a song this phone lacks plays a filler. */
     data class NotSending(val name: String) : CampSaid
+
+    /** The host: "Your Camp ended because no one was in it" (no one but the host, its player paused or stopped, for [Camp.EMPTY_PAUSED_MS]). */
+    data object EndedEmpty : CampSaid
 }
 
 /**
@@ -421,6 +424,8 @@ class Camp(
     private val scope: CoroutineScope,
     /** The phone's monotonic clock in nanos, as the clock samples' ([ClockSample]). */
     private val ticks: () -> Long = System::nanoTime,
+    /** The phone's clock since boot in ms, deep sleep counted (SystemClock.elapsedRealtime): an empty Camp's pause runs out while the phone sleeps. */
+    private val bootMs: () -> Long,
     private val random: SecureRandom = SecureRandom(),
     private val log: (String) -> Unit = {},
     /** This phone's last answer to "Keep this Camp's songs on your phone?", for the songs that come before it answers (fx14). */
@@ -465,6 +470,12 @@ class Camp(
 
     /** The host's state when it went away: its player's song is its first. */
     private var awayFrom: Message.CampState? = null
+
+    /** This phone's player paused, by its user or a Pause for everyone ([paused], [played]); not once it follows the timeline ([rejoin], [takeOver]). */
+    private var playerPaused = false
+
+    /** Since when ([bootMs]) the host's Camp has had no one else in it and its player paused or stopped ([EMPTY_PAUSED_MS]). */
+    private var emptySince: Long? = null
 
     /** Hashes looked for (and asked for when missing), by a member. */
     private val looked = HashSet<String>()
@@ -665,6 +676,8 @@ class Camp(
             val ahead = now?.let { place -> awayFrom?.let { listOfNotNull(it.hash) + it.next.map { song -> song.hash } }.orEmpty().indexOf(place.hash) }
             awayFrom = null
             if (ahead == -1) _view.update { it.copy(ownQueue = false) }
+            // The Camp plays this phone's player from now on: an old Pause of its own is over.
+            if (_view.value.follows) playerPaused = false
             Triple(v.campId!!, if (hosting) joined.map { it.friendId } else listOf(v.hostId!!), now?.let { place -> ahead?.takeIf { it >= 0 }?.let { it to place.positionMs } })
         }
         place?.let { (ahead, positionMs) ->
@@ -749,6 +762,7 @@ class Camp(
 
     /** The player paused, not for the Camp: a personal Pause ([stepOut]). One the Camp made (paused for everyone) is none. */
     suspend fun paused() {
+        lock.withLock { playerPaused = true }
         if (pausedAll || _view.value.state?.playing == false) return
         stepOut(StepOut.PAUSED)
     }
@@ -758,6 +772,7 @@ class Camp(
      * everyone, is paused again: only Resume for everyone starts the Camp.
      */
     suspend fun played() {
+        lock.withLock { playerPaused = false }
         val v = _view.value
         when {
             v.away == StepOut.PAUSED -> rejoin()
@@ -1040,6 +1055,8 @@ class Camp(
             seq = base.seq
             lastSent = nowMs()
             _view.update { it.copy(phase = CampPhase.HOSTING, hostId = null, hostName = huddle.name, away = null, waiting = false, ownQueue = false) }
+            // Its player follows the timeline now, paused only with it (pausedAll): a member's old Pause is over.
+            playerPaused = false
             v.hostId
         }
         log("camp: hosting now, ${joined.size} members")
@@ -1100,18 +1117,28 @@ class Camp(
         }
     }
 
-    /** Each second (to the heartbeat while hosting): the host's heartbeat and an ask to skip running out; a member's timers. */
+    /**
+     * Each second (to the heartbeat while hosting): the host's heartbeat, an ask to skip running out, and its Camp with no
+     * one else in it ending after [EMPTY_PAUSED_MS] paused or stopped (the host's own End); a member's timers.
+     */
     private suspend fun tick() {
         val self = link.huddle().self
         val now = nowMs()
+        val boot = bootMs()
         var beat = false
         var take = false
+        var empty = false
         lock.withLock {
             val v = _view.value
             when (v.phase) {
                 CampPhase.HOSTING -> {
                     if (v.asking != null && now - askedAt >= ASK_MS) _view.update { it.copy(asking = null) }
                     beat = now - lastSent >= HEARTBEAT_MS
+                    // A handed-over host's player, following its timeline, is held paused for everyone without a Pause of its own.
+                    val still = player == null || playerPaused || pausedAll && v.away == null
+                    emptySince = if (joined.isEmpty() && still) emptySince ?: boot else null
+                    empty = emptySince?.let { boot - it >= EMPTY_PAUSED_MS } == true
+                    if (empty) emptySince = null
                 }
                 CampPhase.JOINING -> if (now - joinedAt >= JOIN_WAIT_MS) {
                     stop()
@@ -1135,7 +1162,16 @@ class Camp(
                 else -> Unit
             }
         }
-        if (beat) sendState()
+        if (empty) {
+            log("camp: no one in it, paused, ending")
+            // Out of the timers' job, which the End stops.
+            scope.launch {
+                end()
+                _said.tryEmit(CampSaid.EndedEmpty)
+            }
+        }
+        // The End sends the last state.
+        if (beat && !empty) sendState()
         if (take) takeOver()
         if (_view.value.phase == CampPhase.HOSTING) {
             lock.withLock { adds.entries.toList() }.forEach { (hash, waiting) ->
@@ -1192,6 +1228,8 @@ class Camp(
         seq = 0
         pausedAll = false
         awayFrom = null
+        playerPaused = false
+        emptySince = null
         looked.clear()
         sentFiles.clear()
         mine.clear()
@@ -1218,6 +1256,9 @@ class Camp(
         const val WAITING_MS: Long = 45_000
         const val HAND_OVER_MS: Long = 60_000
         const val GONE_MS: Long = 180_000
+
+        /** A host's Camp with no one else in it, its player paused or stopped this long, ends (cp1). */
+        const val EMPTY_PAUSED_MS: Long = 15 * 60_000
 
         /** Clock samples: 8 at the start, [SAMPLE_GAP_MS] apart; then 3 every [SAMPLES_EVERY_MS]. */
         private const val JOIN_SAMPLES = 8

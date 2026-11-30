@@ -767,6 +767,7 @@ internal fun CampHost() {
                 is CampSaid.CouldNotReach -> resources.getString(R.string.camp_no_reach, said.name)
                 is CampSaid.Added -> resources.getString(R.string.camp_added_said, said.name, said.song.title)
                 is CampSaid.NotSending -> resources.getString(R.string.camp_not_sending, said.name)
+                CampSaid.EndedEmpty -> resources.getString(R.string.camp_ended_empty)
                 // The host's answer sheet shows it.
                 is CampSaid.AsksToSkip -> null
             }

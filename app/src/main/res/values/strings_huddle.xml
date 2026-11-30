@@ -485,6 +485,7 @@
     <string name="camp_end_title">End Camp for everyone?</string>
     <string name="camp_end_text">The song carries on, just for each of you. You can start a new Camp any time.</string>
     <string name="camp_ended">The Camp ended. The song plays on.</string>
+    <string name="camp_ended_empty">Your Camp ended because no one was in it.</string>
     <string name="camp_ended_by">%1$s ended the Camp. The song plays on, just for you.</string>
     <string name="camp_left">You left the Camp. The song plays on, just for you.</string>
     <string name="camp_handed">You left. %1$s hosts the Camp now.</string>

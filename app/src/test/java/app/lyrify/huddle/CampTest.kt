@@ -364,6 +364,9 @@ class CampTest {
 
         /** Each phone's last answer to "Keep this Camp's songs on your phone?" (Keep unless set). */
         val keeps = mutableMapOf<String, Boolean>()
+
+        /** How long the phones slept: their clocks since boot ran on while their monotonic ones stood. */
+        var asleepMs = 0L
         val phones: Map<String, Phone> = names.withIndex().associate { (i, name) ->
             val me = HuddleState(name = name, self = "s-$name", friends = names.filter { it != name }.map { friendOf(it, if (it in old) 1 else 2) })
             val ticks = { (scope.currentTime + i * 7_000_000L) * 1_000_000 }
@@ -374,7 +377,7 @@ class CampTest {
                 sent += Sent(name, to, wake, message)
                 scope.launch { phones.getValue(to).let { phone -> if (phone.link.online) phone.camp.received(phone.state.friends.first { it.id == "f-$name" }, message) } }
             }
-            val camp = Camp(link, files, scope.backgroundScope, ticks, keeps = { keeps[name] ?: true })
+            val camp = Camp(link, files, scope.backgroundScope, ticks, bootMs = { scope.currentTime + asleepMs }, keeps = { keeps[name] ?: true })
             val player = FakePlayer { scope.currentTime }
             camp.attach(player)
             name to Phone(name, me, camp, player, files, link).also { phone -> scope.backgroundScope.launch { camp.said.collect { phone.said += it } } }
@@ -535,6 +538,179 @@ class CampTest {
         assertTrue(net["rook"].view.invites.isEmpty())
         assertTrue(net["wren"].link.holds.single().isCancelled)
         assertTrue(net["kit"].player.controls.isEmpty())
+    }
+
+    // A Camp with no one in it ends (cp1)
+
+    /** Wren hosts a Camp for Kit, who has not joined, and pauses. */
+    private suspend fun TestScope.alonePaused(): Net {
+        val net = Net(this, listOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        pause(host)
+        return net
+    }
+
+    /** The host's player pauses, as CampPart tells the Camp. */
+    private suspend fun TestScope.pause(host: Phone) {
+        host.player.now = playing.copy(playing = false)
+        host.camp.paused()
+        runCurrent()
+    }
+
+    /** The timers tick each second, so 15 minutes paused end the Camp within 2 s after them. */
+    private fun TestScope.wait(ms: Long) {
+        advanceTimeBy(ms)
+        runCurrent()
+    }
+
+    @Test
+    fun `a Camp with no one else in it, its host paused for 15 minutes, ends as the host's End does and says why`() = runTest {
+        val net = alonePaused()
+        val host = net["wren"]
+        wait(Camp.EMPTY_PAUSED_MS - 1_000)
+        assertEquals("14:59 in, it still runs", CampPhase.HOSTING, host.view.phase)
+        assertTrue(host.said.isEmpty())
+        wait(3_000)
+        assertEquals(CampPhase.ENDED, host.view.phase)
+        // The same End as the host's own: the invited friend's invite goes, the live link is let go, its files go.
+        assertEquals(listOf("kit"), net.signals(CampSignalType.END).map { it.to })
+        assertEquals(CampPhase.NONE, net["kit"].view.phase)
+        assertTrue(net["kit"].view.invites.isEmpty())
+        assertTrue(host.link.holds.single().isCancelled)
+        assertEquals(1, host.files.ended)
+        assertEquals(listOf<CampSaid>(CampSaid.EndedEmpty), host.said)
+    }
+
+    @Test
+    fun `a host whose player stopped, or paused for everyone, with no one in the Camp, ends it after 15 minutes too`() = runTest {
+        val net = Net(this, listOf("wren", "kit", "aya"))
+        val wren = net["wren"]
+        wren.player.now = playing
+        assertTrue(wren.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        wren.camp.attach(null)
+        wait(Camp.EMPTY_PAUSED_MS + 2_000)
+        assertEquals("its player stopped", CampPhase.ENDED, wren.view.phase)
+        val kit = net["kit"]
+        kit.player.now = playing
+        assertTrue(kit.camp.start(listOf("f-aya"), CampSettings()))
+        runCurrent()
+        kit.camp.pauseForEveryone()
+        wait(Camp.EMPTY_PAUSED_MS - 1_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        wait(3_000)
+        assertEquals("paused for everyone", CampPhase.ENDED, kit.view.phase)
+    }
+
+    @Test
+    fun `a phone asleep through the 15 minutes ends the empty Camp at its first moment awake`() = runTest {
+        val net = alonePaused()
+        wait(60_000)
+        // The phone sleeps 15 minutes: its monotonic clock and its timers stand, its clock since boot runs on.
+        net.asleepMs = Camp.EMPTY_PAUSED_MS
+        wait(1_000)
+        assertEquals(CampPhase.ENDED, net["wren"].view.phase)
+    }
+
+    @Test
+    fun `a host playing alone never ends its Camp`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        wait(3 * 3_600_000L)
+        assertEquals(CampPhase.HOSTING, host.view.phase)
+        assertTrue(net.signals(CampSignalType.END).isEmpty())
+    }
+
+    @Test
+    fun `a join resets the 15 minutes, and they run from the start again once the member leaves`() = runTest {
+        val net = alonePaused()
+        val host = net["wren"]
+        val kit = net["kit"]
+        wait(14 * 60_000L)
+        assertTrue(kit.camp.join(camp(net)))
+        wait(30_000)
+        assertEquals(1, host.view.state!!.members.size)
+        // With Kit in, the Camp stays however long the host is paused.
+        wait(Camp.EMPTY_PAUSED_MS)
+        assertEquals(CampPhase.HOSTING, host.view.phase)
+        kit.camp.leave()
+        wait(Camp.EMPTY_PAUSED_MS - 1_000)
+        assertEquals("a member leaving starts the 15 minutes", CampPhase.HOSTING, host.view.phase)
+        wait(3_000)
+        assertEquals(CampPhase.ENDED, host.view.phase)
+        assertEquals(listOf<CampSaid>(CampSaid.EndedEmpty), host.said)
+    }
+
+    @Test
+    fun `the host's Play resets the 15 minutes`() = runTest {
+        val net = alonePaused()
+        val host = net["wren"]
+        wait(14 * 60_000L)
+        host.player.now = playing
+        host.camp.played()
+        wait(60_000)
+        assertEquals(CampPhase.HOSTING, host.view.phase)
+        pause(host)
+        wait(Camp.EMPTY_PAUSED_MS - 1_000)
+        assertEquals(CampPhase.HOSTING, host.view.phase)
+        wait(3_000)
+        assertEquals(CampPhase.ENDED, host.view.phase)
+    }
+
+    /** Kit, Wren's only member, hosts once Wren goes quiet: alone, on Wren's timeline, playing; [paused] Kit's own Pause first. */
+    private suspend fun TestScope.handedOver(paused: Boolean): Phone {
+        val net = camped(members = listOf("kit"))
+        val kit = net["kit"]
+        if (paused) kit.camp.paused()
+        net["wren"].link.online = false
+        wait(Camp.HAND_OVER_MS + 2_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        assertTrue(kit.view.follows)
+        return kit
+    }
+
+    @Test
+    fun `a member who paused and then hosts follows the playing timeline, so its Camp alone does not end until paused for everyone`() = runTest {
+        // Its player follows the timeline from the hand-over, playing: its old Pause is over (Grok review, cp1).
+        val kit = handedOver(paused = true)
+        wait(2 * Camp.EMPTY_PAUSED_MS)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        kit.camp.pauseForEveryone()
+        wait(Camp.EMPTY_PAUSED_MS - 1_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        wait(3_000)
+        assertEquals(CampPhase.ENDED, kit.view.phase)
+        assertEquals(listOf<CampSaid>(CampSaid.HostingNow(null), CampSaid.EndedEmpty), kit.said)
+    }
+
+    @Test
+    fun `a handed-over host who paused and taps Rejoin follows the playing timeline again, so its empty Camp does not end`() = runTest {
+        val kit = handedOver(paused = false)
+        kit.camp.paused()
+        runCurrent()
+        assertEquals(StepOut.PAUSED, kit.view.away)
+        // The Rejoin bar, not Play: CampPart's follower plays the timeline, with no Play of the user's.
+        kit.camp.rejoin()
+        wait(2 * Camp.EMPTY_PAUSED_MS)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+    }
+
+    @Test
+    fun `a handed-over host on its own music ends its empty Camp only once that music is paused 15 minutes`() = runTest {
+        val kit = handedOver(paused = false)
+        assertTrue(kit.camp.stepOut(StepOut.OWN))
+        wait(2 * Camp.EMPTY_PAUSED_MS)
+        assertEquals("its own music plays", CampPhase.HOSTING, kit.view.phase)
+        kit.camp.paused()
+        wait(Camp.EMPTY_PAUSED_MS - 1_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        wait(3_000)
+        assertEquals(CampPhase.ENDED, kit.view.phase)
     }
 
     @Test
