@@ -253,24 +253,25 @@ data class QueueBook(
 
     /**
      * Undo of a remove: [item] back among its neighbours in [order], the order Shuffle off restored when it left
-     * ([Removed.order]): right before the first song after it there that the queue still holds, else right after the last
-     * one before it and the Play next songs waiting there. So it is where it would be had it never left, whether or not
-     * Shuffle was turned on or off, or songs played next, since. That goes for the queue while it is not shuffled, else
-     * for that order, the song going back at [at] in the queue. A song not in [order] goes back at [at] only. The song
-     * current since stays current.
+     * ([Removed.order]): right before the first song after it there that the queue still holds, else (none, or one dragged
+     * above the songs before it) right after the last one before it, the song playing, and the Play next and mood's songs
+     * after it, as [moodAhead] puts them. So it is where it would be had it never left, whether or not Shuffle was turned
+     * on or off, or songs played next, since. That goes for the queue while it is not shuffled, else for that order, the
+     * song going back at [at] in the queue. A song not in [order] goes back at [at] only. Played next or added again
+     * since, the song stays there once. The song current since stays current.
      */
     fun putBack(queueId: String, item: QueueItem, at: Int, order: List<Long> = emptyList()): QueueBook {
         val queue = queue(queueId) ?: return this
-        if (queue.items.any { it.uid == item.uid }) return this
         val i = order.indexOf(item.uid)
         val before = order.take(i.coerceAtLeast(0)).toSet()
         val after = if (i < 0) emptySet() else order.drop(i + 1).toSet()
+        if (queue.items.any { it.uid == item.uid || (it.song.path == item.song.path && it.uid !in before && it.uid !in after) }) return this
         val next = queue.items.indexOfFirst { it.uid in after }
         val last = queue.items.indexOfLast { it.uid in before } + 1
         val place = when {
             queue.unshuffled != null || i < 0 -> at.coerceIn(0, queue.items.size)
-            next >= 0 -> next
-            else -> last + queue.items.drop(last).takeWhile { it.playNext }.size
+            next >= last -> next
+            else -> maxOf(last, queue.index + 1).let { p -> p + queue.items.drop(p).takeWhile { it.playNext || it.suggested == Suggested.MOOD }.size }
         }
         val items = queue.items.take(place) + item + queue.items.drop(place)
         val unshuffled = queue.unshuffled?.let { uids ->
