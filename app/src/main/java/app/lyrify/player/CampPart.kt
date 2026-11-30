@@ -109,6 +109,7 @@ class CampPart : ServicePart, CampPlayer {
                 _live.value = on
                 if (!on) {
                     _speed.value = null
+                    _following.value = false
                     return@collectLatest
                 }
                 // What the player was last asked to do, by the user or the Camp, and whether the Camp paused it.
@@ -160,6 +161,7 @@ class CampPart : ServicePart, CampPlayer {
                             camp.filling(step.filling)
                             step.done?.let(camp.files::played)
                             _speed.value = Speed(step.speed)
+                            _following.value = true
                         } else {
                             held = false
                             // A filler fading out when the user stepped out: their own music plays at full volume.
@@ -168,6 +170,7 @@ class CampPart : ServicePart, CampPlayer {
                             camp.filling(false)
                             // The host plays its own queue at 1; one away plays at their own speeds.
                             _speed.value = if (view.away != null) null else Speed()
+                            _following.value = false
                         }
                         wasOnCamp = source != null && core.book.value.current?.from(source) == true
                         delay(CampFollower.STEP_MS)
@@ -184,6 +187,7 @@ class CampPart : ServicePart, CampPlayer {
             _live.value = false
             _liveCamp.value = null
             _speed.value = null
+            _following.value = false
         }
     }
 
@@ -284,5 +288,10 @@ class CampPart : ServicePart, CampPlayer {
 
         /** The speed a live Camp plays at: 1, or the drift loop's; null outside one (ExtrasDriver's campSpeed). */
         val speed: StateFlow<Speed?> = _speed.asStateFlow()
+
+        private val _following = MutableStateFlow(false)
+
+        /** A live Camp's follower drives the player: a song that fails is left to it ([afterError]). */
+        val following: StateFlow<Boolean> = _following.asStateFlow()
     }
 }

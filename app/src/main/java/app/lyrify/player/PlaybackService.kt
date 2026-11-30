@@ -453,11 +453,17 @@ class PlaybackService : MediaLibraryService() {
         /**
          * A song that cannot be played is skipped quietly, to the song the player would play next (round to the first
          * under Repeat all); with nothing after it, or every song failed in a row, the player stops, the error showing.
+         * While a live Camp's follower drives the player, it is left to it ([CampPart.following]).
          */
         override fun onError(error: PlaybackException, next: Int) {
             failedInARow++
-            val step = skipAfterError(engine, next, failedInARow)
-            Log.w(LOG_TAG, "player: a song could not be played (${error.errorCodeName}), ${if (step is AfterError.Skip) "skipped" else "stopped after $failedInARow"}")
+            val step = skipAfterError(engine, next, failedInARow, CampPart.following.value)
+            val then = when (step) {
+                is AfterError.Skip -> "skipped"
+                AfterError.Stop -> "stopped after $failedInARow"
+                AfterError.Wait -> "left to the Camp"
+            }
+            Log.w(LOG_TAG, "player: a song could not be played (${error.errorCodeName}), $then")
         }
     }
 
