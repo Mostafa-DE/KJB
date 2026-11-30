@@ -90,7 +90,8 @@ enum class CampMemberState { LISTENING, STEPPED_OUT }
 /**
  * A Camp's member as its state lists them, the longest present first: the [name] the host knows them by, where they are,
  * and who they are ([self], their [HuddleState.self]), so each phone finds itself and its friends among them when the
- * Camp is handed over (spec Amendment 1).
+ * Camp is handed over (spec Amendment 1); and whether they are [getting] the song playing, as their HERE told the host
+ * (4.3, cm1; a KJB before passes over it and reads the member as it was).
  */
 data class CampMember(val name: String, val state: CampMemberState, val self: String? = null, val getting: Boolean = false)
 
@@ -187,8 +188,8 @@ sealed interface Message {
      * A Camp's signal (spec 2.3, server kind `signal`, kept until acknowledged): its [type] in the Camp [campId] (none for
      * a [CampSignalType.RESEND], a WANT, a NOT_HERE or a NOT_NOW), with the extras its type takes: an INVITE's [song] and
      * [startedAt]; an ASK_SKIP's [seq]; an ADD's [song] and [hash]; a NEED's [hash]; a CONTROL's [action] and [positionMs];
-     * a RESEND's [fileId], [song] and [hash]; a WANT's, a NOT_HERE's and a NOT_NOW's [song]. One without the extras its
-     * type takes does not open.
+     * a RESEND's [fileId], [song] and [hash]; a WANT's, a NOT_HERE's and a NOT_NOW's [song]; a HERE's [hash], the song
+     * the member is getting, if any. One without the extras its type takes does not open.
      */
     data class CampSignal(
         override val id: String,
@@ -230,7 +231,7 @@ class NowCover(val jpeg: ByteArray) {
  * a song is "t" title, "a" artist, "l" album, "d" length in millis. A Camp's state or signal is "q": "c" the Camp, "o" a
  * state's or an ask to skip's seq, "r" the server's time of a state or an invite's start, "p" place, "b" playing, "s"
  * song, "h" its audio's hash, "g" its file, "n" the next songs ("s", "h"), "y" who controls or the signal's type, "d"
- * members add, "u" the host sends songs, "k" members keep them (fx14), "m" members ("n" name, "e" state, "w" who), "z" ended,
+ * members add, "u" the host sends songs, "k" members keep them (fx14), "m" members ("n" name, "e" state, "w" who, "o" getting the song, 4.3), "z" ended,
  * "a" a control's action. A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e"
  * expiry, "k" key, "w" token, "c" the Camp; its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the
  * AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is
@@ -408,7 +409,7 @@ object Messages {
                     members = (camp[MEMBERS_KEY] as? JsonArray)?.mapNotNull { element ->
                         val member = element as? JsonObject ?: return@mapNotNull null
                         val state = CampMemberState.entries.firstOrNull { it.name.lowercase() == member.text(STATE_KEY) } ?: return@mapNotNull null
-                        member.text(NAME_KEY)?.let(Invites::cleanName)?.let { CampMember(it, state, member.text(SELF_KEY)?.takeIf(Invites.SELF::matches)) }
+                        member.text(NAME_KEY)?.let(Invites::cleanName)?.let { CampMember(it, state, member.text(SELF_KEY)?.takeIf(Invites.SELF::matches), getting = member.flag(GETTING_KEY) == true) }
                     }?.take(CAMP_MEMBERS_MAX).orEmpty(),
                     ended = camp.flag(ENDED_KEY) == true,
                 )
@@ -562,7 +563,7 @@ object Messages {
                                         MEMBERS_KEY,
                                         JsonArray(
                                             message.members.take(CAMP_MEMBERS_MAX).map { member ->
-                                                JsonObject(listOfNotNull(NAME_KEY to JsonPrimitive(member.name), STATE_KEY to JsonPrimitive(member.state.name.lowercase()), member.self?.let { SELF_KEY to JsonPrimitive(it) }).toMap())
+                                                JsonObject(listOfNotNull(NAME_KEY to JsonPrimitive(member.name), STATE_KEY to JsonPrimitive(member.state.name.lowercase()), member.self?.let { SELF_KEY to JsonPrimitive(it) }, (GETTING_KEY to JsonPrimitive(true)).takeIf { member.getting }).toMap())
                                             },
                                         ),
                                     )
@@ -697,6 +698,7 @@ object Messages {
     private const val AUTO_SEND_KEY = "u"
     private const val MEMBERS_KEEP_KEY = "k"
     private const val MEMBERS_KEY = "m"
+    private const val GETTING_KEY = "o"
     private const val ENDED_KEY = "z"
     private const val ACTION_KEY = "a"
     private const val FILE_KEY = "f"

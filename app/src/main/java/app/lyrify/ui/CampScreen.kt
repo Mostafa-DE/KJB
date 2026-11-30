@@ -60,6 +60,7 @@ import app.lyrify.R
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampControl
+import app.lyrify.huddle.CampFiles
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampMemberState
 import app.lyrify.huddle.CampPhase
@@ -199,27 +200,32 @@ fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<St
 
 /**
  * A face in the Camp's row: [name] as this phone calls them ("You" for [you]), [key] for their colour (a friend's id, else
- * who they are), the [host], and [away] (their own Pause or music, greyed).
+ * who they are), the [host], [away] (their own Pause or music, quiet for a while, or a host not heard from: greyed), and
+ * a member [getting] the song as the host lists them (cm1).
  */
 data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean, val getting: Boolean = false)
 
 /**
  * Who is in [view]'s Camp, the host first, then the members the longest present first: your friends by the name you call
- * them, others by the host's; you away at once on your own phone.
+ * them, others by the host's; you away at once on your own phone, and a host this phone waits for away (cm1).
  */
 fun campFaces(view: CampView, huddle: HuddleState): List<CampFace> {
     val hosting = view.phase == CampPhase.HOSTING
     val host = if (hosting) {
         CampFace(huddle.name.orEmpty(), huddle.self.orEmpty(), you = true, host = true, away = view.away != null)
     } else {
-        CampFace(view.hostName.orEmpty(), view.hostId.orEmpty(), you = false, host = true, away = view.hostAway)
+        CampFace(view.hostName.orEmpty(), view.hostId.orEmpty(), you = false, host = true, away = view.hostAway || view.waiting)
     }
     return listOf(host) + view.state?.members.orEmpty().map { member ->
         val you = member.self != null && member.self == huddle.self
         val friend = huddle.friends.firstOrNull { it.self != null && it.self == member.self }
-        CampFace(friend?.shownName ?: member.name, friend?.id ?: member.self ?: member.name, you, host = false, away = if (you) view.away != null else member.state == CampMemberState.STEPPED_OUT)
+        CampFace(friend?.shownName ?: member.name, friend?.id ?: member.self ?: member.name, you, host = false, away = if (you) view.away != null else member.state == CampMemberState.STEPPED_OUT, getting = !you && member.getting)
     }
 }
+
+/** The Camp's song of [playing] (its hash) is not on this member's phone yet: no copy of its own, and none arrived ([CampFiles.playable]). */
+fun campMissing(view: CampView, playing: String?, files: CampFiles): Boolean =
+    view.phase != CampPhase.HOSTING && playing != null && playing !in view.copies && files.playable(playing) == null
 
 /** Where Next, Previous and a seek go: the host's own player, the Camp's timeline, or, a member's under Only I control, an ask. */
 enum class CampTap { PLAYER, CAMP, ASK }
@@ -394,7 +400,7 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
     val hosting = view.phase == CampPhase.HOSTING
     val place = view.state?.let { state -> campPlace(state, camp.serverNow() ?: now) }
     val playing = place?.hash
-    val missing = !hosting && playing != null && playing !in view.copies && camp.files.playable(playing) == null
+    val missing = campMissing(view, playing, camp.files)
     val getting = campGetting(view, place?.song, playing, incoming, streaming) != null
     CampBand(
         title = if (hosting) stringResource(R.string.camp_yours) else stringResource(R.string.camp_with, host),
@@ -412,8 +418,9 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
  * The Campfire header's band ([CampHeader]), one bar in the player's top bar's slot, as tall ([PLAYER_BAR]; fx10: 8 dp
  * shorter, it moved the cover and everything under it up from where they sit out of a Camp): the chevron, the campfire and
  * [title] over the sync pill and [who] can change songs (only when it fits whole), everyone else's face overlapping,
- * 28 dp each, four at most then "+N", fewer before the words are cut (only a sign: there is no members' view to open),
- * and settings. TalkBack reads the title, the pill and who whole, and every name in the faces.
+ * 28 dp each, four at most then "+N", fewer before the words are cut, and settings. A tap on the faces opens Who's in the
+ * Camp ([onMembers], cm1), 48 dp to touch however few. TalkBack reads the title, the pill and who whole, and every name
+ * in the faces, a button that opens the list.
  */
 @Composable
 internal fun CampBand(title: String, sync: CampSync, who: String, hostName: String, faces: List<CampFace>, onClose: () -> Unit, onSettings: () -> Unit, onMembers: () -> Unit) {
@@ -459,7 +466,11 @@ internal fun CampBand(title: String, sync: CampSync, who: String, hostName: Stri
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(-STACK_OVERLAP),
-                            modifier = Modifier.testTag(CAMP_FACES_TAG).clearAndSetSemantics {
+                            modifier = Modifier
+                                .testTag(CAMP_FACES_TAG)
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button, onClickLabel = stringResource(R.string.camp_members_see), onClick = onMembers)
+                                .clearAndSetSemantics {
                                 contentDescription = others.joinToString { face ->
                                     when {
                                         face.away -> resources.getString(R.string.camp_face, face.name, resources.getString(R.string.camp_away))

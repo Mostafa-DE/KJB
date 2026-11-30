@@ -1131,8 +1131,9 @@ class Huddle(
             val friend = state.friends.firstOrNull { it.id == friendId } ?: continue
             // A friend's clock may be ahead: nothing is kept as from later than now.
             val at = minOf(message.at, now)
-            // A now is live only ([live]), never kept; a Camp's state goes to the Camp only ([plugged]), each one read.
-            if (message is Message.Now || message is Message.CampState) continue
+            // A now is live only ([live]), never kept; a Camp's state goes to the Camp only ([plugged]), each one read; so does a
+            // member's HERE (cm1): one heard twice says the same, and its id kept every 30 s would write and push others out.
+            if (message is Message.Now || message is Message.CampState || (message as? Message.CampSignal)?.type == CampSignalType.HERE) continue
             if (message is Message.Play) {
                 // Each friend's latest play only (every play is in the history, [fetch]); the one just read first, so it wins
                 // a tie (two cut to now from a clock ahead: read in order, the later is the newer). Plays are many: the ids

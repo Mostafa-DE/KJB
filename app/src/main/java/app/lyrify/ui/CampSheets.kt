@@ -80,6 +80,7 @@ import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
+import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.rebased
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -126,7 +127,7 @@ sealed interface CampSheet {
     @Serializable @SerialName("end")
     data object End : CampSheet
 
-    /** Who's in the Camp, from the header's faces. */
+    /** Who's in the Camp, from the header's faces (cm1). */
     @Serializable @SerialName("members")
     data object Members : CampSheet
 }
@@ -347,7 +348,11 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             },
             onDismiss = close,
         )
-        CampSheet.Members -> Unit
+        CampSheet.Members -> {
+            val now by rememberNow()
+            val playing = view.state?.let { state -> campPlace(state, camp.serverNow() ?: now)?.hash }
+            CampMembersSheet(campFaces(view, huddle), getting = campMissing(view, playing, camp.files), onDismiss = close)
+        }
     }
 }
 
@@ -676,8 +681,45 @@ internal fun LeaveCampSheet(heirs: List<Friend>, onHand: (Friend) -> Unit, onEnd
     }
 }
 
+/**
+ * Who's in the Camp (cm1, the owner's 4.3 ask), from the header's faces: everyone in it ([faces], [campFaces]), the host
+ * first, then the members the longest present first, each with their face and, in plain words, where they are: away
+ * (their own Pause or music, or not heard from for a while), getting the song (yours as this phone knows it, [getting];
+ * a member's as the host lists them), or listening. Names wrap, never cut; TalkBack reads each row as one.
+ */
 @Composable
-internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onDismiss: () -> Unit) = Unit
+internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onDismiss: () -> Unit) {
+    LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
+        Text(stringResource(R.string.camp_members), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp).semantics { heading() })
+        faces.forEach { face ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.heightIn(min = 56.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+            ) {
+                FriendFace(face.name, if (face.you) OwnFaceColor else friendColor(face.key), 40.dp, ring = if (face.away) FaceRing.AWAY else FaceRing.LIVE, gap = LocalChromeColors.current.sheet)
+                Column(Modifier.weight(1f)) {
+                    Text(face.name, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        listOfNotNull(
+                            stringResource(R.string.camp_host).takeIf { face.host },
+                            stringResource(R.string.camp_you).takeIf { face.you },
+                            stringResource(
+                                when {
+                                    face.away -> R.string.camp_away
+                                    face.getting || face.you && getting -> R.string.camp_getting_song
+                                    else -> R.string.camp_listening
+                                },
+                            ),
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
 
 /** The host's answer (flow 4): "<name> asks to skip" [song], Keep playing or Skip, while the ask lasts (10 s). */
 @Composable
