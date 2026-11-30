@@ -616,8 +616,11 @@ class CampTest {
     private fun friendOf(name: String, level: Int = 2) =
         Friend("f-$name", name, "o-$name", "i-$name", "ok", "ik", "j-$name", addedAt = 1, self = "s-$name", level = level)
 
-    /** Phones that are each other's friends, at level 2 unless named in [old]; [phoneOffsetMs] apart on their monotonic clocks. */
-    private inner class Net(private val scope: TestScope, names: List<String>, old: Set<String> = emptySet()) {
+    /**
+     * Phones that are each other's friends, at level 2 unless named in [old] (1) or [v43] (KJB 4.3, [Messages.LEVEL]); a
+     * phone not on 4.3 never sends a HERE (cm1), as KJB 4.2.0 has none. [phoneOffsetMs] apart on their monotonic clocks.
+     */
+    private inner class Net(private val scope: TestScope, names: List<String>, old: Set<String> = emptySet(), v43: Set<String> = emptySet()) {
         val sent = mutableListOf<Sent>()
 
         /** Each phone's last answer to "Keep this Camp's songs on your phone?" (Keep unless set). */
@@ -626,13 +629,14 @@ class CampTest {
         /** How long the phones slept: their clocks since boot and the server's ran on while their monotonic ones stood. */
         var asleepMs = 0L
         val phones: Map<String, Phone> = names.withIndex().associate { (i, name) ->
-            val me = HuddleState(name = name, self = "s-$name", friends = names.filter { it != name }.map { friendOf(it, if (it in old) 1 else 2) })
+            val me = HuddleState(name = name, self = "s-$name", friends = names.filter { it != name }.map { friendOf(it, if (it in old) 1 else if (it in v43) Messages.LEVEL else 2) })
             val ticks = { (scope.currentTime + i * 7_000_000L) * 1_000_000 }
             val files = FakeFiles()
             val boot = { scope.currentTime + asleepMs }
             lateinit var link: FakeLink
             // Clock samples are taken on the clock since boot (SystemClock.elapsedRealtimeNanos), as the Camp reads them.
             link = FakeLink({ me }, { boot() * 1_000_000 }, { SERVER + scope.currentTime + asleepMs }) { friendId, wake, message ->
+                if (name !in v43 && (message as? Message.CampSignal)?.type == CampSignalType.HERE) return@FakeLink
                 val to = friendId.removePrefix("f-")
                 sent += Sent(name, to, wake, message)
                 scope.launch { phones.getValue(to).let { phone -> if (phone.link.online) phone.camp.received(phone.state.friends.first { it.id == "f-$name" }, message) } }
@@ -658,8 +662,8 @@ class CampTest {
     private val playing = CampNow(lantern, "h-lantern", 60_000, true, listOf(CampSong(bell, "h-bell"), CampSong(ferry, "h-ferry")))
 
     /** Wren hosts for [members] (each joined), Kit and Aya listen; the clock samples taken. */
-    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "aya"), settings: CampSettings = CampSettings()): Net {
-        val net = Net(this, listOf("wren") + members + listOfNotNull("rook".takeIf { "rook" !in members }))
+    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "aya"), settings: CampSettings = CampSettings(), v43: Set<String> = emptySet()): Net {
+        val net = Net(this, listOf("wren") + members + listOfNotNull("rook".takeIf { "rook" !in members }), v43 = v43)
         net["wren"].player.now = playing
         net["wren"].player.mine = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy, "h-ferry" to SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))
         members.forEach { net[it].player.mine = mapOf("h-bell" to bellCopy) }
@@ -1867,6 +1871,93 @@ class CampTest {
         kit.camp.control(CampAction.PREVIOUS)
         assertEquals(before, kit.view.state)
         assertEquals(2, net.signals(CampSignalType.CONTROL, to = "wren").size)
+    }
+
+    // Who is in the Camp (cm1)
+
+    /** [name] as the host's last state lists them. */
+    private fun Net.listed(name: String): CampMember = this["wren"].view.state!!.members.single { it.name == name }
+
+    /** The HEREs [from] sent. */
+    private fun Net.heres(from: String): List<Message.CampSignal> = sent.filter { it.from == from }.mapNotNull { (it.message as? Message.CampSignal)?.takeIf { signal -> signal.type == CampSignalType.HERE } }
+
+    @Test
+    fun `a 4_3 member tells a 4_3 host it is here at once and every 30 s, with the song it is getting, and never a host on 4_2_0`() = runTest {
+        val net = camped(listOf("kit"), v43 = setOf("wren", "kit"))
+        wait(92_000)
+        // At its first second in the Camp, then 30, 60 and 90 s on; Kit lacks the lantern playing, and gets it.
+        val heres = net.heres("kit")
+        assertEquals(4, heres.size)
+        assertTrue(heres.all { it.hash == "h-lantern" && it.campId == camp(net) })
+        // A host on KJB 4.2.0 could not open a HERE, and would hold back what Kit sends after it: it gets none.
+        val older = camped(listOf("kit"), v43 = setOf("kit"))
+        wait(92_000)
+        assertTrue(older.heres("kit").isEmpty())
+        assertEquals(CampMember("kit", CampMemberState.LISTENING, "s-kit"), older.listed("kit"))
+    }
+
+    @Test
+    fun `a 4_3 member gone quiet shows away to everyone after 90 s, stays in the Camp, and is back once heard from`() = runTest {
+        val net = camped(listOf("aya", "kit"), v43 = setOf("wren", "aya", "kit"))
+        val kit = net["kit"]
+        // Kit's phone dies without Leave: nothing comes from it, nothing reaches it.
+        kit.link.online = false
+        wait(55_000)
+        assertEquals(CampMemberState.LISTENING, net.listed("kit").state)
+        wait(38_000)
+        assertEquals(CampMemberState.STEPPED_OUT, net.listed("kit").state)
+        assertFalse("away, not getting the song", net.listed("kit").getting)
+        assertEquals(CampMemberState.STEPPED_OUT, net.states("aya").last().members.single { it.name == "kit" }.state)
+        assertEquals(CampMemberState.LISTENING, net.listed("aya").state)
+        // Never taken out: still in the Camp, in its place, and the host's End or hand-over still counts them.
+        assertEquals(listOf("aya", "kit"), net["wren"].view.state!!.members.map { it.name })
+        assertEquals(CampPhase.HOSTING, net["wren"].view.phase)
+        // Back: its next HERE (within 30 s) lists it listening again, on every phone.
+        kit.link.online = true
+        wait(32_000)
+        assertEquals(CampMemberState.LISTENING, net.listed("kit").state)
+        assertEquals(CampMemberState.LISTENING, net.states("aya").last().members.single { it.name == "kit" }.state)
+        // A member stepped out of their own stays stepped out once heard from again (Kit: Aya, first in line, would host).
+        kit.camp.stepOut(StepOut.OWN)
+        runCurrent()
+        kit.link.online = false
+        wait(95_000)
+        kit.link.online = true
+        wait(32_000)
+        assertEquals(CampMemberState.STEPPED_OUT, net.listed("kit").state)
+        assertEquals(CampPhase.STEPPED_OUT, kit.view.phase)
+        assertEquals(CampMemberState.LISTENING, net.listed("aya").state)
+    }
+
+    @Test
+    fun `a member on KJB 4_2_0, who sends no HERE, is never shown away for being quiet`() = runTest {
+        val net = camped(listOf("kit"), v43 = setOf("wren"))
+        wait(5 * 60_000)
+        assertEquals(CampMemberState.LISTENING, net.listed("kit").state)
+        assertTrue(net.heres("kit").isEmpty())
+    }
+
+    @Test
+    fun `a member getting the song shows so on every phone until it is here, telling the host at once but at most every 10 s`() = runTest {
+        val net = camped(listOf("kit", "aya"), v43 = setOf("wren", "kit", "aya"))
+        wait(2_000)
+        // Both lack the lantern playing.
+        assertTrue(net.listed("kit").getting)
+        assertTrue(net.listed("aya").getting)
+        assertTrue(net.states("kit").last().members.single { it.name == "aya" }.getting)
+        // The lantern arrives on Kit's phone: listening, without waiting for its 30 s.
+        net["kit"].files.here["h-lantern"] = lanternCopy
+        wait(12_000)
+        assertFalse(net.listed("kit").getting)
+        assertTrue(net.listed("aya").getting)
+        assertFalse(net.states("aya").last().members.single { it.name == "kit" }.getting)
+        // A song that comes and goes each second says so at most every 10 s: far under the 600 signals an hour a mailbox takes.
+        val before = net.heres("kit").size
+        repeat(60) { second ->
+            if (second % 2 == 0) net["kit"].files.here.remove("h-lantern") else net["kit"].files.here["h-lantern"] = lanternCopy
+            wait(1_000)
+        }
+        assertTrue("${net.heres("kit").size - before} HEREs in a minute", net.heres("kit").size - before <= 7)
     }
 
     private companion object {

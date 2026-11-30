@@ -247,6 +247,7 @@ class CampPlayerLayoutTest {
             CampFace("Aya", "f-aya", you = false, host = false, away = true),
             CampFace("Wren", "s-wren", you = true, host = false, away = false),
             CampFace("Moss", "s-moss", you = false, host = false, away = false),
+            CampFace("Lina", "s-lina", you = false, host = false, away = false, getting = true),
         )
         compose.setContent { Shell(1f) { CampMembersSheet(people, getting = true, onDismiss = {}) } }
         val activity = compose.activity
@@ -254,8 +255,9 @@ class CampPlayerLayoutTest {
         val host = activity.getString(R.string.camp_host)
         val you = activity.getString(R.string.camp_you)
         val listening = activity.getString(R.string.camp_listening)
-        // Getting the song is yours alone: no phone knows when a song reached another.
-        val rows = listOf("Kit" to "$host · $listening", "Aya" to activity.getString(R.string.camp_away), "Wren" to "$you · ${activity.getString(R.string.camp_getting_song)}", "Moss" to listening)
+        // Getting the song: yours as this phone knows it, a member's as the host lists them.
+        val getting = activity.getString(R.string.camp_getting_song)
+        val rows = listOf("Kit" to "$host · $listening", "Aya" to activity.getString(R.string.camp_away), "Wren" to "$you · $getting", "Moss" to listening, "Lina" to getting)
         val tops = rows.map { (name, line) ->
             compose.onNodeWithText(line, useUnmergedTree = true).assertExists()
             // Each row is one thing to TalkBack: the name, then where they are.

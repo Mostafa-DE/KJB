@@ -201,7 +201,7 @@ fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<St
  * A face in the Camp's row: [name] as this phone calls them ("You" for [you]), [key] for their colour (a friend's id, else
  * who they are), the [host], and [away] (their own Pause or music, greyed).
  */
-data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean)
+data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean, val getting: Boolean = false)
 
 /**
  * Who is in [view]'s Camp, the host first, then the members the longest present first: your friends by the name you call

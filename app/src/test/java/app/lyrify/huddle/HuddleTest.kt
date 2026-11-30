@@ -2417,6 +2417,26 @@ class HuddleTest {
     }
 
     @Test
+    fun `a member's HERE is handed on and acknowledged but never kept, so 9 members' every 30 s write nothing (cm1)`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val handed = ArrayList<Message>()
+        wren.plug { _, message -> handed += message }
+        val seen = wrenState.now.friends.single().seen
+        repeat(3) { juniper.post(wrenOnJuniper.id) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.HERE) } }
+        wren.sync()
+        assertEquals(3, handed.count { (it as Message.CampSignal).type == CampSignalType.HERE })
+        assertTrue("acknowledged, so the server lets them go", server.waiting(juniperOnWren.inBox).isEmpty())
+        // Not among the ids kept to drop a copy sent again (a HERE heard twice says the same), so it pushes none out.
+        assertEquals(seen, wrenState.now.friends.single().seen)
+        // Any other signal is kept as before.
+        juniper.post(wrenOnJuniper.id) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.ASK_SKIP, seq = 4) }
+        wren.sync()
+        assertEquals(seen.size + 1, wrenState.now.friends.single().seen.size)
+    }
+
+    @Test
     fun `a card, with a song's file or not, goes to the history and is handed on once`() = runTest {
         val (wren, _) = phone("Wren")
         val (juniper, _) = phone("Juniper")
