@@ -471,7 +471,7 @@ class Camp(
     /** The host's state when it went away: its player's song is its first. */
     private var awayFrom: Message.CampState? = null
 
-    /** This phone's player paused, by its user or a Pause for everyone ([paused], [played]). */
+    /** This phone's player paused, by its user or a Pause for everyone ([paused], [played]); not once it follows the timeline ([rejoin], [takeOver]). */
     private var playerPaused = false
 
     /** Since when ([bootMs]) the host's Camp has had no one else in it and its player paused or stopped ([EMPTY_PAUSED_MS]). */
@@ -676,6 +676,8 @@ class Camp(
             val ahead = now?.let { place -> awayFrom?.let { listOfNotNull(it.hash) + it.next.map { song -> song.hash } }.orEmpty().indexOf(place.hash) }
             awayFrom = null
             if (ahead == -1) _view.update { it.copy(ownQueue = false) }
+            // The Camp plays this phone's player from now on: an old Pause of its own is over.
+            if (_view.value.follows) playerPaused = false
             Triple(v.campId!!, if (hosting) joined.map { it.friendId } else listOf(v.hostId!!), now?.let { place -> ahead?.takeIf { it >= 0 }?.let { it to place.positionMs } })
         }
         place?.let { (ahead, positionMs) ->
@@ -1053,6 +1055,8 @@ class Camp(
             seq = base.seq
             lastSent = nowMs()
             _view.update { it.copy(phase = CampPhase.HOSTING, hostId = null, hostName = huddle.name, away = null, waiting = false, ownQueue = false) }
+            // Its player follows the timeline now, paused only with it (pausedAll): a member's old Pause is over.
+            playerPaused = false
             v.hostId
         }
         log("camp: hosting now, ${joined.size} members")
@@ -1166,7 +1170,8 @@ class Camp(
                 _said.tryEmit(CampSaid.EndedEmpty)
             }
         }
-        if (beat) sendState()
+        // The End sends the last state.
+        if (beat && !empty) sendState()
         if (take) takeOver()
         if (_view.value.phase == CampPhase.HOSTING) {
             lock.withLock { adds.entries.toList() }.forEach { (hash, waiting) ->
