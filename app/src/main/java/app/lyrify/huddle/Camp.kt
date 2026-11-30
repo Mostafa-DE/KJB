@@ -64,7 +64,7 @@ fun Message.CampState.rebased(serverNow: Long): Message.CampState {
 class CampClock {
     private val samples = ArrayDeque<ClockSample>()
 
-    /** The server's clock ahead of the phone's monotonic one, in ms; null before a sample. */
+    /** The server's clock ahead of the phone's clock the samples were taken on, in ms; null before a sample. */
     val offsetMs: Long?
         @Synchronized get() = best()?.let { (it.serverMs - (it.sentNanos / 2 + it.backNanos / 2) / NANOS.toDouble()).roundToLong() }
 
@@ -85,7 +85,7 @@ class CampClock {
         return true
     }
 
-    /** The server's clock at [ticks] of the phone's monotonic clock (nanos), in ms; null before a sample. */
+    /** The server's clock at [ticks] of the phone's clock the samples were taken on (nanos), in ms; null before a sample. */
     fun serverNow(ticks: Long): Long? = offsetMs?.let { ticks / NANOS + it }
 
     private fun best(): ClockSample? = samples.minByOrNull { it.backNanos - it.sentNanos }
@@ -440,9 +440,13 @@ class Camp(
     /** Song files for the Camp ([SongFiles]): the player's follower plays them and lets them go too. */
     val files: CampFiles,
     private val scope: CoroutineScope,
-    /** The phone's monotonic clock in nanos, as the clock samples' ([ClockSample]). */
+    /** The phone's monotonic clock in nanos: the timers, which count only the time the phone is awake. */
     private val ticks: () -> Long = System::nanoTime,
-    /** The phone's clock since boot in ms, deep sleep counted (SystemClock.elapsedRealtime): an empty Camp's pause runs out while the phone sleeps. */
+    /**
+     * The phone's clock since boot in ms, deep sleep counted (SystemClock.elapsedRealtime), as the clock samples'
+     * ([ClockSample]): the server's clock is read on it, so a phone that slept still knows where the Camp is; and an empty
+     * Camp's pause runs out while the phone sleeps.
+     */
     private val bootMs: () -> Long,
     private val random: SecureRandom = SecureRandom(),
     private val log: (String) -> Unit = {},
@@ -541,7 +545,7 @@ class Camp(
     }
 
     /** The server's clock now, in ms; null before a sample. */
-    fun serverNow(): Long? = clock.serverNow(ticks())
+    fun serverNow(): Long? = clock.serverNow(bootMs() * 1_000_000)
 
     /**
      * Starts a Camp for [friendIds] (those at level 2, at most [Messages.CAMP_MEMBERS_MAX]) with [settings], from what the
@@ -772,6 +776,7 @@ class Camp(
         if (_view.value.phase != CampPhase.HOSTING) return control(CampAction.PLAY)
         val own = lock.withLock {
             pausedAll = false
+            resample()
             _view.value.ownQueue && _view.value.away == null
         }
         if (own) player?.control(CampAction.PLAY, null)
@@ -846,6 +851,7 @@ class Camp(
                 return
             }
             lastHeard = nowMs()
+            if (v.state?.playing == false && state.playing) resample()
             val phase = if (v.phase == CampPhase.JOINING && clock.ready) CampPhase.LISTENING else v.phase
             _view.update { it.copy(phase = phase, state = state, hostId = friend.id, hostName = friend.shownName, waiting = false, hostAway = it.hostAway && v.hostId == friend.id) }
             if (v.hostId != friend.id) _said.tryEmit(CampSaid.HostingNow(friend.shownName))
@@ -1221,6 +1227,20 @@ class Camp(
             while (true) {
                 delay(if (_view.value.phase == CampPhase.HOSTING) (lastSent + HEARTBEAT_MS - nowMs()).coerceIn(1, TICK_MS) else TICK_MS)
                 tick()
+            }
+        }
+    }
+
+    /**
+     * A few fresh clock samples, at once, as the Camp plays again after Pause for everyone: a phone paused a while may have
+     * moved to another network, or slept. Under [lock], while live.
+     */
+    private fun resample() {
+        val live = live ?: return
+        scope.launch(live) {
+            repeat(LATER_SAMPLES) {
+                sample()
+                delay(SAMPLE_GAP_MS)
             }
         }
     }
