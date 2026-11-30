@@ -24,6 +24,7 @@ import androidx.work.workDataOf
 import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.R
+import app.lyrify.data.LedgerRepository
 import app.lyrify.data.SharedWrite
 import app.lyrify.data.SharedWrites
 import app.lyrify.downloads.DownloadFolders
@@ -33,7 +34,10 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.lyrics.LocalTrack
+import app.lyrify.lyrics.LrcFormat
 import app.lyrify.models.inForeground
+import app.lyrify.ui.readLrc
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -193,8 +197,8 @@ interface Bucket {
 interface FileFriends {
     suspend fun friends(): List<Friend>
 
-    /** Sends [card] to [friendId]; false for a friend gone. */
-    suspend fun send(friendId: String, card: Card): Boolean
+    /** Sends [card] to [friendId], with its song file's synced [lyrics] beside it (4.3); false for a friend gone. */
+    suspend fun send(friendId: String, card: Card, lyrics: CardLyrics? = null): Boolean
 
     suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer?
 }
@@ -230,6 +234,18 @@ interface FilePhone {
 
     /** The library's song [ref] names. */
     suspend fun song(ref: SongRef): Song?
+
+    /**
+     * The synced lyrics of the song at [path], [durationMs] long, to send with its file (4.3): its `.lrc` and who made it
+     * ([Messages.lyrics]); null without one that can go.
+     */
+    suspend fun lyricsOf(path: String, durationMs: Long): CardLyrics?
+
+    /**
+     * The received song saved at [path] ([save]) handed to KJB's lyrics pipeline as [song], as a download is (4.3): the
+     * synced [lyrics] its friend sent written as its `.lrc` where it has none, else the usual lookup.
+     */
+    suspend fun lyrics(path: String, song: CardSong, lyrics: CardLyrics?)
 }
 
 /**
@@ -241,7 +257,8 @@ enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM, HELD
 /**
  * A song file a friend sent ([friendId]; none for a Camp's, which the Camp fetches): the card's [song] and [file], where it
  * stands, how many of its records are [got], and the path it was [saved] at. A Camp's [temporary] copy (fx14) is saved in
- * the app's own folder instead of the kjb folder, and goes on leave, end or the next start.
+ * the app's own folder instead of the kjb folder, and goes on leave, end or the next start. The synced [lyrics] that came
+ * with it (4.3), till they go to the lyrics pipeline with the song saved; a temporary copy keeps them for Save.
  */
 @Serializable
 data class IncomingFile(
@@ -254,6 +271,7 @@ data class IncomingFile(
     val saved: String? = null,
     val at: Long = 0,
     val temporary: Boolean = false,
+    val lyrics: CardLyrics? = null,
 )
 
 /**
@@ -525,10 +543,11 @@ data class SentFile(
 
 /**
  * A song file's card for [friendId], with its [note], for the Camp [campId] or none, naming the [song] as this send named
- * it (a friend's "Get <name>'s copy" names it as their card does, item 140); none from before: the file's own.
+ * it (a friend's "Get <name>'s copy" names it as their card does, item 140); none from before: the file's own. The song's
+ * synced [lyrics] go beside it to a friend whose KJB reads them (4.3, [Messages.LYRICS_LEVEL]).
  */
 @Serializable
-data class WaitingCard(val friendId: String, val note: String? = null, val campId: String? = null, val song: CardSong? = null)
+data class WaitingCard(val friendId: String, val note: String? = null, val campId: String? = null, val song: CardSong? = null, val lyrics: CardLyrics? = null)
 
 /** What `huddle-files.json` holds: song files sent, song files received, and friends' asks to send one again. */
 @Serializable
@@ -560,6 +579,9 @@ private data class FileBook(
  * - A Camp's song ([fetch]) plays while it arrives (`kjbfile://<fileId>`, [source]); on a full disk only through a small
  *   window in memory, never saved, and let go once the Camp moved on ([played]). A temporary copy (fx14) comes whole as a
  *   kept one does, into the app's own folder, and goes on leave, end ([ended]) or the next [start].
+ * - A song's synced lyrics (4.3) go beside its card to a friend whose KJB reads them ([Messages.LYRICS_LEVEL]); once the
+ *   song is saved they are written as its `.lrc` through the lyrics pipeline, or without any it is looked up as a download
+ *   is ([FilePhone.lyrics]). A temporary copy's lie beside it till it goes, and Save takes them along ([keep]).
  *
  * `huddle-files.json` ([book]) keeps keys and tokens: never in a backup. Logs hold no id, hash, key, token, name or tag.
  */
@@ -635,6 +657,9 @@ class SongFiles(
     /** Camp songs' tags by file id, from their cards: a Camp's fetch names its file only. */
     private val campSongs = ConcurrentHashMap<String, CardSong>()
 
+    /** Camp songs' synced lyrics by file id, from beside their cards (4.3), as [campSongs]. */
+    private val campLyrics = ConcurrentHashMap<String, CardLyrics>()
+
     /** The PUT links `files/create` gave, for the first upload run in this process. */
     private val links = ConcurrentHashMap<String, List<String>>()
 
@@ -686,8 +711,8 @@ class SongFiles(
     private suspend fun send(path: String, song: CardSong, all: List<Friend>, note: String?, campId: String?): SendAnswer {
         val card = Card(CardKind.SONG, listOf(song), note = clip(note, Messages.NOTE_MAX))
         // An older KJB reads no file: the song's card alone.
-        all.filter { it.level < Messages.LEVEL }.forEach { friends.send(it.id, card) }
-        val takers = all.filter { it.level >= Messages.LEVEL }
+        all.filter { it.level < Messages.FILE_LEVEL }.forEach { friends.send(it.id, card) }
+        val takers = all.filter { it.level >= Messages.FILE_LEVEL }
         if (takers.isEmpty()) return SendAnswer.SENT
         val file = File(path)
         val (size, modifiedAt) = withContext(Dispatchers.IO) { file.length() to file.lastModified() }
@@ -695,7 +720,9 @@ class SongFiles(
         val ext = path.substringAfterLast('.', "").lowercase().takeIf { EXT.matches(it) }
         if (size <= 0 || ext == null) return SendAnswer.NOT_READ
         val hash = phone.hash(path, size) ?: return SendAnswer.NOT_READ
-        val cards = takers.map { WaitingCard(it.id, card.note, campId, song) }
+        // Its synced lyrics go with it to a KJB that reads them (4.3); a 4.2 one gets the song's file as before.
+        val lyrics = if (takers.any { it.level >= Messages.LYRICS_LEVEL }) phone.lyricsOf(path, song.durationMs) else null
+        val cards = takers.map { WaitingCard(it.id, card.note, campId, song, if (it.level >= Messages.LYRICS_LEVEL) lyrics else null) }
         // Sent before and still there for a while: granted to these friends too.
         val left = book().sent.firstOrNull { it.hash == hash && it.owner != null && it.expiresAt - clock() > REUSE_MS }?.let { grant(it, takers, cards) } ?: takers
         if (left.isEmpty()) return SendAnswer.SENT
@@ -718,7 +745,7 @@ class SongFiles(
                 }
                 links[made.file] = made.urls
                 // A Camp's card goes now: the member streams while the host uploads.
-                mine.filter { it.campId != null }.forEach { friends.send(it.friendId, cardOf(sent, it)) }
+                mine.filter { it.campId != null }.forEach { friends.send(it.friendId, cardOf(sent, it), it.lyrics) }
                 phone.sendLater(made.file)
                 SendAnswer.SENT
             }
@@ -735,7 +762,7 @@ class SongFiles(
                     val card = cards.first { it.friendId == friend.id }
                     val now = change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(tokens = it.tokens + (friend.id to token), waiting = if (it.done) it.waiting else it.waiting + card) else it }) }
                     // Not kept in the book: a new file for them, as for a friend the server could not grant (fx17).
-                    if (now == null) left += friend else now.sent.first { it.fileId == sent.fileId }.takeIf { it.done }?.let { friends.send(friend.id, cardOf(it, card)) }
+                    if (now == null) left += friend else now.sent.first { it.fileId == sent.fileId }.takeIf { it.done }?.let { friends.send(friend.id, cardOf(it, card), card.lyrics) }
                 }
                 // Ended on the server: a new file for all of them, the ones granted a moment ago too.
                 FileGrant.GONE -> {
@@ -858,7 +885,7 @@ class SongFiles(
     private suspend fun cards(fileId: String): FileStep {
         val sent = book().sent.firstOrNull { it.fileId == fileId } ?: return FileStep.FAILED
         for (card in sent.waiting) {
-            friends.send(card.friendId, cardOf(sent, card))
+            friends.send(card.friendId, cardOf(sent, card), card.lyrics)
             change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId) it.copy(waiting = it.waiting - card) else it }) }
         }
         return FileStep.DONE
@@ -873,8 +900,11 @@ class SongFiles(
         when (message) {
             is Message.Share -> {
                 val file = message.card.file ?: return
-                // A Camp's file is the Camp's to fetch ([fetch]): its tags kept for the name it is saved under.
-                if (file.campId != null) campSongs[file.fileId] = message.card.songs.single()
+                // A Camp's file is the Camp's to fetch ([fetch]): its tags kept for the name it is saved under, its lyrics to land with it.
+                if (file.campId != null) {
+                    campSongs[file.fileId] = message.card.songs.single()
+                    message.lyrics?.let { campLyrics[file.fileId] = it }
+                }
                 // One without its key or token is a backup's, not to be had.
                 if (file.campId != null || file.key == null || file.token == null) return
                 val auto = phone.autoDownload()
@@ -900,7 +930,7 @@ class SongFiles(
                     if (!added) return@change book.copy(wants = wants)
                     // Download songs friends send me off: left on the server till Download, unless it was asked for (fx13).
                     held = stage == FileStage.WAITING && !auto && book.wants.none { it.friendId == friend.id && it.song == song }
-                    book.copy(incoming = book.incoming.filterNot { it.fileId == file.fileId } + IncomingFile(file.fileId, friend.id, song, file, if (held) FileStage.HELD else stage, at = clock()), wants = wants)
+                    book.copy(incoming = book.incoming.filterNot { it.fileId == file.fileId } + IncomingFile(file.fileId, friend.id, song, file, if (held) FileStage.HELD else stage, at = clock(), lyrics = message.lyrics), wants = wants)
                 } ?: return // Not kept: nothing to fetch (Grok review).
                 if (added && !held && stage == FileStage.WAITING) phone.receiveLater(file.fileId, phone.wifiOnly())
             }
@@ -953,7 +983,7 @@ class SongFiles(
      * [friend] as their ask (a WANT or a RESEND) tells: only KJB 4.2 or later asks, so their song file goes even while
      * their profile with that level has not come yet.
      */
-    private fun asker(friend: Friend): Friend = friend.copy(level = maxOf(friend.level, Messages.LEVEL))
+    private fun asker(friend: Friend): Friend = friend.copy(level = maxOf(friend.level, Messages.FILE_LEVEL))
 
     /**
      * The download of [fileId] (its background job): the records not here, then the hash, the save and the ack. Retry
@@ -1006,7 +1036,9 @@ class SongFiles(
 
     /**
      * The whole song arrived: its hash checked, saved into the KJB folder (a Camp's temporary copy into the app's own folder,
-     * fx14, as the book says then: a Save meanwhile keeps it), acknowledged; its part gone.
+     * fx14, as the book says then: a Save meanwhile keeps it), acknowledged; its part gone. Then its lyrics, as a download's
+     * (4.3): the synced ones that came with it, else the usual lookup; a temporary copy's `.lrc` lies beside it, where the
+     * lyrics panel reads it, and goes with it ([keep], [ended], [start]), and no lookup is made for it.
      */
     private suspend fun finish(entry: IncomingFile, arrival: Arrival): FileStep {
         val part = File(dir, "${entry.fileId}.${entry.file.ext}")
@@ -1018,7 +1050,7 @@ class SongFiles(
             stage(entry.fileId, FileStage.FAILED)
             return FileStep.FAILED
         }
-        val acked = landing.withLock {
+        val (acked, own) = landing.withLock {
             // Gone from the book meanwhile: a temporary copy whose Camp ended ([ended]).
             val now = book().incoming.firstOrNull { it.fileId == entry.fileId } ?: return FileStep.FAILED.also { arrivals.remove(entry.fileId)?.delete() }
             val saved = if (now.temporary) {
@@ -1027,21 +1059,33 @@ class SongFiles(
                         File(temporaryDir, part.name).also { temporaryDir.mkdirs() }.also { Files.move(part.toPath(), it.toPath(), StandardCopyOption.REPLACE_EXISTING) }.path
                     } catch (_: IOException) {
                         null
+                    }?.also { copy ->
+                        // Before the book says it is here, so the lyrics panel finds it once it reads the copy.
+                        try {
+                            now.lyrics?.let { lyrics -> LrcFormat.sidecarPath(copy)?.let { File(it).writeBytes(LrcFormat.encode(lyrics.lrc)) } }
+                        } catch (e: IOException) {
+                            log("song file: a temporary copy's lyrics not written (${e.javaClass.simpleName})")
+                        }
                     }
                 }
             } else {
-                phone.save(part, entry.song, entry.file.ext)
+                // A friend's lyrics before the book says the song is here: the Camp then plays it, and the queue's lookup
+                // must not write LRCLIB's first (Grok review).
+                phone.save(part, entry.song, entry.file.ext)?.also { if (now.lyrics != null) phone.lyrics(it, now.song, now.lyrics) }
             } ?: return FileStep.RETRY
             // The token stays till its ack went: the next run sends it again.
             val acked = entry.file.token?.let { server.ackFile(entry.fileId, it) } ?: true
             // Not written: the book stays as the disk has it, under way with its token, and the part stays for the next run (fx17);
             // a temporary copy goes back to it (Grok review).
-            change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(stage = FileStage.SAVED, saved = saved, got = arrival.records, file = it.file.copy(key = null, token = it.file.token.takeUnless { acked })) else it }) }
+            // The lyrics go to the pipeline with the song saved; a temporary copy keeps them for Save.
+            change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(stage = FileStage.SAVED, saved = saved, got = arrival.records, file = it.file.copy(key = null, token = it.file.token.takeUnless { acked }), lyrics = it.lyrics.takeIf { now.temporary }) else it }) }
                 ?: return FileStep.RETRY.also { if (now.temporary) withContext(Dispatchers.IO) { File(saved).renameTo(part) } }
-            acked
+            acked to saved.takeUnless { now.temporary || now.lyrics != null }
         }
         // A reader still open keeps the part till it lets go; any new one reads the saved song.
         arrivals.remove(entry.fileId)?.delete()
+        // None came with it: the usual lookup, outside the landing as it may take a while.
+        own?.let { phone.lyrics(it, entry.song, null) }
         return if (acked) FileStep.DONE else FileStep.RETRY
     }
 
@@ -1151,7 +1195,7 @@ class SongFiles(
      * the file comes). False when it did not go, or for a friend on a KJB before 4.2, which cannot answer.
      */
     suspend fun getCopy(friendId: String, song: CardSong): Boolean {
-        friends.friends().firstOrNull { it.id == friendId && it.level >= Messages.LEVEL } ?: return false
+        friends.friends().firstOrNull { it.id == friendId && it.level >= Messages.FILE_LEVEL } ?: return false
         val answer = friends.post(friendId, wake = true) { id, at -> Message.CampSignal(id, at, campId = null, type = CampSignalType.WANT, song = song) }
         if (answer != PostAnswer.POSTED && answer != PostAnswer.WAKE_GONE) return false
         change { book -> book.copy(wants = book.wants.filterNot { it.friendId == friendId && it.song == song } + Want(friendId, song, clock())) }
@@ -1245,7 +1289,7 @@ class SongFiles(
         }
         scope.launch {
             change { book ->
-                if (book.incoming.any { it.fileId == file.fileId }) book else book.copy(incoming = book.incoming + IncomingFile(file.fileId, null, campSongs[file.fileId] ?: CardSong("", null, null, 0), file, at = clock(), temporary = how == CampFetch.TEMPORARY))
+                if (book.incoming.any { it.fileId == file.fileId }) book else book.copy(incoming = book.incoming + IncomingFile(file.fileId, null, campSongs[file.fileId] ?: CardSong("", null, null, 0), file, at = clock(), temporary = how == CampFetch.TEMPORARY, lyrics = campLyrics[file.fileId]))
             }
             phone.receiveLater(file.fileId, false)
             receive(file.fileId)
@@ -1287,14 +1331,19 @@ class SongFiles(
 
     /**
      * Save on the Camp song [fileId]'s temporary copy (fx14): kept as Keep would have, into the kjb folder, at once when it
-     * is here, else when its download lands ([finish]). False when it is no temporary copy, or could not be saved.
+     * is here, else when its download lands ([finish]). False when it is no temporary copy, or could not be saved. One here
+     * takes its lyrics along as [finish] does (4.3); one without goes to the usual lookup off Save's wait, as it may take a while.
      */
     suspend fun keep(fileId: String): Boolean = landing.withLock {
         val entry = book().incoming.firstOrNull { it.fileId == fileId && it.temporary } ?: return false
-        val saved = if (entry.stage == FileStage.SAVED) phone.save(File(entry.saved ?: return false), entry.song, entry.file.ext) ?: return false else entry.saved
+        // A friend's lyrics before the book says it is kept, as [finish] does (Grok review).
+        val saved = if (entry.stage == FileStage.SAVED) phone.save(File(entry.saved ?: return false), entry.song, entry.file.ext)?.also { if (entry.lyrics != null) phone.lyrics(it, entry.song, entry.lyrics) } ?: return false else entry.saved
         // Not kept: still the temporary copy, its file too (Grok review).
-        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = saved) else it }) } ?: return false
-        if (entry.stage == FileStage.SAVED) withContext(Dispatchers.IO) { entry.saved?.let(::File)?.delete() }
+        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = saved, lyrics = it.lyrics.takeUnless { entry.stage == FileStage.SAVED }) else it }) } ?: return false
+        if (entry.stage == FileStage.SAVED) {
+            withContext(Dispatchers.IO) { entry.saved?.let { copy -> listOfNotNull(copy, LrcFormat.sidecarPath(copy)).forEach { File(it).delete() } } }
+            if (entry.lyrics == null) saved?.let { scope.launch { phone.lyrics(it, entry.song, null) } }
+        }
         true
     }
 
@@ -1304,6 +1353,8 @@ class SongFiles(
      */
     override fun ended() {
         streams.values.map { it.first.hash }.forEach(::played)
+        // The Camp's lyrics waiting for a fetch go too: a friend's, never kept past their Camp (Grok review).
+        campLyrics.clear()
         // After any landing or Save under way (Grok review): none is left half done in the folder.
         scope.launch {
             landing.withLock {
@@ -1606,6 +1657,18 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
     override suspend fun songs(): List<Song>? = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.songs
 
     override suspend fun song(ref: SongRef): Song? = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.resolver?.find(ref)
+
+    override suspend fun lyricsOf(path: String, durationMs: Long): CardLyrics? = withContext(Dispatchers.IO) {
+        readLrc(path)?.let { Messages.lyrics(it, durationMs, LedgerRepository(context).entry(path)?.status) }
+    }
+
+    override suspend fun lyrics(path: String, song: CardSong, lyrics: CardLyrics?) {
+        val track = LocalTrack(path, song.title.ifBlank { File(path).nameWithoutExtension }, song.artist, song.album, song.durationMs)
+        val pipeline = Lyrify.pipeline(context)
+        // Where the friend's could not be written (a file of its own there, the user's lyrics), the pipeline does as always.
+        lyrics?.let { pipeline.received(track, it.lrc, it.status) }
+        pipeline.process(track)
+    }
 
     private companion object {
         /** The room a received song leaves free, as an opened file's copy does. */

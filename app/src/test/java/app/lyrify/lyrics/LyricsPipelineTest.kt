@@ -1,6 +1,7 @@
 package app.lyrify.lyrics
 
 import app.lyrify.data.LedgerEntry
+import app.lyrify.data.LyricsSource
 import app.lyrify.data.LyricsStatus
 import app.lyrify.data.Retry
 import app.lyrify.data.SharedWrites
@@ -1185,6 +1186,66 @@ class LyricsPipelineTest {
         assertEquals(0, pipeline().adoptLegacy())
 
         assertNull(ledger[track.path]?.sha256)
+    }
+
+    // A friend's synced lyrics, sent with a song's file (4.3)
+
+    @Test
+    fun `a friend's synced lyrics are written as the song's lrc, KJB's to remove, told as they were on their phone, and no lookup follows`() = runTest {
+        val track = audio()
+        val pipeline = pipeline()
+
+        assertEquals(LyricsStatus.AI_ALIGNED, pipeline.received(track, synced, LyricsStatus.AI_ALIGNED))
+
+        assertEquals("Samsung-safe, as KJB writes any", expectedLrc, sidecar(track).readText(Charsets.UTF_8))
+        val entry = ledger[track.path]!!
+        assertEquals(LyricsStatus.AI_ALIGNED, entry.status)
+        assertEquals(sha256(sidecar(track).readBytes()), entry.sha256)
+        assertTrue("KJB wrote it: Remove lyrics takes it away", entry.removable)
+        assertEquals("they came with the song's file, whoever made them (Grok review)", LyricsSource.TAGS, entry.source)
+        assertEquals(LyricsStatus.AI_ALIGNED, pipeline.status(track))
+        assertEquals(0, client.requests)
+        assertAudioUntouched(track)
+
+        val other = audio("Tide.mp3", "Tide")
+        assertEquals(LyricsStatus.SYNCED, pipeline.received(other, synced, LyricsStatus.SYNCED))
+        assertEquals(LyricsStatus.SYNCED, ledger[other.path]?.status)
+        assertEquals(0, client.requests)
+    }
+
+    @Test
+    fun `a friend's lyrics never replace the song's own lrc, nor lyrics the user made or removed`() = runTest {
+        val pipeline = pipeline()
+        val own = audio()
+        val ownLrc = "[00:01.000]Lantern song\n[00:02.000]Kept as it is\n[00:03.000]Every line\n"
+        sidecar(own).writeText(ownLrc)
+        assertNull(pipeline.received(own, synced, LyricsStatus.AI_ALIGNED))
+        assertEquals(ownLrc, sidecar(own).readText())
+
+        val edited = audio("Edited.mp3", "Edited")
+        ledger.put(recorded(null, edited, LyricsStatus.SYNCED, null, BASE).copy(mine = true))
+        val removed = audio("Gone.mp3", "Gone")
+        ledger.put(recorded(null, removed, LyricsStatus.REMOVED, null, BASE))
+        for (track in listOf(edited, removed)) {
+            val before = ledger[track.path]
+            assertNull(track.title, pipeline.received(track, synced, LyricsStatus.SYNCED))
+            assertFalse(track.title, sidecar(track).exists())
+            assertEquals(track.title, before, ledger[track.path])
+        }
+    }
+
+    @Test
+    fun `a friend's lyrics Samsung would not show for the song are not written, and the usual lookup follows`() = runTest {
+        val track = audio()
+        val pipeline = pipeline()
+        assertNull(pipeline.received(track, "Low tide\nVael\nRowing slow", LyricsStatus.SYNCED))
+        assertNull(pipeline.received(track, "[59:00.00]Low tide\n[59:01.00]Vael\n[59:02.00]Rowing slow", LyricsStatus.SYNCED))
+        assertFalse(sidecar(track).exists())
+        assertNull(ledger[track.path])
+
+        client.onGet = { LrclibResult.Found(listOf(record())) }
+        assertEquals(LyricsStatus.SYNCED, pipeline.status(track))
+        assertEquals(expectedLrc, sidecar(track).readText(Charsets.UTF_8))
     }
 
     private companion object {

@@ -10,12 +10,15 @@ import app.lyrify.backup.SectionJson.jsonObject
 import app.lyrify.backup.SectionJson.long
 import app.lyrify.backup.SectionJson.text
 import app.lyrify.backup.SongMatcher
+import app.lyrify.data.LyricsStatus
 import app.lyrify.downloads.CardAnswer
 import app.lyrify.downloads.DownloadItem
 import app.lyrify.downloads.DownloadState
 import app.lyrify.downloads.DownloadsUi
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
+import app.lyrify.lyrics.Conversion
+import app.lyrify.lyrics.LrcFormat
 import app.lyrify.lyrics.TrackNames
 import app.lyrify.player.coverSample
 import kotlinx.coroutines.CoroutineDispatcher
@@ -69,6 +72,15 @@ data class SongFile(
     val campId: String? = null,
 )
 
+/**
+ * A song file's synced lyrics, sent beside its card to a friend whose KJB reads them ([Message.Share.lyrics], 4.3,
+ * [Messages.LYRICS_LEVEL]): the sender's `.lrc` as [LrcFormat] makes it Samsung-safe ([lrc]), and who made it there
+ * ([status]): [LyricsStatus.SYNCED] (LRCLIB, the song's own tags, a file of the owner's), or KJB's AI
+ * ([LyricsStatus.AI_ALIGNED], [LyricsStatus.AI_TRANSCRIBED]). Never in a card kept in the history or a backup.
+ */
+@Serializable
+data class CardLyrics(val lrc: String, val status: LyricsStatus)
+
 /** Who controls a Camp's player (spec 2.2): only its host, or every member. */
 enum class CampControl { HOST, EVERYONE }
 
@@ -104,8 +116,8 @@ sealed interface Message {
     val id: String
     val at: Long
 
-    /** A song, an album or a playlist, with its note. */
-    data class Share(override val id: String, override val at: Long, val card: Card) : Message
+    /** A song, an album or a playlist, with its note; a song's file with its synced [lyrics] (4.3), none from a KJB before. */
+    data class Share(override val id: String, override val at: Long, val card: Card, val lyrics: CardLyrics? = null) : Message
 
     /** The friend played [song] (from [at]), a [favourite] of theirs or not, shared only when they chose to share their plays with you. */
     data class Play(override val id: String, override val at: Long, val song: CardSong, val favourite: Boolean = false) : Message
@@ -218,7 +230,8 @@ class NowCover(val jpeg: ByteArray) {
  * song, "h" its audio's hash, "g" its file, "n" the next songs ("s", "h"), "y" who controls or the signal's type, "d"
  * members add, "u" the host sends songs, "k" members keep them (fx14), "m" members ("n" name, "e" state, "w" who), "z" ended,
  * "a" a control's action. A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e"
- * expiry, "k" key, "w" token, "c" the Camp. A message of an unknown kind or format (a newer KJB's) reads as null and is
+ * expiry, "k" key, "w" token, "c" the Camp; its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the
+ * AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is
  * dropped; a field it does not know is passed over.
  */
 object Messages {
@@ -233,9 +246,22 @@ object Messages {
 
     /**
      * What this KJB speaks, told in its profile, invite link and join ([Message.Profile.level]): 2 from KJB 4.2 (song
-     * files, Camp). Only a friend at 2 or more gets a song's file or a Camp invite.
+     * files, Camp, [FILE_LEVEL]), 3 from 4.3 (a song file's synced lyrics, [LYRICS_LEVEL]). A friend's KJB tells its own.
      */
-    const val LEVEL: Int = 2
+    const val LEVEL: Int = 3
+
+    /** A friend's KJB at this level or more gets a song's file and Camp invites: KJB 4.2. */
+    const val FILE_LEVEL: Int = 2
+
+    /** A friend's KJB at this level or more gets a song file's synced lyrics with it ([Message.Share.lyrics]): KJB 4.3. */
+    const val LYRICS_LEVEL: Int = 3
+
+    /**
+     * The longest synced lyrics a song's file carries, in bytes of UTF-8 as sent and once rendered ([lyrics]): 16 KiB, five
+     * times a long song's LRCLIB lyrics. JSON at most doubles them (a quote, a backslash or a line end), so a song's card
+     * with them, its tags and its note stays within [SIZES]' largest, and the server's 64 KiB card.
+     */
+    const val LYRICS_MAX_BYTES: Int = 16 * 1024
 
     /** The largest song file sent, in bytes before sealing (spec 3.1): a card telling of a larger one reads without it. */
     const val FILE_MAX_BYTES: Long = 150L * 1024 * 1024
@@ -255,6 +281,20 @@ object Messages {
     /** A card of [songs] from the library, their tags as they are (a friend's KJB matches by tags, not by KJB's renames), trimmed to the limits. */
     fun card(kind: CardKind, songs: List<Song>, name: String? = null, note: String? = null): Card =
         Card(kind = kind, songs = songs.take(SONGS_MAX).map(::song), name = clip(name, TEXT_MAX), note = clip(note, NOTE_MAX))
+
+    /**
+     * [lrc] as the synced lyrics a song's file carries ([CardLyrics]) for a song of [durationMs]: at most [LYRICS_MAX_BYTES]
+     * as it is and as [LrcFormat] renders it, Samsung-safe ([LrcFormat.convert]); [status] the AI's, or else
+     * [LyricsStatus.SYNCED]. Null for lyrics too long, or none Samsung Music would show.
+     */
+    fun lyrics(lrc: String, durationMs: Long, status: LyricsStatus?): CardLyrics? {
+        if (LrcFormat.encode(lrc).size > LYRICS_MAX_BYTES) return null
+        // A line of many stamps is that many lines once rendered: counted before they are, each with its stamp and end.
+        if (LrcFormat.parseLrclib(lrc).sumOf { it.text.length + RENDERED_STAMP_CHARS } > LYRICS_MAX_BYTES) return null
+        val ready = LrcFormat.convert(lrc, durationMs) as? Conversion.Ready ?: return null
+        if (LrcFormat.encode(ready.text).size > LYRICS_MAX_BYTES) return null
+        return CardLyrics(ready.text, status.takeIf { it == LyricsStatus.AI_ALIGNED || it == LyricsStatus.AI_TRANSCRIBED } ?: LyricsStatus.SYNCED)
+    }
 
     /** [song] as a card or a shared play carries it: its tags, trimmed to [TEXT_MAX], and its length. */
     fun song(song: Song): CardSong = CardSong(clip(song.title, TEXT_MAX).orEmpty(), clip(song.artist, TEXT_MAX), clip(song.album, TEXT_MAX), song.durationMs)
@@ -314,7 +354,12 @@ object Messages {
         val id = root.text(ID_KEY) ?: return null
         val at = root.long(TIME_KEY) ?: return null
         return when (root.text(KIND_KEY)) {
-            SHARE -> (root[CARD_KEY] as? JsonObject)?.let(::cardOf)?.let { Message.Share(id, at, it) }
+            SHARE -> (root[CARD_KEY] as? JsonObject)?.let(::cardOf)?.let { card ->
+                // A song file's lyrics only beside its file; too long, or none Samsung Music would show, they are dropped, never the card.
+                val sent = (root[LYRICS_KEY] as? JsonObject)?.takeIf { card.file != null }
+                val made = LyricsStatus.entries.firstOrNull { it.name.lowercase() == sent?.text(MADE_BY_KEY) }
+                Message.Share(id, at, card, sent?.text(LRC_KEY)?.let { lyrics(it, card.songs.single().durationMs, made) })
+            }
             PLAY -> (root[SONG_KEY] as? JsonObject)?.let(::songOf)?.let { Message.Play(id, at, it, favourite = root.flag(FAVOURITE_KEY) == true) }
             BYE -> Message.Bye(id, at)
             PROFILE -> root.text(NAME_KEY)?.let(Invites::cleanName)?.let {
@@ -464,6 +509,9 @@ object Messages {
                 is Message.Share -> {
                     put(KIND_KEY, JsonPrimitive(SHARE))
                     put(CARD_KEY, cardJson(message.card))
+                    message.lyrics?.let { lyrics ->
+                        put(LYRICS_KEY, JsonObject(listOfNotNull(LRC_KEY to JsonPrimitive(lyrics.lrc), (MADE_BY_KEY to JsonPrimitive(lyrics.status.name.lowercase())).takeIf { lyrics.status != LyricsStatus.SYNCED }).toMap()))
+                    }
                 }
                 is Message.Play -> {
                     put(KIND_KEY, JsonPrimitive(PLAY))
@@ -656,6 +704,12 @@ object Messages {
     private const val EXPIRES_KEY = "e"
     private const val SECRET_KEY = "k"
     private const val TOKEN_KEY = "w"
+    private const val LYRICS_KEY = "l"
+    private const val LRC_KEY = "t"
+    private const val MADE_BY_KEY = "y"
+
+    /** What a line's stamp and end add to it as [LrcFormat.render] writes it, at the least: `[mm:ss.SSS]` and `\n`. */
+    private const val RENDERED_STAMP_CHARS = 12
     private const val TITLE_KEY = "t"
     private const val ARTIST_KEY = "a"
     private const val ALBUM_KEY = "l"

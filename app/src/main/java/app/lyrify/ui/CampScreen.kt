@@ -226,8 +226,8 @@ fun campCard(view: CampView, now: Long, huddle: HuddleState): CampCard? = when (
 fun campHeirs(view: CampView, huddle: HuddleState): List<Friend> =
     view.state?.members.orEmpty().mapNotNull { member -> huddle.friends.firstOrNull { it.self != null && it.self == member.self } }
 
-/** Start a Camp's friends: those whose KJB can join ([Messages.LEVEL]), then the others, listed apart. */
-fun campFriends(huddle: HuddleState): Pair<List<Friend>, List<Friend>> = huddle.friends.partition { it.level >= Messages.LEVEL }
+/** Start a Camp's friends: those whose KJB can join ([Messages.FILE_LEVEL]), then the others, listed apart. */
+fun campFriends(huddle: HuddleState): Pair<List<Friend>, List<Friend>> = huddle.friends.partition { it.level >= Messages.FILE_LEVEL }
 
 /**
  * The friends ticked at first: [friend] alone, from their "⋯" (fx16), while they can join; else all who can, up to

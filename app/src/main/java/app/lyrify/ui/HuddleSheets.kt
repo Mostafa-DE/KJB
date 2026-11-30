@@ -171,7 +171,7 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
         LyrifyField(note, { note = it.take(Messages.NOTE_MAX) }, Modifier.fillMaxWidth(), label = stringResource(R.string.huddle_note))
         // A song's own file, to friends whose KJB takes one (spec 3.1); one before 4.2 gets the card alone, and says so
         // (fx8), the switch shown or not.
-        val fileable = kind == CardKind.SONG && songs.size == 1 && friends.any { it.level >= Messages.LEVEL }
+        val fileable = kind == CardKind.SONG && songs.size == 1 && friends.any { it.level >= Messages.FILE_LEVEL }
         val tooBig = first.sizeBytes > Messages.FILE_MAX_BYTES
         val sendsFile = kind == CardKind.SONG && songs.size == 1 && !tooBig && settings.huddle.sendFile
         val withFile = fileable && sendsFile
@@ -217,7 +217,7 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
                         lifecycle.launch {
                             if (!named()) return@launch
                             val toast = Toast(resources.getString(if (withoutFile(friend, sendsFile)) R.string.huddle_sent_no_file else R.string.huddle_sent, friend.shownName), R.drawable.ic_send, action = resources.getString(R.string.player_undo))
-                            if (withFile && friend.level >= Messages.LEVEL) {
+                            if (withFile && friend.level >= Messages.FILE_LEVEL) {
                                 // Nothing goes until the toast is gone: Undo sends nothing.
                                 if (toasts.show(toast)) return@launch
                                 Lyrify.settings(context).update { it.copy(huddle = it.huddle.copy(sendNoteSeen = true)) }
@@ -980,8 +980,8 @@ internal fun FriendMenuSheet(friend: Friend, onPage: ((Page) -> Unit)?, onCamp: 
             ActionRow(
                 R.drawable.ic_local_fire_department,
                 stringResource(R.string.camp_start_with, name),
-                supporting = stringResource(R.string.camp_invite_old).takeIf { friend.level < Messages.LEVEL },
-                enabled = friend.level >= Messages.LEVEL,
+                supporting = stringResource(R.string.camp_invite_old).takeIf { friend.level < Messages.FILE_LEVEL },
+                enabled = friend.level >= Messages.FILE_LEVEL,
             ) {
                 onSheet(null)
                 camp()

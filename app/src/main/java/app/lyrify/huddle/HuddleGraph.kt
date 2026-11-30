@@ -157,7 +157,7 @@ object HuddleGraph {
             val link = object : FileFriends {
                 override suspend fun friends(): List<Friend> = made.state.first().friends
 
-                override suspend fun send(friendId: String, card: Card): Boolean = made.send(friendId, card) != null
+                override suspend fun send(friendId: String, card: Card, lyrics: CardLyrics?): Boolean = made.send(friendId, card, lyrics = lyrics) != null
 
                 override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = made.post(friendId, wake, make)
             }

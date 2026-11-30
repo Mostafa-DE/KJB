@@ -87,6 +87,9 @@ import app.lyrify.R
 import app.lyrify.books.knownBookPart
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LyricsStatus
+import app.lyrify.huddle.FileStage
+import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.SongFiles
 import app.lyrify.library.Song
 import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.lyrics.LocalTrack
@@ -240,7 +243,8 @@ suspend fun plainText(context: Context, id: Long): String? {
  * ledger [entry]; without a file, the plain lyrics LRCLIB has for it ([plainRecord], [plain] asks) or those in its own
  * tags ([plainInTags], [tags] reads them). A [book]'s part is
  * [PanelLyrics.Book] at once: books never have lyrics, so nothing beside it is read and LRCLIB is never asked, whatever
- * its ledger still says from before it was a book. [book] null, not known yet ([knownBookPart]): null, nothing read.
+ * its ledger still says from before it was a book. [book] null, not known yet ([knownBookPart]): null, nothing read. A song
+ * no lookup is made for ([looked] false: a Camp's temporary copy, 4.3) without lyrics has none, never [PanelLyrics.Finding].
  */
 suspend fun songLyrics(
     path: String,
@@ -249,10 +253,12 @@ suspend fun songLyrics(
     lrc: suspend (String) -> String?,
     plain: suspend (Long) -> String?,
     tags: suspend (String) -> String? = { tagPlainText(it) },
+    looked: Boolean = true,
 ): PanelLyrics? {
     if (book == null) return null
     if (book) return PanelLyrics.Book
-    val read = panelLyrics(lrc(path), entry?.status)
+    // A song no lookup is made for: no lyrics on it are none, never still to find.
+    val read = panelLyrics(lrc(path), entry?.status).let { if (it == PanelLyrics.Finding && !looked) PanelLyrics.None else it }
     if (read != PanelLyrics.None) return read
     val text = plainRecord(entry)?.let { plain(it) } ?: path.takeIf { plainInTags(entry) }?.let { tags(it) }
     return text?.let(::plainLines)?.takeIf { it.isNotEmpty() }?.let(PanelLyrics::Plain) ?: read
@@ -260,14 +266,21 @@ suspend fun songLyrics(
 
 /**
  * The lyrics of the song at [path] as the views show them ([songLyrics]): its `.lrc` read off the main thread, again
- * whenever its ledger [entry] changes; without a file, the plain lyrics LRCLIB has for it; for a [book]'s part, none.
- * Null while reading, and while it is not known whether it is a book ([knownBookPart]).
+ * whenever its ledger entry ([entries]) changes; without a file, the plain lyrics LRCLIB has for it; for a [book]'s part,
+ * none. Null while reading, and while it is not known whether it is a book ([knownBookPart]).
  */
 @Composable
-fun rememberSongLyrics(path: String, entry: LedgerEntry?, book: Boolean?): PanelLyrics? {
+fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? {
     val context = LocalContext.current
-    val lyrics by produceState<PanelLyrics?>(null, path, entry?.status, entry?.updatedAt, book) {
-        value = withContext(Dispatchers.IO) { songLyrics(path, entry, book, lrc = { readLrc(it) }, plain = { plainText(context, it) }) }
+    val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
+    // A Camp's song file playing as it arrives (`kjbfile://`, fx14) shows its copy's once saved, a temporary one's too, from
+    // the `.lrc` that came with it (4.3). No lookup is made for a temporary copy, nor one not here: none, never Finding.
+    val camp = path.startsWith("${SongFiles.SCHEME}://")
+    val file = if (camp) incoming[path.substringAfter("://")] else null
+    val own = file?.takeIf { it.stage == FileStage.SAVED }?.saved ?: path
+    val entry = entries[own]
+    val lyrics by produceState<PanelLyrics?>(null, own, entry?.status, entry?.updatedAt, book) {
+        value = withContext(Dispatchers.IO) { songLyrics(own, entry, book, lrc = { readLrc(it) }, plain = { plainText(context, it) }, looked = !camp || (file?.temporary == false && own != path)) }
     }
     return lyrics
 }
@@ -701,7 +714,7 @@ fun FullLyricsView() {
     val close = { nav.close(FullScreen.FullLyrics) }
     val path = ui.item.song.path
     val book = knownBookPart(path, ui.library)
-    val lyrics = rememberSongLyrics(path, LocalLyrics.current.ledger.entries[path], book)
+    val lyrics = rememberSongLyrics(path, LocalLyrics.current.ledger.entries, book)
     var sheet by remember { mutableStateOf<PlayerRoute?>(null) }
     // Quote's card, above the lyrics' kinds: it stays open with its song when the next one's lyrics are another kind.
     val quote = remember { mutableStateOf<Quote?>(null) }
