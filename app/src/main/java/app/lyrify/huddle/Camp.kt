@@ -260,6 +260,11 @@ class CampFollower(private val ticks: () -> Long) {
             sought(kind)
             return CampStep(play = copy, seekTo = aim + leadMs(kind), next = next, done = done)
         }
+        // Held by the phone (a call, a navigation prompt): its place stands, and no seek helps; the call is no seek's time.
+        if (at.suppressed) {
+            measuring = null
+            return CampStep(speed = at.speed, next = next, done = done)
+        }
         // Settled from when the player played after the last move, 1 s, then 2, 4, 8 s after each seek that missed.
         val now = nowMs()
         if (at.buffering || now - maxOf(seekAt, playedAt) < SETTLE_MS shl misses) return CampStep(speed = at.speed, next = next, done = done)
