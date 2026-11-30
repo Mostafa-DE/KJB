@@ -798,24 +798,27 @@ class IndexStripLayoutTest {
             down(center)
             moveBy(Offset(0f, 300.dp.toPx()))
         }
-        // The next page is read meanwhile (off the main thread).
-        repeat(10) {
-            compose.mainClock.advanceTimeBy(200)
-            Thread.sleep(100)
+        // The next page is read meanwhile, off the main thread: with the same row at the top, the list is longer, so the
+        // thumb is less far along its way.
+        val before = thumbAt()
+        repeat(20) {
+            if (thumbAt() > before * 0.7f) {
+                compose.mainClock.advanceTimeBy(200)
+                Thread.sleep(100)
+            }
         }
+        assertTrue("the thumb at ${thumbAt()}, before the next page at $before", thumbAt() < before * 0.7f)
         compose.onRoot().performTouchInput { moveBy(Offset(0f, 10.dp.toPx())) }
         compose.mainClock.advanceTimeBy(300)
-        // Still held: the bubble says where the list is.
+        // Still held through it: the bubble says where the list is.
         val says = compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         assertEquals("the bubble", 1, compose.onAllNodesWithText(says).fetchSemanticsNodes().size)
         compose.onRoot().performTouchInput { up() }
         compose.mainClock.autoAdvance = true
-        // The next page was read under the finger.
-        compose.waitUntil(5_000) {
-            jump(1f)
-            compose.onAllNodesWithContentDescription("Made-up play 1", substring = true).fetchSemanticsNodes().any { "Made-up play 14" in it.config[SemanticsProperties.ContentDescription].joinToString() }
-        }
     }
+
+    /** How far along its way the thumb is, 0 to 1, as TalkBack has it. */
+    private fun thumbAt(): Float = compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
 
     @Test
     fun aShortHistoryHasNoThumb() {
@@ -914,9 +917,9 @@ class IndexStripLayoutTest {
     fun forget() {
         val kept = before ?: return
         runBlocking {
-            (huddleField("storage") as HuddleStorage).change { kept }
+            assertTrue((huddleField("storage") as HuddleStorage).change { kept })
             val log = huddleField("history") as HuddleLog
-            listOf(juniper.id, rook.id, "az1-gone").forEach { log.forget(it) }
+            listOf(juniper.id, rook.id, "az1-gone").forEach { assertTrue(it, log.forget(it)) }
         }
     }
 
