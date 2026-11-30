@@ -1069,7 +1069,9 @@ class SongFiles(
                     }
                 }
             } else {
-                phone.save(part, entry.song, entry.file.ext)
+                // A friend's lyrics before the book says the song is here: the Camp then plays it, and the queue's lookup
+                // must not write LRCLIB's first (Grok review).
+                phone.save(part, entry.song, entry.file.ext)?.also { if (now.lyrics != null) phone.lyrics(it, now.song, now.lyrics) }
             } ?: return FileStep.RETRY
             // The token stays till its ack went: the next run sends it again.
             val acked = entry.file.token?.let { server.ackFile(entry.fileId, it) } ?: true
@@ -1078,11 +1080,12 @@ class SongFiles(
             // The lyrics go to the pipeline with the song saved; a temporary copy keeps them for Save.
             change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(stage = FileStage.SAVED, saved = saved, got = arrival.records, file = it.file.copy(key = null, token = it.file.token.takeUnless { acked }), lyrics = it.lyrics.takeIf { now.temporary }) else it }) }
                 ?: return FileStep.RETRY.also { if (now.temporary) withContext(Dispatchers.IO) { File(saved).renameTo(part) } }
-            acked to saved.takeUnless { now.temporary }
+            acked to saved.takeUnless { now.temporary || now.lyrics != null }
         }
         // A reader still open keeps the part till it lets go; any new one reads the saved song.
         arrivals.remove(entry.fileId)?.delete()
-        own?.let { phone.lyrics(it, entry.song, entry.lyrics) }
+        // None came with it: the usual lookup, outside the landing as it may take a while.
+        own?.let { phone.lyrics(it, entry.song, null) }
         return if (acked) FileStep.DONE else FileStep.RETRY
     }
 
@@ -1329,16 +1332,17 @@ class SongFiles(
     /**
      * Save on the Camp song [fileId]'s temporary copy (fx14): kept as Keep would have, into the kjb folder, at once when it
      * is here, else when its download lands ([finish]). False when it is no temporary copy, or could not be saved. One here
-     * takes its lyrics along as [finish] does (4.3), off Save's wait: the lookup may take a while.
+     * takes its lyrics along as [finish] does (4.3); one without goes to the usual lookup off Save's wait, as it may take a while.
      */
     suspend fun keep(fileId: String): Boolean = landing.withLock {
         val entry = book().incoming.firstOrNull { it.fileId == fileId && it.temporary } ?: return false
-        val saved = if (entry.stage == FileStage.SAVED) phone.save(File(entry.saved ?: return false), entry.song, entry.file.ext) ?: return false else entry.saved
+        // A friend's lyrics before the book says it is kept, as [finish] does (Grok review).
+        val saved = if (entry.stage == FileStage.SAVED) phone.save(File(entry.saved ?: return false), entry.song, entry.file.ext)?.also { if (entry.lyrics != null) phone.lyrics(it, entry.song, entry.lyrics) } ?: return false else entry.saved
         // Not kept: still the temporary copy, its file too (Grok review).
         change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = saved, lyrics = it.lyrics.takeUnless { entry.stage == FileStage.SAVED }) else it }) } ?: return false
         if (entry.stage == FileStage.SAVED) {
             withContext(Dispatchers.IO) { entry.saved?.let { copy -> listOfNotNull(copy, LrcFormat.sidecarPath(copy)).forEach { File(it).delete() } } }
-            saved?.let { scope.launch { phone.lyrics(it, entry.song, entry.lyrics) } }
+            if (entry.lyrics == null) saved?.let { scope.launch { phone.lyrics(it, entry.song, null) } }
         }
         true
     }
@@ -1349,6 +1353,8 @@ class SongFiles(
      */
     override fun ended() {
         streams.values.map { it.first.hash }.forEach(::played)
+        // The Camp's lyrics waiting for a fetch go too: a friend's, never kept past their Camp (Grok review).
+        campLyrics.clear()
         // After any landing or Save under way (Grok review): none is left half done in the folder.
         scope.launch {
             landing.withLock {
