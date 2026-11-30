@@ -400,6 +400,25 @@ class CampTest {
     }
 
     @Test
+    fun `a file seconds shorter than its card moves on early, and the follower lets it, never putting the old song back each step`() {
+        // Grok review: a VBR file whose length in the library is seconds too long had the old song put back every step.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val stream = SongRef("kjbfile://" + "f".repeat(22))
+        val copies = mutableMapOf("h-lantern" to lanternCopy, "h-bell" to stream)
+        fun step(serverMs: Long, at: CampAt) = follower.step(state(positionMs = 190_000), SERVER + serverMs, 0, at, copies::get) { _, _ -> null }
+        step(0, at(null, 0))
+        now = 100
+        follower.ready()
+        now = 7_000
+        // 4 s of the lantern left on the timeline; the file ended 5 s early, and the bell (now saved) plays 1 s in.
+        copies["h-bell"] = bellCopy
+        assertEquals(CampStep(next = bellCopy), step(7_000, at(stream.path, 1_000)))
+        // The host's Previous is no early end: the lantern from the start, the player well into the bell.
+        assertEquals(lanternCopy, follower.step(state(positionMs = 0, seq = 2), SERVER + 7_000, 0, at(bellCopy.path, 60_000), copies::get) { _, _ -> null }.play)
+    }
+
+    @Test
     fun `a song the timeline left counts as played once the next one is 2 s in, so a flip back keeps its file`() {
         val follower = CampFollower { 0 }
         val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
@@ -539,7 +558,7 @@ class CampTest {
             return now
         }
 
-        private fun at(): CampNow? = now?.let { if (it.playing) it.copy(positionMs = it.positionMs + clock() - setAt) else it }
+        private fun at(): CampNow? = now?.let { if (it.playing && !buffering) it.copy(positionMs = it.positionMs + clock() - setAt) else it }
 
         override suspend fun copy(song: CardSong, hash: String): CampCopy = CampCopy(mine[hash], others[hash])
 
@@ -1731,25 +1750,27 @@ class CampTest {
     }
 
     @Test
-    fun `a host whose player waits for its song's data sends no heartbeat meanwhile, and its place once it plays again`() = runTest {
-        // Audit issue 7: KJB 4.2 stamped the stalled place every 15 s, and every member jumped back by the stall.
+    fun `a host whose player waits for its song's data sends the timeline meanwhile, never its stalled place, and looks each second`() = runTest {
+        // Audit issue 7: KJB 4.2 stamped the stalled place every 15 s, and every member jumped back by the stall. Grok review:
+        // sending nothing instead let a long stall hand the Camp over (60 s) or end it (3 min) on the members.
         val net = camped(listOf("kit"))
+        val wren = net["wren"]
+        wren.player.now = playing
+        wren.camp.changed()
         advanceTimeBy(1_000)
         runCurrent()
-        val before = net.states("kit").size
-        net["wren"].player.buffering = true
-        val reads = net["wren"].player.reads
-        advanceTimeBy(Camp.HEARTBEAT_MS + 5_000)
+        val timeline = net.states("kit").last()
+        wren.player.buffering = true
+        val reads = wren.player.reads
+        advanceTimeBy(Camp.HEARTBEAT_MS * 5)
         runCurrent()
-        assertEquals("no heartbeat while it waits", before, net.states("kit").size)
-        assertTrue("it looks again each second, never in a spin: ${net["wren"].player.reads - reads} reads", net["wren"].player.reads - reads <= 10)
-        net["wren"].player.buffering = false
-        advanceTimeBy(1_100)
-        runCurrent()
-        assertEquals(before + 1, net.states("kit").size)
+        val during = net.states("kit").last()
+        assertTrue("heartbeats go on", during.seq > timeline.seq + 3)
+        assertEquals("the timeline, not the stalled place", campPlace(timeline, SERVER + currentTime), campPlace(during, SERVER + currentTime))
+        assertTrue("it looks again each second, never in a spin: ${wren.player.reads - reads} reads", wren.player.reads - reads <= 100)
+        assertEquals(CampPhase.LISTENING, net["kit"].view.phase)
+        assertFalse(net["kit"].view.waiting)
     }
-
-    // Instant control (owner, 2026-11-30; camp-v43-research.md item 5)
 
     @Test
     fun `under Everyone controls a member's Next shows at once, keeping the real seq, and the host's state takes over`() = runTest {
@@ -1810,6 +1831,42 @@ class CampTest {
         // The host's own Next goes to its player at once, before its state.
         only["wren"].camp.control(CampAction.NEXT)
         assertEquals(listOf(CampAction.NEXT to null), only["wren"].player.controls)
+    }
+
+    @Test
+    fun `a member's control whose post is not answered rolls back at once`() = runTest {
+        // Grok review: only a friend gone rolled back; a server that did not answer kept the guess 2.5 s.
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        val before = kit.view.state
+        kit.link.online = false
+        kit.camp.control(CampAction.NEXT)
+        assertEquals(before, kit.view.state)
+    }
+
+    @Test
+    fun `a small seek shown at once stays shown through an older state still on its way`() = runTest {
+        // Grok review: a state sent before the tap, its place within 2 s of a 1.5 s seek, was taken as the host's answer.
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        val older = net.states("kit").last()
+        val at = campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.positionMs
+        net["wren"].link.online = false
+        kit.camp.control(CampAction.SEEK, at + 1_500)
+        kit.camp.received(friendOf("wren"), older.copy(id = "late", seq = older.seq + 1))
+        assertEquals(at + 1_500, campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.positionMs)
+    }
+
+    @Test
+    fun `a member's Previous it cannot show undoes a Next it showed, and is sent all the same`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        val before = kit.view.state
+        net["wren"].link.online = false
+        kit.camp.control(CampAction.NEXT)
+        kit.camp.control(CampAction.PREVIOUS)
+        assertEquals(before, kit.view.state)
+        assertEquals(2, net.signals(CampSignalType.CONTROL, to = "wren").size)
     }
 
     private companion object {

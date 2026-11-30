@@ -165,6 +165,38 @@ class CrossfadeEngineTest {
         assertEquals(1, rig.live.size)
     }
 
+    @Test
+    fun `in a live Camp a hand fade with offload allowed turns it on only at the song after the fade`() = runTest {
+        // Grok review: offload went on at the start of the song coming in, two players still playing.
+        val rig = FadeRig(this, crossfadeSeconds = 0)
+        rig.engine.setOffload(true)
+        rig.engine.handFadeMs = SHORT_FADE_MS
+        rig.run(10_000)
+        rig.engine.seek(1, 0)
+        val (_, coming) = rig.two(rig.live)
+        rig.run(FakeSlot.BUFFER_MS + 150)
+        assertFalse("no offload in the fade", coming.offload)
+        rig.run(1_000)
+        rig.runToLeft(-500)
+        assertTrue("on at the next song", coming.offload)
+    }
+
+    @Test
+    fun `a fade asked for a change that cuts (nothing playing) lapses with it, never stretching a later Next`() = runTest {
+        // Grok review: the one-off fade stayed armed after a load that cut, and the next Next within 2 s took 3 s.
+        val rig = FadeRig(this, crossfadeSeconds = 0)
+        rig.engine.handFadeMs = SHORT_FADE_MS
+        rig.run(10_000)
+        rig.engine.setPlayWhenReady(false)
+        rig.engine.fadeNextChange(3_000)
+        rig.engine.load(rig.uids.reversed().map { Projected(it, rig.songOf(it)) }, 0, 0)
+        rig.engine.setPlayWhenReady(true)
+        rig.run(500)
+        rig.engine.seek(1, 0)
+        rig.run(FakeSlot.BUFFER_MS + SHORT_FADE_MS + 50)
+        assertEquals(1, rig.live.size)
+    }
+
     // Natural changes
 
     @Test
