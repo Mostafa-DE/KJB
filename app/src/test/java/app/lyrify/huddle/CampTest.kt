@@ -689,6 +689,18 @@ class CampTest {
     }
 
     @Test
+    fun `a handed-over host who paused and taps Rejoin follows the playing timeline again, so its empty Camp does not end`() = runTest {
+        val kit = handedOver(paused = false)
+        kit.camp.paused()
+        runCurrent()
+        assertEquals(StepOut.PAUSED, kit.view.away)
+        // The Rejoin bar, not Play: CampPart's follower plays the timeline, with no Play of the user's.
+        kit.camp.rejoin()
+        wait(2 * Camp.EMPTY_PAUSED_MS)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+    }
+
+    @Test
     fun `a handed-over host on its own music ends its empty Camp only once that music is paused 15 minutes`() = runTest {
         val kit = handedOver(paused = false)
         assertTrue(kit.camp.stepOut(StepOut.OWN))
