@@ -125,6 +125,10 @@ sealed interface CampSheet {
 
     @Serializable @SerialName("end")
     data object End : CampSheet
+
+    /** Who's in the Camp, from the header's faces. */
+    @Serializable @SerialName("members")
+    data object Members : CampSheet
 }
 
 /** A [CampSheet] in the saved state: its JSON; one this version cannot read again is no sheet. */
@@ -343,6 +347,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             },
             onDismiss = close,
         )
+        CampSheet.Members -> Unit
     }
 }
 
@@ -670,6 +675,9 @@ internal fun LeaveCampSheet(heirs: List<Friend>, onHand: (Friend) -> Unit, onEnd
         LyrifyButton(stringResource(R.string.remove_cancel), onClick = onDismiss, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.GHOST)
     }
 }
+
+@Composable
+internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onDismiss: () -> Unit) = Unit
 
 /** The host's answer (flow 4): "<name> asks to skip" [song], Keep playing or Skip, while the ask lasts (10 s). */
 @Composable

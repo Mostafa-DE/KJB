@@ -383,7 +383,7 @@ internal fun rememberCampSteer(view: CampView, ui: PlayerUi, onAsk: () -> Unit):
  * under a campfire with the sync pill under it, the others' faces, and Camp settings ([onSettings]).
  */
 @Composable
-internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> Unit) {
+internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> Unit, onMembers: () -> Unit) {
     val context = LocalContext.current
     val camp = rememberCamp()
     val streaming by remember(context) { HuddleGraph.files(context).streaming }.collectAsStateWithLifecycle()
@@ -404,6 +404,7 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
         faces = campFaces(view, huddle),
         onClose = onClose,
         onSettings = onSettings,
+        onMembers = onMembers,
     )
 }
 
@@ -415,7 +416,7 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
  * and settings. TalkBack reads the title, the pill and who whole, and every name in the faces.
  */
 @Composable
-internal fun CampBand(title: String, sync: CampSync, who: String, hostName: String, faces: List<CampFace>, onClose: () -> Unit, onSettings: () -> Unit) {
+internal fun CampBand(title: String, sync: CampSync, who: String, hostName: String, faces: List<CampFace>, onClose: () -> Unit, onSettings: () -> Unit, onMembers: () -> Unit) {
     val coral = LocalBrandColors.current.highlight
     val resources = LocalResources.current
     val others = faces.filterNot { it.you }

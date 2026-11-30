@@ -354,6 +354,11 @@
     <string name="camp_away">Away</string>
     <!-- A face for TalkBack: "Aya, away". -->
     <string name="camp_face">%1$s, %2$s</string>
+    <!-- Who's in the Camp (cm1, v4.3): the header's faces open it; each person's line says where they are. -->
+    <string name="camp_members">Who\'s in the Camp</string>
+    <string name="camp_members_see">See who\'s in the Camp</string>
+    <string name="camp_listening">Listening</string>
+    <string name="camp_getting_song">Getting the song</string>
     <string name="camp_settings">Camp settings</string>
     <string name="camp_queue_title">Camp queue</string>
     <string name="camp_add_song">Add song</string>
