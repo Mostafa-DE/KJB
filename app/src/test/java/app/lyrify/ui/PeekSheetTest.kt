@@ -184,9 +184,7 @@ class PeekSheetTest {
         // that very matcher, with no build of its own. Before it is ready a sheet shows a blank button:
         // aMatchNotKnownYetShowsNoAction..., on its own state.
         val ready = CardMatcher(listOf(tide))
-        val field = HuddleGraph::class.java.getDeclaredField("matcher").apply { isAccessible = true }
-        val kept = field.get(HuddleGraph)
-        field.set(HuddleGraph, MutableStateFlow<CardMatcher?>(ready))
+        val kept = HuddleGraph.putMatcher(MutableStateFlow(ready))
         try {
             val first = mutableListOf<CardMatcher?>()
             compose.setContent {
@@ -196,7 +194,7 @@ class PeekSheetTest {
             compose.waitForIdle()
             assertSame(ready, first.single())
         } finally {
-            field.set(HuddleGraph, kept)
+            HuddleGraph.putMatcher(kept)
         }
     }
 

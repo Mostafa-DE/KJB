@@ -556,8 +556,6 @@ class SongFilesTest {
 
     @Test
     fun `the phone's library that could not be read has no songs, so a friend's ask waits, and one read with none is empty (fx16)`() = runBlocking {
-        val field = LibraryGraph::class.java.getDeclaredField("repository").apply { isAccessible = true }
-        val before = field.get(LibraryGraph)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         var read: SongsRead = SongsRead.Unavailable("made up: no All files access")
         val source = object : LibrarySource {
@@ -567,14 +565,14 @@ class SongFilesTest {
         }
         // The library comes from LibraryGraph, set here, so the context is never asked for anything.
         val phone = PhoneFiles(object : ContextWrapper(null) {})
+        val before = LibraryGraph.putRepository(LibraryRepository(source, flowOf(Settings()), scope))
         try {
-            field.set(LibraryGraph, LibraryRepository(source, flowOf(Settings()), scope))
             assertNull(withTimeout(10_000) { phone.songs() })
             read = SongsRead.Songs(emptyList())
-            field.set(LibraryGraph, LibraryRepository(source, flowOf(Settings()), scope))
+            LibraryGraph.putRepository(LibraryRepository(source, flowOf(Settings()), scope))
             assertEquals(emptyList<Song>(), withTimeout(10_000) { phone.songs() })
         } finally {
-            field.set(LibraryGraph, before)
+            LibraryGraph.putRepository(before)
             scope.cancel()
         }
     }
