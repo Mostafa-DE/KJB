@@ -1221,7 +1221,11 @@ class SongFilesTest {
 
         files.received(juniper, Message.Share("m1", 2_000, card, lyrics))
         assertEquals("kept till the song is saved", lyrics, files.incoming.value.getValue(withLyrics).lyrics)
+        // Written before the book says the song is here: the player then plays it, and its lookup must not get in first (Grok review).
+        val stages = ArrayList<FileStage?>()
+        receiver.phone.onLyrics = { stages += files.incoming.value[withLyrics]?.stage }
         assertEquals(FileStep.DONE, files.receive(withLyrics))
+        assertEquals(listOf<FileStage?>(FileStage.RECEIVING), stages)
         val saved = files.incoming.value.getValue(withLyrics)
         assertEquals(listOf(Triple(saved.saved!!, lantern, lyrics)), receiver.phone.pipeline.toList())
         assertNull("handed on, not kept in the book", saved.lyrics)
@@ -1277,8 +1281,12 @@ class SongFilesTest {
             assertEquals(PanelLyrics.None, songLyrics("kjbfile://${bare.fileId}", null, false, lrc = { readLrc(it) }, plain = { null }, looked = false))
             assertTrue("a temporary copy is no song of the library", receiver.phone.pipeline.isEmpty())
 
-            // Save: the song kept, its lyrics handed on with it; the temporary file and its .lrc gone.
+            // Save: the song kept, its lyrics handed on with it before the book says it is kept (Grok review); the temporary
+            // file and its .lrc gone.
+            val temporary = ArrayList<Boolean?>()
+            receiver.phone.onLyrics = { temporary += files.incoming.value[synced.fileId]?.temporary }
             assertTrue(files.keep(synced.fileId))
+            assertEquals(listOf<Boolean?>(true), temporary)
             val kept = files.incoming.value.getValue(synced.fileId)
             withTimeout(5_000) {
                 while (receiver.phone.pipeline.isEmpty()) kotlinx.coroutines.delay(10)
@@ -1648,6 +1656,9 @@ class SongFilesTest {
         /** Each received song handed to the lyrics pipeline: where it was saved, as what, with the lyrics that came with it. */
         val pipeline = java.util.Collections.synchronizedList(ArrayList<Triple<String, CardSong, CardLyrics?>>())
 
+        /** Heard as each song goes to the pipeline: what the book says of it then. */
+        var onLyrics: () -> Unit = {}
+
         /** The thread each download's job was queued on: WorkManager's look-up waits for its database. */
         val queuedOn = ArrayList<Thread>()
 
@@ -1690,6 +1701,7 @@ class SongFilesTest {
         }
 
         override suspend fun lyrics(path: String, song: CardSong, lyrics: CardLyrics?) {
+            onLyrics()
             pipeline += Triple(path, song, lyrics)
         }
     }

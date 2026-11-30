@@ -1,6 +1,7 @@
 package app.lyrify.lyrics
 
 import app.lyrify.data.LedgerEntry
+import app.lyrify.data.LyricsSource
 import app.lyrify.data.LyricsStatus
 import app.lyrify.data.Retry
 import app.lyrify.data.SharedWrites
@@ -1201,6 +1202,7 @@ class LyricsPipelineTest {
         assertEquals(LyricsStatus.AI_ALIGNED, entry.status)
         assertEquals(sha256(sidecar(track).readBytes()), entry.sha256)
         assertTrue("KJB wrote it: Remove lyrics takes it away", entry.removable)
+        assertEquals("they came with the song's file, whoever made them (Grok review)", LyricsSource.TAGS, entry.source)
         assertEquals(LyricsStatus.AI_ALIGNED, pipeline.status(track))
         assertEquals(0, client.requests)
         assertAudioUntouched(track)
