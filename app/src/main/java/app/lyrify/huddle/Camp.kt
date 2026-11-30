@@ -48,10 +48,17 @@ fun campPlace(state: Message.CampState, serverNow: Long): CampPlace? {
     return null
 }
 
-/** This state moved on to [serverNow]: the song playing then at its place ([campPlace]), with the songs after it; no song past the last. */
+/**
+ * This state moved on to [serverNow]: the song playing then at its place ([campPlace]), who added it as its next song told
+ * ([CampSong.by]), with the songs after it; no song past the last.
+ */
 fun Message.CampState.rebased(serverNow: Long): Message.CampState {
     val place = campPlace(this, serverNow) ?: return copy(serverMs = serverNow, positionMs = 0, song = null, hash = null, fileId = null, next = emptyList())
-    return copy(serverMs = serverNow, positionMs = place.positionMs, song = place.song, hash = place.hash, fileId = fileId.takeIf { place.index == 0 }, next = next.drop(place.index))
+    val told = next.getOrNull(place.index - 1)
+    return copy(
+        serverMs = serverNow, positionMs = place.positionMs, song = place.song, hash = place.hash, fileId = fileId.takeIf { place.index == 0 },
+        by = if (told == null) by else told.by, favourite = told?.favourite ?: favourite, next = next.drop(place.index),
+    )
 }
 
 // The clock (spec 2.4)
@@ -542,7 +549,7 @@ class Camp(
         link.serverClock()?.let(clock::add)
         val serverNow = serverNow() ?: return false
         val campId = HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes))
-        val state = Message.CampState("", 0, campId, 0, serverNow, now.positionMs, true, now.song, now.hash, next = now.next.take(Messages.CAMP_NEXT_MAX), control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend, membersKeep = settings.membersKeep)
+        val state = Message.CampState("", 0, campId, 0, serverNow, now.positionMs, true, now.song, now.hash, by = huddle.self, favourite = now.favourite, next = now.next.take(Messages.CAMP_NEXT_MAX).map { it.copy(by = huddle.self) }, control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend, membersKeep = settings.membersKeep)
         lock.withLock {
             if (_view.value.phase in LIVE) return false
             reset()
@@ -723,14 +730,14 @@ class Camp(
                 changed()
                 return true
             }
-            return player.campSong(song)?.let { insert(it) } != null
+            return player.campSong(song)?.let { insert(it.copy(by = link.huddle().self)) } != null
         }
         val state = v.state ?: return false
         if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return false
         if (!state.membersAdd && state.control != CampControl.EVERYONE) return false
         val added = player.campSong(song) ?: return false
         lock.withLock { mine[added.hash] = song }
-        return link.post(v.hostId ?: return false) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.ADD, song = added.song, hash = added.hash) } != null
+        return link.post(v.hostId ?: return false) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.ADD, song = added.song, hash = added.hash, favourite = added.favourite) } != null
     }
 
     /** A control on the Camp's player: the host's own; a member's goes to the host while everyone controls. */
@@ -920,7 +927,7 @@ class Camp(
                 _view.update { it.copy(asking = CampAsk(friend.id, member!!.name, signal.seq ?: return, song)) }
                 _said.tryEmit(CampSaid.AsksToSkip(member!!.name))
             }
-            CampSignalType.ADD -> if (rules.membersAdd || rules.control == CampControl.EVERYONE) added(friend, CampSong(signal.song ?: return, signal.hash ?: return), member!!.name)
+            CampSignalType.ADD -> if (rules.membersAdd || rules.control == CampControl.EVERYONE) added(friend, CampSong(signal.song ?: return, signal.hash ?: return, friend.self, signal.favourite), member!!.name)
             CampSignalType.NEED -> if (rules.autoSend) sendFile(friend.id, signal.hash ?: return)
             CampSignalType.CONTROL -> if (rules.control == CampControl.EVERYONE) apply(signal.action ?: return, signal.positionMs)
             else -> Unit
@@ -940,7 +947,7 @@ class Camp(
         }
         timeline { state ->
             when (action) {
-                CampAction.NEXT -> state.next.firstOrNull()?.let { state.copy(song = it.song, hash = it.hash, fileId = null, positionMs = 0, next = state.next.drop(1)) }
+                CampAction.NEXT -> state.next.firstOrNull()?.let { state.copy(song = it.song, hash = it.hash, by = it.by, favourite = it.favourite, fileId = null, positionMs = 0, next = state.next.drop(1)) }
                     ?: state.copy(song = null, hash = null, fileId = null, positionMs = 0)
                 CampAction.PREVIOUS -> state.copy(positionMs = 0)
                 else -> state.copy(positionMs = positionMs ?: state.positionMs)
@@ -1079,6 +1086,7 @@ class Camp(
         val player = player
         val own = player != null && _view.value.let { it.ownQueue && it.away == null }
         val now = if (own) player.playing() else null
+        val self = if (own) link.huddle().self else null
         val (state, to) = lock.withLock {
             again = false
             val v = _view.value
@@ -1089,7 +1097,12 @@ class Camp(
                 // A paused player not paused for everyone is the host's own Pause, heard soon ([paused]): the Camp plays on.
                 !own || now?.playing == false && !pausedAll -> base.rebased(serverNow).copy(playing = !pausedAll)
                 now == null -> base.copy(song = null, hash = null, fileId = null, positionMs = 0, next = emptyList())
-                else -> base.copy(song = now.song, hash = now.hash, fileId = null, positionMs = now.positionMs, playing = !pausedAll, next = now.next.take(Messages.CAMP_NEXT_MAX))
+                else -> {
+                    // Each song of the host's own queue: a member's addition as their add told it, any other this host's.
+                    fun own(song: CampSong) = v.addedBy[song.hash]?.let { song.copy(by = it.by, favourite = it.favourite) } ?: song.copy(by = self)
+                    val current = own(CampSong(now.song, now.hash, favourite = now.favourite))
+                    base.copy(song = now.song, hash = now.hash, by = current.by, favourite = current.favourite, fileId = null, positionMs = now.positionMs, playing = !pausedAll, next = now.next.take(Messages.CAMP_NEXT_MAX).map(::own))
+                }
             }
             val state = timeline.copy(
                 seq = ++seq,

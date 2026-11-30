@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -52,7 +53,8 @@ import kotlinx.coroutines.withContext
  * [QueueBook.playAlong]), at the output's "My speaker is late" ([app.lyrify.settings.CampSettings.lateMs]). A Pause or Play
  * the user made (never one the Camp made) is a personal one ([app.lyrify.huddle.Camp.paused]); a member who plays another
  * queue steps out. The host's own queue tells the Camp each song, seek and queue change. As the Camp's [CampPlayer] it
- * reads what plays and finds copies by their audio's hash ([ContentHasher.full], kept by path, size and change time).
+ * reads what plays and finds copies by their audio's hash ([ContentHasher.full], kept by path, size and change time),
+ * each song a favourite of this phone's or not (the Camp queue's hearts).
  */
 class CampPart : ServicePart, CampPlayer {
     private var scope: CoroutineScope? = null
@@ -205,7 +207,9 @@ class CampPart : ServicePart, CampPlayer {
             Triple(lib.song(item.song.path)?.takeIf(::music) ?: return@withContext null, next, positionMs to engine.playWhenReady)
         } ?: return null
         val hash = hashOf(song) ?: return null
-        return CampNow(Messages.song(song), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it) } })
+        // This phone's favourites among them: the hearts in the Camp queue.
+        val favourites = LibraryGraph.favourites(service).songs.first().mapTo(HashSet()) { it.path }
+        return CampNow(Messages.song(song), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it, favourite = s.path in favourites) } }, song.path in favourites)
     }
 
     override suspend fun copy(song: CardSong, hash: String): CampCopy {
@@ -218,7 +222,7 @@ class CampPart : ServicePart, CampPlayer {
 
     override suspend fun campSong(song: SongRef): CampSong? {
         val found = ready()?.song(song.path) ?: return null
-        return CampSong(Messages.song(found), hashOf(found) ?: return null)
+        return CampSong(Messages.song(found), hashOf(found) ?: return null, favourite = LibraryGraph.favourites(service).songs.first().any { it.path == found.path })
     }
 
     override fun control(action: CampAction, positionMs: Long?) {

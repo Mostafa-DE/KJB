@@ -522,15 +522,19 @@ data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, v
  * you call them, else a member by the host's name for them, as the Camp's faces ([campFaces]); none when not known (a KJB
  * 4.2 host's state, or one who left and is not your friend), and then no heart either.
  */
-fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boolean, local: Song?, item: QueueItem? = null): CampQueueRow =
-    CampQueueRow(song.song, null, now, local, item)
+fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boolean, local: Song?, item: QueueItem? = null): CampQueueRow {
+    val you = song.by != null && song.by == huddle.self
+    val by = song.by?.takeUnless { you }?.let { self -> huddle.friends.firstOrNull { it.self == self }?.shownName ?: view.state?.members?.firstOrNull { it.self == self }?.name }
+    return CampQueueRow(song.song, by, now, local, item, you, favourite = song.favourite && (you || by != null))
+}
 
 /**
  * The Camp queue (flow 8): shared by everyone ([text] says who controls it), the song playing first with the bars, each
- * with who added it. On the host's own queue each row is a queue's row (v4.3): the next songs start with their [handle],
- * which moves a song through [reorder] under the song playing (TalkBack's Move up and Move down, [onMove]), a tap plays
- * it now ([onPlay]) and the X takes it out ([onOut]), each on its own song whatever order a drag shows; the title and the
- * line one line each. Add a song while this phone may add ([onAdd]).
+ * with who added it after its artist, on one line, and a heart when it is one of their favourites (v4.3). On the host's
+ * own queue each row is a queue's row (v4.3): the next songs start with their [handle], which moves a song through
+ * [reorder] under the song playing (TalkBack's Move up and Move down, [onMove]), a tap plays it now ([onPlay]) and the X
+ * takes it out ([onOut]), each on its own song whatever order a drag shows; the title one line too. Add a song while this
+ * phone may add ([onAdd]).
  */
 @Composable
 internal fun CampQueueSheet(
@@ -562,7 +566,7 @@ internal fun CampQueueSheet(
         rows.forEachIndexed { at, row ->
             // Keyed by the song in the host's queue, so a held row keeps its handle's drag as it passes others.
             key(row.item?.uid ?: at) {
-                val line = listOfNotNull(row.by?.let { stringResource(R.string.camp_added_by, it) }, row.song.artist).joinToString(" · ")
+                val line = listOfNotNull(row.song.artist, if (row.you) stringResource(R.string.camp_added_by_you) else row.by?.let { stringResource(R.string.camp_added_by, it) }).joinToString(" · ")
                 val item = row.item
                 val held = item != null && reorder?.held == item.uid
                 val lift = animateFloatAsState(if (held) 1f else 0f, motion(Motion.press, reduced), label = "camp lift")
@@ -620,7 +624,20 @@ internal fun CampQueueSheet(
                         }
                         Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                             Text(row.song.title, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface, maxLines = lines, overflow = TextOverflow.Ellipsis)
-                            if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = lines, overflow = TextOverflow.Ellipsis)
+                            // Who added it after the artist, one line whatever the title, and their heart after it, always in sight.
+                            if (line.isNotEmpty()) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(line, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                    if (row.favourite) {
+                                        Icon(
+                                            painterResource(R.drawable.ic_favorite_fill),
+                                            if (row.you) stringResource(R.string.camp_in_your_favourites) else stringResource(R.string.camp_in_favourites, row.by.orEmpty()),
+                                            tint = LocalBrandColors.current.highlight,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     if (item != null && !row.now) onOut?.let { out -> ChromeIconButton(R.drawable.ic_close, resources.getString(R.string.camp_take_out, row.song.title), { out(item) }, glass = false) }

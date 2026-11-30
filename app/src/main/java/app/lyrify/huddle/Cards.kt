@@ -235,12 +235,12 @@ class NowCover(val jpeg: ByteArray) {
  * in millis, "j" its cover (a JPEG, base64url), "w" who a friend is, "u" their wake-up address, "g" what their KJB speaks;
  * a song is "t" title, "a" artist, "l" album, "d" length in millis. A Camp's state or signal is "q": "c" the Camp, "o" a
  * state's or an ask to skip's seq, "r" the server's time of a state or an invite's start, "p" place, "b" playing, "s"
- * song, "h" its audio's hash, "g" its file, "n" the next songs ("s", "h"), "y" who controls or the signal's type, "d"
- * members add, "u" the host sends songs, "k" members keep them (fx14), "m" members ("n" name, "e" state, "w" who), "z" ended,
- * "a" a control's action. A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e"
- * expiry, "k" key, "w" token, "c" the Camp; its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the
- * AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is
- * dropped; a field it does not know is passed over.
+ * song, "h" its audio's hash, "g" its file, "w" who added it and "f" a favourite of theirs (4.3), "n" the next songs ("s",
+ * "h", "w", "f"), "y" who controls or the signal's type, "d" members add, "u" the host sends songs, "k" members keep them
+ * (fx14), "m" members ("n" name, "e" state, "w" who), "z" ended, "a" a control's action, "f" an add's favourite (4.3). A
+ * card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e" expiry, "k" key, "w" token,
+ * "c" the Camp; its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the AI did (4.3). A message of
+ * an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not know is passed over.
  */
 object Messages {
     /** The most songs a card carries, as Share's limit ([app.lyrify.ui.SHARE_SONGS_MAX]); fewer when they do not fit [SIZES]'s largest. */
@@ -400,10 +400,12 @@ object Messages {
                     song = (camp[SONG_KEY] as? JsonObject)?.let(::songOf),
                     hash = camp.text(HASH_KEY)?.takeIf(HASH::matches),
                     fileId = camp.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches),
+                    by = camp.text(SELF_KEY)?.takeIf(Invites.SELF::matches),
+                    favourite = camp.flag(FAVOURITE_KEY) == true,
                     next = (camp[NEXT_KEY] as? JsonArray)?.mapNotNull { element ->
                         val next = element as? JsonObject ?: return@mapNotNull null
                         val song = (next[SONG_KEY] as? JsonObject)?.let(::songOf) ?: return@mapNotNull null
-                        next.text(HASH_KEY)?.takeIf(HASH::matches)?.let { CampSong(song, it) }
+                        next.text(HASH_KEY)?.takeIf(HASH::matches)?.let { CampSong(song, it, next.text(SELF_KEY)?.takeIf(Invites.SELF::matches), next.flag(FAVOURITE_KEY) == true) }
                     }?.take(CAMP_NEXT_MAX).orEmpty(),
                     // Who controls as a newer KJB tells it: only the host, as far as this one knows.
                     control = CampControl.entries.firstOrNull { it.name.lowercase() == camp.text(CONTROL_KEY) } ?: CampControl.HOST,
@@ -433,7 +435,7 @@ object Messages {
                     CampSignalType.JOIN, CampSignalType.LEAVE, CampSignalType.STEP_OUT, CampSignalType.REJOIN, CampSignalType.END, CampSignalType.HAND_OVER ->
                         Message.CampSignal(id, at, campId, type)
                     CampSignalType.ASK_SKIP -> Message.CampSignal(id, at, campId, type, seq = signal.long(SEQ_KEY)?.takeIf { it >= 0 } ?: return null)
-                    CampSignalType.ADD -> Message.CampSignal(id, at, campId, type, song = song ?: return null, hash = hash ?: return null)
+                    CampSignalType.ADD -> Message.CampSignal(id, at, campId, type, song = song ?: return null, hash = hash ?: return null, favourite = signal.flag(FAVOURITE_KEY) == true)
                     CampSignalType.NEED -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null)
                     CampSignalType.CONTROL -> Message.CampSignal(
                         id, at, campId, type,
@@ -557,7 +559,18 @@ object Messages {
                                 message.song?.let { put(SONG_KEY, songJson(it)) }
                                 message.hash?.let { put(HASH_KEY, JsonPrimitive(it)) }
                                 message.fileId?.let { put(FILE_ID_KEY, JsonPrimitive(it)) }
-                                if (message.next.isNotEmpty()) put(NEXT_KEY, JsonArray(message.next.take(CAMP_NEXT_MAX).map { JsonObject(mapOf(SONG_KEY to songJson(it.song), HASH_KEY to JsonPrimitive(it.hash))) }))
+                                message.by?.let { put(SELF_KEY, JsonPrimitive(it)) }
+                                if (message.favourite) put(FAVOURITE_KEY, JsonPrimitive(true))
+                                if (message.next.isNotEmpty()) {
+                                    put(
+                                        NEXT_KEY,
+                                        JsonArray(
+                                            message.next.take(CAMP_NEXT_MAX).map { next ->
+                                                JsonObject(listOfNotNull(SONG_KEY to songJson(next.song), HASH_KEY to JsonPrimitive(next.hash), next.by?.let { SELF_KEY to JsonPrimitive(it) }, (FAVOURITE_KEY to JsonPrimitive(true)).takeIf { next.favourite }).toMap())
+                                            },
+                                        ),
+                                    )
+                                }
                                 put(CONTROL_KEY, JsonPrimitive(message.control.name.lowercase()))
                                 if (message.membersAdd) put(MEMBERS_ADD_KEY, JsonPrimitive(true))
                                 if (!message.autoSend) put(AUTO_SEND_KEY, JsonPrimitive(false))
@@ -592,6 +605,7 @@ object Messages {
                                 message.action?.let { put(ACTION_KEY, JsonPrimitive(it.name.lowercase())) }
                                 message.positionMs?.let { put(POSITION_KEY, JsonPrimitive(it)) }
                                 message.fileId?.let { put(FILE_ID_KEY, JsonPrimitive(it)) }
+                                if (message.favourite) put(FAVOURITE_KEY, JsonPrimitive(true))
                             },
                         ),
                     )
