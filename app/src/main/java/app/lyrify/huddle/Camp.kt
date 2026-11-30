@@ -1229,8 +1229,15 @@ class Camp(
         val own = player != null && _view.value.let { it.ownQueue && it.away == null }
         val now = if (own) player.playing() else null
         // A heartbeat while the host's player waits for its song's data (one still arriving) would move everyone back by
-        // the stall: it waits till the song plays again (the next tick); a change of the host's goes as usual.
-        if (now?.buffering == true && !ended && !lock.withLock { again }) return
+        // the stall: it waits till the song plays again, looked at once a [TICK_MS] (the timers wait for [lastSent]); a
+        // change of the host's goes as usual.
+        if (now?.buffering == true && !ended) {
+            val waits = lock.withLock {
+                if (!again) lastSent = nowMs() - HEARTBEAT_MS + TICK_MS
+                !again
+            }
+            if (waits) return
+        }
         val (state, to) = lock.withLock {
             again = false
             val v = _view.value
