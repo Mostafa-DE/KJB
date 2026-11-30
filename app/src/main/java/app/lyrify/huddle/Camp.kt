@@ -116,8 +116,15 @@ fun drift(d: Long, speed: Float, aimMs: Long, leadMs: Long): Drift {
     return Drift(if (d > 0) 1f - step else 1f + step)
 }
 
-/** The seek lead [leadMs] moved toward a seek that took [measuredMs] to play, by [SEEK_LEAD_WEIGHT], within 0 to [SEEK_LEAD_MAX_MS]. */
-fun seekLead(leadMs: Long, measuredMs: Long): Long = (leadMs + SEEK_LEAD_WEIGHT * (measuredMs - leadMs)).roundToLong().coerceIn(0, SEEK_LEAD_MAX_MS)
+/** The seek lead [leadMs] moved toward a seek that took [measuredMs] to play, by [SEEK_LEAD_WEIGHT], within 0 to [maxMs]. */
+fun seekLead(leadMs: Long, measuredMs: Long, maxMs: Long = SEEK_LEAD_MAX_MS): Long = (leadMs + SEEK_LEAD_WEIGHT * (measuredMs - leadMs)).roundToLong().coerceIn(0, maxMs)
+
+/**
+ * What a follower's move asks of the player, each with its own lead ([CampFollower.leadMs]): a song [PUT_ON] (a load:
+ * open, prepare, decoder), a seek [IN_SONG] on a song here, or either on a song still [ARRIVING] (`kjbfile://`), which
+ * waits for its records.
+ */
+enum class CampSeek { PUT_ON, IN_SONG, ARRIVING }
 
 // Missing songs (spec Amendment 2)
 
@@ -135,8 +142,12 @@ fun filler(missing: CardSong, lengthMs: Long, songs: List<Song>, genres: Set<Str
 
 // Following the timeline
 
-/** A following phone's player now: the song's [path], its place, playing or not, buffering, and its speed. */
-data class CampAt(val path: String?, val positionMs: Long, val playing: Boolean, val buffering: Boolean, val speed: Float)
+/**
+ * A following phone's player now: the song's [path] (null off the Camp's queue, the user's own music), its place, playing
+ * or not, buffering, its speed, held by the phone ([suppressed]: a call, a navigation prompt), and its song's length as
+ * the player decoded it ([durationMs], 0 when not known).
+ */
+data class CampAt(val path: String?, val positionMs: Long, val playing: Boolean, val buffering: Boolean, val speed: Float, val suppressed: Boolean = false, val durationMs: Long = 0)
 
 /**
  * What a following phone's player does now ([CampFollower.step]): put on [play] (in the Camp's queue) at [seekTo], or seek
@@ -167,6 +178,9 @@ class CampFollower(private val ticks: () -> Long) {
     /** The time a seek takes to play, measured ([ready]) and added to each seek's target. */
     var seekLeadMs: Long = SEEK_LEAD_MS
         private set
+
+    /** The time a move of [kind] takes to play. */
+    fun leadMs(kind: CampSeek): Long = seekLeadMs
 
     /** When the last seek or start went (ms), and whether its time to play is still to be measured. */
     private var seekAt: Long = Long.MIN_VALUE / 2
@@ -323,8 +337,12 @@ data class CampView(
     val follows: Boolean get() = phase == CampPhase.LISTENING || phase == CampPhase.HOSTING && !ownQueue && away == null
 }
 
-/** What a host's player plays now, as its Camp's state tells it: the song and its hash, its place, and the next songs. */
-data class CampNow(val song: CardSong, val hash: String, val positionMs: Long, val playing: Boolean, val next: List<CampSong>)
+/**
+ * What a host's player plays now, as its Camp's state tells it: the song and its hash, its place, and the next songs;
+ * [readMs], when its place was read, on the phone's clock since boot (the Camp's [Camp.serverNow] runs on it), null when
+ * not known; [buffering], its player waits for the song's data (a song still arriving).
+ */
+data class CampNow(val song: CardSong, val hash: String, val positionMs: Long, val playing: Boolean, val next: List<CampSong>, val readMs: Long? = null, val buffering: Boolean = false)
 
 /** This phone's copies of a song: the [same] audio, or [other] tags-alike version (another hash). */
 data class CampCopy(val same: SongRef? = null, val other: SongRef? = null)

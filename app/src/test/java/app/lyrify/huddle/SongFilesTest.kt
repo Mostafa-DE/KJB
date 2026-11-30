@@ -1344,6 +1344,18 @@ class SongFilesTest {
     }
 
     @Test
+    fun `while the player reads a song still arriving a fetch takes 4 records at most, so a record it waits for never waits behind a part`() {
+        // Camp sync audit, issue 1: a record the player waited for came only after a whole 1 MiB GET under way.
+        val arrival = Arrival(File(folder.newFolder("runs"), "x.mp3"), 40L * FileSeal.RECORD_BYTES, keep = true, waitMs = 1_000)
+        assertEquals("nothing reads it: to its part's end", FileSeal.PART_RECORDS - 1, arrival.runEnd(0))
+        arrival.hold()
+        assertEquals(3, arrival.runEnd(0))
+        assertEquals(19, arrival.runEnd(16))
+        arrival.release()
+        assertEquals(31, arrival.runEnd(16))
+    }
+
+    @Test
     fun `a part deleted while the player reads it goes once the player lets go, and a saved song's reader closes its file`() {
         val bytes = Random(21).nextBytes(2 * FileSeal.RECORD_BYTES + 10)
         val part = File(folder.newFolder("held"), "x.mp3")

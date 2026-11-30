@@ -378,9 +378,6 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
 
     fun has(record: Int): Boolean = lock.withLock { if (keep) here[record] else record in held }
 
-    /** Whether [record] is one the player waits for. */
-    fun wants(record: Int): Boolean = lock.withLock { record in wanted }
-
     /** Whether a window has room for [record]: from where the player reads, [window] on. A file kept has room for all. */
     fun fits(record: Int): Boolean = keep || lock.withLock { record in cursor until cursor + window }
 
@@ -416,6 +413,18 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
         } catch (_: IOException) {
             // The next run fetches these records again.
         }
+    }
+
+    /**
+     * The last record of one fetch from [first] (one GET): [first] alone when the player waits for it, else on over the
+     * records not here (with room in a window) to the end of its part.
+     */
+    fun runEnd(first: Int): Int = lock.withLock {
+        if (first in wanted) return first
+        val end = minOf(records, (first / FileSeal.PART_RECORDS + 1) * FileSeal.PART_RECORDS) - 1
+        var last = first
+        while (last < end && !has(last + 1) && fits(last + 1)) last++
+        last
     }
 
     /** The record to fetch next: one the player waits for, then from where it reads on (and, for a file kept, the rest). */
@@ -1120,11 +1129,7 @@ class SongFiles(
                 continue
             }
             val part = first / FileSeal.PART_RECORDS
-            var last = first
-            if (!arrival.wants(first)) {
-                val end = minOf(arrival.records, (part + 1) * FileSeal.PART_RECORDS) - 1
-                while (last < end && !arrival.has(last + 1) && arrival.fits(last + 1)) last++
-            }
+            val last = arrival.runEnd(first)
             val from = FileSeal.offset(first)
             val to = FileSeal.offset(last) + FileSeal.length(file.size, last) + FileSeal.SEALED_RECORD_BYTES - FileSeal.RECORD_BYTES - 1
             val answer = range(links.urls[part], from, to) ?: return Pulled.RETRY.also { arrival.keepMap() }

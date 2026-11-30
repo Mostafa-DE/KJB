@@ -375,6 +375,9 @@ sealed interface AfterError {
 
     /** Stop where it is, the error showing. */
     data object Stop : AfterError
+
+    /** Nothing: a live Camp's follower puts the Camp's song on again, or plays on for it (player/CampPart.kt). */
+    data object Wait : AfterError
 }
 
 /**
@@ -382,7 +385,7 @@ sealed interface AfterError {
  * last under Repeat all; -1 for none), unless [failedInARow] reached the [size] of the queue: then every song failed,
  * and the player stops instead of going round for ever.
  */
-fun afterError(next: Int, failedInARow: Int, size: Int): AfterError = if (next < 0 || failedInARow >= size) AfterError.Stop else AfterError.Skip(next)
+fun afterError(next: Int, failedInARow: Int, size: Int, following: Boolean = false): AfterError = if (next < 0 || failedInARow >= size) AfterError.Stop else AfterError.Skip(next)
 
 /** [afterError] done on [engine]: on to the next song from its start, or stopped where it is. */
 fun skipAfterError(engine: PlaybackEngine, next: Int, failedInARow: Int): AfterError =
@@ -390,6 +393,7 @@ fun skipAfterError(engine: PlaybackEngine, next: Int, failedInARow: Int): AfterE
         when (step) {
             is AfterError.Skip -> engine.seek(step.index, 0)
             AfterError.Stop -> engine.setPlayWhenReady(false)
+            AfterError.Wait -> Unit
         }
     }
 

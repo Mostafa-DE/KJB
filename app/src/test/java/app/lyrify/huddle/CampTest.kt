@@ -155,7 +155,8 @@ class CampTest {
 
     // Following the timeline
 
-    private fun at(path: String?, positionMs: Long, playing: Boolean = true, buffering: Boolean = false, speed: Float = 1f) = CampAt(path, positionMs, playing, buffering, speed)
+    private fun at(path: String?, positionMs: Long, playing: Boolean = true, buffering: Boolean = false, speed: Float = 1f, suppressed: Boolean = false, durationMs: Long = 0) =
+        CampAt(path, positionMs, playing, buffering, speed, suppressed, durationMs)
 
     private val lanternCopy = SongRef("/storage/emulated/0/Music/Paper Lantern.flac")
     private val bellCopy = SongRef("/storage/emulated/0/Music/Brass Bell.mp3")
@@ -250,6 +251,152 @@ class CampTest {
         assertEquals("and with no filler, silence, still filling in", CampStep(playing = false, filling = true), CampFollower { 0 }.step(state(), SERVER + 90_000, 0, at(stream.path, 90_000), { null }) { _, _ -> null })
     }
 
+    @Test
+    fun `catch-up seeks that miss back off 1, 2 and 4 s from when the song plays, and after 3 in a song the member follows by speed`() {
+        // Audit issue 1: on a song still arriving each seek lands late, and KJB 4.2 sought again each second, for ever.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy)
+        fun step(serverMs: Long, positionMs: Long) = follower.step(state(positionMs = 60_000), SERVER + serverMs, 0, at(lanternCopy.path, positionMs), copies::get) { _, _ -> null }
+        assertNotNull(follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }.play)
+        now = 100
+        follower.ready()
+        now = 1_200
+        assertNotNull("1.2 s behind: a seek", step(1_200, 60_000).seekTo)
+        now = 1_500
+        follower.ready()
+        now = 2_400
+        assertNull("settling 1 s from when it played, not from the seek", step(2_400, 61_000).seekTo)
+        now = 2_600
+        assertNotNull("it missed: a second seek", step(2_600, 61_200).seekTo)
+        now = 2_700
+        follower.ready()
+        now = 4_000
+        assertNull("2 s now", step(4_000, 62_000).seekTo)
+        now = 4_800
+        assertNotNull("it missed again: a third", step(4_800, 62_800).seekTo)
+        now = 4_900
+        follower.ready()
+        now = 8_000
+        assertNull("4 s now", step(8_000, 65_000).seekTo)
+        now = 9_000
+        val speed = step(9_000, 67_000)
+        assertNull("a third miss: no more seeks in this song", speed.seekTo)
+        assertEquals("it catches up by speed", 1.04f, speed.speed)
+        now = 15_000
+        assertNull(step(15_000, 73_000).seekTo)
+        // In step again for 20 s: seeks are back.
+        now = 16_000
+        step(16_000, 76_000)
+        now = 36_100
+        step(36_100, 96_100)
+        now = 37_000
+        assertNotNull(step(37_000, 95_000).seekTo)
+    }
+
+    @Test
+    fun `a song put on, a seek in it and a song still arriving each have their own lead, and a stall moves none`() {
+        // Audit issues 5 and 1: KJB 4.2 had one lead for loads and seeks, at most 600 ms, so a seek after slow loads overshot
+        // and one on a song arriving always landed late.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy)
+        assertEquals(CampStep(play = lanternCopy, seekTo = 60_000 + 120), follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null })
+        now = 500
+        follower.ready()
+        assertEquals(seekLead(120, 500), follower.leadMs(CampSeek.PUT_ON))
+        assertEquals(120L, follower.leadMs(CampSeek.IN_SONG))
+        now = 2_000
+        assertNotNull(follower.step(state(positionMs = 60_000), SERVER + 2_000, 0, at(lanternCopy.path, 61_000), copies::get) { _, _ -> null }.seekTo)
+        // It played 2 s later: a stall, not a seek's time.
+        now = 4_200
+        follower.ready()
+        assertEquals(120L, follower.leadMs(CampSeek.IN_SONG))
+        assertEquals(seekLead(120, 500), follower.leadMs(CampSeek.PUT_ON))
+
+        val stream = SongRef("kjbfile://" + "f".repeat(22))
+        val arriving = CampFollower { now * 1_000_000 }
+        val streamed = mapOf("h-lantern" to stream)
+        now = 0
+        assertEquals(60_120L, arriving.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), streamed::get) { _, _ -> null }.seekTo)
+        now = 3_000
+        arriving.ready()
+        assertEquals("up to 5 s", seekLead(120, 3_000, 5_000), arriving.leadMs(CampSeek.ARRIVING))
+        assertEquals(120L, arriving.leadMs(CampSeek.PUT_ON))
+        assertEquals(120L, arriving.leadMs(CampSeek.IN_SONG))
+        now = 4_500
+        val again = arriving.step(state(positionMs = 60_000), SERVER + 4_500, 0, at(stream.path, 62_000), streamed::get) { _, _ -> null }
+        assertTrue("its next seek lands with its own lead", again.seekTo!! >= 64_500 + arriving.leadMs(CampSeek.ARRIVING))
+    }
+
+    @Test
+    fun `a player held by a call is never sought, and the call never counts as a seek's time`() {
+        // Audit issue 4: KJB 4.2 sought a player paused by a call every second, and the call's length pushed the lead up.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy)
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 2_000
+        assertEquals(CampStep(), follower.step(state(positionMs = 60_000), SERVER + 2_000, 0, at(lanternCopy.path, 60_120, playing = false, suppressed = true), copies::get) { _, _ -> null })
+        now = 30_000
+        assertNull(follower.step(state(positionMs = 60_000), SERVER + 30_000, 0, at(lanternCopy.path, 60_120, playing = false, suppressed = true), copies::get) { _, _ -> null }.seekTo)
+        // The call ends and it plays, 30 s after it was put on: no load's time.
+        follower.ready()
+        assertEquals(120L, follower.leadMs(CampSeek.PUT_ON))
+        now = 31_100
+        assertNotNull("one seek then", follower.step(state(positionMs = 60_000), SERVER + 31_100, 0, at(lanternCopy.path, 60_200), copies::get) { _, _ -> null }.seekTo)
+    }
+
+    @Test
+    fun `at a song's end the player a moment ahead of or behind the timeline is left to move on by itself`() {
+        // Audit issue 3: KJB 4.2 put the old song back on past its end, a stutter and a jump at the next song's start.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        fun step(serverMs: Long, at: CampAt) = follower.step(state(positionMs = 199_000), SERVER + serverMs, 0, at, copies::get) { _, _ -> null }
+        step(0, at(null, 0))
+        now = 100
+        follower.ready()
+        now = 1_500
+        // 500 ms of the lantern left on the timeline; the player went on to the bell 100 ms early (an encoder's padding).
+        assertEquals(CampStep(next = bellCopy), step(1_500, at(bellCopy.path, 100, durationMs = 187_500)))
+        // The timeline's bell 300 ms in, the player 200 ms from the lantern's end: it goes on by itself, the bell queued.
+        now = 2_300
+        assertEquals(CampStep(next = bellCopy), step(2_300, at(lanternCopy.path, 200_800, durationMs = 201_000)))
+        // A host's Next is no song's end: far from it, the bell is put on.
+        now = 2_500
+        assertEquals(bellCopy, step(2_500, at(lanternCopy.path, 150_000, durationMs = 201_000)).play)
+    }
+
+    @Test
+    fun `a song the timeline left counts as played once the next one is 2 s in, so a flip back keeps its file`() {
+        val follower = CampFollower { 0 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        fun step(serverMs: Long, path: String?, positionMs: Long) = follower.step(state(positionMs = 199_000), SERVER + serverMs, 0, at(path, positionMs), copies::get) { _, _ -> null }
+        step(0, null, 0)
+        assertNull(step(2_500, lanternCopy.path, 201_000).done)
+        assertEquals("h-lantern", step(4_100, bellCopy.path, 2_100).done)
+        assertNull("once", step(4_600, bellCopy.path, 2_600).done)
+    }
+
+    @Test
+    fun `a song kept as it arrives plays on once its download is saved, and only a player that stopped takes the saved copy`() {
+        // Audit issue 9: KJB 4.2 put the song on again from its saved path mid-song, a gap and a jump once per song kept.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val stream = SongRef("kjbfile://" + "f".repeat(22))
+        val copies = mutableMapOf("h-lantern" to stream)
+        assertEquals(stream, follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }.play)
+        now = 300
+        follower.ready()
+        copies["h-lantern"] = lanternCopy
+        now = 2_000
+        assertEquals(CampStep(), follower.step(state(positionMs = 60_000), SERVER + 2_000, 0, at(stream.path, 62_000), copies::get) { _, _ -> null })
+        // Its player stopped (a record that never came): the saved copy goes on.
+        now = 3_000
+        assertEquals(lanternCopy, follower.step(state(positionMs = 60_000), SERVER + 3_000, 0, at(stream.path, 62_100, playing = false), copies::get) { _, _ -> null }.play)
+    }
+
     // The machines, on phones joined by a fake Huddle
 
     private class Sent(val from: String, val to: String, val wake: Boolean, val message: Message)
@@ -285,8 +432,11 @@ class CampTest {
         override suspend fun huddle(): HuddleState = me()
     }
 
-    /** A host's player: [now] plays on with [clock] while playing, as a real one does. */
-    private class FakePlayer(private val clock: () -> Long) : CampPlayer {
+    /**
+     * A host's player: [now] plays on with [clock] while playing, as a real one does; its place is read on [boot] (the
+     * phone's clock since boot), then its songs take [hashMs] to read; it may be [buffering].
+     */
+    private class FakePlayer(private val clock: () -> Long, private val boot: () -> Long = clock) : CampPlayer {
         private var setAt = 0L
         var now: CampNow? = null
             set(value) {
@@ -299,8 +449,14 @@ class CampTest {
         val controls = mutableListOf<Pair<CampAction, Long?>>()
         val playedNext = mutableListOf<SongRef>()
         val jumps = mutableListOf<Pair<Int, Long>>()
+        var hashMs = 0L
+        var buffering = false
 
-        override suspend fun playing(): CampNow? = at()
+        override suspend fun playing(): CampNow? {
+            val now = at()?.copy(readMs = boot(), buffering = buffering)
+            if (hashMs > 0) delay(hashMs)
+            return now
+        }
 
         private fun at(): CampNow? = now?.let { if (it.playing) it.copy(positionMs = it.positionMs + clock() - setAt) else it }
 
@@ -365,20 +521,22 @@ class CampTest {
         /** Each phone's last answer to "Keep this Camp's songs on your phone?" (Keep unless set). */
         val keeps = mutableMapOf<String, Boolean>()
 
-        /** How long the phones slept: their clocks since boot ran on while their monotonic ones stood. */
+        /** How long the phones slept: their clocks since boot and the server's ran on while their monotonic ones stood. */
         var asleepMs = 0L
         val phones: Map<String, Phone> = names.withIndex().associate { (i, name) ->
             val me = HuddleState(name = name, self = "s-$name", friends = names.filter { it != name }.map { friendOf(it, if (it in old) 1 else 2) })
             val ticks = { (scope.currentTime + i * 7_000_000L) * 1_000_000 }
             val files = FakeFiles()
+            val boot = { scope.currentTime + asleepMs }
             lateinit var link: FakeLink
-            link = FakeLink({ me }, ticks, { SERVER + scope.currentTime }) { friendId, wake, message ->
+            // Clock samples are taken on the clock since boot (SystemClock.elapsedRealtimeNanos), as the Camp reads them.
+            link = FakeLink({ me }, { boot() * 1_000_000 }, { SERVER + scope.currentTime + asleepMs }) { friendId, wake, message ->
                 val to = friendId.removePrefix("f-")
                 sent += Sent(name, to, wake, message)
                 scope.launch { phones.getValue(to).let { phone -> if (phone.link.online) phone.camp.received(phone.state.friends.first { it.id == "f-$name" }, message) } }
             }
-            val camp = Camp(link, files, scope.backgroundScope, ticks, bootMs = { scope.currentTime + asleepMs }, keeps = { keeps[name] ?: true })
-            val player = FakePlayer { scope.currentTime }
+            val camp = Camp(link, files, scope.backgroundScope, ticks, bootMs = boot, keeps = { keeps[name] ?: true })
+            val player = FakePlayer({ scope.currentTime }, boot)
             camp.attach(player)
             name to Phone(name, me, camp, player, files, link).also { phone -> scope.backgroundScope.launch { camp.said.collect { phone.said += it } } }
         }
@@ -1424,6 +1582,86 @@ class CampTest {
         assertEquals(CampPhase.ENDED, kit.view.phase)
         assertFalse(kit.camp.stepOut(StepOut.OWN))
         assertFalse(kit.camp.askSkip())
+    }
+
+    // The sync audit (camp-sync-audit.md), on phones
+
+    @Test
+    fun `the Camp reads the server's clock off the clock since boot, so a phone that slept knows where the Camp is`() = runTest {
+        // Audit issue 2: KJB 4.2 read it off the monotonic clock, which stands in deep sleep: after Pause for everyone with
+        // the screens off, the host stamped its states that much early and every member played that much ahead.
+        val net = camped(listOf("kit"))
+        assertEquals(SERVER + currentTime, net["kit"].camp.serverNow())
+        net.asleepMs = 120_000
+        assertEquals(SERVER + currentTime + 120_000, net["kit"].camp.serverNow())
+        assertEquals(SERVER + currentTime + 120_000, net["wren"].camp.serverNow())
+    }
+
+    @Test
+    fun `Resume for everyone takes fresh clock samples on the host and on each member`() = runTest {
+        val net = camped(listOf("kit"))
+        advanceTimeBy(5_000)
+        runCurrent()
+        net["wren"].camp.pauseForEveryone()
+        advanceTimeBy(1_000)
+        runCurrent()
+        val reads = net["wren"].link.clockReads to net["kit"].link.clockReads
+        net["wren"].camp.resumeForEveryone()
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(reads.first + 3, net["wren"].link.clockReads)
+        assertEquals(reads.second + 3, net["kit"].link.clockReads)
+    }
+
+    @Test
+    fun `a member on a slow link listens once 3 clock samples are here, not on the first`() = runTest {
+        // Audit issue 10: KJB 4.2 followed on its first sample; a better one 250 ms later moved the Camp, a seek right after joining.
+        val net = Net(this, listOf("wren", "kit"))
+        net["wren"].player.now = playing
+        net["wren"].camp.start(listOf("f-kit"), CampSettings())
+        runCurrent()
+        val kit = net["kit"]
+        kit.link.rttMs = 900
+        assertTrue(kit.camp.join(camp(net)))
+        advanceTimeBy(200)
+        runCurrent()
+        assertNotNull(kit.view.state)
+        assertEquals("one sample of 900 ms", CampPhase.JOINING, kit.view.phase)
+        advanceTimeBy(400)
+        runCurrent()
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+    }
+
+    @Test
+    fun `the host's state places its song where it is when sent, however long its songs took to read`() = runTest {
+        // Audit issue 6: the host read its place, then hashed up to 21 files (seconds for a new queue), then stamped the time.
+        val net = camped(listOf("kit"))
+        val wren = net["wren"]
+        wren.player.hashMs = 2_000
+        wren.player.now = playing.copy(positionMs = 100_000)
+        val setAt = currentTime
+        wren.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 2_100)
+        runCurrent()
+        val hostAt = 100_000 + (currentTime - setAt)
+        assertEquals(hostAt.toDouble(), campPlace(net.states("kit").last(), SERVER + currentTime)!!.positionMs.toDouble(), 50.0)
+    }
+
+    @Test
+    fun `a host whose player waits for its song's data sends no heartbeat meanwhile, and its place once it plays again`() = runTest {
+        // Audit issue 7: KJB 4.2 stamped the stalled place every 15 s, and every member jumped back by the stall.
+        val net = camped(listOf("kit"))
+        advanceTimeBy(1_000)
+        runCurrent()
+        val before = net.states("kit").size
+        net["wren"].player.buffering = true
+        advanceTimeBy(Camp.HEARTBEAT_MS + 5_000)
+        runCurrent()
+        assertEquals("no heartbeat while it waits", before, net.states("kit").size)
+        net["wren"].player.buffering = false
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(before + 1, net.states("kit").size)
     }
 
     private companion object {
