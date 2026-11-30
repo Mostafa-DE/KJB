@@ -212,9 +212,9 @@ class CampTest {
         // The lantern came after its first 30 s: the filler plays on.
         copies["h-lantern"] = lanternCopy
         assertEquals(CampStep(filling = true), follower.step(state(positionMs = 1_000), SERVER + 120_000, 0, at(fillerSong.path, 120_000), copies::get, fill))
-        // The bell starts: the member is back, from its start, and the lantern's file can go.
+        // The bell starts: the member is back, from its start; the lantern's file can go once the bell is 2 s in.
         val back = follower.step(state(positionMs = 1_000), SERVER + 200_100, 0, at(fillerSong.path, 200_100), copies::get, fill)
-        assertEquals(CampStep(play = bellCopy, seekTo = 100 + 120, done = "h-lantern"), back)
+        assertEquals(CampStep(play = bellCopy, seekTo = 100 + 120), back)
         assertEquals(1, asked.size)
     }
 
@@ -235,7 +235,7 @@ class CampTest {
         // It stays silent through the missing song, and is back at the bell's start.
         assertEquals(CampStep(playing = false, filling = true), follower.step(state(positionMs = 0), SERVER + 100_000, 0, at(null, 0, playing = false), copies::get) { _, _ -> null })
         copies["h-bell"] = bellCopy
-        assertEquals(CampStep(play = bellCopy, seekTo = 100 + 120, done = "h-lantern"), follower.step(state(positionMs = 0), SERVER + 201_100, 0, at(null, 0, playing = false), copies::get) { _, _ -> null })
+        assertEquals(CampStep(play = bellCopy, seekTo = 100 + 120), follower.step(state(positionMs = 0), SERVER + 201_100, 0, at(null, 0, playing = false), copies::get) { _, _ -> null })
     }
 
     @Test

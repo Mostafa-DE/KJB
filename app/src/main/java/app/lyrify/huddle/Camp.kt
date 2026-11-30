@@ -204,8 +204,15 @@ class CampFollower(private val ticks: () -> Long) {
     private var fillingFor: String? = null
     private var filled = false
 
-    /** The Camp's song of the last step, by hash. */
+    /**
+     * The Camp's song of the last step, by hash, and the path that played it (or would have); the path of the song before
+     * it; songs the timeline left, told as [CampStep.done] once the song after them is [DONE_AFTER_MS] in, so a flip back at
+     * a song's end keeps the file (camp-sync-audit.md 3).
+     */
     private var lastHash: String? = null
+    private var lastPath: String? = null
+    private var leftPath: String? = null
+    private val leaving = LinkedHashSet<String>()
 
     /**
      * The player plays after a seek or a start: its time to play moves its kind's lead, a song still arriving's up to
@@ -227,14 +234,20 @@ class CampFollower(private val ticks: () -> Long) {
      */
     fun step(state: Message.CampState, serverNow: Long, lateMs: Long, at: CampAt, copyOf: (String) -> SongRef?, fill: (CardSong, Long) -> SongRef?): CampStep {
         val place = campPlace(state, serverNow) ?: return CampStep(playing = false)
-        val done = lastHash?.takeIf { it != place.hash }
-        if (done != null) {
+        if (place.hash != lastHash) {
+            lastHash?.let { gone ->
+                leaving += gone
+                leftPath = lastPath
+            }
+            leaving -= place.hash
+            lastHash = place.hash
             misses = 0
             checking = false
             calmSince = null
         }
-        lastHash = place.hash
+        val done = leaving.firstOrNull()?.takeIf { place.positionMs >= DONE_AFTER_MS }?.also { leaving -= it }
         val copy = copyOf(place.hash)
+        lastPath = copy?.path
         val left = place.song.durationMs - place.positionMs
         if (!state.playing) {
             return when {
@@ -255,6 +268,10 @@ class CampFollower(private val ticks: () -> Long) {
         val aim = place.positionMs + lateMs
         val next = state.next.getOrNull(place.index)?.let { copyOf(it.hash) }
         val arriving = copy.path.startsWith("${SongFiles.SCHEME}://")
+        // A song's end: the player a moment ahead of the timeline, on the next song already, or a moment behind it, in the
+        // last of the song before with this one queued, moves on by itself; drift then fixes the few ms by speed.
+        if (next != null && at.path == next.path && place.song.durationMs > 0 && left < BOUNDARY_MS) return CampStep(next = next, done = done)
+        if (at.path != null && at.path == leftPath && place.positionMs < BOUNDARY_MS && at.durationMs > 0 && at.durationMs - at.positionMs < BOUNDARY_MS) return CampStep(next = copy, done = done)
         if (at.path != copy.path) {
             val kind = if (arriving) CampSeek.ARRIVING else CampSeek.PUT_ON
             sought(kind)
@@ -310,6 +327,12 @@ class CampFollower(private val ticks: () -> Long) {
 
         /** No drift is corrected within this much of a seek's playing (doubled for each seek that missed). */
         const val SETTLE_MS: Long = 1_000
+
+        /** How near a song's end the player and the timeline may be on either side of it. */
+        private const val BOUNDARY_MS: Long = 1_500
+
+        /** A song left counts as played once the song after it is this far in. */
+        private const val DONE_AFTER_MS: Long = 2_000
 
         /** Catch-up seeks that may miss in one song; in step this long, they may again. */
         private const val MISSES_MAX = 3
