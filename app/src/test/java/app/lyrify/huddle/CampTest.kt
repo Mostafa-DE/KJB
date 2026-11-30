@@ -176,10 +176,11 @@ class CampTest {
         assertEquals(CampStep(next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 1_500, 0, at(lanternCopy.path, 60_900), copies::get) { _, _ -> null })
         now = 1_100
         assertEquals(CampStep(next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 2_100, 0, at(lanternCopy.path, 61_000, buffering = true), copies::get) { _, _ -> null })
-        // 100 ms ahead: a little slower; 500 ms behind: a seek, the lead taken from how long the first start took.
+        // It plays; a second on, 100 ms ahead: a little slower; 500 ms behind: a seek, with the in-song lead (the start's
+        // 1.1 s is a put-on's lead).
         follower.ready()
-        assertEquals(CampStep(speed = 0.98f, next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 2_100, 0, at(lanternCopy.path, 62_200), copies::get) { _, _ -> null })
         now = 2_100
+        assertEquals(CampStep(speed = 0.98f, next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 2_100, 0, at(lanternCopy.path, 62_200), copies::get) { _, _ -> null })
         assertEquals("the start took 1.1 s", seekLead(120, 1_100), follower.leadMs(CampSeek.PUT_ON))
         val lead = follower.leadMs(CampSeek.IN_SONG)
         assertEquals(CampStep(seekTo = 63_100 + lead, next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 3_100, 0, at(lanternCopy.path, 62_600, speed = 0.98f), copies::get) { _, _ -> null })

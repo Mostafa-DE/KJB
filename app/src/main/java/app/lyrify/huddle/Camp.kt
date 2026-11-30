@@ -186,9 +186,19 @@ class CampFollower(private val ticks: () -> Long) {
     /** The time a move of [kind] takes to play. */
     fun leadMs(kind: CampSeek): Long = leads.getValue(kind)
 
-    /** When the last seek or start went (ms), and the kind whose time to play is still to be measured. */
+    /** When the last seek or start went and when the player last began to play (ms), and the kind whose time to play is still to be measured. */
     private var seekAt: Long = Long.MIN_VALUE / 2
+    private var playedAt: Long = Long.MIN_VALUE / 2
     private var measuring: CampSeek? = null
+
+    /**
+     * Catch-up seeks in this song that missed (still over [SEEK_OVER_MS] off once settled): each doubles the settle; after
+     * [MISSES_MAX] the member follows by speed alone till the next song, or till in step [CALM_MS] (camp-sync-audit.md 1).
+     * [checking]: a seek whose landing is still to be looked at; [calmSince], in step since then.
+     */
+    private var misses = 0
+    private var checking = false
+    private var calmSince: Long? = null
 
     /** The missing song's hash a filler plays for, and whether one does (else the member waits in silence). */
     private var fillingFor: String? = null
@@ -202,9 +212,10 @@ class CampFollower(private val ticks: () -> Long) {
      * [ARRIVING_LEAD_MAX_MS]; a song here that took over [STALL_MS] stalled, which is no seek's time.
      */
     fun ready() {
+        playedAt = nowMs()
         val kind = measuring ?: return
         measuring = null
-        val took = nowMs() - seekAt
+        val took = playedAt - seekAt
         if (took < 0 || kind != CampSeek.ARRIVING && took > STALL_MS) return
         leads[kind] = seekLead(leadMs(kind), took, if (kind == CampSeek.ARRIVING) ARRIVING_LEAD_MAX_MS else SEEK_LEAD_MAX_MS)
     }
@@ -217,6 +228,11 @@ class CampFollower(private val ticks: () -> Long) {
     fun step(state: Message.CampState, serverNow: Long, lateMs: Long, at: CampAt, copyOf: (String) -> SongRef?, fill: (CardSong, Long) -> SongRef?): CampStep {
         val place = campPlace(state, serverNow) ?: return CampStep(playing = false)
         val done = lastHash?.takeIf { it != place.hash }
+        if (done != null) {
+            misses = 0
+            checking = false
+            calmSince = null
+        }
         lastHash = place.hash
         val copy = copyOf(place.hash)
         val left = place.song.durationMs - place.positionMs
@@ -244,10 +260,29 @@ class CampFollower(private val ticks: () -> Long) {
             sought(kind)
             return CampStep(play = copy, seekTo = aim + leadMs(kind), next = next, done = done)
         }
-        if (at.buffering || nowMs() - seekAt < SETTLE_MS) return CampStep(speed = at.speed, next = next, done = done)
+        // Settled from when the player played after the last move, 1 s, then 2, 4, 8 s after each seek that missed.
+        val now = nowMs()
+        if (at.buffering || now - maxOf(seekAt, playedAt) < SETTLE_MS shl misses) return CampStep(speed = at.speed, next = next, done = done)
+        val d = at.positionMs - aim
+        val off = abs(d) > SEEK_OVER_MS
+        if (checking) {
+            checking = false
+            if (off) misses++
+        }
+        val calm = calmSince
+        when {
+            off -> calmSince = null
+            calm == null -> calmSince = now
+            now - calm >= CALM_MS -> misses = 0
+        }
         val kind = if (arriving) CampSeek.ARRIVING else CampSeek.IN_SONG
-        val drift = drift(at.positionMs - aim, at.speed, aim, leadMs(kind))
-        if (drift.seekTo != null) sought(kind)
+        val drift = drift(d, at.speed, aim, leadMs(kind))
+        // Seeks that keep missing (a song arriving about as fast as it plays): the member catches up by speed instead.
+        if (drift.seekTo != null && misses >= MISSES_MAX) return CampStep(speed = if (d > 0) 1f - FAST_STEP else 1f + FAST_STEP, next = next, done = done)
+        if (drift.seekTo != null) {
+            sought(kind)
+            checking = true
+        }
         return CampStep(seekTo = drift.seekTo, speed = drift.speed, next = next, done = done)
     }
 
@@ -268,8 +303,12 @@ class CampFollower(private val ticks: () -> Long) {
         /** A missing song that comes within this much of its start is joined live. */
         const val LIVE_JOIN_MS: Long = 30_000
 
-        /** No drift is corrected within this much of a seek. */
+        /** No drift is corrected within this much of a seek's playing (doubled for each seek that missed). */
         const val SETTLE_MS: Long = 1_000
+
+        /** Catch-up seeks that may miss in one song; in step this long, they may again. */
+        private const val MISSES_MAX = 3
+        private const val CALM_MS: Long = 20_000
 
         private const val FADE_MS: Long = 1_000
     }
