@@ -81,6 +81,7 @@ import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.rebased
+import app.lyrify.library.LibraryGraph
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
@@ -242,6 +243,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             val read = settings ?: return
             val matcher = rememberCardMatcher()
             val now by rememberNow()
+            val favourites by remember(context) { LibraryGraph.favourites(context) }.songs.collectAsStateWithLifecycle(initialValue = emptyList())
             val shown = ui
             val own = campTap(view) == CampTap.PLAYER && shown != null
             // The host's own queue leads the Camp: its rows, each with its handle, a tap that plays it now and Take out, in the
@@ -253,11 +255,12 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 reorder.shown(queue).drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1).mapIndexed { at, item ->
                     val song = shown.library?.song(item.song.path)
                     val card = song?.let(Messages::song) ?: CardSong(item.song.path.substringAfterLast('/'), null, null, 0)
-                    CampQueueRow(card, view.addedBy[item.song.path] ?: stringResource(R.string.camp_you), now = at == 0, song, item)
+                    // A member's addition as their add told it; any other song is this host's own, a favourite as its Favourites say.
+                    campQueueRow(view.addedBy[item.song.path] ?: CampSong(card, "", huddle.self, favourites.any { it.path == item.song.path }), view, huddle, now = at == 0, song, item)
                 }
             } else {
-                view.state?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty()) }) + state.next }.orEmpty().mapIndexed { at, next ->
-                    CampQueueRow(next.song, view.addedBy[next.hash], now = at == 0, (matcher?.match(next.song) as? Match.Found)?.song)
+                view.state?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty(), state.by, state.favourite) }) + state.next }.orEmpty().mapIndexed { at, next ->
+                    campQueueRow(next, view, huddle, now = at == 0, (matcher?.match(next.song) as? Match.Found)?.song)
                 }
             }
             // Each row acts on its own song, found by its uid in the queue as it is.
@@ -508,10 +511,19 @@ internal fun CampSettingsSheet(
 }
 
 /**
- * A row of the Camp queue: its [song], who added it ([by], when this phone knows), playing [now], this library's copy
- * ([local], for its cover), and on the host's own queue its [item] there.
+ * A row of the Camp queue: its [song], who added it ([by] by name, or [you]; neither when this phone does not know), one of
+ * their [favourite]s, playing [now], this library's copy ([local], for its cover), and on the host's own queue its [item]
+ * there.
  */
-data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, val local: Song?, val item: QueueItem? = null)
+data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, val local: Song?, val item: QueueItem? = null, val you: Boolean = false, val favourite: Boolean = false)
+
+/**
+ * [song]'s row in [view]'s Camp queue on this phone ([huddle]): who added it ([CampSong.by]) is you, a friend by the name
+ * you call them, else a member by the host's name for them, as the Camp's faces ([campFaces]); none when not known (a KJB
+ * 4.2 host's state, or one who left and is not your friend), and then no heart either.
+ */
+fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boolean, local: Song?, item: QueueItem? = null): CampQueueRow =
+    CampQueueRow(song.song, null, now, local, item)
 
 /**
  * The Camp queue (flow 8): shared by everyone ([text] says who controls it), the song playing first with the bars, each

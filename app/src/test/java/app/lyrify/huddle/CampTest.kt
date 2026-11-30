@@ -77,6 +77,19 @@ class CampTest {
         assertNull(state(positionMs = 190_000).rebased(SERVER + 900_000).song)
     }
 
+    @Test
+    fun `a state moved on names who added the song playing then, as its next song told it (4_3)`() {
+        val told = state(positionMs = 190_000, next = listOf(CampSong(bell, "h-bell", by = "s-kit", favourite = true), CampSong(ferry, "h-ferry"))).copy(by = "s-wren")
+        assertEquals("still the first song", "s-wren", told.rebased(SERVER + 1_000).by)
+        val moved = told.rebased(SERVER + 12_000)
+        assertEquals("s-kit", moved.by)
+        assertTrue(moved.favourite)
+        val last = told.rebased(SERVER + 12_000 + 187_000)
+        assertEquals(ferry, last.song)
+        assertNull("a song no one is known to have added", last.by)
+        assertFalse(last.favourite)
+    }
+
     // The clock
 
     /** A clock sample at [atMs] of the phone's monotonic clock: [rttMs] there and back, [upMs] of it on the way there. */
@@ -1348,14 +1361,70 @@ class CampTest {
         net["wren"].player.mine = mapOf("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
         assertTrue(kit.camp.add(tinRoof))
         runCurrent()
-        // By the song's hash (a handed-over timeline's rows) and by the host's own copy (its own queue's rows), whatever
-        // tags the member's copy has.
-        assertEquals(mapOf("h-tin" to "kit", "/storage/emulated/0/Music/Mine/Tin Roof.mp3" to "kit"), net["wren"].view.addedBy)
+        // By the song's hash and by the host's own copy (its own queue's rows), whatever tags the member's copy has: Kit's.
+        val added = CampSong(ferry, "h-tin", by = "s-kit")
+        assertEquals(mapOf("h-tin" to added, "/storage/emulated/0/Music/Mine/Tin Roof.mp3" to added), net["wren"].view.addedBy)
         net["wren"].camp.end()
         runCurrent()
         net["wren"].player.now = playing
         assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
-        assertEquals(emptyMap<String, String>(), net["wren"].view.addedBy)
+        assertEquals(emptyMap<String, CampSong>(), net["wren"].view.addedBy)
+    }
+
+    @Test
+    fun `the host's state names who added each song, the host its own with its favourites, a member theirs as their add told (4_3)`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
+        val host = net["wren"]
+        val kit = net["kit"]
+        // The host's own queue: each song the host's, a favourite of its own as its player tells, from the first state on.
+        assertEquals("s-wren", net.states("kit").first().by)
+        host.player.now = playing.copy(favourite = true, next = listOf(CampSong(bell, "h-bell", favourite = true), CampSong(ferry, "h-ferry")))
+        host.camp.changed()
+        advanceTimeBy(200)
+        val own = net.states("kit").last()
+        assertEquals("s-wren", own.by)
+        assertTrue(own.favourite)
+        assertEquals(listOf(CampSong(bell, "h-bell", "s-wren", true), CampSong(ferry, "h-ferry", "s-wren")), own.next)
+        // Kit adds one of their favourites: their add tells it, and the host's state names Kit, whatever the host thinks of it.
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin", favourite = true))
+        host.player.mine = host.player.mine + ("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
+        assertTrue(kit.camp.add(tinRoof))
+        runCurrent()
+        assertTrue((net.signals(CampSignalType.ADD, to = "wren").single().message as Message.CampSignal).favourite)
+        host.player.now = host.player.now!!.copy(next = listOf(CampSong(tin, "h-tin")) + host.player.now!!.next)
+        host.camp.changed()
+        advanceTimeBy(200)
+        assertEquals(listOf(CampSong(tin, "h-tin", "s-kit", true), CampSong(bell, "h-bell", "s-wren", true), CampSong(ferry, "h-ferry", "s-wren")), net.states("kit").last().next)
+        assertEquals(net.states("kit").last().next, kit.view.state!!.next)
+    }
+
+    @Test
+    fun `a new host's timeline keeps who added each song, its own additions its own, a member's theirs, and a skip takes it along (4_3)`() = runTest {
+        val net = camped(settings = CampSettings(membersAdd = true))
+        net["wren"].camp.leave(handTo = "f-kit")
+        advanceTimeBy(200)
+        val kit = net["kit"]
+        assertEquals("the old host's songs stay the old host's", listOf("s-wren", "s-wren"), net.states("aya").last().next.map { it.by })
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(lantern, "h-tin", favourite = true))
+        net["aya"].player.songs = mapOf(copper.path to CampSong(ferry, "h-copper", favourite = true))
+        kit.player.mine = kit.player.mine + ("h-copper" to SongRef("/storage/emulated/0/Music/Copper Moon.mp3"))
+        assertTrue(kit.camp.add(tinRoof))
+        assertTrue(net["aya"].camp.add(copper))
+        advanceTimeBy(200)
+        assertEquals(
+            listOf(CampSong(lantern, "h-tin", "s-kit", true), CampSong(ferry, "h-copper", "s-aya", true), CampSong(bell, "h-bell", "s-wren"), CampSong(ferry, "h-ferry", "s-wren")),
+            net.states("aya").last().next,
+        )
+        kit.camp.control(CampAction.NEXT)
+        advanceTimeBy(200)
+        val skipped = net.states("aya").last()
+        assertEquals("h-tin", skipped.hash)
+        assertEquals("s-kit", skipped.by)
+        assertTrue(skipped.favourite)
     }
 
     @Test

@@ -295,9 +295,9 @@ sealed interface CampSaid {
  * phone's [copies] of the Camp's songs by hash, its other versions of them ([duplicates], spec 2.6), and whether the
  * Camp follows this host's own queue ([ownQueue]) or a handed-over timeline. A member sees the host away for a while
  * ([hostAway], its own Pause or music), and its own player [filling] in for a song that cannot arrive ("Filling in.
- * You'll rejoin Camp at the next song."). The host knows who added each song a member added ([addedBy], the Camp queue's
- * "Added by": by the song's hash on a handed-over timeline, by the path of the host's copy on its own queue, whatever tags
- * the member's copy has); a member's phone is not told. A member's answer to "Keep this Camp's songs on your phone?" is
+ * You'll rejoin Camp at the next song."). The host knows each song a member added as the member's ADD told it ([addedBy]:
+ * who, [CampSong.by], and whether a favourite of theirs), by the song's hash and by the path of the host's copy (its own
+ * queue's rows in the Camp queue), whatever tags the member's copy has; its state tells every phone ([CampSong]). A member's answer to "Keep this Camp's songs on your phone?" is
  * [keep] (null till it answers, once per join, fx14).
  */
 data class CampView(
@@ -316,15 +316,18 @@ data class CampView(
     val ownQueue: Boolean = false,
     val hostAway: Boolean = false,
     val filling: Boolean = false,
-    val addedBy: Map<String, String> = emptyMap(),
+    val addedBy: Map<String, CampSong> = emptyMap(),
     val keep: Boolean? = null,
 ) {
     /** This phone's player follows the Camp's shared timeline ([CampFollower]): a member listening, or a host on a handed-over timeline it is not away from. */
     val follows: Boolean get() = phase == CampPhase.LISTENING || phase == CampPhase.HOSTING && !ownQueue && away == null
 }
 
-/** What a host's player plays now, as its Camp's state tells it: the song and its hash, its place, and the next songs. */
-data class CampNow(val song: CardSong, val hash: String, val positionMs: Long, val playing: Boolean, val next: List<CampSong>)
+/**
+ * What a host's player plays now, as its Camp's state tells it: the song and its hash, its place, and the next songs; the
+ * song a [favourite] of this phone's, as each next one tells ([CampSong.favourite]).
+ */
+data class CampNow(val song: CardSong, val hash: String, val positionMs: Long, val playing: Boolean, val next: List<CampSong>, val favourite: Boolean = false)
 
 /** This phone's copies of a song: the [same] audio, or [other] tags-alike version (another hash). */
 data class CampCopy(val same: SongRef? = null, val other: SongRef? = null)
@@ -986,7 +989,7 @@ class Camp(
     }
 
     private suspend fun place(copy: SongRef, song: CampSong, name: String) {
-        _view.update { it.copy(addedBy = it.addedBy + (song.hash to name) + (copy.path to name)) }
+        _view.update { it.copy(addedBy = it.addedBy + (song.hash to song) + (copy.path to song)) }
         if (ownLeads()) {
             player?.playNext(copy)
             changed()

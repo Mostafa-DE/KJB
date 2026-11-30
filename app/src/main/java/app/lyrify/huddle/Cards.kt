@@ -94,8 +94,11 @@ enum class CampMemberState { LISTENING, STEPPED_OUT }
  */
 data class CampMember(val name: String, val state: CampMemberState, val self: String? = null)
 
-/** A song a Camp plays next ([Message.CampState.next]), with its audio's [hash]. */
-data class CampSong(val song: CardSong, val hash: String)
+/**
+ * A song a Camp plays next ([Message.CampState.next]), with its audio's [hash]: who added it ([by], their
+ * [HuddleState.self]), and whether it was one of their [favourite]s when they added it (4.3; none from a KJB before).
+ */
+data class CampSong(val song: CardSong, val hash: String, val by: String? = null, val favourite: Boolean = false)
 
 /**
  * What a Camp's signal says (spec 2.3): each type with its own extras ([Message.CampSignal]). [HAND_OVER]: the host who
@@ -155,7 +158,8 @@ sealed interface Message {
      * A Camp's state, from its host to each member (spec 2.3, server kind `camp`, newest only, never acknowledged): the
      * Camp [campId] at its [seq]th change, [positionMs] in the [song] playing (its audio's [hash], and the [fileId] of the
      * copy the host sent, if any) at [serverMs] on the server's clock, [playing] or paused for everyone; none of a song
-     * while the host plays a book or a podcast. The [next] songs, up to [Messages.CAMP_NEXT_MAX] (over an hour), each with
+     * while the host plays a book or a podcast. Who added the song ([by]) and whether it is a [favourite] of theirs, as
+     * each next song tells it ([CampSong], 4.3). The [next] songs, up to [Messages.CAMP_NEXT_MAX] (over an hour), each with
      * its length and hash: every phone works out from them when each starts, so the Camp plays on without its host, and a
      * new host has the queue (spec Amendments 1 and 2). Who controls, whether members add songs ([membersAdd]), the host
      * sends songs members lack ([autoSend]) and lets them keep those songs ([membersKeep]; else temporary copies, fx14), its
@@ -172,6 +176,8 @@ sealed interface Message {
         val song: CardSong?,
         val hash: String?,
         val fileId: String? = null,
+        val by: String? = null,
+        val favourite: Boolean = false,
         val next: List<CampSong> = emptyList(),
         val control: CampControl = CampControl.HOST,
         val membersAdd: Boolean = false,
@@ -184,7 +190,8 @@ sealed interface Message {
     /**
      * A Camp's signal (spec 2.3, server kind `signal`, kept until acknowledged): its [type] in the Camp [campId] (none for
      * a [CampSignalType.RESEND], a WANT, a NOT_HERE or a NOT_NOW), with the extras its type takes: an INVITE's [song] and
-     * [startedAt]; an ASK_SKIP's [seq]; an ADD's [song] and [hash]; a NEED's [hash]; a CONTROL's [action] and [positionMs];
+     * [startedAt]; an ASK_SKIP's [seq]; an ADD's [song] and [hash], and whether it is a [favourite] of the member who adds
+     * it (4.3); a NEED's [hash]; a CONTROL's [action] and [positionMs];
      * a RESEND's [fileId], [song] and [hash]; a WANT's, a NOT_HERE's and a NOT_NOW's [song]. One without the extras its
      * type takes does not open.
      */
@@ -200,6 +207,7 @@ sealed interface Message {
         val action: CampAction? = null,
         val positionMs: Long? = null,
         val fileId: String? = null,
+        val favourite: Boolean = false,
     ) : Message
 }
 

@@ -778,6 +778,36 @@ class CampPlayerLayoutTest {
         book(emptyList())
     }
 
+    @Test
+    fun theCampQueueSaysWhoAddedEachSongAfterItsArtistOnOneLineWithAHeartForTheirFavourites() {
+        // v4.3 qi1, the owner on 4.2: "add info about the song from whom and is in favourite for this person".
+        val long = CardSong("Harbour Bells", "The Made-up Saltmarsh Choir and Orchestra of Very Long Names", null, 233_000)
+        val rows = listOf(
+            CampQueueRow(lantern, null, now = true, local = null, you = true, favourite = true),
+            CampQueueRow(long, "Aya", now = false, local = null, favourite = true),
+            CampQueueRow(CardSong("Copper Sky", "Kestrel", null, 187_000), "Omar", now = false, local = null),
+            CampQueueRow(CardSong("Tide Bell", "Rook Ellery", null, 190_000), null, now = false, local = null),
+        )
+        compose.setContent {
+            Shell(1.5f) {
+                CampQueueSheet(rows, "", onAdd = null, onPlay = null, onOut = null, onMove = null, reorder = null, handle = { _, _, _ -> }, onDismiss = {})
+            }
+        }
+        compose.onNodeWithText("Kit Calloway · " + compose.activity.getString(R.string.camp_added_by_you), useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_in_your_favourites), useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Kestrel · " + compose.activity.getString(R.string.camp_added_by, "Omar"), useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_in_favourites, "Omar"), useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("Rook Ellery", useUnmergedTree = true).assertExists()
+        // A long line stays one line, cut at its end, and the heart after it stays in sight (360 dp, font 1.5).
+        val line = long.artist + " · " + compose.activity.getString(R.string.camp_added_by, "Aya")
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(line, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+        assertEquals(1, results.single().lineCount)
+        assertTrue(results.single().isLineEllipsized(0))
+        val heart = compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_in_favourites, "Aya"), useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("the heart is ${heart.right - heart.left} wide, to ${heart.right}", heart.right - heart.left > 0.dp && heart.right <= 360.dp)
+    }
+
     private fun queuePane() = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, compose.activity.getString(R.string.queue_title)))
 
     @Composable

@@ -19,6 +19,7 @@ import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
 import app.lyrify.library.SongRef
+import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import org.junit.Assert.assertEquals
@@ -117,6 +118,23 @@ class CampScreenTest {
         val hosting = campFaces(host(state(members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit")))), me)
         assertEquals(listOf(CampFace("Wren", "s-wren", you = true, host = true, away = false), CampFace("kit", "f-kit", you = false, host = false, away = false)), hosting)
         assertTrue(campFaces(host(away = StepOut.PAUSED), me).single().away)
+    }
+
+    @Test
+    fun `a Camp queue's row says who added its song, you, a friend by the name you call them, else the host's name, a heart only beside one known (4_3)`() {
+        val members = listOf(CampMember("Aya", CampMemberState.LISTENING, "s-aya"), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"))
+        val view = member(state = state(members = members))
+        fun row(by: String?, favourite: Boolean = true) = campQueueRow(CampSong(bell, "h-bell", by, favourite), view, me, now = false, local = null)
+        assertEquals(CampQueueRow(bell, null, now = false, local = null, you = true, favourite = true), row("s-wren"))
+        assertEquals("the host, your friend", CampQueueRow(bell, "kit", now = false, local = null, favourite = true), row("s-kit"))
+        assertEquals("a friend you renamed", "Aya B", row("s-aya").by)
+        assertEquals("a member who is not your friend, by the host's name", "moss", row("s-moss").by)
+        assertEquals("one who left and is not your friend", CampQueueRow(bell, null, now = false, local = null), row("s-gone"))
+        assertEquals("a 4.2 host's state", CampQueueRow(bell, null, now = false, local = null), row(null))
+        assertFalse(row("s-kit", favourite = false).favourite)
+        // The host's own queue's rows: the song in it, playing now.
+        val item = QueueItem(7, SongRef("/storage/emulated/0/Music/Brass Bell.mp3"))
+        assertEquals(CampQueueRow(bell, null, now = true, local = null, item = item, you = true), campQueueRow(CampSong(bell, "", "s-wren"), host(), me, now = true, local = null, item))
     }
 
     @Test
@@ -390,7 +408,7 @@ class CampScreenTest {
         for (words in listOf(
             ">Start a Camp<", ">Your Camp<", ">Camp with %1\$s<", ">Rejoin<", ">Ask to skip<", ">Listen on my own<", ">Add to the Camp<", ">Play just for me<",
             ">Filling in. You\\'ll rejoin Camp at the next song.<", ">Pause for everyone<", ">Resume for everyone<", ">Hand the Camp to:<", ">End for everyone<",
-            ">Send only songs you\\'re allowed to share.<", ">My speaker is late<", ">Delete mine<", ">Keep both<", ">Added by %1\$s<",
+            ">Send only songs you\\'re allowed to share.<", ">My speaker is late<", ">Delete mine<", ">Keep both<", ">added by %1\$s<", ">added by you<",
         )) {
             assertTrue(words, words in strings)
         }
