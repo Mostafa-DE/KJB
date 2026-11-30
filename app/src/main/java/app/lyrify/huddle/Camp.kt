@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.security.SecureRandom
+import java.util.EnumMap
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
@@ -179,16 +180,15 @@ data class CampStep(
  * service's main thread ([app.lyrify.player.CampPart]).
  */
 class CampFollower(private val ticks: () -> Long) {
-    /** The time a seek takes to play, measured ([ready]) and added to each seek's target. */
-    var seekLeadMs: Long = SEEK_LEAD_MS
-        private set
+    /** The time each kind of move takes to play, measured ([ready]) and added to its target (camp-sync-audit.md 5). */
+    private val leads = CampSeek.entries.associateWithTo(EnumMap(CampSeek::class.java)) { SEEK_LEAD_MS }
 
     /** The time a move of [kind] takes to play. */
-    fun leadMs(kind: CampSeek): Long = seekLeadMs
+    fun leadMs(kind: CampSeek): Long = leads.getValue(kind)
 
-    /** When the last seek or start went (ms), and whether its time to play is still to be measured. */
+    /** When the last seek or start went (ms), and the kind whose time to play is still to be measured. */
     private var seekAt: Long = Long.MIN_VALUE / 2
-    private var measuring = false
+    private var measuring: CampSeek? = null
 
     /** The missing song's hash a filler plays for, and whether one does (else the member waits in silence). */
     private var fillingFor: String? = null
@@ -197,11 +197,16 @@ class CampFollower(private val ticks: () -> Long) {
     /** The Camp's song of the last step, by hash. */
     private var lastHash: String? = null
 
-    /** The player plays after a seek or a start: its time to play moves the seek lead. */
+    /**
+     * The player plays after a seek or a start: its time to play moves its kind's lead, a song still arriving's up to
+     * [ARRIVING_LEAD_MAX_MS]; a song here that took over [STALL_MS] stalled, which is no seek's time.
+     */
     fun ready() {
-        if (!measuring) return
-        measuring = false
-        seekLeadMs = seekLead(seekLeadMs, nowMs() - seekAt)
+        val kind = measuring ?: return
+        measuring = null
+        val took = nowMs() - seekAt
+        if (took < 0 || kind != CampSeek.ARRIVING && took > STALL_MS) return
+        leads[kind] = seekLead(leadMs(kind), took, if (kind == CampSeek.ARRIVING) ARRIVING_LEAD_MAX_MS else SEEK_LEAD_MAX_MS)
     }
 
     /**
@@ -233,19 +238,22 @@ class CampFollower(private val ticks: () -> Long) {
         }
         val aim = place.positionMs + lateMs
         val next = state.next.getOrNull(place.index)?.let { copyOf(it.hash) }
+        val arriving = copy.path.startsWith("${SongFiles.SCHEME}://")
         if (at.path != copy.path) {
-            sought()
-            return CampStep(play = copy, seekTo = aim + seekLeadMs, next = next, done = done)
+            val kind = if (arriving) CampSeek.ARRIVING else CampSeek.PUT_ON
+            sought(kind)
+            return CampStep(play = copy, seekTo = aim + leadMs(kind), next = next, done = done)
         }
         if (at.buffering || nowMs() - seekAt < SETTLE_MS) return CampStep(speed = at.speed, next = next, done = done)
-        val drift = drift(at.positionMs - aim, at.speed, aim, seekLeadMs)
-        if (drift.seekTo != null) sought()
+        val kind = if (arriving) CampSeek.ARRIVING else CampSeek.IN_SONG
+        val drift = drift(at.positionMs - aim, at.speed, aim, leadMs(kind))
+        if (drift.seekTo != null) sought(kind)
         return CampStep(seekTo = drift.seekTo, speed = drift.speed, next = next, done = done)
     }
 
-    private fun sought() {
+    private fun sought(kind: CampSeek) {
         seekAt = nowMs()
-        measuring = true
+        measuring = kind
     }
 
     /** A filler's volume with [leftMs] to the next song: down to silence over the last second. */
@@ -1333,7 +1341,11 @@ private const val SETTLED_MS: Long = 20
 private const val SLOW_STEP: Float = 0.02f
 private const val FAST_STEP: Float = 0.04f
 
-/** The seek lead's start, its move toward each measured seek, and its most. */
+/** The seek lead's start, its move toward each measured seek, and its most; a song still arriving's most. */
 private const val SEEK_LEAD_MS: Long = 120
 private const val SEEK_LEAD_WEIGHT: Double = 0.3
 private const val SEEK_LEAD_MAX_MS: Long = 600
+private const val ARRIVING_LEAD_MAX_MS: Long = 5_000
+
+/** A move on a song here that took longer to play stalled (a slow disk, a call): it moves no lead. */
+private const val STALL_MS: Long = 1_500

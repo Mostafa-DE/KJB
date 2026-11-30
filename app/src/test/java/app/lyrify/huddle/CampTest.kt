@@ -127,7 +127,7 @@ class CampTest {
 
     @Test
     fun `the seek lead starts at 120 ms and moves three tenths toward each seek's time, within 0 to 600 ms`() {
-        assertEquals(120L, CampFollower { 0 }.seekLeadMs)
+        assertEquals(120L, CampFollower { 0 }.leadMs(CampSeek.IN_SONG))
         assertEquals(180L, seekLead(120, 320))
         assertEquals(84L, seekLead(120, 0))
         assertEquals(600L, seekLead(590, 5_000))
@@ -180,8 +180,8 @@ class CampTest {
         follower.ready()
         assertEquals(CampStep(speed = 0.98f, next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 2_100, 0, at(lanternCopy.path, 62_200), copies::get) { _, _ -> null })
         now = 2_100
-        val lead = follower.seekLeadMs
-        assertEquals(seekLead(120, 1_100), lead)
+        assertEquals("the start took 1.1 s", seekLead(120, 1_100), follower.leadMs(CampSeek.PUT_ON))
+        val lead = follower.leadMs(CampSeek.IN_SONG)
         assertEquals(CampStep(seekTo = 63_100 + lead, next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 3_100, 0, at(lanternCopy.path, 62_600, speed = 0.98f), copies::get) { _, _ -> null })
     }
 
