@@ -22,6 +22,7 @@ import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
+import app.lyrify.huddle.campCrossfadeMs
 import app.lyrify.huddle.campDip
 import app.lyrify.huddle.filler
 import app.lyrify.library.Library
@@ -122,7 +123,6 @@ class CampPart : ServicePart, CampPlayer {
                 // What the player was last asked to do, by the user or the Camp, and whether the Camp paused it.
                 var wanted = engine.playWhenReady
                 var held = false
-                var faded = false
                 // The Camp's queue played at the last step: another one now is the user's own.
                 var wasOnCamp = false
                 // A catch-up seek's dip under way ([campDip]).
@@ -153,15 +153,24 @@ class CampPart : ServicePart, CampPlayer {
                                 engine.isPlaying,
                                 engine.playbackState == Player.STATE_BUFFERING,
                                 engine.playbackParameters.speed,
+                                engine.suppression != Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+                                engine.durationMs.coerceAtLeast(0),
                             )
                             val late = settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0
-                            val step = follower.step(state, serverNow, late, at, { hash -> camp.view.value.copies[hash] ?: camp.files.playable(hash) }) { song, left -> fillerFor(song, left, camp.view.value) }
+                            val step = follower.step(state, serverNow, late, at, { hash -> camp.view.value.copies[hash] ?: camp.files.playable(hash) }, camp.files::ready) { song, left ->
+                                // Another filler than the one that just ended.
+                                fillerFor(song, left, camp.view.value, except = at.path)
+                            }
                             if (step.play != null || step.seekTo != null) {
                                 dip?.cancel()
                                 engine.campGain = 1f
                             }
                             when {
-                                step.play != null -> core.switch { it.playAlong(step.play, step.seekTo ?: 0, source, core.now()) }
+                                step.play != null -> {
+                                    // The Camp's song in over the music that played on for it (C), else over the short fade.
+                                    if (step.crossfade) engine.fadeNextChange(campCrossfadeMs(settings.value.audio.crossfadeSeconds))
+                                    core.switch { it.playAlong(step.play, step.seekTo ?: 0, source, core.now()) }
+                                }
                                 step.seekTo != null && step.dip -> {
                                     val seen = plays.value
                                     dip = launch { campDip({ engine.campGain = it }, { engine.seek(engine.index, step.seekTo) }) { plays.first { it != seen } } }
@@ -174,19 +183,12 @@ class CampPart : ServicePart, CampPlayer {
                             if (engine.playWhenReady != step.playing) engine.setPlayWhenReady(step.playing)
                             wanted = step.playing
                             held = !step.playing
-                            if (step.filling || faded) {
-                                engine.volume = step.volume
-                                faded = step.volume < 1f
-                            }
                             camp.filling(step.filling)
                             step.done?.let(camp.files::played)
                             _speed.value = Speed(step.speed)
                             _following.value = true
                         } else {
                             held = false
-                            // A filler fading out when the user stepped out: their own music plays at full volume.
-                            if (faded) engine.volume = 1f
-                            faded = false
                             camp.filling(false)
                             // The host plays its own queue at 1; one away plays at their own speeds.
                             _speed.value = if (view.away != null) null else Speed()
@@ -196,8 +198,7 @@ class CampPart : ServicePart, CampPlayer {
                         delay(CampFollower.STEP_MS)
                     }
                 } finally {
-                    // The Camp over, or the player stopping, mid-fade or mid-dip.
-                    if (faded) engine.volume = 1f
+                    // The Camp over, or the player stopping, mid-dip.
                     dip?.cancel()
                     engine.campGain = 1f
                 }
@@ -274,11 +275,14 @@ class CampPart : ServicePart, CampPlayer {
         }
     }
 
-    /** A filler for a Camp's [song] that cannot arrive, [left] ms of it to go: of this phone's music, near the Camp's genres. */
-    private fun fillerFor(song: CardSong, left: Long, view: CampView): SongRef? {
+    /**
+     * A filler for a Camp's [song] not here yet, [left] ms of it to go: of this phone's music, near the Camp's genres;
+     * never the song at [except] (the filler that just ended).
+     */
+    private fun fillerFor(song: CardSong, left: Long, view: CampView, except: String?): SongRef? {
         val lib = (library.value as? LibraryState.Ready)?.library ?: return null
         val genres = view.copies.values.mapNotNullTo(HashSet()) { lib.song(it.path)?.genre }
-        return filler(song, left, lib.songs.filter { lib.bookOf(it.path) == null }, genres)?.ref
+        return filler(song, left, lib.songs.filter { lib.bookOf(it.path) == null && it.path != except }, genres)?.ref
     }
 
     /** The library once it is read. */

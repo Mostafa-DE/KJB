@@ -158,16 +158,16 @@ data class CampAt(val path: String?, val positionMs: Long, val playing: Boolean,
 
 /**
  * What a following phone's player does now ([CampFollower.step]): put on [play] (in the Camp's queue) at [seekTo], or seek
- * to [seekTo] in the song playing; play at [speed], or wait ([playing] false); its [volume] (a filler fading out); with
- * [next], the Camp's next song, queued after it; [filling] while a filler plays; [done] the hash of the Camp's song just
- * left (a file streamed for it goes, [CampFiles.played]).
+ * to [seekTo] in the song playing; play at [speed], or wait ([playing] false); with [next], the Camp's next song, queued
+ * after it; [filling] while other music plays on for the Camp's song (or silence, with none); [done] the hash of the Camp's
+ * song left (a file streamed for it goes, [CampFiles.played]); [dip], the seek goes inside a dip ([campDip]); [crossfade],
+ * [play] comes in over the music that played on for it ([campCrossfadeMs]).
  */
 data class CampStep(
     val play: SongRef? = null,
     val seekTo: Long? = null,
     val speed: Float = 1f,
     val playing: Boolean = true,
-    val volume: Float = 1f,
     val next: SongRef? = null,
     val filling: Boolean = false,
     val done: String? = null,
@@ -178,10 +178,11 @@ data class CampStep(
 /**
  * A member's player following its Camp's shared timeline (spec 2.4, Amendment 2), every [STEP_MS]: the Camp's song (this
  * phone's copy, or one arriving) put on at the aim, the timeline's place plus "My speaker is late", then drift corrected
- * ([drift]); nothing within a second of a seek, nor while buffering. A song that cannot be played when it starts gets a
- * [filler] that fades over its last second; the member comes back at the start of the next song they can play, or live in
- * the missing one when it comes within its first [LIVE_JOIN_MS]. [ticks] is the phone's monotonic clock in nanos. The
- * service's main thread ([app.lyrify.player.CampPart]).
+ * ([drift], a catch-up seek as a dip, [campDip]); nothing within a second of the player playing after a move, nor while
+ * buffering (camp-sync-audit.md). No silence and no waiting (owner, 2026-11-30): while the Camp's song is not here, or
+ * cannot play at the live place yet, what plays plays on (the member's own music, a filler, the Camp's song before), with
+ * nothing playing a [filler]; the Camp's song comes in over it, at the live place, the moment it can play there. [ticks]
+ * is the phone's monotonic clock in nanos. The service's main thread ([app.lyrify.player.CampPart]).
  */
 class CampFollower(private val ticks: () -> Long) {
     /** The time each kind of move takes to play, measured ([ready]) and added to its target (camp-sync-audit.md 5). */
@@ -204,9 +205,8 @@ class CampFollower(private val ticks: () -> Long) {
     private var checking = false
     private var calmSince: Long? = null
 
-    /** The missing song's hash a filler plays for, and whether one does (else the member waits in silence). */
+    /** The Camp's song (by hash) other music plays on for while it is not here, or cannot play at the live place yet. */
     private var fillingFor: String? = null
-    private var filled = false
 
     /**
      * The Camp's song of the last step, by hash, and the path that played it (or would have); the path of the song before
@@ -239,8 +239,9 @@ class CampFollower(private val ticks: () -> Long) {
 
     /**
      * What the player does now for [state] at [serverNow], [lateMs] the output's "My speaker is late", the player [at]
-     * where it is; [copyOf] a Camp song's copy on this phone (its own or arriving) by hash, [fill] a filler for a song and
-     * the time left of it.
+     * where it is; [copyOf] a Camp song's copy on this phone (its own or arriving) by hash; [ready], whether a song still
+     * arriving plays from a place of its length without waiting ([CampFiles.ready]); [fill] a filler for a song and the time
+     * left of it.
      */
     fun step(state: Message.CampState, serverNow: Long, lateMs: Long, at: CampAt, copyOf: (String) -> SongRef?, ready: (String, Long, Long) -> Boolean = { _, _, _ -> true }, fill: (CardSong, Long) -> SongRef?): CampStep {
         val place = campPlace(state, serverNow) ?: return CampStep(playing = false)
@@ -271,27 +272,30 @@ class CampFollower(private val ticks: () -> Long) {
                 else -> CampStep(playing = false, done = done)
             }
         }
-        if (fillingFor == place.hash && (copy == null || place.positionMs >= LIVE_JOIN_MS)) return CampStep(playing = filled, volume = fade(left), filling = true, done = done)
-        fillingFor = null
-        if (copy == null) {
-            fillingFor = place.hash
-            val other = fill(place.song, left)
-            filled = other != null
-            return other?.let { CampStep(play = it, seekTo = 0, volume = fade(left), filling = true, done = done) } ?: CampStep(playing = false, filling = true, done = done)
-        }
         val aim = place.positionMs + lateMs
+        // Not here, or still arriving and not yet at the live place: what plays plays on (no silence, no waiting); with
+        // nothing playing, a filler, again as one ends.
+        if (copy == null || !onIt && copy.path.startsWith(ARRIVING) && !ready(place.hash, aim, place.song.durationMs)) {
+            fillingFor = place.hash
+            if (at.playing || at.buffering || at.suppressed) return CampStep(filling = true, done = done)
+            return fill(place.song, left)?.let { CampStep(play = it, seekTo = 0, filling = true, done = done) } ?: CampStep(playing = false, filling = true, done = done)
+        }
         val next = state.next.getOrNull(place.index)?.let { song -> copyOf(song.hash)?.also { if (it.path.startsWith(ARRIVING)) arrivingAs[song.hash] = it.path } }
         val arriving = copy.path.startsWith(ARRIVING)
         // A song's end: the player a moment ahead of the timeline, on the next song already, or a moment behind it, in the
         // last of the song before with this one queued, moves on by itself; drift then fixes the few ms by speed.
         if (next != null && at.path == next.path && place.song.durationMs > 0 && left < BOUNDARY_MS) return CampStep(next = next, done = done)
         if (at.path != null && at.path == leftPath && place.positionMs < BOUNDARY_MS && at.durationMs > 0 && at.durationMs - at.positionMs < BOUNDARY_MS) return CampStep(next = copy, done = done)
-        // Put on: another song plays, or the player stopped on this one (a record that never came): its copy now.
+        // Put on: another song plays, or the player stopped on this one (a record that never came): its copy now, in over
+        // the music that played on for it.
         if (!onIt || !at.playing && !at.buffering && !at.suppressed) {
             val kind = if (arriving) CampSeek.ARRIVING else CampSeek.PUT_ON
             sought(kind)
-            return CampStep(play = copy, seekTo = aim + leadMs(kind), next = next, done = done)
+            val over = fillingFor != null && (at.playing || at.buffering)
+            fillingFor = null
+            return CampStep(play = copy, seekTo = aim + leadMs(kind), next = next, done = done, crossfade = over)
         }
+        fillingFor = null
         // Held by the phone (a call, a navigation prompt): its place stands, and no seek helps; the call is no seek's time.
         if (at.suppressed) {
             measuring = null
@@ -329,17 +333,11 @@ class CampFollower(private val ticks: () -> Long) {
         measuring = kind
     }
 
-    /** A filler's volume with [leftMs] to the next song: down to silence over the last second. */
-    private fun fade(leftMs: Long): Float = (leftMs / FADE_MS.toFloat()).coerceIn(0f, 1f)
-
     private fun nowMs(): Long = ticks() / 1_000_000
 
     companion object {
         /** The drift loop's step. */
         const val STEP_MS: Long = 500
-
-        /** A missing song that comes within this much of its start is joined live. */
-        const val LIVE_JOIN_MS: Long = 30_000
 
         /** A catch-up seek's dip ([campDip]): out over this, its seek then, back in over [DIP_IN_MS] once playing. */
         const val DIP_OUT_MS: Long = 120
@@ -360,13 +358,14 @@ class CampFollower(private val ticks: () -> Long) {
         /** Catch-up seeks that may miss in one song; in step this long, they may again. */
         private const val MISSES_MAX = 3
         private const val CALM_MS: Long = 20_000
-
-        private const val FADE_MS: Long = 1_000
     }
 }
 
-/** The fade the Camp's song comes in over (C). */
-fun campCrossfadeMs(crossfadeSeconds: Int): Long = 0
+/**
+ * The fade the Camp's song comes in over the music played meanwhile ([CampStep.crossfade]): the member's own Crossfade
+ * ([crossfadeSeconds]), else [CAMP_CROSSFADE_MS], at most [CAMP_CROSSFADE_MAX_MS] (the Camp plays on through it).
+ */
+fun campCrossfadeMs(crossfadeSeconds: Int): Long = (if (crossfadeSeconds > 0) crossfadeSeconds * 1_000L else CAMP_CROSSFADE_MS).coerceAtMost(CAMP_CROSSFADE_MAX_MS)
 
 /**
  * A catch-up seek heard as a dip, not a jump ([CampStep.dip]; the owner's "natural, smooth"): the Camp's [gain] down to
@@ -1457,6 +1456,10 @@ private const val FASTER_FROM_MS: Long = 150
 private const val SETTLED_MS: Long = 20
 private const val SLOW_STEP: Float = 0.02f
 private const val FAST_STEP: Float = 0.04f
+
+/** The Camp's song comes in over this with Crossfade off, and over this at most. */
+private const val CAMP_CROSSFADE_MS: Long = 3_000
+private const val CAMP_CROSSFADE_MAX_MS: Long = 6_000
 
 /** A dip waits this long at most for the player to play after its seek; its gain moves every [DIP_FRAME_MS]. */
 private const val DIP_WAIT_MS: Long = 2_000

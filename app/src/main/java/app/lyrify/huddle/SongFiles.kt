@@ -429,8 +429,21 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
         last
     }
 
-    /** Whether [records] are here (C). */
-    fun readyAt(records: IntRange): Boolean = false
+    /**
+     * Whether [records] are here, and the first: a Camp song not playing yet plays from them without waiting (C). Till then
+     * the fetch takes the first record (its header) and then those, as long as no player reads it (one that does leads).
+     */
+    fun readyAt(records: IntRange): Boolean = lock.withLock {
+        if (readers == 0 && cursor != records.first) {
+            cursor = records.first
+            moved.update { it + 1 }
+        }
+        if (!has(0) && 0 !in wanted) {
+            wanted.addFirst(0)
+            moved.update { it + 1 }
+        }
+        has(0) && records.all(::has)
+    }
 
     /** The record to fetch next: one the player waits for, then from where it reads on (and, for a file kept, the rest). */
     fun next(): Int? = lock.withLock {
@@ -533,8 +546,19 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
     }
 }
 
-/** The records a song needs here to play from a place (C). */
-fun campRecords(fromMs: Long, lengthMs: Long, records: Int): IntRange = 0 until records
+/**
+ * The records a song of [records] records, [lengthMs] long, needs here to play from [fromMs] without waiting: from the one
+ * before its place (by its share of the length; tags, a cover and a variable bit rate move it a little) to
+ * [READY_AHEAD_MS] on. All of them for a length not known.
+ */
+fun campRecords(fromMs: Long, lengthMs: Long, records: Int): IntRange {
+    if (lengthMs <= 0 || records <= 0) return 0 until records
+    fun at(ms: Long) = (ms.coerceIn(0, lengthMs).toDouble() / lengthMs * records).toInt().coerceIn(0, records - 1)
+    return (at(fromMs) - 1).coerceAtLeast(0)..at(fromMs + READY_AHEAD_MS)
+}
+
+/** A Camp song coming in plays this far on from where it comes in without waiting. */
+const val READY_AHEAD_MS: Long = 10_000
 
 /**
  * A song file this phone sent ([path], its audio [hash]): its id and end on the server, its owner id and key (dropped
@@ -1330,7 +1354,16 @@ class SongFiles(
         return SongRef(path)
     }
 
-    override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = playable(hash) != null
+    /**
+     * A song saved, or one only streaming (a full disk: its window starts where the player reads), as soon as it plays at
+     * all ([playable]); one arriving once its records from just before [fromMs] to [READY_AHEAD_MS] on are here
+     * ([campRecords]), fetched from there first meanwhile.
+     */
+    override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean {
+        val entry = _incoming.value.values.firstOrNull { it.file.hash == hash && it.stage != FileStage.SAVED }
+        val arrival = entry?.let { arrivals[it.fileId] } ?: return playable(hash) != null
+        return arrival.readyAt(campRecords(fromMs, lengthMs, arrival.records))
+    }
 
     /** The Camp moved past the song of [hash]: a full disk's window lets it go, acknowledged once every record came. */
     override fun played(hash: String) {
