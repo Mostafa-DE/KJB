@@ -238,6 +238,11 @@ class CampPlayerLayoutTest {
         faces.performClick()
         faces.performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(2, opened)
+        // Just under the drawn faces, inside the 48 dp to touch, a tap opens it too (Grok review: the row is clipped round).
+        val shown = faces.getBoundsInRoot()
+        compose.onRoot().performTouchInput { click(Offset(((shown.left + shown.right) / 2).toPx(), (shown.bottom + 6.dp).toPx())) }
+        compose.waitForIdle()
+        assertEquals(3, opened)
     }
 
     @Test

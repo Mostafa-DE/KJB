@@ -1938,6 +1938,40 @@ class CampTest {
     }
 
     @Test
+    fun `a listener shown away for being quiet when the Camp is handed over is listening again on the new host once heard (Grok review)`() = runTest {
+        val net = camped(listOf("aya", "kit"), v43 = setOf("wren", "aya", "kit"))
+        val kit = net["kit"]
+        kit.link.online = false
+        wait(93_000)
+        assertEquals(CampMemberState.STEPPED_OUT, net.listed("kit").state)
+        // Wren hands the Camp to Aya, whose list starts from Wren's last state: Kit away.
+        assertTrue(net["wren"].camp.leave("f-aya"))
+        runCurrent()
+        assertEquals(CampPhase.HOSTING, net["aya"].view.phase)
+        kit.link.online = true
+        wait(35_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertEquals(CampMemberState.LISTENING, net["aya"].view.state!!.members.single { it.name == "kit" }.state)
+    }
+
+    @Test
+    fun `a host sends no state a second while a member gets the song its own queue just played past (Grok review)`() = runTest {
+        val net = Net(this, listOf("wren", "kit"), v43 = setOf("wren", "kit"))
+        val wren = net["wren"]
+        // Two seconds before the lantern's end; the host's player reports it on past its length until it moves on.
+        wren.player.now = playing.copy(positionMs = lantern.durationMs - 2_000)
+        wren.player.mine = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        assertTrue(wren.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        // Kit has neither song: it gets the lantern, then the bell.
+        assertTrue(net["kit"].camp.join(camp(net)))
+        wait(3_000)
+        val before = net.states("kit").size
+        wait(8_000)
+        assertTrue("${net.states("kit").size - before} states in 8 s", net.states("kit").size - before <= 1)
+    }
+
+    @Test
     fun `a member getting the song shows so on every phone until it is here, telling the host at once but at most every 10 s`() = runTest {
         val net = camped(listOf("kit", "aya"), v43 = setOf("wren", "kit", "aya"))
         wait(2_000)
