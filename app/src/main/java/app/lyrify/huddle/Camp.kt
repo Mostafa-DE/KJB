@@ -902,7 +902,7 @@ class Camp(
     private fun arrived(reactions: List<CampReaction>, own: String?): List<CampReaction> {
         val serverNow = serverNow() ?: return emptyList()
         return reactions.filter { reaction ->
-            firstSeen(reaction.id) && reaction.self != own && abs(serverNow - reaction.at) <= REACT_STALE_MS &&
+            firstSeen(reaction.id) && (own == null || reaction.self != own) && abs(serverNow - reaction.at) <= REACT_STALE_MS &&
                 senders.getOrPut(reaction.self.orEmpty()) { Tokens(REACT_TAPS, REACT_TAP_MS) }.take(nowMs())
         }
     }

@@ -1565,6 +1565,11 @@ class CampTest {
         runCurrent()
         assertEquals(5, wren.shown.size)
         assertTrue(wren.shown.all { it.self == "s-kit" })
+        // A member whose KJB tells no self: theirs float too, with no face.
+        wren.camp.received(friendOf("aya", Messages.LYRICS_LEVEL).copy(self = null), Message.CampReact("x4", 0, camp(net), listOf(CampReaction("cmVhY3QtZml2ZS0xMjM0NQ", "👏", hostNow))))
+        runCurrent()
+        assertEquals(6, wren.shown.size)
+        assertNull(wren.shown.last().self)
     }
 
     @Test
