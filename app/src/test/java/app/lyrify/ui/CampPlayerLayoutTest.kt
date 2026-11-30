@@ -793,17 +793,16 @@ class CampPlayerLayoutTest {
                 CampQueueSheet(rows, "", onAdd = null, onPlay = null, onOut = null, onMove = null, reorder = null, handle = { _, _, _ -> }, onDismiss = {})
             }
         }
-        compose.onNodeWithText("Kit Calloway · " + compose.activity.getString(R.string.camp_added_by_you), useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("· " + compose.activity.getString(R.string.camp_added_by_you), useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_in_your_favourites), useUnmergedTree = true).assertExists()
-        compose.onNodeWithText("Kestrel · " + compose.activity.getString(R.string.camp_added_by, "Omar"), useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("· " + compose.activity.getString(R.string.camp_added_by, "Omar"), useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_in_favourites, "Omar"), useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("Rook Ellery", useUnmergedTree = true).assertExists()
-        // A long line stays one line, cut at its end, and the heart after it stays in sight (360 dp, font 1.5).
-        val line = long.artist + " · " + compose.activity.getString(R.string.camp_added_by, "Aya")
-        val results = mutableListOf<TextLayoutResult>()
-        compose.onNodeWithText(line, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
-        assertEquals(1, results.single().lineCount)
-        assertTrue(results.single().isLineEllipsized(0))
+        // A long artist is cut on its one line, never who added it, and the heart after them stays in sight (360 dp, font 1.5).
+        fun layout(words: String) = mutableListOf<TextLayoutResult>().also { compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
+        assertEquals(1, layout(long.artist!!).lineCount)
+        assertTrue(layout(long.artist!!).isLineEllipsized(0))
+        assertFalse(layout("· " + compose.activity.getString(R.string.camp_added_by, "Aya")).isLineEllipsized(0))
         val heart = compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_in_favourites, "Aya"), useUnmergedTree = true).getBoundsInRoot()
         assertTrue("the heart is ${heart.right - heart.left} wide, to ${heart.right}", heart.right - heart.left > 0.dp && heart.right <= 360.dp)
     }

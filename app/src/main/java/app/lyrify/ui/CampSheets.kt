@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -566,7 +567,7 @@ internal fun CampQueueSheet(
         rows.forEachIndexed { at, row ->
             // Keyed by the song in the host's queue, so a held row keeps its handle's drag as it passes others.
             key(row.item?.uid ?: at) {
-                val line = listOfNotNull(row.song.artist, if (row.you) stringResource(R.string.camp_added_by_you) else row.by?.let { stringResource(R.string.camp_added_by, it) }).joinToString(" · ")
+                val added = if (row.you) stringResource(R.string.camp_added_by_you) else row.by?.let { stringResource(R.string.camp_added_by, it) }
                 val item = row.item
                 val held = item != null && reorder?.held == item.uid
                 val lift = animateFloatAsState(if (held) 1f else 0f, motion(Motion.press, reduced), label = "camp lift")
@@ -624,17 +625,23 @@ internal fun CampQueueSheet(
                         }
                         Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                             Text(row.song.title, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface, maxLines = lines, overflow = TextOverflow.Ellipsis)
-                            // Who added it after the artist, one line whatever the title, and their heart after it, always in sight.
-                            if (line.isNotEmpty()) {
+                            // One line whatever the title: a long artist is cut first, so who added it and their heart stay in sight.
+                            if (row.song.artist != null || added != null) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(line, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                    if (row.favourite) {
-                                        Icon(
-                                            painterResource(R.drawable.ic_favorite_fill),
-                                            if (row.you) stringResource(R.string.camp_in_your_favourites) else stringResource(R.string.camp_in_favourites, row.by.orEmpty()),
-                                            tint = LocalBrandColors.current.highlight,
-                                            modifier = Modifier.size(14.dp),
-                                        )
+                                    row.song.artist?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)) }
+                                    if (added != null) {
+                                        // As wide as its words and heart, so the artist gets the rest; a name too long for the line is cut, never the heart.
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.width(IntrinsicSize.Max)) {
+                                            Text(if (row.song.artist != null) "· $added" else added, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                            if (row.favourite) {
+                                                Icon(
+                                                    painterResource(R.drawable.ic_favorite_fill),
+                                                    if (row.you) stringResource(R.string.camp_in_your_favourites) else stringResource(R.string.camp_in_favourites, row.by.orEmpty()),
+                                                    tint = LocalBrandColors.current.highlight,
+                                                    modifier = Modifier.size(14.dp),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

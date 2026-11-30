@@ -244,7 +244,7 @@ class CampScreenDeviceTest {
                 )
             }
         }
-        compose.onNodeWithText("Saltmarsh Choir · " + context.getString(R.string.camp_added_by, "Aya")).assertExists()
+        compose.onNodeWithText("· " + context.getString(R.string.camp_added_by, "Aya"), useUnmergedTree = true).assertExists()
         // The song playing has no handle and no controls; each next song starts with its handle.
         compose.onNodeWithContentDescription("Move Paper Lantern").assertDoesNotExist()
         compose.onNodeWithContentDescription(context.getString(R.string.camp_take_out, "Paper Lantern")).assertDoesNotExist()
