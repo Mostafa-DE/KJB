@@ -601,8 +601,10 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: B
                     if (!drawn) {
                         Modifier
                     } else {
-                        // Back kept off the handle while it shows, as the strip is ([LetterStrip]).
-                        Modifier.systemGestureExclusion().pointerInput(index, strip) {
+                        // Back kept off the handle while it shows, as the strip is ([LetterStrip]). Keyed on what the drag
+                        // reads, never the index: a paged list (Huddle's history) has a new one each page it reads, and a
+                        // drag must go on through it.
+                        Modifier.systemGestureExclusion().pointerInput(strip, travelPx) {
                             awaitEachGesture {
                                 val down = awaitFirstDown()
                                 val from = thumbAt.value?.localToWindow(down.position)?.y ?: return@awaitEachGesture
