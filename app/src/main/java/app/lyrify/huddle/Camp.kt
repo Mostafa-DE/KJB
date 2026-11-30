@@ -215,6 +215,12 @@ class CampFollower(private val ticks: () -> Long) {
     private val leaving = LinkedHashSet<String>()
 
     /**
+     * The song still arriving (`kjbfile://`) each Camp song played or was queued as, by hash: once saved it is the same
+     * audio, played on, not put on again from the saved path (camp-sync-audit.md 9).
+     */
+    private val arrivingAs = HashMap<String, String>()
+
+    /**
      * The player plays after a seek or a start: its time to play moves its kind's lead, a song still arriving's up to
      * [ARRIVING_LEAD_MAX_MS]; a song here that took over [STALL_MS] stalled, which is no seek's time.
      */
@@ -241,18 +247,22 @@ class CampFollower(private val ticks: () -> Long) {
             }
             leaving -= place.hash
             lastHash = place.hash
+            arrivingAs.keys.retainAll(listOfNotNull(place.hash, state.next.getOrNull(place.index)?.hash))
             misses = 0
             checking = false
             calmSince = null
         }
         val done = leaving.firstOrNull()?.takeIf { place.positionMs >= DONE_AFTER_MS }?.also { leaving -= it }
         val copy = copyOf(place.hash)
-        lastPath = copy?.path
+        copy?.path?.takeIf { it.startsWith(ARRIVING) }?.let { arrivingAs[place.hash] = it }
+        // On the Camp's song: its copy, or the same audio as it arrived.
+        val onIt = copy != null && at.path != null && (at.path == copy.path || at.path == arrivingAs[place.hash])
+        lastPath = if (onIt) at.path else copy?.path
         val left = place.song.durationMs - place.positionMs
         if (!state.playing) {
             return when {
                 copy == null -> CampStep(playing = false, done = done)
-                at.path != copy.path -> CampStep(play = copy, seekTo = place.positionMs, playing = false, done = done)
+                !onIt -> CampStep(play = copy, seekTo = place.positionMs, playing = false, done = done)
                 abs(at.positionMs - place.positionMs) > SEEK_OVER_MS -> CampStep(seekTo = place.positionMs, playing = false, done = done)
                 else -> CampStep(playing = false, done = done)
             }
@@ -266,13 +276,14 @@ class CampFollower(private val ticks: () -> Long) {
             return other?.let { CampStep(play = it, seekTo = 0, volume = fade(left), filling = true, done = done) } ?: CampStep(playing = false, filling = true, done = done)
         }
         val aim = place.positionMs + lateMs
-        val next = state.next.getOrNull(place.index)?.let { copyOf(it.hash) }
-        val arriving = copy.path.startsWith("${SongFiles.SCHEME}://")
+        val next = state.next.getOrNull(place.index)?.let { song -> copyOf(song.hash)?.also { if (it.path.startsWith(ARRIVING)) arrivingAs[song.hash] = it.path } }
+        val arriving = copy.path.startsWith(ARRIVING)
         // A song's end: the player a moment ahead of the timeline, on the next song already, or a moment behind it, in the
         // last of the song before with this one queued, moves on by itself; drift then fixes the few ms by speed.
         if (next != null && at.path == next.path && place.song.durationMs > 0 && left < BOUNDARY_MS) return CampStep(next = next, done = done)
         if (at.path != null && at.path == leftPath && place.positionMs < BOUNDARY_MS && at.durationMs > 0 && at.durationMs - at.positionMs < BOUNDARY_MS) return CampStep(next = copy, done = done)
-        if (at.path != copy.path) {
+        // Put on: another song plays, or the player stopped on this one (a record that never came): its copy now.
+        if (!onIt || !at.playing && !at.buffering && !at.suppressed) {
             val kind = if (arriving) CampSeek.ARRIVING else CampSeek.PUT_ON
             sought(kind)
             return CampStep(play = copy, seekTo = aim + leadMs(kind), next = next, done = done)
@@ -327,6 +338,9 @@ class CampFollower(private val ticks: () -> Long) {
 
         /** No drift is corrected within this much of a seek's playing (doubled for each seek that missed). */
         const val SETTLE_MS: Long = 1_000
+
+        /** A song still arriving plays from this address ([SongFiles.SCHEME]). */
+        private const val ARRIVING = "${SongFiles.SCHEME}://"
 
         /** How near a song's end the player and the timeline may be on either side of it. */
         private const val BOUNDARY_MS: Long = 1_500
