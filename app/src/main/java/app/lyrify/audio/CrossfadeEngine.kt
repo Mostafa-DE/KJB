@@ -77,6 +77,12 @@ private const val HALF_PI: Float = (PI / 2).toFloat()
  * song before the main thread hears of it (CR2); further from its end it plays there for sure.
  */
 private const val MAY_HAVE_ENDED_MS: Long = 5_000
+
+/**
+ * A song this close to its end (in time) may have its last samples read already, ExoPlayer on to the next song (its
+ * audio track buffer, up to 750 ms, and the decoder's): pause-at-end set then flushes the player, a stutter.
+ */
+private const val READS_AHEAD_MS: Long = 1_000
 private const val MAX_CROSSFADE_SECONDS: Int = 12
 private const val MIN_SPEED: Float = 0.1f
 
@@ -220,10 +226,10 @@ interface FocusPort {
  *   player waits, silent, with the song a Next goes to: from [NEXT_READY_AFTER_MS] after Play (no tap makes a player),
  *   and from [PREPARE_LEAD_MS] before a natural change would fade, at that song's own place and speed. At the fade's
  *   start it plays, the two cross on the equal-power curve over the chosen seconds (at most half of either song), and
- *   the player going out pauses at its end and is let go. A song changed by hand while playing goes the same way over
- *   [SHORT_FADE_MS], in from the player waiting (its song loaded there first when it is another). Nothing fades while
- *   paused, with Repeat one, at the end of the queue, or when [FadeRules.mayFade] says no: the player playing goes on
- *   into the next song itself, gapless.
+ *   the player going out pauses at its end (a fade begun in its last second: goes on silent) and is let go. A song
+ *   changed by hand while playing goes the same way over [SHORT_FADE_MS], in from the player waiting (its song loaded
+ *   there first when it is another). Nothing fades while paused, with Repeat one, at the end of the queue, or when
+ *   [FadeRules.mayFade] says no: the player playing goes on into the next song itself, gapless.
  * - The session sees the song coming in from the fade's start: place, position, length and speed are those of the
  *   player playing, and [EngineListener.onSongStarted] tells of it once, then, so a play counts once, from its start.
  * - During a fade: a pause stops both players and the fade waits ([FROZEN_FADE_MS] at most); a seek or a change by
@@ -326,6 +332,16 @@ class CrossfadeEngine(
      * the song before having played to its end (the play log, the sleep timer), as without crossfade.
      */
     private var wentOnTo: Long? = null
+
+    /**
+     * The queue's songs players went past in a row ([SlotEvents.onEnded]) none of which played: each lot ended in under
+     * half the time its songs last since it was handed ([ranPastAt]: a load or the last time they went past), or they
+     * last no time. Songs that end at once (empty files) go round a queue longer than a player holds once, then it ends,
+     * as songs that fail stop after one round (PlaybackService); a shorter queue loops on its player, as without
+     * crossfade.
+     */
+    private var ranPast: Int = 0
+    private var ranPastAt: Long = clock()
     private var next: Job? = null
     private var looking: Boolean = false
     private var lookAgain: Boolean = false
@@ -420,6 +436,8 @@ class CrossfadeEngine(
             // queue's song a Next goes to.
             held = Held(songs.map(itemOf), songs.map { it.uid })
             standbyFor = null
+            ranPast = 0
+            ranPastAt = clock()
         }
         when {
             items.isEmpty() || index < 0 -> {
@@ -714,7 +732,7 @@ class CrossfadeEngine(
         if (!step.prepare) return step.nextMs
         if (to == failedAhead || !rules.mayFade(from, to)) return LOOK_EVERY_MS
         if (waiting == null) prepareAhead(toIndex, to, coming ?: comingIn(toIndex, to, null))
-        if (step.start) startFade(minOf(fadeMs, leftMs))
+        if (step.start) startFade(minOf(fadeMs, leftMs), leftMs)
         return step.nextMs
     }
 
@@ -754,14 +772,18 @@ class CrossfadeEngine(
         applyVolumes()
     }
 
-    /** The natural fade: the song waiting comes in over [lengthMs] as the song playing goes out to its end. */
-    private fun startFade(lengthMs: Long) {
+    /**
+     * The natural fade: the song waiting comes in over [lengthMs] as the song playing, [leftMs] from its end, goes out to
+     * it and pauses there; too near it for pause-at-end ([READS_AHEAD_MS]), it goes on, faded out, and is let go as its
+     * fade ends, never longer than the song had left.
+     */
+    private fun startFade(lengthMs: Long, leftMs: Long) {
         val incoming = standby ?: return
         standby = null
         standbyFor = null
         incoming.setPlayWhenReady(true)
         val out = active
-        out.setPauseAtEndOfItems(true)
+        if (leftMs > READS_AHEAD_MS) out.setPauseAtEndOfItems(true)
         tail = out
         tailRamp = Ramp(up = false, lengthMs = lengthMs)
         active = incoming
@@ -1035,13 +1057,23 @@ class CrossfadeEngine(
                 // Crossfade on, a player holds a few songs: one that ran past them before the main thread heard of them
                 // (songs shorter than its delay) ended while the queue goes on, and goes on to the queue's next song, as
                 // at a song's end. Unless a listener moved it already as it heard of the song before (the sleep timer
-                // parking the music): ExoPlayer tells of the end after that song's start, ended then, not now.
+                // parking the music): ExoPlayer tells of the end after that song's start, ended then, not now. Only
+                // while the music is meant to play (a call holds it, a pause does not): paused there, it waits where it
+                // ended. Songs that all end at once go round the queue once ([ranPast]), then the queue ends.
                 val queueNext = if (held == null || index < 0) null else nextIndexFor(index, loaded.size, repeat)
                 when {
                     queueNext == null -> tell { it.onEnded() }
-                    slot.playbackState == Player.STATE_ENDED -> {
-                        wentOnTo = loaded[queueNext]
-                        goTo(queueNext, 0)
+                    slot.playbackState == Player.STATE_ENDED && wantPlay -> {
+                        val now = clock()
+                        val heldMs = slot.items.sumOf { it.mediaMetadata.durationMs ?: 0L }
+                        ranPast = if (heldMs == 0L || (now - ranPastAt) * slot.playbackParameters.speed < heldMs / 2f) ranPast + slot.loaded.size else 0
+                        ranPastAt = now
+                        if (ranPast < loaded.size) {
+                            wentOnTo = loaded[queueNext]
+                            goTo(queueNext, 0)
+                        } else {
+                            tell { it.onEnded() }
+                        }
                     }
                 }
             }
