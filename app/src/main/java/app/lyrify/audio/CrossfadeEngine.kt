@@ -472,6 +472,8 @@ class CrossfadeEngine(
         if (!on && !fading) {
             // A live Camp, Crossfade off: another queue's song while the music plays comes in over a fade.
             if (index >= 0 && active.isPlaying && fadesByHand) return swap(index, positionMs, handFade())
+            // A fade asked for goes with the change it was for, faded or not.
+            onceMs = null
             return active.load(items, index, positionMs)
         }
         if (on) {
@@ -565,6 +567,7 @@ class CrossfadeEngine(
         if (!on && !fading) {
             // A live Camp, Crossfade off: a Next, a Previous or a song picked while the music plays fades as with it on.
             if (index != this.index && index in loaded.indices && active.isPlaying && !settling && fadesByHand) return swap(index, positionMs, handFade())
+            if (index != this.index) onceMs = null
             return active.seek(index, positionMs)
         }
         if (index !in loaded.indices) return
@@ -1085,7 +1088,8 @@ class CrossfadeEngine(
             lean = false
             if (byItself && fading) finishFade()
             failedAhead = null
-            if (offloadAtNextSong) {
+            // Never mid-fade: two players play (a hand fade with Crossfade off sets it at its song coming in).
+            if (offloadAtNextSong && !fading) {
                 offloadAtNextSong = false
                 if (!on) slot.setOffload(offload)
             }

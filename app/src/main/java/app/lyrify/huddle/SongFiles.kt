@@ -1360,8 +1360,8 @@ class SongFiles(
      * ([campRecords]), fetched from there first meanwhile.
      */
     override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean {
-        val entry = _incoming.value.values.firstOrNull { it.file.hash == hash && it.stage != FileStage.SAVED }
-        val arrival = entry?.let { arrivals[it.fileId] } ?: return playable(hash) != null
+        val arrival = _incoming.value.values.firstNotNullOfOrNull { entry -> arrivals[entry.fileId]?.takeIf { entry.file.hash == hash && entry.stage != FileStage.SAVED } }
+            ?: return playable(hash) != null
         return arrival.readyAt(campRecords(fromMs, lengthMs, arrival.records))
     }
 

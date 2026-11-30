@@ -284,7 +284,8 @@ class CampFollower(private val ticks: () -> Long) {
         val arriving = copy.path.startsWith(ARRIVING)
         // A song's end: the player a moment ahead of the timeline, on the next song already, or a moment behind it, in the
         // last of the song before with this one queued, moves on by itself; drift then fixes the few ms by speed.
-        if (next != null && at.path == next.path && place.song.durationMs > 0 && left < BOUNDARY_MS) return CampStep(next = next, done = done)
+        val nextPath = state.next.getOrNull(place.index)?.hash?.let(arrivingAs::get)
+        if (next != null && (at.path == next.path || at.path == nextPath) && place.song.durationMs > 0 && at.positionMs + left <= EARLY_END_MS) return CampStep(next = next, done = done)
         if (at.path != null && at.path == leftPath && place.positionMs < BOUNDARY_MS && at.durationMs > 0 && at.durationMs - at.positionMs < BOUNDARY_MS) return CampStep(next = copy, done = done)
         // Put on: another song plays, or the player stopped on this one (a record that never came): its copy now, in over
         // the music that played on for it.
@@ -351,6 +352,12 @@ class CampFollower(private val ticks: () -> Long) {
 
         /** How near a song's end the player and the timeline may be on either side of it. */
         private const val BOUNDARY_MS: Long = 1_500
+
+        /**
+         * The player on the next song while the timeline is still on this one, as far into it as this one has left at
+         * most, moved on early by itself (a file seconds shorter than its card), not by a host's Previous.
+         */
+        private const val EARLY_END_MS: Long = 10_000
 
         /** A song left counts as played once the song after it is this far in. */
         private const val DONE_AFTER_MS: Long = 2_000
@@ -906,27 +913,37 @@ class Camp(
         if (v.phase == CampPhase.HOSTING) return apply(action, positionMs)
         if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT || !campControls(v.state)) return
         val host = v.hostId ?: return
-        guess(action, positionMs)
-        if (link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.CONTROL, action = action, positionMs = positionMs) } == null) lock.withLock { rollBack() }
+        val guessed = guess(action, positionMs)
+        val answer = link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.CONTROL, action = action, positionMs = positionMs) }
+        // Not sent: this guess (never a newer one) goes.
+        if (answer != PostAnswer.POSTED && answer != PostAnswer.WAKE_GONE && guessed != null) lock.withLock { if (guessedAt == guessed) rollBack() }
     }
 
     /**
      * The Camp's view shows a member's [action] at once (4.3, E): the timeline as the host will make it, keeping the host's
      * seq so its next state is taken. A Previous within a song's first [PREVIOUS_RESTARTS_MS] goes to a song this phone does
-     * not know: none then. The next real state the host sent after it ([heard]) takes over; none in [GUESS_MS] (refused or
-     * lost), the real one shows again, through the usual short fade.
+     * not know: none then, and a guess showing goes. The next real state the host sent after it ([heard]) takes over; none
+     * in [GUESS_MS] (refused or lost), the real one shows again, through the usual short fade. When it was made (server's
+     * clock), null for none.
      */
-    private suspend fun guess(action: CampAction, positionMs: Long?) = lock.withLock {
-        val shown = _view.value.state ?: return@withLock
-        val serverNow = serverNow() ?: return@withLock
-        val now = shown.rebased(serverNow).takeIf { it.song != null } ?: return@withLock
+    private suspend fun guess(action: CampAction, positionMs: Long?): Long? = lock.withLock {
+        val v = _view.value
+        // Hosting now (a hand-over came first), or out of the Camp: nothing to guess.
+        if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return@withLock null
+        val shown = v.state ?: return@withLock null
+        val serverNow = serverNow() ?: return@withLock null
+        val now = shown.rebased(serverNow).takeIf { it.song != null } ?: return@withLock null
         val guess = when (action) {
             CampAction.PLAY -> now.copy(playing = true)
             CampAction.PAUSE -> now.copy(playing = false)
             CampAction.NEXT -> now.next.firstOrNull()?.let { now.copy(song = it.song, hash = it.hash, fileId = null, positionMs = 0, next = now.next.drop(1)) }
             CampAction.PREVIOUS -> now.takeIf { it.positionMs > PREVIOUS_RESTARTS_MS }?.copy(positionMs = 0)
             CampAction.SEEK -> positionMs?.let { now.copy(positionMs = it) }
-        } ?: return@withLock
+        }
+        if (guess == null) {
+            rollBack()
+            return@withLock null
+        }
         if (real == null) real = shown
         guessedAt = serverNow
         _view.update { it.copy(state = guess.copy(seq = shown.seq)) }
@@ -935,6 +952,7 @@ class Camp(
             delay(GUESS_MS)
             lock.withLock { rollBack() }
         }
+        serverNow
     }
 
     /** A guess no state came for: the host's real state shows again. Under [lock]. */
@@ -954,7 +972,11 @@ class Camp(
     private fun shown(state: Message.CampState, guess: Message.CampState): Message.CampState {
         val serverNow = serverNow() ?: state.serverMs
         val (said, guessed) = campPlace(state, serverNow) to campPlace(guess, serverNow)
-        val same = state.playing == guess.playing && said?.hash == guessed?.hash && abs((said?.positionMs ?: 0) - (guessed?.positionMs ?: 0)) <= GUESS_NEAR_MS
+        val was = real?.let { campPlace(it, serverNow) }
+        fun apart(a: CampPlace?, b: CampPlace?) = abs((a?.positionMs ?: 0) - (b?.positionMs ?: 0))
+        // Nearer the guess than the state before it: a small seek's older state on its way is not its answer.
+        val moved = real?.playing != state.playing || was?.hash != said?.hash || apart(said, guessed) < apart(said, was)
+        val same = moved && state.playing == guess.playing && said?.hash == guessed?.hash && apart(said, guessed) <= GUESS_NEAR_MS
         if (!same && state.serverMs < guessedAt + GUESS_ANSWER_MS) {
             real = state
             return guess.copy(seq = state.seq)
@@ -1305,17 +1327,9 @@ class Camp(
         val player = player
         val own = player != null && _view.value.let { it.ownQueue && it.away == null }
         val now = if (own) player.playing() else null
-        // A heartbeat while the host's player waits for its song's data (one still arriving) would move everyone back by
-        // the stall: it waits till the song plays again, looked at once a [TICK_MS] (the timers wait for [lastSent]); a
-        // change of the host's goes as usual.
-        if (now?.buffering == true && !ended) {
-            val waits = lock.withLock {
-                if (!again) lastSent = nowMs() - HEARTBEAT_MS + TICK_MS
-                !again
-            }
-            if (waits) return
-        }
         val (state, to) = lock.withLock {
+            // A change of the host's (not a heartbeat) asked for this state.
+            val change = again
             again = false
             val v = _view.value
             if (v.phase != CampPhase.HOSTING) return
@@ -1323,7 +1337,9 @@ class Camp(
             val base = v.state ?: return
             val timeline = when {
                 // A paused player not paused for everyone is the host's own Pause, heard soon ([paused]): the Camp plays on.
-                !own || now?.playing == false && !pausedAll -> base.rebased(serverNow).copy(playing = !pausedAll)
+                // A heartbeat while the host's player waits for its song's data (one still arriving): the timeline, not the
+                // stalled place, which would move everyone back by the stall; members still hear from the host.
+                !own || now?.playing == false && !pausedAll || now?.buffering == true && !change && !ended -> base.rebased(serverNow).copy(playing = !pausedAll)
                 now == null -> base.copy(song = null, hash = null, fileId = null, positionMs = 0, next = emptyList())
                 else -> base.copy(song = now.song, hash = now.hash, fileId = null, positionMs = now.placeMs(), playing = !pausedAll, next = now.next.take(Messages.CAMP_NEXT_MAX))
             }
@@ -1347,7 +1363,7 @@ class Camp(
     }
 
     /** Where the host's song is now: its place when read ([CampNow.readMs]), played on since, as its songs' hashes took a while. */
-    private fun CampNow.placeMs(): Long = positionMs + if (playing && readMs != null) (bootMs() - readMs).coerceAtLeast(0) else 0
+    private fun CampNow.placeMs(): Long = positionMs + if (playing && !buffering && readMs != null) (bootMs() - readMs).coerceAtLeast(0) else 0
 
     /** One clock sample; once the clock is [CampClock.settled] with a state here, a join is a listener. */
     private suspend fun sample() {

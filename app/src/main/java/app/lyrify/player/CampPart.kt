@@ -1,5 +1,6 @@
 package app.lyrify.player
 
+import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.session.MediaLibraryService
 import app.lyrify.Lyrify
@@ -35,6 +36,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -86,8 +88,6 @@ class CampPart : ServicePart, CampPlayer {
         val settings = Lyrify.settings(service).settings.stateIn(scope, SharingStarted.Eagerly, Settings())
         val output = LiveEq.of(service).output
         val follower = CampFollower(System::nanoTime)
-        // Each time the player begins to play: a dip comes back in once its seek plays.
-        val plays = MutableStateFlow(0L)
         val hostMoved = { if (camp.view.value.let { it.phase == CampPhase.HOSTING && it.ownQueue }) scope.launch { camp.changed() } }
         val listener = object : EngineListener {
             override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
@@ -99,9 +99,7 @@ class CampPart : ServicePart, CampPlayer {
             }
 
             override fun onPlayingChanged(playing: Boolean) {
-                if (!playing) return
-                follower.ready()
-                plays.value++
+                if (playing) follower.ready()
             }
         }
         engine.addListener(listener)
@@ -171,9 +169,12 @@ class CampPart : ServicePart, CampPlayer {
                                     if (step.crossfade) engine.fadeNextChange(campCrossfadeMs(settings.value.audio.crossfadeSeconds))
                                     core.switch { it.playAlong(step.play, step.seekTo ?: 0, source, core.now()) }
                                 }
-                                step.seekTo != null && step.dip -> {
-                                    val seen = plays.value
-                                    dip = launch { campDip({ engine.campGain = it }, { engine.seek(engine.index, step.seekTo) }) { plays.first { it != seen } } }
+                                // Back in once the player plays after its seek (at once when the seek kept it playing).
+                                step.seekTo != null && step.dip -> dip = launch {
+                                    campDip({ engine.campGain = it }, { engine.seek(engine.index, step.seekTo) }) {
+                                        delay(DIP_LOOK_MS)
+                                        while (!engine.isPlaying) delay(DIP_LOOK_MS)
+                                    }
                                 }
                                 step.seekTo != null -> engine.seek(engine.index, step.seekTo)
                             }
@@ -223,17 +224,23 @@ class CampPart : ServicePart, CampPlayer {
 
     override suspend fun playing(): CampNow? {
         val lib = ready() ?: return null
+        // When the place was read (the Camp's clock since boot) and whether the player waits for data: the hashes below
+        // take a while (camp-sync-audit.md 6), and a stalled host sends the timeline (7).
+        var readMs = 0L
+        var buffering = false
         val (song, next, place) = withContext(Dispatchers.Main.immediate) {
             val queue = core.book.value.current ?: return@withContext null
             val item = queue.current ?: return@withContext null
             if (playsAsBook(queue, lib, item.uid)) return@withContext null
             val engine = service.playbackEngine
             val positionMs = if (engine.loaded.getOrNull(engine.index) == item.uid) engine.positionMs else queue.positionMs
+            readMs = SystemClock.elapsedRealtime()
+            buffering = engine.playbackState == Player.STATE_BUFFERING
             val next = queue.items.drop(queue.index + 1).mapNotNull { lib.song(it.song.path) }.filter(::music).take(Messages.CAMP_NEXT_MAX)
             Triple(lib.song(item.song.path)?.takeIf(::music) ?: return@withContext null, next, positionMs to engine.playWhenReady)
         } ?: return null
         val hash = hashOf(song) ?: return null
-        return CampNow(Messages.song(song), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it) } })
+        return CampNow(Messages.song(song), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it) } }, readMs, buffering)
     }
 
     override suspend fun copy(song: CardSong, hash: String): CampCopy {
@@ -300,6 +307,9 @@ class CampPart : ServicePart, CampPlayer {
 
     companion object {
         private val LIVE = setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT, CampPhase.HOSTING)
+
+        /** A dip looks this often whether the player plays again after its seek. */
+        private const val DIP_LOOK_MS: Long = 10
 
         private val _live = MutableStateFlow(false)
 
