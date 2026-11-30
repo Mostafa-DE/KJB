@@ -429,6 +429,9 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
         last
     }
 
+    /** Whether [records] are here (C). */
+    fun readyAt(records: IntRange): Boolean = false
+
     /** The record to fetch next: one the player waits for, then from where it reads on (and, for a file kept, the rest). */
     fun next(): Int? = lock.withLock {
         wanted.firstOrNull { !has(it) }?.let { return it }
@@ -529,6 +532,9 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
         private const val MAP = ".got"
     }
 }
+
+/** The records a song needs here to play from a place (C). */
+fun campRecords(fromMs: Long, lengthMs: Long, records: Int): IntRange = 0 until records
 
 /**
  * A song file this phone sent ([path], its audio [hash]): its id and end on the server, its owner id and key (dropped
@@ -1323,6 +1329,8 @@ class SongFiles(
         _arriving.update { it + (path to Song(SongRef(path), song.title, song.artist, song.album, null, song.durationMs, null, null, null, null, "", null, null, size, null)) }
         return SongRef(path)
     }
+
+    override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = playable(hash) != null
 
     /** The Camp moved past the song of [hash]: a full disk's window lets it go, acknowledged once every record came. */
     override fun played(hash: String) {

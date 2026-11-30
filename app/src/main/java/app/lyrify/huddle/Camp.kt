@@ -172,6 +172,7 @@ data class CampStep(
     val filling: Boolean = false,
     val done: String? = null,
     val dip: Boolean = false,
+    val crossfade: Boolean = false,
 )
 
 /**
@@ -241,7 +242,7 @@ class CampFollower(private val ticks: () -> Long) {
      * where it is; [copyOf] a Camp song's copy on this phone (its own or arriving) by hash, [fill] a filler for a song and
      * the time left of it.
      */
-    fun step(state: Message.CampState, serverNow: Long, lateMs: Long, at: CampAt, copyOf: (String) -> SongRef?, fill: (CardSong, Long) -> SongRef?): CampStep {
+    fun step(state: Message.CampState, serverNow: Long, lateMs: Long, at: CampAt, copyOf: (String) -> SongRef?, ready: (String, Long, Long) -> Boolean = { _, _, _ -> true }, fill: (CardSong, Long) -> SongRef?): CampStep {
         val place = campPlace(state, serverNow) ?: return CampStep(playing = false)
         if (place.hash != lastHash) {
             lastHash?.let { gone ->
@@ -363,6 +364,9 @@ class CampFollower(private val ticks: () -> Long) {
         private const val FADE_MS: Long = 1_000
     }
 }
+
+/** The fade the Camp's song comes in over (C). */
+fun campCrossfadeMs(crossfadeSeconds: Int): Long = 0
 
 /**
  * A catch-up seek heard as a dip, not a jump ([CampStep.dip]; the owner's "natural, smooth"): the Camp's [gain] down to
@@ -529,6 +533,9 @@ interface CampFiles {
 
     /** Where the received song of [hash] plays from once enough of it is here (saved, or arriving: `kjbfile://`); null till then. */
     fun playable(hash: String): SongRef?
+
+    /** Whether the song of [hash] plays from [fromMs] of its [lengthMs] without waiting (C). */
+    fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean
 
     /** The Camp moved past the song of [hash]: one streamed into the temporary cache goes. */
     fun played(hash: String)

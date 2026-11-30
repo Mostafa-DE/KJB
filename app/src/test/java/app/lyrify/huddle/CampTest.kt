@@ -197,61 +197,89 @@ class CampTest {
         assertEquals(CampStep(playing = false), follower.step(state(song = null), SERVER, 0, at(lanternCopy.path, 60_100), copies::get) { _, _ -> null })
     }
 
+    // No silence, no waiting (owner, 2026-11-30): a Camp song not here yet
+
     @Test
-    fun `a song that cannot arrive gets a filler that fades out, and the member rejoins at the start of the next song they have`() {
-        var now = 0L
-        val follower = CampFollower { now * 1_000_000 }
-        val copies = mutableMapOf("h-bell" to bellCopy)
-        val asked = mutableListOf<Pair<CardSong, Long>>()
-        val fill = { song: CardSong, left: Long -> asked += song to left; fillerSong }
-        val missing = follower.step(state(positionMs = 1_000), SERVER, 0, at(null, 0), copies::get, fill)
-        assertEquals(CampStep(play = fillerSong, seekTo = 0, filling = true), missing)
-        assertEquals(listOf(lantern to 200_000L), asked)
-        // It plays on as the filler, and fades over the last second before the bell.
-        now = 1_000
-        assertEquals(CampStep(filling = true), follower.step(state(positionMs = 1_000), SERVER + 100_000, 0, at(fillerSong.path, 100_000), copies::get, fill))
-        assertEquals(CampStep(filling = true, volume = 0.25f), follower.step(state(positionMs = 1_000), SERVER + 199_750, 0, at(fillerSong.path, 199_750), copies::get, fill))
-        // The lantern came after its first 30 s: the filler plays on.
-        copies["h-lantern"] = lanternCopy
-        assertEquals(CampStep(filling = true), follower.step(state(positionMs = 1_000), SERVER + 120_000, 0, at(fillerSong.path, 120_000), copies::get, fill))
-        // The bell starts: the member is back, from its start; the lantern's file can go once the bell is 2 s in.
-        val back = follower.step(state(positionMs = 1_000), SERVER + 200_100, 0, at(fillerSong.path, 200_100), copies::get, fill)
-        assertEquals(CampStep(play = bellCopy, seekTo = 100 + 120), back)
-        assertEquals(1, asked.size)
+    fun `a member's own music plays on while the Camp's song arrives, and the Camp's song comes in over it at the live place once it can play there`() {
+        // KJB 4.2 put a filler on at once (or silence), and a song not here within its first 30 s waited for the next song.
+        val follower = CampFollower { 0 }
+        val copies = mutableMapOf<String, SongRef>()
+        var readyThere = false
+        val asked = mutableListOf<Triple<String, Long, Long>>()
+        fun step(serverMs: Long, at: CampAt) = follower.step(state(positionMs = 60_000), SERVER + serverMs, 0, at, copies::get, { hash, fromMs, lengthMs -> asked += Triple(hash, fromMs, lengthMs); readyThere }) { _, _ -> fillerSong }
+        // Their own music plays (off the Camp's queue: no path).
+        assertEquals(CampStep(filling = true), step(0, at(null, 5_000)))
+        // The song begins to arrive, its records at the live place not yet here: their music plays on.
+        val stream = SongRef("kjbfile://" + "f".repeat(22))
+        copies["h-lantern"] = stream
+        assertEquals(CampStep(filling = true), step(20_000, at(null, 25_000)))
+        assertEquals(Triple("h-lantern", 80_000L, lantern.durationMs), asked.last())
+        // Now it can play there, 40 s into it: in over their music, at the live place.
+        readyThere = true
+        assertEquals(CampStep(play = stream, seekTo = 100_000 + 120, crossfade = true), step(40_000, at(null, 45_000)))
     }
 
     @Test
-    fun `a missing song that arrives within its first 30 s is joined live`() {
+    fun `with nothing playing a filler plays while the Camp's song is not here, another when it ends, and the song comes in live however late`() {
         val follower = CampFollower { 0 }
         val copies = mutableMapOf<String, SongRef>()
-        follower.step(state(positionMs = 0), SERVER + 2_000, 0, at(null, 0), copies::get) { _, _ -> fillerSong }
+        val other = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        val fillers = ArrayDeque(listOf(fillerSong, other))
+        val asked = mutableListOf<Long>()
+        fun step(serverMs: Long, at: CampAt) = follower.step(state(positionMs = 1_000), SERVER + serverMs, 0, at, copies::get) { _, left -> asked += left; fillers.removeFirst() }
+        assertEquals(CampStep(play = fillerSong, seekTo = 0, filling = true), step(0, at(null, 0, playing = false)))
+        assertEquals("the one nearest the time left", listOf(200_000L), asked)
+        assertEquals(CampStep(filling = true), step(1_000, at(fillerSong.path, 1_000)))
+        // It ended before the Camp's song came: another.
+        assertEquals(CampStep(play = other, seekTo = 0, filling = true), step(150_000, at(fillerSong.path, 149_000, playing = false)))
+        // The lantern is here 2 minutes and a half in: no 30 s limit, no waiting for the next song.
         copies["h-lantern"] = lanternCopy
-        assertEquals(CampStep(play = lanternCopy, seekTo = 29_000 + 120), follower.step(state(positionMs = 0), SERVER + 29_000, 0, at(fillerSong.path, 27_000), copies::get) { _, _ -> fillerSong })
+        assertEquals(CampStep(play = lanternCopy, seekTo = 151_000 + 120, crossfade = true), step(150_000, at(other.path, 500)))
     }
 
     @Test
-    fun `with no filler at all the member waits in silence for the next song`() {
+    fun `with no music at all the member waits in silence while the song arrives, and it comes in the moment it can`() {
         val follower = CampFollower { 0 }
         val copies = mutableMapOf<String, SongRef>()
-        assertEquals(CampStep(playing = false, filling = true), follower.step(state(positionMs = 0), SERVER, 0, at(null, 0), copies::get) { _, _ -> null })
-        // It stays silent through the missing song, and is back at the bell's start.
-        assertEquals(CampStep(playing = false, filling = true), follower.step(state(positionMs = 0), SERVER + 100_000, 0, at(null, 0, playing = false), copies::get) { _, _ -> null })
+        assertEquals(CampStep(playing = false, filling = true), follower.step(state(positionMs = 0), SERVER, 0, at(null, 0, playing = false), copies::get) { _, _ -> null })
+        copies["h-lantern"] = lanternCopy
+        assertEquals(CampStep(play = lanternCopy, seekTo = 30_000 + 120), follower.step(state(positionMs = 0), SERVER + 30_000, 0, at(null, 0, playing = false), copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `a song change mid-Camp to a song not here yet plays on what plays, a filler once it ends, then the song comes in over it`() {
+        val follower = CampFollower { 0 }
+        val copies = mutableMapOf("h-lantern" to lanternCopy)
+        fun step(state: Message.CampState, at: CampAt) = follower.step(state, SERVER, 0, at, copies::get) { _, _ -> fillerSong }
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> fillerSong }
+        // The host skips to the bell, which is not here: the lantern plays on.
+        val skipped = state(positionMs = 0, seq = 2, song = bell, next = emptyList()).copy(hash = "h-bell")
+        assertEquals(CampStep(filling = true), step(skipped, at(lanternCopy.path, 61_000)))
+        // The lantern ended: a filler.
+        assertEquals(CampStep(play = fillerSong, seekTo = 0, filling = true), step(skipped, at(lanternCopy.path, 201_000, playing = false)))
+        // The bell came: in over the filler.
         copies["h-bell"] = bellCopy
-        assertEquals(CampStep(play = bellCopy, seekTo = 100 + 120), follower.step(state(positionMs = 0), SERVER + 201_100, 0, at(null, 0, playing = false), copies::get) { _, _ -> null })
+        assertEquals(CampStep(play = bellCopy, seekTo = 120, crossfade = true), step(skipped, at(fillerSong.path, 3_000)))
     }
 
     @Test
-    fun `a Camp song whose file fails or expires mid-song is filled in, so its pill says Filling in and never stays on Getting`() {
-        // fx14: fx12's renders showed "Getting Kit's copy" over a failed file, as their harness sets no filling. In the app
-        // a file that fails or expires leaves nothing playable (SongFiles drops it), so the next step fills in; the pill
-        // puts Filling in before Getting (CampScreen.kt campSync).
+    fun `a Camp song whose file fails or expires mid-song plays out what it has, then a filler, so its pill says Filling in and never stays on Getting`() {
+        // fx14: in the app a file that fails or expires leaves nothing playable (SongFiles drops it).
         val follower = CampFollower { 0 }
         val stream = SongRef("kjbfile://" + "f".repeat(22))
         val copies = mutableMapOf("h-lantern" to stream)
         assertEquals(CampStep(play = stream, seekTo = 1_000 + 120, next = null), follower.step(state(), SERVER + 1_000, 0, at(null, 0), copies::get) { _, _ -> fillerSong })
         copies.remove("h-lantern")
-        assertEquals(CampStep(play = fillerSong, seekTo = 0, filling = true), follower.step(state(), SERVER + 90_000, 0, at(stream.path, 90_000), copies::get) { _, _ -> fillerSong })
-        assertEquals("and with no filler, silence, still filling in", CampStep(playing = false, filling = true), CampFollower { 0 }.step(state(), SERVER + 90_000, 0, at(stream.path, 90_000), { null }) { _, _ -> null })
+        assertEquals(CampStep(filling = true), follower.step(state(), SERVER + 90_000, 0, at(stream.path, 90_000), copies::get) { _, _ -> fillerSong })
+        assertEquals(CampStep(play = fillerSong, seekTo = 0, filling = true), follower.step(state(), SERVER + 95_000, 0, at(stream.path, 92_000, playing = false), copies::get) { _, _ -> fillerSong })
+        assertEquals("and with no filler, silence, still filling in", CampStep(playing = false, filling = true), CampFollower { 0 }.step(state(), SERVER + 90_000, 0, at(stream.path, 90_000, playing = false), { null }) { _, _ -> null })
+    }
+
+    @Test
+    fun `the Camp's song comes in over the music played meanwhile with the member's Crossfade, else 3 s, at most 6 s`() {
+        assertEquals(3_000L, campCrossfadeMs(0))
+        assertEquals(2_000L, campCrossfadeMs(2))
+        assertEquals(6_000L, campCrossfadeMs(12))
     }
 
     @Test
@@ -547,6 +575,8 @@ class CampTest {
         }
 
         override fun playable(hash: String): SongRef? = here[hash]
+
+        override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = hash in here
 
         override fun played(hash: String) {
             played += hash

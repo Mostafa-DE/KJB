@@ -1344,6 +1344,34 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a Camp song plays from a place without waiting once its records from just before it to 10 s on are here`() {
+        assertEquals(31..35, campRecords(fromMs = 100_000, lengthMs = 200_000, records = 64))
+        assertEquals(0..3, campRecords(fromMs = 0, lengthMs = 200_000, records = 64))
+        assertEquals(62..63, campRecords(fromMs = 199_000, lengthMs = 200_000, records = 64))
+        assertEquals("a length not known: all of it", 0 until 64, campRecords(fromMs = 100_000, lengthMs = 0, records = 64))
+    }
+
+    @Test
+    fun `a Camp song not playing yet is fetched from the live place on, its first record first, and is ready once those are here`() {
+        // Owner, 2026-11-30: the Camp's song comes in at the live place the moment it can play there.
+        val bytes = Random(31).nextBytes(64 * FileSeal.RECORD_BYTES)
+        val arrival = Arrival(File(folder.newFolder("aimed"), "x.mp3"), bytes.size.toLong(), keep = true, waitMs = 1_000)
+        fun put(record: Int) = arrival.put(record, bytes.copyOfRange(record * FileSeal.RECORD_BYTES, (record + 1) * FileSeal.RECORD_BYTES))
+        assertFalse(arrival.readyAt(31..35))
+        assertEquals("its first record first: the player reads its header there", 0, arrival.next())
+        put(0)
+        assertEquals("then from the live place on", 31, arrival.next())
+        (31..34).forEach(::put)
+        assertFalse(arrival.readyAt(31..35))
+        put(35)
+        assertTrue(arrival.readyAt(31..35))
+        // Read by the player, the fetch goes where it reads, not where a later look aims.
+        arrival.hold()
+        arrival.readyAt(50..54)
+        assertEquals(36, arrival.next())
+    }
+
+    @Test
     fun `while the player reads a song still arriving a fetch takes 4 records at most, so a record it waits for never waits behind a part`() {
         // Camp sync audit, issue 1: a record the player waited for came only after a whole 1 MiB GET under way.
         val arrival = Arrival(File(folder.newFolder("runs"), "x.mp3"), 40L * FileSeal.RECORD_BYTES, keep = true, waitMs = 1_000)
