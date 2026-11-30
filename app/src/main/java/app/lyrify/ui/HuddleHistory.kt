@@ -59,6 +59,8 @@ import kotlinx.coroutines.withContext
 // Huddle's history, kept on the phone (user 2026-11-23, item 55; lane HY1): what went between you and a friend ("You
 // and <name>"), every card friends sent (Sent to you's View all), and what a friend played in the last year, each read
 // from plays.db in pages as the list scrolls. A friend who left keeps theirs, under Past friends (item 59; lane HY2).
+// Each is in time order, the newest first, so a long one has Library's thumb, its bubble the month and year of the row at
+// the top (IndexedList; lane az1); it reaches as far as the pages read so far.
 
 /** Huddle's history pages ([Page.HuddlePages]). */
 @Composable
@@ -139,43 +141,45 @@ private fun ThreadPage(friendId: String, onBack: () -> Unit) {
                 EmptyState(EmptyArt.Icon(R.drawable.ic_person_off), stringResource(R.string.huddle_gone_title), text = stringResource(R.string.huddle_gone))
             }
         } else {
-            LazyColumn(
-                state = list,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
-            ) {
-                if (past != null) {
-                    item(key = "past", contentType = "past") { Fact(R.drawable.ic_person_off, stringResource(R.string.huddle_past_note), Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) }
-                }
-                if (cards?.isEmpty() == true) {
-                    item(key = "empty", contentType = "empty") {
-                        EmptyState(
-                            EmptyArt.Icon(R.drawable.ic_swap_horiz),
-                            stringResource(R.string.huddle_thread_empty),
-                            text = stringResource(R.string.huddle_thread_empty_text, name),
-                            // Nothing goes to a past friend.
-                            action = stringResource(R.string.huddle_send_song_to, name).takeIf { past == null },
-                        ) { sheet = HuddleSheet.SendTo(friendId) }
+            IndexedList(rememberListIndex(cards.orEmpty()) { IndexKey.Added(it.at) }, list, padding) {
+                LazyColumn(
+                    state = list,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
+                ) {
+                    if (past != null) {
+                        item(key = "past", contentType = "past") { Fact(R.drawable.ic_person_off, stringResource(R.string.huddle_past_note), Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) }
                     }
-                }
-                itemsIndexed(cards.orEmpty(), key = { _, it -> it.id }, contentType = { _, _ -> "card" }) { at, kept ->
-                    val mine = kept is Sent
-                    Box(Modifier.fillMaxWidth().padding(horizontal = ScreenPadding, vertical = 8.dp), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
-                        KeptPostcard(
-                            kept,
-                            if (mine) state?.name ?: name else name,
-                            if (mine) OwnFaceColor else friendColor(friendId),
-                            matcher,
-                            tilt = if (at % 2 == 0) -1.6f else 1.4f,
-                            onOpen = {
-                                playNow = false
-                                opened = kept.id
-                            },
-                            onPlay = {
-                                playNow = true
-                                opened = kept.id
-                            },
-                        )
+                    if (cards?.isEmpty() == true) {
+                        item(key = "empty", contentType = "empty") {
+                            EmptyState(
+                                EmptyArt.Icon(R.drawable.ic_swap_horiz),
+                                stringResource(R.string.huddle_thread_empty),
+                                text = stringResource(R.string.huddle_thread_empty_text, name),
+                                // Nothing goes to a past friend.
+                                action = stringResource(R.string.huddle_send_song_to, name).takeIf { past == null },
+                            ) { sheet = HuddleSheet.SendTo(friendId) }
+                        }
+                    }
+                    itemsIndexed(cards.orEmpty(), key = { _, it -> it.id }, contentType = { _, _ -> "card" }) { at, kept ->
+                        val mine = kept is Sent
+                        Box(Modifier.fillMaxWidth().padding(horizontal = ScreenPadding, vertical = 8.dp), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
+                            KeptPostcard(
+                                kept,
+                                if (mine) state?.name ?: name else name,
+                                if (mine) OwnFaceColor else friendColor(friendId),
+                                matcher,
+                                tilt = if (at % 2 == 0) -1.6f else 1.4f,
+                                onOpen = {
+                                    playNow = false
+                                    opened = kept.id
+                                },
+                                onPlay = {
+                                    playNow = true
+                                    opened = kept.id
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -225,34 +229,38 @@ private fun CardsPage(onBack: () -> Unit) {
     // Friends here and past friends, whose cards stay: each card under the name you saw them by.
     val names = state?.friends.orEmpty().associate { it.id to it.shownName } + state?.past.orEmpty().associate { it.id to it.name }
     PageFrame(topBar = { under, backdrop -> BackTopBar(stringResource(R.string.huddle_inbox_title), under, backdrop, onBack = onBack) }) { padding ->
-        LazyColumn(
-            state = list,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
-        ) {
-            if (cards?.isEmpty() == true) {
-                item(key = "empty", contentType = "empty") {
-                    EmptyState(EmptyArt.Icon(R.drawable.ic_send), stringResource(R.string.huddle_cards_empty), text = stringResource(R.string.huddle_cards_empty_text))
+        // Once Huddle is read; a card whose history was deleted meanwhile goes as the list is read again. The thumb's index
+        // is of these same rows.
+        val shown = cards.orEmpty().filter { it.friend in names }
+        IndexedList(rememberListIndex(shown) { IndexKey.Added(it.at) }, list, padding) {
+            LazyColumn(
+                state = list,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
+            ) {
+                if (cards?.isEmpty() == true) {
+                    item(key = "empty", contentType = "empty") {
+                        EmptyState(EmptyArt.Icon(R.drawable.ic_send), stringResource(R.string.huddle_cards_empty), text = stringResource(R.string.huddle_cards_empty_text))
+                    }
                 }
-            }
-            // Once Huddle is read; a card whose history was deleted meanwhile goes as the list is read again.
-            itemsIndexed(cards.orEmpty().filter { it.friend in names }, key = { _, it -> it.id }, contentType = { _, _ -> "card" }) { at, received ->
-                Box(Modifier.fillMaxWidth().padding(horizontal = ScreenPadding, vertical = 8.dp)) {
-                    KeptPostcard(
-                        received,
-                        names.getValue(received.friend),
-                        friendColor(received.friend),
-                        matcher,
-                        tilt = if (at % 2 == 0) -1.6f else 1.4f,
-                        onOpen = {
-                            playNow = false
-                            opened = received.id
-                        },
-                        onPlay = {
-                            playNow = true
-                            opened = received.id
-                        },
-                    )
+                itemsIndexed(shown, key = { _, it -> it.id }, contentType = { _, _ -> "card" }) { at, received ->
+                    Box(Modifier.fillMaxWidth().padding(horizontal = ScreenPadding, vertical = 8.dp)) {
+                        KeptPostcard(
+                            received,
+                            names.getValue(received.friend),
+                            friendColor(received.friend),
+                            matcher,
+                            tilt = if (at % 2 == 0) -1.6f else 1.4f,
+                            onOpen = {
+                                playNow = false
+                                opened = received.id
+                            },
+                            onPlay = {
+                                playNow = true
+                                opened = received.id
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -302,74 +310,78 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                 EmptyState(EmptyArt.Icon(R.drawable.ic_person_off), stringResource(R.string.huddle_gone_title), text = stringResource(R.string.huddle_gone))
             }
         } else {
-            LazyColumn(
-                state = list,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
-            ) {
-                if (past != null) {
-                    item(key = "past", contentType = "past") { Fact(R.drawable.ic_person_off, stringResource(R.string.huddle_past_note), Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) }
-                }
-                if (plays?.isEmpty() == true) {
-                    item(key = "empty", contentType = "empty") {
-                        EmptyState(EmptyArt.Icon(R.drawable.ic_history), stringResource(R.string.huddle_played_empty), text = stringResource(R.string.huddle_played_empty_text, name))
+            // A day's heading over its first play, as playDays groups them.
+            val rows = plays.orEmpty()
+            IndexedList(rememberListIndex(rows, zone, headed = { it == 0 || dayOf(rows[it].at, zone).date != dayOf(rows[it - 1].at, zone).date }) { IndexKey.Added(it.at) }, list, padding) {
+                LazyColumn(
+                    state = list,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
+                ) {
+                    if (past != null) {
+                        item(key = "past", contentType = "past") { Fact(R.drawable.ic_person_off, stringResource(R.string.huddle_past_note), Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) }
                     }
-                }
-                playDays(plays.orEmpty(), zone).forEach { (day, onDay) ->
-                    stickyHeader(key = "day $day", contentType = "day") {
-                        SectionChip(
-                            when (day) {
-                                today -> stringResource(R.string.header_today)
-                                today.minusDays(1) -> stringResource(R.string.header_yesterday)
-                                else -> dateText(day.atStartOfDay(zone).toInstant().toEpochMilli())
-                            },
-                        )
+                    if (plays?.isEmpty() == true) {
+                        item(key = "empty", contentType = "empty") {
+                            EmptyState(EmptyArt.Icon(R.drawable.ic_history), stringResource(R.string.huddle_played_empty), text = stringResource(R.string.huddle_played_empty_text, name))
+                        }
                     }
-                    // A play is one of its kind: two with all the same values are kept once (the history).
-                    items(onDay, key = { play -> "play ${play.at} ${play.song} ${play.favourite}" }, contentType = { "play" }) { play ->
-                        val match = remember(matcher, play.song) { matcher?.match(play.song) }
-                        val time = DateFormat.getTimeFormat(context).format(Date(play.at))
-                        // Get <name>'s copy of a song not here (item 140), from a friend here on KJB 4.2 or later.
-                        val copy = friend?.takeIf { match == Match.Missing }?.let { copyState(it, play.song, wants, incoming.values) }
-                        val status = copy?.takeIf { it != CopyState.Offer }?.let { copyWords(it, name, wifiOnly) }
-                        NavRow(
-                            title = play.song.title,
-                            sub = listOfNotNull(play.song.artist, time, status).joinToString(" · "),
-                            lengthMs = play.song.durationMs,
-                            description = listOfNotNull(
-                                play.song.title,
-                                play.song.artist,
-                                time,
-                                lengthWords(play.song.durationMs).ifEmpty { null },
-                                stringResource(R.string.huddle_their_favourite, name).takeIf { play.favourite },
-                                when (match) {
-                                    is Match.Maybe -> stringResource(R.string.huddle_maybe)
-                                    Match.Missing -> stringResource(R.string.huddle_not_found).takeIf { copy !is CopyState.File }
-                                    is Match.Found, null -> null
+                    playDays(rows, zone).forEach { (day, onDay) ->
+                        stickyHeader(key = "day $day", contentType = "day") {
+                            SectionChip(
+                                when (day) {
+                                    today -> stringResource(R.string.header_today)
+                                    today.minusDays(1) -> stringResource(R.string.header_yesterday)
+                                    else -> dateText(day.atStartOfDay(zone).toInstant().toEpochMilli())
                                 },
-                                status,
-                                // What a tap does: their phone's copy.
-                                stringResource(R.string.huddle_get_copy, name).takeIf { match == Match.Missing && copy?.offered == true },
-                            ).joinToString(", "),
-                            lead = { FriendArt((match as? Match.Found)?.song ?: (match as? Match.Maybe)?.song, color, 48.dp, RoundedCornerShape(12.dp)) },
-                            trailing = {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (play.favourite) Icon(painterResource(R.drawable.ic_favorite_fill), contentDescription = null, tint = lerp(color, MaterialTheme.colorScheme.onSurface, 0.3f), modifier = Modifier.size(16.dp))
-                                    // Their copy on its way or come: the line under the title says where, never Not in your library (fx8).
-                                    if (match != null && match !is Match.Found && copy !is CopyState.File) HaveChip(match)
+                            )
+                        }
+                        // A play is one of its kind: two with all the same values are kept once (the history).
+                        items(onDay, key = { play -> "play ${play.at} ${play.song} ${play.favourite}" }, contentType = { "play" }) { play ->
+                            val match = remember(matcher, play.song) { matcher?.match(play.song) }
+                            val time = DateFormat.getTimeFormat(context).format(Date(play.at))
+                            // Get <name>'s copy of a song not here (item 140), from a friend here on KJB 4.2 or later.
+                            val copy = friend?.takeIf { match == Match.Missing }?.let { copyState(it, play.song, wants, incoming.values) }
+                            val status = copy?.takeIf { it != CopyState.Offer }?.let { copyWords(it, name, wifiOnly) }
+                            NavRow(
+                                title = play.song.title,
+                                sub = listOfNotNull(play.song.artist, time, status).joinToString(" · "),
+                                lengthMs = play.song.durationMs,
+                                description = listOfNotNull(
+                                    play.song.title,
+                                    play.song.artist,
+                                    time,
+                                    lengthWords(play.song.durationMs).ifEmpty { null },
+                                    stringResource(R.string.huddle_their_favourite, name).takeIf { play.favourite },
+                                    when (match) {
+                                        is Match.Maybe -> stringResource(R.string.huddle_maybe)
+                                        Match.Missing -> stringResource(R.string.huddle_not_found).takeIf { copy !is CopyState.File }
+                                        is Match.Found, null -> null
+                                    },
+                                    status,
+                                    // What a tap does: their phone's copy.
+                                    stringResource(R.string.huddle_get_copy, name).takeIf { match == Match.Missing && copy?.offered == true },
+                                ).joinToString(", "),
+                                lead = { FriendArt((match as? Match.Found)?.song ?: (match as? Match.Maybe)?.song, color, 48.dp, RoundedCornerShape(12.dp)) },
+                                trailing = {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (play.favourite) Icon(painterResource(R.drawable.ic_favorite_fill), contentDescription = null, tint = lerp(color, MaterialTheme.colorScheme.onSurface, 0.3f), modifier = Modifier.size(16.dp))
+                                        // Their copy on its way or come: the line under the title says where, never Not in your library (fx8).
+                                        if (match != null && match !is Match.Found && copy !is CopyState.File) HaveChip(match)
+                                    }
+                                },
+                            ) {
+                                when (match) {
+                                    is Match.Found -> playIt(context, match.song, play, name, player)
+                                    is Match.Maybe -> asking = play to match.song
+                                    // Their phone's copy while it can be asked for; asked for, on its way, or not to be had:
+                                    // its line says so.
+                                    Match.Missing -> if (copy?.offered == true) {
+                                        scope.launch { if (files.getCopy(friendId, play.song)) toasts.show(resources.getString(R.string.huddle_copy_asked, name)) else toasts.say(resources, R.string.huddle_no_answer) }
+                                    }
+                                    // Not matched yet (the library is being read): nothing to play or ask for.
+                                    null -> Unit
                                 }
-                            },
-                        ) {
-                            when (match) {
-                                is Match.Found -> playIt(context, match.song, play, name, player)
-                                is Match.Maybe -> asking = play to match.song
-                                // Their phone's copy while it can be asked for; asked for, on its way, or not to be had:
-                                // its line says so.
-                                Match.Missing -> if (copy?.offered == true) {
-                                    scope.launch { if (files.getCopy(friendId, play.song)) toasts.show(resources.getString(R.string.huddle_copy_asked, name)) else toasts.say(resources, R.string.huddle_no_answer) }
-                                }
-                                // Not matched yet (the library is being read): nothing to play or ask for.
-                                null -> Unit
                             }
                         }
                     }

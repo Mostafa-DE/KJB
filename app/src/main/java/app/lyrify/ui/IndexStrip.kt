@@ -91,7 +91,7 @@ import kotlin.math.roundToInt
 // bubble says where the list is in full: the month and year, the year, or "120 of 636" (the owner, r3: "New" and "'26"
 // made no sense).
 
-/** What a row of a list is sorted by: a name, filed on the strip by its first letter ([nameLetter]); a year or a date added, said by the thumb's bubble. */
+/** What a row of a list is sorted by: a name, filed on the strip by its first letter ([nameLetter]); a year or a date (added, sent, played), said by the thumb's bubble. */
 sealed interface IndexKey {
     data class Name(val name: String) : IndexKey
 

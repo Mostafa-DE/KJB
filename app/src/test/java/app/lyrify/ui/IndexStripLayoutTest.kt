@@ -41,6 +41,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
@@ -708,11 +709,12 @@ class IndexStripLayoutTest {
         }
         compose.mainClock.advanceTimeBy(500)
         compose.onNodeWithText("Nov 2026").assertExists()
-        // Down to the end: the oldest card, 59 months back.
+        // Down to the end: the oldest card shows, and the bubble says the month of the card at the top.
         compose.onRoot().performTouchInput { moveBy(Offset(0f, 2_000.dp.toPx())) }
         compose.mainClock.advanceTimeBy(500)
-        compose.onNodeWithText("Dec 2021").assertExists()
         compose.onNodeWithText("Made-up note 060", substring = true).assertExists()
+        assertSaysTheTopRow("Made-up note", 1f) { cardMonth(it) }
+        compose.onNodeWithText(compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.StateDescription]).assertExists()
         compose.onRoot().performTouchInput { up() }
         compose.mainClock.autoAdvance = true
 
@@ -738,7 +740,15 @@ class IndexStripLayoutTest {
             jump(at)
             assertSaysTheTopRow("Made-up note", at) { cardMonth(it) }
         }
-        compose.onNodeWithText("Made-up note 060", substring = true).assertExists()
+        // The page reads 60 cards at a time, the six left out among them: the thumb reaches the cards read so far, and near
+        // their end the next page is read; a flick goes on to the oldest.
+        compose.waitUntil(5_000) {
+            jump(1f)
+            compose.onRoot().performTouchInput { swipeUp() }
+            compose.waitForIdle()
+            compose.onAllNodesWithText("Made-up note 060", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertSaysTheTopRow("Made-up note", 1f) { cardMonth(it) }
     }
 
     @Test
@@ -871,10 +881,14 @@ class IndexStripLayoutTest {
         }
     }
 
-    /** Waits for the page to read its rows, [row] among them. */
+    /** Where the list's first row starts, under the page's top bar, before it moves: the top of its rows ([awaitRow]). */
+    private var listTop = 0f
+
+    /** Waits for the page to read its rows, [row] the first of them. */
     private fun awaitRow(row: String) {
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(row, substring = true) or hasContentDescription(row, substring = true)).fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
+        listTop = compose.onAllNodes(hasText(row, substring = true) or hasContentDescription(row, substring = true)).onFirst().getBoundsInRoot().top.value
     }
 
     /** The card whose note is [note] opened: its sheet says the note under the postcard's. */
@@ -887,14 +901,15 @@ class IndexStripLayoutTest {
     }
 
     /**
-     * The thumb says the month of the list's top row: the first row of [prefix] and a number whose bottom is on screen (or
-     * the one before, while only its margin shows), [month] of that number.
+     * The thumb says the month of the list's top row, as Library's does: the first row of [prefix] and a number that reaches
+     * below the top of the rows (under the top bar, [listTop]), or the one before, while only its margin or heading is there;
+     * [month] of that number.
      */
     private fun assertSaysTheTopRow(prefix: String, at: Float, month: (Int) -> String) {
         val says = compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         val number = Regex("$prefix (\\d+)")
         val top = compose.onAllNodes(hasText(prefix, substring = true) or hasContentDescription(prefix, substring = true)).fetchSemanticsNodes()
-            .filter { it.boundsInRoot.bottom > 0f }
+            .filter { it.boundsInRoot.bottom > listTop * compose.activity.resources.displayMetrics.density }
             .minBy { it.boundsInRoot.top }
             .let { node -> (node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()).firstNotNullOf { number.find(it) } }
             .groupValues[1].toInt()
