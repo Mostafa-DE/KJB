@@ -1,0 +1,145 @@
+package app.lyrify.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import app.lyrify.data.LedgerState
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.Friend
+import app.lyrify.huddle.FriendPlay
+import app.lyrify.huddle.HuddleFiles
+import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.Message
+import app.lyrify.huddle.NowState
+import app.lyrify.settings.DockTab
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Friends stay in their places (hv2, the owner's 4.3 report: faces kept sliding left and right): the Library friends row
+ * and the Huddle page's Listening now cards go A to Z by the name you see, whoever's now comes first and wherever they are
+ * in their song; the playing ring says who plays. Made-up names.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w800dp-h800dp-xxhdpi")
+class HuddleOrderTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 600_000)
+    private val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 600_000)
+
+    private fun friend(id: String, name: String) = Friend(id, name, "out-$id", "in-$id", "ok", "ik", "join-$id", addedAt = 1)
+
+    private val wren = friend("f1", "Wren")
+    private val ash = friend("f2", "Ash")
+    private val juniper = friend("f3", "Juniper")
+    private val rook = friend("f4", "Rook")
+    private val names = listOf(wren, ash, juniper, rook).map { it.shownName }
+
+    /** A now told [ago] ms before [now], [positionMs] into [song]. */
+    private fun told(song: CardSong, now: Long, ago: Long, positionMs: Long, state: NowState = NowState.PLAYING) = Message.Now("n-$ago-$positionMs", now - ago, song, state, positionMs)
+
+    /** The friends' names as they read from left to right: each face or card says its friend's name first. */
+    private fun order(): List<String> {
+        compose.waitForIdle()
+        return compose.onAllNodes(SemanticsMatcher("names a friend") { node -> node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { said -> names.any { said == it || said.startsWith("$it,") } } })
+            .fetchSemanticsNodes()
+            .sortedBy { it.boundsInRoot.left }
+            .map { node -> node.config[SemanticsProperties.ContentDescription].first().substringBefore(",") }
+    }
+
+    @Test
+    fun theFriendsRowKeepsAToZWhicheverNowComesFirstAndAFriendStartingToPlayStaysPut() {
+        val now = System.currentTimeMillis()
+        val plays = listOf(FriendPlay(ash.id, now - 3_600_000, bell))
+        var state by mutableStateOf(
+            HuddleState(
+                name = "Me",
+                friends = listOf(wren, ash, juniper, rook),
+                plays = plays,
+                // Wren began the song before Juniper did.
+                live = mapOf(wren.id to told(lantern, now, ago = 10_000, positionMs = 200_000), juniper.id to told(bell, now, ago = 5_000, positionMs = 20_000)),
+            ),
+        )
+        var at by mutableStateOf(now)
+        compose.setContent { Shell { FriendsRow(state, at, Modifier.fillMaxWidth(), onFriend = {}, onInvite = {}, onPrivately = {}) } }
+        val aToZ = listOf("Ash", "Juniper", "Rook", "Wren")
+        assertEquals(aToZ, order())
+        // Their next nows the other way round: now Juniper began first. Nobody moves.
+        at = now + 60_000
+        state = state.copy(live = mapOf(wren.id to told(lantern, at, ago = 0, positionMs = 30_000), juniper.id to told(bell, at, ago = 2_000, positionMs = 140_000)))
+        assertEquals(aToZ, order())
+        // The 30 s tick, nothing new told.
+        at += 30_000
+        assertEquals(aToZ, order())
+        // Rook starts playing: the ring says so, the face stays where it was.
+        state = state.copy(live = state.live + (rook.id to told(lantern, at, ago = 0, positionMs = 0)))
+        assertEquals(aToZ, order())
+    }
+
+    @Test
+    fun theListeningNowCardsKeepAToZWhicheverNowComesFirstAPausedOneToo() {
+        val activity = compose.activity
+        val now = System.currentTimeMillis()
+        runBlocking {
+            HuddleFiles.of(activity).change { HuddleState(name = "Me", friends = listOf(wren, ash, juniper, rook)) }
+        }
+        // Friends' nows live in memory only (Huddle.live): put there as the socket would.
+        @Suppress("UNCHECKED_CAST")
+        val live = Huddle::class.java.getDeclaredField("live").apply { isAccessible = true }.get(HuddleGraph.huddle(activity)) as MutableStateFlow<Map<String, Message.Now>>
+        // Wren began first, then Juniper; Ash paused a while ago.
+        live.value = mapOf(
+            wren.id to told(lantern, now, ago = 10_000, positionMs = 200_000),
+            juniper.id to told(bell, now, ago = 5_000, positionMs = 20_000),
+            ash.id to told(bell, now, ago = 60_000, positionMs = 100_000, NowState.PAUSED),
+        )
+        try {
+            compose.setContent { Shell { HuddlePage(onBack = {}) } }
+            compose.waitUntil(10_000) { order().size == 3 }
+            assertEquals(listOf("Ash", "Juniper", "Wren"), order())
+            // Their next nows the other way round: now Juniper began first. Nobody moves.
+            live.value = live.value + mapOf(wren.id to told(lantern, now, ago = 0, positionMs = 30_000), juniper.id to told(bell, now, ago = 2_000, positionMs = 140_000))
+            assertEquals(listOf("Ash", "Juniper", "Wren"), order())
+        } finally {
+            live.value = emptyMap()
+            runBlocking { HuddleFiles.of(activity).change { HuddleState() } }
+        }
+    }
+
+    @Composable
+    private fun Shell(content: @Composable () -> Unit) {
+        val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+        val lyrics = LyricsUi(
+            ledger = LedgerState(),
+            timing = PlainTiming.NO_AI,
+            removal = RemovalState(leftOnDisk = { emptySet() }, remove = {}),
+            connected = true,
+            retrying = false,
+            onRetryFailed = {},
+            notWatching = false,
+            onOpenNotificationAccess = {},
+        )
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalToasts provides remember { ToastState() }) { LyrifyTheme(content = content) }
+    }
+}
