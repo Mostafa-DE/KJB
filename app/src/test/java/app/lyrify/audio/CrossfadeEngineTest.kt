@@ -1484,6 +1484,111 @@ class CrossfadeEngineTest {
         assertEquals(1f, rig.made(0).volume, 0f)
     }
 
+    // Crossfade's edges (4.3)
+
+    /** ExoPlayer reads the next song in a song's last moments: pause-at-end set then flushes the song going out, a gap. */
+    @Test
+    fun `a fade starting in the song's last second plays the song going out to its end with no gap, silent as it goes on`() = runTest {
+        val rig = FadeRig(this, crossfadeSeconds = 6)
+        rig.run(10_000)
+        // A seek into the song's last 600 ms: its fade starts there, into the next song waiting ready.
+        rig.engine.seek(0, 60_000 - 600)
+        val (out, incoming) = rig.two(rig.live)
+        assertEquals(listOf(rig.start(0), rig.start(1, natural = true)), rig.heard.starts)
+        assertTrue(incoming.isPlaying)
+        val positions = mutableListOf<Long>()
+        while (out.uid == rig.uids[0] && !out.released) {
+            positions += out.positionMs
+            rig.run(FadeRig.STEP_MS)
+        }
+        // Each step the song going out moved on, to its very end: it never stood still.
+        assertEquals("steps it stood still", emptyList<Long>(), positions.zipWithNext().filter { (was, now) -> now <= was }.map { it.first })
+        assertTrue(positions.last() >= 60_000 - FadeRig.STEP_MS)
+        // On into the song after it, silent, and let go.
+        assertEquals(0f, out.volume, 0f)
+        rig.run(0)
+        assertTrue(out.released)
+        rig.run(SHORT_FADE_MS)
+        assertEquals(1f, incoming.volume, 0f)
+        assertEquals(listOf(rig.start(0), rig.start(1, natural = true)), rig.heard.starts)
+    }
+
+    /** A player that ran past its songs goes on as the music was meant to: a pause taken as it heard the last of them stays. */
+    @Test
+    fun `a player that ran past its songs goes on only while the music is meant to play - a pause heard with its last song stays, a call does not`() = runTest {
+        fun ranPast(stop: (FadeRig) -> Unit): FadeRig {
+            val rig = FadeRig(this, crossfadeSeconds = 6, songs = tones(6)) { made ->
+                made.engine.addListener(object : EngineListener {
+                    override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
+                        if (natural && uid == made.uids[2]) stop(made)
+                    }
+                })
+            }
+            rig.mayFade = { _, _ -> false }
+            rig.run(10_000)
+            rig.made(0).runsOut()
+            rig.run(FakeSlot.BUFFER_MS + 50)
+            return rig
+        }
+        // A pause in the same turn as the end: the player waits where it ended, and Play (the session seeks an ended
+        // player to its song's start) plays that song.
+        val paused = ranPast { it.engine.setPlayWhenReady(false) }
+        assertEquals(listOf(paused.start(0), paused.start(2, natural = true)), paused.heard.starts)
+        assertEquals(2, paused.engine.index)
+        assertFalse(paused.engine.playWhenReady)
+        assertFalse("ended" in paused.heard.events)
+        paused.engine.seek(2, 0)
+        paused.engine.setPlayWhenReady(true)
+        paused.run(FakeSlot.BUFFER_MS + 50)
+        assertEquals(2, paused.engine.index)
+        assertTrue(paused.engine.isPlaying)
+        // A call holds the music but it is still meant to play: on to the song after, which plays once the call ends.
+        val called = ranPast { it.focus.callStarts() }
+        assertEquals(called.start(3, natural = true), called.heard.starts.last())
+        assertEquals(3, called.engine.index)
+        called.focus.callEnds()
+        called.run(FakeSlot.BUFFER_MS + 50)
+        assertTrue(called.engine.isPlaying)
+    }
+
+    /** As songs that fail stop after one round of the queue (PlaybackService), songs that end at once go round it once. */
+    @Test
+    fun `with Repeat all, players running past songs that end at once go round the queue once and then it ends`() = runTest {
+        // Second-long songs that play, each three run past as they last: Repeat all goes round and round.
+        val rig = FadeRig(this, crossfadeSeconds = 6, songs = tones(6, lengthMs = 1_000))
+        rig.mayFade = { _, _ -> false }
+        rig.engine.setRepeat(Repeat.ALL)
+        val player = rig.made(0)
+        repeat(4) {
+            rig.run(3_000)
+            player.runsOut()
+        }
+        rig.run(3_000)
+        assertFalse("ended" in rig.heard.events)
+        assertTrue(rig.engine.isPlaying)
+        // Then each song the player is handed ends as it starts, as an empty file does: once round the queue, and it ends.
+        repeat(2) {
+            player.runsOut()
+            rig.run(0)
+        }
+        assertFalse("ended" in rig.heard.events)
+        player.runsOut()
+        rig.run(0)
+        assertEquals(listOf("ended"), rig.heard.events.filter { it == "ended" })
+        assertEquals("start ${rig.engine.loaded[rig.engine.index]} natural", rig.heard.starts.last())
+        assertEquals(Player.STATE_ENDED, player.playbackState)
+        // A queue whose songs all end at once from its start: one round, the two lots the player is handed, and it ends.
+        val empty = FadeRig(this, crossfadeSeconds = 6, songs = tones(6))
+        empty.engine.setRepeat(Repeat.ALL)
+        empty.made(0).runsOut()
+        empty.run(0)
+        assertFalse("ended" in empty.heard.events)
+        empty.made(0).runsOut()
+        empty.run(0)
+        assertEquals(listOf("ended"), empty.heard.events.filter { it == "ended" })
+        assertEquals(5, empty.engine.index)
+    }
+
     // When the second player lets go (the lead's round 3)
 
     @Test

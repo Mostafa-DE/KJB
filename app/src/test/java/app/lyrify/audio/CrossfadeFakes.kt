@@ -279,6 +279,15 @@ class FakeSlot(
 
     override fun setPauseAtEndOfItems(pause: Boolean) {
         calls += "pauseAtEnd $pause"
+        // Within [READ_AHEAD_MS] of its song's end, with a song after it, ExoPlayer reads that song already: pause-at-end
+        // set then flushes the player, which buffers again where it was (Media3's setPauseAtEndOfWindowInternal): a gap.
+        val readingAhead = isPlaying && uid?.let { endOf(it) - positionMs <= READ_AHEAD_MS } == true && (index < loaded.lastIndex || repeat == Repeat.ALL)
+        if (pause && !pauseAtEnd && readingAhead) {
+            changing {
+                anchor(positionMs)
+                buffer()
+            }
+        }
         pauseAtEnd = pause
     }
 
@@ -364,6 +373,9 @@ class FakeSlot(
 
     companion object {
         const val BUFFER_MS: Long = 100
+
+        /** How near its end a song's last samples are read, about Media3's longest audio track buffer (750 ms). */
+        const val READ_AHEAD_MS: Long = 750
     }
 }
 
