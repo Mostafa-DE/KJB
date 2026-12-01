@@ -409,7 +409,8 @@ class HuddleScreenTest {
         val everywhere = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText()
         val row = everywhere.substringAfter("internal fun FriendsRow(").substringBefore("\n}\n")
         // The cover only from what friendsNow says of each friend (their newest now), never read again from the state.
-        assertTrue(row.contains("items(friendsNow(state, now), key = { it.friend.id }) { friend ->"))
+        // Changed on purpose (hv2): the row puts them A to Z (HuddleOrderTest).
+        assertTrue(row.contains("items(friendsNow(state, now).sortedWith(compareBy<FriendNow, String>(Collator.getInstance()) { it.friend.shownName }.thenBy { it.friend.id }), key = { it.friend.id }) { friend ->"))
         assertTrue(row.contains("cover = friend.cover?.takeIf { friend.playing }?.picture"))
         assertFalse(row.contains("state.live"))
         val parts = File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText()
