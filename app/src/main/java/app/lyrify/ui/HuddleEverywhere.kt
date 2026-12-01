@@ -72,7 +72,6 @@ import app.lyrify.huddle.Received
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.settings.LibraryTab
-import java.text.Collator
 import java.util.Date
 import kotlinx.coroutines.launch
 
@@ -151,11 +150,11 @@ private fun HuddleFriends(tab: LibraryTab, modifier: Modifier, bleed: Dp = 0.dp)
 }
 
 /**
- * The friends row: a lock first while you listen privately (until when), Invite, then every friend A to Z by the name you
- * see, so no face moves as nows come (hv2; the ring says who plays), each a 56 dp face over their name and a short line. Playing
- * now shows their song's cover in the face when their KJB sent one (else their letter, in colour) with the live ring, the
- * bars and their song's title; paused, their letter greyed through, still, with a pause mark and "Paused"; not playing,
- * greyed and still, and when they last played. A card not opened yet wiggles a badge on its sender's face.
+ * The friends row: a lock first while you listen privately (until when), Invite, then every friend in [faceOrder], so a
+ * face moves only when someone starts or stops playing, each a 56 dp face over their name and a short line. Playing now
+ * shows their song's cover in the face when their KJB sent one (else their letter, in colour) with the live ring, the bars
+ * and their song's title; paused, their letter greyed through, still, with a pause mark and "Paused"; not playing, greyed
+ * and still, and when they last played. A card not opened yet wiggles a badge on its sender's face.
  */
 @Composable
 internal fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFriend: (String) -> Unit, onInvite: () -> Unit, onPrivately: () -> Unit) {
@@ -182,7 +181,7 @@ internal fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFri
         item(key = "invite") {
             RowFace(stringResource(R.string.huddle_row_invite), stringResource(R.string.huddle_row_invite_line), strong = false, description = stringResource(R.string.huddle_invite), onClick = onInvite) { SeatFace(56.dp) }
         }
-        items(friendsNow(state, now).sortedWith(compareBy<FriendNow, String>(Collator.getInstance()) { it.friend.shownName }.thenBy { it.friend.id }), key = { it.friend.id }) { friend ->
+        items(faceOrder(state, friendsNow(state, now)), key = { it.friend.id }) { friend ->
             val name = friend.friend.shownName
             val play = friend.play
             val sent = friend.friend.id in waiting

@@ -129,9 +129,9 @@ gets covers from the Cover Art Archive and archive.org.
 - To find similar artists (Settings > Library > Find similar artists online, on by default), KJB sends the names of
   artists you play to MusicBrainz and their MusicBrainz ids to ListenBrainz, slowly, in the background. The lists it gets
   back stay on your phone; suggestions never wait for them.
-- Huddle, once you use it: what you send, your name, and what you play with a small picture of its cover go to your
-  friends through KJB's Huddle server (kjb-huddle.up.railway.app). Each is locked on your phone so only your friends'
-  phones can open it. The server deletes it once delivered, and stores no names, songs or IP addresses; it sees your
+- Huddle, once you use it: what you send, your name, and what you play with a small picture of its cover and when you
+  started and last stopped playing go to your friends through KJB's Huddle server (kjb-huddle.up.railway.app). Each is
+  locked on your phone so only your friends' phones can open it. The server deletes it once delivered, and stores no names, songs or IP addresses; it sees your
   phone's address only while your phone talks to it. An invite link holds your name, a random number that tells
   your friends' KJB it is you (so a friend's new invite never makes them a friend twice), and any song you invite with.
 - A song file you send is locked on your phone with a key only your friends get, kept on KJB's storage for 3 days at
