@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.icu.text.ListFormatter
 import androidx.activity.ComponentActivity
 import android.os.Looper
 import androidx.compose.ui.geometry.Offset
@@ -40,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performScrollTo
 import app.lyrify.huddle.FileSeal
 import app.lyrify.huddle.FileStage
@@ -66,6 +68,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.test.assertHasClickAction
 import app.lyrify.huddle.CampReaction
 import app.lyrify.huddle.CampMember
+import app.lyrify.huddle.CampControl
+import app.lyrify.huddle.CampJoin
+import app.lyrify.huddle.CampKnock
 import app.lyrify.huddle.CampMemberState
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
@@ -589,6 +594,86 @@ class CampPlayerLayoutTest {
         rules = CampSettings(autoSend = false)
         compose.waitForIdle()
         compose.onNodeWithText(keep).assertDoesNotExist()
+    }
+
+    @Test
+    fun theHostPicksWhoCanJoinAndAnOpenCampStartsWithNoOnePicked() {
+        val kit = friend.copy(id = "f-kit", name = "Kit", self = "s-kit")
+        var started: Pair<Set<String>, CampSettings>? = null
+        compose.setContent { Shell(1f) { StartCampSheet(listOf(kit), emptyList(), "Paper Lantern", CampSettings(), null, onDismiss = {}) { ids, rules -> started = ids to rules } } }
+        val activity = compose.activity
+        val free = activity.getString(R.string.camp_join_free)
+        val start = hasText(activity.getString(R.string.camp_start)) and hasClickAction()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(free)).fetchSemanticsNodes().isNotEmpty() }
+        // Invite only, the host's last choice: Kit is picked; with no one picked nothing starts.
+        compose.onNodeWithText(activity.getString(R.string.camp_join_invite_text)).assertExists()
+        compose.onNodeWithText("Kit").performClick()
+        compose.onNode(start).assertIsNotEnabled()
+        // Free to join: no one to pick, every friend on KJB 4.2 or newer can join.
+        compose.onNodeWithText(free).performClick()
+        compose.onNodeWithText(activity.getString(R.string.camp_join_free_text)).assertExists()
+        compose.onNodeWithText("Kit").assertDoesNotExist()
+        compose.onNode(start).performClick()
+        compose.runOnIdle { assertEquals(emptySet<String>() to CampSettings(join = CampJoin.FREE), started) }
+        compose.onNodeWithText(activity.getString(R.string.camp_join_ask)).performScrollTo().performClick()
+        compose.onNodeWithText(activity.getString(R.string.camp_join_ask_text)).assertExists()
+    }
+
+    @Test
+    fun aFriendAskingToJoinAsksTheHostToLetThemInOrNotNow() {
+        camp(CampView(CampPhase.HOSTING, "Y2FtcC1vbmUtMTIzNDU2Nw", knocks = listOf(CampKnock("f-kit", "Kit"))))
+        compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
+        val activity = compose.activity
+        val title = activity.getString(R.string.camp_asks_join, "Kit")
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText(activity.getString(R.string.camp_let_in)) and hasClickAction()).assertExists()
+        compose.onNode(hasText(activity.getString(R.string.camp_not_now)) and hasClickAction()).assertExists()
+        camp(CampView())
+    }
+
+    @Test
+    fun theHostLetsAMemberOn43ControlFromWhoIsInTheCampAndTakesItBack() {
+        val people = listOf(
+            CampFace("Wren", "s-wren", you = true, host = true, away = false),
+            CampFace("Kit", "f-kit", you = false, host = false, away = false, controls = true, canControl = true),
+            CampFace("Moss", "f-moss", you = false, host = false, away = false, canControl = true),
+            CampFace("Rook", "f-rook", you = false, host = false, away = false),
+        )
+        val asked = mutableListOf<Pair<String, Boolean>>()
+        var hosting by mutableStateOf(true)
+        compose.setContent { Shell(1f) { CampMembersSheet(people, getting = false, onControl = if (hosting) { face, on -> asked += face.key to on } else null, onDismiss = {}) } }
+        val activity = compose.activity
+        val let = activity.getString(R.string.camp_let_control)
+        val back = activity.getString(R.string.camp_take_control)
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(let)).fetchSemanticsNodes().isNotEmpty() }
+        // Kit controls (every phone says so); Moss can be let; Rook's KJB (4.2) cannot, so no button.
+        compose.onNodeWithText("${activity.getString(R.string.camp_listening)} · ${activity.getString(R.string.camp_member_controls)}", useUnmergedTree = true).assertExists()
+        assertEquals(1, compose.onAllNodes(hasText(let) and hasClickAction()).fetchSemanticsNodes().size)
+        assertEquals(1, compose.onAllNodes(hasText(back) and hasClickAction()).fetchSemanticsNodes().size)
+        compose.onNode(hasText(let) and hasClickAction()).performClick()
+        compose.onNode(hasText(back) and hasClickAction()).performClick()
+        compose.runOnIdle { assertEquals(listOf("f-moss" to true, "f-kit" to false), asked) }
+        // A member's phone lists who controls, with nothing to tap.
+        hosting = false
+        compose.waitForIdle()
+        compose.onNode(hasText(let) and hasClickAction()).assertDoesNotExist()
+    }
+
+    @Test
+    fun theCampQueueSaysWhoControlsIt() {
+        val activity = compose.activity
+        val juniperControls = state.copy(members = listOf(CampMember("Juniper", CampMemberState.LISTENING, "s-juniper", controls = true), CampMember("Moss", CampMemberState.LISTENING, "s-moss")))
+        camp(member.copy(state = juniperControls))
+        compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.Queue) {} } }
+        val shared = activity.getString(R.string.camp_queue_with, ListFormatter.getInstance().format(listOf(member.hostName, "Juniper")))
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(shared)).fetchSemanticsNodes().isNotEmpty() }
+        // No one but the host: as before.
+        camp(member.copy(state = state.copy(members = listOf(CampMember("Moss", CampMemberState.LISTENING, "s-moss")))))
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_queue_host, member.hostName))).fetchSemanticsNodes().isNotEmpty() }
+        // Everyone controls: so says the host's queue too (Grok review).
+        camp(hosting.copy(state = juniperControls.copy(control = CampControl.EVERYONE)))
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_queue_all))).fetchSemanticsNodes().isNotEmpty() }
+        camp(CampView())
     }
 
     @Test

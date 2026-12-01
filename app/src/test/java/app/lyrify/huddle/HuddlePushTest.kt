@@ -81,13 +81,13 @@ class HuddlePushTest {
     private class Phone(val huddle: Huddle, val state: MemoryHuddle, val push: HuddlePush, val tokens: FakeTokens, val shown: Shown)
 
     /** A phone named [name] whose song files keep [asks] (SongFiles.asks): none unless a test says. */
-    private fun TestScope.phone(name: String, asks: () -> List<ResendAsk> = { emptyList() }): Phone {
+    private fun TestScope.phone(name: String, openCamps: Boolean = false, asks: () -> List<ResendAsk> = { emptyList() }): Phone {
         server.clock = { now + testScheduler.currentTime }
         val state = MemoryHuddle(HuddleState(name = name))
         val huddle = Huddle(state, server, host, listOf(host), { now + testScheduler.currentTime }, random, backgroundScope, JdbcHuddleLog().also(histories::add))
         val tokens = FakeTokens()
         val shown = Shown()
-        val push = HuddlePush(huddle, tokens, shown, backgroundScope, asks = asks)
+        val push = HuddlePush(huddle, tokens, shown, backgroundScope, asks = asks, openCamps = { openCamps })
         huddle.plug(push)
         return Phone(huddle, state, push, tokens, shown)
     }
@@ -170,6 +170,27 @@ class HuddlePushTest {
         wren.huddle.sync()
         assertEquals(listOf(campId), wren.shown.over)
         assertEquals(1, wren.shown.notices.size)
+    }
+
+    @Test
+    fun `an open Camp's invite shows a notification only to one who turned it on, an invite to you always (cm1)`() = runTest {
+        val wren = phone("Wren")
+        val rook = phone("Rook", openCamps = true)
+        val juniper = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val (juniperOnRook, rookOnJuniper) = friends(rook, juniper)
+        for (to in listOf(wrenOnJuniper, rookOnJuniper)) {
+            juniper.huddle.post(to.id, wake = true) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.INVITE, song = lantern, startedAt = at, join = CampJoin.FREE) }
+        }
+        wren.huddle.sync()
+        rook.huddle.sync()
+        // Wren left it off (the default): the open Camp shows in KJB only.
+        assertTrue(wren.shown.notices.isEmpty())
+        assertEquals(listOf(PushNotice.CampStarted(juniperOnRook.id, "Juniper", campId, lantern)), rook.shown.notices)
+        // Invited by name, as before 4.3: a notification whatever the setting.
+        juniper.huddle.post(wrenOnJuniper.id, wake = true) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.INVITE, song = lantern, startedAt = at) }
+        wren.huddle.sync()
+        assertEquals(listOf(PushNotice.CampStarted(juniperOnWren.id, "Juniper", campId, lantern)), wren.shown.notices)
     }
 
     @Test

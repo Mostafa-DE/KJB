@@ -341,6 +341,7 @@
     <string name="camp_sync_live" tools:ignore="PluralsCandidate">Live · %1$d in Camp</string>
     <string name="camp_sync_in">In sync</string>
     <string name="camp_sync_joining">Joining</string>
+    <string name="camp_sync_asking">Asking %1$s to let you in</string>
     <string name="camp_sync_paused_here">Paused here</string>
     <string name="camp_sync_paused_all">Paused for everyone</string>
     <string name="camp_sync_waiting">Waiting for %1$s</string>
@@ -387,6 +388,24 @@
     <string name="camp_invite_text">Up to 10 people, you included. Each gets a notification.</string>
     <string name="camp_invite_old">Needs KJB 4.2</string>
     <string name="camp_invite_none">None of your friends can join a Camp yet: their KJB needs version 4.2.</string>
+    <!-- cm1: who can join a Camp, chosen by its host. -->
+    <string name="camp_join_who">Who can join</string>
+    <string name="camp_join_invite">Invite only</string>
+    <string name="camp_join_ask">Ask to join</string>
+    <string name="camp_join_free">Free to join</string>
+    <string name="camp_join_invite_text">Only the friends you pick.</string>
+    <string name="camp_join_ask_text">Friends with KJB 4.2 or newer see your Camp in KJB and ask to join. You let them in.</string>
+    <string name="camp_join_free_text">Friends with KJB 4.2 or newer see your Camp in KJB and join right away, up to 10 people.</string>
+    <string name="camp_is_open">Your Camp is on. Friends can join from KJB.</string>
+    <!-- The host's answer to a friend asking to join an Ask to join Camp, and what the friend hears. -->
+    <string name="camp_asks_join">%1$s asks to join</string>
+    <string name="camp_asks_join_text">They\'ll hear what plays now, in sync with you.</string>
+    <string name="camp_let_in">Let in</string>
+    <!-- cm1: the host lets a member on KJB 4.3 skip and pick songs for everyone, from Who's in the Camp. -->
+    <string name="camp_let_control">Let them control</string>
+    <string name="camp_take_control">Take back</string>
+    <string name="camp_member_controls">Can control</string>
+    <string name="camp_not_let_in">%1$s didn\'t let you in this time</string>
     <string name="camp_who_controls">Who controls</string>
     <string name="camp_only_me">Only me</string>
     <string name="camp_everyone">Everyone</string>
@@ -448,6 +467,9 @@
     <string name="camp_queue_you">Shared by everyone in the Camp. You control it.</string>
     <string name="camp_queue_all">Shared by everyone in the Camp. Everyone controls it.</string>
     <string name="camp_queue_host">Shared by everyone in the Camp. %1$s controls it.</string>
+    <!-- cm1: the host and the members it lets control: "Wren and Kit", "You and Kit", "Wren, Kit and you". -->
+    <string name="camp_queue_with">Shared by everyone in the Camp. %1$s control it.</string>
+    <string name="camp_you_in_list">you</string>
     <!-- After a song's artist in the Camp queue: who added it, by the name Huddle shows them. -->
     <string name="camp_added_by">added by %1$s</string>
     <string name="camp_added_by_you">added by you</string>
@@ -526,6 +548,10 @@
     <string name="huddle_push_checking">Checking for songs from friends</string>
     <!-- Song requests from friends (fx13): Ask me, or Send automatically. -->
     <string name="set_huddle_ask">Song requests from friends</string>
+    <!-- cm1: a notification when a friend opens a Camp anyone can join; off, it shows in KJB only. -->
+    <string name="set_huddle_open_camps">Friends\' open Camps</string>
+    <string name="set_huddle_open_camps_on">A notification when a friend opens a Camp</string>
+    <string name="set_huddle_open_camps_off">They show in KJB only</string>
     <string name="set_huddle_ask_me">Ask me</string>
     <string name="set_huddle_ask_auto">Send automatically</string>
     <string name="set_huddle_ask_on">You choose Send or Not now, in a notification or on the Huddle page</string>

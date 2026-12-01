@@ -282,6 +282,11 @@ fun SettingsScreen(
                 SwitchRow(SettingItem.HUDDLE_DOWNLOAD, stringResource(if (download) R.string.set_huddle_download_on else R.string.set_huddle_download_off), download) { on ->
                     onChange { it.copy(huddle = it.huddle.copy(autoDownload = on)) }
                 }
+                // A friend's open Camp (cm1): a notification, or only its card in KJB (the default).
+                val openCamps = settings.huddle.openCamps
+                SwitchRow(SettingItem.HUDDLE_OPEN_CAMPS, stringResource(if (openCamps) R.string.set_huddle_open_camps_on else R.string.set_huddle_open_camps_off), openCamps) { on ->
+                    onChange { it.copy(huddle = it.huddle.copy(openCamps = on)) }
+                }
                 // A friend's "Get <name>'s copy" (item 140): Ask me, a notification and an ask on the Huddle page first, or
                 // Send automatically (fx13).
                 ValueRow(SettingItem.HUDDLE_ASK, stringResource(if (settings.huddle.askFirst) R.string.set_huddle_ask_me else R.string.set_huddle_ask_auto)) { sheet = SettingsSheet.SONG_REQUESTS }

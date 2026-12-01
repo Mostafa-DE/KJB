@@ -119,6 +119,7 @@ class HuddlePush(
     private val scope: CoroutineScope,
     private val log: (String) -> Unit = {},
     private val asks: () -> List<ResendAsk> = { emptyList() },
+    private val openCamps: suspend () -> Boolean = { false },
 ) : HuddleFeatures {
     /** How many holds of [inFront] are open. */
     private val fronts = AtomicInteger(0)
@@ -178,8 +179,10 @@ class HuddlePush(
         when {
             // A Camp's song file is the Camp's to fetch (Camp.kt), not a song sent to you.
             message is Message.Share && message.card.file?.campId == null -> notices.show(PushNotice.CardSent(friend.id, friend.shownName, message.id, message.card))
-            message is Message.CampSignal && message.type == CampSignalType.INVITE ->
+            // An open Camp's invite (to every friend, cm1) only with "Friends' open Camps" on; it shows in KJB anyway.
+            message is Message.CampSignal && message.type == CampSignalType.INVITE -> if (message.join == CampJoin.INVITE || openCamps()) {
                 notices.show(PushNotice.CampStarted(friend.id, friend.shownName, message.campId ?: return, message.song ?: return))
+            }
             message is Message.CampSignal && message.type == CampSignalType.RESEND -> notices.show(PushNotice.SongAsked(friend.id, friend.shownName, message.song ?: return))
             message is Message.CampSignal && message.type == CampSignalType.WANT -> {
                 val song = message.song ?: return

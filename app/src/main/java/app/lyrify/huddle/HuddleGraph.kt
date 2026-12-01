@@ -183,7 +183,7 @@ object HuddleGraph {
             camp = Camp(campLink, songs, scope, bootMs = SystemClock::elapsedRealtime, log = log, keeps = { Lyrify.settings(app).settings.first().camp.keep }).also(made::plug)
             // Notifications of what friends send while KJB is not in front, and this phone's wake-up address kept told. Plugged
             // after songs, so a friend's ask for your copy is kept or sent by the time its notice is weighed.
-            push = HuddlePush(made, FirebaseTokens(app), PhoneNotices(app), scope, log, asks = songs.asks::value).also { notifications ->
+            push = HuddlePush(made, FirebaseTokens(app), PhoneNotices(app), scope, log, asks = songs.asks::value, openCamps = { Lyrify.settings(app).settings.first().huddle.openCamps }).also { notifications ->
                 made.plug(notifications)
                 scope.launch { notifications.keepAddress() }
             }

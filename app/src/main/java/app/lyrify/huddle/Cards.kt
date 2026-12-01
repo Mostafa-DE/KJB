@@ -84,16 +84,23 @@ data class CardLyrics(val lrc: String, val status: LyricsStatus)
 /** Who controls a Camp's player (spec 2.2): only its host, or every member. */
 enum class CampControl { HOST, EVERYONE }
 
+/**
+ * Who joins a Camp (4.3, cm1): only the friends its host invites ([INVITE], every Camp before 4.3), any friend whose KJB
+ * can join once the host lets them in ([ASK]), or any of them at once ([FREE]).
+ */
+enum class CampJoin { INVITE, ASK, FREE }
+
 /** Where a Camp's member is, as its host tells the others (spec 2.1): listening along, or stepped out for a while. */
 enum class CampMemberState { LISTENING, STEPPED_OUT }
 
 /**
  * A Camp's member as its state lists them, the longest present first: the [name] the host knows them by, where they are,
  * and who they are ([self], their [HuddleState.self]), so each phone finds itself and its friends among them when the
- * Camp is handed over (spec Amendment 1); and whether they are [getting] the song playing, as their HERE told the host
- * (4.3, cm1; a KJB before passes over it and reads the member as it was).
+ * Camp is handed over (spec Amendment 1); whether they are [getting] the song playing, as their HERE told the host, and
+ * whether the host lets them control ([controls], [campControls]) (4.3, cm1; a KJB before passes over both and reads the
+ * member as it was).
  */
-data class CampMember(val name: String, val state: CampMemberState, val self: String? = null, val getting: Boolean = false)
+data class CampMember(val name: String, val state: CampMemberState, val self: String? = null, val getting: Boolean = false, val controls: Boolean = false)
 
 /**
  * A song a Camp plays next ([Message.CampState.next]), with its audio's [hash]: who added it ([by], their
@@ -114,9 +121,9 @@ data class CampReaction(val id: String, val emoji: String, val at: Long, val sel
  * (item 140), a friend asks this phone for its copy of a song, [NOT_HERE], the answer when it has none, and [NOT_NOW], the
  * owner's Not now to it (fx13). [HERE] (4.3, cm1): a member tells its host it is still in the Camp, with the [hash] of the
  * song it is getting, if any; only to a host at [Messages.LYRICS_LEVEL], as a KJB before 4.3 cannot open it and would
- * hold back what comes after it.
+ * hold back what comes after it. [NOT_IN] (4.3, cm1): the host's Not now to a friend asking to join, at the same level.
  */
-enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE, NOT_NOW, HERE }
+enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE, NOT_NOW, HERE, NOT_IN }
 
 /** What a member's control asks the host's player to do, while everyone controls ([CampSignalType.CONTROL]). */
 enum class CampAction { PLAY, PAUSE, SEEK, NEXT, PREVIOUS }
@@ -174,7 +181,7 @@ sealed interface Message {
      * new host has the queue (spec Amendments 1 and 2). Who controls, whether members add songs ([membersAdd]), the host
      * sends songs members lack ([autoSend]) and lets them keep those songs ([membersKeep]; else temporary copies, fx14), its
      * [members], and [ended] once it is over. To a member at [Messages.LYRICS_LEVEL], the [reactions] of the last moments
-     * (4.3), everyone's; to any other, none.
+     * (4.3), everyone's; to any other, none. Who can [join] (4.3, cm1; a KJB before passes over it).
      */
     data class CampState(
         override val id: String,
@@ -196,6 +203,7 @@ sealed interface Message {
         val membersKeep: Boolean = true,
         val members: List<CampMember> = emptyList(),
         val ended: Boolean = false,
+        val join: CampJoin = CampJoin.INVITE,
         val reactions: List<CampReaction> = emptyList(),
     ) : Message
 
@@ -212,7 +220,9 @@ sealed interface Message {
      * [startedAt]; an ASK_SKIP's [seq]; an ADD's [song] and [hash], and whether it is a [favourite] of the member who adds
      * it (4.3); a NEED's [hash]; a CONTROL's [action] and [positionMs];
      * a RESEND's [fileId], [song] and [hash]; a WANT's, a NOT_HERE's and a NOT_NOW's [song]; a HERE's [hash], the song
-     * the member is getting, if any. One without the extras its type takes does not open.
+     * the member is getting, if any; an INVITE's [join], who can join its Camp (4.3, cm1: one of [CampJoin.ASK] or
+     * [CampJoin.FREE] is to every friend, not by name; a KJB before passes over it). One without the extras its type
+     * takes does not open.
      */
     data class CampSignal(
         override val id: String,
@@ -226,6 +236,7 @@ sealed interface Message {
         val action: CampAction? = null,
         val positionMs: Long? = null,
         val fileId: String? = null,
+        val join: CampJoin = CampJoin.INVITE,
         val favourite: Boolean = false,
     ) : Message
 }
@@ -445,9 +456,11 @@ object Messages {
                     members = (camp[MEMBERS_KEY] as? JsonArray)?.mapNotNull { element ->
                         val member = element as? JsonObject ?: return@mapNotNull null
                         val state = CampMemberState.entries.firstOrNull { it.name.lowercase() == member.text(STATE_KEY) } ?: return@mapNotNull null
-                        member.text(NAME_KEY)?.let(Invites::cleanName)?.let { CampMember(it, state, member.text(SELF_KEY)?.takeIf(Invites.SELF::matches), getting = member.flag(GETTING_KEY) == true) }
+                        member.text(NAME_KEY)?.let(Invites::cleanName)?.let { CampMember(it, state, member.text(SELF_KEY)?.takeIf(Invites.SELF::matches), getting = member.flag(GETTING_KEY) == true, controls = member.flag(CONTROLS_KEY) == true) }
                     }?.take(CAMP_MEMBERS_MAX).orEmpty(),
                     ended = camp.flag(ENDED_KEY) == true,
+                    // Who can join as a newer KJB tells it: those its host invites, as far as this one knows.
+                    join = CampJoin.entries.firstOrNull { it.name.lowercase() == camp.text(JOIN_KEY) } ?: CampJoin.INVITE,
                     reactions = reactionsOf(camp[REACTIONS_KEY]),
                 )
             }
@@ -466,8 +479,11 @@ object Messages {
                 val hash = signal.text(HASH_KEY)?.takeIf(HASH::matches)
                 // Only the extras its type takes, each one it takes there.
                 when (type) {
-                    CampSignalType.INVITE -> Message.CampSignal(id, at, campId, type, song = song ?: return null, startedAt = signal.long(STARTED_KEY) ?: return null)
-                    CampSignalType.JOIN, CampSignalType.LEAVE, CampSignalType.STEP_OUT, CampSignalType.REJOIN, CampSignalType.END, CampSignalType.HAND_OVER ->
+                    CampSignalType.INVITE -> Message.CampSignal(
+                        id, at, campId, type, song = song ?: return null, startedAt = signal.long(STARTED_KEY) ?: return null,
+                        join = CampJoin.entries.firstOrNull { it.name.lowercase() == signal.text(JOIN_KEY) } ?: CampJoin.INVITE,
+                    )
+                    CampSignalType.JOIN, CampSignalType.LEAVE, CampSignalType.STEP_OUT, CampSignalType.REJOIN, CampSignalType.END, CampSignalType.HAND_OVER, CampSignalType.NOT_IN ->
                         Message.CampSignal(id, at, campId, type)
                     CampSignalType.ASK_SKIP -> Message.CampSignal(id, at, campId, type, seq = signal.long(SEQ_KEY)?.takeIf { it >= 0 } ?: return null)
                     CampSignalType.ADD -> Message.CampSignal(id, at, campId, type, song = song ?: return null, hash = hash ?: return null, favourite = signal.flag(FAVOURITE_KEY) == true)
@@ -616,12 +632,13 @@ object Messages {
                                         MEMBERS_KEY,
                                         JsonArray(
                                             message.members.take(CAMP_MEMBERS_MAX).map { member ->
-                                                JsonObject(listOfNotNull(NAME_KEY to JsonPrimitive(member.name), STATE_KEY to JsonPrimitive(member.state.name.lowercase()), member.self?.let { SELF_KEY to JsonPrimitive(it) }, (GETTING_KEY to JsonPrimitive(true)).takeIf { member.getting }).toMap())
+                                                JsonObject(listOfNotNull(NAME_KEY to JsonPrimitive(member.name), STATE_KEY to JsonPrimitive(member.state.name.lowercase()), member.self?.let { SELF_KEY to JsonPrimitive(it) }, (GETTING_KEY to JsonPrimitive(true)).takeIf { member.getting }, (CONTROLS_KEY to JsonPrimitive(true)).takeIf { member.controls }).toMap())
                                             },
                                         ),
                                     )
                                 }
                                 if (message.ended) put(ENDED_KEY, JsonPrimitive(true))
+                                if (message.join != CampJoin.INVITE) put(JOIN_KEY, JsonPrimitive(message.join.name.lowercase()))
                                 if (message.reactions.isNotEmpty()) put(REACTIONS_KEY, reactionsJson(message.reactions))
                             },
                         ),
@@ -642,6 +659,7 @@ object Messages {
                                 message.action?.let { put(ACTION_KEY, JsonPrimitive(it.name.lowercase())) }
                                 message.positionMs?.let { put(POSITION_KEY, JsonPrimitive(it)) }
                                 message.fileId?.let { put(FILE_ID_KEY, JsonPrimitive(it)) }
+                                if (message.join != CampJoin.INVITE) put(JOIN_KEY, JsonPrimitive(message.join.name.lowercase()))
                                 if (message.favourite) put(FAVOURITE_KEY, JsonPrimitive(true))
                             },
                         ),
@@ -775,7 +793,9 @@ object Messages {
     private const val MEMBERS_KEEP_KEY = "k"
     private const val MEMBERS_KEY = "m"
     private const val GETTING_KEY = "o"
+    private const val CONTROLS_KEY = "c"
     private const val ENDED_KEY = "z"
+    private const val JOIN_KEY = "j"
     private const val REACTIONS_KEY = "x"
     private const val EMOJI_KEY = "e"
     private const val ACTION_KEY = "a"

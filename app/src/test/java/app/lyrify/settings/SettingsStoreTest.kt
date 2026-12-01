@@ -1,6 +1,7 @@
 package app.lyrify.settings
 
 import app.lyrify.huddle.CampControl
+import app.lyrify.huddle.CampJoin
 import app.lyrify.library.SongRef
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -890,6 +891,16 @@ class SettingsStoreTest {
         assertEquals(false, askFirst(null, false))
         val sendAtOnce = Settings(huddle = HuddleSettings(askFirst = false))
         assertEquals(sendAtOnce, SettingsJson.decode(SettingsJson.encode(sendAtOnce)))
+    }
+
+    @Test
+    fun `notifications of friends' open Camps start off, Who can join starts at Invite only, and both are kept (cm1)`() {
+        assertFalse(Settings().huddle.openCamps)
+        assertEquals(CampJoin.INVITE, Settings().camp.join)
+        val set = Settings(huddle = HuddleSettings(openCamps = true), camp = CampSettings(join = CampJoin.ASK))
+        assertEquals(set, SettingsJson.decode(SettingsJson.encode(set)))
+        assertEquals(false, SettingsJson.decode("""{"version":6,"huddle":{"wifiOnly":true}}""")?.huddle?.openCamps)
+        assertEquals(CampJoin.INVITE, SettingsJson.decode("""{"version":6,"camp":{"join":"later"}}""")?.camp?.join)
     }
 
     @Test
