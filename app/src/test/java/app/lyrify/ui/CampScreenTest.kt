@@ -20,6 +20,7 @@ import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
 import app.lyrify.library.SongRef
+import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import org.junit.Assert.assertEquals
@@ -144,6 +145,24 @@ class CampScreenTest {
     }
 
     @Test
+    fun `a Camp queue's row says who added its song, you, a friend by the name you call them, else the host's name, a heart only beside one known (4_3)`() {
+        val members = listOf(CampMember("Quill", CampMemberState.LISTENING, "s-quill"), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"))
+        val view = member(state = state(members = members))
+        val you = me.copy(friends = me.friends + friend("quill", rename = "Quillon"))
+        fun row(by: String?, favourite: Boolean = true) = campQueueRow(CampSong(bell, "h-bell", by, favourite), view, you, now = false, local = null)
+        assertEquals(CampQueueRow(bell, null, now = false, local = null, you = true, favourite = true), row("s-wren"))
+        assertEquals("the host, your friend", CampQueueRow(bell, "kit", now = false, local = null, favourite = true), row("s-kit"))
+        assertEquals("a friend you renamed", "Quillon", row("s-quill").by)
+        assertEquals("a member who is not your friend, by the host's name", "moss", row("s-moss").by)
+        assertEquals("one who left and is not your friend", CampQueueRow(bell, null, now = false, local = null), row("s-gone"))
+        assertEquals("a 4.2 host's state", CampQueueRow(bell, null, now = false, local = null), row(null))
+        assertFalse(row("s-kit", favourite = false).favourite)
+        // The host's own queue's rows: the song in it, playing now.
+        val item = QueueItem(7, SongRef("/storage/emulated/0/Music/Brass Bell.mp3"))
+        assertEquals(CampQueueRow(bell, null, now = true, local = null, item = item, you = true), campQueueRow(CampSong(bell, "", "s-wren"), host(), me, now = true, local = null, item))
+    }
+
+    @Test
     fun `a face says whether that member is getting the song as the host lists them, and a host gone quiet is away (cm1)`() {
         val members = listOf(CampMember("aya", CampMemberState.LISTENING, "s-aya", getting = true), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"))
         val faces = campFaces(member(state = state(members = members)).copy(waiting = true), me)
@@ -202,6 +221,34 @@ class CampScreenTest {
     }
 
     private fun member(invite: CampInvite) = member().copy(invites = listOf(invite))
+
+    @Test
+    fun `the reaction button shows for the host and for a member whose host has KJB 4_3, and a reaction shows who sent it`() {
+        assertTrue(campReacts(host(), me))
+        assertFalse("a 4.2 host sends none on", campReacts(member(), me))
+        val newer = me.copy(friends = listOf(friend("kit", level = 3), friend("juniper", rename = "Juniper B"), friend("rook", level = 1)))
+        assertTrue(campReacts(member(), newer))
+        assertFalse("not in the Camp's player", campReacts(member(CampPhase.STEPPED_OUT, StepOut.OWN), newer))
+        val view = member(state = state(members = listOf(CampMember("juniper", CampMemberState.LISTENING, "s-juniper"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))))
+        val faces = campFaces(view, newer)
+        assertEquals("the host, by who they are", faces[0], campReactor(view, newer, "s-kit"))
+        assertEquals(faces[1], campReactor(view, newer, "s-juniper"))
+        assertTrue(campReactor(view, newer, "s-wren")!!.you)
+        assertNull("someone not in the Camp", campReactor(view, newer, "s-moss"))
+        assertNull(campReactor(view, newer, null))
+        // The host's phone: its own as you, a member's by theirs.
+        val hosting = host(state(members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit"))))
+        assertEquals(campFaces(hosting, me)[0], campReactor(hosting, me, "s-wren"))
+        assertEquals(campFaces(hosting, me)[1], campReactor(hosting, me, "s-kit"))
+    }
+
+    @Test
+    fun `reactions float up from the song's details over the cover in a Camp only, their words in strings_huddle`() {
+        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
+        assertTrue(player.contains("if (inCamp) CampReactions("))
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        for (words in listOf(">React<", ">Close reactions<", ">Love<", ">Fire<", ">Laugh<", ">Wow<", ">Clap<", ">Rock on<")) assertTrue(words, words in strings)
+    }
 
     @Test
     fun `Leave hands the Camp to the members who are your friends, the longest present first`() {
@@ -424,7 +471,7 @@ class CampScreenTest {
         for (words in listOf(
             ">Start a Camp<", ">Your Camp<", ">Camp with %1\$s<", ">Rejoin<", ">Ask to skip<", ">Listen on my own<", ">Add to the Camp<", ">Play just for me<",
             ">Playing your music. You\\'ll rejoin Camp at the next song you have.<", ">Pause for everyone<", ">Resume for everyone<", ">Hand the Camp to:<", ">End for everyone<",
-            ">Send only songs you\\'re allowed to share.<", ">My speaker is late<", ">Delete mine<", ">Keep both<", ">Added by %1\$s<",
+            ">Send only songs you\\'re allowed to share.<", ">My speaker is late<", ">Delete mine<", ">Keep both<", ">added by %1\$s<", ">added by you<",
         )) {
             assertTrue(words, words in strings)
         }
