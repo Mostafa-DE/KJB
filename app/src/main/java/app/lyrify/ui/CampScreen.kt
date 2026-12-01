@@ -112,6 +112,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.sp
 import app.lyrify.huddle.CampReaction
 import coil3.compose.AsyncImage
+import coil3.gif.AnimatedImageDecoder
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import android.content.Context
 import kotlin.math.sin
@@ -919,7 +921,10 @@ internal fun ReactionEmoji(emoji: String) {
                 },
             )
         }
-        else -> AsyncImage(art, contentDescription = null, modifier = Modifier.size(32.dp), onError = { failed = true })
+        else -> {
+            val context = LocalContext.current
+            AsyncImage(remember(art, context) { reactionArtRequest(context, art) }, contentDescription = null, modifier = Modifier.size(32.dp), onError = { failed = true })
+        }
     }
 }
 
@@ -1184,7 +1189,12 @@ internal fun campReactionRows(sent: Map<String, Int>): List<List<String>> {
     return listOf(first, Messages.CAMP_REACTIONS - first.toSet())
 }
 
-internal fun reactionArtRequest(context: Context, art: Int): ImageRequest = ImageRequest.Builder(context).data(art).build()
+/**
+ * A Camp reaction's animated [art] (4.4, rx2): the one request the app's image loader plays an animated image for. Never
+ * from memory: an animation is never kept there, and a still copy of the same art kept by another request would show.
+ */
+internal fun reactionArtRequest(context: Context, art: Int): ImageRequest =
+    ImageRequest.Builder(context).data(art).decoderFactory(AnimatedImageDecoder.Factory()).memoryCachePolicy(CachePolicy.DISABLED).build()
 
 /** What TalkBack says for each of [Messages.CAMP_REACTIONS]. */
 internal val REACTION_WORDS: List<Int> = listOf(
