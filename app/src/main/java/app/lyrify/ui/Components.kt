@@ -398,7 +398,7 @@ private val LocalSheetFlow = staticCompositionLocalOf { false }
 
 /**
  * A sheet's window and card: the scrim, the card floating 8 dp from the edges with its handle, short of the status bar.
- * Not [dismissible]: a drag lets it go back up, and back and the scrim do nothing.
+ * Not [dismissible]: no handle, a drag lets it go back up, and back and the scrim do nothing.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -437,13 +437,13 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
                 .shadow(16.dp, SheetShape, ambientColor = chrome.shadow, spotColor = chrome.shadow)
                 .background(chrome.sheet, SheetShape),
         ) {
+            // The handle says the sheet drags away; one that can't keeps its room, empty.
             Box(
                 Modifier
                     .align(Alignment.CenterHorizontally)
                     .padding(vertical = 9.dp)
                     .size(36.dp, 4.dp)
-                    .testTag(SHEET_HANDLE_TAG)
-                    .background(colors.outline.copy(alpha = 0.5f), CircleShape),
+                    .then(if (dismissible) Modifier.testTag(SHEET_HANDLE_TAG).background(colors.outline.copy(alpha = 0.5f), CircleShape) else Modifier),
             )
             content()
         }
