@@ -245,6 +245,8 @@ class CampPart : ServicePart, CampPlayer {
                                 // Another filler than the one that just ended.
                                 fillerFor(song, left, camp.view.value, except = at.path)
                             }
+                            // A handed-over host's timeline names its song as long as this player decoded it (cs2 item 1).
+                            if (view.phase == CampPhase.HOSTING && at.durationMs > 0) follower.onSong?.let { hash -> launch { camp.decoded(hash, at.durationMs) } }
                             // The Camp's speed before any move: a song started inside the queue's change is the Camp's,
                             // never resumed at a place of its own ([ExtrasDriver]), back from a step-out too.
                             _speed.value = Speed(step.speed)

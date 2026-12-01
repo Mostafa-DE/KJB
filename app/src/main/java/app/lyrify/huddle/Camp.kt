@@ -256,6 +256,13 @@ class CampFollower(private val ticks: () -> Long) {
     private val arrivingAs = HashMap<String, String>()
 
     /**
+     * The Camp's song (by hash) the player was on at the last step, its copy or the same audio as it arrived; null on other
+     * music, or none: a handed-over host's player names its length to the timeline ([Camp.decoded], cs2 item 1).
+     */
+    var onSong: String? = null
+        private set
+
+    /**
      * The player plays after a seek or a start: its time to play moves its kind's lead, a song still arriving's up to
      * [ARRIVING_LEAD_MAX_MS]; a song here that took over [STALL_MS] stalled, which is no seek's time.
      */
@@ -285,6 +292,7 @@ class CampFollower(private val ticks: () -> Long) {
         pending: (String) -> Boolean = { false },
         fill: (CardSong, Long) -> SongRef?,
     ): CampStep {
+        onSong = null
         val place = campPlace(state, serverNow) ?: return CampStep(playing = false)
         // A slip read before a pause, a stall or a song's end is no read of the music playing after it.
         if (!state.playing || !at.playing) slipAt = null
@@ -307,6 +315,7 @@ class CampFollower(private val ticks: () -> Long) {
         copy?.path?.takeIf { it.startsWith(ARRIVING) }?.let { arrivingAs[place.hash] = it }
         // On the Camp's song: its copy, or the same audio as it arrived.
         val onIt = copy != null && at.path != null && (at.path == copy.path || at.path == arrivingAs[place.hash])
+        onSong = place.hash.takeIf { onIt }
         lastPath = if (onIt) at.path else copy?.path
         val left = place.song.durationMs - place.positionMs
         val now = nowMs()
@@ -1450,6 +1459,18 @@ class Camp(
             v.away == StepOut.PAUSED -> rejoin()
             v.phase == CampPhase.HOSTING && v.ownQueue && pausedAll -> player?.control(CampAction.PAUSE, null)
         }
+    }
+
+    /**
+     * A handed-over host's player, on its timeline's song of [hash], decoded it [durationMs] long: the timeline names it so
+     * from now, not as a library said, and each next song as it comes on, so every phone, 4.2's too, moves on where this
+     * host's player does (cs2 item 1; a host on its own queue names it in its [CampNow.song], cs1 item 4).
+     */
+    suspend fun decoded(hash: String, durationMs: Long) {
+        val v = _view.value
+        val place = v.state?.takeIf { v.phase == CampPhase.HOSTING && !v.ownQueue }?.let { state -> serverNow()?.let { campPlace(state, it) } }
+        if (place == null || place.hash != hash || place.song.durationMs == durationMs) return
+        timeline { state -> if (state.hash == hash) state.copy(song = state.song?.copy(durationMs = durationMs)) else state }
     }
 
     /**

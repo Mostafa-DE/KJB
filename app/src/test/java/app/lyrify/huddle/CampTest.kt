@@ -330,6 +330,24 @@ class CampTest {
     }
 
     @Test
+    fun `the follower knows the Camp song its player is on, the same audio as it arrived too, and none on other music (cs2 item 1)`() {
+        val follower = CampFollower { 0 }
+        val stream = SongRef("kjbfile://" + "f".repeat(22))
+        val copies = mutableMapOf("h-lantern" to stream)
+        fun step(path: String?) = follower.step(state(positionMs = 60_000), SERVER, 0, at(path, 60_000), copies::get) { _, _ -> null }
+        step(stream.path)
+        assertEquals("h-lantern", follower.onSong)
+        // Saved meanwhile: the player plays on what arrived, the same audio.
+        copies["h-lantern"] = lanternCopy
+        step(stream.path)
+        assertEquals("h-lantern", follower.onSong)
+        step(fillerSong.path)
+        assertNull("other music", follower.onSong)
+        step(null)
+        assertNull("off the Camp's queue", follower.onSong)
+    }
+
+    @Test
     fun `with no music at all the member waits in silence while the song arrives, and it comes in the moment it can`() {
         val follower = CampFollower { 0 }
         val copies = mutableMapOf<String, SongRef>()
@@ -3482,6 +3500,38 @@ class CampTest {
         assertEquals("h-tin", place.hash)
         assertTrue("from now: ${place.positionMs}", place.positionMs in 0..1_000)
         assertEquals("its members have it", "h-tin", campPlace(net["auk"].view.state!!, net["auk"].camp.serverNow()!!)?.hash)
+    }
+
+    @Test
+    fun `a handed-over host's timeline names each song as long as its player decoded it, so its members move on where it does (cs2 item 1)`() = runTest {
+        // Council round 2: only a host on its own queue named its song's decoded length (cs1 item 4). A handed-over host's
+        // timeline, and the next songs on it, kept the library's, so the phones waited silent past a shorter file's end, or
+        // cut a longer one.
+        val net = camped()
+        net["wren"].camp.leave(handTo = "f-kit")
+        wait(1_000)
+        val kit = net["kit"]
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        assertFalse(kit.view.ownQueue)
+        kit.camp.decoded("h-bell", 180_000)
+        wait(1_000)
+        assertEquals("not a song before it plays", listOf(lantern.durationMs, bell.durationMs), net.states("auk").last().let { listOf(it.song!!.durationMs, it.next.first().song.durationMs) })
+        kit.camp.decoded("h-lantern", 205_000)
+        wait(1_000)
+        val state = net.states("auk").last()
+        assertEquals("h-lantern", state.hash)
+        assertEquals(205_000L, state.song!!.durationMs)
+        // 2 s past the library's end of it the members still play it, as the host's player does.
+        val now = net["auk"].camp.serverNow()!!
+        val left = lantern.durationMs - campPlace(state, now)!!.positionMs
+        assertEquals("h-lantern", campPlace(state, now + left + 2_000)?.hash)
+        // The bell, once the timeline is on it, as the host's player decoded it.
+        wait(left + 5_000)
+        assertEquals("h-bell", campPlace(kit.view.state!!, kit.camp.serverNow()!!)?.hash)
+        kit.camp.decoded("h-bell", 180_000)
+        wait(1_000)
+        assertEquals("h-bell", net.states("auk").last().hash)
+        assertEquals(180_000L, net.states("auk").last().song!!.durationMs)
     }
 
     @Test
