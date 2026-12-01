@@ -68,8 +68,8 @@ class EditTagsUiTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private val repository = LibraryGraph::class.java.getDeclaredField("repository").apply { isAccessible = true }
-    private val before = repository.get(LibraryGraph)
+    // Puts back the app's library that open() put a test's own in place of.
+    private var libraryBack: () -> Unit = {}
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val lantern = song("Music/Harbour Glass/03 Paper Lantern.mp3", artist = "Kit Calloway", album = "Harbour Glass", albumArtist = "Kit Calloway", genre = "Ambient", year = 2019, id = 41)
@@ -80,7 +80,7 @@ class EditTagsUiTest {
 
     @After
     fun putBack() {
-        repository.set(LibraryGraph, before)
+        libraryBack()
         scope.cancel()
     }
 
@@ -302,7 +302,8 @@ class EditTagsUiTest {
             override fun stamp(): String? = "1"
             override val changes = emptyFlow<Unit>()
         }
-        repository.set(LibraryGraph, LibraryRepository(source, flowOf(Settings()), scope))
+        val before = LibraryGraph.putRepository(LibraryRepository(source, flowOf(Settings()), scope))
+        libraryBack = { LibraryGraph.putRepository(before) }
         Secure.putString(compose.activity.contentResolver, "enabled_notification_listeners", ComponentName(compose.activity, NowPlayingListener::class.java).flattenToString())
         compose.runOnUiThread { compose.activity.enableEdgeToEdge() }
         compose.setContent {

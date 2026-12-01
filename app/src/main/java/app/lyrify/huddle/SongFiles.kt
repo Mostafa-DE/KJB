@@ -378,9 +378,6 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
 
     fun has(record: Int): Boolean = lock.withLock { if (keep) here[record] else record in held }
 
-    /** Whether [record] is one the player waits for. */
-    fun wants(record: Int): Boolean = lock.withLock { record in wanted }
-
     /** Whether a window has room for [record]: from where the player reads, [window] on. A file kept has room for all. */
     fun fits(record: Int): Boolean = keep || lock.withLock { record in cursor until cursor + window }
 
@@ -416,6 +413,36 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
         } catch (_: IOException) {
             // The next run fetches these records again.
         }
+    }
+
+    /**
+     * The last record of one fetch from [first] (one GET): [first] alone when the player waits for it, else on over the
+     * records not here (with room in a window) to the end of its part; while a player reads it, [READ_RUN] records at most,
+     * so a record it comes to wait for never waits behind a whole part's GET (camp-sync-audit.md 1).
+     */
+    fun runEnd(first: Int): Int = lock.withLock {
+        if (first in wanted) return first
+        val partEnd = minOf(records, (first / FileSeal.PART_RECORDS + 1) * FileSeal.PART_RECORDS) - 1
+        val end = if (readers > 0) minOf(partEnd, first + READ_RUN - 1) else partEnd
+        var last = first
+        while (last < end && !has(last + 1) && fits(last + 1)) last++
+        last
+    }
+
+    /**
+     * Whether [records] are here, and the first: a Camp song not playing yet plays from them without waiting (C). Till then
+     * the fetch takes the first record (its header) and then those, as long as no player reads it (one that does leads).
+     */
+    fun readyAt(records: IntRange): Boolean = lock.withLock {
+        if (readers == 0 && cursor != records.first) {
+            cursor = records.first
+            moved.update { it + 1 }
+        }
+        if (!has(0) && 0 !in wanted) {
+            wanted.addFirst(0)
+            moved.update { it + 1 }
+        }
+        has(0) && records.all(::has)
     }
 
     /** The record to fetch next: one the player waits for, then from where it reads on (and, for a file kept, the rest). */
@@ -512,9 +539,26 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
     companion object {
         /** A window's records: 4 MiB, the full disk's small cache. */
         const val WINDOW_RECORDS: Int = 64
+
+        /** The most records one fetch takes while a player reads the file: 256 KiB. */
+        private const val READ_RUN = 4
         private const val MAP = ".got"
     }
 }
+
+/**
+ * The records a song of [records] records, [lengthMs] long, needs here to play from [fromMs] without waiting: from the one
+ * before its place (by its share of the length; tags, a cover and a variable bit rate move it a little) to
+ * [READY_AHEAD_MS] on. All of them for a length not known.
+ */
+fun campRecords(fromMs: Long, lengthMs: Long, records: Int): IntRange {
+    if (lengthMs <= 0 || records <= 0) return 0 until records
+    fun at(ms: Long) = (ms.coerceIn(0, lengthMs).toDouble() / lengthMs * records).toInt().coerceIn(0, records - 1)
+    return (at(fromMs) - 1).coerceAtLeast(0)..at(fromMs + READY_AHEAD_MS)
+}
+
+/** A Camp song coming in plays this far on from where it comes in without waiting. */
+const val READY_AHEAD_MS: Long = 10_000
 
 /**
  * A song file this phone sent ([path], its audio [hash]): its id and end on the server, its owner id and key (dropped
@@ -1120,11 +1164,7 @@ class SongFiles(
                 continue
             }
             val part = first / FileSeal.PART_RECORDS
-            var last = first
-            if (!arrival.wants(first)) {
-                val end = minOf(arrival.records, (part + 1) * FileSeal.PART_RECORDS) - 1
-                while (last < end && !arrival.has(last + 1) && arrival.fits(last + 1)) last++
-            }
+            val last = arrival.runEnd(first)
             val from = FileSeal.offset(first)
             val to = FileSeal.offset(last) + FileSeal.length(file.size, last) + FileSeal.SEALED_RECORD_BYTES - FileSeal.RECORD_BYTES - 1
             val answer = range(links.urls[part], from, to) ?: return Pulled.RETRY.also { arrival.keepMap() }
@@ -1314,6 +1354,17 @@ class SongFiles(
         return SongRef(path)
     }
 
+    /**
+     * A song saved, or one only streaming (a full disk: its window starts where the player reads), as soon as it plays at
+     * all ([playable]); one arriving once its records from just before [fromMs] to [READY_AHEAD_MS] on are here
+     * ([campRecords]), fetched from there first meanwhile.
+     */
+    override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean {
+        val arrival = _incoming.value.values.firstNotNullOfOrNull { entry -> arrivals[entry.fileId]?.takeIf { entry.file.hash == hash && entry.stage != FileStage.SAVED } }
+            ?: return playable(hash) != null
+        return arrival.readyAt(campRecords(fromMs, lengthMs, arrival.records))
+    }
+
     /** The Camp moved past the song of [hash]: a full disk's window lets it go, acknowledged once every record came. */
     override fun played(hash: String) {
         streams.entries.filter { it.value.first.hash == hash }.forEach { (fileId, stream) ->
@@ -1384,6 +1435,16 @@ class SongFiles(
 
     private suspend fun stage(fileId: String, stage: FileStage) {
         change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(stage = stage) else it }) }
+    }
+
+    /** The book's song files received set to [incoming], written as a download's change writes them: for tests. */
+    internal suspend fun putIncoming(incoming: List<IncomingFile>) {
+        checkNotNull(change { it.copy(incoming = incoming) }) { "song files: the book was not written" }
+    }
+
+    /** A full disk's Camp songs ([streaming]) set to [streams], as a fetch sets them: for tests. */
+    internal fun putStreaming(streams: Map<String, String>) {
+        _streaming.value = streams
     }
 
     /** The book; empty while it cannot be read (fx17). */
