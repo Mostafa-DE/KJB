@@ -126,7 +126,7 @@ fun campRejoin(view: CampView): Boolean = view.away == StepOut.OWN && (view.phas
 
 /** The pill under the Camp's title: live for the host, with how many listen; else where this phone is with the Camp. */
 sealed interface CampSync {
-    /** The host's: "Live · 3 in Camp", the host counted ([count]); "Live · with Aya" for one guest ([with]). */
+    /** The host's: "Live · 3 in Camp", the host counted ([count]); "Live · with Auk" for one guest ([with]). */
     data class Live(val count: Int, val with: String? = null) : CampSync
 
     data object InSync : CampSync
@@ -327,7 +327,7 @@ fun campSeek(state: Message.CampState, serverNow: Long, fromMs: Long, toMs: Long
 fun campAsks(view: CampView, source: QueueSource): Boolean = campPlayer(view) && source.kind != SourceKind.CAMP
 
 /**
- * Who is in [view]'s Camp with this phone, by their key in [campFaces] (a friend's id for a friend): the player's "Aya is
+ * Who is in [view]'s Camp with this phone, by their key in [campFaces] (a friend's id for a friend): the player's "Auk is
  * playing this too" and the faces on its cover leave them out, as they are in the Camp already (fx5). None out of one.
  */
 fun campMemberIds(view: CampView, huddle: HuddleState): Set<String> = when (view.phase) {
@@ -943,7 +943,7 @@ internal fun CampBandCard(kicker: String, title: String, line: String, modifier:
 // Once, anywhere
 
 /**
- * The Camp in the app, once (the shell, AppShell.kt): what it says once as messages ("Kit is hosting now", "Aya added
+ * The Camp in the app, once (the shell, AppShell.kt): what it says once as messages ("Kit is hosting now", "Auk added
  * Paper Lantern"), the Camp ending, the host's answer to a member asking to skip, the sheet for a song tapped in a Camp
  * ([CampPickSheet]), and Delete mine or Keep both for another version of a Camp song once the host's copy is here.
  */

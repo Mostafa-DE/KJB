@@ -121,7 +121,7 @@ class CampPlayerLayoutTest {
 
     private val toasts = ToastState()
 
-    private val names = listOf("Aya", "Omar", "Lina", "Jude", "Tala", "Sami")
+    private val names = listOf("Auk", "Ouzel", "Linnet", "Junco", "Tern", "Skua")
 
     /** The host's faces: you, then [guests] members. */
     private fun faces(guests: Int) = listOf(CampFace("Wren", "s-wren", you = true, host = true, away = false)) +
@@ -129,9 +129,9 @@ class CampPlayerLayoutTest {
 
     private val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
 
-    private val friend = Friend("f-aya", "Aya", "o-aya", "i-aya", "ok", "ik", "j-aya", addedAt = 1, self = "s-aya", level = 2)
+    private val friend = Friend("f-auk", "Auk", "o-auk", "i-auk", "ok", "ik", "j-auk", addedAt = 1, self = "s-auk", level = 2)
 
-    private val state = Message.CampState("s1", 0, "camp-1", 1, 1_000, 0, true, lantern, "h-lantern", members = listOf(CampMember("Aya", CampMemberState.LISTENING, "s-aya")))
+    private val state = Message.CampState("s1", 0, "camp-1", 1, 1_000, 0, true, lantern, "h-lantern", members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk")))
     private val hosting = CampView(CampPhase.HOSTING, "camp-1", null, "Wren", state, ownQueue = true)
     private val member = CampView(CampPhase.LISTENING, "camp-1", "f-kit", "Kit", state)
 
@@ -208,7 +208,7 @@ class CampPlayerLayoutTest {
                 val (width, guests) = shown
                 key(shown) {
                     Box(Modifier.width(width)) {
-                        CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(guests + 1, "Aya".takeIf { guests == 1 }), who, "", faces(guests), onClose = {}, onSettings = {}, onMembers = {})
+                        CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(guests + 1, "Auk".takeIf { guests == 1 }), who, "", faces(guests), onClose = {}, onSettings = {}, onMembers = {})
                     }
                 }
             }
@@ -231,7 +231,7 @@ class CampPlayerLayoutTest {
         compose.setContent {
             Shell(1f) {
                 Box(Modifier.width(360.dp)) {
-                    CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(2, "Aya"), compose.activity.getString(R.string.camp_control_you), "", faces(1), onClose = {}, onSettings = {}, onMembers = { opened++ })
+                    CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(2, "Auk"), compose.activity.getString(R.string.camp_control_you), "", faces(1), onClose = {}, onSettings = {}, onMembers = { opened++ })
                 }
             }
         }
@@ -240,7 +240,7 @@ class CampPlayerLayoutTest {
         assertEquals(Role.Button, node.config.getOrNull(SemanticsProperties.Role))
         assertEquals(compose.activity.getString(R.string.camp_members_see), node.config.getOrNull(SemanticsActions.OnClick)?.label)
         // TalkBack still hears the names.
-        assertTrue("Aya" in node.config[SemanticsProperties.ContentDescription].joinToString())
+        assertTrue("Auk" in node.config[SemanticsProperties.ContentDescription].joinToString())
         // One 28 dp face, still 48 dp to touch both ways.
         val density = compose.activity.resources.displayMetrics.density
         val touch = node.touchBoundsInRoot
@@ -259,10 +259,10 @@ class CampPlayerLayoutTest {
     fun whoIsInTheCampListsEveryoneTheHostFirstEachWithWhereTheyAreInPlainWords() {
         val people = listOf(
             CampFace("Kit", "f-kit", you = false, host = true, away = false),
-            CampFace("Aya", "f-aya", you = false, host = false, away = true),
+            CampFace("Auk", "f-auk", you = false, host = false, away = true),
             CampFace("Wren", "s-wren", you = true, host = false, away = false),
             CampFace("Moss", "s-moss", you = false, host = false, away = false),
-            CampFace("Lina", "s-lina", you = false, host = false, away = false, getting = true),
+            CampFace("Linnet", "s-linnet", you = false, host = false, away = false, getting = true),
         )
         compose.setContent { Shell(1f) { CampMembersSheet(people, getting = true, onDismiss = {}) } }
         val activity = compose.activity
@@ -272,7 +272,7 @@ class CampPlayerLayoutTest {
         val listening = activity.getString(R.string.camp_listening)
         // Getting the song: yours as this phone knows it, a member's as the host lists them.
         val getting = activity.getString(R.string.camp_getting_song)
-        val rows = listOf("Kit" to "$host · $listening", "Aya" to activity.getString(R.string.camp_away), "Wren" to "$you · $getting", "Moss" to listening, "Lina" to getting)
+        val rows = listOf("Kit" to "$host · $listening", "Auk" to activity.getString(R.string.camp_away), "Wren" to "$you · $getting", "Moss" to listening, "Linnet" to getting)
         val tops = rows.map { (name, line) ->
             compose.onNodeWithText(line, useUnmergedTree = true).assertExists()
             // Each row is one thing to TalkBack: the name, then where they are.
@@ -285,20 +285,20 @@ class CampPlayerLayoutTest {
 
     @Test
     fun whoIsInTheCampOpensOnTheHostsPhoneAndAMembersFromTheAppsCamp() {
-        val members = listOf(CampMember("Aya", CampMemberState.LISTENING, "s-aya"), CampMember("Moss", CampMemberState.STEPPED_OUT, "s-moss"))
+        val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Moss", CampMemberState.STEPPED_OUT, "s-moss"))
         val activity = compose.activity
         camp(hosting.copy(state = state.copy(members = members)))
         compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.Members) {} } }
         compose.waitForIdle()
         compose.onNodeWithText(activity.getString(R.string.camp_members)).assertExists()
-        compose.onNode(hasText("Aya") and hasText(activity.getString(R.string.camp_listening))).assertExists()
+        compose.onNode(hasText("Auk") and hasText(activity.getString(R.string.camp_listening))).assertExists()
         compose.onNode(hasText("Moss") and hasText(activity.getString(R.string.camp_away))).assertExists()
         // You host: your row says so.
         compose.onNodeWithText("${activity.getString(R.string.camp_host)} · ${activity.getString(R.string.camp_you)} · ${activity.getString(R.string.camp_listening)}", useUnmergedTree = true).assertExists()
         // A member's phone: Kit hosts; a host gone quiet ("Waiting for Kit") shows away.
         camp(member.copy(state = state.copy(members = members), waiting = true))
         compose.onNode(hasText("Kit") and hasText("${activity.getString(R.string.camp_host)} · ${activity.getString(R.string.camp_away)}")).assertExists()
-        compose.onNode(hasText("Aya") and hasText(activity.getString(R.string.camp_listening))).assertExists()
+        compose.onNode(hasText("Auk") and hasText(activity.getString(R.string.camp_listening))).assertExists()
     }
 
     @Test
@@ -551,15 +551,15 @@ class CampPlayerLayoutTest {
         var started: Pair<Set<String>, CampSettings>? = null
         compose.setContent {
             Shell(1f) {
-                StartCampSheet(listOf(kit, friend, moss), emptyList(), "Paper Lantern", CampSettings(membersKeep = false), "f-aya", onDismiss = {}) { ids, rules -> started = ids to rules }
+                StartCampSheet(listOf(kit, friend, moss), emptyList(), "Paper Lantern", CampSettings(membersKeep = false), "f-auk", onDismiss = {}) { ids, rules -> started = ids to rules }
             }
         }
         val activity = compose.activity
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_invite))).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(activity.getString(R.string.camp_invite_count, 2)).assertExists()
         compose.onNode(hasText(activity.getString(R.string.camp_start)) and hasClickAction()).performClick()
-        // Aya and the host; "Friends can keep the songs" off, as the host last chose (fx14).
-        compose.runOnIdle { assertEquals(setOf("f-aya") to CampSettings(membersKeep = false), started) }
+        // Auk and the host; "Friends can keep the songs" off, as the host last chose (fx14).
+        compose.runOnIdle { assertEquals(setOf("f-auk") to CampSettings(membersKeep = false), started) }
     }
 
     @Test

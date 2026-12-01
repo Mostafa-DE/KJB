@@ -120,9 +120,9 @@ class HuddleScreenTest {
     fun `Send to a friend lists the one you sent to last first, then the rest by the name you see`() {
         val rook = friend("f1", "rook")
         val juniper = friend("f2", "Juniper", lastSentAt = 10)
-        val wren = friend("f3", "Zed", rename = "Wren", lastSentAt = 20)
-        val ash = friend("f4", "Ash")
-        assertEquals(listOf(wren, juniper, ash, rook), sendOrder(listOf(rook, juniper, wren, ash)))
+        val wren = friend("f3", "Zeffle", rename = "Wren", lastSentAt = 20)
+        val avocet = friend("f4", "Avocet")
+        assertEquals(listOf(wren, juniper, avocet, rook), sendOrder(listOf(rook, juniper, wren, avocet)))
     }
 
     @Test
@@ -130,7 +130,7 @@ class HuddleScreenTest {
         val now = 10_000_000L
         val state = HuddleState(
             friends = listOf(
-                friend("f1", "Wren"), friend("f2", "Juniper"), friend("f3", "Rook"), friend("f4", "Ash"), friend("f5", "Moss"), friend("f6", "Birch"),
+                friend("f1", "Wren"), friend("f2", "Juniper"), friend("f3", "Rook"), friend("f4", "Avocet"), friend("f5", "Moss"), friend("f6", "Birch"),
                 friend("f7", "Fern"), friend("f8", "Sorrel"), friend("f9", "Larch"),
             ),
             plays = listOf(
@@ -158,7 +158,7 @@ class HuddleScreenTest {
         val now = 10_000_000L
         val other = CardSong("Low Tide", "Odile Marsh", null, 200_000)
         val state = HuddleState(
-            friends = listOf(friend("f1", "Wren"), friend("f2", "Juniper"), friend("f3", "Rook"), friend("f4", "Ash")),
+            friends = listOf(friend("f1", "Wren"), friend("f2", "Juniper"), friend("f3", "Rook"), friend("f4", "Avocet")),
             plays = listOf(FriendPlay("f3", now - 30_000, lantern)),
             live = mapOf(
                 "f2" to told(bell, NowState.PLAYING, now - 20_000),
@@ -328,7 +328,7 @@ class HuddleScreenTest {
         assertEquals(HuddleLive(joined = false), huddleLive(HuddleState(), now))
         val wren = friend("f1", "Wren", rename = "Wrennie")
         val state = HuddleState(
-            name = "Kai",
+            name = "Kea",
             friends = listOf(wren, friend("f2", "Juniper"), friend("f3", "Rook")),
             live = mapOf(
                 "f1" to told(lantern, NowState.PLAYING, now - 60_000),
@@ -339,7 +339,7 @@ class HuddleScreenTest {
         assertEquals(HuddleLive(joined = true, playing = listOf("Juniper", "Wrennie")), huddleLive(state, now))
         assertEquals(HuddleLive(joined = true), huddleLive(state, now + 900_000))
         // A now from someone no longer a friend counts for nothing.
-        assertEquals(HuddleLive(joined = true), huddleLive(HuddleState(name = "Kai", live = mapOf("f9" to told(lantern, NowState.PLAYING, now - 60_000))), now))
+        assertEquals(HuddleLive(joined = true), huddleLive(HuddleState(name = "Kea", live = mapOf("f9" to told(lantern, NowState.PLAYING, now - 60_000))), now))
     }
 
     @Test
@@ -638,12 +638,12 @@ class HuddleScreenTest {
     fun `a song sent with Send the song file too on says which friends get it without the file, from the player and from Send back`() {
         // The trace's addendum (fx8): from the player the switch shows for any friend on 4.2, and a friend before it got
         // the card alone under the same "Sent to <name>".
-        val aya = friend("f1", "Aya")
-        val omar = friend("f2", "Omar").copy(level = 2)
-        assertTrue(withoutFile(aya, sendsFile = true))
-        assertFalse(withoutFile(omar, sendsFile = true))
-        assertFalse("the switch off, or an album, a playlist or a song too big: no file was to go", withoutFile(aya, sendsFile = false))
-        // The sheet: the switch's choice for one song not too big, shown or not (Send back to Aya alone hides it); her row
+        val auk = friend("f1", "Auk")
+        val ouzel = friend("f2", "Ouzel").copy(level = 2)
+        assertTrue(withoutFile(auk, sendsFile = true))
+        assertFalse(withoutFile(ouzel, sendsFile = true))
+        assertFalse("the switch off, or an album, a playlist or a song too big: no file was to go", withoutFile(auk, sendsFile = false))
+        // The sheet: the switch's choice for one song not too big, shown or not (Send back to Auk alone hides it); her row
         // says she needs KJB 4.2 before the tap, and the toast says the card went without the file.
         val sheet = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("internal fun SendToFriendSheet(").substringBefore("internal fun ReceivedHost(")
         assertTrue(sheet.contains("val sendsFile = kind == CardKind.SONG && songs.size == 1 && !tooBig && settings.huddle.sendFile"))
@@ -658,7 +658,7 @@ class HuddleScreenTest {
     @Test
     fun `a song's own file on its way or saved says so on its card's chip, one that cannot come says why, and only a card alone is Not in your library`() {
         val mine = song("Music/Kit Calloway/Paper Lantern.mp3", title = "Paper Lantern", artist = "Kit Calloway")
-        // The owner's r5: Aya's card said Not in your library while its file came (fx8).
+        // The owner's r5: a friend's card said Not in your library while its file came (fx8).
         for (stage in listOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED, FileStage.HELD)) assertEquals(stage.name, Have.COMING, haveOf(Match.Missing, null, stage))
         for (stage in listOf(FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM)) assertEquals(stage.name, Have.LOST, haveOf(Match.Missing, null, stage))
         // Before the library is matched, its file still says.
