@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertArrayEquals
@@ -550,15 +552,18 @@ class CardsTest {
         // Every tag, hash and name at its longest, in a script of 4 bytes a character.
         val long = "\uD834\uDD1E".repeat(Messages.TEXT_MAX / 2)
         val longest = CardSong(long, long, long, Long.MAX_VALUE)
+        // Each song with who added it and their favourite (4.3).
         val full = camp.copy(
-            song = longest, hash = "x".repeat(128), fileId = "Zm9vYmFyYmF6cXV4MTIzNA",
-            next = List(20) { CampSong(longest, "x".repeat(128)) },
-            members = List(9) { CampMember("\uD834\uDD1E".repeat(Invites.NAME_MAX / 2), CampMemberState.STEPPED_OUT, self = "AAECAwQFBgcICQoLDA0ODw") },
+            song = longest, hash = "x".repeat(128), fileId = "Zm9vYmFyYmF6cXV4MTIzNA", by = "AAECAwQFBgcICQoLDA0ODw", favourite = true,
+            next = List(20) { CampSong(longest, "x".repeat(128), by = "AAECAwQFBgcICQoLDA0ODw", favourite = true) },
+            // Each getting the song too (cm1, 4.3).
+            members = List(9) { CampMember("\uD834\uDD1E".repeat(Invites.NAME_MAX / 2), CampMemberState.STEPPED_OUT, self = "AAECAwQFBgcICQoLDA0ODw", getting = true) },
         )
         val plain = Messages.encode(full)
         assertEquals(8_000, plain.size)
-        assertTrue(Messages.decode(plain) is Message.CampState)
-        // 4.3's reactions never push it over: the 12 at most, each with its sender, leave such a state exactly as it was.
+        assertEquals(full.members, (Messages.decode(plain) as Message.CampState).members)
+        // 4.3's reactions never push it over: beside who added each song, their favourite and each member getting it, the 12
+        // at most, each with its sender, leave such a state exactly as it was.
         val reactions = List(Messages.CAMP_REACTIONS_MAX) { CampReaction("cmVhY3Qtb25lLTEyMzQ1N${"%c".format('A' + it)}", "🤘", Long.MAX_VALUE, self = "AAECAwQFBgcICQoLDA0ODw") }
         assertArrayEquals(plain, Messages.encode(full.copy(reactions = reactions)))
         // huddle-server keeps a camp message of 8 KiB at most (limits.ts dataBytes.camp), counted sealed.
@@ -710,6 +715,69 @@ class CardsTest {
         assertEquals(emptyList<CampReaction>(), read.reactions)
         // With room, they ride.
         assertEquals(riding, (Messages.decode(Messages.encode(camp.copy(reactions = riding))) as Message.CampState).reactions)
+    }
+
+    @Test
+    fun `a Camp queue's songs tell who added each and whether one of their favourites, and a member's add tells theirs (4_3)`() {
+        val kit = "AAECAwQFBgcICQoLDA0ODw"
+        val juniper = "EBESExQVFhcYGRobHB0eHw"
+        val state = camp.copy(by = kit, favourite = true, next = listOf(CampSong(bell, "h2", by = juniper), CampSong(lantern, "h3", by = kit, favourite = true), CampSong(bell, "h4")))
+        assertEquals(state, Messages.decode(Messages.encode(state)))
+        val add = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.ADD, song = bell, hash = "h4", favourite = true)
+        assertEquals(add, Messages.decode(Messages.encode(add)))
+        // Who added is who they are; anything else reads as not known, and a favourite only as true.
+        val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","o":3,"r":1000,"p":0,"b":true,"s":{"t":"Paper Lantern","d":1},"h":"h1""""
+        val odd = Messages.decode(boxed(head + ""","w":"short","f":"yes","n":[{"s":{"t":"Brass Bell","d":1},"h":"h2","w":5,"f":1}]}}""")) as Message.CampState
+        assertNull(odd.by)
+        assertFalse(odd.favourite)
+        assertEquals(listOf(CampSong(CardSong("Brass Bell", null, null, 1), "h2")), odd.next)
+        // Only an add tells a favourite: the extras its type takes.
+        assertEquals(
+            Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.JOIN),
+            Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"signal","q":{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"join","f":true}}""")),
+        )
+    }
+
+    @Test
+    fun `a KJB 4_2_0 reads a 4_3 Camp state and add as it did, passing over who added each song (4_3)`() {
+        // KJB 4.2.0 reads a state's, a next song's and an add's own keys only (v4.2.0 Cards.kt:337-367, 350-354 and 383)
+        // and passes over any other (its own CardsTest:596, 616 and 623). Who added and their favourite are new keys
+        // beside those, "w" and "f"; without them the message is the one a 4.2 phone sends, read the same.
+        val kit = "AAECAwQFBgcICQoLDA0ODw"
+        val state = camp.copy(by = kit, favourite = true, next = listOf(CampSong(bell, "h2", by = kit, favourite = true), CampSong(lantern, "h3", by = kit)))
+        val add = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.ADD, song = bell, hash = "h2", favourite = true)
+        fun sent(message: Message): JsonObject = Messages.encode(message).let { box -> Json.parseToJsonElement(box.copyOfRange(0, box.indexOf(0x80.toByte())).decodeToString()) as JsonObject }
+        val q = sent(state)["q"] as JsonObject
+        assertEquals(setOf("w", "f"), q.keys - setOf("c", "o", "r", "p", "b", "s", "h", "g", "n", "y", "d", "u", "k", "m", "z"))
+        assertEquals(listOf(setOf("w", "f"), setOf("w")), (q["n"] as JsonArray).map { (it as JsonObject).keys - setOf("s", "h") })
+        assertEquals(setOf("f"), (sent(add)["q"] as JsonObject).keys - setOf("c", "y", "s", "h"))
+        // What 4.2.0 reads of them: the same state and add, with no one who added.
+        val plain = JsonObject(sent(state) + ("q" to JsonObject(q - "w" - "f" + ("n" to JsonArray((q["n"] as JsonArray).map { JsonObject(it as JsonObject - "w" - "f") })))))
+        assertEquals(state.copy(by = null, favourite = false, next = state.next.map { it.copy(by = null, favourite = false) }), Messages.decode(boxed(plain.toString())))
+        assertEquals(add.copy(favourite = false), Messages.decode(boxed(JsonObject(sent(add) + ("q" to JsonObject(sent(add)["q"] as JsonObject - "f"))).toString())))
+    }
+
+    @Test
+    fun `a member getting the song says so in the Camp's state, which a KJB 4_2 reads as the member it was (cm1)`() {
+        val members = listOf(CampMember("Juniper", CampMemberState.LISTENING, getting = true), CampMember("Rook", CampMemberState.STEPPED_OUT))
+        val encoded = Messages.encode(camp.copy(members = members))
+        assertEquals(members, (Messages.decode(encoded) as Message.CampState).members)
+        // A member's reader takes its name, state and who and passes over a field it does not know ("later"): the member and
+        // the state stay. KJB 4.2.0's reader is these lines but for "o" (git v4.2.0, Cards.kt:361-365), so it reads a member
+        // getting the song as the member it was.
+        val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":"""
+        val older = Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","o":3,"r":1000,"p":0,"b":true,"m":[{"n":"Juniper","e":"listening","o":true,"later":[1]},{"n":"Rook","e":"stepped_out"}]}}""")) as Message.CampState
+        assertEquals(listOf(CampMember("Juniper", CampMemberState.LISTENING, getting = true), CampMember("Rook", CampMemberState.STEPPED_OUT)), older.members)
+        assertEquals("a field of a newer KJB in a member is passed over", 2, older.members.size)
+    }
+
+    @Test
+    fun `a member's here goes with the song it is getting or none, and only in its Camp (cm1)`() {
+        for (here in listOf(Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.HERE), Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.HERE, hash = "audio-mp3:" + "a1".repeat(32)))) {
+            assertEquals(here, Messages.decode(Messages.encode(here)))
+        }
+        val head = """{"v":1,"i":"m1","t":1,"k":"signal","q":"""
+        assertNull("a here without its Camp", Messages.decode(boxed(head + """{"y":"here"}}""")))
     }
 
     // A song file's synced lyrics (4.3). Made-up lines only.

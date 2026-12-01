@@ -79,6 +79,19 @@ class CampTest {
         assertNull(state(positionMs = 190_000).rebased(SERVER + 900_000).song)
     }
 
+    @Test
+    fun `a state moved on names who added the song playing then, as its next song told it (4_3)`() {
+        val told = state(positionMs = 190_000, next = listOf(CampSong(bell, "h-bell", by = "s-kit", favourite = true), CampSong(ferry, "h-ferry"))).copy(by = "s-wren")
+        assertEquals("still the first song", "s-wren", told.rebased(SERVER + 1_000).by)
+        val moved = told.rebased(SERVER + 12_000)
+        assertEquals("s-kit", moved.by)
+        assertTrue(moved.favourite)
+        val last = told.rebased(SERVER + 12_000 + 187_000)
+        assertEquals(ferry, last.song)
+        assertNull("a song no one is known to have added", last.by)
+        assertFalse(last.favourite)
+    }
+
     // The clock
 
     /** A clock sample at [atMs] of the phone's monotonic clock: [rttMs] there and back, [upMs] of it on the way there. */
@@ -619,8 +632,11 @@ class CampTest {
     private fun friendOf(name: String, level: Int = 2) =
         Friend("f-$name", name, "o-$name", "i-$name", "ok", "ik", "j-$name", addedAt = 1, self = "s-$name", level = level)
 
-    /** Phones that are each other's friends, at level 2 unless named in [old] (1) or [newer] (3, KJB 4.3); [phoneOffsetMs] apart on their monotonic clocks. */
-    private inner class Net(private val scope: TestScope, names: List<String>, old: Set<String> = emptySet(), newer: Set<String> = emptySet()) {
+    /**
+     * Phones that are each other's friends, at level 2 unless named in [old] (1) or [v43] (KJB 4.3, [Messages.LEVEL]); a
+     * phone not on 4.3 never sends a HERE (cm1), as KJB 4.2.0 has none. [phoneOffsetMs] apart on their monotonic clocks.
+     */
+    private inner class Net(private val scope: TestScope, names: List<String>, old: Set<String> = emptySet(), v43: Set<String> = emptySet()) {
         val sent = mutableListOf<Sent>()
 
         /** Each phone's last answer to "Keep this Camp's songs on your phone?" (Keep unless set). */
@@ -629,13 +645,14 @@ class CampTest {
         /** How long the phones slept: their clocks since boot and the server's ran on while their monotonic ones stood. */
         var asleepMs = 0L
         val phones: Map<String, Phone> = names.withIndex().associate { (i, name) ->
-            val me = HuddleState(name = name, self = "s-$name", friends = names.filter { it != name }.map { friendOf(it, if (it in old) 1 else if (it in newer) Messages.LYRICS_LEVEL else 2) })
+            val me = HuddleState(name = name, self = "s-$name", friends = names.filter { it != name }.map { friendOf(it, if (it in old) 1 else if (it in v43) Messages.LEVEL else 2) })
             val ticks = { (scope.currentTime + i * 7_000_000L) * 1_000_000 }
             val files = FakeFiles()
             val boot = { scope.currentTime + asleepMs }
             lateinit var link: FakeLink
             // Clock samples are taken on the clock since boot (SystemClock.elapsedRealtimeNanos), as the Camp reads them.
             link = FakeLink({ me }, { boot() * 1_000_000 }, { SERVER + scope.currentTime + asleepMs }) { friendId, wake, message ->
+                if (name !in v43 && (message as? Message.CampSignal)?.type == CampSignalType.HERE) return@FakeLink
                 val to = friendId.removePrefix("f-")
                 sent += Sent(name, to, wake, message)
                 scope.launch { phones.getValue(to).let { phone -> if (phone.link.online) phone.camp.received(phone.state.friends.first { it.id == "f-$name" }, message) } }
@@ -664,8 +681,8 @@ class CampTest {
     private val playing = CampNow(lantern, "h-lantern", 60_000, true, listOf(CampSong(bell, "h-bell"), CampSong(ferry, "h-ferry")))
 
     /** Wren hosts for [members] (each joined), Kit and Aya listen; the clock samples taken. */
-    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "aya"), settings: CampSettings = CampSettings(), newer: Set<String> = emptySet()): Net {
-        val net = Net(this, listOf("wren") + members + listOfNotNull("rook".takeIf { "rook" !in members }), newer = newer)
+    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "aya"), settings: CampSettings = CampSettings(), v43: Set<String> = emptySet()): Net {
+        val net = Net(this, listOf("wren") + members + listOfNotNull("rook".takeIf { "rook" !in members }), v43 = v43)
         net["wren"].player.now = playing
         net["wren"].player.mine = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy, "h-ferry" to SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))
         members.forEach { net[it].player.mine = mapOf("h-bell" to bellCopy) }
@@ -1614,14 +1631,150 @@ class CampTest {
         net["wren"].player.mine = mapOf("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
         assertTrue(kit.camp.add(tinRoof))
         runCurrent()
-        // By the song's hash (a handed-over timeline's rows) and by the host's own copy (its own queue's rows), whatever
-        // tags the member's copy has.
-        assertEquals(mapOf("h-tin" to "kit", "/storage/emulated/0/Music/Mine/Tin Roof.mp3" to "kit"), net["wren"].view.addedBy)
+        // By the song's hash and by the host's own copy (its own queue's rows), whatever tags the member's copy has: Kit's.
+        val added = CampSong(ferry, "h-tin", by = "s-kit")
+        assertEquals(mapOf("h-tin" to added, "/storage/emulated/0/Music/Mine/Tin Roof.mp3" to added), net["wren"].view.addedBy)
         net["wren"].camp.end()
         runCurrent()
         net["wren"].player.now = playing
         assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
-        assertEquals(emptyMap<String, String>(), net["wren"].view.addedBy)
+        assertEquals(emptyMap<String, CampSong>(), net["wren"].view.addedBy)
+    }
+
+    @Test
+    fun `the host's state names who added each song, the host its own with its favourites, a member theirs as their add told (4_3)`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
+        val host = net["wren"]
+        val kit = net["kit"]
+        // The host's own queue: each song the host's, a favourite of its own as its player tells, from the first state on.
+        assertEquals("s-wren", net.states("kit").first().by)
+        host.player.now = playing.copy(favourite = true, next = listOf(CampSong(bell, "h-bell", favourite = true), CampSong(ferry, "h-ferry")))
+        host.camp.changed()
+        advanceTimeBy(200)
+        val own = net.states("kit").last()
+        assertEquals("s-wren", own.by)
+        assertTrue(own.favourite)
+        assertEquals(listOf(CampSong(bell, "h-bell", "s-wren", true), CampSong(ferry, "h-ferry", "s-wren")), own.next)
+        // Kit adds one of their favourites: their add tells it, and the host's state names Kit, whatever the host thinks of it.
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin", favourite = true))
+        host.player.mine = host.player.mine + ("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
+        assertTrue(kit.camp.add(tinRoof))
+        runCurrent()
+        assertTrue((net.signals(CampSignalType.ADD, to = "wren").single().message as Message.CampSignal).favourite)
+        host.player.now = host.player.now!!.copy(next = listOf(CampSong(tin, "h-tin")) + host.player.now!!.next)
+        host.camp.changed()
+        advanceTimeBy(200)
+        assertEquals(listOf(CampSong(tin, "h-tin", "s-kit", true), CampSong(bell, "h-bell", "s-wren", true), CampSong(ferry, "h-ferry", "s-wren")), net.states("kit").last().next)
+        assertEquals(net.states("kit").last().next, kit.view.state!!.next)
+    }
+
+    @Test
+    fun `a member's add of the song playing leaves it the host's, theirs stays theirs once played, one taken out before it played is theirs no more (4_3)`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
+        val host = net["wren"]
+        val kit = net["kit"]
+        suspend fun sent(now: CampNow): Message.CampState {
+            host.player.now = now
+            host.camp.changed()
+            advanceTimeBy(200)
+            return net.states("kit").last()
+        }
+        val lanternTheirs = SongRef("/storage/emulated/0/Music/Paper Lantern.mp3")
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        kit.player.songs = mapOf(
+            lanternTheirs.path to CampSong(lantern, "h-lantern", favourite = true),
+            tinRoof.path to CampSong(tin, "h-tin", favourite = true),
+            copper.path to CampSong(ferry, "h-copper", favourite = true),
+        )
+        host.player.mine = host.player.mine + ("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3")) + ("h-copper" to SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3"))
+        // Kit adds Paper Lantern, playing on the host: Play next leaves it where it is, so it stays the host's.
+        assertTrue(kit.camp.add(lanternTheirs))
+        runCurrent()
+        val lanternState = sent(playing)
+        assertEquals("s-wren" to false, lanternState.by to lanternState.favourite)
+        // Tin Roof, Kit's, plays, then the song after it; back to it with Previous, it is still Kit's.
+        assertTrue(kit.camp.add(tinRoof))
+        runCurrent()
+        assertEquals(CampSong(tin, "h-tin", "s-kit", true), sent(playing.copy(next = listOf(CampSong(tin, "h-tin")) + playing.next)).next.first())
+        sent(CampNow(tin, "h-tin", 0, true, playing.next))
+        sent(CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry"))))
+        assertEquals("s-kit", sent(CampNow(tin, "h-tin", 0, true, playing.next)).by)
+        // Copper Moon, Kit's, taken out before it played, then added by the host itself: the host's.
+        assertTrue(kit.camp.add(copper))
+        runCurrent()
+        assertEquals("s-kit", sent(CampNow(tin, "h-tin", 0, true, listOf(CampSong(ferry, "h-copper")) + playing.next)).next.first().by)
+        sent(CampNow(tin, "h-tin", 0, true, playing.next))
+        assertEquals(CampSong(ferry, "h-copper", "s-wren"), sent(CampNow(tin, "h-tin", 0, true, playing.next + CampSong(ferry, "h-copper"))).next.last())
+        assertEquals("the host's queue rows say the same", setOf("h-tin", "/storage/emulated/0/Music/Mine/Tin Roof.mp3"), host.view.addedBy.keys)
+    }
+
+    @Test
+    fun `a member's add the host waits a file for keeps who added it and their heart (4_3)`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
+        val host = net["wren"]
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        val hostCopper = SongRef("/storage/emulated/0/Music/Camp/Copper Moon.mp3")
+        net["kit"].player.songs = mapOf(copper.path to CampSong(ferry, "h-copper", favourite = true))
+        assertTrue(net["kit"].camp.add(copper))
+        runCurrent()
+        assertTrue(host.player.playedNext.isEmpty())
+        // The file Kit sent arrives: Play next, and the host's state names Kit with their heart.
+        host.files.here["h-copper"] = hostCopper
+        advanceTimeBy(2_000)
+        assertEquals(listOf(hostCopper), host.player.playedNext)
+        host.player.now = playing.copy(next = listOf(CampSong(ferry, "h-copper")) + playing.next)
+        host.camp.changed()
+        advanceTimeBy(200)
+        assertEquals(CampSong(ferry, "h-copper", "s-kit", true), net.states("kit").last().next.first())
+    }
+
+    @Test
+    fun `a member's Next shows the next song's adder and their heart at once (4_3)`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin", favourite = true))
+        net["wren"].player.mine = net["wren"].player.mine + ("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
+        assertTrue(kit.camp.add(tinRoof))
+        runCurrent()
+        net["wren"].player.now = playing.copy(next = listOf(CampSong(tin, "h-tin")) + playing.next)
+        net["wren"].camp.changed()
+        advanceTimeBy(200)
+        kit.camp.control(CampAction.NEXT)
+        val shown = kit.view.state!!
+        assertEquals(Triple("h-tin", "s-kit", true), Triple(shown.hash, shown.by, shown.favourite))
+    }
+
+    @Test
+    fun `a new host's timeline keeps who added each song, its own additions its own, a member's theirs, and a skip takes it along (4_3)`() = runTest {
+        val net = camped(members = listOf("kit", "juniper"), settings = CampSettings(membersAdd = true))
+        net["wren"].camp.leave(handTo = "f-kit")
+        advanceTimeBy(200)
+        val kit = net["kit"]
+        assertEquals("the old host's songs stay the old host's", listOf("s-wren", "s-wren"), net.states("juniper").last().next.map { it.by })
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(lantern, "h-tin", favourite = true))
+        net["juniper"].player.songs = mapOf(copper.path to CampSong(ferry, "h-copper", favourite = true))
+        kit.player.mine = kit.player.mine + ("h-copper" to SongRef("/storage/emulated/0/Music/Copper Moon.mp3"))
+        assertTrue(kit.camp.add(tinRoof))
+        assertTrue(net["juniper"].camp.add(copper))
+        advanceTimeBy(200)
+        assertEquals(
+            listOf(CampSong(lantern, "h-tin", "s-kit", true), CampSong(ferry, "h-copper", "s-juniper", true), CampSong(bell, "h-bell", "s-wren"), CampSong(ferry, "h-ferry", "s-wren")),
+            net.states("juniper").last().next,
+        )
+        kit.camp.control(CampAction.NEXT)
+        advanceTimeBy(200)
+        val skipped = net.states("juniper").last()
+        assertEquals("h-tin", skipped.hash)
+        assertEquals("s-kit", skipped.by)
+        assertTrue(skipped.favourite)
     }
 
     @Test
@@ -1696,7 +1849,7 @@ class CampTest {
 
     @Test
     fun `a reaction floats on your own screen at once, before any answer, and none waits for a screen that opens later`() = runTest {
-        val net = camped(listOf("kit", "juniper"), newer = setOf("wren", "kit", "juniper"))
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
         val kit = net["kit"]
         kit.link.online = false
         assertTrue(kit.camp.react("🔥"))
@@ -1714,7 +1867,7 @@ class CampTest {
 
     @Test
     fun `a reaction goes through the host to every member at level 3 with who sent it, and never to a member on 4_2`() = runTest {
-        val net = camped(members = listOf("kit", "juniper", "rook"), newer = setOf("wren", "kit", "juniper"))
+        val net = camped(members = listOf("kit", "juniper", "rook"), v43 = setOf("wren", "kit", "juniper"))
         val (wren, kit, juniper, rook) = listOf("wren", "kit", "juniper", "rook").map { net[it] }
         assertTrue(kit.camp.react("❤️"))
         assertTrue(wren.camp.react("🤘"))
@@ -1743,7 +1896,7 @@ class CampTest {
 
     @Test
     fun `a member whose host is on 4_2 sends no reaction, and sees only their own`() = runTest {
-        val net = camped(listOf("kit", "juniper"), newer = setOf("kit", "juniper"))
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("kit", "juniper"))
         assertTrue(net["kit"].camp.react("👏"))
         advanceTimeBy(1_500)
         runCurrent()
@@ -1755,7 +1908,7 @@ class CampTest {
 
     @Test
     fun `a phone sends 5 reactions a second at most, one more each fifth of a second after, and a tap past that shows nothing`() = runTest {
-        val net = camped(listOf("kit", "juniper"), newer = setOf("wren", "kit", "juniper"))
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
         val kit = net["kit"]
         repeat(5) { assertTrue(kit.camp.react("👏")) }
         assertFalse(kit.camp.react("👏"))
@@ -1772,7 +1925,7 @@ class CampTest {
 
     @Test
     fun `reactions go at most once a second each way, each send with those of the last 2 seconds`() = runTest {
-        val net = camped(listOf("kit", "juniper"), newer = setOf("wren", "kit", "juniper"))
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
         val kit = net["kit"]
         val start = net.sent.size
         val states = net.states("juniper").size
@@ -1786,7 +1939,9 @@ class CampTest {
         assertTrue("${reacts.size}", reacts.size in 3..4)
         assertTrue(reacts.all { it.reactions.size <= 8 })
         assertEquals(12, reacts.flatMap { it.reactions }.map { it.id }.toSet().size)
-        val relayed = net.states("juniper").size - states
+        // The states bringing new ones: other states go too (cm1's members getting the song), with the same ones riding.
+        val carried = HashSet<String>()
+        val relayed = net.states("juniper").drop(states).count { state -> state.reactions.map { it.id }.filter(carried::add).isNotEmpty() }
         assertTrue("$relayed", relayed in 3..4)
         advanceTimeBy(2_000)
         runCurrent()
@@ -1796,7 +1951,7 @@ class CampTest {
 
     @Test
     fun `on arrival a reaction over 5 s old, one seen already, your own, and a sender's past 5 at once are dropped`() = runTest {
-        val net = camped(listOf("kit", "juniper"), newer = setOf("wren", "kit", "juniper"))
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
         val kit = net["kit"]
         val now = kit.camp.serverNow()!!
         fun reaction(n: Int, agoMs: Long, self: String = "s-juniper", at: Long = now) = CampReaction("cmVhY3Qtb25lLTEyMzQ1N${'A' + n}", "🔥", at - agoMs, self)
@@ -1834,7 +1989,7 @@ class CampTest {
 
     @Test
     fun `tapping on for 20 minutes, each mailbox gets well under the server's Camp messages an hour, and reactions still come`() = runTest {
-        val net = camped(listOf("kit", "juniper"), newer = setOf("wren", "kit", "juniper"))
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
         val start = net.sent.size
         repeat(20 * 60 * 5) {
             net["kit"].camp.react("🔥")
@@ -1856,7 +2011,7 @@ class CampTest {
     @Test
     fun `a member's send of 2 seconds' taps counts each on its own time on arrival, so 10 taps 200 ms apart all float`() = runTest {
         // Grok's review: the limit took a send as one instant, kept 5 of its 10 and never showed the others.
-        val net = camped(listOf("kit"), newer = setOf("wren", "kit"))
+        val net = camped(listOf("kit"), v43 = setOf("wren", "kit"))
         val wren = net["wren"]
         val hostNow = wren.camp.serverNow()!!
         val taps = List(10) { CampReaction("cmVhY3Qtc2l4LTEyMzQ1N${'A' + it}", "👏", hostNow - 2_000 + it * 200L) }
@@ -1868,7 +2023,7 @@ class CampTest {
     @Test
     fun `End's last state stays the Camp's last, and a tap while it is on its way sends no newer state`() = runTest {
         // Grok's review: a reaction's state could go out after End's, the Camp live again in it.
-        val net = camped(listOf("kit"), newer = setOf("wren", "kit"))
+        val net = camped(listOf("kit"), v43 = setOf("wren", "kit"))
         val wren = net["wren"]
         wren.link.slowMs = 500
         backgroundScope.launch { wren.camp.end() }
@@ -1885,7 +2040,7 @@ class CampTest {
     @Test
     fun `a reaction's state while the host's player waits for its song's data carries the timeline, never the stalled place`() = runTest {
         // A reaction is no change of the host's (sy2, audit issue 7): its state goes as a heartbeat's does.
-        val net = camped(listOf("kit"), newer = setOf("wren", "kit"))
+        val net = camped(listOf("kit"), v43 = setOf("wren", "kit"))
         val wren = net["wren"]
         wren.player.now = playing
         wren.camp.changed()
@@ -1905,7 +2060,7 @@ class CampTest {
     @Test
     fun `a reaction's state still reading the player when End comes is dropped, never laid on the next Camp, and End's state keeps no reactions`() = runTest {
         // Grok's round 2: the reaction's send was no longer the Camp's to stop, and wrote the old Camp's place on the next one.
-        val net = camped(listOf("kit"), newer = setOf("wren", "kit"))
+        val net = camped(listOf("kit"), v43 = setOf("wren", "kit"))
         val wren = net["wren"]
         wren.player.hashMs = 500
         assertTrue(wren.camp.react("🔥"))
@@ -1928,7 +2083,7 @@ class CampTest {
     fun `a seek while a reaction's state reads the player still goes as the host's change, never the place before it`() = runTest {
         // Grok's round 2: the reaction's state took the seek's change as its own and sent the place before it; the seek's
         // state then sent that place on as the timeline, while the player buffered.
-        val net = camped(listOf("kit"), newer = setOf("wren", "kit"))
+        val net = camped(listOf("kit"), v43 = setOf("wren", "kit"))
         val wren = net["wren"]
         wren.player.now = playing
         wren.camp.changed()
@@ -2128,6 +2283,146 @@ class CampTest {
         kit.camp.control(CampAction.PREVIOUS)
         assertEquals(before, kit.view.state)
         assertEquals(2, net.signals(CampSignalType.CONTROL, to = "wren").size)
+    }
+
+    // Who is in the Camp (cm1)
+
+    /** [name] as the host's last state lists them. */
+    private fun Net.listed(name: String): CampMember = this["wren"].view.state!!.members.single { it.name == name }
+
+    /** The HEREs [from] sent. */
+    private fun Net.heres(from: String): List<Message.CampSignal> = sent.filter { it.from == from }.mapNotNull { (it.message as? Message.CampSignal)?.takeIf { signal -> signal.type == CampSignalType.HERE } }
+
+    @Test
+    fun `a 4_3 member tells a 4_3 host it is here at once and every 30 s, with the song it is getting, and never a host on 4_2_0`() = runTest {
+        val net = camped(listOf("kit"), v43 = setOf("wren", "kit"))
+        wait(92_000)
+        // At its first second in the Camp, then 30, 60 and 90 s on; Kit lacks the lantern playing, and gets it.
+        val heres = net.heres("kit")
+        assertEquals(4, heres.size)
+        assertTrue(heres.all { it.hash == "h-lantern" && it.campId == camp(net) })
+        // A host on KJB 4.2.0 could not open a HERE, and would hold back what Kit sends after it: it gets none.
+        val older = camped(listOf("kit"), v43 = setOf("kit"))
+        wait(92_000)
+        assertTrue(older.heres("kit").isEmpty())
+        assertEquals(CampMember("kit", CampMemberState.LISTENING, "s-kit"), older.listed("kit"))
+    }
+
+    @Test
+    fun `a 4_3 member gone quiet shows away to everyone after 90 s, stays in the Camp, and is back once heard from`() = runTest {
+        val net = camped(listOf("aya", "kit"), v43 = setOf("wren", "aya", "kit"))
+        val kit = net["kit"]
+        // Kit's phone dies without Leave: nothing comes from it, nothing reaches it.
+        kit.link.online = false
+        wait(55_000)
+        assertEquals(CampMemberState.LISTENING, net.listed("kit").state)
+        wait(38_000)
+        assertEquals(CampMemberState.STEPPED_OUT, net.listed("kit").state)
+        assertFalse("away, not getting the song", net.listed("kit").getting)
+        assertEquals(CampMemberState.STEPPED_OUT, net.states("aya").last().members.single { it.name == "kit" }.state)
+        assertEquals(CampMemberState.LISTENING, net.listed("aya").state)
+        // Never taken out: still in the Camp, in its place, and the host's End or hand-over still counts them.
+        assertEquals(listOf("aya", "kit"), net["wren"].view.state!!.members.map { it.name })
+        assertEquals(CampPhase.HOSTING, net["wren"].view.phase)
+        // Back: its next HERE (within 30 s) lists it listening again, on every phone.
+        kit.link.online = true
+        wait(32_000)
+        assertEquals(CampMemberState.LISTENING, net.listed("kit").state)
+        assertEquals(CampMemberState.LISTENING, net.states("aya").last().members.single { it.name == "kit" }.state)
+        // A member stepped out of their own stays stepped out once heard from again (Kit: Aya, first in line, would host).
+        kit.camp.stepOut(StepOut.OWN)
+        runCurrent()
+        kit.link.online = false
+        wait(95_000)
+        kit.link.online = true
+        wait(32_000)
+        assertEquals(CampMemberState.STEPPED_OUT, net.listed("kit").state)
+        assertEquals(CampPhase.STEPPED_OUT, kit.view.phase)
+        assertEquals(CampMemberState.LISTENING, net.listed("aya").state)
+    }
+
+    @Test
+    fun `a member on KJB 4_2_0, who sends no HERE, is never shown away for being quiet`() = runTest {
+        val net = camped(listOf("kit"), v43 = setOf("wren"))
+        wait(5 * 60_000)
+        assertEquals(CampMemberState.LISTENING, net.listed("kit").state)
+        assertTrue(net.heres("kit").isEmpty())
+    }
+
+    @Test
+    fun `a listener shown away for being quiet when the Camp is handed over is listening again on the new host once heard (Grok review)`() = runTest {
+        val net = camped(listOf("aya", "kit"), v43 = setOf("wren", "aya", "kit"))
+        val kit = net["kit"]
+        kit.link.online = false
+        wait(93_000)
+        assertEquals(CampMemberState.STEPPED_OUT, net.listed("kit").state)
+        // Wren hands the Camp to Aya, whose list starts from Wren's last state: Kit away.
+        assertTrue(net["wren"].camp.leave("f-aya"))
+        runCurrent()
+        assertEquals(CampPhase.HOSTING, net["aya"].view.phase)
+        kit.link.online = true
+        wait(35_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertEquals(CampMemberState.LISTENING, net["aya"].view.state!!.members.single { it.name == "kit" }.state)
+    }
+
+    @Test
+    fun `a host sends no state a second while a member gets the song its own queue just played past (Grok review)`() = runTest {
+        val net = Net(this, listOf("wren", "kit"), v43 = setOf("wren", "kit"))
+        val wren = net["wren"]
+        // Two seconds before the lantern's end; the host's player reports it on past its length until it moves on.
+        wren.player.now = playing.copy(positionMs = lantern.durationMs - 2_000)
+        wren.player.mine = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        assertTrue(wren.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        // Kit has neither song: it gets the lantern, then the bell.
+        assertTrue(net["kit"].camp.join(camp(net)))
+        wait(3_000)
+        val before = net.states("kit").size
+        wait(8_000)
+        assertTrue("${net.states("kit").size - before} states in 8 s", net.states("kit").size - before <= 1)
+    }
+
+    @Test
+    fun `a member getting the song shows so on every phone until it is here, telling the host at once but at most every 10 s a member`() = runTest {
+        val net = camped(listOf("kit", "aya"), v43 = setOf("wren", "kit", "aya"))
+        wait(2_000)
+        // Both lack the lantern playing.
+        assertTrue(net.listed("kit").getting)
+        assertTrue(net.listed("aya").getting)
+        assertTrue(net.states("kit").last().members.single { it.name == "aya" }.getting)
+        // The lantern arrives on Kit's phone: listening, without waiting for its 30 s (20 s at most, two members).
+        net["kit"].files.here["h-lantern"] = lanternCopy
+        wait(22_000)
+        assertFalse(net.listed("kit").getting)
+        assertTrue(net.listed("aya").getting)
+        assertFalse(net.states("aya").last().members.single { it.name == "kit" }.getting)
+        // A song that comes and goes each second says so at most every 20 s: all the members' HEREs stay under 360 an hour.
+        val before = net.heres("kit").size
+        repeat(60) { second ->
+            if (second % 2 == 0) net["kit"].files.here.remove("h-lantern") else net["kit"].files.here["h-lantern"] = lanternCopy
+            wait(1_000)
+        }
+        assertTrue("${net.heres("kit").size - before} HEREs in a minute", net.heres("kit").size - before <= 4)
+    }
+
+    @Test
+    fun `nine 4_3 members, their songs coming and going, keep the host's mailbox under 600 signals an hour, and one gone quiet still shows away (Grok review)`() = runTest {
+        val members = listOf("kit", "rook", "juniper", "bramble", "fennel", "quill", "sable", "thistle", "moss")
+        val net = camped(members, v43 = members.toSet() + "wren")
+        wait(10_000)
+        val before = net.sent.count { it.to == "wren" && it.message is Message.CampSignal }
+        repeat(3_600) { second ->
+            members.forEach { if (second % 2 == 0) net[it].files.here.remove("h-lantern") else net[it].files.here["h-lantern"] = lanternCopy }
+            wait(1_000)
+        }
+        val signals = net.sent.count { it.to == "wren" && it.message is Message.CampSignal } - before
+        assertTrue("$signals signals into the host's mailbox in an hour", signals < 600)
+        // Moss's phone dies: away within three of its HEREs, all the same.
+        net["moss"].link.online = false
+        wait(5 * 60_000)
+        assertEquals(CampMemberState.STEPPED_OUT, net.listed("moss").state)
+        assertEquals(CampMemberState.LISTENING, net.listed("kit").state)
     }
 
     private companion object {

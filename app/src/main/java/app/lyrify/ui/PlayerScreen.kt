@@ -732,7 +732,7 @@ fun PlayerView() {
                     .statusBarsPadding()
                     .navigationBarsPadding(),
             ) {
-                if (inCamp) CampHeader(campView, onClose = close, onSettings = { campSheet = CampSheet.Settings }) else PlayerTopBar(ui, shownTitle(ui, settings.library), lyricsShare, tone = makesTone(book), cut = cutsSong(ui.song, book), onClose = close, onRoute = route, onCamp = if (startsCamp) ({ campSheet = CampSheet.Start() }) else null)
+                if (inCamp) CampHeader(campView, onClose = close, onSettings = { campSheet = CampSheet.Settings }, onMembers = { campSheet = CampSheet.Members }) else PlayerTopBar(ui, shownTitle(ui, settings.library), lyricsShare, tone = makesTone(book), cut = cutsSong(ui.song, book), onClose = close, onRoute = route, onCamp = if (startsCamp) ({ campSheet = CampSheet.Start() }) else null)
                 CampBars()
                 Column(Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 4.dp)) {
                     // In a Camp, its reactions float up from the song's details over the cover (CampScreen.kt).

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -80,7 +81,9 @@ import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
+import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.rebased
+import app.lyrify.library.LibraryGraph
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
@@ -125,6 +128,10 @@ sealed interface CampSheet {
 
     @Serializable @SerialName("end")
     data object End : CampSheet
+
+    /** Who's in the Camp, from the header's faces (cm1). */
+    @Serializable @SerialName("members")
+    data object Members : CampSheet
 }
 
 /** A [CampSheet] in the saved state: its JSON; one this version cannot read again is no sheet. */
@@ -242,6 +249,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             val read = settings ?: return
             val matcher = rememberCardMatcher()
             val now by rememberNow()
+            val favourites by remember(context) { LibraryGraph.favourites(context) }.songs.collectAsStateWithLifecycle(initialValue = emptyList())
             val shown = ui
             val own = campTap(view) == CampTap.PLAYER && shown != null
             // The host's own queue leads the Camp: its rows, each with its handle, a tap that plays it now and Take out, in the
@@ -253,11 +261,12 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 reorder.shown(queue).drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1).mapIndexed { at, item ->
                     val song = shown.library?.song(item.song.path)
                     val card = song?.let(Messages::song) ?: CardSong(item.song.path.substringAfterLast('/'), null, null, 0)
-                    CampQueueRow(card, view.addedBy[item.song.path] ?: stringResource(R.string.camp_you), now = at == 0, song, item)
+                    // A member's addition as their add told it; any other song is this host's own, a favourite as its Favourites say.
+                    campQueueRow(view.addedBy[item.song.path] ?: CampSong(card, "", huddle.self, favourites.any { it.path == item.song.path }), view, huddle, now = at == 0, song, item)
                 }
             } else {
-                view.state?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty()) }) + state.next }.orEmpty().mapIndexed { at, next ->
-                    CampQueueRow(next.song, view.addedBy[next.hash], now = at == 0, (matcher?.match(next.song) as? Match.Found)?.song)
+                view.state?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty(), state.by, state.favourite) }) + state.next }.orEmpty().mapIndexed { at, next ->
+                    campQueueRow(next, view, huddle, now = at == 0, (matcher?.match(next.song) as? Match.Found)?.song)
                 }
             }
             // Each row acts on its own song, found by its uid in the queue as it is.
@@ -343,6 +352,11 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             },
             onDismiss = close,
         )
+        CampSheet.Members -> {
+            val now by rememberNow()
+            val playing = view.state?.let { state -> campPlace(state, camp.serverNow() ?: now)?.hash }
+            CampMembersSheet(campFaces(view, huddle), getting = campMissing(view, playing, camp.files), onDismiss = close)
+        }
     }
 }
 
@@ -508,17 +522,30 @@ internal fun CampSettingsSheet(
 }
 
 /**
- * A row of the Camp queue: its [song], who added it ([by], when this phone knows), playing [now], this library's copy
- * ([local], for its cover), and on the host's own queue its [item] there.
+ * A row of the Camp queue: its [song], who added it ([by] by name, or [you]; neither when this phone does not know), one of
+ * their [favourite]s, playing [now], this library's copy ([local], for its cover), and on the host's own queue its [item]
+ * there.
  */
-data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, val local: Song?, val item: QueueItem? = null)
+data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, val local: Song?, val item: QueueItem? = null, val you: Boolean = false, val favourite: Boolean = false)
+
+/**
+ * [song]'s row in [view]'s Camp queue on this phone ([huddle]): who added it ([CampSong.by]) is you, a friend by the name
+ * you call them, else a member by the host's name for them, as the Camp's faces ([campFaces]); none when not known (a KJB
+ * 4.2 host's state, or one who left and is not your friend), and then no heart either.
+ */
+fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boolean, local: Song?, item: QueueItem? = null): CampQueueRow {
+    val you = song.by != null && song.by == huddle.self
+    val by = song.by?.takeUnless { you }?.let { self -> huddle.friends.firstOrNull { it.self == self }?.shownName ?: view.state?.members?.firstOrNull { it.self == self }?.name }
+    return CampQueueRow(song.song, by, now, local, item, you, favourite = song.favourite && (you || by != null))
+}
 
 /**
  * The Camp queue (flow 8): shared by everyone ([text] says who controls it), the song playing first with the bars, each
- * with who added it. On the host's own queue each row is a queue's row (v4.3): the next songs start with their [handle],
- * which moves a song through [reorder] under the song playing (TalkBack's Move up and Move down, [onMove]), a tap plays
- * it now ([onPlay]) and the X takes it out ([onOut]), each on its own song whatever order a drag shows; the title and the
- * line one line each. Add a song while this phone may add ([onAdd]).
+ * with who added it after its artist, on one line, and a heart when it is one of their favourites (v4.3). On the host's
+ * own queue each row is a queue's row (v4.3): the next songs start with their [handle], which moves a song through
+ * [reorder] under the song playing (TalkBack's Move up and Move down, [onMove]), a tap plays it now ([onPlay]) and the X
+ * takes it out ([onOut]), each on its own song whatever order a drag shows; the title one line too. Add a song while this
+ * phone may add ([onAdd]).
  */
 @Composable
 internal fun CampQueueSheet(
@@ -550,7 +577,7 @@ internal fun CampQueueSheet(
         rows.forEachIndexed { at, row ->
             // Keyed by the song in the host's queue, so a held row keeps its handle's drag as it passes others.
             key(row.item?.uid ?: at) {
-                val line = listOfNotNull(row.by?.let { stringResource(R.string.camp_added_by, it) }, row.song.artist).joinToString(" · ")
+                val added = if (row.you) stringResource(R.string.camp_added_by_you) else row.by?.let { stringResource(R.string.camp_added_by, it) }
                 val item = row.item
                 val held = item != null && reorder?.held == item.uid
                 val lift = animateFloatAsState(if (held) 1f else 0f, motion(Motion.press, reduced), label = "camp lift")
@@ -608,7 +635,26 @@ internal fun CampQueueSheet(
                         }
                         Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                             Text(row.song.title, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface, maxLines = lines, overflow = TextOverflow.Ellipsis)
-                            if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = lines, overflow = TextOverflow.Ellipsis)
+                            // One line whatever the title: a long artist is cut first, so who added it and their heart stay in sight.
+                            if (row.song.artist != null || added != null) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    row.song.artist?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)) }
+                                    if (added != null) {
+                                        // As wide as its words and heart, so the artist gets the rest; a name too long for the line is cut, never the heart.
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.width(IntrinsicSize.Max)) {
+                                            Text(if (row.song.artist != null) "· $added" else added, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                            if (row.favourite) {
+                                                Icon(
+                                                    painterResource(R.drawable.ic_favorite_fill),
+                                                    if (row.you) stringResource(R.string.camp_in_your_favourites) else stringResource(R.string.camp_in_favourites, row.by.orEmpty()),
+                                                    tint = LocalBrandColors.current.highlight,
+                                                    modifier = Modifier.size(14.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     if (item != null && !row.now) onOut?.let { out -> ChromeIconButton(R.drawable.ic_close, resources.getString(R.string.camp_take_out, row.song.title), { out(item) }, glass = false) }
@@ -668,6 +714,46 @@ internal fun LeaveCampSheet(heirs: List<Friend>, onHand: (Friend) -> Unit, onEnd
         }
         LyrifyButton(stringResource(R.string.camp_end_all), onClick = onEnd, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.DESTRUCTIVE, icon = R.drawable.ic_stop_circle)
         LyrifyButton(stringResource(R.string.remove_cancel), onClick = onDismiss, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.GHOST)
+    }
+}
+
+/**
+ * Who's in the Camp (cm1, the owner's 4.3 ask), from the header's faces: everyone in it ([faces], [campFaces]), the host
+ * first, then the members the longest present first, each with their face and, in plain words, where they are: away
+ * (their own Pause or music, or not heard from for a while), getting the song (yours as this phone knows it, [getting];
+ * a member's as the host lists them), or listening. Names wrap, never cut; TalkBack reads each row as one.
+ */
+@Composable
+internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onDismiss: () -> Unit) {
+    LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
+        Text(stringResource(R.string.camp_members), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp).semantics { heading() })
+        faces.forEach { face ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.heightIn(min = 56.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+            ) {
+                FriendFace(face.name, if (face.you) OwnFaceColor else friendColor(face.key), 40.dp, ring = if (face.away) FaceRing.AWAY else FaceRing.LIVE, gap = LocalChromeColors.current.sheet)
+                Column(Modifier.weight(1f)) {
+                    Text(face.name, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        listOfNotNull(
+                            stringResource(R.string.camp_host).takeIf { face.host },
+                            stringResource(R.string.camp_you).takeIf { face.you },
+                            stringResource(
+                                when {
+                                    face.away -> R.string.camp_away
+                                    face.getting || face.you && getting -> R.string.camp_getting_song
+                                    else -> R.string.camp_listening
+                                },
+                            ),
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 }
 

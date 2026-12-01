@@ -27,9 +27,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -150,7 +152,7 @@ class CampPlayerLayoutTest {
             Shell(scale) {
                 key(shown) {
                     Box(Modifier.width(360.dp).testTag(BAND)) {
-                        CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(guests + 1), compose.activity.getString(R.string.camp_control_you), "", faces(guests), onClose = {}, onSettings = {})
+                        CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(guests + 1), compose.activity.getString(R.string.camp_control_you), "", faces(guests), onClose = {}, onSettings = {}, onMembers = {})
                     }
                 }
             }
@@ -175,7 +177,7 @@ class CampPlayerLayoutTest {
         compose.setContent {
             Shell(1.5f) {
                 Box(Modifier.width(360.dp)) {
-                    CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(7), compose.activity.getString(R.string.camp_control_you), "", faces(6), onClose = {}, onSettings = {})
+                    CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(7), compose.activity.getString(R.string.camp_control_you), "", faces(6), onClose = {}, onSettings = {}, onMembers = {})
                 }
             }
         }
@@ -201,7 +203,7 @@ class CampPlayerLayoutTest {
                 val (width, guests) = shown
                 key(shown) {
                     Box(Modifier.width(width)) {
-                        CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(guests + 1, "Aya".takeIf { guests == 1 }), who, "", faces(guests), onClose = {}, onSettings = {})
+                        CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(guests + 1, "Aya".takeIf { guests == 1 }), who, "", faces(guests), onClose = {}, onSettings = {}, onMembers = {})
                     }
                 }
             }
@@ -218,6 +220,83 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun theFacesOpenWhoIsInTheCampByATapOrTalkBackAnd48DpToTouch() {
+        // The owner's 4.3 ask (cm1): the faces were only a sign, with nothing to open.
+        var opened = 0
+        compose.setContent {
+            Shell(1f) {
+                Box(Modifier.width(360.dp)) {
+                    CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(2, "Aya"), compose.activity.getString(R.string.camp_control_you), "", faces(1), onClose = {}, onSettings = {}, onMembers = { opened++ })
+                }
+            }
+        }
+        val faces = compose.onNodeWithTag(CAMP_FACES_TAG)
+        val node = faces.fetchSemanticsNode()
+        assertEquals(Role.Button, node.config.getOrNull(SemanticsProperties.Role))
+        assertEquals(compose.activity.getString(R.string.camp_members_see), node.config.getOrNull(SemanticsActions.OnClick)?.label)
+        // TalkBack still hears the names.
+        assertTrue("Aya" in node.config[SemanticsProperties.ContentDescription].joinToString())
+        // One 28 dp face, still 48 dp to touch both ways.
+        val density = compose.activity.resources.displayMetrics.density
+        val touch = node.touchBoundsInRoot
+        assertTrue("the faces are ${touch.width / density} by ${touch.height / density} dp to touch", touch.width >= 48 * density - 0.5f && touch.height >= 48 * density - 0.5f)
+        faces.performClick()
+        faces.performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(2, opened)
+        // Just under the drawn faces, inside the 48 dp to touch, a tap opens it too (Grok review: the row is clipped round).
+        val shown = faces.getBoundsInRoot()
+        compose.onRoot().performTouchInput { click(Offset(((shown.left + shown.right) / 2).toPx(), (shown.bottom + 6.dp).toPx())) }
+        compose.waitForIdle()
+        assertEquals(3, opened)
+    }
+
+    @Test
+    fun whoIsInTheCampListsEveryoneTheHostFirstEachWithWhereTheyAreInPlainWords() {
+        val people = listOf(
+            CampFace("Kit", "f-kit", you = false, host = true, away = false),
+            CampFace("Aya", "f-aya", you = false, host = false, away = true),
+            CampFace("Wren", "s-wren", you = true, host = false, away = false),
+            CampFace("Moss", "s-moss", you = false, host = false, away = false),
+            CampFace("Lina", "s-lina", you = false, host = false, away = false, getting = true),
+        )
+        compose.setContent { Shell(1f) { CampMembersSheet(people, getting = true, onDismiss = {}) } }
+        val activity = compose.activity
+        compose.onNodeWithText(activity.getString(R.string.camp_members)).assertExists()
+        val host = activity.getString(R.string.camp_host)
+        val you = activity.getString(R.string.camp_you)
+        val listening = activity.getString(R.string.camp_listening)
+        // Getting the song: yours as this phone knows it, a member's as the host lists them.
+        val getting = activity.getString(R.string.camp_getting_song)
+        val rows = listOf("Kit" to "$host · $listening", "Aya" to activity.getString(R.string.camp_away), "Wren" to "$you · $getting", "Moss" to listening, "Lina" to getting)
+        val tops = rows.map { (name, line) ->
+            compose.onNodeWithText(line, useUnmergedTree = true).assertExists()
+            // Each row is one thing to TalkBack: the name, then where they are.
+            val row = compose.onNode(hasText(name) and hasText(line))
+            row.assertExists()
+            row.getBoundsInRoot().top
+        }
+        assertEquals("the host first, then the members in the Camp's order", tops.sorted(), tops)
+    }
+
+    @Test
+    fun whoIsInTheCampOpensOnTheHostsPhoneAndAMembersFromTheAppsCamp() {
+        val members = listOf(CampMember("Aya", CampMemberState.LISTENING, "s-aya"), CampMember("Moss", CampMemberState.STEPPED_OUT, "s-moss"))
+        val activity = compose.activity
+        camp(hosting.copy(state = state.copy(members = members)))
+        compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.Members) {} } }
+        compose.waitForIdle()
+        compose.onNodeWithText(activity.getString(R.string.camp_members)).assertExists()
+        compose.onNode(hasText("Aya") and hasText(activity.getString(R.string.camp_listening))).assertExists()
+        compose.onNode(hasText("Moss") and hasText(activity.getString(R.string.camp_away))).assertExists()
+        // You host: your row says so.
+        compose.onNodeWithText("${activity.getString(R.string.camp_host)} · ${activity.getString(R.string.camp_you)} · ${activity.getString(R.string.camp_listening)}", useUnmergedTree = true).assertExists()
+        // A member's phone: Kit hosts; a host gone quiet ("Waiting for Kit") shows away.
+        camp(member.copy(state = state.copy(members = members), waiting = true))
+        compose.onNode(hasText("Kit") and hasText("${activity.getString(R.string.camp_host)} · ${activity.getString(R.string.camp_away)}")).assertExists()
+        compose.onNode(hasText("Aya") and hasText(activity.getString(R.string.camp_listening))).assertExists()
+    }
+
+    @Test
     fun theCampsHeaderAndRowTakeNoMoreHeightThanThePlayersTopBarAndSecondRowSoTheCoverKeepsItsSize() {
         val ui = ui(own)
         val connection = PlayerGraph.connection(compose.activity)
@@ -226,7 +305,7 @@ class CampPlayerLayoutTest {
                 // The player's content is 312 dp wide on a 360 dp phone (24 dp each side).
                 Column(Modifier.width(312.dp)) {
                     Column(Modifier.testTag(CAMP)) {
-                        CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(7), compose.activity.getString(R.string.camp_control_you), "", faces(6), onClose = {}, onSettings = {})
+                        CampBand(compose.activity.getString(R.string.camp_yours), CampSync.Live(7), compose.activity.getString(R.string.camp_control_you), "", faces(6), onClose = {}, onSettings = {}, onMembers = {})
                         CampRow(hosting, ui, onQueue = {}, onLibrary = {}, onMore = {}, onEnd = {})
                     }
                     Box(Modifier.testTag(NORMAL)) { SecondaryRow(ui, connection, onQueue = {}, onLibrary = {}) }
@@ -599,7 +678,7 @@ class CampPlayerLayoutTest {
         compose.setContent {
             Shell(1.5f) {
                 Box(Modifier.width(360.dp)) {
-                    CampBand(compose.activity.getString(R.string.camp_with, "Kit"), CampSync.Temporary, compose.activity.getString(R.string.camp_control_host), "Kit", listOf(CampFace("Kit", "f-kit", you = false, host = true, away = false)), onClose = {}, onSettings = {})
+                    CampBand(compose.activity.getString(R.string.camp_with, "Kit"), CampSync.Temporary, compose.activity.getString(R.string.camp_control_host), "Kit", listOf(CampFace("Kit", "f-kit", you = false, host = true, away = false)), onClose = {}, onSettings = {}, onMembers = {})
                 }
             }
         }
@@ -859,6 +938,35 @@ class CampPlayerLayoutTest {
         camp(CampView())
         streaming(emptyMap())
         book(emptyList())
+    }
+
+    @Test
+    fun theCampQueueSaysWhoAddedEachSongAfterItsArtistOnOneLineWithAHeartForTheirFavourites() {
+        // v4.3 qi1, the owner on 4.2: "add info about the song from whom and is in favourite for this person".
+        val long = CardSong("Harbour Bells", "The Made-up Saltmarsh Choir and Orchestra of Very Long Names", null, 233_000)
+        val rows = listOf(
+            CampQueueRow(lantern, null, now = true, local = null, you = true, favourite = true),
+            CampQueueRow(long, "Juniper", now = false, local = null, favourite = true),
+            CampQueueRow(CardSong("Copper Sky", "Kestrel", null, 187_000), "Bramwick", now = false, local = null),
+            CampQueueRow(CardSong("Tide Bell", "Rook Ellery", null, 190_000), null, now = false, local = null),
+        )
+        compose.setContent {
+            Shell(1.5f) {
+                CampQueueSheet(rows, "", onAdd = null, onPlay = null, onOut = null, onMove = null, reorder = null, handle = { _, _, _ -> }, onDismiss = {})
+            }
+        }
+        compose.onNodeWithText("· " + compose.activity.getString(R.string.camp_added_by_you), useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_in_your_favourites), useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("· " + compose.activity.getString(R.string.camp_added_by, "Bramwick"), useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_in_favourites, "Bramwick"), useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("Rook Ellery", useUnmergedTree = true).assertExists()
+        // A long artist is cut on its one line, never who added it, and the heart after them stays in sight (360 dp, font 1.5).
+        fun layout(words: String) = mutableListOf<TextLayoutResult>().also { compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
+        assertEquals(1, layout(long.artist!!).lineCount)
+        assertTrue(layout(long.artist!!).isLineEllipsized(0))
+        assertFalse(layout("· " + compose.activity.getString(R.string.camp_added_by, "Juniper")).isLineEllipsized(0))
+        val heart = compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_in_favourites, "Juniper"), useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("the heart is ${heart.right - heart.left} wide, to ${heart.right}", heart.right - heart.left > 0.dp && heart.right <= 360.dp)
     }
 
     private fun queuePane() = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, compose.activity.getString(R.string.queue_title)))
