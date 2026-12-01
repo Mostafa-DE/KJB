@@ -39,7 +39,7 @@ class HuddleClient(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val log: (String) -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
-    /** The phone's monotonic clock in nanos, around a reading of the server's ([clock]). */
+    /** The phone's clock in nanos (KJB's: since boot, deep sleep counted), around a reading of the server's ([clock]). */
     private val ticks: () -> Long = System::nanoTime,
     private val open: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection },
 ) : HuddleServer, FileServer, Bucket {

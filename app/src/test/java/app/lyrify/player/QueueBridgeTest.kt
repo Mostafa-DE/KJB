@@ -918,6 +918,15 @@ class QueueBridgeTest {
     // A song that cannot be played
 
     @Test
+    fun `a song that fails while a live Camp's follower drives the player is neither skipped nor stopped`() {
+        // Camp sync audit, issue 8: a skip made the follower put the song back on, again and again; a stop read as the
+        // member's own Pause and stepped them out.
+        assertEquals(AfterError.Wait, afterError(next = 2, failedInARow = 1, size = 4, following = true))
+        assertEquals(AfterError.Wait, afterError(next = -1, failedInARow = 1, size = 4, following = true))
+        assertEquals(AfterError.Wait, afterError(next = 0, failedInARow = 1, size = 1, following = true))
+    }
+
+    @Test
     fun `after a song fails the player goes on with the song it would play next, wrapping under Repeat all`() {
         assertEquals(AfterError.Skip(2), afterError(next = 2, failedInARow = 1, size = 4))
         // The last song failed with Repeat all: back to the first, never a stall past the end.

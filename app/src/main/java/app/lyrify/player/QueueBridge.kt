@@ -375,21 +375,30 @@ sealed interface AfterError {
 
     /** Stop where it is, the error showing. */
     data object Stop : AfterError
+
+    /** Nothing: a live Camp's follower puts the Camp's song on again, or plays on for it (player/CampPart.kt). */
+    data object Wait : AfterError
 }
 
 /**
  * After a song failed: on to [next], the song the player would play next for its repeat mode (the first one after the
  * last under Repeat all; -1 for none), unless [failedInARow] reached the [size] of the queue: then every song failed,
- * and the player stops instead of going round for ever.
+ * and the player stops instead of going round for ever. While a live Camp's follower drives the player ([following]),
+ * nothing: a skip would only be undone by it, a stop read as the member's own Pause (camp-sync-audit.md 8).
  */
-fun afterError(next: Int, failedInARow: Int, size: Int): AfterError = if (next < 0 || failedInARow >= size) AfterError.Stop else AfterError.Skip(next)
+fun afterError(next: Int, failedInARow: Int, size: Int, following: Boolean = false): AfterError = when {
+    following -> AfterError.Wait
+    next < 0 || failedInARow >= size -> AfterError.Stop
+    else -> AfterError.Skip(next)
+}
 
-/** [afterError] done on [engine]: on to the next song from its start, or stopped where it is. */
-fun skipAfterError(engine: PlaybackEngine, next: Int, failedInARow: Int): AfterError =
-    afterError(next, failedInARow, engine.loaded.size).also { step ->
+/** [afterError] done on [engine]: on to the next song from its start, or stopped where it is, or nothing while a Camp's follower drives it. */
+fun skipAfterError(engine: PlaybackEngine, next: Int, failedInARow: Int, following: Boolean = false): AfterError =
+    afterError(next, failedInARow, engine.loaded.size, following).also { step ->
         when (step) {
             is AfterError.Skip -> engine.seek(step.index, 0)
             AfterError.Stop -> engine.setPlayWhenReady(false)
+            AfterError.Wait -> Unit
         }
     }
 
