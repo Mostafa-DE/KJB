@@ -374,8 +374,15 @@ class CampPart : ServicePart, CampPlayer {
         }
     }
 
-    override fun playNext(songs: List<SongRef>) {
-        scope?.launch { PlayerGraph.connection(service).playNext(songs) }
+    override fun playNext(songs: List<SongRef>, play: Boolean) {
+        scope?.launch {
+            val connection = PlayerGraph.connection(service)
+            connection.playNext(songs)
+            // The Camp's timeline ran out (cs1 item 12): the first of them plays now, unless the player plays something.
+            if (!play || service.playbackEngine.playWhenReady) return@launch
+            val queue = core.book.value.current ?: return@launch
+            queue.items.indexOfFirst { it.song.path == songs.first().path }.takeIf { it >= 0 }?.let { connection.jump(queue.id, it) }
+        }
     }
 
     override fun jump(ahead: Int, positionMs: Long) {

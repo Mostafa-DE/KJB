@@ -632,6 +632,11 @@ class CrossfadeEngine(
         look()
     }
 
+    override fun pauseAtQueueEnd() {
+        setPlayWhenReady(false)
+        active.pauseAtQueueEnd()
+    }
+
     override fun setPlayWhenReady(play: Boolean) {
         if (!on) {
             active.setPlayWhenReady(play)

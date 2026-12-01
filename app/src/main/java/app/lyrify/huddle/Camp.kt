@@ -637,8 +637,12 @@ interface CampPlayer {
     /** The host's player does [action] (a member's under Everyone controls, a skip the host allowed). */
     fun control(action: CampAction, positionMs: Long?)
 
-    /** The host's queue plays [songs] after the song playing and earlier additions, in their order, in one change. */
-    fun playNext(songs: List<SongRef>)
+    /**
+     * The host's queue plays [songs] after the song playing and earlier additions, in their order, in one change; with
+     * [play] (the Camp's timeline ran out, cs1 item 12), the first of them plays now from its start, unless the player
+     * plays something already.
+     */
+    fun playNext(songs: List<SongRef>, play: Boolean)
 
     /** The host's player moves [ahead] songs on in its queue, to [positionMs]: back with its Camp after its own Pause. */
     fun jump(ahead: Int, positionMs: Long)
@@ -1246,7 +1250,7 @@ class Camp(
         if (v.phase == CampPhase.HOSTING) {
             if (adding.isEmpty()) return false
             if (ownLeads()) {
-                player.playNext(adding)
+                player.playNext(adding, ranOut())
                 changed()
                 return true
             }
@@ -1790,6 +1794,9 @@ class Camp(
         v.ownQueue && v.away == null
     }
 
+    /** No song on the Camp's timeline now: its last song ended (the host's own queue's too, cs1 item 12), or none plays. */
+    private fun ranOut(): Boolean = _view.value.state?.let { state -> serverNow()?.let { campPlace(state, it) == null } } == true
+
     /** A handed-over host changes its timeline: [change] of it moved on to now, sent within [COALESCE_MS]. */
     private suspend fun timeline(change: (Message.CampState) -> Message.CampState) {
         lock.withLock {
@@ -1803,9 +1810,10 @@ class Camp(
     /**
      * [songs] after the song playing and earlier additions, in their order, on a handed-over host's timeline, in one change.
      * On a timeline that ran out (no song playing), the first plays from now and the rest follow it, as songs added to a
-     * queue that ended play (cs1 item 11).
+     * queue that ended play (cs1 item 11), on this host's player too: one away (its own Pause) is back in (cs1 item 12).
      */
     private suspend fun insert(songs: List<CampSong>) {
+        val ended = ranOut()
         val hashes = songs.mapTo(HashSet()) { it.hash }
         lock.withLock { additions += hashes }
         timeline { state ->
@@ -1817,6 +1825,7 @@ class Camp(
                 state.copy(next = (state.next.take(at) + songs + state.next.drop(at).filterNot { it.hash in hashes }).take(Messages.CAMP_NEXT_MAX))
             }
         }
+        if (ended && _view.value.away != null) rejoin()
     }
 
     /**
@@ -1868,7 +1877,7 @@ class Camp(
             // Play next leaves the song playing where it is, the host's as before.
             val playing = player?.playing()?.hash
             _view.update { view -> view.copy(addedBy = view.addedBy + songs.filter { it.first.hash != playing }.flatMap { (song, copy) -> listOf(song.hash to song, copy.path to song) }) }
-            player?.playNext(songs.map { it.second })
+            player?.playNext(songs.map { it.second }, ranOut())
             changed()
         } else {
             insert(songs.map { it.first })
@@ -2094,7 +2103,9 @@ class Camp(
                     }
                     beat = now - lastSent >= HEARTBEAT_MS
                     // A handed-over host's player, following its timeline, is held paused for everyone without a Pause of its own.
-                    val still = player == null || playerPaused || pausedAll && v.away == null
+                    // Its own queue played to its end (its state names no song): the player waits at its first song, a pause of
+                    // KJB's (cs1 item 12).
+                    val still = player == null || playerPaused || pausedAll && v.away == null || v.ownQueue && v.away == null && v.state?.song == null
                     emptySince = if (joined.isEmpty() && still) emptySince ?: boot else null
                     empty = emptySince?.let { boot - it >= EMPTY_PAUSED_MS } == true
                     if (empty) emptySince = null

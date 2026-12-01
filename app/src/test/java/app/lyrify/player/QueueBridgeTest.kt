@@ -937,6 +937,12 @@ class QueueBridgeTest {
         alone.calls.clear()
         parkAtEnd(alone, following = false)
         assertEquals(listOf("play false", "seek 0 0"), alone.calls)
+        // cs1 item 12: the pause at the queue's end is the player's own, never the user's, so a host whose queue ran out is
+        // not stepped out of its Camp; the user's own Pause still is.
+        assertEquals(PausedBy.CAMP, pausedBy(alone.pausedFor))
+        alone.setPlayWhenReady(true)
+        alone.setPlayWhenReady(false)
+        assertEquals(PausedBy.USER, pausedBy(alone.pausedFor))
     }
 
     // A song that cannot be played

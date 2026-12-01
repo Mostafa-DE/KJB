@@ -813,12 +813,14 @@ class CampTest {
             if (action == CampAction.PLAY) now = at()?.copy(playing = true)
         }
 
-        /** Each Play next as it came: one step each. */
+        /** Each Play next as it came: one step each; those asked to play now ([CampPlayer.playNext]'s play). */
         val nexts = mutableListOf<List<SongRef>>()
+        val playedNow = mutableListOf<List<SongRef>>()
 
-        override fun playNext(songs: List<SongRef>) {
+        override fun playNext(songs: List<SongRef>, play: Boolean) {
             playedNext += songs
             nexts.add(songs)
+            if (play) playedNow.add(songs)
         }
 
         override fun jump(ahead: Int, positionMs: Long) {
@@ -1227,6 +1229,77 @@ class CampTest {
         kit.camp.rejoin()
         wait(2 * Camp.EMPTY_PAUSED_MS)
         assertEquals(CampPhase.HOSTING, kit.view.phase)
+    }
+
+    @Test
+    fun `a host's own queue that ran out ends the timeline with no step out, and songs added then play on its player now (cs1 item 12)`() = runTest {
+        // Owner, 2026-12-02: the pause KJB makes at the queue's end stepped the host out, and its Add to Camp then waited for
+        // a Play.
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
+        val wren = net["wren"]
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        wren.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        assertTrue(wren.camp.add(listOf(tinRoof)))
+        runCurrent()
+        assertEquals("the timeline plays: after the song playing, as ever", emptyList<List<SongRef>>(), wren.player.playedNow)
+        wren.player.now = playing.copy(positionMs = 199_000, next = emptyList())
+        wren.camp.changed()
+        wait(3_000)
+        // Its last song played out; the player waits at its first song, paused by KJB (CampPart tells the Camp nothing).
+        wren.player.now = playing.copy(positionMs = 0, playing = false, next = emptyList())
+        wren.camp.changed()
+        wait(1_000)
+        assertNull(wren.view.away)
+        assertEquals(CampPhase.HOSTING, wren.view.phase)
+        assertNull("the timeline ran out", campPlace(wren.view.state!!, wren.camp.serverNow()!!))
+        assertTrue(wren.camp.add(listOf(tinRoof)))
+        runCurrent()
+        assertEquals(listOf(listOf(tinRoof)), wren.player.playedNow)
+        // A member's song placed on it plays now too.
+        val kit = net["kit"]
+        kit.player.songs = mapOf(copper.path to CampSong(bell, "h-copper"))
+        wren.player.mine = mapOf("h-copper" to SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3"))
+        assertTrue(kit.camp.add(listOf(copper)))
+        wait(1_000)
+        assertEquals(listOf(SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3")), wren.player.playedNow.last())
+    }
+
+    @Test
+    fun `a host's own Pause still steps it out, and songs added once the timeline ran out bring it back in, playing (cs1 item 12)`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val wren = net["wren"]
+        wren.player.now = playing.copy(positionMs = 190_000, next = emptyList())
+        wren.camp.changed()
+        wait(1_000)
+        pause(wren)
+        assertEquals("the host's own Pause, as before", StepOut.PAUSED, wren.view.away)
+        wait(15_000)
+        assertNull("the timeline ran out", campPlace(wren.view.state!!, wren.camp.serverNow()!!))
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        wren.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        assertTrue(wren.camp.add(listOf(tinRoof)))
+        wait(1_000)
+        assertNull("back in", wren.view.away)
+        assertTrue("its player follows the timeline, which plays the song", wren.view.follows)
+        assertEquals("h-tin", campPlace(wren.view.state!!, wren.camp.serverNow()!!)?.hash)
+        assertTrue("its members are told", net.signals(CampSignalType.REJOIN).any { it.from == "wren" && it.to == "kit" })
+    }
+
+    @Test
+    fun `a Camp with no one else in it ends 15 minutes after its host's own queue ran out, with no Pause of the host's (cs1 item 12)`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = playing.copy(positionMs = 195_000, next = emptyList())
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        wait(10_000)
+        host.player.now = playing.copy(positionMs = 0, playing = false, next = emptyList())
+        host.camp.changed()
+        wait(Camp.EMPTY_PAUSED_MS - 2_000)
+        assertEquals(CampPhase.HOSTING, host.view.phase)
+        wait(4_000)
+        assertEquals(CampPhase.ENDED, host.view.phase)
     }
 
     @Test

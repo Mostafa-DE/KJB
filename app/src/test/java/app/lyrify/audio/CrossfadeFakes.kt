@@ -239,6 +239,11 @@ class FakeSlot(
         playbackParameters = parameters
     }
 
+    override fun pauseAtQueueEnd() {
+        if (playWhenReady) setPlayWhenReady(false)
+        pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+    }
+
     override fun setPlayWhenReady(play: Boolean) = changing {
         calls += "play $play"
         pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST

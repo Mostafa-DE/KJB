@@ -107,6 +107,12 @@ interface PlaybackEngine : PlayerPort {
 
     fun setPlayWhenReady(play: Boolean)
 
+    /**
+     * Pauses as the player's own pause at an item's end does ([app.lyrify.audio.FadeSlot.pausedFor] END_OF_MEDIA_ITEM),
+     * not as the user's: the queue played to its end ([parkAtEnd], cs1 item 12).
+     */
+    fun pauseAtQueueEnd()
+
     fun prepare()
 
     fun stop()
@@ -266,6 +272,11 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
     override fun setPlayWhenReady(play: Boolean) {
         if (play && player.playbackState == Player.STATE_IDLE) player.prepare()
         player.playWhenReady = play
+    }
+
+    override fun pauseAtQueueEnd() {
+        player.playWhenReady = false
+        pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
     }
 
     override fun prepare() = player.prepare()
