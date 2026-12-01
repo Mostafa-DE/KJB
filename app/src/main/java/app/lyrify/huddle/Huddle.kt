@@ -593,6 +593,7 @@ class Huddle(
         }
         if (!kept) return false
         live.update { it - friendId }
+        since.update { it - friendId }
         flush()
         server.dropBoxes(listOf(friend.inBox))
         return true
