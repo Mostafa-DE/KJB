@@ -81,6 +81,7 @@ import app.lyrify.huddle.Accepted
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.Friend
+import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.Invited
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.Match
@@ -233,7 +234,7 @@ private fun Ticket(me: String, card: Card?) {
                     drawContent()
                 },
         ) {
-            FriendFace(me, OwnFaceColor, 40.dp)
+            FriendFace(me, OwnFaceColor, 40.dp, id = HuddlePhotos.OWN)
             Text(
                 stringResource(R.string.huddle_ticket_admit).uppercase(),
                 style = Kicker,
@@ -539,7 +540,7 @@ internal fun JoinedFaces(me: String, friend: String, color: Color, size: Dp = 76
     )
     Box(contentAlignment = Alignment.Center, modifier = Modifier.height(size + 20.dp).clearAndSetSemantics {}) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            FriendFace(me, OwnFaceColor, size, ring = ring, gap = gap, modifier = Modifier.graphicsLayer {
+            FriendFace(me, OwnFaceColor, size, ring = ring, gap = gap, id = HuddlePhotos.OWN, modifier = Modifier.graphicsLayer {
                 val at = bump?.value ?: 1f
                 translationX = (-8 + 10 * at) * density
                 rotationZ = -6f * at

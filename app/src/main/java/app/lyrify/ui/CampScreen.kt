@@ -74,6 +74,7 @@ import app.lyrify.huddle.FileSeal
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
@@ -560,7 +561,7 @@ internal fun CampBand(title: String, sync: CampSync, who: String, hostName: Stri
                             },
                         ) {
                             others.take(shown).forEach { face ->
-                                FriendFace(face.name, friendColor(face.key), STACK_FACE, ring = if (face.away) FaceRing.AWAY else FaceRing.LIVE, gap = HuddleCardGround)
+                                FriendFace(face.name, friendColor(face.key), STACK_FACE, ring = if (face.away) FaceRing.AWAY else FaceRing.LIVE, gap = HuddleCardGround, id = if (face.you) HuddlePhotos.OWN else face.key)
                             }
                             if (others.size > shown) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.size(STACK_FACE).background(lerp(HuddleCardGround, BrandLilac, 0.24f), CircleShape)) {
@@ -784,7 +785,7 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
                 ) {
                     // An emoji draws its own colours: the ink is the Camp card's, as on its ground.
                     Text(reaction.emoji, fontSize = 26.sp, color = BrandLilac)
-                    face?.let { FriendFace(it.name, if (it.you) OwnFaceColor else friendColor(it.key), 22.dp, Modifier.padding(start = 4.dp), gap = Color.Transparent) }
+                    face?.let { FriendFace(it.name, if (it.you) OwnFaceColor else friendColor(it.key), 22.dp, Modifier.padding(start = 4.dp), gap = Color.Transparent, id = if (it.you) HuddlePhotos.OWN else it.key) }
                 }
             }
         }

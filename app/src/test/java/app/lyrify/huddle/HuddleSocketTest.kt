@@ -506,7 +506,7 @@ class HuddleSocketTest {
     private fun huddle(http: FakeServer, name: String, socket: HuddleSocket?): Pair<Huddle, MemoryHuddle> {
         val storage = MemoryHuddle(HuddleState(name = name))
         val host = "kjb-huddle.up.railway.app"
-        return Huddle(storage, http, host, listOf(host), System::currentTimeMillis, SecureRandom(), scope, JdbcHuddleLog().also(histories::add), socket = socket) to storage
+        return Huddle(storage, http, host, listOf(host), System::currentTimeMillis, SecureRandom(), scope, JdbcHuddleLog().also(histories::add), socket = socket, photos = tempPhotos()) to storage
     }
 
     @Test

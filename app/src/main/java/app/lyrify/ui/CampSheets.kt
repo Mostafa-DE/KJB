@@ -79,6 +79,7 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
@@ -462,7 +463,7 @@ private fun CampInviteTile(friend: Friend, on: Boolean, line: String?, modifier:
     val brand = LocalBrandColors.current
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier.width(76.dp).clip(RoundedCornerShape(18.dp)).heightIn(min = 48.dp).padding(vertical = 4.dp)) {
         Box {
-            FriendFace(friend.shownName, friendColor(friend.id), 52.dp, ring = if (on) FaceRing.LIVE else FaceRing.NONE, gap = LocalChromeColors.current.sheet)
+            FriendFace(friend.shownName, friendColor(friend.id), 52.dp, ring = if (on) FaceRing.LIVE else FaceRing.NONE, gap = LocalChromeColors.current.sheet, id = friend.id)
             if (on) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).size(20.dp).background(brand.highlight, CircleShape)) {
                     Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = brand.onHighlight, modifier = Modifier.size(14.dp))
@@ -748,7 +749,7 @@ internal fun LeaveCampSheet(heirs: List<Friend>, onHand: (Friend) -> Unit, onEnd
                             .heightIn(min = 56.dp)
                             .padding(horizontal = 8.dp),
                     ) {
-                        FriendFace(friend.shownName, friendColor(friend.id), 36.dp, gap = LocalChromeColors.current.sheet)
+                        FriendFace(friend.shownName, friendColor(friend.id), 36.dp, gap = LocalChromeColors.current.sheet, id = friend.id)
                         Text(friend.shownName, style = MaterialTheme.typography.bodyLarge, color = if (friend.id == picked) LocalBrandColors.current.onHighlightContainer else colors.onSurface, modifier = Modifier.weight(1f))
                         if (friend.id == picked) Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = LocalBrandColors.current.highlight, modifier = Modifier.size(22.dp))
                     }
@@ -778,7 +779,7 @@ internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.heightIn(min = 56.dp).padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
-                FriendFace(face.name, if (face.you) OwnFaceColor else friendColor(face.key), 40.dp, ring = if (face.away) FaceRing.AWAY else FaceRing.LIVE, gap = LocalChromeColors.current.sheet)
+                FriendFace(face.name, if (face.you) OwnFaceColor else friendColor(face.key), 40.dp, ring = if (face.away) FaceRing.AWAY else FaceRing.LIVE, gap = LocalChromeColors.current.sheet, id = if (face.you) HuddlePhotos.OWN else face.key)
                 Column(Modifier.weight(1f)) {
                     Text(face.name, style = MaterialTheme.typography.bodyLarge)
                     Text(

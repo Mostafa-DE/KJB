@@ -53,7 +53,7 @@ class HuddleTest {
         log: (String) -> Unit = {},
     ): Pair<Huddle, MemoryHuddle> {
         server.clock = { now + testScheduler.currentTime }
-        return Huddle(storage, server, host, hosts, { now + ahead + testScheduler.currentTime }, random, backgroundScope, history, log) to storage
+        return Huddle(storage, server, host, hosts, { now + ahead + testScheduler.currentTime }, random, backgroundScope, history, log, photos = tempPhotos()) to storage
     }
 
     /** The cards friends sent [this] phone, the newest first, as Sent to you's See all lists them. */
@@ -528,7 +528,7 @@ class HuddleTest {
                 return rookState.change(change)
             }
         }
-        val rook = Huddle(storage, server, host, hosts, { now + testScheduler.currentTime }, random, backgroundScope, history())
+        val rook = Huddle(storage, server, host, hosts, { now + testScheduler.currentTime }, random, backgroundScope, history(), photos = tempPhotos())
         leaves = friends(wren, rook).second.id
         val joined = rook.accept(checkNotNull(rook.parse(link(other)))) as Accepted.Joined
         assertNull(joined.friend.taken)

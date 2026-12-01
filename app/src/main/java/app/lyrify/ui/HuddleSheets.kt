@@ -78,6 +78,7 @@ import app.lyrify.huddle.Friend
 import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.KeptCard
@@ -207,7 +208,7 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
                     title = friend.shownName,
                     sub = if (withoutFile(friend, sendsFile)) stringResource(R.string.camp_invite_old) else null,
                     description = listOfNotNull(stringResource(R.string.huddle_send_to, friend.shownName), stringResource(R.string.camp_invite_old).takeIf { withoutFile(friend, sendsFile) }).joinToString(", "),
-                    lead = { FriendFace(friend.shownName, friendColor(friend.id), 44.dp) },
+                    lead = { FriendFace(friend.shownName, friendColor(friend.id), 44.dp, id = friend.id) },
                     trailing = { Icon(painterResource(R.drawable.ic_send), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
                 ) {
                     if (!busy && ready()) {
@@ -371,7 +372,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                 }
             },
         ) {
-            SentBy(card.kind, sender, color, kept.at, to = from.takeIf { mine })
+            SentBy(card.kind, sender, color, kept.at, to = from.takeIf { mine }, id = if (mine) HuddlePhotos.OWN else kept.friend)
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp)) {
                 Box(Modifier.rotate(-4f).shadow(14.dp, RoundedCornerShape(26.dp), ambientColor = LocalChromeColors.current.shadowStrong, spotColor = LocalChromeColors.current.shadowStrong)) {
                     FriendArt((match as? Match.Found)?.song ?: (match as? Match.Maybe)?.song, color, RECEIVED_COVER, RoundedCornerShape(26.dp))
@@ -430,7 +431,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
             if (answerable) LyrifyButton(stringResource(R.string.huddle_send_back), onClick = sendBack, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_send)
         },
     ) {
-        SentBy(card.kind, sender, color, kept.at, to = from.takeIf { mine })
+        SentBy(card.kind, sender, color, kept.at, to = from.takeIf { mine }, id = if (mine) HuddlePhotos.OWN else kept.friend)
         Fact(if (card.kind == CardKind.ALBUM) R.drawable.ic_album else R.drawable.ic_queue_music, cardLine(card))
         card.note?.let { Fact(R.drawable.ic_notes, stringResource(R.string.huddle_note_quoted, it)) }
         if (missing.isNotEmpty()) Text(pluralStringResource(R.plurals.huddle_missing_some, missing.size, missing.size), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -478,14 +479,14 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
 
 /**
  * Who sent a card ("Wren sent you a song", on their face), or to whom you sent it ([to]: "You sent Wren a song", on
- * yours), and when: the top of the card opened, a heading for TalkBack.
+ * yours), and when: the top of the card opened, a heading for TalkBack. [id]: whose face, for its photo ([FriendFace]).
  */
 @Composable
-private fun SentBy(kind: CardKind, from: String, color: Color, at: Long, to: String? = null) {
+private fun SentBy(kind: CardKind, from: String, color: Color, at: Long, to: String? = null, id: String? = null) {
     val context = LocalContext.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }) {
-            FriendFace(from, color, 40.dp, gap = LocalChromeColors.current.sheet)
+            FriendFace(from, color, 40.dp, gap = LocalChromeColors.current.sheet, id = id)
             Column(Modifier.weight(1f)) {
                 Text(
                     stringResource(
@@ -809,7 +810,7 @@ internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(sheet.copy(alpha = 0.42f), sheet.copy(alpha = 0.92f)))))
             Column(Modifier.padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    FriendFace(name, color, 44.dp, ring = if (playing) FaceRing.LIVE else FaceRing.IDLE, gap = sheet)
+                    FriendFace(name, color, 44.dp, ring = if (playing) FaceRing.LIVE else FaceRing.IDLE, gap = sheet, id = friend.id)
                     Column(Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }) {
                         Text(name, style = PeekName, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -960,7 +961,7 @@ internal fun FriendMenuSheet(friend: Friend, onPage: ((Page) -> Unit)?, onCamp: 
     val sharing = friend.sharePlays
     LyrifySheet(onDismiss = { onSheet(null) }, spacing = 4.dp, padding = 12.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(start = 8.dp, bottom = 8.dp).semantics(mergeDescendants = true) { heading() }) {
-            FriendFace(name, friendColor(friend.id), 48.dp, gap = LocalChromeColors.current.sheet)
+            FriendFace(name, friendColor(friend.id), 48.dp, gap = LocalChromeColors.current.sheet, id = friend.id)
             Column(Modifier.weight(1f)) {
                 Text(name, style = PeekName, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(

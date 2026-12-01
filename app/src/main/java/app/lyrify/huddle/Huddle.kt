@@ -199,6 +199,8 @@ class Huddle(
     private val log: (String) -> Unit = {},
     /** The server's live link while KJB is in front ([syncWhileInFront]); none: HTTP only. */
     private val socket: HuddleSocket? = null,
+    /** Your photo and friends' (4.3, av1): told in your profile, kept as friends' profiles bring theirs. */
+    private val photos: HuddlePhotos,
 ) {
     /** Friends' newest nows, by friend id: in memory only. */
     private val live = MutableStateFlow<Map<String, Message.Now>>(emptyMap())
@@ -284,13 +286,14 @@ class Huddle(
     suspend fun setName(name: String): Boolean {
         val clean = Invites.cleanName(name) ?: return false
         val now = clock()
+        val photo = ownPhoto()
         var changed = false
         val kept = storage.change { state ->
             changed = clean != state.name
             if (!changed) {
                 state
             } else {
-                state.copy(name = clean, friends = state.friends.map { it.copy(asksNewName = false) }).toldEveryFriend(now)
+                state.copy(name = clean, friends = state.friends.map { it.copy(asksNewName = false) }).toldEveryFriend(now, photo)
             }
         }
         if (kept && changed) flush()
@@ -369,6 +372,7 @@ class Huddle(
             JoinAnswer.JOINED -> Unit
         }
         val now = clock()
+        val photo = ownPhoto()
         var friend = friendOf(join.name, join.outBox, join.inBox, join.outKey, join.inKey, joinId).copy(self = join.self, level = join.level)
         val card = join.card?.let { Received(newId(MESSAGE_ID_BYTES), friend.id, now, it) }
         var asked = false
@@ -378,9 +382,9 @@ class Huddle(
             already = state.friendBy(invite)
             if (already != null) return@change state.copy(joins = state.joins.filterNot { it.joinId == joinId })
             // The inviter is the newcomer to this phone's list: a name taken here is asked for again, as on theirs, and this
-            // phone's wake-up address is told.
+            // phone's wake-up address and photo are told.
             friend = newcomer(friend, state.friends)
-            val ask = if (friend.taken != null || state.push != null) profile(friend, state, now) else null
+            val ask = if (friend.taken != null || state.push != null || shows(friend, photo) != null) profile(friend, state, now, photo) else null
             asked = ask != null
             state.copy(
                 friends = state.friends + friend,
@@ -440,7 +444,8 @@ class Huddle(
         // Friends from before KJB 4.1 learn who you are at the first sync, and friends from before 4.2 what this KJB speaks.
         if (now().let { it.self == null && it.friends.isNotEmpty() }) self()
         if (now().let { it.level < Messages.LEVEL && it.friends.isNotEmpty() }) {
-            storage.change { state -> if (state.level >= Messages.LEVEL) state else state.copy(level = Messages.LEVEL).toldEveryFriend(clock()) }
+            val photo = ownPhoto()
+            storage.change { state -> if (state.level >= Messages.LEVEL) state else state.copy(level = Messages.LEVEL).toldEveryFriend(clock(), photo) }
         }
         // `and`, not `&&`: a step without an answer never keeps the next from running.
         val asked = one.withLock { joins() and flushNow() }
@@ -590,6 +595,7 @@ class Huddle(
         }
         if (!kept) return false
         live.update { it - friendId }
+        photos.put(friendId, null)
         flush()
         server.dropBoxes(listOf(friend.inBox))
         return true
@@ -624,15 +630,27 @@ class Huddle(
     }
 
     /**
+     * Your photo as friends see it (4.3, av1), null for none: kept, then told to every friend whose KJB shows it
+     * ([Message.Profile.photo]). False when it could not be kept.
+     */
+    suspend fun setPhoto(photo: NowCover?): Boolean {
+        if (!photos.put(HuddlePhotos.OWN, photo)) return false
+        val kept = storage.change { it.toldEveryFriend(clock(), photo) }
+        if (kept) flush()
+        return kept
+    }
+
+    /**
      * This phone's wake-up address (its Firebase token, lane A5), null for none: told to every friend in a profile when it
      * changes, so their KJB wakes this phone with a card ([Friend.push]); kept on this phone only, never in a backup.
      * False when it could not be written.
      */
     suspend fun setPush(token: String?): Boolean {
+        val photo = ownPhoto()
         var changed = false
         val kept = storage.change { state ->
             changed = token != state.push
-            if (changed) state.copy(push = token).toldEveryFriend(clock()) else state
+            if (changed) state.copy(push = token).toldEveryFriend(clock(), photo) else state
         }
         if (kept && changed) flush()
         return kept
@@ -651,7 +669,7 @@ class Huddle(
      * The backup's Huddle section now, the history with it ([HuddleBackup.seal]): sealed with the backup passphrase, plain
      * without one; null when the history cannot be read.
      */
-    suspend fun backupSection(): String? = HuddleBackup.seal(now(), moved(), random)
+    suspend fun backupSection(): String? = HuddleBackup.seal(now(), moved(), random, photos = photos.load())
 
     /**
      * Restores a backup's Huddle [section] into what this phone has, opened with [passphrase] when it is sealed (a plain
@@ -662,7 +680,12 @@ class Huddle(
     suspend fun restore(section: String, passphrase: CharArray): Int? {
         val backup = HuddleBackup.open(section, passphrase) ?: return null
         if (!keep(backup.cards, backup.plays)) return null
-        return backup.state.friends.size.takeIf { storage.change { it.restored(backup.state, backup.state.backupKey) } }
+        if (!storage.change { it.restored(backup.state, backup.state.backupKey) }) return null
+        // Photos this phone has none of (yours kept when set, as your name), of friends it has now; one that does not open is none.
+        val held = photos.load()
+        val friends = now().friends.mapTo(HashSet()) { it.id }
+        backup.photos.filter { (id, photo) -> id !in held && (id == HuddlePhotos.OWN || id in friends) && photo.picture != null }.forEach { (id, photo) -> photos.put(id, photo) }
+        return backup.state.friends.size
     }
 
     /**
@@ -822,16 +845,23 @@ class Huddle(
 
     /**
      * Your name in [state] for [friend], whether theirs is taken in your list ([Friend.taken]), who you are, your wake-up
-     * address and what this KJB speaks, sealed for their mailbox; null without a name.
+     * address, what this KJB speaks and your [photo] when their KJB shows it ([shows]), sealed for their mailbox; null
+     * without a name.
      */
-    private fun profile(friend: Friend, state: HuddleState, now: Long): Outgoing? = state.name?.let { name ->
-        val profile = Message.Profile(newId(MESSAGE_ID_BYTES), now, name, taken = friend.taken != null, self = state.self, push = state.push, level = Messages.LEVEL)
+    private fun profile(friend: Friend, state: HuddleState, now: Long, photo: NowCover?): Outgoing? = state.name?.let { name ->
+        val profile = Message.Profile(newId(MESSAGE_ID_BYTES), now, name, taken = friend.taken != null, self = state.self, push = state.push, level = Messages.LEVEL, photo = shows(friend, photo))
         outgoing(friend, profile, Kind.PROFILE, notBefore = now)
     }
 
+    /** Your [photo] for [friend]: only to a KJB at [Messages.LYRICS_LEVEL] (4.3), as one before cannot show it (av1). */
+    private fun shows(friend: Friend, photo: NowCover?): NowCover? = photo?.takeIf { friend.level >= Messages.LYRICS_LEVEL }
+
+    /** Your photo ([HuddlePhotos.OWN]), read before a profile is made: a profile without it takes it back from friends. */
+    private suspend fun ownPhoto(): NowCover? = photos.load()[HuddlePhotos.OWN]
+
     /** This state with a new profile ([profile]) waiting for every friend, in place of any waiting before. */
-    private fun HuddleState.toldEveryFriend(now: Long): HuddleState =
-        copy(outbox = outbox.filterNot { it.kind == Kind.PROFILE } + friends.mapNotNull { profile(it, this, now) })
+    private fun HuddleState.toldEveryFriend(now: Long, photo: NowCover?): HuddleState =
+        copy(outbox = outbox.filterNot { it.kind == Kind.PROFILE } + friends.mapNotNull { profile(it, this, now, photo) })
 
     /**
      * Who this phone is ([HuddleState.self]): made once and told to every friend with your name ([Message.Profile]), so
@@ -840,11 +870,12 @@ class Huddle(
     private suspend fun self(): String? {
         val made = newId(SELF_BYTES)
         val at = clock()
+        val photo = ownPhoto()
         val kept = storage.change { state ->
             if (state.self != null) {
                 state
             } else {
-                state.copy(self = made).toldEveryFriend(at)
+                state.copy(self = made).toldEveryFriend(at, photo)
             }
         }
         return now().self.takeIf { kept }
@@ -884,6 +915,7 @@ class Huddle(
      */
     private suspend fun joins(): Boolean {
         val now = clock()
+        val photo = ownPhoto()
         val waiting = ArrayList<PendingInvite>()
         for (invite in now().invites) {
             val status = server.inviteStatus(invite.owner) ?: run {
@@ -915,8 +947,8 @@ class Huddle(
                         if (linked != null && !keep(listOf(linked))) continue
                         val kept = storage.change { state ->
                             val named = newcomer(friend, state.friends)
-                            // A name taken here is asked for again, and this phone's wake-up address is told.
-                            val ask = if (named.taken != null || state.push != null) profile(named, state, now) else null
+                            // A name taken here is asked for again, and this phone's wake-up address and photo are told.
+                            val ask = if (named.taken != null || state.push != null || shows(named, photo) != null) profile(named, state, now, photo) else null
                             state.copy(
                                 friends = state.friends + named,
                                 invites = state.invites.filterNot { it.token == invite.token },
@@ -1009,12 +1041,14 @@ class Huddle(
         }
         // What goes to the parts plugged in once the lock is let go, by friend.
         val handOn = ArrayList<Pair<Friend, Message>>()
+        // Your photo, in any profile that answers one of theirs.
+        val photo = ownPhoto()
         val answered = one.withLock {
             val now = clock()
             // Nothing new and no count of messages that did not open to start over: only plays past their time go.
             if (posted.isEmpty() && friends.none { it.notOpenedReads > 0 }) {
                 keep()
-                return now().plays.none { now - it.at > PLAYS_KEPT_MS } || storage.change { it.received(emptyList(), now) }
+                return now().plays.none { now - it.at > PLAYS_KEPT_MS } || storage.change { it.received(emptyList(), now, photo = null) }
             }
             // The friends still here once the read is back: what it brings from one removed meanwhile is dropped unread.
             val stillHere = now().friends.filter { friend -> friends.any { it.id == friend.id } }
@@ -1071,7 +1105,7 @@ class Huddle(
             var twins = emptyList<Friend>()
             val written = storage.change { state ->
                 state.copy(friends = state.friends.map { it.copy(notOpenedReads = notOpened[it.id] ?: it.notOpenedReads) })
-                    .received(read, now)
+                    .received(read, now, photo)
                     .also { next -> answers = next.outbox.any { out -> state.outbox.none { it.id == out.id } } }
                     .also { next -> twins = state.friends.filter { friend -> next.friends.none { it.id == friend.id } && next.past.none { it.id == friend.id } } }
             }
@@ -1087,6 +1121,12 @@ class Huddle(
                     .filterKeys { it in here }
             }
             val friendsAfter = now().friends.associateBy { it.id }
+            // Each friend's photo as their newest profile read tells it (4.3, av1): none, or one that does not open as a
+            // picture, takes theirs away, so their face shows its letter. A friend who went takes theirs with them.
+            read.filter { (id, message) -> message is Message.Profile && id in friendsAfter && message.id !in seen[id].orEmpty() }
+                .associate { (id, message) -> id to (message as Message.Profile).photo?.takeIf { it.picture != null } }
+                .forEach { (id, theirs) -> photos.put(id, theirs) }
+            if (byes.isNotEmpty() || twins.isNotEmpty()) photos.keep(here)
             for ((friendId, message) in read) {
                 val friend = friendsAfter[friendId] ?: continue
                 val once = message is Message.CampSignal || message is Message.Share
@@ -1125,7 +1165,7 @@ class Huddle(
      * This state with [read] messages kept: each once, from friends still here; of plays, each friend's latest within
      * [PLAYS_KEPT_MS] (the cards and every play are in the history).
      */
-    private fun HuddleState.received(read: List<Pair<String, Message>>, now: Long): HuddleState {
+    private fun HuddleState.received(read: List<Pair<String, Message>>, now: Long, photo: NowCover?): HuddleState {
         var state = this
         for ((friendId, message) in read) {
             val friend = state.friends.firstOrNull { it.id == friendId } ?: continue
@@ -1149,7 +1189,7 @@ class Huddle(
                 // In the history already ([fetch]).
                 is Message.Share -> state
                 is Message.Play, is Message.Now -> state
-                is Message.Profile -> state.profiled(seen, message, now)
+                is Message.Profile -> state.profiled(seen, message, now, photo)
                 is Message.Bye -> state.parted(seen, now)
                 is Message.CampState, is Message.CampSignal, is Message.CampReact -> state
             }
@@ -1177,7 +1217,7 @@ class Huddle(
      * another (again) when it changed to a taken one; told once it is free again; whether they ask you for another; and
      * answered with yours when they first say who they are or tell a newer level than you knew.
      */
-    private fun HuddleState.profiled(friend: Friend, profile: Message.Profile, now: Long): HuddleState {
+    private fun HuddleState.profiled(friend: Friend, profile: Message.Profile, now: Long, photo: NowCover?): HuddleState {
         val others = friends.filter { it.id != friend.id }
         val taken = when {
             others.none { sameName(it.shownName, profile.name) } -> null
@@ -1193,7 +1233,7 @@ class Huddle(
         // Told who they are for the first time, or a newer level than you knew (they updated): told who you are back, as an
         // older KJB of theirs may have let yours go. Their answer tells a level you know by then, so it is not answered.
         val learned = friend.self == null && profile.self != null && self != null
-        val answer = if (learned || profile.level > friend.level || (profile.name != friend.name && taken != null) || (friend.taken != null && taken == null)) profile(updated, this, now) else null
+        val answer = if (learned || profile.level > friend.level || (profile.name != friend.name && taken != null) || (friend.taken != null && taken == null)) profile(updated, this, now, photo) else null
         return copy(
             friends = friends.map { if (it.id == friend.id) updated else it },
             outbox = if (answer == null) outbox else outbox.filterNot { it.kind == Kind.PROFILE && it.box == friend.outBox } + answer,
