@@ -271,12 +271,12 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             }
             // Each row acts on its own song, found by its uid in the queue as it is.
             val place = { item: QueueItem -> queue?.items?.indexOfFirst { it.uid == item.uid }?.takeIf { it >= 0 } }
-            // Who controls it beside the host: the members it lets ("you" on their own phone, cm1), unless everyone does.
-            val also = campFaces(view, huddle).filter { it.controls && view.state?.control != CampControl.EVERYONE }.map { if (it.you) stringResource(R.string.camp_you_in_list) else it.name }
+            // Who controls it beside the host, unless everyone does: the members it lets ("you" on their own phone, cm1).
+            val also = campFaces(view, huddle).filter { it.controls }.map { if (it.you) stringResource(R.string.camp_you_in_list) else it.name }
             CampQueueSheet(
                 rows = rows,
                 text = when {
-                    view.phase != CampPhase.HOSTING && view.state?.control == CampControl.EVERYONE -> stringResource(R.string.camp_queue_all)
+                    view.state?.control == CampControl.EVERYONE -> stringResource(R.string.camp_queue_all)
                     also.isNotEmpty() -> stringResource(R.string.camp_queue_with, ListFormatter.getInstance().format(listOf(if (view.phase == CampPhase.HOSTING) stringResource(R.string.camp_you) else host) + also))
                     view.phase == CampPhase.HOSTING -> stringResource(R.string.camp_queue_you)
                     else -> stringResource(R.string.camp_queue_host, host)
