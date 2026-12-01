@@ -570,6 +570,12 @@ interface CampFiles {
  * - A member hearing no state for [WAITING_MS] shows "Waiting"; after [HAND_OVER_MS] the longest present member hosts
  *   (as after the host's Leave with a hand-over, [leave]), with the old host's settings and timeline; after [GONE_MS] it is
  *   over. The Camp never stops because of one phone (item 129).
+ * - A member on 4.3 tells a host on 4.3 it is here (HERE) every [HERE_MS], and at once (at most every [HERE_GAP_MS]) when
+ *   the song it is getting changes, both [HERE_EACH_MS] a member at least, so a full Camp's HEREs stay under 360 an hour
+ *   into the host's mailbox (it takes 600 signals); the host lists one not heard from for [QUIET_HERES] of those as away
+ *   (STEPPED_OUT, which a KJB 4.2.0 reads), never taking them out, and each one getting the song playing
+ *   ([CampMember.getting], cm1). A member that never said HERE (KJB 4.2.0, or a host thought older) is never away for
+ *   being quiet.
  * - A song a member lacks is asked for once (NEED) when it plays or is next, if the host sends songs; a Camp song's file
  *   comes through [files], kept, or as a temporary copy when the host or the member keeps none (fx14), or streamed when the
  *   disk is full.
@@ -651,6 +657,14 @@ class Camp(
     /** Since when ([bootMs]) the host's Camp has had no one else in it and its player paused or stopped ([EMPTY_PAUSED_MS]). */
     private var emptySince: Long? = null
 
+    /**
+     * When (ms) this member last told its host it is here (HERE), and the song it said it was getting; and when it last
+     * said it rejoined ([rejoin], or again while its host lists it away).
+     */
+    private var toldAt = Long.MIN_VALUE / 2
+    private var toldGetting: String? = null
+    private var rejoinedAt = Long.MIN_VALUE / 2
+
     /** Hashes looked for (and asked for when missing), by a member. */
     private val looked = HashSet<String>()
 
@@ -662,7 +676,11 @@ class Camp(
     /** The hashes added since, kept in order after the song playing (a handed-over host's timeline). */
     private val additions = HashSet<String>()
 
-    private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState)
+    /**
+     * A host's member: [state] as they told it; [heardAt] when (ms) the host last heard from them, once a HERE came (null:
+     * none yet, so never away for being quiet); and the song they are [getting], by hash, as their last HERE said.
+     */
+    private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState, val heardAt: Long? = null, val getting: String? = null)
 
     /** The Camp as this phone sees it set to [view], as its own changes set it: for tests. */
     internal fun putView(view: CampView) {
@@ -849,6 +867,7 @@ class Camp(
             val hosting = v.phase == CampPhase.HOSTING
             if (if (hosting) v.away == null else v.phase != CampPhase.STEPPED_OUT) return
             _view.update { it.copy(phase = if (hosting) it.phase else CampPhase.LISTENING, away = null) }
+            rejoinedAt = nowMs()
             // The timeline's song now, as far into the host's queue as it was when the host went away; past it, the host's
             // player follows the timeline from now on.
             val now = v.state?.takeIf { hosting && v.ownQueue }?.let { state -> serverNow()?.let { campPlace(state, it) } }
@@ -1151,7 +1170,13 @@ class Camp(
                     }
                     null
                 }
-                else -> joined.firstOrNull { it.friendId == friend.id } ?: return
+                else -> {
+                    val member = joined.firstOrNull { it.friendId == friend.id } ?: return
+                    // Once a member said HERE, anything from them says they are here; the tick lists what changed.
+                    val here = signal.type == CampSignalType.HERE
+                    if (here || member.heardAt != null) joined = joined.map { if (it.friendId == friend.id) it.copy(heardAt = nowMs(), getting = if (here) signal.hash else it.getting) else it }
+                    member
+                }
             }
         }
         when (signal.type) {
@@ -1355,7 +1380,7 @@ class Camp(
                 membersAdd = rules.membersAdd,
                 autoSend = rules.autoSend,
                 membersKeep = rules.membersKeep,
-                members = joined.map { CampMember(it.name, it.state, it.self) },
+                members = listed(timeline.hash, nowMs()),
                 ended = ended,
             )
             lastSent = nowMs()
@@ -1370,6 +1395,15 @@ class Camp(
     /** Where the host's song is now: its place when read ([CampNow.readMs]), played on since, as its songs' hashes took a while. */
     private fun CampNow.placeMs(): Long = positionMs + if (playing && !buffering && readMs != null) (bootMs() - readMs).coerceAtLeast(0) else 0
 
+    /**
+     * The host's members as its state lists them at [now] with the song of [hash] playing: one not heard from for
+     * [QUIET_HERES] HEREs since their last away, and each getting that song as their last HERE said. Under [lock].
+     */
+    private fun listed(hash: String?, now: Long): List<CampMember> = joined.map { member ->
+        val quiet = member.heardAt?.let { now - it >= QUIET_HERES * maxOf(HERE_MS, joined.size * HERE_EACH_MS) } == true
+        CampMember(member.name, if (quiet) CampMemberState.STEPPED_OUT else member.state, member.self, getting = !quiet && hash != null && member.getting == hash)
+    }
+
     /** One clock sample; once the clock is [CampClock.settled] with a state here, a join is a listener. */
     private suspend fun sample() {
         link.serverClock()?.let(clock::add)
@@ -1381,16 +1415,25 @@ class Camp(
     }
 
     /**
-     * Each second (to the heartbeat while hosting): the host's heartbeat, an ask to skip running out, and its Camp with no
-     * one else in it ending after [EMPTY_PAUSED_MS] paused or stopped (the host's own End); a member's timers.
+     * Each second (to the heartbeat while hosting): the host's heartbeat, an ask to skip running out, its members' list
+     * gone out of date (one quiet, or the song they were getting here), and its Camp with no one else in it ending after
+     * [EMPTY_PAUSED_MS] paused or stopped (the host's own End); a member's timers, and its HERE to a host on 4.3.
      */
     private suspend fun tick() {
-        val self = link.huddle().self
+        val huddle = link.huddle()
+        val self = huddle.self
         val now = nowMs()
         val boot = bootMs()
         var beat = false
         var take = false
         var empty = false
+        var members = false
+        var here: Message.CampSignal? = null
+        var rejoin: Message.CampSignal? = null
+        var hostId: String? = null
+        // The song this member gets now (the Camp's, not here yet), read before the lock: its files are looked through.
+        val seen = _view.value
+        val missing = seen.state?.takeIf { seen.phase == CampPhase.LISTENING }?.let { state -> serverNow()?.let { campPlace(state, it) } }?.hash?.takeIf { it !in seen.copies && files.playable(it) == null }
         lock.withLock {
             val v = _view.value
             when (v.phase) {
@@ -1402,6 +1445,8 @@ class Camp(
                     emptySince = if (joined.isEmpty() && still) emptySince ?: boot else null
                     empty = emptySince?.let { boot - it >= EMPTY_PAUSED_MS } == true
                     if (empty) emptySince = null
+                    // As the last state went: its song's members getting it, the quiet ones away.
+                    members = v.state?.let { state -> listed(state.hash, now) != state.members } == true
                 }
                 CampPhase.JOINING -> if (now - joinedAt >= JOIN_WAIT_MS) {
                     stop()
@@ -1410,6 +1455,23 @@ class Camp(
                     log("camp: join heard nothing")
                 }
                 CampPhase.LISTENING, CampPhase.STEPPED_OUT -> {
+                    // Only to a host on 4.3: a KJB before cannot open a HERE and would hold back what this phone sends after it.
+                    if (huddle.friends.firstOrNull { it.id == v.hostId }?.level?.let { it >= Messages.LYRICS_LEVEL } == true) {
+                        val getting = missing.takeIf { v.phase == CampPhase.LISTENING }
+                        val gap = maxOf(HERE_GAP_MS, (v.state?.members?.size ?: 1) * HERE_EACH_MS)
+                        if (now - toldAt >= maxOf(HERE_MS, gap) || getting != toldGetting && now - toldAt >= gap) {
+                            toldAt = now
+                            toldGetting = getting
+                            hostId = v.hostId
+                            here = Message.CampSignal("", 0, v.campId, CampSignalType.HERE, hash = getting)
+                        }
+                    }
+                    // Listening, yet listed away (a REJOIN lost, or a hand-over that took one quiet for a while as away): say so again.
+                    if (v.phase == CampPhase.LISTENING && self != null && v.state?.members?.any { it.self == self && it.state == CampMemberState.STEPPED_OUT } == true && now - rejoinedAt >= HERE_MS) {
+                        rejoinedAt = now
+                        hostId = v.hostId
+                        rejoin = Message.CampSignal("", 0, v.campId, CampSignalType.REJOIN)
+                    }
                     val quiet = now - lastHeard
                     when {
                         quiet >= GONE_MS -> {
@@ -1433,8 +1495,10 @@ class Camp(
                 _said.tryEmit(CampSaid.EndedEmpty)
             }
         }
-        // The End sends the last state.
+        listOfNotNull(here, rejoin).forEach { signal -> link.post(hostId!!) { id, at -> signal.copy(id = id, at = at) } }
+        // The End sends the last state; a heartbeat lists the members as they are now.
         if (beat && !empty) sendState()
+        if (members && !beat && !empty) changed()
         if (take) takeOver()
         if (_view.value.phase == CampPhase.HOSTING) {
             lock.withLock { adds.entries.toList() }.forEach { (hash, waiting) ->
@@ -1511,6 +1575,9 @@ class Camp(
         awayFrom = null
         playerPaused = false
         emptySince = null
+        toldAt = Long.MIN_VALUE / 2
+        toldGetting = null
+        rejoinedAt = Long.MIN_VALUE / 2
         looked.clear()
         sentFiles.clear()
         mine.clear()
@@ -1547,6 +1614,16 @@ class Camp(
         const val WAITING_MS: Long = 45_000
         const val HAND_OVER_MS: Long = 60_000
         const val GONE_MS: Long = 180_000
+
+        /**
+         * A member on 4.3 says HERE this often, and at once when the song it is getting changes, at most this often; both
+         * at least this long for each member in the Camp, so all their HEREs stay under 360 an hour into the host's mailbox
+         * (the server takes 600 signals an hour into one); one quiet for this many HEREs is away (cm1).
+         */
+        private const val HERE_MS: Long = 30_000
+        private const val HERE_GAP_MS: Long = 10_000
+        private const val HERE_EACH_MS: Long = 10_000
+        private const val QUIET_HERES = 3
 
         /** A host's Camp with no one else in it, its player paused or stopped this long, ends (cp1). */
         const val EMPTY_PAUSED_MS: Long = 15 * 60_000
