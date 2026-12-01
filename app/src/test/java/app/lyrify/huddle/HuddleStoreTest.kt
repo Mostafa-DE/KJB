@@ -331,6 +331,25 @@ class HuddleStoreTest {
     }
 
     @Test
+    fun `a Camp's song file card is in no list either way, one kept by an older KJB too, and the same song sent with Send is`() = runBlocking {
+        val file = SongFile("audio-mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 8_400_000, 9, 1_700_259_200_000, key = "k".repeat(43), token = "t".repeat(43))
+        val sent = Card(CardKind.SONG, listOf(lantern), file = file)
+        val camp = sent.copy(file = file.copy(campId = "Y2FtcC1vbmUtMTIzNDU2Nw"))
+        val history = history(listOf(Received("m20", "f1", 5_000, camp), Sent("m21", "f1", 5_100, camp), Received("m22", "f1", 4_900, sent), Sent("m23", "f2", 5_300, camp)))
+        // As KJB 4.2.0 kept a member's Camp song in its history, before this KJB: the card's JSON as that version wrote it.
+        val older = """{"k":"song","s":[{"t":"Brass Bell","a":"Kit Calloway","l":"Harbour Glass","d":187500}],"f":{"h":"audio-mp3:${"b2".repeat(32)}","x":"mp3",""" +
+            """"g":"Zm9vYmFyYmF6cXV4MTIzNA","o":"kjb-huddle.up.railway.app","z":8400000,"b":9,"e":1700259200000,"k":"${"k".repeat(43)}","w":"${"t".repeat(43)}","c":"Y2FtcC1vbmUtMTIzNDU2Nw"}}"""
+        history.db.update("INSERT INTO huddle_cards (id, friend, sent, at, card) VALUES ('m24', 'f2', 0, 5400, ?)", older)
+        assertEquals("the older row reads as a Camp's card", "Y2FtcC1vbmUtMTIzNDU2Nw", history.card("m24")?.card?.file?.campId)
+        assertEquals(listOf("m22"), history.thread("f1", 0, 10)!!.map { it.id })
+        assertEquals("a page counts only what shows", listOf("m22"), history.thread("f1", 0, 1)!!.map { it.id })
+        assertTrue(history.thread("f2", 0, 10)!!.isEmpty())
+        assertEquals(listOf("m22"), history.received(0, 10)!!.map { it.id })
+        assertEquals(listOf("m22"), history.received(0, 1)!!.map { it.id })
+        assertEquals("nor in Insights' cards and a backup's", listOf("m22"), history.cards(0, 10)!!.map { it.id })
+    }
+
+    @Test
     fun `a friend's plays read the newest first in pages, and Suggestions read everyone's from a time on, the oldest first`() = runBlocking {
         val history = history(plays = plays)
         assertEquals(listOf(plays[0]), history.plays("f2", 0, 1))
