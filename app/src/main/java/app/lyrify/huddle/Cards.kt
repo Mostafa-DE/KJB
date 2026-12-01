@@ -110,7 +110,7 @@ data class CampSong(val song: CardSong, val hash: String)
  * (item 140), a friend asks this phone for its copy of a song, [NOT_HERE], the answer when it has none, and [NOT_NOW], the
  * owner's Not now to it (fx13). [HERE] (4.3, cm1): a member tells its host it is still in the Camp, with the [hash] of the
  * song it is getting, if any; only to a host at [Messages.LYRICS_LEVEL], as a KJB before 4.3 cannot open it and would
- * hold back what comes after it.
+ * hold back what comes after it. [NOT_IN] (4.3, cm1): the host's Not now to a friend asking to join, at the same level.
  */
 enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE, NOT_NOW, HERE, NOT_IN }
 
@@ -168,7 +168,7 @@ sealed interface Message {
      * its length and hash: every phone works out from them when each starts, so the Camp plays on without its host, and a
      * new host has the queue (spec Amendments 1 and 2). Who controls, whether members add songs ([membersAdd]), the host
      * sends songs members lack ([autoSend]) and lets them keep those songs ([membersKeep]; else temporary copies, fx14), its
-     * [members], and [ended] once it is over.
+     * [members], and [ended] once it is over; who can [join] (4.3, cm1; a KJB before passes over it).
      */
     data class CampState(
         override val id: String,
@@ -196,7 +196,9 @@ sealed interface Message {
      * a [CampSignalType.RESEND], a WANT, a NOT_HERE or a NOT_NOW), with the extras its type takes: an INVITE's [song] and
      * [startedAt]; an ASK_SKIP's [seq]; an ADD's [song] and [hash]; a NEED's [hash]; a CONTROL's [action] and [positionMs];
      * a RESEND's [fileId], [song] and [hash]; a WANT's, a NOT_HERE's and a NOT_NOW's [song]; a HERE's [hash], the song
-     * the member is getting, if any. One without the extras its type takes does not open.
+     * the member is getting, if any; an INVITE's [join], who can join its Camp (4.3, cm1: one of [CampJoin.ASK] or
+     * [CampJoin.FREE] is to every friend, not by name; a KJB before passes over it). One without the extras its type
+     * takes does not open.
      */
     data class CampSignal(
         override val id: String,
@@ -420,6 +422,8 @@ object Messages {
                         member.text(NAME_KEY)?.let(Invites::cleanName)?.let { CampMember(it, state, member.text(SELF_KEY)?.takeIf(Invites.SELF::matches), getting = member.flag(GETTING_KEY) == true) }
                     }?.take(CAMP_MEMBERS_MAX).orEmpty(),
                     ended = camp.flag(ENDED_KEY) == true,
+                    // Who can join as a newer KJB tells it: those its host invites, as far as this one knows.
+                    join = CampJoin.entries.firstOrNull { it.name.lowercase() == camp.text(JOIN_KEY) } ?: CampJoin.INVITE,
                 )
             }
             SIGNAL -> {
@@ -432,7 +436,10 @@ object Messages {
                 val hash = signal.text(HASH_KEY)?.takeIf(HASH::matches)
                 // Only the extras its type takes, each one it takes there.
                 when (type) {
-                    CampSignalType.INVITE -> Message.CampSignal(id, at, campId, type, song = song ?: return null, startedAt = signal.long(STARTED_KEY) ?: return null)
+                    CampSignalType.INVITE -> Message.CampSignal(
+                        id, at, campId, type, song = song ?: return null, startedAt = signal.long(STARTED_KEY) ?: return null,
+                        join = CampJoin.entries.firstOrNull { it.name.lowercase() == signal.text(JOIN_KEY) } ?: CampJoin.INVITE,
+                    )
                     CampSignalType.JOIN, CampSignalType.LEAVE, CampSignalType.STEP_OUT, CampSignalType.REJOIN, CampSignalType.END, CampSignalType.HAND_OVER, CampSignalType.NOT_IN ->
                         Message.CampSignal(id, at, campId, type)
                     CampSignalType.ASK_SKIP -> Message.CampSignal(id, at, campId, type, seq = signal.long(SEQ_KEY)?.takeIf { it >= 0 } ?: return null)
@@ -577,6 +584,7 @@ object Messages {
                                     )
                                 }
                                 if (message.ended) put(ENDED_KEY, JsonPrimitive(true))
+                                if (message.join != CampJoin.INVITE) put(JOIN_KEY, JsonPrimitive(message.join.name.lowercase()))
                             },
                         ),
                     )
@@ -596,6 +604,7 @@ object Messages {
                                 message.action?.let { put(ACTION_KEY, JsonPrimitive(it.name.lowercase())) }
                                 message.positionMs?.let { put(POSITION_KEY, JsonPrimitive(it)) }
                                 message.fileId?.let { put(FILE_ID_KEY, JsonPrimitive(it)) }
+                                if (message.join != CampJoin.INVITE) put(JOIN_KEY, JsonPrimitive(message.join.name.lowercase()))
                             },
                         ),
                     )
@@ -708,6 +717,7 @@ object Messages {
     private const val MEMBERS_KEY = "m"
     private const val GETTING_KEY = "o"
     private const val ENDED_KEY = "z"
+    private const val JOIN_KEY = "j"
     private const val ACTION_KEY = "a"
     private const val FILE_KEY = "f"
     private const val EXT_KEY = "x"

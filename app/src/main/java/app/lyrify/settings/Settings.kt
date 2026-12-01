@@ -414,7 +414,7 @@ data class SuggestionSettings(
  * ([membersAdd]), "Send songs members don't have" ([autoSend]) and "Friends can keep the songs" ([membersKeep], fx14: off,
  * they get temporary copies). [lateMs]: "My speaker is late" per output (spec 2.4, by [app.lyrify.audio.OutputKey.id]), in
  * [LATE_MS]'s steps; an output not listed is 0. [keep]: this phone's last answer as a guest to "Keep this Camp's songs on
- * your phone?", the next join's default (fx14).
+ * your phone?", the next join's default (fx14). [join]: who can join (cm1): Invite only, Ask to join or Free to join.
  */
 data class CampSettings(
     val control: CampControl = CampControl.HOST,
@@ -449,6 +449,7 @@ data class HuddleSettings(
     val askFirst: Boolean = true,
     /** "Download songs friends send me": on, so a song's file comes at once; off, it waits on the server for Download (fx13). */
     val autoDownload: Boolean = true,
+    /** "Friends' open Camps" (cm1): a notification when a friend opens a Camp anyone can join; off, it shows in KJB only. */
     val openCamps: Boolean = false,
 )
 
@@ -638,9 +639,10 @@ object SettingsJson {
                         "membersKeep" to it.membersKeep,
                         "lateMs" to JsonObject(it.lateMs.mapValues { (_, late) -> JsonPrimitive(late) }),
                         "keep" to it.keep,
+                        "join" to it.join.name,
                     )
                 },
-                "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst, "autoDownload" to it.autoDownload) },
+                "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst, "autoDownload" to it.autoDownload, "openCamps" to it.openCamps) },
             ),
         ),
     )
@@ -780,6 +782,7 @@ object SettingsJson {
                     membersKeep = it.flag("membersKeep", d.camp.membersKeep),
                     lateMs = (it["lateMs"] as? JsonObject)?.let(::lateMs) ?: d.camp.lateMs,
                     keep = it.flag("keep", d.camp.keep),
+                    join = it.choice("join", d.camp.join),
                 )
             } ?: d.camp,
             huddle = root.section("huddle")?.let {
@@ -789,6 +792,7 @@ object SettingsJson {
                     sendFile = sendFile(it, version, d.huddle.sendFile),
                     askFirst = askFirst(it, version, d.huddle.askFirst),
                     autoDownload = it.flag("autoDownload", d.huddle.autoDownload),
+                    openCamps = it.flag("openCamps", d.huddle.openCamps),
                 )
             } ?: d.huddle,
         )

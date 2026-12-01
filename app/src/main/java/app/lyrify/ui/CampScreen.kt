@@ -60,6 +60,7 @@ import app.lyrify.R
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampControl
+import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampFiles
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampMemberState
@@ -168,7 +169,7 @@ fun campControlWords(control: CampControl?, hosting: Boolean): Int = when {
  * (fx14). While other music plays on for the Camp's song, [getting] it ([campGetting]), else the member's own music.
  */
 fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boolean = false, temporary: Boolean = false, getting: Boolean = false): CampSync = when {
-    view.phase == CampPhase.JOINING -> CampSync.Joining
+    view.phase == CampPhase.JOINING -> if (view.invites.any { it.campId == view.campId && it.join == CampJoin.ASK }) CampSync.Asking else CampSync.Joining
     view.away == StepOut.PAUSED -> CampSync.PausedHere
     view.state?.playing == false -> CampSync.PausedForEveryone
     view.phase == CampPhase.HOSTING -> campCount(view, huddle)
@@ -527,7 +528,7 @@ internal fun SyncPill(sync: CampSync, hostName: String) {
         is CampSync.Live -> sync.with?.let { stringResource(R.string.camp_sync_with, it) } ?: stringResource(R.string.camp_sync_live, sync.count)
         CampSync.InSync -> stringResource(R.string.camp_sync_in)
         CampSync.Joining -> stringResource(R.string.camp_sync_joining)
-        CampSync.Asking -> stringResource(R.string.camp_sync_joining)
+        CampSync.Asking -> stringResource(R.string.camp_sync_asking, hostName)
         CampSync.PausedHere -> stringResource(R.string.camp_sync_paused_here)
         CampSync.PausedForEveryone -> stringResource(R.string.camp_sync_paused_all)
         CampSync.Waiting -> stringResource(R.string.camp_sync_waiting, hostName)
@@ -837,7 +838,7 @@ internal fun CampHost() {
                 // The host's answer sheet shows it.
                 is CampSaid.AsksToSkip -> null
                 is CampSaid.AsksToJoin -> null
-                is CampSaid.NotLetIn -> null
+                is CampSaid.NotLetIn -> resources.getString(R.string.camp_not_let_in, said.name)
             }
             words?.let { launch { toasts.show(Toast(it, R.drawable.ic_local_fire_department)) } }
         }

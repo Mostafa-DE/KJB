@@ -345,7 +345,7 @@ class CampScreenTest {
     fun `the host's Friends can keep the songs is kept for the next Camp, as its other start choices are`() {
         // fx14: stored at the start and at each change in Camp settings.
         val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText()
-        assertEquals(2, Regex("autoSend = rules.autoSend, membersKeep = rules.membersKeep\\)").findAll(sheets).count())
+        assertEquals(2, Regex("autoSend = rules.autoSend, membersKeep = rules.membersKeep, join = rules.join\\)").findAll(sheets).count())
     }
 
     @Test

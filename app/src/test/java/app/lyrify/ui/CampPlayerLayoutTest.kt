@@ -606,7 +606,7 @@ class CampPlayerLayoutTest {
         compose.onNodeWithText(free).performClick()
         compose.onNodeWithText(activity.getString(R.string.camp_join_free_text)).assertExists()
         compose.onNodeWithText("Kit").assertDoesNotExist()
-        compose.onNode(start).performScrollTo().performClick()
+        compose.onNode(start).performClick()
         compose.runOnIdle { assertEquals(emptySet<String>() to CampSettings(join = CampJoin.FREE), started) }
         compose.onNodeWithText(activity.getString(R.string.camp_join_ask)).performScrollTo().performClick()
         compose.onNodeWithText(activity.getString(R.string.camp_join_ask_text)).assertExists()
