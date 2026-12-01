@@ -689,8 +689,9 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun reactionsFloatTheNewest12OverTheCoverStillWithAnimationsRemovedTheSixAre48DpAndTapsReachTheCover() {
-        // Grok's review of rx1: the 13th at once was dropped, not the oldest; the six were 44 dp, narrower at 360 dp.
+    fun reactionsFloatTheNewest12OverTheCoverNeverOverAButtonStillWithAnimationsRemovedTheSixAre48DpAndTapsReachTheCover() {
+        // Grok's review of rx1: the 13th at once was dropped, not the oldest; the six were 44 dp, narrower at 360 dp. The lead
+        // on its render: bubbles rose through the open six and hid one; none may cover a button.
         var reduced by mutableStateOf(false)
         var flips = 0
         val camp = HuddleGraph.camp(compose.activity)
@@ -713,13 +714,21 @@ class CampPlayerLayoutTest {
             compose.mainClock.advanceTimeByFrame()
         }
         fun bubbles() = compose.onAllNodesWithTag(CAMP_REACTION_TAG, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+        fun button(words: Int) = compose.onNodeWithContentDescription(compose.activity.getString(words)).fetchSemanticsNode().boundsInRoot
+        // Every tenth of a second for [ms], no bubble over one of [buttons].
+        fun clear(ms: Int, buttons: List<Int>) = repeat(ms / 100) {
+            compose.mainClock.advanceTimeBy(100)
+            val over = bubbles().filter { bubble -> buttons.any { button(it).overlaps(bubble) } }
+            assertTrue("bubbles $over over the buttons at ${it * 100} ms", over.isEmpty())
+        }
         repeat(12) { react(it) }
-        compose.mainClock.advanceTimeBy(1_000)
+        clear(1_000, listOf(R.string.camp_react))
         assertEquals(12, bubbles().size)
         react(12)
         assertEquals(12, bubbles().size)
-        val low = with(compose.density) { bubbles().maxOf { it.bottom }.toDp() }
-        assertTrue("the newest, just set off from the song's details: its bottom at $low", low > 260.dp)
+        val low = bubbles().maxOf { it.bottom }
+        val react = button(R.string.camp_react)
+        assertTrue("the newest, just set off above React: its bottom at $low, React's top at ${react.top}", low > react.top - with(compose.density) { 24.dp.toPx() })
         compose.mainClock.advanceTimeBy(3_000)
         assertTrue(bubbles().isEmpty())
         // With animations removed: one shows a moment where it starts, without moving.
@@ -738,6 +747,10 @@ class CampPlayerLayoutTest {
             val button = compose.onNodeWithContentDescription(compose.activity.getString(words)).assertHasClickAction().getBoundsInRoot()
             assertTrue("$words: ${button.right - button.left} by ${button.bottom - button.top}", button.right - button.left >= 48.dp && button.bottom - button.top >= 48.dp)
         }
+        reduced = false
+        compose.mainClock.advanceTimeByFrame()
+        repeat(12) { react(14 + it) }
+        clear(2_500, listOf(R.string.camp_react_close, R.string.camp_react_love, R.string.camp_react_fire, R.string.camp_react_laugh, R.string.camp_react_wow, R.string.camp_react_clap, R.string.camp_react_rock))
         compose.onNodeWithTag(CAMP).performTouchInput { click(center) }
         compose.mainClock.advanceTimeByFrame()
         assertEquals(1, flips)
