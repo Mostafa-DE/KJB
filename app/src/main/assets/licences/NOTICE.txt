@@ -113,8 +113,12 @@ Third-party software and assets built into the app (player, screens and storage)
   of this file.
 - Noto Animated Emoji (https://googlefonts.github.io/noto-emoji-animation/), by Google, Creative Commons Attribution 4.0
   International (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/; full text in the app, cc-by-4.0.txt). The
-  animated WebP of each of the twelve Camp reactions, bundled as app/src/main/res/raw/reaction_*.webp. Changed by KJB:
-  cut from 512 to 128 px a side and from 30 to 15 frames a second.
+  animated WebP of twelve of the Camp reactions, bundled as app/src/main/res/raw/reaction_*.webp. Changed by KJB: cut
+  from 512 to 128 px a side and from 30 to 15 frames a second.
+- Noto Emoji (https://github.com/googlefonts/noto-emoji), Apache License 2.0, Copyright Google LLC. The Camp reactions'
+  pig face, which has no animation: its 128 px image (2D/png/128/emoji_u1f437.png), unchanged, bundled as
+  app/src/main/res/drawable-nodpi/reaction_pig_face.png; the app moves it. The repository gives its images under
+  Apache 2.0 (2D/svg/LICENSE) and its fonts under the SIL Open Font License 1.1.
 
 Third-party software built into the app (tags)
 

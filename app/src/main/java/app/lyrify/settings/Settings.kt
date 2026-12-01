@@ -3,6 +3,7 @@ package app.lyrify.settings
 import app.lyrify.audio.OutputKey
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampJoin
+import app.lyrify.huddle.Messages
 import app.lyrify.library.SongRef
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -415,6 +416,8 @@ data class SuggestionSettings(
  * they get temporary copies). [lateMs]: "My speaker is late" per output (spec 2.4, by [app.lyrify.audio.OutputKey.id]), in
  * [LATE_MS]'s steps; an output not listed is 0. [keep]: this phone's last answer as a guest to "Keep this Camp's songs on
  * your phone?", the next join's default (fx14). [join]: who can join (cm1): Invite only, Ask to join or Free to join.
+ * [reactionsSent]: how many times this phone sent each of [app.lyrify.huddle.Messages.CAMP_REACTIONS] (4.4, rx2), for the
+ * picker's first row; never sent to anyone, kept in KJB's backup like the other settings.
  */
 data class CampSettings(
     val control: CampControl = CampControl.HOST,
@@ -641,6 +644,7 @@ object SettingsJson {
                         "lateMs" to JsonObject(it.lateMs.mapValues { (_, late) -> JsonPrimitive(late) }),
                         "keep" to it.keep,
                         "join" to it.join.name,
+                        "reactionsSent" to JsonObject(it.reactionsSent.mapValues { (_, sent) -> JsonPrimitive(sent) }),
                     )
                 },
                 "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst, "autoDownload" to it.autoDownload, "openCamps" to it.openCamps) },
@@ -784,6 +788,7 @@ object SettingsJson {
                     lateMs = (it["lateMs"] as? JsonObject)?.let(::lateMs) ?: d.camp.lateMs,
                     keep = it.flag("keep", d.camp.keep),
                     join = it.choice("join", d.camp.join),
+                    reactionsSent = (it["reactionsSent"] as? JsonObject)?.let(::reactionsSent) ?: d.camp.reactionsSent,
                 )
             } ?: d.camp,
             huddle = root.section("huddle")?.let {
@@ -807,6 +812,12 @@ object SettingsJson {
     private fun lateMs(stored: JsonObject): Map<String, Int> = stored.entries.mapNotNull { (output, late) ->
         if (OutputKey.parse(output) == null) return@mapNotNull null
         output to ((late as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it in CampSettings.LATE_MS } ?: return@mapNotNull null)
+    }.toMap()
+
+    /** How often each reaction was sent as stored: an emoji this version does not have, or a count that is not one, is left out. */
+    private fun reactionsSent(stored: JsonObject): Map<String, Int> = stored.entries.mapNotNull { (emoji, sent) ->
+        if (emoji !in Messages.CAMP_REACTIONS) return@mapNotNull null
+        emoji to ((sent as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it >= 0 } ?: return@mapNotNull null)
     }.toMap()
 
     /**

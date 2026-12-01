@@ -95,6 +95,13 @@ import kotlinx.coroutines.launch
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.key
 import androidx.compose.ui.platform.LocalDensity
@@ -717,13 +724,15 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
 
 /**
  * A Camp's reactions over the cover (4.3, rx1; the owner's "emojis flowing from the song details from who"): each rises
- * from the song's details (above the react button, and the twelve while open, so none covers a button) with a little
+ * from the song's details (above the react button, and the picker while open, so none covers a button) with a little
  * sideways drift and fades out in [REACTION_MS], the face of who sent it on it; at
  * most [Messages.CAMP_REACTIONS_MAX] at once, so a burst never floods the cover. With animations removed each shows a
  * moment where it starts, without moving; past the most, the newest takes the oldest's place. The react button
- * ([campReacts]) sits at the corner away from the lyrics chip and opens the twelve (4.4, rx2), two rows of six above it
- * across the cover, each a tap to send, until it closes them. Each emoji plays its Noto animation ([ReactionEmoji]). Reactions that come while no Camp screen is open are never shown. Decorative to
- * TalkBack, but the buttons, which it reads by name.
+ * ([campReacts]) sits at the corner away from the lyrics chip and opens the picker above it across the cover (4.4, rx2,
+ * the owner's layout B): this phone's six most sent ([campReactionRows], as they were when it opened) and More, which
+ * shows the other seven in a row under them; each a tap to send, until it closes them. Each emoji plays its Noto art
+ * ([ReactionEmoji]). Reactions that come while no Camp screen is open are never shown. Decorative to TalkBack, but the
+ * buttons, which it reads by name.
  */
 @Composable
 internal fun CampReactions(view: CampView, modifier: Modifier) {
@@ -733,8 +742,13 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val floating = remember { mutableStateListOf<CampReaction>() }
     var open by rememberSaveable { mutableStateOf(false) }
+    // The picker opens with the other seven hidden, and its rows as this phone's counts were when it opened.
+    var more by remember(open) { mutableStateOf(false) }
+    val settings = rememberSettings()
+    val store = rememberSettingsStore()
+    val rows = remember(open) { campReactionRows(settings.camp.reactionsSent) }
     val density = LocalDensity.current
-    // How high the react button stands, with the twelve while open: the bubbles set off above it, never over a button.
+    // How high the react button stands, with the picker while open: the bubbles set off above it, never over a button.
     var controls by remember { mutableStateOf(0.dp) }
     val reacts = campReacts(view, huddle)
     LaunchedEffect(camp) {
@@ -747,25 +761,45 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
         if (reacts) {
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().onSizeChanged { controls = with(density) { it.height.toDp() } }.padding(10.dp)) {
                 if (open) {
-                    // Two rows of six of 48 dp across the cover, even on a 360 dp phone; narrower only on a narrower one, so
-                    // each row always fits.
-                    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp).background(HuddleCardGround.copy(alpha = 0.9f), RoundedCornerShape(24.dp))) {
-                        Messages.CAMP_REACTIONS.zip(REACTION_WORDS).chunked(6).forEach { row ->
+                    // Rows of seven cells, 44 by 48 dp (the owner's mockup), in the same columns: the first row's six and More,
+                    // the other seven under them. Narrower only on a cover too narrow for seven, so each row always fits.
+                    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp).background(HuddleCardGround.copy(alpha = 0.9f), RoundedCornerShape(28.dp)).padding(vertical = 2.dp)) {
+                        (if (more) rows else rows.take(1)).forEachIndexed { n, row ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                row.forEach { (emoji, words) ->
-                                    val label = stringResource(words)
+                                row.forEach { emoji ->
+                                    val label = stringResource(REACTION_WORDS[Messages.CAMP_REACTIONS.indexOf(emoji)])
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .weight(1f, fill = false)
-                                            .size(48.dp)
+                                            .size(44.dp, 48.dp)
                                             .clip(CircleShape)
-                                            .clickable(role = Role.Button) { scope.launch { camp.react(emoji) } }
+                                            .clickable(role = Role.Button) {
+                                                scope.launch {
+                                                    // Each one sent counts on this phone alone, for the first row the next time it opens.
+                                                    if (camp.react(emoji)) store.update { it.copy(camp = it.camp.copy(reactionsSent = it.camp.reactionsSent + (emoji to (it.camp.reactionsSent[emoji] ?: 0) + 1))) }
+                                                }
+                                            }
                                             .clearAndSetSemantics {
                                                 contentDescription = label
                                                 role = Role.Button
                                             },
                                     ) { ReactionEmoji(emoji) }
+                                }
+                                if (n == 0) {
+                                    val label = stringResource(if (more) R.string.camp_react_fewer else R.string.camp_react_more)
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .size(44.dp, 48.dp)
+                                            .clip(CircleShape)
+                                            .clickable(role = Role.Button) { more = !more }
+                                            .clearAndSetSemantics {
+                                                contentDescription = label
+                                                role = Role.Button
+                                            },
+                                    ) { Icon(painterResource(if (more) R.drawable.ic_expand_less else R.drawable.ic_expand_more), contentDescription = null, tint = BrandLilac, modifier = Modifier.size(22.dp)) }
                                 }
                             }
                         }
@@ -816,19 +850,65 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
 }
 
 /**
- * A reaction's [emoji] as Google's Noto Animated Emoji plays it (4.4, rx2; [REACTION_ART]), looping while it shows; with
- * animations removed, or should its animation not load, the plain emoji, still. Both keep their size at every font, like
- * an icon, so neither is cut by its 48 dp cell. Decorative: its button or bubble says it.
+ * A reaction's [emoji] as Google's Noto Animated Emoji plays it (4.4, rx2; [REACTION_ART]), looping while it shows; the
+ * pig face, which Noto does not animate, is its still Noto image bouncing (the owner's mockup). With animations removed,
+ * or should its animation not load, the plain emoji, still. All keep their size at every font, like an icon, so none is
+ * cut by its cell. Decorative: its button or bubble says it.
  */
 @Composable
 internal fun ReactionEmoji(emoji: String) {
     val art = REACTION_ART.getOrNull(Messages.CAMP_REACTIONS.indexOf(emoji))
     var failed by remember(emoji) { mutableStateOf(false) }
-    if (art == null || failed || LocalReducedMotion.current) {
-        // An emoji draws its own colours: the ink is the Camp card's, as on its ground.
-        with(LocalDensity.current) { Text(emoji, fontSize = 26.dp.toSp(), lineHeight = 32.dp.toSp(), color = BrandLilac) }
-    } else {
-        AsyncImage(art, contentDescription = null, modifier = Modifier.size(32.dp), onError = { failed = true })
+    when {
+        art == null || failed || LocalReducedMotion.current -> {
+            // An emoji draws its own colours: the ink is the Camp card's, as on its ground.
+            with(LocalDensity.current) { Text(emoji, fontSize = 26.dp.toSp(), lineHeight = 32.dp.toSp(), color = BrandLilac) }
+        }
+        art == R.drawable.reaction_pig_face -> {
+            // Two hops with a tilt about its chin, then a moment still, every 1.6 s.
+            val bounce = rememberInfiniteTransition(label = "pig face")
+            // In dp up, and in degrees.
+            val lift = bounce.animateFloat(
+                0f,
+                0f,
+                infiniteRepeatable(
+                    keyframes {
+                        durationMillis = PIG_FACE_MS
+                        0f at 0 using FastOutSlowInEasing
+                        -3f at 320 using FastOutSlowInEasing
+                        0f at 640 using FastOutSlowInEasing
+                        -2f at 960 using FastOutSlowInEasing
+                        0f at 1_280 using FastOutSlowInEasing
+                    },
+                ),
+                label = "lift",
+            )
+            val tilt = bounce.animateFloat(
+                0f,
+                0f,
+                infiniteRepeatable(
+                    keyframes {
+                        durationMillis = PIG_FACE_MS
+                        0f at 0 using FastOutSlowInEasing
+                        -6f at 320 using FastOutSlowInEasing
+                        5f at 640 using FastOutSlowInEasing
+                        -3f at 960 using FastOutSlowInEasing
+                        2f at 1_280 using FastOutSlowInEasing
+                    },
+                ),
+                label = "tilt",
+            )
+            Image(
+                painterResource(art),
+                contentDescription = null,
+                modifier = Modifier.size(32.dp).graphicsLayer {
+                    transformOrigin = TransformOrigin(0.5f, 0.9f)
+                    translationY = lift.value.dp.toPx()
+                    rotationZ = tilt.value
+                },
+            )
+        }
+        else -> AsyncImage(art, contentDescription = null, modifier = Modifier.size(32.dp), onError = { failed = true })
     }
 }
 
@@ -1081,22 +1161,33 @@ private const val REACTION_MS = 2_300
 private const val REACTION_STILL_MS = 1_200
 private val REACTION_SWAY = 14.dp
 
-internal fun campReactionRows(sent: Map<String, Int>): List<List<String>> = listOf(emptyList(), emptyList())
+/** The pig face's bounce, as long as the owner's mockup's. */
+private const val PIG_FACE_MS = 1_600
+
+/**
+ * The picker's two rows (4.4, rx2, the owner's layout B): this phone's six most [sent] of [Messages.CAMP_REACTIONS], ties
+ * and the never sent in the list's order (so a new phone shows 4.3's six); then the other seven in the list's order.
+ */
+internal fun campReactionRows(sent: Map<String, Int>): List<List<String>> {
+    val first = Messages.CAMP_REACTIONS.sortedByDescending { sent[it] ?: 0 }.take(6)
+    return listOf(first, Messages.CAMP_REACTIONS - first.toSet())
+}
 
 /** What TalkBack says for each of [Messages.CAMP_REACTIONS]. */
 internal val REACTION_WORDS: List<Int> = listOf(
     R.string.camp_react_love, R.string.camp_react_fire, R.string.camp_react_laugh, R.string.camp_react_wow, R.string.camp_react_clap, R.string.camp_react_rock,
-    R.string.camp_react_pig, R.string.camp_react_angry, R.string.camp_react_guitar, R.string.camp_react_dance, R.string.camp_react_cry, R.string.camp_react_notes,
+    R.string.camp_react_pig_face, R.string.camp_react_pig, R.string.camp_react_angry, R.string.camp_react_guitar, R.string.camp_react_dance, R.string.camp_react_cry, R.string.camp_react_notes,
 )
 
 /**
  * Each of [Messages.CAMP_REACTIONS] as Google's Noto Animated Emoji (CC BY 4.0, credited in NOTICE): its animated WebP
  * from googlefonts.github.io/noto-emoji-animation, cut to 128 px (sharp at 32 dp on the densest screens) and 15 frames a
- * second, so the twelve together stay under 1.5 MB. The pig is U+1F416, as Noto animates no pig face.
+ * second, so all together stay under 1.5 MB. Noto animates no pig face: it is Noto Emoji's still image (Apache 2.0, a
+ * 128 px PNG), which [ReactionEmoji] bounces.
  */
 internal val REACTION_ART: List<Int> = listOf(
     R.raw.reaction_love, R.raw.reaction_fire, R.raw.reaction_laugh, R.raw.reaction_wow, R.raw.reaction_clap, R.raw.reaction_rock,
-    R.raw.reaction_pig, R.raw.reaction_angry, R.raw.reaction_guitar, R.raw.reaction_dance, R.raw.reaction_cry, R.raw.reaction_notes,
+    R.drawable.reaction_pig_face, R.raw.reaction_pig, R.raw.reaction_angry, R.raw.reaction_guitar, R.raw.reaction_dance, R.raw.reaction_cry, R.raw.reaction_notes,
 )
 
 /** How long an invite shows on Library's card (spec 5). */

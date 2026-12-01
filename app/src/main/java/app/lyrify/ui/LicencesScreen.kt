@@ -144,6 +144,7 @@ val THIRD_PARTY: List<Shipped> = listOf(
     Shipped("Bricolage Grotesque", "The app's title font", "OFL 1.1", "The Bricolage Grotesque Project Authors", listOf("ofl-1.1.txt")),
     Shipped("Roboto Flex", "The app's text font", "OFL 1.1", "The Roboto Flex Project Authors", listOf("ofl-1.1-roboto-flex.txt")),
     Shipped("Noto Animated Emoji", "The Camp reactions' animated emoji, cut to 128 px and 15 frames a second", "CC BY 4.0", "Google LLC", listOf("cc-by-4.0.txt")),
+    Shipped("Noto Emoji", "The Camp reactions' pig face, its still 128 px image", APACHE, "Google LLC", listOf(APACHE_TEXT)),
     Shipped(
         "ONNX Runtime for sound analysis",
         "com.microsoft.onnxruntime: onnxruntime-android 1.30.0 (libonnxruntime.so, libonnxruntime4j_jni.so), with its third-party notices",

@@ -891,7 +891,8 @@ class CampPlayerLayoutTest {
         compose.mainClock.advanceTimeByFrame()
         repeat(12) { react(14 + it) }
         clear(2_500, listOf(R.string.camp_react_close, R.string.camp_react_fewer) + REACTION_WORDS)
-        compose.onNodeWithTag(CAMP).performTouchInput { click(center) }
+        // Above the picker, whose two rows now reach past the cover's middle.
+        compose.onNodeWithTag(CAMP).performTouchInput { click(Offset(centerX, height / 4f)) }
         compose.mainClock.advanceTimeByFrame()
         assertEquals(1, flips)
     }
