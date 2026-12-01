@@ -29,6 +29,15 @@ import org.junit.Test
  */
 class CampPartTest {
     @Test
+    fun `the host's own move held plays a start's lead before the start its state names, and with no state after 2_5 s as it is (ss1)`() {
+        assertEquals("its state not come yet: it waits", null, campHeldWait(null, 1_000, 40, heldMs = 300))
+        assertEquals(560L, campHeldWait(1_600, 1_000, 40, heldMs = 300))
+        assertEquals("a start's lead before: now", 0L, campHeldWait(1_600, 1_560, 40, heldMs = 900))
+        assertEquals("the start gone by: now", 0L, campHeldWait(1_600, 1_700, 40, heldMs = 900))
+        assertEquals("no state in 2.5 s: as before 4.4", 0L, campHeldWait(null, 1_000, 40, heldMs = 2_500))
+    }
+
+    @Test
     fun `only the user's own Pause steps a following phone out, the player's pause at a song's end goes on, another app's sound holds it`() {
         // Camp sync (cs1 item 2): KJB 4.3 took every pause it did not make itself for the user's, so a song's end, or
         // another app's music, stepped the member out of the Camp.

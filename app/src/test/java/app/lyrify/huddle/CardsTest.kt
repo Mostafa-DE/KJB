@@ -878,6 +878,16 @@ class CardsTest {
     }
 
     @Test
+    fun `a member's here tells its lead as "l", a 4_4 host reads it, and a here without one reads as before (ss1)`() {
+        val here = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.HERE, hash = "audio-mp3:" + "a1".repeat(32), leadMs = 420)
+        assertEquals(here, Messages.decode(Messages.encode(here)))
+        assertTrue(Messages.encode(here).decodeToString().contains("\"l\":420"))
+        val head = """{"v":1,"i":"m1","t":1,"k":"signal","q":"""
+        assertNull("none before 4.4", (Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"here"}}""")) as Message.CampSignal).leadMs)
+        assertNull("one that is not a time reads as none", (Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"here","l":-5}}""")) as Message.CampSignal).leadMs)
+    }
+
+    @Test
     fun `who can join goes in the Camp's state and its invites, a Not now to an ask opens, and a KJB 4_2 reads them as before (cm1)`() {
         for (join in CampJoin.entries) {
             assertEquals(join, (Messages.decode(Messages.encode(camp.copy(join = join))) as Message.CampState).join)

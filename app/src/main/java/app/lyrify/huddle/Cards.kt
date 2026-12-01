@@ -241,7 +241,9 @@ sealed interface Message {
      * [Messages.CAMP_ADD_MAX] (4.3, ma1: only to a host at [Messages.LYRICS_LEVEL], as a KJB before reads one song an ADD);
      * a NEED's [hash]; a CONTROL's [action] and [positionMs];
      * a RESEND's [fileId], [song] and [hash]; a WANT's, a NOT_HERE's and a NOT_NOW's [song]; a HERE's [hash], the song
-     * the member is getting, if any; an INVITE's [join], who can join its Camp (4.3, cm1: one of [CampJoin.ASK] or
+     * the member is getting, if any, and its [leadMs] (4.4, ss1): how long a move of the host's takes to reach the member
+     * and start on its phone (its states' delivery and its player's put-on time), for how far ahead the host starts its
+     * moves; an INVITE's [join], who can join its Camp (4.3, cm1: one of [CampJoin.ASK] or
      * [CampJoin.FREE] is to every friend, not by name; a KJB before passes over it); a PICK's [hash] and [nth], how many
      * of the next songs after it are of that hash too (4.3, pk1: the same song may come twice). One without the extras its
      * type takes does not open.
@@ -262,6 +264,7 @@ sealed interface Message {
         val favourite: Boolean = false,
         val nth: Int? = null,
         val songs: List<CampSong> = emptyList(),
+        val leadMs: Long? = null,
     ) : Message
 }
 
@@ -295,9 +298,9 @@ class NowCover(val jpeg: ByteArray) {
  * "h", "w", "f"), "y" who controls or the signal's type, "d" members add, "u" the host sends songs, "k" members keep them
  * (fx14), "m" members ("n" name, "e" state, "w" who, "o" getting the song, 4.3), "z" ended, "a" a control's action, "f" an
  * add's favourite (4.3), "n" how many of a pick's song come after it (4.3, pk1), "x" a state's or a member's reactions ("i" id, "e" emoji, "r" time, "w" who; 4.3, kind "react"
- * for a member's). A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e"
- * expiry, "k" key, "w" token, "c" the Camp; its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the
- * AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not
+ * for a member's), "l" a HERE's lead (4.4, ss1); a 4.4 host's state whose "r" is ahead of now starts its move then (ss1).
+ * A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e" expiry, "k" key, "w"
+ * token, "c" the Camp; its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not
  * know is passed over.
  */
 object Messages {
@@ -564,7 +567,7 @@ object Messages {
                         fileId = signal.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null,
                     )
                     CampSignalType.WANT, CampSignalType.NOT_HERE, CampSignalType.NOT_NOW -> Message.CampSignal(id, at, null, type, song = song ?: return null)
-                    CampSignalType.HERE -> Message.CampSignal(id, at, campId, type, hash = hash)
+                    CampSignalType.HERE -> Message.CampSignal(id, at, campId, type, hash = hash, leadMs = signal.long(LEAD_KEY)?.takeIf { it >= 0 })
                     CampSignalType.PICK -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null, nth = signal.long(NTH_KEY)?.takeIf { it in 0 until CAMP_NEXT_MAX }?.toInt() ?: return null)
                 }
             }
@@ -731,6 +734,7 @@ object Messages {
                                 if (message.join != CampJoin.INVITE) put(JOIN_KEY, JsonPrimitive(message.join.name.lowercase()))
                                 if (message.favourite) put(FAVOURITE_KEY, JsonPrimitive(true))
                                 message.nth?.let { put(NTH_KEY, JsonPrimitive(it)) }
+                                message.leadMs?.let { put(LEAD_KEY, JsonPrimitive(it)) }
                                 if (message.songs.isNotEmpty()) put(NEXT_KEY, JsonArray(message.songs.take(CAMP_ADD_MAX).map(::campSongJson)))
                             },
                         ),
@@ -899,6 +903,7 @@ object Messages {
     private const val EMOJI_KEY = "e"
     private const val ACTION_KEY = "a"
     private const val NTH_KEY = "n"
+    private const val LEAD_KEY = "l"
     private const val FILE_KEY = "f"
     private const val EXT_KEY = "x"
     private const val HOST_KEY = "o"
