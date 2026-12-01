@@ -820,7 +820,7 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
  * animations removed, or should its animation not load, the plain emoji, still. Decorative: its button or bubble says it.
  */
 @Composable
-private fun ReactionEmoji(emoji: String) {
+internal fun ReactionEmoji(emoji: String) {
     val art = REACTION_ART.getOrNull(Messages.CAMP_REACTIONS.indexOf(emoji))
     var failed by remember(emoji) { mutableStateOf(false) }
     if (art == null || failed || LocalReducedMotion.current) {

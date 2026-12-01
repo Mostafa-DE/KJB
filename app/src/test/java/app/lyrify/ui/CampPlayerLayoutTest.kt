@@ -905,6 +905,21 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun aStillReactionAtTwiceTheFontFitsTheNarrowestCellAsItsAnimationDoes() {
+        // Grok's review of rx2: the plain emoji (animations removed, or its art not loading) was 26 sp, 52 dp at font 2,
+        // clipped by its 48 dp cell, 42 dp on a 320 dp phone. It keeps the animation's size at every font, like an icon.
+        compose.setContent {
+            Shell(2f) {
+                CompositionLocalProvider(LocalReducedMotion provides true) {
+                    Box(Modifier.testTag(CAMP)) { ReactionEmoji(Messages.CAMP_REACTIONS[6]) }
+                }
+            }
+        }
+        val still = compose.onNodeWithTag(CAMP).getBoundsInRoot()
+        assertTrue("${still.right - still.left} by ${still.bottom - still.top}", still.right - still.left <= 40.dp && still.bottom - still.top <= 40.dp)
+    }
+
+    @Test
     fun theCampRowIsIconsOnlyEachAsLargeAndAsHighAsThePlayersSecondRow() {
         // A song no other test makes a favourite: the app's favourites outlive a test.
         val ui = ui("/storage/emulated/0/Music/Made up/Juniper Glass.mp3")
