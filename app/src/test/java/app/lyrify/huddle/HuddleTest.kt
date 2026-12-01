@@ -1109,8 +1109,10 @@ class HuddleTest {
         advanceTimeBy(Huddle.NOW_GAP_MS + 1)
         wren.sync()
         assertEquals(setOf(juniperOnWren.id), wren.state.first().live.keys)
+        assertEquals(setOf(juniperOnWren.id), wren.state.first().playingSince.keys)
         assertTrue(wren.remove(juniperOnWren.id))
         assertTrue(wren.state.first().live.isEmpty())
+        assertTrue("when they began playing too (Grok review, ho1)", wren.state.first().playingSince.isEmpty())
     }
 
     @Test
