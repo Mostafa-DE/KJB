@@ -284,6 +284,25 @@ class CampTest {
     }
 
     @Test
+    fun `a Camp song still looked for on this phone starts no filler and keeps what plays without filling in, then comes in as found`() {
+        // cs1 item 7 (Codex #3): while its hash was read the song counted as missing: a filler started, or the old song
+        // played on as filling in, and the song came in over a 3 s crossfade.
+        val follower = CampFollower { 0 }
+        val copies = mutableMapOf<String, SongRef>()
+        var looking = true
+        fun step(serverMs: Long, at: CampAt) = follower.step(state(positionMs = 60_000), SERVER + serverMs, 0, at, copies::get, pending = { looking }) { _, _ -> fillerSong }
+        assertEquals("nothing playing: it waits, no filler", CampStep(playing = false), step(0, at(null, 0, playing = false)))
+        assertEquals("what plays plays on, not filling in", CampStep(), step(100, at(null, 5_000)))
+        // Found: on at the live place over the short fade, not a filler's crossfade.
+        copies["h-lantern"] = lanternCopy
+        looking = false
+        assertEquals(CampStep(play = lanternCopy, seekTo = 60_300 + 120), step(300, at(null, 5_300)))
+        // Known missing: a filler, as ever.
+        val missing = CampFollower { 0 }
+        assertEquals(CampStep(play = fillerSong, seekTo = 0, filling = true), missing.step(state(positionMs = 60_000), SERVER, 0, at(null, 0, playing = false), { null }, pending = { false }) { _, _ -> fillerSong })
+    }
+
+    @Test
     fun `with no music at all the member waits in silence while the song arrives, and it comes in the moment it can`() {
         val follower = CampFollower { 0 }
         val copies = mutableMapOf<String, SongRef>()
@@ -705,7 +724,10 @@ class CampTest {
 
         private fun at(): CampNow? = now?.let { if (it.playing && !buffering) it.copy(positionMs = it.positionMs + clock() - setAt) else it }
 
-        override suspend fun copy(song: CardSong, hash: String): CampCopy = CampCopy(mine[hash], others[hash])
+        /** The library read: till then no copy is known, found or not. */
+        var libraryRead = true
+
+        override suspend fun copy(song: CardSong, hash: String): CampCopy? = CampCopy(mine[hash], others[hash]).takeIf { libraryRead }
 
         override suspend fun campSong(song: SongRef): CampSong? = songs[song.path]
 
@@ -1440,6 +1462,30 @@ class CampTest {
         assertTrue(kit.camp.add(refs))
         runCurrent()
         assertEquals((0 until 10).map { "h-kit-$it" }, (net.signals(CampSignalType.ADD, to = "wren").single().message as Message.CampSignal).songs.map { it.hash })
+    }
+
+    @Test
+    fun `a member whose library is not read yet looks for the Camp's song again once it is, never asking the host for a song it has`() = runTest {
+        // cs1 item 7 (Codex #3): a library not read yet answered "none here", and the hash was never looked for again.
+        val net = Net(this, listOf("wren", "kit"))
+        val kit = net["kit"]
+        net["wren"].player.now = playing
+        net["wren"].player.mine = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        kit.player.mine = mapOf("h-lantern" to lanternCopy)
+        kit.player.libraryRead = false
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        assertTrue(kit.camp.join(camp(net)))
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertFalse("still to look for, not missing", "h-lantern" in kit.view.lookedUp)
+        kit.player.libraryRead = true
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(lanternCopy, kit.view.copies["h-lantern"])
+        assertTrue("h-lantern" in kit.view.lookedUp)
+        assertTrue("the bell, next, looked for too", "h-bell" in kit.view.lookedUp)
+        assertTrue("never asked for a song it has", net.signals(CampSignalType.NEED, to = "wren").none { (it.message as Message.CampSignal).hash == "h-lantern" })
     }
 
     @Test

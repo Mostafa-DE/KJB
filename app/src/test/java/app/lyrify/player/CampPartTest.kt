@@ -55,6 +55,7 @@ class CampPartTest {
         val was = CampView(state = state)
         assertFalse(campWakes(was, was.copy(weak = true, filling = true)))
         assertTrue(campWakes(was, was.copy(copies = mapOf("h-ferry" to ferry))))
+        assertTrue("looked for and not here: a filler now", campWakes(was, was.copy(lookedUp = setOf("h-ferry"))))
         assertTrue(campWakes(was, was.copy(state = state.copy(seq = 2, positionMs = 30_000))))
     }
 

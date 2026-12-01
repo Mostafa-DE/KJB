@@ -261,10 +261,19 @@ class CampFollower(private val ticks: () -> Long) {
     /**
      * What the player does now for [state] at [serverNow], [lateMs] the output's "My speaker is late", the player [at]
      * where it is; [copyOf] a Camp song's copy on this phone (its own or arriving) by hash; [ready], whether a song still
-     * arriving plays from a place of its length without waiting ([CampFiles.ready]); [fill] a filler for a song and the time
-     * left of it.
+     * arriving plays from a place of its length without waiting ([CampFiles.ready]); [pending], whether a Camp song is still
+     * looked for among this phone's own ([CampView.lookedUp]); [fill] a filler for a song and the time left of it.
      */
-    fun step(state: Message.CampState, serverNow: Long, lateMs: Long, at: CampAt, copyOf: (String) -> SongRef?, ready: (String, Long, Long) -> Boolean = { _, _, _ -> true }, fill: (CardSong, Long) -> SongRef?): CampStep {
+    fun step(
+        state: Message.CampState,
+        serverNow: Long,
+        lateMs: Long,
+        at: CampAt,
+        copyOf: (String) -> SongRef?,
+        ready: (String, Long, Long) -> Boolean = { _, _, _ -> true },
+        pending: (String) -> Boolean = { false },
+        fill: (CardSong, Long) -> SongRef?,
+    ): CampStep {
         val place = campPlace(state, serverNow) ?: return CampStep(playing = false)
         if (place.hash != lastHash) {
             lastHash?.let { gone ->
@@ -307,6 +316,9 @@ class CampFollower(private val ticks: () -> Long) {
         // Not here, or still arriving and not yet at the live place: what plays plays on (no silence, no waiting); with
         // nothing playing, a filler, again as one ends.
         if (copy == null || !onIt && copy.path.startsWith(ARRIVING) && !ready(place.hash, aim, place.song.durationMs)) {
+            // Still looked for among this phone's songs ([pending]: its hash read, the library not read yet; cs1 item 7):
+            // no song missing yet, so no filler, and what plays plays on without filling in for it.
+            if (copy == null && pending(place.hash)) return if (at.playing || at.buffering || at.suppressed) CampStep(done = done) else CampStep(playing = false, done = done)
             fillingFor = place.hash
             if (at.playing || at.buffering || at.suppressed) return CampStep(filling = true, done = done)
             return fill(place.song, left)?.let { CampStep(play = it, seekTo = 0, filling = true, done = done) } ?: CampStep(playing = false, filling = true, done = done)
@@ -503,7 +515,8 @@ sealed interface CampSaid {
  * the path of the host's copy (its own queue's rows in the Camp queue), whatever tags the member's copy has; its state
  * tells every phone ([CampSong]). A member's answer to "Keep this Camp's songs on your phone?" is
  * [keep] (null till it answers, once per join, fx14). The host knows each friend its invite went to ([invitedFriends]: by
- * name, or its open Camp's), for Invite a friend (cj1).
+ * name, or its open Camp's), for Invite a friend (cj1). The Camp's songs this phone looked for among its own, found or not,
+ * are [lookedUp] (by hash): one not looked for yet is no song missing (cs1 item 7).
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
@@ -525,6 +538,7 @@ data class CampView(
     val keep: Boolean? = null,
     val knocks: List<CampKnock> = emptyList(),
     val invitedFriends: Set<String> = emptySet(),
+    val lookedUp: Set<String> = emptySet(),
 ) {
     /** This phone's player follows the Camp's shared timeline ([CampFollower]): a member listening, or a host on a handed-over timeline it is not away from. */
     val follows: Boolean get() = phase == CampPhase.LISTENING || phase == CampPhase.HOSTING && !ownQueue && away == null
@@ -600,7 +614,8 @@ interface CampPlayer {
     /** What plays now; null for no song (a book, a podcast, nothing). */
     suspend fun playing(): CampNow?
 
-    suspend fun copy(song: CardSong, hash: String): CampCopy
+    /** This phone's copies of [song] of [hash]; null while its library is not read yet (looked for again later). */
+    suspend fun copy(song: CardSong, hash: String): CampCopy?
 
     /** [song] as a Camp names it: its tags and its audio's hash; null when it cannot be read. */
     suspend fun campSong(song: SongRef): CampSong?
@@ -1005,7 +1020,7 @@ class Camp(
             joinWait = if (invite.join == CampJoin.ASK) ASK_JOIN_MS else JOIN_WAIT_MS
             lastHeard = joinedAt
             startedAt = invite.startedAt
-            _view.update { it.copy(phase = CampPhase.JOINING, campId = campId, hostId = invite.hostId, hostName = invite.hostName, state = null, away = null, waiting = false, asking = null, copies = emptyMap(), duplicates = emptyMap(), ownQueue = false, keep = null) }
+            _view.update { it.copy(phase = CampPhase.JOINING, campId = campId, hostId = invite.hostId, hostName = invite.hostName, state = null, away = null, waiting = false, asking = null, copies = emptyMap(), duplicates = emptyMap(), lookedUp = emptySet(), ownQueue = false, keep = null) }
             goLive()
             invite
         }
@@ -1823,11 +1838,16 @@ class Camp(
         for (song in wanted) {
             if (!lock.withLock { looked.add(song.hash) }) continue
             val copy = player.copy(song.song, song.hash)
-            if (copy.same != null) {
-                _view.update { it.copy(copies = it.copies + (song.hash to copy.same)) }
+            // The library not read yet: no answer, found or not; looked for again at the next look (each second, [tick]).
+            if (copy == null) {
+                lock.withLock { looked.remove(song.hash) }
                 continue
             }
-            copy.other?.let { other -> _view.update { it.copy(duplicates = it.duplicates + (song.hash to other)) } }
+            if (copy.same != null) {
+                _view.update { it.copy(copies = it.copies + (song.hash to copy.same), lookedUp = it.lookedUp + song.hash) }
+                continue
+            }
+            _view.update { it.copy(duplicates = copy.other?.let { other -> it.duplicates + (song.hash to other) } ?: it.duplicates, lookedUp = it.lookedUp + song.hash) }
             if (files.playable(song.hash) != null) continue
             val host = v.hostId ?: continue
             if (state.autoSend) {
@@ -2056,6 +2076,8 @@ class Camp(
         if ((beat || members) && !empty) sendState()
         if (take) takeOver()
         placeAdds()
+        // A Camp song not looked for yet (the library read late, the timeline gone on past the songs a state named).
+        resolve()
     }
 
     /** Live: the live link held, the clock sampled, the timers run. Under [lock]. */

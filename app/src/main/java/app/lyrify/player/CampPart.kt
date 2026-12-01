@@ -76,8 +76,8 @@ fun pausedBy(reason: Int): PausedBy = when (reason) {
  */
 fun campPlay(step: CampStep, playWhenReady: Boolean, onQueueSong: Boolean): Boolean? = step.playing.takeIf { it != playWhenReady && (!it || onQueueSong) }
 
-/** Whether a following player's loop steps again at once for the Camp's view [now], [was] at its last step: a new state, or a Camp song found on this phone. */
-fun campWakes(was: CampView, now: CampView): Boolean = now.state != was.state || now.copies != was.copies
+/** Whether a following player's loop steps again at once for the Camp's view [now], [was] at its last step: a new state, or a Camp song found on this phone or known not to be. */
+fun campWakes(was: CampView, now: CampView): Boolean = now.state != was.state || now.copies != was.copies || now.lookedUp != was.lookedUp
 
 /**
  * Whether a following player stopped at its song's end by itself ([app.lyrify.huddle.CampAt.ended]): in [state] ended, or
@@ -238,7 +238,7 @@ class CampPart : ServicePart, CampPlayer {
                                 campEnded(engine.playbackState, engine.playWhenReady, engine.pausedFor, engine.positionMs, engine.durationMs),
                             )
                             val late = settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0
-                            val step = follower.step(state, serverNow, late, at, { hash -> camp.view.value.copies[hash] ?: camp.files.playable(hash) }, camp.files::ready) { song, left ->
+                            val step = follower.step(state, serverNow, late, at, { hash -> camp.view.value.copies[hash] ?: camp.files.playable(hash) }, camp.files::ready, { hash -> hash !in camp.view.value.lookedUp }) { song, left ->
                                 // Another filler than the one that just ended.
                                 fillerFor(song, left, camp.view.value, except = at.path)
                             }
@@ -343,8 +343,8 @@ class CampPart : ServicePart, CampPlayer {
         return CampNow(campCard(song, decodedMs), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it, favourite = s.path in favourites) } }, readMs, buffering, song.path in favourites)
     }
 
-    override suspend fun copy(song: CardSong, hash: String): CampCopy {
-        val lib = ready() ?: return CampCopy()
+    override suspend fun copy(song: CardSong, hash: String): CampCopy? {
+        val lib = ready() ?: return null
         // Of copies alike, the one in the kjb folder wins (items 105 and 139), as on a friend's card.
         val made = matcher?.takeIf { it.first === lib } ?: (lib to SongMatcher(lib.songs) { SongFiles.inKjbFolder(it.path) }).also { matcher = it }
         val near = made.second.nearest(song.title, song.artist.orEmpty(), song.durationMs) ?: return CampCopy()
