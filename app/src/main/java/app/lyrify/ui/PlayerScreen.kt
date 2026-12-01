@@ -735,37 +735,41 @@ fun PlayerView() {
                 if (inCamp) CampHeader(campView, onClose = close, onSettings = { campSheet = CampSheet.Settings }, onMembers = { campSheet = CampSheet.Members }) else PlayerTopBar(ui, shownTitle(ui, settings.library), lyricsShare, tone = makesTone(book), cut = cutsSong(ui.song, book), onClose = close, onRoute = route, onCamp = if (startsCamp) ({ campSheet = CampSheet.Start() }) else null)
                 CampBars()
                 Column(Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 4.dp)) {
-                    FlipArea(
-                        ui = ui,
-                        // The tour's Synced lyrics step turns the cover to the lyrics while it points at them; the side kept
-                        // stays as the user left it.
-                        showLyrics = showsLyrics(settings.playerUi, bookPart, touring = LocalTour.current?.state?.stop == TourStop.LYRICS),
-                        flips = !bookPart,
-                        onFlip = { lyrics ->
-                            if (lyrics) StatsGraph.interactions(context).lyrics(ui.item.song.path)
-                            scope.launch { store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) } }
-                        },
-                        onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) },
-                        onPlay = connection::play,
-                        // In a book the swipe goes by chapter, as the buttons under it do.
-                        book = bookNow,
-                        onNext = {
-                            when {
-                                steer != null -> steer(CampAction.NEXT, null)
-                                bookNow != null -> chapterStep(connection, ui, bookNow, forward = true)
-                                else -> connection.next()
-                            }
-                        },
-                        onPrevious = {
-                            when {
-                                steer != null -> steer(CampAction.PREVIOUS, null)
-                                bookNow != null -> chapterStep(connection, ui, bookNow, forward = false)
-                                else -> connection.previous()
-                            }
-                        },
-                        onRoute = route,
-                        modifier = Modifier.weight(1f),
-                    )
+                    // In a Camp, its reactions float up from the song's details over the cover (CampScreen.kt).
+                    Box(Modifier.weight(1f)) {
+                        FlipArea(
+                            ui = ui,
+                            // The tour's Synced lyrics step turns the cover to the lyrics while it points at them; the side kept
+                            // stays as the user left it.
+                            showLyrics = showsLyrics(settings.playerUi, bookPart, touring = LocalTour.current?.state?.stop == TourStop.LYRICS),
+                            flips = !bookPart,
+                            onFlip = { lyrics ->
+                                if (lyrics) StatsGraph.interactions(context).lyrics(ui.item.song.path)
+                                scope.launch { store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) } }
+                            },
+                            onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) },
+                            onPlay = connection::play,
+                            // In a book the swipe goes by chapter, as the buttons under it do.
+                            book = bookNow,
+                            onNext = {
+                                when {
+                                    steer != null -> steer(CampAction.NEXT, null)
+                                    bookNow != null -> chapterStep(connection, ui, bookNow, forward = true)
+                                    else -> connection.next()
+                                }
+                            },
+                            onPrevious = {
+                                when {
+                                    steer != null -> steer(CampAction.PREVIOUS, null)
+                                    bookNow != null -> chapterStep(connection, ui, bookNow, forward = false)
+                                    else -> connection.previous()
+                                }
+                            },
+                            onRoute = route,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        if (inCamp) CampReactions(campView, Modifier.matchParentSize())
+                    }
                     TitleAndLinks(ui, settings.library, bookNow) { chapterSheet = true }
                     // A friend playing this song, or its artist, now (Huddle).
                     ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }

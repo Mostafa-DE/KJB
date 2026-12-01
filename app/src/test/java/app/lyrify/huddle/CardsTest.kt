@@ -562,6 +562,10 @@ class CardsTest {
         val plain = Messages.encode(full)
         assertEquals(8_000, plain.size)
         assertEquals(full.members, (Messages.decode(plain) as Message.CampState).members)
+        // 4.3's reactions never push it over: beside who added each song, their favourite and each member getting it, the 12
+        // at most, each with its sender, leave such a state exactly as it was.
+        val reactions = List(Messages.CAMP_REACTIONS_MAX) { CampReaction("cmVhY3Qtb25lLTEyMzQ1N${"%c".format('A' + it)}", "🤘", Long.MAX_VALUE, self = "AAECAwQFBgcICQoLDA0ODw") }
+        assertArrayEquals(plain, Messages.encode(full.copy(reactions = reactions)))
         // huddle-server keeps a camp message of 8 KiB at most (limits.ts dataBytes.camp), counted sealed.
         val sealed = HuddleCrypto.seal(ByteArray(32), plain, "b".repeat(43).encodeToByteArray(), SecureRandom())
         assertTrue("${sealed.size}", sealed.size <= 8 * 1024)
@@ -646,6 +650,71 @@ class CardsTest {
         val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":"""
         val odd = Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","o":3,"r":1000,"p":0,"b":true,"m":[{"n":"Rook","e":"listening","w":"short"}]}}""")) as Message.CampState
         assertEquals("an id that is not one reads as none", listOf(CampMember("Rook", CampMemberState.LISTENING)), odd.members)
+    }
+
+    // A Camp's reactions (4.3, rx1)
+
+    private val reacted = listOf(
+        CampReaction("cmVhY3Qtb25lLTEyMzQ1Ng", "❤️", 1_000, self = "AAECAwQFBgcICQoLDA0ODw"),
+        CampReaction("cmVhY3QtdHdvLTEyMzQ1Ng", "🤘", 1_200, self = "EBESExQVFhcYGRobHB0eHw"),
+    )
+
+    @Test
+    fun `a Camp's state carries the last moments' reactions with who sent each, and a member's own go to its host in 1 KiB`() {
+        assertEquals(listOf("❤️", "🔥", "😂", "😮", "👏", "🤘"), Messages.CAMP_REACTIONS)
+        val state = camp.copy(reactions = reacted)
+        assertEquals(8_000, Messages.encode(state).size)
+        assertEquals(state, Messages.decode(Messages.encode(state)))
+        val react = Message.CampReact("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", reacted.map { it.copy(self = null) })
+        val box = Messages.encode(react)
+        assertEquals(1024, box.size)
+        assertEquals(react, Messages.decode(box))
+        // A kind of its own, which a 4.2 phone does not open (Camp.kt sends one to a host at level 3 only).
+        assertTrue(box.decodeToString().contains(""""k":"react""""))
+        // Its most, 12 of the longest emoji, still 1 KiB.
+        val most = react.copy(reactions = List(Messages.CAMP_REACTIONS_MAX) { CampReaction("cmVhY3Qtb25lLTEyMzQ1N${"%c".format('A' + it)}", "❤️", Long.MAX_VALUE) })
+        assertEquals(1024, Messages.encode(most).size)
+        assertEquals(most, Messages.decode(Messages.encode(most)))
+    }
+
+    @Test
+    fun `a reaction that does not read is left out, never the state or the reactions around it`() {
+        val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","o":3,"r":1000,"p":0,"b":true,"x":"""
+        val read = Messages.decode(
+            boxed(
+                head + """[{"i":"cmVhY3Qtb25lLTEyMzQ1Ng","e":"❤️","r":900,"w":"AAECAwQFBgcICQoLDA0ODw"},{"i":"cmVhY3QtdHdvLTEyMzQ1Ng","e":"💩","r":900},""" +
+                    """{"e":"🔥","r":900},{"i":"cmVhY3QtdGhyZWUtMTIzNA","e":"🔥"},{"i":"short","e":"🔥","r":900},"heart",""" +
+                    """{"i":"cmVhY3QtZm91ci0xMjM0NQ","e":"👏","r":900,"w":"short"}]}}""",
+            ),
+        ) as Message.CampState
+        assertEquals(
+            "an emoji not of the six, no id, no time or an id that is not one: left out; a sender that is not one reads as none",
+            listOf(CampReaction("cmVhY3Qtb25lLTEyMzQ1Ng", "❤️", 900, "AAECAwQFBgcICQoLDA0ODw"), CampReaction("cmVhY3QtZm91ci0xMjM0NQ", "👏", 900)),
+            read.reactions,
+        )
+        assertEquals(emptyList<CampReaction>(), (Messages.decode(boxed(head + """"lots"}}""")) as Message.CampState).reactions)
+        // At most 12 ride a state.
+        val many = List(20) { """{"i":"cmVhY3Qtb25lLTEyMzQ1N${"%c".format('A' + it)}","e":"🔥","r":900}""" }.joinToString(",", "[", "]")
+        assertEquals(12, (Messages.decode(boxed(head + many + "}}")) as Message.CampState).reactions.size)
+        val react = """{"v":1,"i":"m1","t":1,"k":"react","q":"""
+        assertEquals(Message.CampReact("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", emptyList()), Messages.decode(boxed(react + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","x":[{"e":"💩"}]}}""")))
+        assertEquals(Message.CampReact("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", emptyList()), Messages.decode(boxed(react + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw"}}""")))
+        assertNull("reactions of no Camp", Messages.decode(boxed(react + """{"x":[]}}""")))
+    }
+
+    @Test
+    fun `a full Camp state leaves its reactions out before it cuts a single tag`() {
+        val riding = List(12) { CampReaction("cmVhY3Qtb25lLTEyMzQ1N${"%c".format('A' + it)}", "🔥", 1_000, self = "AAECAwQFBgcICQoLDA0ODw") }
+        fun full(chars: Int) = CardSong("t".repeat(chars), "a".repeat(chars), "l".repeat(chars), 200_000).let { tags -> camp.copy(song = tags, next = List(20) { CampSong(tags, "h$it") }) }
+        // The longest tags a state carries whole with no reactions.
+        val most = (1..Messages.TEXT_MAX).last { chars -> (Messages.decode(Messages.encode(full(chars))) as Message.CampState).song!!.title.length == chars }
+        assertTrue("$most", most < Messages.TEXT_MAX)
+        val read = Messages.decode(Messages.encode(full(most).copy(reactions = riding))) as Message.CampState
+        assertEquals(most, read.song!!.title.length)
+        assertEquals(most, read.next.last().song.album!!.length)
+        assertEquals(emptyList<CampReaction>(), read.reactions)
+        // With room, they ride.
+        assertEquals(riding, (Messages.decode(Messages.encode(camp.copy(reactions = riding))) as Message.CampState).reactions)
     }
 
     @Test

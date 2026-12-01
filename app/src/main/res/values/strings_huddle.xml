@@ -508,6 +508,15 @@
     <string name="camp_no_reach">Couldn\'t reach %1$s\'s Camp</string>
     <string name="camp_added_said">%1$s added %2$s</string>
     <string name="camp_not_sending">%1$s isn\'t sending songs</string>
+    <!-- Camp reactions (4.3, rx1): the react button over the cover in a Camp, and what TalkBack says for each of the six. -->
+    <string name="camp_react">React</string>
+    <string name="camp_react_close">Close reactions</string>
+    <string name="camp_react_love">Love</string>
+    <string name="camp_react_fire">Fire</string>
+    <string name="camp_react_laugh">Laugh</string>
+    <string name="camp_react_wow">Wow</string>
+    <string name="camp_react_clap">Clap</string>
+    <string name="camp_react_rock">Rock on</string>
     <!-- Notifications (lane A5, KJB 4.2): what friends send while KJB is not in front; huddle/HuddlePush.kt. -->
     <string name="huddle_camp_channel">Camp invites</string>
     <string name="huddle_songs_channel">Songs from friends</string>

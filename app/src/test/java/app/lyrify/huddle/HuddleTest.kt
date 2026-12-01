@@ -2398,6 +2398,26 @@ class HuddleTest {
     }
 
     @Test
+    fun `a member's Camp reactions go as a Camp message, handed on as read, never kept, acknowledged or counted as seen`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val handed = ArrayList<Message>()
+        wren.plug { _, message -> handed += message }
+        val react = { id: String, at: Long -> Message.CampReact(id, at, campId, listOf(CampReaction("cmVhY3Qtb25lLTEyMzQ1Ng", "🔥", at))) }
+        assertEquals(PostAnswer.POSTED, juniper.post(wrenOnJuniper.id, make = react))
+        assertEquals(Kind.CAMP, server.kinds.values.last())
+        val acks = server.requests.count { it == "ack" }
+        val seen = wrenState.now.friends.single().seen
+        assertTrue(wren.sync())
+        assertEquals(listOf("🔥"), handed.filterIsInstance<Message.CampReact>().single().reactions.map { it.emoji })
+        assertEquals("nothing to acknowledge", acks, server.requests.count { it == "ack" })
+        assertEquals("no id kept, so a burst never pushes a card's out", seen, wrenState.now.friends.single().seen)
+        assertTrue(wren.cards().isEmpty())
+        assertEquals(0, wrenState.now.friends.single { it.id == juniperOnWren.id }.notOpenedReads)
+    }
+
+    @Test
     fun `a Camp signal is handed on once and acknowledged, and a copy the server sends again is dropped`() = runTest {
         val (wren, _) = phone("Wren")
         val (juniper, _) = phone("Juniper")

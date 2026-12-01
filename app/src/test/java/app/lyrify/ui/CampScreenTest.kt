@@ -223,6 +223,34 @@ class CampScreenTest {
     private fun member(invite: CampInvite) = member().copy(invites = listOf(invite))
 
     @Test
+    fun `the reaction button shows for the host and for a member whose host has KJB 4_3, and a reaction shows who sent it`() {
+        assertTrue(campReacts(host(), me))
+        assertFalse("a 4.2 host sends none on", campReacts(member(), me))
+        val newer = me.copy(friends = listOf(friend("kit", level = 3), friend("juniper", rename = "Juniper B"), friend("rook", level = 1)))
+        assertTrue(campReacts(member(), newer))
+        assertFalse("not in the Camp's player", campReacts(member(CampPhase.STEPPED_OUT, StepOut.OWN), newer))
+        val view = member(state = state(members = listOf(CampMember("juniper", CampMemberState.LISTENING, "s-juniper"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))))
+        val faces = campFaces(view, newer)
+        assertEquals("the host, by who they are", faces[0], campReactor(view, newer, "s-kit"))
+        assertEquals(faces[1], campReactor(view, newer, "s-juniper"))
+        assertTrue(campReactor(view, newer, "s-wren")!!.you)
+        assertNull("someone not in the Camp", campReactor(view, newer, "s-moss"))
+        assertNull(campReactor(view, newer, null))
+        // The host's phone: its own as you, a member's by theirs.
+        val hosting = host(state(members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit"))))
+        assertEquals(campFaces(hosting, me)[0], campReactor(hosting, me, "s-wren"))
+        assertEquals(campFaces(hosting, me)[1], campReactor(hosting, me, "s-kit"))
+    }
+
+    @Test
+    fun `reactions float up from the song's details over the cover in a Camp only, their words in strings_huddle`() {
+        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
+        assertTrue(player.contains("if (inCamp) CampReactions("))
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        for (words in listOf(">React<", ">Close reactions<", ">Love<", ">Fire<", ">Laugh<", ">Wow<", ">Clap<", ">Rock on<")) assertTrue(words, words in strings)
+    }
+
+    @Test
     fun `Leave hands the Camp to the members who are your friends, the longest present first`() {
         val members = listOf(CampMember("moss", CampMemberState.LISTENING, "s-moss"), CampMember("aya", CampMemberState.LISTENING, "s-aya"), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit"))
         assertEquals(listOf(friend("aya", rename = "Aya B"), friend("kit")), campHeirs(host(state(members = members)), me))
