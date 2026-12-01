@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import app.lyrify.BuildConfig
 import app.lyrify.R
 import app.lyrify.huddle.CampPhase
 import app.lyrify.settings.DockTab
@@ -91,25 +92,59 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `KJB 4_2's release is versionCode 19 with its five cards in the mockup's order`() {
-        assertEquals(listOf(19), RELEASES.map { it.versionCode })
-        assertEquals("4.2", RELEASES.single().name)
+    fun `KJB 4_3's release is this build's versionCode 21 with its six cards, and 4_2's stays at 19`() {
+        assertEquals(listOf(21, 19), RELEASES.map { it.versionCode })
+        assertEquals(BuildConfig.VERSION_CODE, RELEASES.first().versionCode)
+        assertEquals(listOf("4.3", "4.2"), RELEASES.map { it.name })
+        val new = RELEASES.first()
         assertEquals(
-            listOf(R.string.whats_new_camp_title, R.string.whats_new_send_title, R.string.whats_new_mood_title, R.string.whats_new_built_title, R.string.whats_new_lyrics_title),
-            RELEASES.single().cards.map { it.title },
+            listOf(R.string.whats_new_join_title, R.string.whats_new_control_title, R.string.whats_new_react_title, R.string.whats_new_getting_title, R.string.whats_new_widget_title, R.string.whats_new_update_title),
+            new.cards.map { it.title },
         )
-        assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.PLAYER, TryIt.FOR_YOU, TryIt.LYRICS), RELEASES.single().cards.map { it.tryIt })
+        assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, null, null), new.cards.map { it.tryIt })
     }
 
     @Test
-    fun `each 4_2 card has its own art, the icon at 3 to 1 or more on all of it in both themes`() {
-        val arts = RELEASES.single().cards.map { it.art }
-        assertEquals(5, arts.toSet().size)
-        // The same grounds in light and dark: one check covers both.
-        for (art in arts) {
-            assertTrue(art.size >= 2)
-            art.forEach { stop -> assertTrue("$stop", contrast(BrandLilac, stop) >= 3f) }
+    fun `KJB 4_2's release is versionCode 19 with its five cards in the mockup's order`() {
+        val release = RELEASES.single { it.versionCode == 19 }
+        assertEquals("4.2", release.name)
+        assertEquals(
+            listOf(R.string.whats_new_camp_title, R.string.whats_new_send_title, R.string.whats_new_mood_title, R.string.whats_new_built_title, R.string.whats_new_lyrics_title),
+            release.cards.map { it.title },
+        )
+        assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.PLAYER, TryIt.FOR_YOU, TryIt.LYRICS), release.cards.map { it.tryIt })
+    }
+
+    @Test
+    fun `a phone on 4_2_0 or on the 4_3 test build sees 4_3's cards once, a new 4_3 install none`() {
+        val new = RELEASES.first()
+        assertEquals(listOf(new), whatsNewDue(19, current = 21))
+        assertEquals(listOf(new), whatsNewDue(20, current = 21))
+        assertEquals(listOf(new, RELEASES[1]), whatsNewDue(18, current = 21))
+        assertEquals(21, whatsNewFirstSeen(0, setupDone = false, setupShows = true, current = 21))
+        assertEquals(emptyList<Release>(), whatsNewDue(21, current = 21))
+    }
+
+    @Test
+    fun `each release's cards have their own art, the icon at 3 to 1 or more on all of it in both themes`() {
+        for (release in RELEASES) {
+            val arts = release.cards.map { it.art }
+            assertEquals(release.name, release.cards.size, arts.toSet().size)
+            // The same grounds in light and dark: one check covers both.
+            for (art in arts) {
+                assertTrue(art.size >= 2)
+                art.forEach { stop -> assertTrue("$stop", contrast(BrandLilac, stop) >= 3f) }
+            }
         }
+    }
+
+    @Test
+    fun `the cards speak plainly, never of a platform or KJB's insides, and Settings names the newest release`() {
+        val words = RELEASES.flatMap { it.cards }.flatMap { listOf(text(it.title), text(it.text)) }
+        for (word in listOf("Android", "iPhone", "lane", "level", "signal", "\u2014")) {
+            assertTrue(word, words.none { it.contains(word, ignoreCase = true) })
+        }
+        assertEquals("See what came in KJB 4.3", text(R.string.whats_new_show_line, RELEASES.first().name))
     }
 
     @Test
