@@ -2112,6 +2112,87 @@ class CampTest {
     }
 
     @Test
+    fun `a full open Camp lets no one more in, nor marks them let in, and a Let in it has no room for is a Not now (Grok review, cm1)`() = runTest {
+        val members = listOf("kit", "rook", "juniper", "bramble", "fennel", "quill", "sable", "thistle", "moss")
+        val net = Net(this, listOf("wren") + members + "sorrel", v43 = members.toSet() + setOf("wren", "sorrel"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.FREE)))
+        runCurrent()
+        members.forEach { net[it].camp.join(camp(net)) }
+        wait(2_000)
+        assertEquals(9, host.view.state!!.members.size)
+        // Sorrel is the tenth: not in, and once the Camp is Invite only its open invite goes like the others'.
+        assertTrue(net["sorrel"].camp.join(camp(net)))
+        wait(2_000)
+        assertEquals(9, host.view.state!!.members.size)
+        host.camp.changeRules(CampSettings(join = CampJoin.INVITE))
+        runCurrent()
+        assertTrue(net.signals(CampSignalType.END).any { it.to == "sorrel" })
+        // Asking a full Camp: Let in has no room, so Sorrel hears Not now.
+        host.camp.changeRules(CampSettings(join = CampJoin.ASK))
+        runCurrent()
+        assertTrue(net["sorrel"].camp.join(camp(net)))
+        runCurrent()
+        host.camp.letIn("f-sorrel", true)
+        runCurrent()
+        assertEquals(listOf("sorrel"), net.signals(CampSignalType.NOT_IN).map { it.to })
+        assertEquals(9, host.view.state!!.members.size)
+    }
+
+    @Test
+    fun `asking, a friend is let in when the Camp turns Free to join, and an ask taken back by Invite only puts the invite away, not ending (Grok review, cm1)`() = runTest {
+        val net = Net(this, listOf("wren", "kit", "moss"), v43 = setOf("wren", "kit", "moss"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
+        runCurrent()
+        assertTrue(net["kit"].camp.join(camp(net)))
+        wait(20_000)
+        // Past the 15 s a Free invite's join waits: Kit still asks, and Free lets it in without a tap.
+        host.camp.changeRules(CampSettings(join = CampJoin.FREE))
+        wait(2_000)
+        assertEquals(CampPhase.LISTENING, net["kit"].view.phase)
+        assertTrue(host.view.knocks.isEmpty())
+        // Moss asks; the host makes it Invite only: Moss's invite goes, back to no Camp, not a Camp ended.
+        host.camp.changeRules(CampSettings(join = CampJoin.ASK))
+        runCurrent()
+        assertTrue(net["moss"].camp.join(camp(net)))
+        runCurrent()
+        host.camp.changeRules(CampSettings(join = CampJoin.INVITE))
+        runCurrent()
+        assertEquals(CampPhase.NONE, net["moss"].view.phase)
+        assertTrue(net["moss"].view.invites.isEmpty())
+    }
+
+    @Test
+    fun `a 4_2_0 friend's ask goes before its phone stops waiting, and with no song an open Camp stays as it was (Grok review, cm1)`() = runTest {
+        val net = Net(this, listOf("wren", "juniper", "kit"), v43 = setOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
+        runCurrent()
+        assertTrue(net["juniper"].camp.join(camp(net)))
+        runCurrent()
+        assertEquals(listOf("juniper"), host.view.knocks.map { it.name })
+        // Its KJB gives up 15 s after it sent the join, so the host's Let in is gone well before.
+        wait(11_000)
+        assertTrue(host.view.knocks.isEmpty())
+        host.camp.letIn("f-juniper", true)
+        runCurrent()
+        assertTrue(host.view.state!!.members.isEmpty())
+        // No song (a book plays): Invite only to Free does nothing until a song plays.
+        host.camp.changeRules(CampSettings(join = CampJoin.INVITE))
+        host.player.now = null
+        wait(16_000)
+        val before = net.signals(CampSignalType.INVITE).size
+        host.camp.changeRules(CampSettings(join = CampJoin.FREE))
+        wait(1_000)
+        assertEquals(before, net.signals(CampSignalType.INVITE).size)
+        assertEquals(CampJoin.INVITE, host.view.state!!.join)
+    }
+
+    @Test
     fun `a Camp handed over keeps who can join (cm1)`() = runTest {
         val net = camped(listOf("kit", "juniper"), settings = CampSettings(join = CampJoin.FREE))
         assertTrue(net["wren"].camp.leave("f-kit"))
