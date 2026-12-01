@@ -206,8 +206,19 @@ class Huddle(
     /** When this phone first saw each friend start playing, by friend id ([HuddleState.playingSince]): in memory only. */
     private val since = MutableStateFlow<Map<String, Long>>(emptyMap())
 
-    /** What Huddle keeps, with friends' nows and when they began playing from memory ([HuddleState.live], [HuddleState.playingSince]). */
-    val state: Flow<HuddleState> = combine(storage.state, live, since) { kept, nows, starts -> kept.copy(live = nows, playingSince = starts) }
+    /**
+     * When each friend last played, as the nows read tell it ([Friend.lastPlayed]), by friend id: huddle.json gets it only
+     * once they stop ([fetch]), never at each heartbeat.
+     */
+    private val played = MutableStateFlow<Map<String, Long>>(emptyMap())
+
+    /**
+     * What Huddle keeps, with friends' nows, when they began playing and when they last played from memory
+     * ([HuddleState.live], [HuddleState.playingSince], [Friend.lastPlayed]).
+     */
+    val state: Flow<HuddleState> = combine(storage.state, live, since, played) { kept, nows, starts, last ->
+        kept.copy(friends = kept.friends.map { friend -> last[friend.id]?.let { friend.copy(lastPlayed = it) } ?: friend }, live = nows, playingSince = starts)
+    }
 
     private val _cardsWritten = MutableStateFlow(0)
 
@@ -602,6 +613,7 @@ class Huddle(
         if (!kept) return false
         live.update { it - friendId }
         since.update { it - friendId }
+        played.update { it - friendId }
         flush()
         server.dropBoxes(listOf(friend.inBox))
         return true
@@ -1081,8 +1093,19 @@ class Huddle(
             var answers = false
             // Friends who went as one you had already (twinless): neither a friend nor a past friend.
             var twins = emptyList<Friend>()
+            // When each friend last played, with this read's nows: as their KJB says (4.3, as told), else when one plays, as
+            // the server got it. Kept in memory ([played]) and written once they stop: a stop, a pause, or a now let go.
+            val lastPlayed = played.value + read.mapNotNull { (id, message) ->
+                (message as? Message.Now)?.let { told -> (told.lastPlayed ?: minOf(told.at, now).takeIf { told.state == NowState.PLAYING })?.let { id to it } }
+            }
+            val newest = live.value + read.mapNotNull { (id, message) -> (message as? Message.Now)?.let { id to it } }
             val written = storage.change { state ->
-                state.copy(friends = state.friends.map { it.copy(notOpenedReads = notOpened[it.id] ?: it.notOpenedReads) })
+                state.copy(
+                    friends = state.friends.map { friend ->
+                        val stopped = lastPlayed[friend.id]?.takeIf { newest[friend.id]?.let { playsAt(it, now) } != true }
+                        friend.copy(notOpenedReads = notOpened[friend.id] ?: friend.notOpenedReads, lastPlayed = stopped ?: friend.lastPlayed)
+                    },
+                )
                     .received(read, now)
                     .also { next -> answers = next.outbox.any { out -> state.outbox.none { it.id == out.id } } }
                     .also { next -> twins = state.friends.filter { friend -> next.friends.none { it.id == friend.id } && next.past.none { it.id == friend.id } } }
@@ -1094,6 +1117,7 @@ class Huddle(
             // A friend's now shows live, in memory only; one who left (a goodbye in this read, or removed meanwhile) goes.
             // Only a song's first now brings its cover: the next ones keep the one held for the same song.
             val here = now().friends.mapTo(HashSet()) { it.id }
+            played.value = lastPlayed.filterKeys { it in here }
             // A friend whose now plays began playing when their KJB says (4.3), as told: a clock ahead cut to this phone's
             // would move them at each now; else now, unless the one held played still (a new song, a heartbeat). The server
             // keeps only their newest now, so one each. Before [live], so nobody shows playing without it.
@@ -1153,18 +1177,11 @@ class Huddle(
             val friend = state.friends.firstOrNull { it.id == friendId } ?: continue
             // A friend's clock may be ahead: nothing is kept as from later than now.
             val at = minOf(message.at, now)
-            // A now is live only ([live]), kept only as when they last played ([Friend.lastPlayed], ho1): as their KJB says
-            // (4.3; as told, never cut to now, so the same one read again moves nobody), else when it plays, as the server
-            // got it.
-            if (message is Message.Now) {
-                val last = message.lastPlayed ?: at.takeIf { message.state == NowState.PLAYING }
-                if (last != null) state = state.copy(friends = state.friends.map { if (it.id == friendId) it.copy(lastPlayed = last) else it })
-                continue
-            }
-            // A Camp's state goes to the Camp only ([plugged]), each one read; so does a member's HERE (cm1): one heard twice
-            // says the same, and its id kept every 30 s would write and push others out; and a member's reactions, so a
-            // burst of them never pushes a card's out of [Friend.seen].
-            if (message is Message.CampState || message is Message.CampReact || (message as? Message.CampSignal)?.type == CampSignalType.HERE) continue
+            // A now is live only ([live]), and when they last played once they stop ([fetch]); a Camp's state goes to the
+            // Camp only ([plugged]), each one read; so does a member's HERE (cm1): one heard twice says the same, and its id
+            // kept every 30 s would write and push others out; and a member's reactions, so a burst of them never pushes a
+            // card's out of [Friend.seen].
+            if (message is Message.Now || message is Message.CampState || message is Message.CampReact || (message as? Message.CampSignal)?.type == CampSignalType.HERE) continue
             if (message is Message.Play) {
                 // Each friend's latest play only (every play is in the history, [fetch]); the one just read first, so it wins
                 // a tie (two cut to now from a clock ahead: read in order, the later is the newer). Plays are many: the ids

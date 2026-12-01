@@ -187,13 +187,14 @@ fun friendsNow(state: HuddleState, now: Long): List<FriendNow> {
 /**
  * [friends] as the friends row and the Huddle page's Listening now put them, the one order both share (ho1, the owner's):
  * those playing first, whoever began playing first first ([HuddleState.playingSince], so a new song moves nobody), then
- * the others, whoever stopped last first ([Friend.lastPlayed]), then those never seen playing; ties A to Z by the name you
- * see, then by id. A face or card moves only when someone starts or stops playing (hv2: none moves as nows come).
+ * the others, whoever stopped last first ([Friend.lastPlayed]; nothing told nor seen, their latest play's start), then
+ * those never seen playing; ties A to Z by the name you see, then by id. A face or card moves only when someone starts or
+ * stops playing (hv2: none moves as nows come).
  */
 fun faceOrder(state: HuddleState, friends: List<FriendNow>): List<FriendNow> = friends.sortedWith(
     compareByDescending<FriendNow> { it.playing }
         .thenBy { if (it.playing) state.playingSince[it.friend.id] ?: Long.MAX_VALUE else 0L }
-        .thenByDescending { if (it.playing) 0L else it.friend.lastPlayed ?: Long.MIN_VALUE }
+        .thenByDescending { friend -> if (friend.playing) 0L else friend.friend.lastPlayed ?: state.plays.firstOrNull { it.friend == friend.friend.id }?.at ?: Long.MIN_VALUE }
         .thenBy(Collator.getInstance()) { it.friend.shownName }
         .thenBy { it.friend.id },
 )

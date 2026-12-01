@@ -94,7 +94,7 @@ data class Friend(
     /**
      * When they last played (ho1, the friends row's order of those not playing): when their KJB says playing last stopped
      * or paused ([Message.Now.lastPlayed], 4.3), else when this phone last saw them play (a now that plays, as the server
-     * got it). Null until either.
+     * got it). Null until either. Written once they stop; while they play, Huddle holds the newest in memory.
      */
     val lastPlayed: Long? = null,
 ) {
