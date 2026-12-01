@@ -245,6 +245,13 @@ class CampScreenTest {
         val asMember = of(member(state = state(members = listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk")))))
         assertTrue(asMember.getValue("f-kit").playing)
         assertTrue(asMember.getValue("f-auk").playing)
+        // Paused for everyone: they are paused with it, not playing (Grok review).
+        val paused = of(host(state(members = members, playing = false)))
+        assertFalse(paused.getValue("f-kit").playing)
+        assertTrue(paused.getValue("f-kit").paused)
+        // The Camp's place by the server's clock, the bar's by the phone's (Grok review): a phone 10 s behind the server.
+        val behind = friendsNow(huddle, now - 10_000, host(state(members = members)), serverNow = now).associateBy { it.friend.id }
+        assertEquals(FriendPlay("f-kit", now - 10_000 - 60_000, lantern), behind.getValue("f-kit").play)
         // The host away or gone quiet: not playing for it.
         assertFalse(of(member().copy(hostAway = true)).getValue("f-kit").playing)
         // Left, or no Camp: as before.
@@ -274,6 +281,9 @@ class CampScreenTest {
         assertNull(campJoinable(member(CampPhase.JOINING).copy(invites = listOf(free)), kit, null, now))
         assertNull(campJoinable(host().copy(invites = listOf(free)), kit, null, now))
         assertEquals(free, campJoinable(CampView(CampPhase.LEFT, "camp-1", invites = listOf(free)), kit, null, now))
+        // Two of Kit's open Camps (one handed to them, one their own now): the newest, as the card (Grok review).
+        val newer = free.copy(campId = "camp-2", startedAt = now - 1_000)
+        assertEquals(newer, campJoinable(CampView(CampPhase.INVITED, invites = listOf(free, newer)), kit, null, now))
     }
 
     @Test

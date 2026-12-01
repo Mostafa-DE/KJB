@@ -2985,6 +2985,13 @@ class CampTest {
         runCurrent()
         assertTrue(net.signals(CampSignalType.INVITE, to = "moss").isEmpty())
         assertTrue(net["kit"].view.invitedFriends.isEmpty())
+        // An invite the server never took is no invite: Moss stays to invite again (Grok review, cj1).
+        host.link.online = false
+        assertFalse(host.camp.invite("f-moss"))
+        assertEquals(setOf("f-kit", "f-juniper"), host.view.invitedFriends)
+        host.link.online = true
+        assertTrue(host.camp.invite("f-moss"))
+        assertEquals(setOf("f-kit", "f-juniper", "f-moss"), host.view.invitedFriends)
         // An Ask to join Camp: its open invite went to every friend whose KJB can join; one invited by name joins without asking.
         val open = Net(this, listOf("wren", "kit", "rook"), old = setOf("rook"), v43 = setOf("wren", "kit"))
         open["wren"].player.now = playing

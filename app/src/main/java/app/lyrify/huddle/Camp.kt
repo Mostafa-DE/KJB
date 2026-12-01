@@ -928,18 +928,26 @@ class Camp(
         return true
     }
 
-    /** The host invites one more friend at level 2 (Invite a friend, cj1), who joins without asking; false for anyone else, or with no song playing. */
+    /**
+     * The host invites one more friend at level 2 (Invite a friend, cj1), who joins without asking; false for anyone else,
+     * with no song playing, or when the server did not take the invite: then a friend this call listed as invited is not
+     * any more, so Invite a friend offers them again.
+     */
     suspend fun invite(friendId: String): Boolean {
         val friend = link.huddle().friends.firstOrNull { it.id == friendId && it.level >= Messages.FILE_LEVEL } ?: return false
+        var added = false
         val (campId, song, at) = lock.withLock {
             val v = _view.value
             if (v.phase != CampPhase.HOSTING) return false
-            // With no song playing nothing is sent, so the friend is not listed as invited (Invite a friend, cj1).
             val song = v.state?.song ?: return false
+            added = friendId !in invited
             invited = invited + friendId
             Triple(v.campId!!, song, startedAt)
         }
-        return link.post(friend.id, wake = true) { id, now -> Message.CampSignal(id, now, campId, CampSignalType.INVITE, song = song, startedAt = at) } != null
+        val answer = link.post(friend.id, wake = true) { id, now -> Message.CampSignal(id, now, campId, CampSignalType.INVITE, song = song, startedAt = at) }
+        if (answer == PostAnswer.POSTED || answer == PostAnswer.WAKE_GONE) return true
+        if (added) lock.withLock { if (_view.value.campId == campId && joined.none { it.friendId == friendId }) invited = invited - friendId }
+        return false
     }
 
     /** Joins the Camp [campId] of an invite: a JOIN to its host, the clock sampled. False without that invite, or in a Camp. */

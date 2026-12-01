@@ -16,8 +16,10 @@ import app.lyrify.auto.coverUri
 import app.lyrify.downloads.Downloads
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
+import app.lyrify.library.SongRef
 import app.lyrify.logFailures
 import app.lyrify.player.CoverFound
+import app.lyrify.player.ReceivedFiles
 import app.lyrify.stats.HeardTime
 import app.lyrify.stats.PlayEnd
 import app.lyrify.stats.PlayEvent
@@ -267,7 +269,8 @@ object HuddleGraph {
     private suspend fun shared(context: Context, path: String, now: Boolean = false): Pair<CardSong, Boolean>? {
         if (huddle(context).state.first().friends.none { it.sharePlays }) return null
         val library = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library ?: return null
-        val song = library.song(path) ?: return if (now) camp(context).playingSong(path)?.let { it to false } else null
+        // A Camp file the player plays as it arrives keeps its kjbfile:// path once saved (CampFollower): its arriving song.
+        val song = library.song(path) ?: ReceivedFiles.song(context, SongRef(path))?.takeIf { now } ?: return if (now) camp(context).playingSong(path)?.let { it to false } else null
         // A book's part the user marked can start before the player had the library: its play is no song's.
         if (song.isAudiobook || song.isPodcast || library.bookOf(path) != null) return null
         return Messages.song(song) to Lyrify.favourites(context).songs.first().any { it.path == path }

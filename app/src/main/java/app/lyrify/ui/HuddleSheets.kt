@@ -797,7 +797,7 @@ internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     val toasts = LocalToasts.current
     val resources = LocalResources.current
-    val current = friendsNow(state, now, campView).firstOrNull { it.friend.id == friend.id }
+    val current = friendsNow(state, now, campView, camp.serverNow() ?: now).firstOrNull { it.friend.id == friend.id }
     val play = current?.play
     val playing = current?.playing == true
     val found = remember(matcher, play) { play?.let { matcher?.match(it.song) } }

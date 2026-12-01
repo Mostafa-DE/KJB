@@ -169,6 +169,7 @@ internal fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFri
     DisposableEffect(rows, list) { onDispose { rows?.remove(list) } }
     // Friends listening in this phone's Camp play its song (cj1).
     val campView = rememberCampView()
+    val campNow = rememberCamp().serverNow() ?: now
     LazyRow(modifier.onGloballyPositioned { rows?.set(list, it.boundsInWindow()) }, state = list, contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (until != null) {
             item(key = "private") {
@@ -183,7 +184,7 @@ internal fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFri
         item(key = "invite") {
             RowFace(stringResource(R.string.huddle_row_invite), stringResource(R.string.huddle_row_invite_line), strong = false, description = stringResource(R.string.huddle_invite), onClick = onInvite) { SeatFace(56.dp) }
         }
-        items(faceOrder(state, friendsNow(state, now, campView)), key = { it.friend.id }) { friend ->
+        items(faceOrder(state, friendsNow(state, now, campView, campNow)), key = { it.friend.id }) { friend ->
             val name = friend.friend.shownName
             val play = friend.play
             val sent = friend.friend.id in waiting

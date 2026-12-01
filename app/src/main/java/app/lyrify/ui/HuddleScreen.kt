@@ -173,13 +173,13 @@ data class FriendNow(val friend: Friend, val play: FriendPlay?, val playing: Boo
  * playing first, the song begun last first, then everyone else, paused or not, by their latest play, the newest first
  * (user 2026-11-23), then those who never shared one, by name. A friend listening in this phone's [camp] (its host, or a
  * member the Camp's state lists as listening, as Who's in the Camp shows them) plays the Camp's song with it, even without
- * a now of it (cj1: a KJB 4.2 member's player plays a file the host sent, which its now never told).
+ * a now of it (cj1: a KJB 4.2 member's player plays a file the host sent, which its now never told), or is paused with it
+ * while it is paused for everyone. The Camp's place goes by the server's clock ([serverNow]), the bar by the phone's.
  */
-fun friendsNow(state: HuddleState, now: Long, camp: CampView = CampView()): List<FriendNow> {
+fun friendsNow(state: HuddleState, now: Long, camp: CampView = CampView(), serverNow: Long = now): List<FriendNow> {
     val collator = Collator.getInstance()
     val latest = state.plays.groupBy { it.friend }.mapValues { (_, plays) -> plays.maxBy { it.at } }
-    // Where the Camp is, on this phone's clock (near enough the server's, as the Camp's card reads it).
-    val place = camp.state?.let { campPlace(it, now) }
+    val place = camp.state?.let { campPlace(it, serverNow) }
     val listening = if (place == null) emptySet() else campFaces(camp, state).filterNot { it.you || it.away }.mapTo(HashSet()) { it.key }.intersect(campMemberIds(camp, state))
     return state.friends.map { friend ->
         val live = state.live[friend.id]
@@ -188,9 +188,9 @@ fun friendsNow(state: HuddleState, now: Long, camp: CampView = CampView()): List
         val camped = place?.takeIf { !playing && friend.id in listening }
         FriendNow(
             friend,
-            camped?.let { FriendPlay(friend.id, it.startedAt, it.song) } ?: if (live != null && (playing || paused)) FriendPlay(friend.id, live.at - live.positionMs, live.song, live.favourite) else latest[friend.id],
-            playing || camped != null,
-            paused && camped == null,
+            camped?.let { FriendPlay(friend.id, now - it.positionMs, it.song) } ?: if (live != null && (playing || paused)) FriendPlay(friend.id, live.at - live.positionMs, live.song, live.favourite) else latest[friend.id],
+            playing || camped != null && camp.state?.playing == true,
+            if (camped == null) paused else camp.state?.playing == false,
             live?.cover?.takeIf { camped == null && (playing || paused) },
         )
     }.sortedWith(
@@ -605,7 +605,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
             NameGatePage(Modifier.padding(padding))
             return@PageFrame
         }
-        val friends = friendsNow(shown, now, rememberCampView())
+        val friends = friendsNow(shown, now, rememberCampView(), rememberCamp().serverNow() ?: now)
         // The friends row's order (faceOrder), so no card moves as nows come; the idle list's order is their latest play's
         // start, which a tick never moves.
         val listening = faceOrder(shown, friends.filter { it.playing || it.paused })
