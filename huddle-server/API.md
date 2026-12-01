@@ -610,6 +610,11 @@ every 10 minutes.
   counter is keyed by the token's SHA-256. Google sees that a phone was woken, from KJB's Firebase project, and never
   from whom or why: the message holds only `{"w": "1"}`.
 - Camp states and signals are sealed like every other message: the server sees that a Camp runs (their times and
-  sizes), roughly how many take part and when it pauses, never who, what song or where in it.
+  sizes), roughly how many take part and when it pauses, never who, what song or where in it. Since KJB 4.3 that
+  includes reactions (`camp` messages, at most one a second from a member), each member's `HERE` check-in to its
+  host (a `signal` every 30 to 90 s, so their times show that a member is still in a Camp), picks of a queued song,
+  join answers, and the state's new fields (who added each song, favourites, who controls, who is getting the song,
+  the join mode). An open Camp's invite goes to every friend's mailbox at once: the server sees how many got one.
+- Synced lyrics sent with a song file ride inside the same sealed `card` message: only its size grows.
 - The server's own logs hold one line per request (method, URL, status, time; no path or query ever carries an id),
   and unexpected errors without request data. No ids, no data and no IPs.
