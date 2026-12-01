@@ -1081,6 +1081,8 @@ private const val REACTION_MS = 2_300
 private const val REACTION_STILL_MS = 1_200
 private val REACTION_SWAY = 14.dp
 
+internal fun campReactionRows(sent: Map<String, Int>): List<List<String>> = listOf(emptyList(), emptyList())
+
 /** What TalkBack says for each of [Messages.CAMP_REACTIONS]. */
 internal val REACTION_WORDS: List<Int> = listOf(
     R.string.camp_react_love, R.string.camp_react_fire, R.string.camp_react_laugh, R.string.camp_react_wow, R.string.camp_react_clap, R.string.camp_react_rock,

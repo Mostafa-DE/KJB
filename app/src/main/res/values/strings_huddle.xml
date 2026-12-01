@@ -576,12 +576,16 @@
     <string name="camp_react_wow">Wow</string>
     <string name="camp_react_clap">Clap</string>
     <string name="camp_react_rock">Rock on</string>
+    <string name="camp_react_pig_face">Pig face</string>
     <string name="camp_react_pig">Pig</string>
     <string name="camp_react_angry">Angry</string>
     <string name="camp_react_guitar">Guitar</string>
     <string name="camp_react_dance">Dance</string>
     <string name="camp_react_cry">Cry</string>
     <string name="camp_react_notes">Music notes</string>
+    <!-- The picker's chevron (4.4, rx2): the other reactions, under this phone's six most sent. -->
+    <string name="camp_react_more">More reactions</string>
+    <string name="camp_react_fewer">Fewer reactions</string>
     <!-- Notifications (lane A5, KJB 4.2): what friends send while KJB is not in front; huddle/HuddlePush.kt. -->
     <string name="huddle_camp_channel">Camp invites</string>
     <string name="huddle_songs_channel">Songs from friends</string>

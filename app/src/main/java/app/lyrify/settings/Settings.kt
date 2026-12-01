@@ -424,6 +424,7 @@ data class CampSettings(
     val lateMs: Map<String, Int> = emptyMap(),
     val keep: Boolean = true,
     val join: CampJoin = CampJoin.INVITE,
+    val reactionsSent: Map<String, Int> = emptyMap(),
 ) {
     companion object {
         /** "My speaker is late": 0 to 500 ms in 10 ms steps. */

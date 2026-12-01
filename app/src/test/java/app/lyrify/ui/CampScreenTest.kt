@@ -311,20 +311,27 @@ class CampScreenTest {
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("if (inCamp) CampReactions("))
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
-        for (words in listOf(">React<", ">Close reactions<", ">Love<", ">Fire<", ">Laugh<", ">Wow<", ">Clap<", ">Rock on<", ">Pig<", ">Angry<", ">Guitar<", ">Dance<", ">Cry<", ">Music notes<")) {
+        for (words in listOf(">React<", ">Close reactions<", ">Love<", ">Fire<", ">Laugh<", ">Wow<", ">Clap<", ">Rock on<", ">Pig face<", ">Pig<", ">Angry<", ">Guitar<", ">Dance<", ">Cry<", ">Music notes<", ">More reactions<", ">Fewer reactions<")) {
             assertTrue(words, words in strings)
         }
     }
 
     @Test
-    fun `each of the twelve reactions has its words and its own Noto animation, an animated WebP of 128 px, the twelve under 1_5 MB`() {
+    fun `each of the thirteen reactions has its words and its own Noto art, 128 px, animated but the pig face, all under 1_5 MB`() {
+        assertEquals(13, Messages.CAMP_REACTIONS.size)
         assertEquals(Messages.CAMP_REACTIONS.size, REACTION_WORDS.size)
         assertEquals(Messages.CAMP_REACTIONS.size, REACTION_WORDS.distinct().size)
         assertEquals(Messages.CAMP_REACTIONS.size, REACTION_ART.distinct().size)
-        // res/raw holds the twelve and nothing else; each a WebP with an animation (VP8X with its animation flag, ANIM and
-        // its frames), on a canvas of 128 px: sharp at 32 dp on the densest screens.
+        // The pig face, which Noto does not animate: its still Noto image, a PNG of 128 px, bounced by the app.
+        val pigFace = File("src/main/res/drawable-nodpi/reaction_pig_face.png")
+        val png = pigFace.readBytes()
+        assertEquals(listOf(0x89, 0x50, 0x4E, 0x47), png.take(4).map { it.toInt() and 0xFF })
+        assertEquals(128, java.nio.ByteBuffer.wrap(png, 16, 4).int)
+        assertEquals(128, java.nio.ByteBuffer.wrap(png, 20, 4).int)
+        // res/raw holds the twelve others and nothing else; each a WebP with an animation (VP8X with its animation flag,
+        // ANIM and its frames), on a canvas of 128 px: sharp at 32 dp on the densest screens.
         val art = File("src/main/res/raw").listFiles().orEmpty().sortedBy { it.name }
-        assertEquals(Messages.CAMP_REACTIONS.size, art.size)
+        assertEquals(Messages.CAMP_REACTIONS.size - 1, art.size)
         art.forEach { file ->
             val bytes = file.readBytes()
             assertTrue(file.name, file.name.matches(Regex("reaction_[a-z]+\\.webp")))
@@ -337,7 +344,18 @@ class CampScreenTest {
             assertEquals(file.name, "ANIM", bytes.decodeToString(30, 34))
             assertTrue(file.name, "ANMF" in String(bytes, Charsets.ISO_8859_1))
         }
-        assertTrue("${art.sumOf { it.length() }} bytes", art.sumOf { it.length() } < 1_500_000)
+        assertTrue("${art.sumOf { it.length() } + pigFace.length()} bytes", art.sumOf { it.length() } + pigFace.length() < 1_500_000)
+    }
+
+    @Test
+    fun `the picker's first row is this phone's six most sent, ties and a new phone in the list's order, the others after in the list's order`() {
+        // A new phone: 4.3's six, then the new seven.
+        assertEquals(listOf(Messages.CAMP_REACTIONS.take(6), Messages.CAMP_REACTIONS.drop(6)), campReactionRows(emptyMap()))
+        // The most sent first; the fire and the pig face tie at 3, so the fire, first in the list, goes first; the unsent
+        // fill the row in the list's order. A count of an emoji KJB does not have changes nothing.
+        val rows = campReactionRows(mapOf("🎶" to 5, "🐷" to 3, "🔥" to 3, "🎸" to 1, "🦄" to 50))
+        assertEquals(listOf("🎶", "🔥", "🐷", "🎸", "❤️", "😂"), rows[0])
+        assertEquals(listOf("😮", "👏", "🤘", "🐖", "😡", "💃", "😭"), rows[1])
     }
 
     @Test

@@ -132,7 +132,10 @@ class SettingsStoreTest {
             weeklyHiddenUntil = NOW + 7 * 86_400_000L,
         ),
         widget = WidgetSettings(theme = WidgetTheme.SYSTEM, transparency = 35, cover = false, controls = setOf(WidgetControl.SHUFFLE, WidgetControl.ADD)),
-        camp = CampSettings(CampControl.EVERYONE, membersAdd = true, autoSend = false, membersKeep = false, lateMs = mapOf("bluetooth:Harbour Buds" to 180, "wired" to 20), keep = false),
+        camp = CampSettings(
+            CampControl.EVERYONE, membersAdd = true, autoSend = false, membersKeep = false, lateMs = mapOf("bluetooth:Harbour Buds" to 180, "wired" to 20), keep = false,
+            reactionsSent = mapOf("🎸" to 4, "❤️" to 2),
+        ),
         // Changed on purpose (fx13): Ask me is the default now, so the changed value is Send automatically.
         huddle = HuddleSettings(wifiOnly = true, sendNoteSeen = true, sendFile = false, askFirst = false, autoDownload = false),
     )
@@ -183,6 +186,8 @@ class SettingsStoreTest {
         assertEquals(listOf(5, 10, 15, 30), PlaybackSettings.SKIP_SECONDS)
         // A Camp (4.2, spec 2.2): only the host controls, members add nothing, songs members lack are sent; no speaker late.
         assertEquals(CampSettings(CampControl.HOST, membersAdd = false, autoSend = true, membersKeep = true, lateMs = emptyMap(), keep = true), s.camp)
+        // No reaction sent yet (4.4, rx2): the picker's first row is 4.3's six.
+        assertEquals(emptyMap<String, Int>(), s.camp.reactionsSent)
         assertEquals(51, CampSettings.LATE_MS.count())
         assertEquals(listOf(0, 10, 500), listOf(CampSettings.LATE_MS.first, CampSettings.LATE_MS.elementAt(1), CampSettings.LATE_MS.last))
     }
@@ -194,6 +199,11 @@ class SettingsStoreTest {
         )!!.camp
         assertEquals(CampSettings(CampControl.EVERYONE, membersAdd = false, autoSend = true, lateMs = mapOf("speaker" to 40, "bluetooth:Harbour Buds" to 500)), read)
         assertEquals(CampSettings(), SettingsJson.decode("""{"camp":{"control":"EVERYONE_ELSE"}}""")!!.camp)
+        // How often each reaction was sent: an emoji KJB does not have, a count below 0 or not a number is left out.
+        assertEquals(
+            mapOf("🎸" to 4, "🐷" to 0),
+            SettingsJson.decode("""{"camp":{"reactionsSent":{"🎸":4,"🐷":0,"🦄":9,"🔥":-1,"😭":"3","🎶":2.5}}}""")!!.camp.reactionsSent,
+        )
     }
 
     @Test
