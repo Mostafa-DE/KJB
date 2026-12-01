@@ -1282,12 +1282,22 @@ class HuddleTest {
         val (_, wrenOnJuniper) = friends(wren, juniper)
         val kept = { wrenState.now.friends.single().lastPlayed }
         nowFromOlderKjb(wrenOnJuniper, NowState.PLAYING, lantern, 0)
-        val seen = now + testScheduler.currentTime
+        val first = now + testScheduler.currentTime
         wren.sync()
         assertNull(kept())
-        // KJB starts again while they play: what was written, nothing (their latest play seeds the order then, faceOrder).
+        advanceTimeBy(30_000)
+        nowFromOlderKjb(wrenOnJuniper, NowState.PAUSED, lantern, 30_000)
+        wren.sync()
+        assertEquals(first, kept())
+        advanceTimeBy(30_000)
+        nowFromOlderKjb(wrenOnJuniper, NowState.PLAYING, lantern, 30_000)
+        val seen = now + testScheduler.currentTime
+        wren.sync()
+        assertEquals(seen, wren.state.first().friends.single().lastPlayed)
+        assertEquals(first, kept())
+        // KJB starts again while they play: the stop before, as written (Grok review 4).
         val (restarted, _) = phone(storage = wrenState)
-        assertNull(restarted.state.first().friends.single().lastPlayed)
+        assertEquals(first, restarted.state.first().friends.single().lastPlayed)
         // No word from them for two heartbeats and more: Wren's phone shows them stopped, and writes it at its next read.
         advanceTimeBy(3 * 60_000L)
         juniper.played(bell, now + testScheduler.currentTime)

@@ -133,7 +133,8 @@ class HuddleScreenTest {
             ),
             // Their latest plays: Bracken's seeds when they last played (none seen nor told, from before 4.3); Moss's, newer
             // than the stop Moss's KJB told, does not.
-            plays = listOf(FriendPlay("f9", now - 600_000, bell), FriendPlay("f5", now - 1_000, bell)),
+            // An older huddle.json may still hold an older play first (Grok review 4): the latest counts.
+            plays = listOf(FriendPlay("f9", now - 7_200_000, lantern), FriendPlay("f9", now - 600_000, bell), FriendPlay("f5", now - 1_000, bell)),
             // Their songs began in another order than their playing: Wren's first.
             live = mapOf(
                 "f1" to told(lantern, NowState.PLAYING, now - 1_000, positionMs = 150_000),
