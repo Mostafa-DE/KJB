@@ -461,7 +461,8 @@ sealed interface CampSaid {
  * as the member's ADD told it ([addedBy]: who, [CampSong.by], and whether a favourite of theirs), by the song's hash and by
  * the path of the host's copy (its own queue's rows in the Camp queue), whatever tags the member's copy has; its state
  * tells every phone ([CampSong]). A member's answer to "Keep this Camp's songs on your phone?" is
- * [keep] (null till it answers, once per join, fx14).
+ * [keep] (null till it answers, once per join, fx14). The host knows each friend its invite went to ([invitedFriends]: by
+ * name, or its open Camp's), for Invite a friend (cj1).
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
@@ -482,6 +483,7 @@ data class CampView(
     val addedBy: Map<String, CampSong> = emptyMap(),
     val keep: Boolean? = null,
     val knocks: List<CampKnock> = emptyList(),
+    val invitedFriends: Set<String> = emptySet(),
 ) {
     /** This phone's player follows the Camp's shared timeline ([CampFollower]): a member listening, or a host on a handed-over timeline it is not away from. */
     val follows: Boolean get() = phase == CampPhase.LISTENING || phase == CampPhase.HOSTING && !ownQueue && away == null
@@ -715,8 +717,17 @@ class Camp(
      * invite went to (Ask to join, Free to join, cm1), with when each one asking to join stops asking ([CampView.knocks]).
      */
     private var joined: List<Joined> = emptyList()
+    // Each change of who has an invite lists them for the host's Invite a friend ([CampView.invitedFriends], cj1).
     private var invited: Set<String> = emptySet()
+        set(value) {
+            field = value
+            _view.update { it.copy(invitedFriends = value + opened) }
+        }
     private var opened: Set<String> = emptySet()
+        set(value) {
+            field = value
+            _view.update { it.copy(invitedFriends = invited + value) }
+        }
     private val knockUntil = HashMap<String, Long>()
     private var rules = CampSettings()
     private var seq = 0L
@@ -889,7 +900,7 @@ class Camp(
             if (settings.join == CampJoin.INVITE) invited = friends.mapTo(HashSet()) { it.id } else opened = friends.mapTo(HashSet()) { it.id }
             startedAt = serverNow
             lastSent = nowMs()
-            _view.update { CampView(CampPhase.HOSTING, campId, null, huddle.name, state, invites = it.invites, weak = clock.weak, ownQueue = true) }
+            _view.update { CampView(CampPhase.HOSTING, campId, null, huddle.name, state, invites = it.invites, weak = clock.weak, ownQueue = true, invitedFriends = invited + opened) }
             goLive()
         }
         if (!now.playing) player?.control(CampAction.PLAY, null)
@@ -898,14 +909,16 @@ class Camp(
         return true
     }
 
-    /** The host invites one more friend at level 2; false for anyone else, or with no song playing. */
+    /** The host invites one more friend at level 2 (Invite a friend, cj1), who joins without asking; false for anyone else, or with no song playing. */
     suspend fun invite(friendId: String): Boolean {
         val friend = link.huddle().friends.firstOrNull { it.id == friendId && it.level >= Messages.FILE_LEVEL } ?: return false
         val (campId, song, at) = lock.withLock {
             val v = _view.value
             if (v.phase != CampPhase.HOSTING) return false
+            // With no song playing nothing is sent, so the friend is not listed as invited (Invite a friend, cj1).
+            val song = v.state?.song ?: return false
             invited = invited + friendId
-            Triple(v.campId!!, v.state?.song ?: return false, startedAt)
+            Triple(v.campId!!, song, startedAt)
         }
         return link.post(friend.id, wake = true) { id, now -> Message.CampSignal(id, now, campId, CampSignalType.INVITE, song = song, startedAt = at) } != null
     }

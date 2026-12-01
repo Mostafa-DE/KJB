@@ -2959,6 +2959,46 @@ class CampTest {
         assertEquals(CampJoin.FREE, net.states("juniper").last().join)
     }
 
+    @Test
+    fun `the host invites a friend while its Camp runs, in any way in, its view lists who has an invite, and no member can invite (cj1)`() = runTest {
+        val net = Net(this, listOf("wren", "kit", "juniper", "moss", "rook"), old = setOf("rook"), v43 = setOf("wren", "kit", "juniper", "moss"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        assertEquals(setOf("f-kit"), host.view.invitedFriends)
+        assertTrue(net["kit"].camp.join(camp(net)))
+        wait(2_000)
+        // Juniper, invited now, gets the invite with a wake-up and joins at once.
+        assertTrue(host.camp.invite("f-juniper"))
+        runCurrent()
+        val juniper = net.signals(CampSignalType.INVITE, to = "juniper").single()
+        assertTrue(juniper.wake)
+        assertEquals(lantern, (juniper.message as Message.CampSignal).song)
+        assertEquals(setOf("f-kit", "f-juniper"), host.view.invitedFriends)
+        assertTrue(net["juniper"].camp.join(camp(net)))
+        wait(2_000)
+        assertEquals(CampPhase.LISTENING, net["juniper"].view.phase)
+        // A member invites no one, nor does its view list anyone; Rook's KJB (before 4.2) cannot join.
+        assertFalse(net["kit"].camp.invite("f-moss"))
+        assertFalse(host.camp.invite("f-rook"))
+        runCurrent()
+        assertTrue(net.signals(CampSignalType.INVITE, to = "moss").isEmpty())
+        assertTrue(net["kit"].view.invitedFriends.isEmpty())
+        // An Ask to join Camp: its open invite went to every friend whose KJB can join; one invited by name joins without asking.
+        val open = Net(this, listOf("wren", "kit", "rook"), old = setOf("rook"), v43 = setOf("wren", "kit"))
+        open["wren"].player.now = playing
+        assertTrue(open["wren"].camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
+        runCurrent()
+        assertEquals(setOf("f-kit"), open["wren"].view.invitedFriends)
+        assertTrue(open["wren"].camp.invite("f-kit"))
+        runCurrent()
+        assertTrue(open["kit"].camp.join(camp(open)))
+        wait(2_000)
+        assertTrue(open["wren"].view.knocks.isEmpty())
+        assertEquals(CampPhase.LISTENING, open["kit"].view.phase)
+    }
+
     // Controllers (cm1, item 3)
 
     @Test

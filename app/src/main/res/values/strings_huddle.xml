@@ -405,6 +405,17 @@
     <string name="camp_let_control">Let them control</string>
     <string name="camp_take_control">Take back</string>
     <string name="camp_member_controls">Can control</string>
+    <!-- cj1: the host invites more friends while the Camp runs, from Who's in the Camp. -->
+    <string name="camp_invite_friend">Invite a friend</string>
+    <string name="camp_invited">Invited</string>
+    <string name="camp_invite_more_text">Each gets a notification and joins right away. Up to 10 people, you included.</string>
+    <string name="camp_invite_everyone">Every friend whose KJB can join is in your Camp or has an invite.</string>
+    <string name="camp_invite_full">Your Camp is full: 10 people, you included.</string>
+    <string name="camp_not_invited">Couldn\'t send the invite. Try again</string>
+    <plurals name="camp_invited_count">
+        <item quantity="one">%1$d friend invited</item>
+        <item quantity="other">%1$d friends invited</item>
+    </plurals>
     <string name="camp_not_let_in">%1$s didn\'t let you in this time</string>
     <string name="camp_who_controls">Who controls</string>
     <string name="camp_only_me">Only me</string>

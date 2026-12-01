@@ -298,6 +298,13 @@ fun campReactor(view: CampView, huddle: HuddleState, self: String?): CampFace? {
 fun campFriends(huddle: HuddleState): Pair<List<Friend>, List<Friend>> = huddle.friends.partition { it.level >= Messages.FILE_LEVEL }
 
 /**
+ * Invite a friend's friends (cj1): those whose KJB can join ([campFriends]) and who are not in [view]'s Camp
+ * ([campMemberIds]), then apart the ones its invite already went to ([CampView.invitedFriends]).
+ */
+fun campInvitable(view: CampView, huddle: HuddleState): Pair<List<Friend>, List<Friend>> =
+    campFriends(huddle).first.filterNot { it.id in campMemberIds(view, huddle) }.partition { it.id !in view.invitedFriends }
+
+/**
  * The friends ticked at first: [friend] alone, from their "⋯" (fx16), while they can join; else all who can, up to
  * [Messages.CAMP_MEMBERS_MAX] (spec 2.2).
  */
