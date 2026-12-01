@@ -147,6 +147,19 @@ class HuddlePhotosTest {
     }
 
     @Test
+    fun `a photo whose profile could not be written stays as it was, so friends and this phone agree`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        friends(wren, juniper)
+        val first = photo(1)
+        assertTrue(wren.huddle.setPhoto(first))
+        wren.state.writable = false
+        assertFalse(wren.huddle.setPhoto(photo(2)))
+        assertArrayEquals(first.jpeg, wren.photos.shown.value[HuddlePhotos.OWN]?.jpeg)
+        assertArrayEquals(first.jpeg, tempPhotos(wren.dir).load()[HuddlePhotos.OWN]?.jpeg)
+    }
+
+    @Test
     fun `a friend's photo that does not open as a picture is ignored, and their face keeps its letter`() = runTest {
         val wren = phone("Wren")
         val juniper = phone("Juniper")

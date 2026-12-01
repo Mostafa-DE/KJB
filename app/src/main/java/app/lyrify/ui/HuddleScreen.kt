@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -546,6 +547,13 @@ fun HuddlePage(onBack: (() -> Unit)?) {
     var playNow by rememberSaveable { mutableStateOf(false) }
     var naming by rememberSaveable { mutableStateOf(false) }
     var profile by rememberSaveable { mutableStateOf(false) }
+    // Opened at your photo and name (What's new's Try it): the sheet opens, once for each time it is asked.
+    val ask = nav.opened
+    var asked by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(ask) {
+        if (ask.count != asked && ask.page == Page.Huddle(profile = true)) profile = true
+        asked = ask.count
+    }
     var passphrase by rememberSaveable { mutableStateOf(false) }
     var privacy by rememberSaveable { mutableStateOf(false) }
     // Never in the saved state: the clipboard may hold more than the invite.

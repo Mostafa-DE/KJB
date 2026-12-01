@@ -51,8 +51,11 @@ import kotlinx.coroutines.launch
 // came in the releases since the one last seen, newest first, each with Try it where there is a place to try it. Settings
 // > About opens it again with every release's cards. A release adds its entry to [RELEASES]; nothing else changes.
 
-/** Where a card's Try it goes: the Huddle page (a Camp starts there), the player or its lyrics ([needsSong]), or For you. */
-enum class TryIt(val needsSong: Boolean) { HUDDLE(false), PLAYER(true), LYRICS(true), FOR_YOU(false) }
+/**
+ * Where a card's Try it goes: the Huddle page (a Camp starts there), there at your photo and name ([PHOTO], av1), the
+ * player or its lyrics ([needsSong]), or For you.
+ */
+enum class TryIt(val needsSong: Boolean) { HUDDLE(false), PHOTO(false), PLAYER(true), LYRICS(true), FOR_YOU(false) }
 
 /**
  * A card: its [title] and [text], its [art] (the panel's gradient, the same in both themes, as Huddle's grounds are) with
@@ -70,8 +73,8 @@ data class Release(val versionCode: Int, val name: String, val cards: List<Whats
  * 18). Each card's art takes the app's own deep accents (Theme.kt), the mockup's hues. 4.2: Camp's coral glow to the
  * ticket's purple, a friend's blue to the ink violet, the story's teal sea, a friend's amber to coral, and a friend's
  * violet to the ink violet. 4.3: the coral glow to the ticket's pink, a friend's blue to the ticket's purple, a friend's
- * pink to amber, the story's teal to the ink violet, a friend's green to the story's deep sea, and the medal's violet to
- * the ink violet.
+ * pink to amber, the story's teal to the ink violet, a friend's green to the story's deep sea, the medal's violet to
+ * the ink violet, and a friend's teal to the ticket's pink (av1).
  */
 val RELEASES: List<Release> = listOf(
     Release(
@@ -84,6 +87,7 @@ val RELEASES: List<Release> = listOf(
             WhatsNewCard(R.string.whats_new_getting_title, R.string.whats_new_getting_text, R.drawable.ic_headphones, listOf(StoryTeal[0], OwnFaceColor), TryIt.HUDDLE),
             WhatsNewCard(R.string.whats_new_widget_title, R.string.whats_new_widget_text, R.drawable.ic_widgets, listOf(FriendColors[6], StoryTeal[2])),
             WhatsNewCard(R.string.whats_new_update_title, R.string.whats_new_update_text, R.drawable.ic_system_update, listOf(MedalViolet[1], OwnFaceColor)),
+            WhatsNewCard(R.string.whats_new_photo_title, R.string.whats_new_photo_text, R.drawable.ic_photo_library, listOf(FriendColors[1], HuddleTicket[2]), TryIt.PHOTO),
         ),
     ),
     Release(
@@ -175,7 +179,8 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
                         onClick = {
                             onDismiss()
                             when (tryIt) {
-                                TryIt.HUDDLE -> nav.open(Page.Huddle, keepOrigin = true)
+                                TryIt.HUDDLE -> nav.open(Page.Huddle(), keepOrigin = true)
+                                TryIt.PHOTO -> nav.open(Page.Huddle(profile = true), keepOrigin = true)
                                 TryIt.PLAYER -> nav.show(FullScreen.Player)
                                 TryIt.LYRICS -> nav.show(FullScreen.FullLyrics)
                                 TryIt.FOR_YOU -> nav.open(Page.ForYou, keepOrigin = true)

@@ -5,7 +5,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -134,6 +137,46 @@ class HuddleProfileTest {
         // A name the name rules leave nothing of is never saved.
         compose.onNodeWithText("Kestrel").performTextReplacement("   ")
         save.assertIsNotEnabled()
+    }
+
+    @Test
+    fun aPhotoReadAfterTheSheetOpenedIsShownAndKeptNeverTakenForARemovedOne() {
+        // The photos are read off the main thread: the sheet may open before yours is there.
+        var photo by mutableStateOf<NowCover?>(null)
+        var saved: Pair<String, NowCover?>? = null
+        compose.setContent { Shell { ProfileSheet("Kestrel", photo, onDismiss = {}) { name, chosen -> saved = name to chosen } } }
+        val activity = compose.activity
+        val save = compose.onNodeWithText(activity.getString(R.string.huddle_save))
+        val mine = photo(0xFF2244CC.toInt())
+        photo = mine
+        compose.waitForIdle()
+        compose.onNodeWithText(activity.getString(R.string.huddle_photo_remove)).assertExists()
+        save.assertIsNotEnabled()
+        compose.onNodeWithText("Kestrel").performTextReplacement("Kestrel Vale")
+        save.performClick()
+        assertSame(mine, saved?.second)
+    }
+
+    @Test
+    fun theHuddlePageOpenedAtYourPhotoOpensTheSheetOnce() {
+        val activity = compose.activity
+        lateinit var nav: Navigator
+        try {
+            runBlocking { HuddleFiles.of(activity).change { HuddleState(name = "Kestrel") } }
+            compose.setContent {
+                Shell {
+                    nav = LocalNavigator.current
+                    HuddlePage(onBack = {})
+                }
+            }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText("Kestrel")).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(0, compose.onAllNodes(hasText(activity.getString(R.string.huddle_profile_title))).fetchSemanticsNodes().size)
+            compose.runOnIdle { nav.open(Page.Huddle(profile = true)) }
+            compose.waitForIdle()
+            assertNotNull(compose.onNodeWithText(activity.getString(R.string.huddle_profile_title)).fetchSemanticsNode())
+        } finally {
+            runBlocking { HuddleFiles.of(activity).change { HuddleState() } }
+        }
     }
 
     @Test

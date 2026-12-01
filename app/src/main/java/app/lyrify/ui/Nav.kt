@@ -179,9 +179,12 @@ sealed interface Page {
     @Serializable @SerialName("downloads")
     data object Downloads : Page
 
-    /** Huddle: friends, what they sent and play, and invites (HuddleScreen.kt, HA1). */
+    /**
+     * Huddle: friends, what they sent and play, and invites (HuddleScreen.kt, HA1); a link at your [profile] opens your
+     * photo and name there (What's new's Try it, av1).
+     */
     @Serializable @SerialName("huddle")
-    data object Huddle : Page
+    data class Huddle(val profile: Boolean = false) : Page
 
     /** Huddle's history, kept on the phone (HuddleHistory.kt, HY1). */
     sealed interface HuddlePages : Page
@@ -588,7 +591,7 @@ fun homeOf(page: Page, from: DockTab, viewOpen: Boolean, docked: List<DockTab> =
         // Huddle's history: inside Library when its friends row opened it, else a Tools page, as Huddle is.
         is Page.HuddlePages -> own ?: here?.takeIf { it == DockTab.LIBRARY } ?: DockTab.TOOLS
         is Page.Check, Page.Duplicates, Page.Trash, Page.Tones, Page.Bookmarks, Page.Ai, Page.Downloads, Page.CoversTags, Page.TagHistory, is Page.Settings, Page.LibraryTabs, Page.FoldersToSkip, Page.HiddenSongs, Page.SplitArtists,
-        Page.Licences, is Page.Licence, is Page.BottomBar, is Page.WidgetSettings, Page.NeverSuggest, Page.SuggestionsHealth, Page.Huddle -> DockTab.TOOLS
+        Page.Licences, is Page.Licence, is Page.BottomBar, is Page.WidgetSettings, Page.NeverSuggest, Page.SuggestionsHealth, is Page.Huddle -> DockTab.TOOLS
     }
     return if (home == DockTab.PLAYLISTS && DockTab.PLAYLISTS !in docked) here?.takeUnless { it == DockTab.TOOLS } ?: DockTab.LIBRARY else home
 }

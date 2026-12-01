@@ -29,7 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.asImageBitmap
@@ -69,7 +68,12 @@ internal fun ProfileSheet(name: String, photo: NowCover?, onDismiss: () -> Unit,
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     var typed by rememberSaveable { mutableStateOf(name) }
-    var chosen by remember { mutableStateOf(photo) }
+    // A photo picked or removed here (kept across a turn of the phone); until then [photo] as it is, also one that is
+    // read after the sheet opened.
+    var edited by rememberSaveable { mutableStateOf(false) }
+    var picked by rememberSaveable { mutableStateOf<ByteArray?>(null) }
+    val made = remember(picked) { picked?.let(::NowCover) }
+    val chosen = if (edited) made else photo
     // The picked photo, read until its circle is cut from it.
     var cropping by remember { mutableStateOf<Bitmap?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -109,9 +113,10 @@ internal fun ProfileSheet(name: String, photo: NowCover?, onDismiss: () -> Unit,
         if (picture != null) {
             PhotoCrop(picture, onCancel = { cropping = null }) { square ->
                 scope.launch {
-                    val made = withContext(Dispatchers.Default) { HuddleGraph.photoOf(square) }
-                    if (made != null) {
-                        chosen = made
+                    val cut = withContext(Dispatchers.Default) { HuddleGraph.photoOf(square) }
+                    if (cut != null) {
+                        picked = cut.jpeg
+                        edited = true
                         cropping = null
                     } else {
                         toasts.say(resources, R.string.edit_photo_failed)
@@ -128,7 +133,10 @@ internal fun ProfileSheet(name: String, photo: NowCover?, onDismiss: () -> Unit,
                     icon = R.drawable.ic_photo_library,
                     compact = true,
                 )
-                if (chosen != null) LyrifyButton(stringResource(R.string.huddle_photo_remove), onClick = { chosen = null }, kind = ButtonKind.GHOST, icon = R.drawable.ic_hide_image, compact = true)
+                if (chosen != null) LyrifyButton(stringResource(R.string.huddle_photo_remove), onClick = {
+                        picked = null
+                        edited = true
+                    }, kind = ButtonKind.GHOST, icon = R.drawable.ic_hide_image, compact = true)
             }
             Text(stringResource(R.string.huddle_photo_note), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             LyrifyField(typed, { typed = it.take(Invites.NAME_MAX) }, Modifier.fillMaxWidth(), label = stringResource(R.string.huddle_name_title))
@@ -148,6 +156,7 @@ private fun PhotoCrop(picture: Bitmap, onCancel: () -> Unit, onUse: (Bitmap) -> 
     var pan by remember(picture) { mutableStateOf(Offset.Zero) }
     var circle by remember { mutableFloatStateOf(0f) }
     val hint = stringResource(R.string.huddle_photo_crop)
+    val scrim = LocalChromeColors.current.scrim
     Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Canvas(
         Modifier
@@ -175,8 +184,8 @@ private fun PhotoCrop(picture: Bitmap, onCancel: () -> Unit, onUse: (Bitmap) -> 
             addRect(Rect(Offset.Zero, size))
             addOval(Rect(Offset.Zero, size))
             fillType = PathFillType.EvenOdd
-        }, Color.Black.copy(alpha = 0.55f))
-        drawCircle(Color.White, radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
+        }, scrim)
+        drawCircle(BrandLilac, radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
         LyrifyButton(stringResource(R.string.remove_cancel), onClick = onCancel, modifier = Modifier.weight(1f), kind = ButtonKind.SECONDARY)

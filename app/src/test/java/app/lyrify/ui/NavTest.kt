@@ -46,7 +46,7 @@ class NavTest {
         assertEquals(DockTab.TOOLS, start.open(Page.SplitArtists).tab)
         assertEquals(DockTab.TOOLS, start.open(Page.Licences).tab)
         assertEquals(DockTab.TOOLS, NavState.start(DockTab.LIBRARY).open(Page.Bookmarks).tab)
-        assertEquals(DockTab.TOOLS, start.open(Page.Huddle).tab)
+        assertEquals(DockTab.TOOLS, start.open(Page.Huddle()).tab)
         assertEquals(DockTab.TOOLS, NavState.start(DockTab.LIBRARY).open(Page.Licence("Media3")).tab)
         assertEquals(DockTab.LIBRARY, NavState.start(DockTab.TOOLS).open(Page.Songs(status = LyricsStatus.AI_ALIGNED)).tab)
         assertEquals(DockTab.SEARCH, start.open(Page.SearchAll(SearchGroup.SONGS, "lantern")).tab)
@@ -174,9 +174,9 @@ class NavTest {
 
     @Test
     fun `Huddle's history opens on Tools from the Huddle page, in Library from its friends row, on Huddle's own bar item there, and outlives a turn of the phone`() {
-        val tools = NavState.start(DockTab.TOOLS).open(Page.Huddle).open(Page.HuddleThread("f1")).open(Page.HuddlePlays("f1"))
+        val tools = NavState.start(DockTab.TOOLS).open(Page.Huddle()).open(Page.HuddleThread("f1")).open(Page.HuddlePlays("f1"))
         assertEquals(DockTab.TOOLS, tools.tab)
-        assertEquals(listOf(Page.Huddle, Page.HuddleThread("f1"), Page.HuddlePlays("f1")), tools.pages)
+        assertEquals(listOf(Page.Huddle(), Page.HuddleThread("f1"), Page.HuddlePlays("f1")), tools.pages)
         val library = NavState.start(DockTab.LIBRARY).open(Page.HuddlePlays("f1"))
         assertEquals(DockTab.LIBRARY, library.tab)
         val bar = listOf(DockTab.LIBRARY, DockTab.HUDDLE, DockTab.SEARCH, DockTab.TOOLS)
@@ -187,7 +187,7 @@ class NavTest {
         assertEquals("from the player", DockTab.TOOLS, NavState.start(DockTab.LIBRARY).show(FullScreen.Player).open(Page.HuddleThread("f1")).tab)
         assertEquals(tools, NavState.decode(tools.encode()))
         // Past friends (HY2), and a past friend's history from there.
-        val past = NavState.start(DockTab.TOOLS).open(Page.Huddle).open(Page.HuddlePast).open(Page.HuddleThread("f3"))
+        val past = NavState.start(DockTab.TOOLS).open(Page.Huddle()).open(Page.HuddlePast).open(Page.HuddleThread("f3"))
         assertEquals(DockTab.TOOLS, past.tab)
         assertEquals(past, NavState.decode(past.encode()))
     }
@@ -538,15 +538,15 @@ class NavTest {
         // Every bar root, with a page left open on Tools, and Library on another tab: Back gives each back as it was (HH1).
         val roots = DockTab.entries.filter { it != DockTab.HUDDLE }.map { NavState.start(DockTab.LIBRARY).open(Page.Settings()).select(it) }
         (roots + NavState.start(DockTab.LIBRARY).pickLibraryTab(LibraryTab.ALBUMS)).forEach { here ->
-            val opened = here.open(Page.Huddle, keepOrigin = true)
+            val opened = here.open(Page.Huddle(), keepOrigin = true)
             assertEquals("${here.tab}", DockTab.TOOLS, opened.tab)
-            assertEquals("${here.tab}", Page.Huddle, opened.pages.last())
+            assertEquals("${here.tab}", Page.Huddle(), opened.pages.last())
             assertEquals("${here.tab}", here, opened.back())
             // Kept across a turn of the phone and process death.
             assertEquals("${here.tab}", here, NavState.decode(opened.encode())!!.back())
         }
         // Tools' Huddle row keeps its way back: to Tools.
-        val row = NavState.start(DockTab.LIBRARY).select(DockTab.TOOLS).open(Page.Huddle)
+        val row = NavState.start(DockTab.LIBRARY).select(DockTab.TOOLS).open(Page.Huddle())
         assertEquals(NavState.start(DockTab.LIBRARY).select(DockTab.TOOLS), row.back())
     }
 

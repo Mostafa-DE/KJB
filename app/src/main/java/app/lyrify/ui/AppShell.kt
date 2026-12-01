@@ -436,7 +436,7 @@ private fun PageContent(
         Page.Bookmarks -> BookmarksPage { back() }
         Page.Ai -> AiPage(ai, counts, aiWaiting, aiDoneToday, aiActions, onOpenStatus = { nav.open(Page.Songs(it.group, it)) }) { back() }
         Page.Downloads -> DownloadsPage { back() }
-        Page.Huddle -> HuddlePage { back() }
+        is Page.Huddle -> HuddlePage { back() }
         is Page.HuddlePages -> HuddleHistoryPage(page)
         Page.CoversTags -> CoversTagsPage()
         Page.TagHistory -> TagHistoryPage()

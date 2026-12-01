@@ -471,7 +471,7 @@ internal fun JoinedDialog(friend: Friend, onSend: () -> Unit, onDone: () -> Unit
                 ) {
                     Confetti(Modifier.matchParentSize())
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 16.dp)) {
-                        JoinedFaces(state?.name.orEmpty(), name, friendColor(friend.id))
+                        JoinedFaces(state?.name.orEmpty(), name, friendColor(friend.id), id = friend.id)
                         Text(title, style = JoinedTitle, textAlign = TextAlign.Center, color = colors.onSurface, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp).semantics { heading() })
                         Text(stringResource(R.string.huddle_joined_text), style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.padding(bottom = 14.dp))
                         Row(
@@ -505,10 +505,10 @@ private fun Modifier.pointerTapOutside(onTap: () -> Unit): Modifier = pointerInp
 
 /**
  * Your face and the new friend's, bumping together, with a gold spark popping between them; [size] each, ringed as
- * [ring] says, on [gap] (Insights' "Most like you" and its story slide too).
+ * [ring] says, on [gap] (Insights' "Most like you" and its story slide too); the friend's photo by their [id] ([FriendFace]).
  */
 @Composable
-internal fun JoinedFaces(me: String, friend: String, color: Color, size: Dp = 76.dp, ring: FaceRing = FaceRing.NONE, gap: Color = LocalChromeColors.current.sheet) {
+internal fun JoinedFaces(me: String, friend: String, color: Color, size: Dp = 76.dp, ring: FaceRing = FaceRing.NONE, gap: Color = LocalChromeColors.current.sheet, id: String? = null) {
     val motion = if (huddleMoves()) rememberInfiniteTransition(label = "pair") else null
     val bump = motion?.animateFloat(
         0f,
@@ -545,7 +545,7 @@ internal fun JoinedFaces(me: String, friend: String, color: Color, size: Dp = 76
                 translationX = (-8 + 10 * at) * density
                 rotationZ = -6f * at
             })
-            FriendFace(friend, color, size, ring = ring, gap = gap, modifier = Modifier.offset(x = -size * 0.16f).graphicsLayer {
+            FriendFace(friend, color, size, ring = ring, gap = gap, id = id, modifier = Modifier.offset(x = -size * 0.16f).graphicsLayer {
                 val at = bump?.value ?: 1f
                 translationX = (8 - 10 * at) * density
                 rotationZ = 6f * at

@@ -552,7 +552,7 @@ internal fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, n
  * their colour's pattern), then [from]'s face and who sent it ([line]: "From Wren", "From you"), the song (and under it
  * its length, [lengthMs], on a song's card), whether you have it ([have], or [some] of a list; a card you sent that
  * never got there, [undelivered], says so there instead) and a play button. Tilted a little, [tilt] degrees. A tap
- * opens the card; the play button plays it (or opens it, when it is not here).
+ * opens the card; the play button plays it (or opens it, when it is not here). [id]: whose face, for its photo ([FriendFace]).
  */
 @Composable
 internal fun Postcard(
@@ -571,6 +571,7 @@ internal fun Postcard(
     undelivered: Boolean = false,
     lengthMs: Long = 0,
     file: Pair<FileStage, String>? = null,
+    id: String? = null,
 ) {
     val paper = if (LocalDarkTheme.current) DarkPaper else LightPaper
     val colors = MaterialTheme.colorScheme
@@ -621,7 +622,7 @@ internal fun Postcard(
                 }
                 .padding(top = 6.dp),
         ) {
-            FriendFace(from, color, 28.dp, gap = paper.paper)
+            FriendFace(from, color, 28.dp, gap = paper.paper, id = id)
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(line, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = lerp(color, colors.onSurface, 0.38f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -683,6 +684,7 @@ internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: C
         undelivered = (kept as? Sent)?.delivered == false,
         lengthMs = if (card.kind == CardKind.SONG) card.songs.first().durationMs else 0,
         file = (kept as? Received)?.card?.file?.let { incoming[it.fileId] }?.let { it.stage to copyWords(CopyState.File(it), name, wifiOnly) },
+        id = if (kept is Sent) HuddlePhotos.OWN else kept.friend,
     )
 }
 
