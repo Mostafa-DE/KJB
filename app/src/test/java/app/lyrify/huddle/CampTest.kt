@@ -3437,6 +3437,38 @@ class CampTest {
     }
 
     @Test
+    fun `songs added to a timeline that ran out play from now, the first as the Camp's song, for the host and its members (cs1 item 11)`() = runTest {
+        // cf2 review: insert() put them after the song playing, with none playing, so they never played.
+        val net = Net(this, listOf("wren", "kit", "auk"), v43 = setOf("wren", "kit", "auk"))
+        net["wren"].player.now = playing.copy(positionMs = 195_000, next = emptyList())
+        assertTrue(net["wren"].camp.start(emptyList(), CampSettings(join = CampJoin.FREE)))
+        runCurrent()
+        listOf("kit", "auk").forEach { member ->
+            assertTrue(net[member].camp.join(camp(net)))
+            wait(2_000)
+        }
+        wait(4_000)
+        assertTrue(net["wren"].camp.leave("f-kit"))
+        wait(2_000)
+        val kit = net["kit"]
+        assertNull(kit.view.state!!.song)
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), copper.path to CampSong(bell, "h-copper"))
+        assertTrue(kit.camp.add(listOf(tinRoof, copper)))
+        wait(1_000)
+        val state = kit.view.state!!
+        assertEquals("h-tin", state.hash)
+        assertEquals("added by its host", "s-kit", state.by)
+        assertEquals(listOf("h-copper"), state.next.map { it.hash })
+        assertTrue(state.playing)
+        val place = campPlace(state, kit.camp.serverNow()!!)!!
+        assertEquals("h-tin", place.hash)
+        assertTrue("from now: ${place.positionMs}", place.positionMs in 0..1_000)
+        assertEquals("its members have it", "h-tin", campPlace(net["auk"].view.state!!, net["auk"].camp.serverNow()!!)?.hash)
+    }
+
+    @Test
     fun `an Ask to join Camp taken over after its host went quiet asks the new host, and an Invite only one invites no one new (cf2)`() = runTest {
         val net = camped(listOf("kit", "auk"), settings = CampSettings(join = CampJoin.FREE))
         net["wren"].camp.changeRules(CampSettings(join = CampJoin.ASK))

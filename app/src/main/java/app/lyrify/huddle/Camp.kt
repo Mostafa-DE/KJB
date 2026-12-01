@@ -1798,13 +1798,22 @@ class Camp(
         changed()
     }
 
-    /** [songs] after the song playing and earlier additions, in their order, on a handed-over host's timeline, in one change. */
+    /**
+     * [songs] after the song playing and earlier additions, in their order, on a handed-over host's timeline, in one change.
+     * On a timeline that ran out (no song playing), the first plays from now and the rest follow it, as songs added to a
+     * queue that ended play (cs1 item 11).
+     */
     private suspend fun insert(songs: List<CampSong>) {
         val hashes = songs.mapTo(HashSet()) { it.hash }
         lock.withLock { additions += hashes }
         timeline { state ->
-            val at = state.next.takeWhile { it.hash in additions && it.hash !in hashes }.size
-            state.copy(next = (state.next.take(at) + songs + state.next.drop(at).filterNot { it.hash in hashes }).take(Messages.CAMP_NEXT_MAX))
+            val first = songs.first()
+            if (state.song == null) {
+                state.copy(song = first.song, hash = first.hash, by = first.by, favourite = first.favourite, fileId = null, positionMs = 0, next = songs.drop(1).take(Messages.CAMP_NEXT_MAX))
+            } else {
+                val at = state.next.takeWhile { it.hash in additions && it.hash !in hashes }.size
+                state.copy(next = (state.next.take(at) + songs + state.next.drop(at).filterNot { it.hash in hashes }).take(Messages.CAMP_NEXT_MAX))
+            }
         }
     }
 
