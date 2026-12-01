@@ -160,6 +160,36 @@ class HuddlePhotosTest {
     }
 
     @Test
+    fun `a friend's photo this phone could not write is read again at the next sync, and after 3 such reads their profile reads without it (cf2)`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val (_, wrenOnJuniper) = friends(wren, juniper)
+        assertTrue(juniper.huddle.sync())
+        val mine = photo(1)
+        assertTrue(wren.huddle.setPhoto(mine))
+        assertTrue(juniper.dir.setWritable(false))
+        assertTrue(juniper.huddle.sync())
+        assertNull(juniper.photos.shown.value[wrenOnJuniper.id])
+        assertEquals("not acknowledged", 1, server.waiting(wrenOnJuniper.inBox).size)
+        assertTrue(juniper.dir.setWritable(true))
+        assertTrue(juniper.huddle.sync())
+        assertArrayEquals(mine.jpeg, juniper.photos.shown.value[wrenOnJuniper.id]?.jpeg)
+        assertTrue(server.waiting(wrenOnJuniper.inBox).isEmpty())
+        // A phone that never can: read again 3 times, then the profile (a new name) reads without the photo, and is let go.
+        assertTrue(juniper.dir.setWritable(false))
+        assertTrue(wren.huddle.setPhoto(photo(2)))
+        assertTrue(wren.huddle.setName("Wren Vale"))
+        repeat(Huddle.NOT_OPENED_RETRIES) { assertTrue(juniper.huddle.sync()) }
+        assertEquals("Wren", juniper.state.now.friends.single().name)
+        assertTrue(juniper.huddle.sync())
+        assertEquals("Wren Vale", juniper.state.now.friends.single().name)
+        assertArrayEquals("the photo before stays", mine.jpeg, juniper.photos.shown.value[wrenOnJuniper.id]?.jpeg)
+        assertTrue(server.waiting(wrenOnJuniper.inBox).isEmpty())
+        assertEquals(0, juniper.state.now.friends.single().notOpenedReads)
+        assertTrue(juniper.dir.setWritable(true))
+    }
+
+    @Test
     fun `a friend's photo that does not open as a picture is ignored, and their face keeps its letter`() = runTest {
         val wren = phone("Wren")
         val juniper = phone("Juniper")

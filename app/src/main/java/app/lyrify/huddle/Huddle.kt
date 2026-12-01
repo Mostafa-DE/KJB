@@ -1055,8 +1055,9 @@ class Huddle(
     /**
      * Friends' mailboxes, the read held up to [waitMs] (through the live link when it is open, else HTTP): each message
      * opened with its friend's key, kept once, then acknowledged; a goodbye makes the friend a past friend, and what came
-     * after it is not read; a now goes to [live] only. One that does not open is read again at [NOT_OPENED_RETRIES] syncs,
-     * unacknowledged with what came after it, then acknowledged too. A play goes from the server once read and a now or a
+     * after it is not read; a now goes to [live] only. One that does not open, or a profile whose photo this phone could not
+     * write (cf2), is read again at [NOT_OPENED_RETRIES] syncs, unacknowledged with what came after it, then acknowledged
+     * too. A play goes from the server once read and a now or a
      * Camp's state (or a member's reactions, 4.3) stays until a newer one: a box of only those asks no acknowledgement. Each box is read after where this
      * run got to ([readTo]), once kept. Then, outside the lock, each Camp's state read and each new Camp signal and song
      * file's card go to the parts plugged in ([plugged]), in the order read. False when the server did not answer, the
@@ -1091,6 +1092,9 @@ class Huddle(
             val notOpened = HashMap<String, Int>()
             var kept = 0
             var dropped = 0
+            // Seen before this read: a Camp signal or a card the server sends again goes to no part twice, a profile's photo
+            // is written once.
+            val seen = now().friends.associate { it.id to it.seen.toSet() }
             for (friend in stillHere) {
                 // A mailbox with nothing in it is read too: it found none that does not open.
                 val box = posted[friend.inBox]?.sortedBy { it.seq }.orEmpty()
@@ -1100,13 +1104,26 @@ class Huddle(
                 val closed = ArrayList<Long>()
                 // A play goes from the server once read, a now when a newer one comes: only a box with anything else is acknowledged.
                 var acks = false
+                // Their newest profile not seen before, with its seq.
+                var profile: Pair<Long, Message.Profile>? = null
                 for (one in box) {
                     val message = key?.let { HuddleCrypto.decode(one.data)?.let { data -> HuddleCrypto.open(key, data, friend.inBox.encodeToByteArray()) } }?.let(Messages::decode)
                     // A now as of when the server got it: as old as the server says, whatever either phone's clock says.
                     if (message == null) closed += one.seq else read += friend.id to ((message as? Message.Now)?.copy(at = one.at) ?: message)
                     if (message !is Message.Play && message !is Message.Now && message !is Message.CampState && message !is Message.CampReact) acks = true
+                    if (message is Message.Profile && message.id !in seen[friend.id].orEmpty()) profile = one.seq to message
                     // Their last word: what came after it is never read, so a past friend's history takes nothing new.
                     if (message is Message.Bye) break
+                }
+                // Their photo as their newest profile tells it (4.3, av1): none, or one that does not open as a picture, takes
+                // theirs away, so their face shows its letter. One this phone could not write is read again with its profile,
+                // as one that does not open (cf2), until it is let go: then the profile reads without it.
+                profile?.let { (seq, told) ->
+                    if (!photos.put(friend.id, told.photo?.takeIf { it.picture != null }) && friend.notOpenedReads < NOT_OPENED_RETRIES) {
+                        closed += seq
+                        closed.sort()
+                        read.remove(friend.id to told)
+                    }
                 }
                 val reads = if (closed.isEmpty()) 0 else friend.notOpenedReads + 1
                 val again = reads in 1..NOT_OPENED_RETRIES
@@ -1128,8 +1145,6 @@ class Huddle(
                 return false
             }
             val byes = read.filter { it.second is Message.Bye }.mapTo(HashSet()) { it.first }
-            // Seen before this read: a Camp signal or a card the server sends again goes to no part twice.
-            val seen = now().friends.associate { it.id to it.seen.toSet() }
             // Whether what came asks for an answer (a name taken in your list or free again, a newer level): it goes in this sync.
             var answers = false
             // Friends who went as one you had already (twinless): neither a friend nor a past friend.
@@ -1177,11 +1192,7 @@ class Huddle(
                     .filterKeys { it in here }
             }
             val friendsAfter = now().friends.associateBy { it.id }
-            // Each friend's photo as their newest profile read tells it (4.3, av1): none, or one that does not open as a
-            // picture, takes theirs away, so their face shows its letter. A friend who went takes theirs with them.
-            read.filter { (id, message) -> message is Message.Profile && id in friendsAfter && message.id !in seen[id].orEmpty() }
-                .associate { (id, message) -> id to (message as Message.Profile).photo?.takeIf { it.picture != null } }
-                .forEach { (id, theirs) -> photos.put(id, theirs) }
+            // A friend who went takes their photo with them.
             if (byes.isNotEmpty() || twins.isNotEmpty()) photos.keep(here)
             for ((friendId, message) in read) {
                 val friend = friendsAfter[friendId] ?: continue
