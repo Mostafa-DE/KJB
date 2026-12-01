@@ -229,6 +229,9 @@ class CampFollower(private val ticks: () -> Long) {
      */
     private var slipAt: Long? = null
 
+    /** When (ms) the output last moved ([rerouted]). */
+    private var reroutedAt: Long = Long.MIN_VALUE / 2
+
     /** The Camp's song (by hash) other music plays on for while it is not here, or cannot play at the live place yet. */
     private var fillingFor: String? = null
 
@@ -370,7 +373,7 @@ class CampFollower(private val ticks: () -> Long) {
             return CampStep(speed = at.speed, next = next, done = done)
         }
         // Settled from when the player played after the last move, 1 s, then 2, 4, 8 s after each seek that missed.
-        if (at.buffering || now - maxOf(seekAt, playedAt) < SETTLE_MS shl misses) return CampStep(speed = at.speed, next = next, done = done)
+        if (at.buffering || now - maxOf(seekAt, playedAt) < SETTLE_MS shl misses || now - reroutedAt < ROUTE_SETTLE_MS) return CampStep(speed = at.speed, next = next, done = done)
         val d = at.positionMs - aim
         val off = abs(d) > SEEK_OVER_MS
         if (checking) {
@@ -401,6 +404,21 @@ class CampFollower(private val ticks: () -> Long) {
         return CampStep(seekTo = drift.seekTo + DIP_OUT_MS, speed = drift.speed, next = next, done = done, dip = true)
     }
 
+    /**
+     * The output moved (headphones in or out, a Bluetooth device, a speaker; ol1): the player's place is not read for
+     * [ROUTE_SETTLE_MS], and a slip read before is dropped. Its position is already the music as heard on each route
+     * (Media3 counts what the platform reports, a Bluetooth delay report too), but right after the move
+     * it has no audio timestamp, then smooths to the new route's: a read then is no slip of the music, never a seek.
+     */
+    fun rerouted() {
+        reroutedAt = nowMs()
+        slipAt = null
+        checking = false
+        // A move playing across it took the route's time too, no seek's; time not read is no calm.
+        measuring = null
+        calmSince = null
+    }
+
     /** A move of [kind] goes now, or after a [dip]'s fade out: its time to play is measured from then. */
     private fun sought(kind: CampSeek, dip: Boolean = false) {
         seekAt = nowMs() + if (dip) DIP_OUT_MS else 0
@@ -420,6 +438,12 @@ class CampFollower(private val ticks: () -> Long) {
 
         /** No drift is corrected within this much of a seek's playing (doubled for each seek that missed). */
         const val SETTLE_MS: Long = 1_000
+
+        /**
+         * No drift is read within this much of the output moving ([rerouted]): Media3 1.11 waits this long for the new
+         * route's audio timestamp to advance (AudioTimestampPoller.WAIT_FOR_ADVANCE_DURATION_US) before it gives up on it.
+         */
+        const val ROUTE_SETTLE_MS: Long = 2_000
 
         /** A song still arriving plays from this address ([SongFiles.SCHEME]). */
         private const val ARRIVING = "${SongFiles.SCHEME}://"

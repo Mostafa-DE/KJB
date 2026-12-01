@@ -1,5 +1,10 @@
 package app.lyrify.player
 
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.session.MediaLibraryService
@@ -178,6 +183,18 @@ class CampPart : ServicePart, CampPlayer {
             }
         }
         engine.addListener(listener)
+        // The output moved: the player's place settles on the new route before the follower reads it. A device in or out
+        // at once (the equalizer's output follows it later, and one key holds every wired output), and a move in the
+        // phone's output switcher by the equalizer's output. Registering tells every device there as added: no Camp
+        // follows yet then.
+        scope.launch { output.drop(1).collect { follower.rerouted() } }
+        val audio = service.getSystemService(AudioManager::class.java)
+        val devices = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = follower.rerouted()
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = follower.rerouted()
+        }
+        audio.registerAudioDeviceCallback(devices, Handler(Looper.getMainLooper()))
         // The host's queue changed after the song playing: the Camp's next songs.
         scope.launch {
             core.book.map { book -> book.current?.let { queue -> queue.id to queue.items.drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1).map { it.song.path } } }
@@ -309,6 +326,7 @@ class CampPart : ServicePart, CampPlayer {
         }
         camp.attach(this)
         onStop = {
+            audio.unregisterAudioDeviceCallback(devices)
             camp.attach(null)
             _live.value = false
             _liveCamp.value = null
