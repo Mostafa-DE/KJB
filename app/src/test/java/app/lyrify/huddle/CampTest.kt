@@ -121,6 +121,33 @@ class CampTest {
         assertTrue("over 300 ms: a weak connection", clock.weak)
     }
 
+    @Test
+    fun `the clock settles on 3 samples, never on one, and a good sample far off its offset starts it over`() {
+        // cs1 item 8 (Grok #4b): one sample under 300 ms settled the clock, and after a network change the best sample of
+        // up to two minutes before stayed the authority.
+        val clock = CampClock()
+        assertTrue(clock.add(sample(0, 250, 125)))
+        assertFalse("one sample", clock.settled)
+        assertTrue(clock.add(sample(250, 80, 40)))
+        assertFalse(clock.settled)
+        assertTrue(clock.add(sample(500, 120, 60)))
+        assertTrue(clock.settled)
+        assertEquals(OFFSET, clock.offsetMs)
+        // A weak sample far off moves nothing: the best one stays.
+        assertTrue(clock.add(sample(750, 600, 300, offsetMs = OFFSET + 2_000)))
+        assertEquals(OFFSET, clock.offsetMs)
+        assertTrue(clock.settled)
+        // A good one 500 ms off: the samples before go, it is the offset now, and the clock settles again on 3.
+        assertTrue(clock.add(sample(1_000, 200, 100, offsetMs = OFFSET + 500)))
+        assertEquals(OFFSET + 500, clock.offsetMs)
+        assertFalse(clock.settled)
+        // Within 400 ms of it: one more sample of the same window.
+        assertTrue(clock.add(sample(1_250, 100, 50, offsetMs = OFFSET + 450)))
+        assertEquals(OFFSET + 450, clock.offsetMs)
+        assertTrue(clock.add(sample(1_500, 150, 75, offsetMs = OFFSET + 500)))
+        assertTrue(clock.settled)
+    }
+
     // Drift
 
     @Test
@@ -903,8 +930,11 @@ class CampTest {
         runCurrent()
         assertEquals(CampPhase.JOINING, kit.view.phase)
         assertEquals(1, net.signals(CampSignalType.JOIN, to = "wren").size)
-        // The host's state comes at once (within its 150 ms), the clock after its first sample.
+        // The host's state comes at once (within its 150 ms), the clock after its third sample, 500 ms on (cs1 item 8).
         advanceTimeBy(200)
+        runCurrent()
+        assertEquals("one sample does not settle the clock", CampPhase.JOINING, kit.view.phase)
+        advanceTimeBy(400)
         runCurrent()
         assertEquals(CampPhase.LISTENING, kit.view.phase)
         assertEquals(listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit")), net["wren"].view.state!!.members)
@@ -1836,7 +1866,7 @@ class CampTest {
         assertTrue(host.camp.invite("f-rook"))
         runCurrent()
         assertTrue(net["rook"].camp.join(camp(net)))
-        advanceTimeBy(500)
+        advanceTimeBy(600)
         assertEquals(CampPhase.LISTENING, net["rook"].view.phase)
         assertTrue(net["rook"].view.hostAway)
         host.camp.played()

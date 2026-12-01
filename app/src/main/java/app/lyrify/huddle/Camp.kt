@@ -76,7 +76,7 @@ class CampClock {
 
     /** The server's clock ahead of the phone's clock the samples were taken on, in ms; null before a sample. */
     val offsetMs: Long?
-        @Synchronized get() = best()?.let { (it.serverMs - (it.sentNanos / 2 + it.backNanos / 2) / NANOS.toDouble()).roundToLong() }
+        @Synchronized get() = best()?.let(::offsetOf)
 
     /** The lowest round trip kept, in ms. */
     val rttMs: Long?
@@ -86,13 +86,19 @@ class CampClock {
 
     val ready: Boolean @Synchronized get() = samples.isNotEmpty()
 
-    /** Good enough to follow by: [SETTLED_SAMPLES] samples, or one of a round trip under [WEAK_MS] (camp-sync-audit.md 10). */
-    val settled: Boolean @Synchronized get() = samples.size >= SETTLED_SAMPLES || (rttMs ?: Long.MAX_VALUE) <= WEAK_MS
+    /** Good enough to follow by: [SETTLED_SAMPLES] samples (camp-sync-audit.md 10), never one alone however quick (cs1 item 8). */
+    val settled: Boolean @Synchronized get() = samples.size >= SETTLED_SAMPLES
 
-    /** Keeps [sample]; false when its round trip is too long to use. */
+    /**
+     * Keeps [sample]; false when its round trip is too long to use. One of a round trip within [WEAK_MS] over
+     * [SEEK_OVER_MS] off the offset (another network, another server; more than the error of either) starts the window
+     * over: the samples before are no authority any more, and the clock settles again (cs1 item 8).
+     */
     @Synchronized
     fun add(sample: ClockSample): Boolean {
-        if (sample.backNanos - sample.sentNanos !in 0..RTT_MAX_MS * NANOS) return false
+        val rtt = sample.backNanos - sample.sentNanos
+        if (rtt !in 0..RTT_MAX_MS * NANOS) return false
+        if (rtt <= WEAK_MS * NANOS && offsetMs?.let { abs(offsetOf(sample) - it) > SEEK_OVER_MS } == true) samples.clear()
         samples.addLast(sample)
         while (samples.size > WINDOW) samples.removeFirst()
         return true
@@ -102,6 +108,8 @@ class CampClock {
     fun serverNow(ticks: Long): Long? = offsetMs?.let { ticks / NANOS + it }
 
     private fun best(): ClockSample? = samples.minByOrNull { it.backNanos - it.sentNanos }
+
+    private fun offsetOf(sample: ClockSample): Long = (sample.serverMs - (sample.sentNanos / 2 + sample.backNanos / 2) / NANOS.toDouble()).roundToLong()
 
     companion object {
         const val WINDOW: Int = 16
@@ -1977,8 +1985,11 @@ class Camp(
 
     /** One clock sample; once the clock is [CampClock.settled] with a state here, a join is a listener. */
     private suspend fun sample() {
+        val settled = clock.settled
         link.serverClock()?.let(clock::add)
         lock.withLock {
+            // A sample far off the offset started the clock over ([CampClock.add]): a few more at once.
+            if (settled && !clock.settled) resample()
             val v = _view.value
             val listening = v.phase == CampPhase.JOINING && v.state != null && clock.settled
             _view.update { it.copy(weak = clock.weak, phase = if (listening) CampPhase.LISTENING else it.phase) }
