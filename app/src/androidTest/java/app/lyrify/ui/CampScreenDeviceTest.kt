@@ -64,7 +64,7 @@ class CampScreenDeviceTest {
 
     private data class Shown(val width: Dp, val people: Int, val fontScale: Float)
 
-    private val names = listOf("Wren", "Aya", "Omar", "Lina", "Jude", "Tala", "Sami", "Rami", "Dana", "Konstantina")
+    private val names = listOf("Wren", "Auk", "Ouzel", "Linnet", "Junco", "Tern", "Skua", "Rail", "Dunlin", "Korrimandel")
 
     private fun faces(people: Int): List<CampFace> = names.take(people - 1).mapIndexed { at, name ->
         CampFace(name, "f-$name", you = false, host = at == 0, away = at == 2)
@@ -75,13 +75,13 @@ class CampScreenDeviceTest {
     @Test
     fun theCampfireHeaderIsOneBarOfAtMost64DpWith4Or10PeopleAt360390And412DpAndNamesEveryoneToTalkBack() {
         // fx5 (the owner's 4.2 r4 test): one bar with the faces overlapping, in place of a band with a row of named faces.
-        val title = context.getString(R.string.camp_with, "Konstantina")
+        val title = context.getString(R.string.camp_with, "Korrimandel")
         compose.setContent {
             val now = shown
             Shell(now.fontScale) {
                 key(now) {
                     Box(Modifier.requiredWidth(now.width).testTag(BAND)) {
-                        CampBand(title, CampSync.Waiting, context.getString(R.string.camp_control_host), "Konstantina", faces(now.people), onClose = {}, onSettings = {}, onMembers = {})
+                        CampBand(title, CampSync.Waiting, context.getString(R.string.camp_control_host), "Korrimandel", faces(now.people), onClose = {}, onSettings = {}, onMembers = {})
                     }
                 }
             }
@@ -104,9 +104,9 @@ class CampScreenDeviceTest {
 
     @Test
     fun theLibraryCardTheBarsAndTheCampsRowKeepTheirWordsWholeAnd48DpToTouchOnA360DpPhoneAtFontScaleTwo() {
-        val card = context.getString(R.string.camp_rejoin_line, "Konstantina")
+        val card = context.getString(R.string.camp_rejoin_line, "Korrimandel")
         val song = "Harbour Bells by Saltmarsh Choir"
-        val rejoin = context.getString(R.string.camp_rejoin_line, "Konstantina")
+        val rejoin = context.getString(R.string.camp_rejoin_line, "Korrimandel")
         val filling = context.getString(R.string.camp_filling)
         var joined = 0
         var rejoined = 0
@@ -147,8 +147,8 @@ class CampScreenDeviceTest {
         compose.onNodeWithText(context.getString(R.string.camp_invite_count, 10)).assertExists()
         compose.onNodeWithText(context.getString(R.string.camp_invite_old)).assertExists()
         compose.onNodeWithText(context.getString(R.string.camp_start_text, "Paper Lantern")).assertExists()
-        // Untick Aya: 9 of 10; Everyone controls; no sending.
-        compose.onNodeWithText("Aya").performClick()
+        // Untick Auk: 9 of 10; Everyone controls; no sending.
+        compose.onNodeWithText("Auk").performClick()
         compose.onNodeWithText(context.getString(R.string.camp_invite_count, 9)).assertExists()
         compose.onNodeWithText(context.getString(R.string.camp_everyone)).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_auto_send)).performClick()
@@ -163,7 +163,7 @@ class CampScreenDeviceTest {
 
     @Test
     fun startACampWithNothingPlayingAsksForASongFirst() {
-        compose.setContent { Shell(1f) { StartCampSheet(listOf(friend("Aya")), emptyList(), null, CampSettings(), null, onDismiss = {}) { _, _ -> } } }
+        compose.setContent { Shell(1f) { StartCampSheet(listOf(friend("Auk")), emptyList(), null, CampSettings(), null, onDismiss = {}) { _, _ -> } } }
         compose.onNodeWithText(context.getString(R.string.camp_start_nothing)).assertExists()
         compose.onNode(androidx.compose.ui.test.hasText(context.getString(R.string.camp_start)) and androidx.compose.ui.test.hasClickAction()).assertIsNotEnabled()
     }
@@ -258,8 +258,8 @@ class CampScreenDeviceTest {
     @Test
     fun aMembersNextOffersAskToSkipListenOnMyOwnAndCancel() {
         val done = mutableListOf<String>()
-        compose.setContent { Shell(2f) { MemberNextSheet("Konstantina", "Paper Lantern", onAsk = { done += "ask" }, onOwn = { done += "own" }, onDismiss = { done += "cancel" }) } }
-        assertWhole(context.getString(R.string.camp_controls_title, "Konstantina"), "the title")
+        compose.setContent { Shell(2f) { MemberNextSheet("Korrimandel", "Paper Lantern", onAsk = { done += "ask" }, onOwn = { done += "own" }, onDismiss = { done += "cancel" }) } }
+        assertWhole(context.getString(R.string.camp_controls_title, "Korrimandel"), "the title")
         compose.onNodeWithText(context.getString(R.string.camp_ask_skip)).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_own)).performClick()
         compose.onNodeWithText(context.getString(R.string.remove_cancel)).performClick()
@@ -270,15 +270,15 @@ class CampScreenDeviceTest {
     fun leaveHandsTheCampToTheLongestPresentFriendByDefaultOrEndsItForEveryone() {
         var handed: Friend? = null
         var ended = 0
-        compose.setContent { Shell(2f) { LeaveCampSheet(listOf(friend("Aya"), friend("Omar")), onHand = { handed = it }, onEnd = { ended++ }, onDismiss = {}) } }
+        compose.setContent { Shell(2f) { LeaveCampSheet(listOf(friend("Auk"), friend("Ouzel")), onHand = { handed = it }, onEnd = { ended++ }, onDismiss = {}) } }
         assertWhole(context.getString(R.string.camp_hand_to), "Hand the Camp to:")
         compose.onNodeWithText(context.getString(R.string.camp_hand_over)).performClick()
-        compose.runOnIdle { assertEquals("f-Aya", handed?.id) }
-        compose.onNodeWithText("Omar").performClick()
+        compose.runOnIdle { assertEquals("f-Auk", handed?.id) }
+        compose.onNodeWithText("Ouzel").performClick()
         compose.onNodeWithText(context.getString(R.string.camp_hand_over)).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_end_all)).performClick()
         compose.runOnIdle {
-            assertEquals("f-Omar", handed?.id)
+            assertEquals("f-Ouzel", handed?.id)
             assertEquals(1, ended)
         }
     }
@@ -310,13 +310,13 @@ class CampScreenDeviceTest {
         val picked = mutableListOf<CampPick>()
         var cancelled = 0
         var picks by mutableStateOf(listOf(CampPick.ADD, CampPick.JUST_ME))
-        compose.setContent { Shell(2f) { CampPickSheet("Harbour Bells", "Saltmarsh Choir", picks, "Konstantina", onPick = { picked += it }, onDismiss = { cancelled++ }) } }
+        compose.setContent { Shell(2f) { CampPickSheet("Harbour Bells", "Saltmarsh Choir", picks, "Korrimandel", onPick = { picked += it }, onDismiss = { cancelled++ }) } }
         compose.onNodeWithText(context.getString(R.string.camp_add)).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_just_me)).performClick()
-        compose.onNodeWithText(context.getString(R.string.camp_no_adding, "Konstantina")).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.camp_no_adding, "Korrimandel")).assertDoesNotExist()
         picks = listOf(CampPick.JUST_ME)
         compose.onNodeWithText(context.getString(R.string.camp_add)).assertDoesNotExist()
-        assertWhole(context.getString(R.string.camp_no_adding, "Konstantina"), "why not")
+        assertWhole(context.getString(R.string.camp_no_adding, "Korrimandel"), "why not")
         compose.onNodeWithText(context.getString(R.string.remove_cancel)).performClick()
         compose.runOnIdle {
             assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), picked)
@@ -327,8 +327,8 @@ class CampScreenDeviceTest {
     @Test
     fun anotherVersionAsksDeleteMineOrKeepBoth() {
         val done = mutableListOf<String>()
-        compose.setContent { Shell(2f) { CampCopiesSheet("Tidewater", "Konstantina", onDelete = { done += "delete" }, onKeep = { done += "keep" }, onDismiss = {}) } }
-        compose.onNodeWithText(context.getString(R.string.camp_copies_text, "Konstantina")).assertExists()
+        compose.setContent { Shell(2f) { CampCopiesSheet("Tidewater", "Korrimandel", onDelete = { done += "delete" }, onKeep = { done += "keep" }, onDismiss = {}) } }
+        compose.onNodeWithText(context.getString(R.string.camp_copies_text, "Korrimandel")).assertExists()
         compose.onNodeWithText(context.getString(R.string.camp_delete_mine)).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_keep_both)).performClick()
         compose.runOnIdle { assertEquals(listOf("delete", "keep"), done) }

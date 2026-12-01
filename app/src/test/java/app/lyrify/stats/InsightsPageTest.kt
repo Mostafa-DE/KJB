@@ -888,21 +888,21 @@ class InsightsPageTest {
             play(north, nov(7)) + play(north, nov(8)) + play(glass, nov(9))
         val wren = List(5) { heard("f-wren", copper, nov(12) + it * HOUR) } + heard("f-wren", copper, nov(10, "20:30")) +
             List(3) { heard("f-wren", harbour, nov(13) + it * HOUR) } + heard("f-wren", harbour, nov(11, "12:00"))
-        val omar = List(10) { heard("f-omar", north, nov(14) + it * HOUR) }
+        val ouzel = List(10) { heard("f-ouzel", north, nov(14) + it * HOUR) }
         val sources = PageSources(
-            friends = listOf(FriendName("f-wren", "Wren", past = false), FriendName("f-omar", "Omar", past = true)),
-            friendPlays = wren + omar,
+            friends = listOf(FriendName("f-wren", "Wren", past = false), FriendName("f-ouzel", "Ouzel", past = true)),
+            friendPlays = wren + ouzel,
             shared = listOf(
                 shared("c1", "f-wren", nov(3), sent = true, kite),
-                shared("c2", "f-omar", oct(20), sent = true, kite),
+                shared("c2", "f-ouzel", oct(20), sent = true, kite),
                 shared("c3", "f-wren", nov(4), sent = false, north),
-                shared("c4", "f-omar", nov(6), sent = false, glass),
+                shared("c4", "f-ouzel", nov(6), sent = false, glass),
             ),
         )
 
         val card = shown(page(mine, sources = sources).cards.friends)
 
-        assertEquals(listOf(FriendMatch("f-wren", "Wren", past = false, percent = 85), FriendMatch("f-omar", "Omar", past = true, percent = 15)), card.matches)
+        assertEquals(listOf(FriendMatch("f-wren", "Wren", past = false, percent = 85), FriendMatch("f-ouzel", "Ouzel", past = true, percent = 15)), card.matches)
         assertEquals(listOf("Kestrel", "Mira Solen"), card.both.map { it.name })
         assertEquals(Triple(1, 2, 1), Triple(card.sent, card.got, card.kept))
         assertEquals(InSync("f-wren", "Wren", copper, 1), card.inSync)

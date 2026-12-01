@@ -43,7 +43,7 @@ class CampScreenTest {
     private fun friend(name: String, level: Int = 2, rename: String? = null) =
         Friend("f-$name", name, "o-$name", "i-$name", "ok", "ik", "j-$name", addedAt = 1, rename = rename, self = "s-$name", level = level)
 
-    private val me = HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend("kit"), friend("aya", rename = "Aya B"), friend("rook", level = 1)))
+    private val me = HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend("kit"), friend("auk", rename = "Auk B"), friend("rook", level = 1)))
 
     private fun state(
         members: List<CampMember> = emptyList(),
@@ -83,10 +83,10 @@ class CampScreenTest {
 
     @Test
     fun `the sync pill says live and how many listen for the host, else where this phone is with the Camp`() {
-        val two = state(members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit"), CampMember("aya", CampMemberState.STEPPED_OUT, "s-aya"), CampMember("moss", CampMemberState.LISTENING)))
+        val two = state(members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit"), CampMember("auk", CampMemberState.STEPPED_OUT, "s-auk"), CampMember("moss", CampMemberState.LISTENING)))
         // fx5 (items 9, 13): everyone in the Camp, the host and those stepped out counted; "with <name>" for one guest.
         assertEquals(CampSync.Live(4), campSync(host(two), me, missing = false))
-        assertEquals(CampSync.Live(3), campSync(host(state(members = listOf(CampMember("aya", CampMemberState.LISTENING, "s-aya"), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit")))), me, missing = false))
+        assertEquals(CampSync.Live(3), campSync(host(state(members = listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk"), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit")))), me, missing = false))
         assertEquals(CampSync.Live(1), campSync(host(), me, missing = false))
         assertEquals(CampSync.PausedHere, campSync(host(away = StepOut.PAUSED), me, missing = false))
         assertEquals(CampSync.PausedForEveryone, campSync(host(state(playing = false)), me, missing = false))
@@ -124,12 +124,12 @@ class CampScreenTest {
 
     @Test
     fun `the faces are the host first then the members longest present first, you as You, friends by the name you call them, away greyed`() {
-        val members = listOf(CampMember("aya", CampMemberState.STEPPED_OUT, "s-aya"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"), CampMember("moss", CampMemberState.LISTENING, "s-moss"))
+        val members = listOf(CampMember("auk", CampMemberState.STEPPED_OUT, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"), CampMember("moss", CampMemberState.LISTENING, "s-moss"))
         // A member's phone: the host, then the members; you are one of them.
         assertEquals(
             listOf(
                 CampFace("kit", "f-kit", you = false, host = true, away = false),
-                CampFace("Aya B", "f-aya", you = false, host = false, away = true),
+                CampFace("Auk B", "f-auk", you = false, host = false, away = true),
                 CampFace("Wren", "s-wren", you = true, host = false, away = false),
                 CampFace("moss", "s-moss", you = false, host = false, away = false),
             ),
@@ -165,7 +165,7 @@ class CampScreenTest {
 
     @Test
     fun `a face says whether that member is getting the song as the host lists them, and a host gone quiet is away (cm1)`() {
-        val members = listOf(CampMember("aya", CampMemberState.LISTENING, "s-aya", getting = true), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"))
+        val members = listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk", getting = true), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"))
         val faces = campFaces(member(state = state(members = members)).copy(waiting = true), me)
         // "Waiting for <host>": no state from them for 45 s.
         assertTrue(faces.first().away)
@@ -204,18 +204,18 @@ class CampScreenTest {
     fun `Library's card shows an invite under 6 hours old, Rejoin after you left, the host's own Camp, and the Camp you are in`() {
         val now = 50_000_000L
         val invite = CampInvite("camp-1", "f-kit", "kit", lantern, now - 60_000)
-        val old = CampInvite("camp-0", "f-aya", "Aya B", bell, now - 6 * 3_600_000L)
+        val old = CampInvite("camp-0", "f-auk", "Auk B", bell, now - 6 * 3_600_000L)
         assertEquals(CampCard.Invited(invite, again = false), campCard(CampView(CampPhase.INVITED, invites = listOf(old, invite)), now, me))
         assertNull("6 hours on, the invite is old", campCard(CampView(CampPhase.INVITED, invites = listOf(old)), now, me))
         assertEquals(CampCard.Invited(invite, again = true), campCard(CampView(CampPhase.LEFT, "camp-1", invites = listOf(invite)), now, me))
         // A Camp that ended or a Not now took its invite away: no card.
         assertNull(campCard(CampView(CampPhase.ENDED, "camp-1"), now, me))
-        // fx5 (items 12, 13): the owner's r4 card said "0 listening" with aya in the Camp. The host and one guest who
+        // fx5 (items 12, 13): the owner's r4 card said "0 listening" with auk in the Camp. The host and one guest who
         // stepped out are 2 in the Camp, on the card and in the header alike (one function).
-        val stepped = state(members = listOf(CampMember("aya", CampMemberState.STEPPED_OUT, "s-aya")))
-        assertEquals(CampCard.Hosting(lantern, CampSync.Live(2, "Aya B")), campCard(host(stepped), now, me))
-        assertEquals(CampSync.Live(2, "Aya B"), campSync(host(stepped), me, missing = false))
-        val listening = state(members = listOf(CampMember("kit", CampMemberState.LISTENING), CampMember("aya", CampMemberState.STEPPED_OUT)))
+        val stepped = state(members = listOf(CampMember("auk", CampMemberState.STEPPED_OUT, "s-auk")))
+        assertEquals(CampCard.Hosting(lantern, CampSync.Live(2, "Auk B")), campCard(host(stepped), now, me))
+        assertEquals(CampSync.Live(2, "Auk B"), campSync(host(stepped), me, missing = false))
+        val listening = state(members = listOf(CampMember("kit", CampMemberState.LISTENING), CampMember("auk", CampMemberState.STEPPED_OUT)))
         assertEquals(CampCard.Hosting(lantern, CampSync.Live(3)), campCard(host(listening), now, me))
         assertEquals(CampCard.In("kit", lantern), campCard(member(invite = invite), now, me))
         assertEquals(CampCard.In("kit", lantern), campCard(member(CampPhase.STEPPED_OUT, StepOut.OWN), now, me))
@@ -253,14 +253,14 @@ class CampScreenTest {
 
     @Test
     fun `Leave hands the Camp to the members who are your friends, the longest present first`() {
-        val members = listOf(CampMember("moss", CampMemberState.LISTENING, "s-moss"), CampMember("aya", CampMemberState.LISTENING, "s-aya"), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit"))
-        assertEquals(listOf(friend("aya", rename = "Aya B"), friend("kit")), campHeirs(host(state(members = members)), me))
+        val members = listOf(CampMember("moss", CampMemberState.LISTENING, "s-moss"), CampMember("auk", CampMemberState.LISTENING, "s-auk"), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit"))
+        assertEquals(listOf(friend("auk", rename = "Auk B"), friend("kit")), campHeirs(host(state(members = members)), me))
         assertEquals(emptyList<Friend>(), campHeirs(host(), me))
     }
 
     @Test
     fun `Start a Camp invites friends whose KJB can join, all of them ticked up to 9, the others listed apart`() {
-        assertEquals(listOf(friend("kit"), friend("aya", rename = "Aya B")) to listOf(friend("rook", level = 1)), campFriends(me))
+        assertEquals(listOf(friend("kit"), friend("auk", rename = "Auk B")) to listOf(friend("rook", level = 1)), campFriends(me))
         val many = HuddleState(friends = (1..12).map { friend("f$it") })
         assertEquals(9, campInvited(campFriends(many).first, null).size)
         assertEquals((1..9).map { "f-f$it" }.toSet(), campInvited(campFriends(many).first, null))
@@ -269,10 +269,10 @@ class CampScreenTest {
     @Test
     fun `Start a Camp from a friend's menu ticks that friend alone, and one who cannot join ticks the usual friends (fx16)`() {
         val (able, _) = campFriends(me)
-        assertEquals(setOf("f-aya"), campInvited(able, "f-aya"))
+        assertEquals(setOf("f-auk"), campInvited(able, "f-auk"))
         // Rook's KJB cannot join, and a friend gone meanwhile is not listed: the sheet ticks all who can.
-        assertEquals(setOf("f-kit", "f-aya"), campInvited(able, "f-rook"))
-        assertEquals(setOf("f-kit", "f-aya"), campInvited(able, "f-gone"))
+        assertEquals(setOf("f-kit", "f-auk"), campInvited(able, "f-rook"))
+        assertEquals(setOf("f-kit", "f-auk"), campInvited(able, "f-gone"))
     }
 
     @Test
@@ -296,19 +296,19 @@ class CampScreenTest {
 
     @Test
     fun `inside a Camp the player says nobody in it is playing this too, and still names a friend outside it`() {
-        // The owner's 4.2 r4 screenshot: "aya is playing this too" and aya's face on the cover, with aya in the Camp.
+        // The owner's 4.2 r4 screenshot: "auk is playing this too" and auk's face on the cover, with auk in the Camp.
         val now = 50_000_000L
         val live = me.copy(
             friends = me.friends + friend("moss"),
-            live = listOf("f-kit", "f-aya", "f-moss").associateWith { Message.Now("n-$it", now - 60_000, lantern, NowState.PLAYING, 30_000) },
+            live = listOf("f-kit", "f-auk", "f-moss").associateWith { Message.Now("n-$it", now - 60_000, lantern, NowState.PLAYING, 30_000) },
         )
-        val members = listOf(CampMember("Aya B", CampMemberState.LISTENING, "s-aya"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))
+        val members = listOf(CampMember("Auk B", CampMemberState.LISTENING, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))
         // A member's phone: the host and the other members; Moss is not in the Camp.
         val asMember = campMemberIds(member(state = state(members = members)), live)
-        assertTrue(asMember.containsAll(listOf("f-kit", "f-aya")))
+        assertTrue(asMember.containsAll(listOf("f-kit", "f-auk")))
         assertEquals(listOf("f-moss"), friendsOn(live, now, lantern.title, lantern.artist, asMember).map { it.friend.friend.id })
         // The host's phone: its members.
-        val asHost = campMemberIds(host(state(members = listOf(CampMember("Aya B", CampMemberState.STEPPED_OUT, "s-aya")))), live)
+        val asHost = campMemberIds(host(state(members = listOf(CampMember("Auk B", CampMemberState.STEPPED_OUT, "s-auk")))), live)
         assertEquals(listOf("f-kit", "f-moss"), friendsOn(live, now, lantern.title, lantern.artist, asHost).map { it.friend.friend.id }.sorted())
         // Joining, the host is in it already; out of a Camp, nobody is left out.
         assertTrue("f-kit" in campMemberIds(member(CampPhase.JOINING, state = state()).copy(state = null), live))
