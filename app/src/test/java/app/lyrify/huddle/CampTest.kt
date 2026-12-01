@@ -3029,6 +3029,21 @@ class CampTest {
         assertNull(net["kit"].camp.openCampId())
     }
 
+    @Test
+    fun `a member playing the Camp's file of a song tells friends it as the Camp's song, and none of its other paths, nor once out (cj1)`() = runTest {
+        val net = camped(listOf("kit"))
+        val kit = net["kit"]
+        // Kit's copies came from the host: no song of the library, a file of the Camp's own.
+        kit.files.here["h-lantern"] = SongRef("${SongFiles.SCHEME}://file-lantern")
+        kit.files.here["h-bell"] = SongRef("/storage/emulated/0/Music/kjb/Kit Calloway - Brass Bell.mp3")
+        assertEquals(lantern, kit.camp.playingSong("${SongFiles.SCHEME}://file-lantern"))
+        assertEquals("the next song, as the player moves on first", bell, kit.camp.playingSong("/storage/emulated/0/Music/kjb/Kit Calloway - Brass Bell.mp3"))
+        assertNull(kit.camp.playingSong("${SongFiles.SCHEME}://file-other"))
+        kit.camp.leave()
+        runCurrent()
+        assertNull(kit.camp.playingSong("${SongFiles.SCHEME}://file-lantern"))
+    }
+
     // Controllers (cm1, item 3)
 
     @Test

@@ -13,6 +13,7 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileSeal
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
+import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
@@ -225,6 +226,32 @@ class CampScreenTest {
     }
 
     private fun member(invite: CampInvite) = member().copy(invites = listOf(invite))
+
+    @Test
+    fun `friends listening in your Camp play its song, a 4_2 member with no now too, and out of the Camp as before (cj1)`() {
+        // The Camp's lantern began at 1,000 on the server's clock; a minute on.
+        val now = 61_000L
+        val members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit"), CampMember("auk", CampMemberState.STEPPED_OUT, "s-auk"))
+        val earlier = FriendPlay("f-auk", 500, bell)
+        val huddle = me.copy(plays = listOf(earlier))
+        fun of(camp: CampView) = friendsNow(huddle, now, camp).associateBy { it.friend.id }
+        // The host's phone: Kit listens, Auk stepped out (their own music: their own now says what).
+        val hosting = of(host(state(members = members)))
+        assertTrue(hosting.getValue("f-kit").playing)
+        assertEquals(FriendPlay("f-kit", 1_000, lantern), hosting.getValue("f-kit").play)
+        assertFalse(hosting.getValue("f-auk").playing)
+        assertEquals(earlier, hosting.getValue("f-auk").play)
+        // A member's phone: the host plays it too, and Kit, whose host is here.
+        val asMember = of(member(state = state(members = listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk")))))
+        assertTrue(asMember.getValue("f-kit").playing)
+        assertTrue(asMember.getValue("f-auk").playing)
+        // The host away or gone quiet: not playing for it.
+        assertFalse(of(member().copy(hostAway = true)).getValue("f-kit").playing)
+        // Left, or no Camp: as before.
+        assertFalse(of(member().copy(phase = CampPhase.LEFT)).getValue("f-kit").playing)
+        assertEquals(friendsNow(huddle, now), friendsNow(huddle, now, CampView()))
+        assertEquals(earlier, of(CampView()).getValue("f-auk").play)
+    }
 
     @Test
     fun `a friend's face joins their open Camp, or the open Camp their Now says they are in, never an Invite only one or one you are in (cj1)`() {

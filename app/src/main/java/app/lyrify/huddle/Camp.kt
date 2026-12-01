@@ -880,6 +880,18 @@ class Camp(
      */
     fun openCampId(): String? = _view.value.let { v -> v.campId.takeIf { v.phase in LIVE && (v.state?.join == CampJoin.ASK || v.state?.join == CampJoin.FREE) } }
 
+    /**
+     * The Camp's song this phone's player plays from [path] (cj1): this phone's copy of one of the Camp's songs, the one
+     * playing or one after it ([CampFiles.playable]), while in a Camp. A member's copies came from the host (kept, a
+     * temporary copy, or streamed) and are no song of its library, so its now tells friends the Camp's song instead
+     * ("Friends listening in a Camp now show as playing"). Null for any other path, and out of a Camp.
+     */
+    fun playingSong(path: String): CardSong? {
+        val v = _view.value
+        val state = v.state?.takeIf { v.phase in LIVE } ?: return null
+        return (listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty()) }) + state.next).firstOrNull { files.playable(it.hash)?.path == path }?.song
+    }
+
     /** The server's clock now, in ms; null before a sample. */
     fun serverNow(): Long? = clock.serverNow(bootMs() * 1_000_000)
 

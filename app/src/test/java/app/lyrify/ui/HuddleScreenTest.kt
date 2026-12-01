@@ -152,7 +152,7 @@ class HuddleScreenTest {
     fun `the friends row and Listening now both put friends in that one order, neither its own (ho1)`() {
         val row = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText().substringAfter("internal fun FriendsRow(").substringBefore("\n}\n")
         val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().substringAfter("fun HuddlePage(").substringBefore("\n}\n")
-        assertTrue(row.contains("items(faceOrder(state, friendsNow(state, now)), key = { it.friend.id }) { friend ->"))
+        assertTrue(row.contains("items(faceOrder(state, friendsNow(state, now, campView)), key = { it.friend.id }) { friend ->"))
         assertTrue(page.contains("val listening = faceOrder(shown, friends.filter { it.playing || it.paused })"))
         // Neither sorts again on its own (Grok review 3).
         assertFalse(row.contains("sortedWith") || row.contains("sortedBy"))
@@ -454,7 +454,7 @@ class HuddleScreenTest {
         val row = everywhere.substringAfter("internal fun FriendsRow(").substringBefore("\n}\n")
         // The cover only from what friendsNow says of each friend (their newest now), never read again from the state.
         // Changed on purpose (hv2, then ho1): in the one order the row and Listening now share (faceOrder).
-        assertTrue(row.contains("items(faceOrder(state, friendsNow(state, now)), key = { it.friend.id }) { friend ->"))
+        assertTrue(row.contains("items(faceOrder(state, friendsNow(state, now, campView)), key = { it.friend.id }) { friend ->"))
         assertTrue(row.contains("cover = friend.cover?.takeIf { friend.playing }?.picture"))
         assertFalse(row.contains("state.live"))
         val parts = File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText()

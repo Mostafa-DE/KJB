@@ -251,7 +251,7 @@ object HuddleGraph {
                         }) { CoverFound.NoArt }
                     }
                 }
-            }) { shared(app, path) }
+            }) { shared(app, path, now = true) }
         }
     }
 
@@ -260,13 +260,14 @@ object HuddleGraph {
 
     /**
      * The song at [path] as friends get it, and whether it is a favourite: music only (no audiobook, podcast or book), its
-     * tags as the library reads them, once it is read (the player can start first). Null for no song, and when no friend
-     * gets your plays (nothing is read then).
+     * tags as the library reads them, once it is read (the player can start first). For a [now], a Camp's song
+     * this phone plays from a copy the host sent, not in the library ([Camp.playingSong], cj1), as the Camp tells it. Null
+     * for no song, and when no friend gets your plays (nothing is read then).
      */
-    private suspend fun shared(context: Context, path: String): Pair<CardSong, Boolean>? {
+    private suspend fun shared(context: Context, path: String, now: Boolean = false): Pair<CardSong, Boolean>? {
         if (huddle(context).state.first().friends.none { it.sharePlays }) return null
         val library = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library ?: return null
-        val song = library.song(path) ?: return null
+        val song = library.song(path) ?: return if (now) camp(context).playingSong(path)?.let { it to false } else null
         // A book's part the user marked can start before the player had the library: its play is no song's.
         if (song.isAudiobook || song.isPodcast || library.bookOf(path) != null) return null
         return Messages.song(song) to Lyrify.favourites(context).songs.first().any { it.path == path }
