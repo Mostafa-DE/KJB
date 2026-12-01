@@ -26,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
@@ -77,6 +78,9 @@ class CampPartTest {
         assertEquals(listOf(CampFollower.STEP_MS, CampFollower.STEP_MS + 900), steps)
         scope.cancel()
         wake.quitSafely()
+        // CampPart's follower is the loop that runs on it (Grok review).
+        val part = java.io.File("src/main/java/app/lyrify/player/CampPart.kt").readText()
+        assertTrue(part.contains("scope.launch(front) {\n            camp.view.map { it.phase in LIVE }.distinctUntilChanged().collectLatest { on ->"))
     }
 
     @Test
@@ -84,14 +88,40 @@ class CampPartTest {
         val wake = HandlerThread("camp-wake-test").apply { start() }
         val front = CampFront(Handler.createAsync(Looper.getMainLooper()), Handler(wake.looper))
         val ran = mutableListOf<String>()
+        val on = mutableListOf<Looper?>()
         Handler(Looper.getMainLooper()).post { ran += "ui" }
         Thread {
-            front.dispatch(EmptyCoroutineContext) { ran += "first" }
-            front.dispatch(EmptyCoroutineContext) { ran += "second" }
+            front.dispatch(EmptyCoroutineContext) { ran += "first"; on += Looper.myLooper() }
+            front.dispatch(EmptyCoroutineContext) { ran += "second"; on += Looper.myLooper() }
         }.apply { start() }.join()
+        assertEquals("nothing ran on the thread that woke them", emptyList<String>(), ran)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(listOf("first", "second", "ui"), ran)
+        assertEquals(listOf(Looper.getMainLooper(), Looper.getMainLooper()), on)
         wake.quitSafely()
+    }
+
+    @Test
+    fun `a step woken just as the player stops ends inside the stop, on the main thread, never after the player is gone`() {
+        // Grok review (mt1): a wait the wake thread ended as the service stopped queued the loop's end (its finally, which
+        // sets the player's gain) on the main thread, to run after PlaybackService.onDestroy released the player.
+        val wake = HandlerThread("camp-wake-test").apply { start() }
+        val front = CampFront(Handler.createAsync(Looper.getMainLooper()), Handler(wake.looper))
+        val scope = CoroutineScope(SupervisorJob() + front)
+        var endedOn: Looper? = null
+        scope.launch {
+            try {
+                delay(10)
+                awaitCancellation()
+            } finally {
+                endedOn = Looper.myLooper()
+            }
+        }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(10))
+        shadowOf(wake.looper).idle()
+        scope.cancel()
+        front.close()
+        assertEquals(Looper.getMainLooper(), endedOn)
     }
 
     @Test

@@ -160,6 +160,17 @@ internal class CampFront(private val main: Handler, private val wake: Handler) :
         return DisposableHandle { wake.removeCallbacks(block) }
     }
 
+    /**
+     * Once the loop's scope is cancelled, on the main thread: no more waits, and every step woken meanwhile (a wait the
+     * wake thread ended just before the cancel) ends here and now, so nothing touches the player after the service
+     * releases it (Grok review).
+     */
+    fun close() {
+        wake.looper.quitSafely()
+        wake.looper.thread.join()
+        run.run()
+    }
+
     private companion object {
         /** Handler's postDelayed overflows past this (kotlinx's HandlerContext caps it the same). */
         const val MAX_WAIT_MS = Long.MAX_VALUE / 2
@@ -182,6 +193,9 @@ enum class PausedBy { CAMP, PHONE, USER }
 class CampPart : ServicePart, CampPlayer {
     private var scope: CoroutineScope? = null
     private var onStop: () -> Unit = {}
+
+    /** The follower loop's dispatcher ([CampFront]), while the player runs. */
+    private var front: CampFront? = null
     private lateinit var service: PlaybackService
     private lateinit var session: MediaLibraryService.MediaLibrarySession
     private lateinit var core: PlayerCore
@@ -242,8 +256,8 @@ class CampPart : ServicePart, CampPlayer {
         // The live Camp's id: only its own queue keeps the Camp's order (Shuffle, Keep this mood).
         scope.launch { camp.view.map { view -> view.campId?.takeIf { view.phase in LIVE } }.distinctUntilChanged().collect { _liveCamp.value = it } }
         // The follower, woken off the main thread and stepping ahead of the UI work queued there (mt1).
-        val wake = HandlerThread("camp-wake").apply { start() }
-        scope.launch(CampFront(Handler.createAsync(service.mainLooper), Handler(wake.looper))) {
+        val front = CampFront(Handler.createAsync(service.mainLooper), Handler(HandlerThread("camp-wake").apply { start() }.looper)).also { this.front = it }
+        scope.launch(front) {
             camp.view.map { it.phase in LIVE }.distinctUntilChanged().collectLatest { on ->
                 _live.value = on
                 if (!on) {
@@ -372,7 +386,6 @@ class CampPart : ServicePart, CampPlayer {
             _liveCamp.value = null
             _speed.value = null
             _following.value = false
-            wake.quitSafely()
         }
     }
 
@@ -380,6 +393,9 @@ class CampPart : ServicePart, CampPlayer {
         onStop()
         scope?.cancel()
         scope = null
+        // After the cancel: a step woken meanwhile ends here, before the service releases the player.
+        front?.close()
+        front = null
     }
 
     override suspend fun playing(): CampNow? {
