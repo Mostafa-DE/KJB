@@ -35,9 +35,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Friends stay in their places (hv2, the owner's 4.3 report: faces kept sliding left and right): the Library friends row
- * and the Huddle page's Listening now cards go A to Z by the name you see, whoever's now comes first and wherever they are
- * in their song; the playing ring says who plays. Made-up names.
+ * Friends stay in their places (hv2, the owner's 4.3 report: faces kept sliding left and right). The Library friends row
+ * (ho1, the owner's order): those playing first, whoever began playing first first (their stretch, not their song), then
+ * everyone else A to Z by the name you see; a face moves only when someone starts or stops playing. The Huddle page's
+ * Listening now cards go A to Z, whoever's now comes first and wherever they are in their song. Made-up names.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -55,7 +56,8 @@ class HuddleOrderTest {
     private val avocet = friend("f2", "Avocet")
     private val juniper = friend("f3", "Juniper")
     private val rook = friend("f4", "Rook")
-    private val names = listOf(wren, avocet, juniper, rook).map { it.shownName }
+    private val kestrel = friend("f5", "Kestrel")
+    private val names = listOf(wren, avocet, juniper, rook, kestrel).map { it.shownName }
 
     /** A now told [ago] ms before [now], [positionMs] into [song]. */
     private fun told(song: CardSong, now: Long, ago: Long, positionMs: Long, state: NowState = NowState.PLAYING) = Message.Now("n-$ago-$positionMs", now - ago, song, state, positionMs)
@@ -70,34 +72,48 @@ class HuddleOrderTest {
     }
 
     @Test
-    fun theFriendsRowKeepsAToZWhicheverNowComesFirstAndAFriendStartingToPlayStaysPut() {
+    fun theFriendsRowPutsThoseWhoBeganPlayingFirstFirstThenEveryoneElseAToZAndOnlyAStartOrAStopMovesAFace() {
         val now = System.currentTimeMillis()
         val plays = listOf(FriendPlay(avocet.id, now - 3_600_000, bell))
+        // Juniper and Kestrel were playing when the app opened (the same moment), Wren began after; Rook paused, Avocet
+        // only played an hour ago. Their songs began in another order: Kestrel's first, Juniper's last.
+        val opened = now - 60_000
         var state by mutableStateOf(
             HuddleState(
                 name = "Me",
-                friends = listOf(wren, avocet, juniper, rook),
+                friends = listOf(wren, avocet, juniper, rook, kestrel),
                 plays = plays,
-                // Wren began the song before Juniper did.
-                live = mapOf(wren.id to told(lantern, now, ago = 10_000, positionMs = 200_000), juniper.id to told(bell, now, ago = 5_000, positionMs = 20_000)),
+                live = mapOf(
+                    wren.id to told(lantern, now, ago = 1_000, positionMs = 5_000),
+                    juniper.id to told(bell, now, ago = 1_000, positionMs = 1_000),
+                    kestrel.id to told(bell, now, ago = 10_000, positionMs = 200_000),
+                    rook.id to told(lantern, now, ago = 2_000, positionMs = 50_000, NowState.PAUSED),
+                ),
+                playingSince = mapOf(wren.id to now - 30_000, juniper.id to opened, kestrel.id to opened, rook.id to opened),
             ),
         )
         var at by mutableStateOf(now)
         compose.setContent { Shell { FriendsRow(state, at, Modifier.fillMaxWidth(), onFriend = {}, onInvite = {}, onPrivately = {}) } }
-        val aToZ = listOf("Avocet", "Juniper", "Rook", "Wren")
         // A face says the name alone, or the name and what they play or played.
         val faces = { order { name, said -> said == name || said.startsWith("$name,") } }
-        assertEquals(aToZ, faces())
-        // Their next nows the other way round: now Juniper began first. Nobody moves.
+        assertEquals(listOf("Juniper", "Kestrel", "Wren", "Avocet", "Rook"), faces())
+        // Wren's and Juniper's next songs, the other way round in their songs: nobody moves.
         at = now + 60_000
-        state = state.copy(live = mapOf(wren.id to told(lantern, at, ago = 0, positionMs = 30_000), juniper.id to told(bell, at, ago = 2_000, positionMs = 140_000)))
-        assertEquals(aToZ, faces())
+        state = state.copy(live = state.live + mapOf(wren.id to told(bell, at, ago = 0, positionMs = 0), juniper.id to told(lantern, at, ago = 2_000, positionMs = 140_000)))
+        assertEquals(listOf("Juniper", "Kestrel", "Wren", "Avocet", "Rook"), faces())
         // The 30 s tick, nothing new told.
         at += 30_000
-        assertEquals(aToZ, faces())
-        // Rook starts playing: the ring says so, the face stays where it was.
-        state = state.copy(live = state.live + (rook.id to told(lantern, at, ago = 0, positionMs = 0)))
-        assertEquals(aToZ, faces())
+        assertEquals(listOf("Juniper", "Kestrel", "Wren", "Avocet", "Rook"), faces())
+        // Juniper pauses: among the others, A to Z.
+        state = state.copy(live = state.live + (juniper.id to told(lantern, at, ago = 0, positionMs = 141_000, NowState.PAUSED)))
+        assertEquals(listOf("Kestrel", "Wren", "Avocet", "Juniper", "Rook"), faces())
+        // Juniper plays again, then Rook starts: each behind those already playing.
+        at += 5_000
+        state = state.copy(live = state.live + (juniper.id to told(lantern, at, ago = 0, positionMs = 141_000)), playingSince = state.playingSince + (juniper.id to at))
+        assertEquals(listOf("Kestrel", "Wren", "Juniper", "Avocet", "Rook"), faces())
+        at += 5_000
+        state = state.copy(live = state.live + (rook.id to told(bell, at, ago = 0, positionMs = 0)), playingSince = state.playingSince + (rook.id to at))
+        assertEquals(listOf("Kestrel", "Wren", "Juniper", "Rook", "Avocet"), faces())
     }
 
     @Test

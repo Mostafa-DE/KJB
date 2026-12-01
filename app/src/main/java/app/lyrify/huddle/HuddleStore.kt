@@ -229,6 +229,12 @@ data class HuddleState(
      * ([Huddle.state] adds it), never in huddle.json or a backup.
      */
     @Transient val live: Map<String, Message.Now> = emptyMap(),
+    /**
+     * When this phone first saw each friend start playing, for their stretch of playing (its clock), by friend id: the
+     * friends row puts those playing in this order. A new song keeps it; a stop, a pause or a now let go and then playing
+     * again starts a new one. Read only while they play; in memory only, as [live].
+     */
+    @Transient val playingSince: Map<String, Long> = emptyMap(),
 ) {
     companion object {
         /** Listen privately until turned back on. */
