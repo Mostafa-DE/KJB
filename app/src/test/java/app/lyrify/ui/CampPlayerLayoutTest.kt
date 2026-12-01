@@ -1067,6 +1067,26 @@ class CampPlayerLayoutTest {
         assertTrue("the heart is ${heart.right - heart.left} wide, to ${heart.right}", heart.right - heart.left > 0.dp && heart.right <= 360.dp)
     }
 
+    @Test
+    fun aMemberWhoControlsTapsASongOfTheCampQueueToPlayItNowAsTheHostsRowsDoAndTheSongPlayingHasNoTap() {
+        // pk1: a member's rows are the Camp's timeline, with no queue's rows under them.
+        val rows = listOf(
+            CampQueueRow(lantern, "Juniper", now = true, local = null),
+            CampQueueRow(CardSong("Copper Sky", "Kestrel", null, 187_000), null, now = false, local = null, you = true),
+            CampQueueRow(CardSong("Tide Bell", "Rook Ellery", null, 190_000), "Bramwick", now = false, local = null),
+        )
+        val played = mutableListOf<Int>()
+        compose.setContent {
+            Shell(1f) {
+                CampQueueSheet(rows, "", onAdd = null, onPlay = { played += it }, onOut = null, onMove = null, reorder = null, handle = { _, _, _ -> }, onDismiss = {})
+            }
+        }
+        compose.onNodeWithText("Tide Bell").performClick()
+        compose.onNodeWithText(lantern.title).performClick()
+        compose.onNodeWithText("Copper Sky").performClick()
+        compose.runOnIdle { assertEquals(listOf(2, 1), played) }
+    }
+
     private fun queuePane() = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, compose.activity.getString(R.string.queue_title)))
 
     @Composable

@@ -286,6 +286,8 @@ class CampPart : ServicePart, CampPlayer {
         }
     }
 
+    override fun pick(hash: String, nth: Int) = Unit
+
     /**
      * A filler for a Camp's [song] not here yet, [left] ms of it to go: of this phone's music, near the Camp's genres;
      * never the song at [except] (the filler that just ended).

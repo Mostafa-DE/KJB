@@ -293,7 +293,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 } else {
                     null
                 },
-                onPlay = queue?.let { { item -> place(item)?.let { connection.jump(queue.id, it) } } },
+                onPlay = queue?.let { { at -> rows[at].item?.let(place)?.let { connection.jump(queue.id, it) } } },
                 onOut = queue?.let { { item -> connection.remove(queue.id, item.uid) } },
                 onMove = queue?.let { { item, by -> place(item)?.let { connection.move(queue.id, it, it + by) } } },
                 reorder = reorder.takeIf { queue != null },
@@ -588,7 +588,7 @@ internal fun CampQueueSheet(
     rows: List<CampQueueRow>,
     text: String,
     onAdd: (() -> Unit)?,
-    onPlay: ((QueueItem) -> Unit)?,
+    onPlay: ((Int) -> Unit)?,
     onOut: ((QueueItem) -> Unit)?,
     onMove: ((QueueItem, Int) -> Unit)?,
     reorder: Reorder?,
@@ -658,7 +658,7 @@ internal fun CampQueueSheet(
                             .weight(1f)
                             .then(
                                 if (item != null && !row.now && onPlay != null) {
-                                    Modifier.clickable(onClickLabel = resources.getString(R.string.camp_play_row, row.song.title), role = Role.Button) { onPlay(item) }
+                                    Modifier.clickable(onClickLabel = resources.getString(R.string.camp_play_row, row.song.title), role = Role.Button) { onPlay(at) }
                                 } else {
                                     Modifier
                                 },

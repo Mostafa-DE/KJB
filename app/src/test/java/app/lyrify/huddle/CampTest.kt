@@ -560,6 +560,7 @@ class CampTest {
         val controls = mutableListOf<Pair<CampAction, Long?>>()
         val playedNext = mutableListOf<SongRef>()
         val jumps = mutableListOf<Pair<Int, Long>>()
+        val picks = mutableListOf<Pair<String, Int>>()
         var hashMs = 0L
         var buffering = false
         var reads = 0
@@ -589,6 +590,14 @@ class CampTest {
 
         override fun jump(ahead: Int, positionMs: Long) {
             jumps += ahead to positionMs
+        }
+
+        /** The [nth] of its next songs of [hash] plays from its start, as a tap on its row does; the songs before it passed. */
+        override fun pick(hash: String, nth: Int) {
+            picks += hash to nth
+            val now = at() ?: return
+            val at = now.next.withIndex().filter { it.value.hash == hash }.getOrNull(nth)?.index ?: return
+            this.now = now.copy(song = now.next[at].song, hash = hash, positionMs = 0, next = now.next.drop(at + 1))
         }
     }
 
@@ -2660,6 +2669,139 @@ class CampTest {
         assertTrue(net.states("moss").last().members.single { it.name == "moss" }.controls)
         assertTrue(campControls(Message.CampState("s", 0, "c", 1, 1, 0, true, lantern, "h", control = CampControl.EVERYONE), "s-rook"))
         assertFalse(campControls(null, "s-rook"))
+    }
+
+    // A tap on a song of the Camp queue (pk1)
+
+    /** Wren hosts Kit and Moss, all on 4.3, Brass Bell twice in its queue (Bell, Ferry, Bell), and lets Kit control. */
+    private suspend fun TestScope.picking(): Net {
+        val net = camped(listOf("kit", "moss"), v43 = setOf("wren", "kit", "moss"))
+        net["wren"].player.now = playing.copy(next = playing.next + CampSong(bell, "h-bell"))
+        assertTrue(net["wren"].camp.letControl("f-kit", true))
+        wait(1_000)
+        assertEquals(listOf("h-bell", "h-ferry", "h-bell"), net.states("kit").last().next.map { it.hash })
+        return net
+    }
+
+    @Test
+    fun `a member who controls taps the second of a song queued twice, it plays at once on their phone, the host plays that one, and its state takes over (pk1)`() = runTest {
+        val net = picking()
+        val kit = net["kit"]
+        val seq = kit.view.state!!.seq
+        assertTrue(campQueueTaps(kit.view, kit.state))
+        assertTrue(kit.camp.pick("h-bell", 1))
+        // Before the host heard it: the second Brass Bell from its start, nothing after it, and the host's seq kept.
+        assertEquals(CampPlace(0, bell, "h-bell", 0, SERVER + currentTime), campPlace(kit.view.state!!, kit.camp.serverNow()!!))
+        assertEquals(emptyList<CampSong>(), kit.view.state!!.next)
+        assertEquals(seq, kit.view.state!!.seq)
+        runCurrent()
+        val pick = net.signals(CampSignalType.PICK).single()
+        assertEquals("wren", pick.to)
+        assertEquals("h-bell" to 1, (pick.message as Message.CampSignal).let { it.hash to it.nth })
+        assertEquals(listOf("h-bell" to 1), net["wren"].player.picks)
+        advanceTimeBy(Camp.COALESCE_MS + 50)
+        runCurrent()
+        assertEquals(net.states("kit").last(), kit.view.state)
+        assertEquals("the host plays the second one, nothing after it", emptyList<CampSong>(), kit.view.state!!.next)
+        assertEquals("h-bell", campPlace(net.states("moss").last(), net["moss"].camp.serverNow()!!)!!.hash)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals("no roll back", "h-bell", campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.hash)
+    }
+
+    @Test
+    fun `a member not let control, or whose host is on 4_2_0, has no tap on the Camp queue and sends nothing (pk1)`() = runTest {
+        val net = picking()
+        val moss = net["moss"]
+        val shown = moss.view.state
+        assertFalse(campQueueTaps(moss.view, moss.state))
+        assertFalse(moss.camp.pick("h-bell", 0))
+        assertEquals(shown, moss.view.state)
+        assertTrue("the host's own", campQueueTaps(net["wren"].view, net["wren"].state))
+        // Everyone controls, the host on KJB 4.2.0: its rows stay as they were and nothing goes, as 4.2.0 cannot open a PICK.
+        val old = camped(listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = old["kit"]
+        assertTrue(campControls(kit.view.state, "s-kit"))
+        assertFalse(campQueueTaps(kit.view, kit.state))
+        val before = kit.view.state
+        assertFalse(kit.camp.pick("h-bell", 0))
+        assertEquals(before, kit.view.state)
+        runCurrent()
+        assertEquals(0, net.signals(CampSignalType.PICK).size + old.signals(CampSignalType.PICK).size)
+    }
+
+    @Test
+    fun `the host plays no pick of a member not let control, nor of a song its Camp does not have next (pk1)`() = runTest {
+        val net = picking()
+        val host = net["wren"]
+        fun from(name: String) = host.state.friends.first { it.id == "f-$name" }
+        fun pick(hash: String, nth: Int) = Message.CampSignal("p-$hash-$nth", 1, camp(net), CampSignalType.PICK, hash = hash, nth = nth)
+        host.camp.received(from("moss"), pick("h-bell", 0))
+        host.camp.received(from("kit"), pick("h-bell", 2))
+        host.camp.received(from("kit"), pick("h-tin", 0))
+        // Taken back: Kit's pick sent before its state came is not played either.
+        assertTrue(host.camp.letControl("f-kit", false))
+        host.camp.received(from("kit"), pick("h-ferry", 0))
+        wait(1_000)
+        assertEquals(emptyList<Pair<String, Int>>(), host.player.picks)
+        assertEquals("h-lantern", host.view.state!!.hash)
+        // Let control again, Kit's pick plays.
+        assertTrue(host.camp.letControl("f-kit", true))
+        host.camp.received(from("kit"), pick("h-ferry", 0))
+        runCurrent()
+        assertEquals(listOf("h-ferry" to 0), host.player.picks)
+    }
+
+    @Test
+    fun `a member's pick no state confirms rolls back after 2_5 s, and one whose post is not answered at once (pk1)`() = runTest {
+        val net = picking()
+        val kit = net["kit"]
+        val before = kit.view.state
+        net["wren"].link.online = false
+        assertTrue(kit.camp.pick("h-ferry", 0))
+        assertEquals("h-ferry", campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.hash)
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals("h-ferry", campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.hash)
+        advanceTimeBy(600)
+        runCurrent()
+        assertEquals("rolled back", before, kit.view.state)
+        kit.link.online = false
+        assertFalse(kit.camp.pick("h-ferry", 0))
+        assertEquals(before, kit.view.state)
+    }
+
+    @Test
+    fun `a double tap on a queued song sends one pick, and a tap a second on sends again (pk1)`() = runTest {
+        val net = picking()
+        val kit = net["kit"]
+        assertTrue(kit.camp.pick("h-bell", 0))
+        assertFalse("the second tap of a double tap", kit.camp.pick("h-bell", 0))
+        runCurrent()
+        assertEquals(listOf("h-bell" to 0), net["wren"].player.picks)
+        wait(1_000)
+        assertTrue(kit.camp.pick("h-bell", 0))
+        runCurrent()
+        assertEquals(listOf("h-bell" to 0, "h-bell" to 0), net["wren"].player.picks)
+        assertEquals(2, net.signals(CampSignalType.PICK).size)
+    }
+
+    @Test
+    fun `a host on a handed-over timeline taps a queued song and the Camp plays it from its start, the songs before it passed over (pk1)`() = runTest {
+        val net = picking()
+        assertTrue(net["wren"].camp.leave("f-kit"))
+        wait(2_000)
+        val kit = net["kit"]
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        assertFalse(kit.view.ownQueue)
+        assertTrue(campQueueTaps(kit.view, kit.state))
+        assertTrue(kit.camp.pick("h-bell", 1))
+        wait(1_000)
+        val state = net.states("moss").last().rebased(kit.camp.serverNow()!!)
+        assertEquals("h-bell", state.hash)
+        assertTrue(state.positionMs < 2_000)
+        assertEquals(emptyList<CampSong>(), state.next)
+        assertEquals(emptyList<Pair<String, Int>>(), kit.player.picks)
     }
 
     private companion object {

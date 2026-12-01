@@ -496,6 +496,13 @@ fun campControls(state: Message.CampState?, self: String?): Boolean =
     state?.control == CampControl.EVERYONE || self != null && state?.members.orEmpty().any { it.self == self && it.controls }
 
 /**
+ * Whether a tap on a song of [view]'s Camp queue plays it now for everyone (pk1): the host's; a member's who controls
+ * ([campControls]) while its host is on 4.3 ([huddle]'s friend at [Messages.LYRICS_LEVEL]), as a KJB before cannot open a
+ * PICK and would hold back what comes after it.
+ */
+fun campQueueTaps(view: CampView, huddle: HuddleState): Boolean = false
+
+/**
  * What a host's player plays now, as its Camp's state tells it: the song and its hash, its place, and the next songs;
  * [readMs], when its place was read, on the phone's clock since boot (the Camp's [Camp.serverNow] runs on it), null when
  * not known; [buffering], its player waits for the song's data (a song still arriving); the song a [favourite] of this
@@ -541,6 +548,9 @@ interface CampPlayer {
 
     /** The host's player moves [ahead] songs on in its queue, to [positionMs]: back with its Camp after its own Pause. */
     fun jump(ahead: Int, positionMs: Long)
+
+    /** The host's queue plays now the [nth] (0 the first) of its next songs of [hash], as a tap on its row does (pk1). */
+    fun pick(hash: String, nth: Int)
 }
 
 /**
@@ -1081,6 +1091,12 @@ class Camp(
         lock.withLock { mine[added.hash] = song }
         return link.post(v.hostId ?: return false) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.ADD, song = added.song, hash = added.hash, favourite = added.favourite) } != null
     }
+
+    /**
+     * A tap on a song of the Camp queue (pk1, [campQueueTaps]): the [nth] (0 the first) of its next songs of [hash] plays
+     * now, for everyone. False when it cannot.
+     */
+    suspend fun pick(hash: String, nth: Int): Boolean = false
 
     /**
      * A control on the Camp's player: the host's own, at once; a member's goes to the host while it may control

@@ -235,7 +235,7 @@ class CampScreenDeviceTest {
                     rows,
                     context.getString(R.string.camp_queue_you),
                     onAdd = { done += "add" },
-                    onPlay = { done += "play ${it.uid}" },
+                    onPlay = { done += "play ${rows[it].item!!.uid}" },
                     onOut = { done += "out ${it.uid}" },
                     onMove = { item, by -> done += "move ${item.uid} $by" },
                     reorder = remember { Reorder() },

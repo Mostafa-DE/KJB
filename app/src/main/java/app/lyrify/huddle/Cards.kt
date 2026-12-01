@@ -122,8 +122,9 @@ data class CampReaction(val id: String, val emoji: String, val at: Long, val sel
  * owner's Not now to it (fx13). [HERE] (4.3, cm1): a member tells its host it is still in the Camp, with the [hash] of the
  * song it is getting, if any; only to a host at [Messages.LYRICS_LEVEL], as a KJB before 4.3 cannot open it and would
  * hold back what comes after it. [NOT_IN] (4.3, cm1): the host's Not now to a friend asking to join, at the same level.
+ * [PICK] (4.3, pk1): a member who controls taps a song of the Camp queue, to play now for everyone, at the same level.
  */
-enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE, NOT_NOW, HERE, NOT_IN }
+enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE, NOT_NOW, HERE, NOT_IN, PICK }
 
 /** What a member's control asks the host's player to do, while everyone controls ([CampSignalType.CONTROL]). */
 enum class CampAction { PLAY, PAUSE, SEEK, NEXT, PREVIOUS }
@@ -221,8 +222,9 @@ sealed interface Message {
      * it (4.3); a NEED's [hash]; a CONTROL's [action] and [positionMs];
      * a RESEND's [fileId], [song] and [hash]; a WANT's, a NOT_HERE's and a NOT_NOW's [song]; a HERE's [hash], the song
      * the member is getting, if any; an INVITE's [join], who can join its Camp (4.3, cm1: one of [CampJoin.ASK] or
-     * [CampJoin.FREE] is to every friend, not by name; a KJB before passes over it). One without the extras its type
-     * takes does not open.
+     * [CampJoin.FREE] is to every friend, not by name; a KJB before passes over it); a PICK's [hash] and [nth], which of
+     * the next songs of that hash it is, 0 the first (4.3, pk1: the same song may come twice). One without the extras its
+     * type takes does not open.
      */
     data class CampSignal(
         override val id: String,
@@ -238,6 +240,7 @@ sealed interface Message {
         val fileId: String? = null,
         val join: CampJoin = CampJoin.INVITE,
         val favourite: Boolean = false,
+        val nth: Int? = null,
     ) : Message
 }
 
@@ -499,6 +502,7 @@ object Messages {
                     )
                     CampSignalType.WANT, CampSignalType.NOT_HERE, CampSignalType.NOT_NOW -> Message.CampSignal(id, at, null, type, song = song ?: return null)
                     CampSignalType.HERE -> Message.CampSignal(id, at, campId, type, hash = hash)
+                    CampSignalType.PICK -> null
                 }
             }
             else -> null
