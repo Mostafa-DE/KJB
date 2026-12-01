@@ -531,6 +531,22 @@ class CampTest {
     }
 
     @Test
+    fun `a player waiting at its song's end plays that song again when the timeline goes back in it or plays it again`() {
+        // Grok review (cs1 item 1): the wait at a song's end held for as long as the timeline was in that song, so a
+        // Previous to its start, a seek back or the same song next stayed silent for the whole song.
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        val ended = at(lanternCopy.path, 196_000, playing = false, durationMs = 196_000, ended = true)
+        val follower = CampFollower { 0 }
+        val back = follower.step(state(positionMs = 0, seq = 2), SERVER, 0, ended, copies::get) { _, _ -> null }
+        assertEquals(lanternCopy, back.play)
+        assertEquals(follower.leadMs(CampSeek.PUT_ON), back.seekTo)
+        assertEquals(lanternCopy, CampFollower { 0 }.step(state(positionMs = 90_000, seq = 2), SERVER, 0, ended, copies::get) { _, _ -> null }.play)
+        val again = state(positionMs = 200_500, next = listOf(CampSong(lantern, "h-lantern"), CampSong(bell, "h-bell")))
+        assertEquals(lanternCopy, CampFollower { 0 }.step(again, SERVER + 1_000, 0, ended, copies::get) { _, _ -> null }.play)
+        assertEquals("still at its end on the timeline: it waits", false, CampFollower { 0 }.step(state(positionMs = 195_500), SERVER, 0, ended, copies::get) { _, _ -> null }.playing)
+    }
+
+    @Test
     fun `a player that ends its song a moment before the timeline waits there, and a moment behind it the next song goes on at the live place`() {
         // cs1 item 1: KJB 4.3's player went on to the next song from its start by itself and was sought back or ahead.
         var now = 0L

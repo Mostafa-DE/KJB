@@ -341,9 +341,10 @@ class CampFollower(private val ticks: () -> Long) {
         // A song's end (cs1 item 1): no song starts by itself. The player at its song's end with the timeline still in it
         // ([CampAt.ended]), or on the next song a moment before the timeline (it went on before its pause at the end held
         // it, its start heard), waits there silent till the timeline is at the next song. A moment behind the timeline it
-        // plays out the song before, which then ends, and this one goes on at the live place.
+        // plays out the song before, which then ends, and this one goes on at the live place. A timeline gone back in the
+        // song, or on to it again, is no end: it is put on again below.
         val nextPath = state.next.getOrNull(place.index)?.hash?.let(arrivingAs::get)
-        if (onIt && at.ended || next != null && (at.path == next.path || at.path == nextPath) && place.song.durationMs > 0 && left <= BOUNDARY_MS) {
+        if (onIt && at.ended && aim + BOUNDARY_MS >= at.positionMs || next != null && (at.path == next.path || at.path == nextPath) && place.song.durationMs > 0 && left <= BOUNDARY_MS) {
             return CampStep(playing = false, next = next, done = done, wakeMs = left.takeIf { place.song.durationMs > 0 })
         }
         if (!at.ended && at.path != null && at.path == leftPath && place.positionMs < BOUNDARY_MS && at.durationMs > 0 && at.durationMs - at.positionMs < BOUNDARY_MS) return CampStep(next = copy, done = done)
@@ -1369,7 +1370,8 @@ class Camp(
         guessing?.cancel()
         guessing = scope.launch {
             delay(GUESS_MS)
-            lock.withLock { rollBack() }
+            // Only the wait for the guess showing: one a newer guess cancelled as it left its delay rolls nothing back.
+            lock.withLock { if (guessing == coroutineContext[Job]) rollBack() }
         }
     }
 
