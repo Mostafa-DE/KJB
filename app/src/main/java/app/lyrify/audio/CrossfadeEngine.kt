@@ -185,8 +185,14 @@ interface FadeSlot : PlaybackEngine {
     /** The song going out of a fade pauses at its end instead of going on to the next song. */
     fun setPauseAtEndOfItems(pause: Boolean)
 
+    /**
+     * Why it last stopped playing when ready, as Media3 tells it ([Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST] and
+     * the others): asked to, its own pause at a song's end, another app's sound, headphones out.
+     */
+    val pausedFor: Int
+
     /** Whether it last paused itself at the end of its song ([setPauseAtEndOfItems]), not paused by the phone (headphones out). */
-    val pausedAtEnd: Boolean
+    val pausedAtEnd: Boolean get() = !playWhenReady && pausedFor == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
 
     /** Whether this player asks for audio focus itself (alone, crossfade off) or leaves it to the engine (two). */
     fun setFocusHandled(handled: Boolean)
@@ -422,6 +428,12 @@ class CrossfadeEngine(
     override val bufferedMs: Long get() = active.bufferedMs
     override val durationMs: Long get() = active.durationMs
     override val playbackParameters: PlaybackParameters get() = active.playbackParameters
+
+    /**
+     * Why the player playing last stopped playing when ready ([FadeSlot.pausedFor]): a live Camp plays with Crossfade off,
+     * its one player asking for focus itself, so its pause for another app's sound is told apart from the user's (CampPart).
+     */
+    val pausedFor: Int get() = active.pausedFor
 
     /** A live Camp's own gain over both players (its dips, player/CampPart.kt), apart from the sleep timer's [volume]. */
     var campGain: Float = 1f

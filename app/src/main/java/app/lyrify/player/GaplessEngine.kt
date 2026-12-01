@@ -177,7 +177,7 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
 
             // Heard before onEvents, so the engine reads it with the pause.
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                pausedAtEnd = !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+                if (!playWhenReady) pausedFor = reason
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -306,7 +306,7 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
         player.pauseAtEndOfMediaItems = pause
     }
 
-    override var pausedAtEnd: Boolean = false
+    override var pausedFor: Int = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
         private set
 
     override fun setFocusHandled(handled: Boolean) = player.setAudioAttributes(player.audioAttributes, handled)

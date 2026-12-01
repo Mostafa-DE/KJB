@@ -52,6 +52,22 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
+ * Who paused a following phone's player, by Media3's [reason] for it ([PlaybackEngine.playWhenReady] gone false,
+ * [app.lyrify.audio.CrossfadeEngine.pausedFor]): the player itself at its song's end (it pauses there while it follows) is
+ * the Camp's, which goes on; another app's sound ([PausedBy.PHONE]: music of its own, a call held too long) holds it in the
+ * Camp, paused, till Play; anything else is the user's own Pause (a tap, a headset, a controller, the sleep timer,
+ * headphones out), which steps them out ([app.lyrify.huddle.Camp.paused]).
+ */
+fun pausedBy(reason: Int): PausedBy = when (reason) {
+    Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM -> PausedBy.CAMP
+    Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS, Player.PLAY_WHEN_READY_CHANGE_REASON_SUPPRESSED_TOO_LONG -> PausedBy.PHONE
+    else -> PausedBy.USER
+}
+
+/** Who paused a following phone's player ([pausedBy]). */
+enum class PausedBy { CAMP, PHONE, USER }
+
+/**
  * A Camp in the player (spec 2.7, lane A3; the machines are huddle/Camp.kt's). While a Camp is live the player plays
  * without Crossfade ([live], PlaybackService) at the Camp's speed ([speed], ExtrasDriver). A member, or a host the Camp was
  * handed to, follows its shared timeline every [CampFollower.STEP_MS] in the Camp's own queue ([SourceKind.CAMP], filled by
@@ -119,9 +135,11 @@ class CampPart : ServicePart, CampPlayer {
                     _following.value = false
                     return@collectLatest
                 }
-                // What the player was last asked to do, by the user or the Camp, and whether the Camp paused it.
+                // What the player was last asked to do, by the user or the Camp, and whether the Camp paused it, or another
+                // app's sound did ([PausedBy.PHONE]: it waits for Play, still in the Camp).
                 var wanted = engine.playWhenReady
                 var held = false
+                var heldByPhone = false
                 // The Camp's queue played at the last step: another one now is the user's own.
                 var wasOnCamp = false
                 // A catch-up seek's dip under way ([campDip]).
@@ -131,12 +149,15 @@ class CampPart : ServicePart, CampPlayer {
                         val view = camp.view.value
                         val wants = engine.playWhenReady
                         // The user's own Pause, or another queue chosen while following the Camp (Play just for me): the
-                        // Camp hears it, and this step leaves the player as the user left it.
-                        val ownPause = wants != wanted && !wants && !held
+                        // Camp hears it, and this step leaves the player as the user left it. A pause the player made
+                        // itself at a song's end is the Camp's; one for another app's sound holds the player till Play.
+                        val by = if (wants != wanted && !wants && !held) pausedBy(engine.pausedFor) else null
+                        val ownPause = by == PausedBy.USER
                         if (wants != wanted) {
                             if (wants) launch { camp.played() } else if (ownPause) launch { camp.paused() }
                             wanted = wants
                         }
+                        heldByPhone = !wants && (heldByPhone || by == PausedBy.PHONE)
                         val source = view.campId?.let { QueueSource(SourceKind.CAMP, it, view.hostName.orEmpty()) }
                         val queue = core.book.value.current
                         val onCamp = source != null && queue?.from(source) == true
@@ -144,7 +165,7 @@ class CampPart : ServicePart, CampPlayer {
                         if (ownQueue) launch { camp.stepOut(StepOut.OWN) }
                         val state = view.state
                         val serverNow = camp.serverNow()
-                        if (view.follows && !ownPause && !ownQueue && state != null && source != null && serverNow != null) {
+                        if (view.follows && !ownPause && !heldByPhone && !ownQueue && state != null && source != null && serverNow != null) {
                             val uid = engine.loaded.getOrNull(engine.index)
                             val at = CampAt(
                                 queue?.takeIf { onCamp }?.items?.firstOrNull { it.uid == uid }?.song?.path,

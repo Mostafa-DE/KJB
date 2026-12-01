@@ -55,7 +55,7 @@ class FakeSlot(
         private set
     var pauseAtEnd: Boolean = false
         private set
-    override var pausedAtEnd: Boolean = false
+    override var pausedFor: Int = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
         private set
     var focusHandled: Boolean = true
         private set
@@ -172,7 +172,7 @@ class FakeSlot(
     fun unplugged() = changing {
         anchor(positionMs)
         playWhenReady = false
-        pausedAtEnd = false
+        pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
     }
 
     /**
@@ -239,7 +239,7 @@ class FakeSlot(
 
     override fun setPlayWhenReady(play: Boolean) = changing {
         calls += "play $play"
-        pausedAtEnd = false
+        pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
         if (play && playbackState == Player.STATE_IDLE && loaded.isNotEmpty()) buffer()
         anchor(positionMs)
         playWhenReady = play
@@ -327,7 +327,7 @@ class FakeSlot(
                 pauseAtEnd -> {
                     anchor(length)
                     playWhenReady = false
-                    pausedAtEnd = true
+                    pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
                 }
                 repeat == Repeat.ONE -> {
                     anchor(over)

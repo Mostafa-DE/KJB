@@ -444,13 +444,12 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onSeeked(fromMs: Long, toMs: Long) = tracker.seeked(fromMs, toMs)
 
-        /** The queue ended with Repeat off: KJB waits at its first song, paused. */
+        /** The queue ended with Repeat off: KJB waits at its first song, paused; a live Camp's follower goes on from there ([parkAtEnd]). */
         override fun onEnded() {
             // An emptied player (the queue's last song removed) also ends: that play stopped where it was.
             if (engine.loaded.isEmpty()) return tracker.end(PlayEnd.STOPPED)
             tracker.end(PlayEnd.FINISHED)
-            engine.setPlayWhenReady(false)
-            engine.seek(0, 0)
+            parkAtEnd(engine, CampPart.following.value)
         }
 
         /**
