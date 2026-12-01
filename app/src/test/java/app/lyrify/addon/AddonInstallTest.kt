@@ -61,8 +61,11 @@ class AddonInstallTest {
     private val phone = FakePhone()
     private val states = mutableListOf<InstallState>()
 
+    /** The failed tries the installer reported (KJB's own update counts them, update/Updates.kt). */
+    private var failures = 0
+
     /** The installer in the test's background scope, with every state it passes through gathered in [states]. */
-    private fun TestScope.installer(pinned: Boolean = true) = AddonInstaller(phone, pinned, backgroundScope).also { installer ->
+    private fun TestScope.installer(pinned: Boolean = true) = AddonInstaller(phone, pinned, backgroundScope, onFailed = { failures++ }).also { installer ->
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { installer.state.collect { states += it } }
     }
 
@@ -230,6 +233,95 @@ class AddonInstallTest {
         runCurrent()
 
         assertEquals(InstallState.Failed(InstallFailure.INSTALL), installer.state.value)
+    }
+
+    @Test
+    fun `each failed try is reported once, the user's no in Android's dialog and Cancel are not`() = runTest {
+        val installer = installer()
+        phone.allowed = true
+
+        phone.downloaded = Download.Interrupted("connection closed")
+        installer.start()
+        runCurrent()
+        phone.downloaded = Download.Failed("checksum mismatch, download deleted")
+        installer.start()
+        runCurrent()
+        phone.downloaded = Download.Done
+        phone.verified = false
+        installer.start()
+        runCurrent()
+        assertEquals("download stopped, wrong file, not KJB's", 3, failures)
+
+        phone.verified = true
+        installer.start()
+        runCurrent()
+        phone.outcome.complete(InstallOutcome.Failed(status = 4))
+        runCurrent()
+        assertEquals("the installer failing", 4, failures)
+
+        phone.outcome = CompletableDeferred()
+        installer.start()
+        runCurrent()
+        phone.outcome.complete(InstallOutcome.Aborted)
+        runCurrent()
+        phone.outcome = CompletableDeferred()
+        installer.start()
+        runCurrent()
+        installer.cancel()
+        runCurrent()
+        assertEquals("the user's own Cancel, in the dialog or on the page", 4, failures)
+
+        installer.start()
+        runCurrent()
+        advanceTimeBy(AddonInstaller.CONFIRM_TIMEOUT_MS + 1)
+        runCurrent()
+        assertEquals("no answer from Android, abandoned", 5, failures)
+    }
+
+    @Test
+    fun `coming back from the install switch without turning it on is a failed try, only after going there`() = runTest {
+        val installer = installer()
+        installer.start()
+        runCurrent()
+
+        installer.resume()
+        runCurrent()
+        assertEquals("back to KJB from elsewhere", 0, failures)
+
+        installer.toSwitch()
+        installer.resume()
+        runCurrent()
+        assertEquals(1, failures)
+        assertEquals(InstallState.NeedsPermission, installer.state.value)
+        installer.resume()
+        runCurrent()
+        assertEquals("counted once for each trip", 1, failures)
+
+        installer.toSwitch()
+        phone.allowed = true
+        installer.resume()
+        runCurrent()
+        assertEquals(InstallState.Installing, installer.state.value)
+        assertEquals(1, failures)
+    }
+
+    @Test
+    fun `Cancel after going to the install switch forgets the trip`() = runTest {
+        // Grok's review of fu1: a trip that never left KJB (no settings screen) then Cancel still counted later.
+        val installer = installer()
+        installer.start()
+        runCurrent()
+        installer.toSwitch()
+        installer.cancel()
+        runCurrent()
+
+        installer.start()
+        runCurrent()
+        installer.resume()
+        runCurrent()
+
+        assertEquals(InstallState.NeedsPermission, installer.state.value)
+        assertEquals(0, failures)
     }
 
     // What Android's installer reports

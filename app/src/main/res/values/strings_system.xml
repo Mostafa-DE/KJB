@@ -29,10 +29,8 @@
     <string name="update_line_latest">KJB %1$s is the latest</string>
     <string name="update_line_failed">Couldn\'t check</string>
     <string name="update_title">KJB %1$s is out</string>
-    <string name="update_detail">You have %1$s. KJB downloads the update from github.com and checks it is signed like this KJB, then your phone asks you to confirm.</string>
     <string name="update_no_file">This release has no file KJB can check. Get it from KJB\'s release page instead.</string>
     <string name="update_notes">What\'s new</string>
-    <string name="update_install">Install</string>
     <string name="update_not_now">Not now</string>
     <string name="update_cancel">Cancel</string>
     <string name="update_try_again">Try again</string>
@@ -45,11 +43,15 @@
     <string name="update_failed_download">The file didn\'t match the release, so KJB deleted it.</string>
     <string name="update_failed_not_kjbs">The file isn\'t signed like this KJB, so KJB deleted it.</string>
     <string name="update_failed_install">Your phone didn\'t install the update. Try again.</string>
+    <string name="update_forced_title">Update KJB</string>
+    <string name="update_forced_detail">KJB %1$s is ready. Update to keep using KJB with your friends.</string>
+    <string name="update_failed_before">Couldn\'t install the update.</string>
+    <string name="update_try_later">Try later</string>
     <string name="update_addon_title">AI add-on %1$s</string>
     <string name="update_addon_detail">This KJB comes with a newer AI add-on. KJB downloads it, then your phone asks you to confirm.</string>
     <string name="update_dl_title">Downloads add-on %1$s</string>
     <string name="update_dl_detail">This KJB comes with a newer Downloads add-on. KJB downloads it, then your phone asks you to confirm.</string>
-    <string name="update_addon_action">Update</string>
+    <string name="update_action">Update</string>
     <string name="update_up_to_date">KJB is up to date</string>
     <string name="update_check_failed">Couldn\'t check for updates</string>
 
