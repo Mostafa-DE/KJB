@@ -760,6 +760,19 @@ class CampTest {
         assertNotNull("still off half a second on: a seek", step(4_600, 64_100).seekTo)
     }
 
+    @Test
+    fun `a put-on that plays across an output move teaches no lead, the move's time is no start's (ol1, Grok review)`() {
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy)
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 300
+        follower.rerouted()
+        now = 1_200
+        follower.ready()
+        assertEquals("the start's lead as it was", 120L, follower.leadMs(CampSeek.PUT_ON))
+    }
+
     // The machines, on phones joined by a fake Huddle
 
     private class Sent(val from: String, val to: String, val wake: Boolean, val message: Message)

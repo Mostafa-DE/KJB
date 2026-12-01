@@ -414,6 +414,9 @@ class CampFollower(private val ticks: () -> Long) {
         reroutedAt = nowMs()
         slipAt = null
         checking = false
+        // A move playing across it took the route's time too, no seek's; time not read is no calm.
+        measuring = null
+        calmSince = null
     }
 
     /** A move of [kind] goes now, or after a [dip]'s fade out: its time to play is measured from then. */
