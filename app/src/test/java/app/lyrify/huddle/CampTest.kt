@@ -1649,6 +1649,30 @@ class CampTest {
     }
 
     @Test
+    fun `a host whose library is not read yet holds a member's songs till it is, never asking for a song it has (cs2 item 2)`() = runTest {
+        // Council round 2: a library not read yet answered "none here", so the host asked the member for a song it had.
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true), v43 = setOf("wren", "kit"))
+        val host = net["wren"]
+        val kit = net["kit"]
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), copper.path to CampSong(bell, "h-copper"))
+        val hostTin = SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3")
+        host.player.mine = host.player.mine + ("h-tin" to hostTin)
+        host.player.libraryRead = false
+        assertTrue(kit.camp.add(listOf(tinRoof, copper)))
+        wait(3_000)
+        assertEquals("nothing asked of the member yet", emptyList<String>(), net.signals(CampSignalType.NEED, to = "kit").map { (it.message as Message.CampSignal).hash })
+        assertEquals("nothing in yet", emptyList<List<SongRef>>(), host.player.nexts)
+        // Read: the song it has goes in, and only the one it lacks is asked for.
+        host.player.libraryRead = true
+        wait(1_000)
+        assertEquals(listOf(listOf(hostTin)), host.player.nexts)
+        assertEquals(listOf("h-copper"), net.signals(CampSignalType.NEED, to = "kit").map { (it.message as Message.CampSignal).hash })
+        assertEquals(listOf<CampSaid>(CampSaid.Added("kit", ferry)), host.said)
+    }
+
+    @Test
     fun `a member without the song asks the host for it once, the host sends its file, and with sending off the member is told`() = runTest {
         val net = camped(members = listOf("kit"))
         runCurrent()
