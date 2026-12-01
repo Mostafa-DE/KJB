@@ -129,7 +129,12 @@ class LyricsQuoteTest {
     private fun quote(kind: Kind) {
         val line = firstLines.getValue(kind)
         if (kind == Kind.SYNCED || kind == Kind.SYNCED_TOO) compose.onNodeWithText(line).performSemanticsAction(SemanticsActions.OnLongClick)
-        compose.waitUntil(5_000) { textWith(line) != null }
+        // The platform view tree changes only as frames run: each look lets the frame due run first (av1: in a shared
+        // test JVM the wait alone timed out with the text already there).
+        compose.waitUntil(5_000) {
+            compose.waitForIdle()
+            textWith(line) != null
+        }
         compose.runOnUiThread {
             val text = textWith(line)!!
             Selection.setSelection(text.text as Spannable, 0, line.length)
@@ -190,7 +195,10 @@ class LyricsQuoteTest {
         quote(Kind.SYNCED)
         compose.onNodeWithText(words(R.string.lyrics_quote)).assertExists()
         compose.onNode(hasContentDescription("Close sheet")).performSemanticsAction(SemanticsActions.OnClick)
-        compose.waitUntil(5_000) { textWith(firstLines.getValue(Kind.SYNCED)) == null }
+        compose.waitUntil(5_000) {
+            compose.waitForIdle()
+            textWith(firstLines.getValue(Kind.SYNCED)) == null
+        }
         compose.onNodeWithText(firstLines.getValue(Kind.SYNCED)).assertExists()
     }
 
