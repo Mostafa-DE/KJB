@@ -1065,7 +1065,7 @@ class Huddle(
             val byes = read.filter { it.second is Message.Bye }.mapTo(HashSet()) { it.first }
             // Seen before this read: a Camp signal or a card the server sends again goes to no part twice.
             val seen = now().friends.associate { it.id to it.seen.toSet() }
-            // Whether what came asks for an answer (a name taken in your list, or free again): it goes in this sync.
+            // Whether what came asks for an answer (a name taken in your list or free again, a newer level): it goes in this sync.
             var answers = false
             // Friends who went as one you had already (twinless): neither a friend nor a past friend.
             var twins = emptyList<Friend>()
@@ -1172,7 +1172,8 @@ class Huddle(
 
     /**
      * This state with [friend]'s [profile]: their new name, under a stand-in while another friend goes by it, and asked for
-     * another (again) when it changed to a taken one; told once it is free again; and whether they ask you for another.
+     * another (again) when it changed to a taken one; told once it is free again; whether they ask you for another; and
+     * answered with yours when they first say who they are or tell a newer level than you knew.
      */
     private fun HuddleState.profiled(friend: Friend, profile: Message.Profile, now: Long): HuddleState {
         val others = friends.filter { it.id != friend.id }
@@ -1187,9 +1188,10 @@ class Huddle(
         // Who they are is set once, from their first word of it: a later profile never makes them someone else (another friend).
         // Their wake-up address and level as their newest profile tells: none is none (no Firebase on their phone).
         val updated = friend.copy(name = profile.name, taken = taken, asksNewName = profile.taken, self = friend.self ?: profile.self, push = profile.push, level = profile.level)
-        // Told who they are for the first time: told who you are back, as an older KJB of theirs may have let yours go.
+        // Told who they are for the first time, or a newer level than you knew (they updated): told who you are back, as an
+        // older KJB of theirs may have let yours go. Their answer tells a level you know by then, so it is not answered.
         val learned = friend.self == null && profile.self != null && self != null
-        val answer = if (learned || (profile.name != friend.name && taken != null) || (friend.taken != null && taken == null)) profile(updated, this, now) else null
+        val answer = if (learned || profile.level > friend.level || (profile.name != friend.name && taken != null) || (friend.taken != null && taken == null)) profile(updated, this, now) else null
         return copy(
             friends = friends.map { if (it.id == friend.id) updated else it },
             outbox = if (answer == null) outbox else outbox.filterNot { it.kind == Kind.PROFILE && it.box == friend.outBox } + answer,
