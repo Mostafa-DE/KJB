@@ -294,8 +294,12 @@ class CampScreenDeviceTest {
     @Test
     fun theHostAnswersAnAskToSkipWithKeepPlayingOrSkip() {
         val done = mutableListOf<String>()
-        compose.setContent { Shell(2f) { SkipAnswerSheet("Aya", "Paper Lantern", onKeep = { done += "keep" }, onSkip = { done += "skip" }) } }
-        assertWhole(context.getString(R.string.camp_asks_skip, "Aya"), "the ask")
+        compose.setContent {
+            Shell(2f) {
+                AskAnswerSheet(context.getString(R.string.camp_asks_skip, "Kit"), "Paper Lantern", context.getString(R.string.camp_keep), context.getString(R.string.camp_skip), R.drawable.ic_skip_next_fill, onNo = { done += "keep" }, onYes = { done += "skip" })
+            }
+        }
+        assertWhole(context.getString(R.string.camp_asks_skip, "Kit"), "the ask")
         compose.onNodeWithText(context.getString(R.string.camp_skip)).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_keep)).performClick()
         compose.runOnIdle { assertEquals(listOf("skip", "keep"), done) }
