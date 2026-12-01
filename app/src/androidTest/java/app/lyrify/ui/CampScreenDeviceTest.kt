@@ -224,9 +224,9 @@ class CampScreenDeviceTest {
     fun theCampQueueSaysWhoAddedEachSongAndGivesTheHostAHandleATapToPlayNowAndTakeOut() {
         val items = (1..3).map { QueueItem(it.toLong(), SongRef("/storage/emulated/0/Music/Made up/$it.mp3")) }
         val rows = listOf(
-            CampQueueRow(CardSong("Paper Lantern", "Glass Rooms", null, 214_000), "You", now = true, local = null, item = items[0]),
-            CampQueueRow(CardSong("Copper Sky", "Kestrel", null, 187_000), "You", now = false, local = null, item = items[1]),
-            CampQueueRow(CardSong("Harbour Bells", "Saltmarsh Choir", null, 233_000), "Aya", now = false, local = null, item = items[2]),
+            CampQueueRow(CardSong("Paper Lantern", "Glass Rooms", null, 214_000), null, now = true, local = null, item = items[0], you = true),
+            CampQueueRow(CardSong("Copper Sky", "Kestrel", null, 187_000), null, now = false, local = null, item = items[1], you = true),
+            CampQueueRow(CardSong("Harbour Bells", "Saltmarsh Choir", null, 233_000), "Juniper", now = false, local = null, item = items[2]),
         )
         val done = mutableListOf<String>()
         compose.setContent {
@@ -244,7 +244,7 @@ class CampScreenDeviceTest {
                 )
             }
         }
-        compose.onNodeWithText(context.getString(R.string.camp_added_by, "Aya") + " · Saltmarsh Choir").assertExists()
+        compose.onNodeWithText("· " + context.getString(R.string.camp_added_by, "Juniper"), useUnmergedTree = true).assertExists()
         // The song playing has no handle and no controls; each next song starts with its handle.
         compose.onNodeWithContentDescription("Move Paper Lantern").assertDoesNotExist()
         compose.onNodeWithContentDescription(context.getString(R.string.camp_take_out, "Paper Lantern")).assertDoesNotExist()
