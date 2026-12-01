@@ -91,6 +91,8 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.key
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.role
@@ -644,7 +646,8 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
 
 /**
  * A Camp's reactions over the cover (4.3, rx1; the owner's "emojis flowing from the song details from who"): each rises
- * from the song's details with a little sideways drift and fades out in [REACTION_MS], the face of who sent it on it; at
+ * from the song's details (above the react button, and the six while open, so none covers a button) with a little
+ * sideways drift and fades out in [REACTION_MS], the face of who sent it on it; at
  * most [Messages.CAMP_REACTIONS_MAX] at once, so a burst never floods the cover. With animations removed each shows a
  * moment where it starts, without moving; past the most, the newest takes the oldest's place. The react button
  * ([campReacts]) sits at the corner away from the lyrics chip and opens the six in a row above it across the cover, each
@@ -659,6 +662,10 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val floating = remember { mutableStateListOf<CampReaction>() }
     var open by rememberSaveable { mutableStateOf(false) }
+    val density = LocalDensity.current
+    // How high the react button stands, with the six while open: the bubbles set off above it, never over a button.
+    var controls by remember { mutableStateOf(0.dp) }
+    val reacts = campReacts(view, huddle)
     LaunchedEffect(camp) {
         camp.reactions.collect {
             if (floating.size >= Messages.CAMP_REACTIONS_MAX) floating.removeAt(0)
@@ -666,8 +673,8 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
         }
     }
     BoxWithConstraints(modifier) {
-        if (campReacts(view, huddle)) {
-            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp)) {
+        if (reacts) {
+            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().onSizeChanged { controls = with(density) { it.height.toDp() } }.padding(10.dp)) {
                 if (open) {
                     // Six of 48 dp across the cover, even on a 360 dp phone; narrower only on a narrower one, so the row always fits.
                     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).background(HuddleCardGround.copy(alpha = 0.9f), CircleShape), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -691,7 +698,8 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
                 ChromeIconButton(if (open) R.drawable.ic_close else R.drawable.ic_add_reaction, stringResource(if (open) R.string.camp_react_close else R.string.camp_react), { open = !open })
             }
         }
-        val rise = maxHeight * 0.7f
+        val start = if (reacts) controls else 8.dp
+        val rise = (maxHeight - start) * 0.7f
         val lanes = maxWidth * 0.3f
         floating.forEach { reaction ->
             key(reaction.id) {
@@ -709,7 +717,7 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 8.dp)
+                        .padding(bottom = start)
                         .graphicsLayer {
                             val t = time.value
                             translationX = lane * lanes.toPx() + if (reduced) 0f else sin(t * 7.5f + sway) * REACTION_SWAY.toPx()
