@@ -29,7 +29,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * A friend's card opened (fx8, the owner's r5: Aya's card said Not in your library while its file came): the chip says
+ * A friend's card opened (fx8, the owner's r5: a friend's card said Not in your library while its file came): the chip says
  * where the song's own file is, as the card opened gives it (HuddleSheets.kt, ReceivedSheet), and Not in your library
  * only for a card that came alone; a file left on the server till the owner downloads it says for how long (fx13). Made-up
  * names.

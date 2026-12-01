@@ -55,7 +55,7 @@ class SongFilesTest {
     private val wren = friend("f-wren", "Wren")
     private val juniper = friend("f-juniper", "Juniper")
     private val rook = friend("f-rook", "Rook", level = 1)
-    private val robin = friend("f-robin", "Robin")
+    private val robbet = friend("f-robbet", "Robbet")
     private val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000)
 
     // The sealed format
@@ -389,20 +389,20 @@ class SongFilesTest {
     fun `a file that ends on the server during its grants goes anew to every friend asked`() = runTest {
         val bytes = Random(20).nextBytes(300_000)
         val server = FakeFiles { 1_000L }
-        val sender = Side("sender", server, listOf(wren, juniper, robin))
+        val sender = Side("sender", server, listOf(wren, juniper, robbet))
         val song = sender.song(bytes)
         val files = sender.files(backgroundScope)
         files.send(song, listOf(wren.id))
         files.upload(server.files.keys.single())
-        // Juniper's grant goes; the file ends before Robin's.
+        // Juniper's grant goes; the file ends before Robbet's.
         server.grantsLeft = 1
 
-        assertEquals(SendAnswer.SENT, files.send(song, listOf(juniper.id, robin.id)))
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(juniper.id, robbet.id)))
         assertEquals(2, server.calls.count { it == "create" })
         val fresh = server.files.keys.last()
         assertEquals("both friends on the new file", 2, server.files.getValue(fresh).tokens.size)
         assertEquals(FileStep.DONE, files.upload(fresh))
-        assertEquals(setOf(juniper.id, robin.id), sender.friends.cards.filter { it.second.file?.fileId == fresh }.map { it.first }.toSet())
+        assertEquals(setOf(juniper.id, robbet.id), sender.friends.cards.filter { it.second.file?.fileId == fresh }.map { it.first }.toSet())
     }
 
     // Expiry
@@ -499,12 +499,12 @@ class SongFilesTest {
     @Test
     fun `a copy sent before is granted for the ask, and its card still names the song as the asker's card does`() = runTest {
         val server = FakeFiles { 1_000L }
-        val owner = Side("owner", server, listOf(wren, robin))
+        val owner = Side("owner", server, listOf(wren, robbet))
         val song = owner.song(Random(25).nextBytes(110_000))
         owner.phone.library += song
         val answering = owner.files(backgroundScope)
         // Sent to another friend before, under its own tags: the same file is granted, not uploaded again.
-        assertEquals(SendAnswer.SENT, answering.send(song, listOf(robin.id)))
+        assertEquals(SendAnswer.SENT, answering.send(song, listOf(robbet.id)))
         val fileId = server.files.keys.single()
         assertEquals(FileStep.DONE, answering.upload(fileId))
         // The asker's card names a remaster of it: the same song for sure.
@@ -665,7 +665,7 @@ class SongFilesTest {
         files.received(juniper, Message.CampSignal("n1", 1_000, null, CampSignalType.NOT_NOW, song = lantern))
         assertEquals(listOf(Want(juniper.id, lantern, 1_000, notNow = true)), files.wants.value)
         // Another friend's, or another song's, changes nothing.
-        files.received(robin, Message.CampSignal("n2", 1_000, null, CampSignalType.NOT_NOW, song = lantern))
+        files.received(robbet, Message.CampSignal("n2", 1_000, null, CampSignalType.NOT_NOW, song = lantern))
         files.received(juniper, Message.CampSignal("n3", 1_000, null, CampSignalType.NOT_NOW, song = lantern.copy(title = "Copper Moon")))
         assertEquals(listOf(Want(juniper.id, lantern, 1_000, notNow = true)), files.wants.value)
         assertTrue(files.getCopy(juniper.id, lantern))
@@ -728,7 +728,7 @@ class SongFilesTest {
         assertTrue(files.getCopy(juniper.id, lantern))
         assertEquals(listOf(Want(juniper.id, lantern, 1_000)), files.wants.value)
         // An answer of another friend, or for another song, changes nothing.
-        files.received(robin, answer)
+        files.received(robbet, answer)
         files.received(juniper, Message.CampSignal("n2", 1_000, null, CampSignalType.NOT_HERE, song = lantern.copy(title = "Copper Moon")))
         assertEquals(listOf(Want(juniper.id, lantern, 1_000)), files.wants.value)
     }

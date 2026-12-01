@@ -500,7 +500,7 @@ class HuddleTest {
         second.accept(checkNotNull(second.parse(link(wren))))
         wren.sync()
         val renamed = wrenState.now.friends.single { it.taken != null }
-        assertTrue(wren.rename(renamed.id, "June"))
+        assertTrue(wren.rename(renamed.id, "Junco"))
         third.accept(checkNotNull(third.parse(link(wren))))
         wren.sync()
         assertEquals("Juniper 3", wrenState.now.friends.single { it.id != renamed.id && it.taken != null }.taken)
@@ -654,7 +654,7 @@ class HuddleTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, _) = phone("Juniper")
         val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper, song)
-        assertTrue(wren.rename(juniperOnWren.id, "June"))
+        assertTrue(wren.rename(juniperOnWren.id, "Junco"))
         juniper.played(lantern, now + testScheduler.currentTime)
         // Later than the invite's card, so the thread's order is known.
         advanceTimeBy(1_000)
@@ -666,7 +666,7 @@ class HuddleTest {
         server.replay(wrenOnJuniper.outBox, HuddleCrypto.encode(HuddleCrypto.seal(HuddleCrypto.decode(wrenOnJuniper.outKey)!!, Messages.encode(Message.Play("late-play", now + testScheduler.currentTime, bell)), wrenOnJuniper.outBox.encodeToByteArray(), random)))
         assertTrue(wren.sync())
         assertTrue(wrenState.now.friends.isEmpty())
-        assertEquals(listOf(juniperOnWren.id to "June"), wrenState.now.past.map { it.id to it.name })
+        assertEquals(listOf(juniperOnWren.id to "Junco"), wrenState.now.past.map { it.id to it.name })
         assertEquals("both ways, the newest first", listOf("one more", "for the drive"), wren.thread(juniperOnWren.id, 0, 10).map { it.card.note })
         assertEquals(listOf(lantern), wren.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
         assertNull("a card after their goodbye is never kept", wren.card("late-card"))
@@ -758,8 +758,8 @@ class HuddleTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, _) = phone("Juniper")
         val (juniperOnWren, _) = friends(wren, juniper)
-        assertTrue(wren.rename(juniperOnWren.id, "  June "))
-        assertEquals("June", wrenState.now.friends.single().shownName)
+        assertTrue(wren.rename(juniperOnWren.id, "  Junco "))
+        assertEquals("Junco", wrenState.now.friends.single().shownName)
         assertEquals("Juniper", wrenState.now.friends.single().name)
         wren.rename(juniperOnWren.id, null)
         assertEquals("Juniper", wrenState.now.friends.single().shownName)
@@ -1844,7 +1844,7 @@ class HuddleTest {
         )
         val (rook, _) = phone(storage = MemoryHuddle(HuddleState(name = "Rook", friends = friendsOf("f1"), plays = listOf(FriendPlay("f1", now, bell.copy(durationMs = 0))))))
         assertEquals(null, HuddleFriends(rook).since(0).single().durationMs)
-        assertTrue(HuddleFriends(phone("Kai").first).since(0).isEmpty())
+        assertTrue(HuddleFriends(phone("Kea").first).since(0).isEmpty())
     }
 
     @Test

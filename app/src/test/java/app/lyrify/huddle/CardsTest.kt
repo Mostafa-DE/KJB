@@ -57,8 +57,8 @@ class CardsTest {
     @Test
     fun `a profile carries a name as KJB keeps names, and one without any is dropped`() {
         assertEquals(1024, Messages.encode(Message.Profile("m1", 1, "Juniper", taken = true)).size)
-        val spaced = Messages.decode(Messages.encode(Message.Profile("m1", 1, "  June ‮  Vale ")))
-        assertEquals(Message.Profile("m1", 1, "June Vale"), spaced)
+        val spaced = Messages.decode(Messages.encode(Message.Profile("m1", 1, "  Junco ‮  Vale ")))
+        assertEquals(Message.Profile("m1", 1, "Junco Vale"), spaced)
         assertNull(Messages.decode(Messages.encode(Message.Profile("m1", 1, " ‎ "))))
     }
 

@@ -100,7 +100,7 @@
     <string name="huddle_copy_asked">Asked %1$s\'s phone for the song</string>
     <string name="huddle_copy_not_here">Not on %1$s\'s phone either</string>
     <string name="huddle_get_it">Get it</string>
-    <!-- A friend's song's one button (fx13), each step of getting their copy: "Asked Aya", "Getting the song… 40%". -->
+    <!-- A friend's song's one button (fx13), each step of getting their copy: "Asked Auk", "Getting the song… 40%". -->
     <string name="huddle_get_asked">Asked %1$s</string>
     <string name="huddle_get_getting">Getting the song…</string>
     <string name="huddle_get_percent">Getting the song… %1$d%%</string>
@@ -229,7 +229,7 @@
     <!-- The invite ticket. -->
     <string name="huddle_ticket_text">Send this ticket in any chat.</string>
     <string name="huddle_ticket_kicker">Huddle ticket</string>
-    <!-- "A seat in Kai's Huddle". -->
+    <!-- "A seat in Kea's Huddle". -->
     <string name="huddle_ticket_seat">A seat in %1$s\'s Huddle</string>
     <string name="huddle_ticket_once">Works once, for one friend. Ends in 7\u00A0days.</string>
     <string name="huddle_ticket_song">Comes with</string>
@@ -247,7 +247,7 @@
     <string name="huddle_joined_sharing_on">On. %1$s sees each song you play</string>
     <!-- A friend playing what you play: the player's line and the Now bar's face ("Wren is playing this too"). -->
     <string name="huddle_on_song">%1$s is playing this too</string>
-    <!-- "Omar is playing Kestrel too": the same artist. -->
+    <!-- "Ouzel is playing Kestrel too": the same artist. -->
     <string name="huddle_on_artist">%1$s is playing %2$s too</string>
     <!-- The bar's Huddle item, for TalkBack while a friend plays now. -->
     <string name="huddle_live_dot">a friend is playing</string>
@@ -272,7 +272,7 @@
     <string name="huddle_you_sent_playlist">You sent %1$s a playlist</string>
     <string name="huddle_cards_empty">No songs yet</string>
     <string name="huddle_cards_empty_text">Songs and notes friends send you stay here.</string>
-    <!-- "Aya's recent plays". -->
+    <!-- "Auk's recent plays". -->
     <string name="huddle_played_title">%1$s\'s recent plays</string>
     <string name="huddle_played_row_text">What %1$s listened to this past year</string>
     <string name="huddle_played_empty">Nothing played yet</string>
@@ -312,7 +312,7 @@
         <item quantity="one">Available to download for %d day</item>
         <item quantity="other">Available to download for %d days</item>
     </plurals>
-    <!-- On the Huddle page: "Aya asks for Paper Lantern again". -->
+    <!-- On the Huddle page: "Auk asks for Paper Lantern again". -->
     <string name="huddle_file_asks">%1$s asks for %2$s again</string>
     <string name="huddle_file_wants">%1$s wants your copy of %2$s</string>
     <string name="huddle_file_send_again">Send</string>
@@ -353,7 +353,7 @@
     <string name="camp_you">You</string>
     <string name="camp_host">Host</string>
     <string name="camp_away">Away</string>
-    <!-- A face for TalkBack: "Aya, away". -->
+    <!-- A face for TalkBack: "Auk, away". -->
     <string name="camp_face">%1$s, %2$s</string>
     <!-- Who's in the Camp (cm1, v4.3): the header's faces open it; each person's line says where they are. -->
     <string name="camp_members">Who\'s in the Camp</string>
@@ -488,7 +488,7 @@
     <string name="camp_asked_skip">Asked %1$s to skip</string>
     <string name="camp_stepped_out">You stepped out. Rejoin any time.</string>
     <string name="camp_host_controls">%1$s controls this Camp. Next lets you ask to skip.</string>
-    <!-- The host's answer to "Aya asks to skip". -->
+    <!-- The host's answer to "Auk asks to skip". -->
     <string name="camp_asks_skip">%1$s asks to skip</string>
     <string name="camp_keep">Keep playing</string>
     <string name="camp_skip">Skip</string>
@@ -542,7 +542,7 @@
     <!-- Notifications (lane A5, KJB 4.2): what friends send while KJB is not in front; huddle/HuddlePush.kt. -->
     <string name="huddle_camp_channel">Camp invites</string>
     <string name="huddle_songs_channel">Songs from friends</string>
-    <!-- "Aya started a Camp. Join?" -->
+    <!-- "Auk started a Camp. Join?" -->
     <string name="huddle_camp_started">%1$s started a Camp. Join?</string>
     <!-- Android 11 only, while a wake-up's sync runs. -->
     <string name="huddle_push_checking">Checking for songs from friends</string>

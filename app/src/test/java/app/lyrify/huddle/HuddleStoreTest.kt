@@ -31,7 +31,7 @@ class HuddleStoreTest {
         inKey = "ik-$id",
         joinId = "join-$id",
         addedAt = 1_000,
-        rename = "June",
+        rename = "Junco",
         sharePlays = true,
         lastSentAt = 2_000,
         seen = listOf("m1", "m2"),
@@ -46,7 +46,7 @@ class HuddleStoreTest {
         outbox = listOf(Outgoing("m10", "out-f1", "data", Kind.PLAY, 6_000, 6_500)),
         privateUntil = HuddleState.FOREVER,
         backupKey = BackupKey("salt", 1_000, "key"),
-        past = listOf(PastFriend("f3", "Kai", 7_000)),
+        past = listOf(PastFriend("f3", "Kea", 7_000)),
     )
 
     @Test
@@ -225,7 +225,7 @@ class HuddleStoreTest {
     fun `a restore brings back the joins the phone is not making yet, once each`() {
         // A join whose answer was lost, sent again as it was from the new phone, makes the same friend on both phones.
         val join = PendingJoin("join-f9", "accept-data", "out-f9", "in-f9", "ok-f9", "ik-f9", "Rook", card)
-        val mine = PendingJoin("join-f8", "accept-mine", "out-f8", "in-f8", "ok-f8", "ik-f8", "Kai", null)
+        val mine = PendingJoin("join-f8", "accept-mine", "out-f8", "in-f8", "ok-f8", "ik-f8", "Kea", null)
         val phone = HuddleState(name = "Wren", joins = listOf(mine))
         val backup = full.copy(outbox = emptyList(), backupKey = null, joins = listOf(join, mine.copy(data = "accept-older")))
         val restored = phone.restored(backup, null)
@@ -246,7 +246,7 @@ class HuddleStoreTest {
 
     @Test
     fun `the section holds no name, title, note, mailbox or key in the clear`() = runBlocking {
-        // A fixed seed, so the salt and the box (random base64) are the same each run: a short name like "Kai" turned up in
+        // A fixed seed, so the salt and the box (random base64) are the same each run: a short name like "Kea" turned up in
         // them now and then by chance (INT13), while a name sealed in the clear shows on every run.
         val random = SecureRandom.getInstance("SHA1PRNG").apply { setSeed(7L) }
         val key = HuddleBackup.newKey("correct horse".toCharArray(), random, rounds = 1_000)
@@ -254,7 +254,7 @@ class HuddleStoreTest {
         val again = SecureRandom.getInstance("SHA1PRNG").apply { setSeed(7L) }
         val sameKey = HuddleBackup.newKey("correct horse".toCharArray(), again, rounds = 1_000)
         assertEquals("the same seed seals the same section", section, HuddleBackup.seal(full.copy(backupKey = sameKey), history(cards, plays), again))
-        listOf("Wren", "Juniper", "Kai", "out-f1", "in-f1", "ok-f1", "ik-f1", "private-key-1", "owner-id-1", key.key, "correct horse", "Paper Lantern", "Kit Calloway", "Sunday drive", "for the coast", "for the drive")
+        listOf("Wren", "Juniper", "Kea", "out-f1", "in-f1", "ok-f1", "ik-f1", "private-key-1", "owner-id-1", key.key, "correct horse", "Paper Lantern", "Kit Calloway", "Sunday drive", "for the coast", "for the drive")
             .forEach { assertFalse(it, section.contains(it)) }
     }
 
@@ -406,12 +406,12 @@ class HuddleStoreTest {
     fun `a restore brings the backup's past friends back as past, and a friend who left this phone stays left`() {
         val key = BackupKey("s", 1_000, "k")
         // The backup was made while f1 was a friend, and after f3 left; on this phone f1 left since.
-        val phone = HuddleState(name = "Wren", friends = listOf(friend("f2", "Rook")), past = listOf(PastFriend("f1", "June", 8_000)))
-        val backup = HuddleState(name = "Wren", friends = listOf(friend("f1"), friend("f2", "Rook")), plays = listOf(FriendPlay("f1", 5_000, bell)), past = listOf(PastFriend("f3", "Kai", 7_000)))
+        val phone = HuddleState(name = "Wren", friends = listOf(friend("f2", "Rook")), past = listOf(PastFriend("f1", "Junco", 8_000)))
+        val backup = HuddleState(name = "Wren", friends = listOf(friend("f1"), friend("f2", "Rook")), plays = listOf(FriendPlay("f1", 5_000, bell)), past = listOf(PastFriend("f3", "Kea", 7_000)))
         val restored = phone.restored(backup, key)
         assertEquals(listOf("f2"), restored.friends.map { it.id })
         assertTrue("nor their latest play, for now playing", restored.plays.isEmpty())
-        assertEquals(listOf(PastFriend("f1", "June", 8_000), PastFriend("f3", "Kai", 7_000)), restored.past)
+        assertEquals(listOf(PastFriend("f1", "Junco", 8_000), PastFriend("f3", "Kea", 7_000)), restored.past)
         assertEquals("once each", restored, restored.restored(backup, key))
     }
 

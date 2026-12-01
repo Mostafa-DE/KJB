@@ -322,7 +322,7 @@ fun NowBarFriend(title: String, artist: String?) {
 }
 
 /**
- * The player's friends (the mockup's 1.3) under the song's title: "Wren is playing this too", or "Omar is playing Kestrel
+ * The player's friends (the mockup's 1.3) under the song's title: "Wren is playing this too", or "Ouzel is playing Kestrel
  * too", with their face, for the first friend playing now your song [title] by [artist] or another of that artist's; a
  * tap opens their song. Nothing while nobody is, nor for someone in this phone's Camp.
  */
