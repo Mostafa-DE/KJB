@@ -820,7 +820,7 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun reactionsFloatTheNewest12OverTheCoverNeverOverAButtonStillWithAnimationsRemovedThePickerIsSixAndMoreThenSevenAndTapsReachTheCover() {
+    fun reactionsFloatTheNewest12OverTheCoverNeverOverAButtonStillWithAnimationsRemovedThePickerIsSixAndMoreThenEightAndTapsReachTheCover() {
         // Grok's review of rx1: the 13th at once was dropped, not the oldest; the six were 44 dp, narrower at 360 dp. The lead
         // on its render: bubbles rose through the open six and hid one; none may cover a button.
         var reduced by mutableStateOf(false)
@@ -881,8 +881,9 @@ class CampPlayerLayoutTest {
         assertEquals(1, first.map { it.top }.distinct().size)
         assertTrue("left to right in order, More last", first.zipWithNext().all { (left, right) -> right.left >= left.right })
         REACTION_WORDS.drop(6).forEach { compose.onNodeWithContentDescription(compose.activity.getString(it)).assertDoesNotExist() }
-        // More: the other seven in a row under the first, in the list's order and in its columns; the first row keeps its
-        // emoji, order and places across; More becomes Fewer in its place.
+        // More: the other eight in a row under the first, in the list's order (4.4, rx2: the owner's 14th, a tear, makes it
+        // eight, so they no longer stand in the first row's seven columns); the first row keeps its emoji, order and places
+        // across; More becomes Fewer in its place.
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react_more)).performClick()
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react_more)).assertDoesNotExist()
@@ -890,8 +891,9 @@ class CampPlayerLayoutTest {
         assertEquals(first.map { it.left }, opened.map { it.left })
         assertEquals(1, opened.map { it.top }.distinct().size)
         val second = REACTION_WORDS.drop(6).map(::bounds)
-        assertEquals(opened.map { it.left }, second.map { it.left })
+        assertEquals(8, second.size)
         assertEquals(1, second.map { it.top }.distinct().size)
+        assertTrue("left to right in the list's order", second.zipWithNext().all { (left, right) -> right.left >= left.right })
         assertTrue("the second row under the first", second[0].top >= opened[0].bottom)
         second.forEach { button -> assertTrue("$button", button.bottom - button.top >= 48.dp) }
         reduced = false
@@ -905,7 +907,7 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun theThirteenReactionsAndFewerFitACoverOnTheNarrowestPhoneAtTwiceTheFontEachWholeAndNoneOverAnother() {
+    fun theFourteenReactionsAndFewerFitACoverOnTheNarrowestPhoneAtTwiceTheFontEachWholeAndNoneOverAnother() {
         // rx2 (4.4): a 320 dp phone's cover, the player's 24 dp each side, at the largest font Android offers.
         compose.setContent {
             Shell(2f) {
@@ -918,8 +920,8 @@ class CampPlayerLayoutTest {
         val emoji = (REACTION_WORDS + R.string.camp_react_fewer).map { words -> compose.onNodeWithContentDescription(compose.activity.getString(words)).assertHasClickAction().getBoundsInRoot() }
         emoji.forEachIndexed { n, button ->
             assertTrue("${n + 1} at $button, in the cover $cover", button.left >= cover.left && button.right <= cover.right && button.top >= cover.top && button.bottom <= cover.bottom)
-            // Seven across 252 dp: 36 dp each, still wider than the 32 dp emoji.
-            assertTrue("${n + 1}: ${button.right - button.left} wide", button.right - button.left >= 36.dp && button.bottom - button.top >= 48.dp)
+            // Each at least as wide as its 32 dp emoji, so none is cut or made smaller, and 48 dp high.
+            assertTrue("${n + 1}: ${button.right - button.left} wide", button.right - button.left >= 32.dp && button.bottom - button.top >= 48.dp)
         }
         emoji.forEachIndexed { n, button ->
             emoji.drop(n + 1).forEach { other -> assertFalse("$button over $other", button.left < other.right && other.left < button.right && button.top < other.bottom && other.top < button.bottom) }
@@ -950,7 +952,7 @@ class CampPlayerLayoutTest {
             compose.waitForIdle()
             inOneRow(listOf("🎶", "🔥", "🐷", "🎸", "❤️", "😂"))
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_more)).performClick()
-            inOneRow(listOf("😮", "👏", "🤘", "🐖", "😡", "💃", "😭"))
+            inOneRow(listOf("😮", "👏", "🤘", "🐖", "😡", "💃", "😭", "😢"))
             // Closed and opened again: the new order, and the others hidden until More.
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_close)).performClick()
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
