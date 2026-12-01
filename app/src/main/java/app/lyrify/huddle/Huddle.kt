@@ -203,8 +203,11 @@ class Huddle(
     /** Friends' newest nows, by friend id: in memory only. */
     private val live = MutableStateFlow<Map<String, Message.Now>>(emptyMap())
 
-    /** What Huddle keeps, with friends' nows from memory ([HuddleState.live]). */
-    val state: Flow<HuddleState> = combine(storage.state, live) { kept, nows -> kept.copy(live = nows) }
+    /** When this phone first saw each friend start playing, by friend id ([HuddleState.playingSince]): in memory only. */
+    private val since = MutableStateFlow<Map<String, Long>>(emptyMap())
+
+    /** What Huddle keeps, with friends' nows and when they began playing from memory ([HuddleState.live], [HuddleState.playingSince]). */
+    val state: Flow<HuddleState> = combine(storage.state, live, since) { kept, nows, starts -> kept.copy(live = nows, playingSince = starts) }
 
     private val _cardsWritten = MutableStateFlow(0)
 
@@ -1082,6 +1085,9 @@ class Huddle(
             // A friend's now shows live, in memory only; one who left (a goodbye in this read, or removed meanwhile) goes.
             // Only a song's first now brings its cover: the next ones keep the one held for the same song.
             val here = now().friends.mapTo(HashSet()) { it.id }
+            // A friend whose now plays starts playing now unless the one held played still (a new song, a heartbeat): the
+            // server keeps only their newest now, so one each. Before [live], so nobody shows playing without it.
+            since.update { held -> (held + read.mapNotNull { (id, message) -> (message as? Message.Now)?.takeIf { playsAt(it, now) && live.value[id]?.let { old -> playsAt(old, now) } != true }?.let { id to now } }).filterKeys { it in here } }
             live.update { held ->
                 (held + read.mapNotNull { (id, message) -> (message as? Message.Now)?.let { id to it.copy(cover = it.cover ?: held[id]?.takeIf { old -> old.song == it.song }?.cover) } })
                     .filterKeys { it in here }

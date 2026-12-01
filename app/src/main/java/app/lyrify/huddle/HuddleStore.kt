@@ -242,6 +242,20 @@ data class HuddleState(
     }
 }
 
+/**
+ * Whether [live], a friend's newest now, says they play at [now] (this phone's clock): playing, at most [LIVE_MS] old,
+ * and not more than [END_GRACE_MS] past their song's end. What every screen shows (app.lyrify.ui.friendsNow) and when
+ * each began playing ([HuddleState.playingSince]) both go by it.
+ */
+internal fun playsAt(live: Message.Now, now: Long): Boolean = live.state == NowState.PLAYING && now - live.at <= LIVE_MS &&
+    (live.song.durationMs <= 0 || now <= live.at + live.song.durationMs - live.positionMs + END_GRACE_MS)
+
+/** A friend's "playing" is let go this long after it was told: two heartbeats missed ([SharedPlays.HEARTBEAT_MS]) and a little. */
+private const val LIVE_MS: Long = 150_000
+
+/** How long past their song's end a friend still shows as playing: the next song's now on its way, a clock a little off. */
+private const val END_GRACE_MS: Long = 30_000
+
 /** Each friend's latest of [plays], as [HuddleState.plays] keeps them: the first of two at the same time. */
 internal fun latestPlays(plays: List<FriendPlay>): List<FriendPlay> = plays.groupBy { it.friend }.map { (_, its) -> its.maxBy { it.at } }
 
