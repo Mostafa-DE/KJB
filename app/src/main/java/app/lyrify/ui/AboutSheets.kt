@@ -56,7 +56,7 @@ fun UpdateHost() {
     val checker = remember(context) { Updates.checker(context) }
     val state by checker.state.collectAsStateWithLifecycle()
     val shown = (state as? UpdateState.Checked)?.takeIf { it.ask } ?: return
-    UpdateSheet(shown, onDismiss = checker::dismiss)
+    UpdateSheet(shown, onDismiss = checker::dismiss, onTryLater = checker::tryLater)
 }
 
 /**
@@ -65,11 +65,11 @@ fun UpdateHost() {
  * Downloads) when this KJB brings a newer one. Not now, or putting the sheet away, keeps it for Check for updates.
  */
 @Composable
-private fun UpdateSheet(checked: UpdateState.Checked, onDismiss: () -> Unit) {
+internal fun UpdateSheet(checked: UpdateState.Checked, onDismiss: () -> Unit, onTryLater: () -> Unit) {
     val context = LocalContext.current
     val release = checked.release
     val apk = release?.apk
-    val installer = apk?.let { remember(context, it) { Updates.installer(context, it) } }
+    val installer = apk?.let { remember(context, it) { Updates.installer(context, release.version, it) } }
     val idle = remember { MutableStateFlow<InstallState>(InstallState.Idle) }
     val install by (installer?.state ?: idle).collectAsStateWithLifecycle()
     // Back from the phone's "Install unknown apps" switch: the installs go on.

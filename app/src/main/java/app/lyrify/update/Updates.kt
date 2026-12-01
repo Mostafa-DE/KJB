@@ -45,6 +45,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -58,6 +59,8 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URISyntaxException
+import java.time.LocalDate
+import java.time.ZoneId
 
 // KJB's own update check (features-2026-11-15, item 2; every hour since 3.1): when KJB comes to the front and each hour
 // it stays there, at most once an hour, and from Settings > About > Check for updates at any time, one small request to
@@ -67,9 +70,11 @@ import java.net.URISyntaxException
 // one this KJB brings are offered too. The check is always on: 3.1 took its switch away (user).
 
 /** KJB's latest release on GitHub: its [version] ("3.0.1"), its notes as plain text, and its APK (null: none KJB can check). */
+@Serializable
 data class Release(val version: String, val notes: String, val apk: ReleaseApk?)
 
 /** The release's `KJB-<version>.apk`: its address on github.com, its size, and the SHA-256 GitHub publishes for it (hex). */
+@Serializable
 data class ReleaseApk(val url: String, val bytes: Long, val sha256: String)
 
 /** GitHub's answer about a release, read leniently, and the versions compared. */
@@ -310,11 +315,15 @@ sealed interface UpdateState {
      * Checked: [release] is a newer KJB (null: KJB is up to date), [addons] the add-ons this KJB brings newer ones of than
      * those installed, in [UpdateChecker]'s order. [ask]: the update sheet shows them now.
      */
-    data class Checked(val release: Release?, val addons: List<AddonUpdate>, val ask: Boolean) : UpdateState
+    data class Checked(val release: Release?, val addons: List<AddonUpdate>, val ask: Boolean, val failures: Int = 0) : UpdateState
 
     /** GitHub did not answer. */
     data object Failed : UpdateState
 }
+
+/** The failed installs of KJB [version] ([count]), and the day ([LocalDate.toEpochDay]) Try later put its sheet off on. */
+@Serializable
+data class FailedInstalls(val version: String, val count: Int, val laterDay: Long? = null)
 
 /** What the update check needs from the phone. */
 interface UpdatePort {
@@ -330,6 +339,16 @@ interface UpdatePort {
     suspend fun dismissed(): String?
 
     suspend fun setDismissed(offer: String)
+
+    /** The newer KJB with an APK the last answer found, for the next start to show at once; null: none. */
+    suspend fun found(): Release?
+
+    suspend fun setFound(release: Release?)
+
+    /** The failed installs kept, of one KJB version. */
+    suspend fun failedInstalls(): FailedInstalls?
+
+    suspend fun setFailedInstalls(failed: FailedInstalls)
 
     /** The version of [addon] installed, when it is KJB's own (signed with its pinned certificate); null when there is none. */
     fun addonInstalled(addon: KjbAddon): String?
@@ -348,6 +367,7 @@ class UpdateChecker(
     private val addonsOffered: List<AddonUpdate>,
     private val clock: () -> Long,
     private val scope: CoroutineScope,
+    private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
@@ -376,6 +396,11 @@ class UpdateChecker(
         _state.value = shown.copy(ask = false)
         offerOf(shown)?.let { offer -> scope.launch { port.setDismissed(offer) } }
     }
+
+    @Suppress("UNUSED_PARAMETER")
+    fun failed(version: String) = Unit
+
+    fun tryLater() = Unit
 
     private suspend fun check(manual: Boolean): UpdateState {
         // The check in front shows no Checking: an update sheet open over KJB would close under the user while it asks.
@@ -420,6 +445,14 @@ private class AndroidUpdatePort(private val context: Context) : UpdatePort {
     override suspend fun setDismissed(offer: String) = withContext(Dispatchers.IO) { prefs.edit { putString(DISMISSED, offer) } }
 
     /** The add-on's version, when it is installed and signed with KJB's key (an add-on that is not KJB's is never updated). */
+    override suspend fun found(): Release? = null
+
+    override suspend fun setFound(release: Release?) = Unit
+
+    override suspend fun failedInstalls(): FailedInstalls? = null
+
+    override suspend fun setFailedInstalls(failed: FailedInstalls) = Unit
+
     override fun addonInstalled(addon: KjbAddon): String? {
         val info = context.packageManager.signed(addon.packageName) ?: return null
         return info.versionName?.takeIf { signedByPin(addon, signers(info)) }
@@ -548,7 +581,7 @@ object Updates {
      * Installs [apk], a newer KJB: the same installer for the same file, so its download and state carry on; another
      * release's cancels the one before.
      */
-    fun installer(context: Context, apk: ReleaseApk): AddonInstaller {
+    fun installer(context: Context, version: String, apk: ReleaseApk): AddonInstaller {
         val one = installs ?: synchronized(this) {
             installs ?: SingleInstall<ReleaseApk, AddonInstaller>(
                 make = { release -> AddonInstaller(SelfInstallPort(context.applicationContext, release), pinned = true, scope) },

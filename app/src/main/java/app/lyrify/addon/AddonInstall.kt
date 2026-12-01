@@ -333,7 +333,7 @@ internal fun PackageManager.archiveSigning(file: File): ApkSigning? {
  * The APK is checked twice before Android sees it: the download against the pinned size and SHA-256, then the file's
  * package and signing certificate. What fails a check is deleted; a download that stops keeps its part.
  */
-class AddonInstaller(private val port: InstallPort, private val pinned: Boolean, private val scope: CoroutineScope) {
+class AddonInstaller(private val port: InstallPort, private val pinned: Boolean, private val scope: CoroutineScope, private val onFailed: () -> Unit = {}) {
     private val _state = MutableStateFlow<InstallState>(InstallState.Idle)
     val state: StateFlow<InstallState> = _state.asStateFlow()
 
@@ -358,6 +358,8 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
     fun resume() {
         if (state.value == InstallState.NeedsPermission && port.canInstall()) start()
     }
+
+    fun toSwitch() = Unit
 
     /** Cancel: stops the download (what it got stays) or abandons the install; back to the start. */
     @Synchronized

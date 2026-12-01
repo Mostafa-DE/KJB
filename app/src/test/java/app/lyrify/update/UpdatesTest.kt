@@ -36,6 +36,7 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
+import java.time.ZoneOffset
 
 /** KJB's update check: GitHub's latest release read, compared, checked and asked at most once an hour, against fakes. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -318,6 +319,8 @@ class UpdatesTest {
         var fetches = 0
         var last: Long? = null
         var dismissedOffer: String? = null
+        var found: Release? = null
+        var failed: FailedInstalls? = null
 
         /** GitHub answers once this completes; null: at once. */
         var answers: CompletableDeferred<Unit>? = null
@@ -343,6 +346,18 @@ class UpdatesTest {
             dismissedOffer = offer
         }
 
+        override suspend fun found(): Release? = found
+
+        override suspend fun setFound(release: Release?) {
+            found = release
+        }
+
+        override suspend fun failedInstalls(): FailedInstalls? = failed
+
+        override suspend fun setFailedInstalls(failed: FailedInstalls) {
+            this.failed = failed
+        }
+
         override fun addonInstalled(addon: KjbAddon): String? = addons[addon]
     }
 
@@ -352,9 +367,15 @@ class UpdatesTest {
     /** GitHub's latest release, no newer than the KJB of these tests (3.0.0 or 3.0.1). */
     private val older = Releases.parse(release(tag = "v3.0.0"), REPO)!!
 
-    /** The checker's clock: [now], moved on by the test's own time as KJB stays in front. */
+    /** A newer release without a KJB APK KJB can check (only the AI add-on's file). */
+    private val noFile = Releases.parse(release(assets = listOf(asset("KJB-AI-3.0.1.apk"))), REPO)!!
+
+    /**
+     * The checker's clock: [now], moved on by the test's own time as KJB stays in front, in [ZONE] (UTC+3: [now] starts
+     * at 03:00 local time).
+     */
     private fun TestScope.checker(port: FakePort, installed: String = "3.0.0", addonsOffered: List<AddonUpdate> = emptyList()) =
-        UpdateChecker(port, installed, addonsOffered, { now + testScheduler.currentTime }, backgroundScope)
+        UpdateChecker(port, installed, addonsOffered, { now + testScheduler.currentTime }, backgroundScope, zone = { ZONE })
 
     /** KJB comes to the front, and goes to the back again before an hour is up. */
     private fun TestScope.cameToFront(checker: UpdateChecker) {
@@ -496,9 +517,9 @@ class UpdatesTest {
 
     @Test
     fun `an offer put off that Check for updates opened again stays open through the next hour's check`() = runTest {
-        val port = FakePort(Fetched.Answer(newer))
+        val port = FakePort(Fetched.Answer(noFile))
         val checker = checker(port)
-        val offered = UpdateState.Checked(newer, addons = none, ask = true)
+        val offered = UpdateState.Checked(noFile, addons = none, ask = true)
 
         checker.checkWhileInFront()
         runCurrent()
@@ -525,22 +546,175 @@ class UpdatesTest {
     }
 
     @Test
-    fun `a newer KJB is offered once, after Not now the hourly check keeps quiet and Check now still shows it`() = runTest {
-        val port = FakePort(Fetched.Answer(newer))
+    fun `a newer KJB without a file KJB can check is offered once, after Not now the hourly check keeps quiet and Check now still shows it`() = runTest {
+        val port = FakePort(Fetched.Answer(noFile))
         val checker = checker(port)
 
         cameToFront(checker)
-        assertEquals(UpdateState.Checked(newer, addons = none, ask = true), checker.state.value)
+        assertEquals(UpdateState.Checked(noFile, addons = none, ask = true), checker.state.value)
 
         checker.dismiss()
         runCurrent()
-        assertEquals(UpdateState.Checked(newer, addons = none, ask = false), checker.state.value)
+        assertEquals(UpdateState.Checked(noFile, addons = none, ask = false), checker.state.value)
         now += HOUR
         cameToFront(checker)
         assertEquals(2, port.fetches)
-        assertEquals(UpdateState.Checked(newer, addons = none, ask = false), checker.state.value)
+        assertEquals(UpdateState.Checked(noFile, addons = none, ask = false), checker.state.value)
 
-        assertEquals(UpdateState.Checked(newer, addons = none, ask = true), checker.checkNow())
+        assertEquals(UpdateState.Checked(noFile, addons = none, ask = true), checker.checkNow())
+    }
+
+    // Everyone runs the latest KJB (4.3, owner): a newer KJB KJB can install is never put off
+
+    private val forced = UpdateState.Checked(newer, addons = none, ask = true)
+
+    @Test
+    fun `a newer KJB with its file is always shown, an offer put off with Not now before never hides it`() = runTest {
+        val port = FakePort(Fetched.Answer(newer)).apply { dismissedOffer = "kjb:3.0.1" }
+        val checker = checker(port)
+
+        cameToFront(checker)
+        assertEquals(forced, checker.state.value)
+        checker.dismiss()
+        runCurrent()
+        now += HOUR
+        cameToFront(checker)
+        assertEquals(forced, checker.state.value)
+    }
+
+    @Test
+    fun `a pre-release or a draft on GitHub never forces an update, and nothing is kept for the next start`() = runTest {
+        for (json in listOf(release(tag = "v3.0.2", prerelease = true), release(tag = "v3.0.2", draft = true))) {
+            val port = FakePort(github(Answer(200, json)).fetch())
+            val checker = checker(port)
+
+            cameToFront(checker)
+
+            assertEquals(json, UpdateState.Failed, checker.state.value)
+            assertNull(json, port.found)
+        }
+    }
+
+    @Test
+    fun `each failed install counts for its version, and a newer release starts again from none`() = runTest {
+        val port = FakePort(Fetched.Answer(newer))
+        val checker = checker(port)
+        cameToFront(checker)
+
+        checker.failed("3.0.1")
+        runCurrent()
+        assertEquals(forced.copy(failures = 1), checker.state.value)
+        checker.failed("3.0.1")
+        runCurrent()
+        assertEquals(forced.copy(failures = 2), checker.state.value)
+        assertEquals(FailedInstalls("3.0.1", 2), port.failed)
+
+        val newest = Releases.parse(release(tag = "v3.0.2", assets = listOf(asset("KJB-3.0.2.apk"))), REPO)!!
+        port.answer = Fetched.Answer(newest)
+        now += HOUR
+        cameToFront(checker)
+        assertEquals(UpdateState.Checked(newest, addons = none, ask = true), checker.state.value)
+        checker.failed("3.0.2")
+        runCurrent()
+        assertEquals(UpdateState.Checked(newest, addons = none, ask = true, failures = 1), checker.state.value)
+        assertEquals(FailedInstalls("3.0.2", 1), port.failed)
+    }
+
+    @Test
+    fun `Try later only after two failures, it hides the sheet until local midnight and the next day it is back, counting again`() = runTest {
+        val port = FakePort(Fetched.Answer(newer))
+        val checker = checker(port)
+        cameToFront(checker)
+        checker.failed("3.0.1")
+        runCurrent()
+        checker.tryLater()
+        runCurrent()
+        assertEquals("one failure: no Try later", forced.copy(failures = 1), checker.state.value)
+
+        checker.failed("3.0.1")
+        runCurrent()
+        checker.tryLater()
+        runCurrent()
+        val later = forced.copy(ask = false, failures = 2)
+        assertEquals(later, checker.state.value)
+
+        // 03:00 local time now; 23:00 the same day it stays hidden, through the hourly check and a new start.
+        now += 20 * HOUR
+        cameToFront(checker)
+        assertEquals(later, checker.state.value)
+        val restarted = checker(port)
+        cameToFront(restarted)
+        assertEquals(later, restarted.state.value)
+
+        // 01:00 the next day: back, and the count starts again.
+        now += 2 * HOUR
+        cameToFront(checker)
+        assertEquals(forced, checker.state.value)
+        checker.failed("3.0.1")
+        runCurrent()
+        assertEquals(forced.copy(failures = 1), checker.state.value)
+    }
+
+    @Test
+    fun `Check for updates shows a sheet put off with Try later, and the hourly check keeps it shown`() = runTest {
+        val port = FakePort(Fetched.Answer(newer)).apply { failed = FailedInstalls("3.0.1", 2) }
+        val checker = checker(port)
+        checker.checkWhileInFront()
+        runCurrent()
+        checker.tryLater()
+        runCurrent()
+        assertEquals(forced.copy(ask = false, failures = 2), checker.state.value)
+
+        assertEquals(forced.copy(failures = 2), checker.checkNow())
+        advanceTimeBy(HOUR)
+        runCurrent()
+        assertEquals(3, port.fetches)
+        assertEquals(forced.copy(failures = 2), checker.state.value)
+    }
+
+    @Test
+    fun `a start shows the newer KJB the last check found at once, before the next check is due and without a network`() = runTest {
+        val port = FakePort(Fetched.Answer(newer))
+        cameToFront(checker(port))
+        assertEquals(newer, port.found)
+
+        // KJB starts again 10 minutes later: no check is due, and the sheet is there at once, with the failures kept.
+        now += 10 * MINUTE
+        val again = checker(port)
+        cameToFront(again)
+        assertEquals(1, port.fetches)
+        assertEquals(forced, again.state.value)
+        again.failed("3.0.1")
+        runCurrent()
+
+        // An hour later without a network: still there.
+        port.answer = Fetched.NoAnswer
+        now += HOUR
+        val offline = checker(port)
+        cameToFront(offline)
+        assertEquals(2, port.fetches)
+        assertEquals(forced.copy(failures = 1), offline.state.value)
+
+        // Once that KJB is installed, what was found is no offer.
+        val updated = checker(port, installed = "3.0.1")
+        cameToFront(updated)
+        assertEquals(UpdateState.Idle, updated.state.value)
+    }
+
+    @Test
+    fun `what the check found is kept for the next start, and forgotten once KJB is up to date or the release has no file`() = runTest {
+        val port = FakePort(Fetched.Answer(newer))
+        checker(port).checkNow()
+        assertEquals(newer, port.found)
+
+        port.answer = Fetched.Answer(older)
+        checker(port).checkNow()
+        assertNull(port.found)
+
+        port.found = newer
+        port.answer = Fetched.Answer(noFile)
+        checker(port).checkNow()
+        assertNull(port.found)
     }
 
     @Test
@@ -634,5 +808,6 @@ class UpdatesTest {
         const val MINUTE: Long = 60_000L
         const val HOUR: Long = 60 * MINUTE
         const val DAY: Long = 24 * HOUR
+        val ZONE: ZoneOffset = ZoneOffset.ofHours(3)
     }
 }
