@@ -491,6 +491,21 @@ class WidgetTest {
         assertEquals(false, WidgetCommand.REPEAT.took(playing = false, happened = none))
     }
 
+    @Test
+    fun `each command waits for the session to offer it, so a tap that starts KJB is not lost before the queue is loaded`() {
+        val offered = mapOf(
+            WidgetCommand.PLAY to Player.COMMAND_PLAY_PAUSE,
+            WidgetCommand.PAUSE to Player.COMMAND_PLAY_PAUSE,
+            WidgetCommand.NEXT to Player.COMMAND_SEEK_TO_NEXT,
+            WidgetCommand.PREVIOUS to Player.COMMAND_SEEK_TO_PREVIOUS,
+            WidgetCommand.REWIND to Player.COMMAND_SEEK_BACK,
+            WidgetCommand.FORWARD to Player.COMMAND_SEEK_FORWARD,
+            WidgetCommand.SHUFFLE to Player.COMMAND_SET_SHUFFLE_MODE,
+            WidgetCommand.REPEAT to Player.COMMAND_SET_REPEAT_MODE,
+        )
+        assertEquals(offered, WidgetCommand.entries.associateWith { it.offered })
+    }
+
     // The current queue (Large)
 
     @Test
@@ -714,25 +729,61 @@ class WidgetTest {
     // After the player is gone
 
     @Test
-    fun `the player stopping while a cover is read leaves the empty state, never the song it had`() = runTest {
+    fun `the player stopping while a cover is read leaves its song paused, never playing`() = runTest {
         var alive = true
-        val stopped = Widgets.reconciled(Shown(loaded(1, playing = true)), { alive }, now = 1_000, tint = false) { alive = false; CoverRead.NoArt }
-        assertEquals(WidgetState.Empty, stopped.state)
-        assertNull(stopped.coverOf)
+        val stopped = Widgets.reconciled(Shown(loaded(1, playing = true)), saved = null, { alive }, now = 1_000, tint = false) { alive = false; CoverRead.NoArt }
+        assertEquals(loaded(1, playing = false), stopped.state)
+        // The read was for that song: it stands.
+        assertEquals("42", stopped.coverOf)
         // Alive throughout: the song, its cover read.
-        val kept = Widgets.reconciled(Shown(loaded(1, playing = true)), { true }, now = 1_000, tint = false) { CoverRead.NoArt }
+        val kept = Widgets.reconciled(Shown(loaded(1, playing = true)), saved = null, { true }, now = 1_000, tint = false) { CoverRead.NoArt }
         assertEquals(loaded(1, playing = true), kept.state)
         assertEquals("42", kept.coverOf)
-        // Gone from the start: the empty state, nothing read.
-        var reads = 0
-        assertEquals(WidgetState.Empty, Widgets.reconciled(Shown(loaded(1, playing = true)), { false }, now = 1_000, tint = false) { reads++; null }.state)
-        assertEquals(0, reads)
     }
 
     @Test
-    fun `without a live player the widgets show the empty state, whatever they last showed`() {
+    fun `the service stopping shows the saved queue's song paused, keeping the cover it has and reading none`() = runTest {
+        val look = WidgetSettings(cover = false)
+        val before = Shown(loaded(1, playing = true), coverOf = "42", noArtAt = 900, tint = true, look = look)
+        // The same song: paused, with its cover and in its look.
+        assertEquals(before.copy(state = loaded(1, playing = false)), Widgets.afterStop(before, saved = loaded(1, playing = false), now = 1_000))
+        // The saved queue not read in time: the song shown, paused.
+        assertEquals(before.copy(state = loaded(1, playing = false)), Widgets.afterStop(before, saved = null, now = 1_000))
+        // The queue was cleared: the empty state.
+        assertEquals(Shown(WidgetState.Empty, tint = true, look = look), Widgets.afterStop(before, saved = WidgetState.Empty, now = 1_000))
+        // Another song: KJB's default cover until the next draw reads its own.
+        val other = Widgets.afterStop(before, saved = loaded(2, playing = false), now = 1_000)
+        assertEquals(loaded(2, playing = false), other.state)
+        assertNull(other.coverOf)
+        assertEquals(look, other.look)
+    }
+
+    @Test
+    fun `a widget drawn without a player shows the song the saved queue holds, paused, with its cover`() = runTest {
+        // A process started for the widget (KJB was killed, the phone restarted): the saved queue's song, its cover read here.
+        val reads = mutableListOf<String>()
+        val saved = Widgets.reconciled(Shown(WidgetState.Empty), saved = loaded(2, playing = false), { false }, now = 1_000, tint = false) { reads += it; CoverRead.NoArt }
+        assertEquals(loaded(2, playing = false), saved.state)
+        assertEquals(listOf("43"), reads)
+        assertEquals("43", saved.coverOf)
+        // Nothing saved (never played, or the queue cleared): the empty state, nothing read.
+        reads.clear()
+        assertEquals(WidgetState.Empty, Widgets.reconciled(Shown(loaded(1, playing = true)), saved = WidgetState.Empty, { false }, now = 1_000, tint = false) { reads += it; null }.state)
+        assertEquals(emptyList<String>(), reads)
+    }
+
+    @Test
+    fun `without a live player the widgets show the song it last held, paused, and the empty state only when there is none`() {
         assertEquals(loaded(1, playing = true), onScreen(loaded(1, playing = true), playerAlive = true))
-        assertEquals(WidgetState.Empty, onScreen(loaded(1, playing = true), playerAlive = false))
+        assertEquals(loaded(1, playing = true), onScreen(loaded(1, playing = true), playerAlive = true, saved = loaded(2, playing = false)))
+        // The service stopped (KJB swiped away while paused): its song stays, with Play to resume it.
+        assertEquals(loaded(1, playing = false), onScreen(loaded(1, playing = true), playerAlive = false))
+        // The song the saved queue holds, read for a widget drawn without a player, wins over what was shown.
+        assertEquals(loaded(2, playing = false), onScreen(WidgetState.Empty, playerAlive = false, saved = loaded(2, playing = false)))
+        assertEquals(loaded(2, playing = false), onScreen(loaded(1, playing = true), playerAlive = false, saved = loaded(2, playing = false)))
+        // Nothing to resume: never played, or the queue was cleared.
+        assertEquals(WidgetState.Empty, onScreen(loaded(1, playing = false), playerAlive = false, saved = WidgetState.Empty))
+        assertEquals(WidgetState.Empty, onScreen(WidgetState.Empty, playerAlive = false))
         assertEquals(WidgetState.Empty, onScreen(WidgetState.Empty, playerAlive = true))
     }
 }

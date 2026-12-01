@@ -29,11 +29,12 @@ import kotlin.math.floor
 import kotlin.math.min
 
 /**
- * What the home-screen widgets show. The playback service pushes it while it runs ([WidgetPart]), and it is kept in
- * memory only, so a phone that restarted, or a KJB that was closed, shows [Empty].
+ * What the home-screen widgets show. The playback service pushes it while it runs ([WidgetPart]); without it (KJB closed,
+ * killed, or the phone restarted) the widgets show the song the saved queue holds, paused ([onScreen]), and [Empty] only
+ * when there is nothing to resume.
  */
 sealed interface WidgetState {
-    /** Nothing loaded: "KJB" with Play, which resumes the last queue. */
+    /** Nothing to resume (KJB never played, or the queue was cleared): "KJB" with Play, which resumes the last queue. */
     data object Empty : WidgetState
 
     /** The song the player holds, playing or paused. */
@@ -354,24 +355,28 @@ private val LARGE_STEP_ASIDE = listOf(
     listOf(WidgetControl.ADD), listOf(WidgetControl.QUEUE), listOf(WidgetControl.LOVE),
 )
 
-/** What a widget button asks of the session, sent through a MediaController (never a broadcast). */
-enum class WidgetCommand {
-    PLAY,
-    PAUSE,
-    NEXT,
-    PREVIOUS,
+/**
+ * What a widget button asks of the session, sent through a MediaController (never a broadcast), once the session offers
+ * its player command ([offered], Player.COMMAND_*): a tap that starts KJB waits for the queue to be loaded, as a
+ * controller drops a command the session does not offer yet.
+ */
+enum class WidgetCommand(val offered: Int) {
+    PLAY(Player.COMMAND_PLAY_PAUSE),
+    PAUSE(Player.COMMAND_PLAY_PAUSE),
+    NEXT(Player.COMMAND_SEEK_TO_NEXT),
+    PREVIOUS(Player.COMMAND_SEEK_TO_PREVIOUS),
 
     /** The jump back of the player's seek button: the session's seek back, by "Skip amounts" (30 s in a book). */
-    REWIND,
+    REWIND(Player.COMMAND_SEEK_BACK),
 
     /** The jump forward, the same way. */
-    FORWARD,
+    FORWARD(Player.COMMAND_SEEK_FORWARD),
 
     /** Shuffle on or off: the queue playing's plain Shuffle (the session's shuffle mode). */
-    SHUFFLE,
+    SHUFFLE(Player.COMMAND_SET_SHUFFLE_MODE),
 
     /** Repeat's next step: off, all, one, and round again, as the player's own button. */
-    REPEAT;
+    REPEAT(Player.COMMAND_SET_REPEAT_MODE);
 
     /** This command on [player], the session's player through a MediaController; Play on nothing loaded resumes the last queue. */
     fun sendTo(player: Player) = when (this) {
@@ -477,7 +482,13 @@ fun coverToRead(state: WidgetState, readFor: String?, noArtAt: Long?, now: Long)
 }
 
 /**
- * What the widgets draw: [state] while the player's session lives in this process, else the empty state. A process
- * that was killed and started again (for a widget update) has no player, whatever the widgets showed before.
+ * What the widgets draw: [state] while the player's session lives in this process. Without it, the song the saved queue
+ * holds, paused ([saved]: [Empty][WidgetState.Empty] when there is nothing to resume), with Play to resume it where it
+ * stopped; before that is read ([saved] null), the song [state] holds, paused. A process started again for a widget
+ * update has no player and nothing shown yet.
  */
-fun onScreen(state: WidgetState, playerAlive: Boolean): WidgetState = if (playerAlive) state else WidgetState.Empty
+fun onScreen(state: WidgetState, playerAlive: Boolean, saved: WidgetState? = null): WidgetState = when {
+    playerAlive -> state
+    saved != null -> saved
+    else -> (state as? WidgetState.Loaded)?.copy(playing = false) ?: WidgetState.Empty
+}
