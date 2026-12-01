@@ -2960,6 +2960,60 @@ class CampTest {
     }
 
     @Test
+    fun `an open Camp handed over invites its friends again from the new host, so a friend's one card joins through it (cf2)`() = runTest {
+        val net = camped(listOf("kit"), settings = CampSettings(join = CampJoin.FREE))
+        val rook = net["rook"]
+        val campId = camp(net)
+        assertEquals(listOf("f-wren"), rook.view.invites.map { it.hostId })
+        val startedAt = rook.view.invites.single().startedAt
+        assertTrue(net["wren"].camp.leave("f-kit"))
+        wait(2_000)
+        val kit = net["kit"]
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        // Kit invites the friends not in the Camp with the way in, a wake-up and the song; Wren gets its own invite back only.
+        val again = net.signals(CampSignalType.INVITE).filter { it.from == "kit" }
+        assertEquals(setOf("rook", "wren"), again.map { it.to }.toSet())
+        val toRook = again.single { it.to == "rook" }
+        assertTrue(toRook.wake)
+        assertEquals(CampJoin.FREE, (toRook.message as Message.CampSignal).join)
+        assertEquals(1, again.count { it.to == "wren" })
+        // Rook's card is the one for this Camp, now through Kit, as old as the Camp; Kit lists who has an invite.
+        assertEquals(listOf(CampInvite(campId, "f-kit", "kit", lantern, startedAt, CampJoin.FREE)), rook.view.invites)
+        assertEquals(setOf("f-wren", "f-rook"), kit.view.invitedFriends)
+        assertTrue(rook.camp.join(campId))
+        wait(2_000)
+        assertEquals(CampPhase.LISTENING, rook.view.phase)
+        assertEquals("f-kit", rook.view.hostId)
+        assertEquals(listOf("rook"), kit.view.state!!.members.map { it.name })
+    }
+
+    @Test
+    fun `an Ask to join Camp taken over after its host went quiet asks the new host, and an Invite only one invites no one new (cf2)`() = runTest {
+        val net = camped(listOf("kit", "auk"), settings = CampSettings(join = CampJoin.FREE))
+        net["wren"].camp.changeRules(CampSettings(join = CampJoin.ASK))
+        wait(1_000)
+        net["wren"].link.online = false
+        wait(61_000)
+        val kit = net["kit"]
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        val rook = net["rook"]
+        assertEquals(listOf("f-kit"), rook.view.invites.map { it.hostId })
+        assertEquals(CampJoin.ASK, rook.view.invites.single().join)
+        assertTrue("no member is invited again", net.signals(CampSignalType.INVITE).none { it.from == "kit" && it.to == "auk" })
+        assertTrue(rook.camp.join(camp(net)))
+        runCurrent()
+        assertEquals(listOf("rook"), kit.view.knocks.map { it.name })
+        kit.camp.letIn("f-rook", true)
+        wait(2_000)
+        assertEquals(CampPhase.LISTENING, rook.view.phase)
+        // Invite only: the new host invites only its old host back.
+        val closed = camped(listOf("kit"))
+        assertTrue(closed["wren"].camp.leave("f-kit"))
+        wait(2_000)
+        assertEquals(listOf("wren"), closed.signals(CampSignalType.INVITE).filter { it.from == "kit" }.map { it.to })
+    }
+
+    @Test
     fun `the host invites a friend while its Camp runs, in any way in, its view lists who has an invite, and no member can invite (cj1)`() = runTest {
         val net = Net(this, listOf("wren", "kit", "juniper", "moss", "rook"), old = setOf("rook"), v43 = setOf("wren", "kit", "juniper", "moss"))
         val host = net["wren"]

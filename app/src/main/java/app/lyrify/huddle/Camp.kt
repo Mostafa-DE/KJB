@@ -1786,11 +1786,13 @@ class Camp(
     /**
      * The longest present member hosts: on the host's hand-over, or after [HAND_OVER_MS] without a word from it. The Camp
      * goes on from its timeline with the old host's settings, to the members who are this phone's friends; the old host is
-     * invited back.
+     * invited back. An open Camp (Ask to join, Free to join) invites again, with a wake-up, every friend at level 2 not in
+     * it, as [start] does (cf2): their card for it, the one for its id, and a join from a face go to this phone now, not to
+     * the old host, which no longer answers.
      */
     private suspend fun takeOver() {
         val huddle = link.huddle()
-        val oldHost = lock.withLock {
+        val (oldHost, opening) = lock.withLock {
             rollBack()
             val v = _view.value
             val base = v.state ?: return
@@ -1799,6 +1801,7 @@ class Camp(
                 huddle.friends.firstOrNull { it.self != null && it.self == member.self }?.let { Joined(it.id, member.name, member.self, member.state, controls = member.controls) }
             }
             invited = joined.mapTo(HashSet()) { it.friendId } + listOfNotNull(v.hostId)
+            if (base.join != CampJoin.INVITE) opened = huddle.friends.filter { it.level >= Messages.FILE_LEVEL && it.id !in invited }.mapTo(HashSet()) { it.id }
             rules = CampSettings(base.control, base.membersAdd, base.autoSend, base.membersKeep, join = base.join)
             pausedAll = !base.playing
             seq = base.seq
@@ -1806,7 +1809,7 @@ class Camp(
             _view.update { it.copy(phase = CampPhase.HOSTING, hostId = null, hostName = huddle.name, away = null, waiting = false, ownQueue = false) }
             // Its player follows the timeline now, paused only with it (pausedAll): a member's old Pause is over.
             playerPaused = false
-            v.hostId
+            v.hostId to opened
         }
         log("camp: hosting now, ${joined.size} members")
         _said.tryEmit(CampSaid.HostingNow(null))
@@ -1814,6 +1817,7 @@ class Camp(
         val v = _view.value
         val song = v.state?.song ?: return
         oldHost?.let { host -> link.post(host, wake = true) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.INVITE, song = song, startedAt = startedAt) } }
+        opening.forEach { friend -> link.post(friend, wake = true) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.INVITE, song = song, startedAt = startedAt, join = v.state.join) } }
     }
 
     /**
