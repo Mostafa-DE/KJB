@@ -504,9 +504,11 @@
     <string name="camp_not_added">Couldn\'t add it to the Camp</string>
     <string name="camp_not_added_songs">Couldn\'t add them to the Camp</string>
     <plurals name="camp_added_songs">
-        <item quantity="one">%1$d song is in the Camp queue</item>
-        <item quantity="other">%1$d songs are in the Camp queue</item>
+        <item quantity="one">Added %1$d song to the Camp</item>
+        <item quantity="other">Added %1$d songs to the Camp</item>
     </plurals>
+    <!-- A selection's count past what a Camp takes at once, as "12 selected · Camp takes 10". -->
+    <string name="camp_selected_cap">%1$s · Camp takes %2$d</string>
     <string name="camp_add_to_text">Plays for everyone in the Camp</string>
     <plurals name="camp_add_max">
         <item quantity="one">Up to %1$d song at a time</item>

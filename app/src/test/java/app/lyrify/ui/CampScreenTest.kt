@@ -16,6 +16,7 @@ import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
+import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowState
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFiles
@@ -297,6 +298,15 @@ class CampScreenTest {
         assertEquals(R.plurals.camp_add_max, campAddLimit(11, many = true))
         assertEquals(R.plurals.camp_add_max, campAddLimit(11, many = false))
         assertEquals(R.string.camp_add_one, campAddLimit(2, many = false))
+        // The selection's count says what the Camp takes once there are more (the lead's addition): only while it may add.
+        assertNull(campSelectedCap(10, adds = true))
+        assertEquals(Messages.CAMP_ADD_MAX, campSelectedCap(11, adds = true))
+        assertNull(campSelectedCap(11, adds = false))
+        // Who may add at all: the host, a member the host lets add; none out of a Camp.
+        assertTrue(campAdds(host(), null))
+        assertFalse(campAdds(member(), null))
+        assertTrue(campAdds(member(state = state(membersAdd = true)), null))
+        assertFalse(campAdds(CampView(), null))
     }
 
     @Test

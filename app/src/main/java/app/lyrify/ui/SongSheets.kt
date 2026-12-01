@@ -62,7 +62,6 @@ import app.lyrify.books.looksLikeBook
 import app.lyrify.books.readsChaptersFor
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LyricsStatus
-import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.campAddsMany
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -392,7 +391,7 @@ private fun FavouriteRow(on: Boolean, onToggle: () -> Unit) {
 internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDismiss: () -> Unit, onTarget: (AddTarget) -> Unit) {
     val view = rememberCampView()
     val huddle = rememberHuddleState()
-    val camp = (view.phase == CampPhase.HOSTING || view.phase == CampPhase.LISTENING || view.phase == CampPhase.STEPPED_OUT) && CampPick.ADD in campPicks(view, huddle?.self)
+    val camp = campAdds(view, huddle?.self)
     val targets = remember(ui.queues, ui.playlists.playlists, camp) { addTargets(ui.queues, ui.playlists.playlists, camp) }
     val playing = targets.firstNotNullOfOrNull { (it as? AddTarget.AddToQueue)?.playing }
     val paths = remember(songs) { songs.mapTo(HashSet()) { it.path } }

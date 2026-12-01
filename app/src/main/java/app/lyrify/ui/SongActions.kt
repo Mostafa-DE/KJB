@@ -889,11 +889,15 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                 val title = addToTitle(step.songs, ui, library)
                 AddToSheet(step.songs, title, ui, onDismiss = sheets::close) { target ->
                     when (target) {
-                        // Out of the page's scope: the toast comes once the host was asked, the page gone or not.
+                        // Out of the page's scope: the toast comes once the host was asked, the page gone or not; a selection
+                        // ends once they were added, and stays when they were not, to try again.
                         AddTarget.Camp -> {
                             sheets.close()
-                            onActed()
-                            lasting.launch { toasts.show(Toast(addToCamp(camp, step.songs, title, resources), R.drawable.ic_local_fire_department)) }
+                            lasting.launch {
+                                val added = camp.add(step.songs)
+                                if (added) onActed()
+                                toasts.show(Toast(campAddedWords(added, step.songs.size, title, resources), R.drawable.ic_local_fire_department))
+                            }
                         }
                         AddTarget.PlayNext -> done(actions.playNext(step.songs))
                         is AddTarget.AddToQueue -> done(actions.addToEnd(target.playing, step.songs))
@@ -1023,18 +1027,28 @@ private fun addToTitle(songs: List<SongRef>, ui: LibraryUi, library: Library): S
 
 // Selection
 
-/** A page's top bar while it selects songs: Leave selection, "3 selected", and the All checkbox. */
+/**
+ * A page's top bar while it selects songs: Leave selection, "3 selected", and the All checkbox; in a Camp this phone may
+ * add to, past what it takes at once, "12 selected · Camp takes 10" (ma1).
+ */
 @Composable
-fun SelectionTopBar(selection: SongSelection, list: List<Song>, under: Boolean, backdrop: GlassBackdrop?, onChange: (SongSelection) -> Unit) =
-    SelectionTopBar(selection.picked(list).size, selection.allOf(list), under, backdrop, onLeave = { onChange(SongSelection()) }) { onChange(selection.all(list)) }
+fun SelectionTopBar(selection: SongSelection, list: List<Song>, under: Boolean, backdrop: GlassBackdrop?, onChange: (SongSelection) -> Unit) {
+    val count = selection.picked(list).size
+    val cap = campSelectedCap(count, campAdds(rememberCampView(), rememberHuddleState()?.self))
+    SelectionTopBar(count, selection.allOf(list), under, backdrop, cap, onLeave = { onChange(SongSelection()) }) { onChange(selection.all(list)) }
+}
 
-/** A page's top bar while it selects (songs, or queues on Queues): Leave selection, "[count] selected", and the All checkbox, ticked when [all]. */
+/**
+ * A page's top bar while it selects (songs, or queues on Queues): Leave selection, "[count] selected", with what a Camp
+ * takes at once ([cap]) when given, and the All checkbox, ticked when [all].
+ */
 @Composable
-fun SelectionTopBar(count: Int, all: Boolean, under: Boolean, backdrop: GlassBackdrop?, onLeave: () -> Unit, onAll: () -> Unit) {
+fun SelectionTopBar(count: Int, all: Boolean, under: Boolean, backdrop: GlassBackdrop?, cap: Int? = null, onLeave: () -> Unit, onAll: () -> Unit) {
     LyrifyTopBar(
         title = {
+            val selected = pluralStringResource(R.plurals.lib_selected, count, count)
             Text(
-                pluralStringResource(R.plurals.lib_selected, count, count),
+                cap?.let { stringResource(R.string.camp_selected_cap, selected, it) } ?: selected,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },

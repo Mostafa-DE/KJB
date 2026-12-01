@@ -320,19 +320,29 @@ fun campAddLimit(count: Int, many: Boolean): Int? = when {
     else -> null
 }
 
+/**
+ * Whether this phone may add songs to [view]'s Camp now ([self] its own, ma1): it hosts, or listens (or paused just for
+ * itself) in one whose host lets members add or lets it control ([campPicks]).
+ */
+fun campAdds(view: CampView, self: String?): Boolean =
+    (view.phase == CampPhase.HOSTING || view.phase == CampPhase.LISTENING || view.phase == CampPhase.STEPPED_OUT) && CampPick.ADD in campPicks(view, self)
+
+/** What the Camp takes at once, said beside a selection's [count] once it holds more, while this phone [adds] (ma1); else null. */
+fun campSelectedCap(count: Int, adds: Boolean): Int? = Messages.CAMP_ADD_MAX.takeIf { adds && count > it }
+
 /** [limit] ([campAddLimit]) in words, with the most songs or [host]'s name. */
 @Composable
 internal fun campAddLimitWords(limit: Int, host: String): String =
     if (limit == R.plurals.camp_add_max) pluralStringResource(limit, Messages.CAMP_ADD_MAX, Messages.CAMP_ADD_MAX) else stringResource(limit, host)
 
 /**
- * Add to the Camp of [songs] ([Camp.add]) and what its toast says (ma1): [title], the one song's, or how many are in
- * the Camp queue; or that they could not be added.
+ * What the toast says once Add to the Camp of [count] songs went ([added], [Camp.add]) or not (ma1): [title], the one
+ * song's, or how many were added; or that they could not be.
  */
-internal suspend fun addToCamp(camp: Camp, songs: List<SongRef>, title: String, resources: Resources): String = when {
-    !camp.add(songs) -> resources.getString(if (songs.size == 1) R.string.camp_not_added else R.string.camp_not_added_songs)
-    songs.size == 1 -> resources.getString(R.string.camp_added, title)
-    else -> resources.getQuantityString(R.plurals.camp_added_songs, songs.size, songs.size)
+internal fun campAddedWords(added: Boolean, count: Int, title: String, resources: Resources): String = when {
+    !added -> resources.getString(if (count == 1) R.string.camp_not_added else R.string.camp_not_added_songs)
+    count == 1 -> resources.getString(R.string.camp_added, title)
+    else -> resources.getQuantityString(R.plurals.camp_added_songs, count, count)
 }
 
 /** What a song tapped in a Camp can do, besides Cancel. */

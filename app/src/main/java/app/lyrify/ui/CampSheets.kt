@@ -961,7 +961,7 @@ internal fun CampAnswerSheets(view: CampView) {
             onPick = { chosen ->
                 if (chosen == CampPick.ADD) {
                     connection.picked(play = false)
-                    scope.launch { toasts.show(Toast(addToCamp(camp, refs, title, resources), R.drawable.ic_playlist_add)) }
+                    scope.launch { toasts.show(Toast(campAddedWords(camp.add(refs), refs.size, title, resources), R.drawable.ic_playlist_add)) }
                 } else if (chosen == CampPick.JUST_ME) {
                     // Out of the Camp first: the Play after a Pause of one's own would rejoin it.
                     scope.launch {
