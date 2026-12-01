@@ -149,8 +149,10 @@ class HuddleScreenTest {
         val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().substringAfter("fun HuddlePage(").substringBefore("\n}\n")
         assertTrue(row.contains("items(faceOrder(state, friendsNow(state, now)), key = { it.friend.id }) { friend ->"))
         assertTrue(page.contains("val listening = faceOrder(shown, friends.filter { it.playing || it.paused })"))
-        assertFalse(row.contains("sortedWith"))
-        assertFalse(page.contains("Collator"))
+        // Neither sorts again on its own (Grok review 3).
+        assertFalse(row.contains("sortedWith") || row.contains("sortedBy"))
+        assertTrue(page.contains("items(listening, key = { it.friend.id })"))
+        assertFalse(page.contains("Collator") || page.contains("listening.sorted"))
     }
 
     @Test
