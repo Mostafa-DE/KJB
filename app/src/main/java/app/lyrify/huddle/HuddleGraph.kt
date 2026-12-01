@@ -131,6 +131,7 @@ class SharedPlays(private val share: (path: String, at: Long) -> Unit, private v
 object HuddleGraph {
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + logFailures)
     private var huddle: Huddle? = null
+    @Volatile
     private var camp: Camp? = null
     private var files: SongFiles? = null
     private var push: HuddlePush? = null
@@ -153,7 +154,10 @@ object HuddleGraph {
         val socket = HuddleSocket("wss://${BuildConfig.HUDDLE_HOST}/ws", USER_AGENT, scope, log, ticks = SystemClock::elapsedRealtimeNanos)
         context.applicationContext.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
             object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = socket.networkChanged()
+                override fun onAvailable(network: Network) {
+                    socket.networkChanged()
+                    camp?.networkChanged()
+                }
             },
         )
         val history = SqlHuddleLog(StatsGraph.db(context), log = log)

@@ -795,6 +795,9 @@ class CampTest {
         var online = true
         var rttMs = 40L
 
+        /** How far the server's clock answers are off the server's clock the Camp runs on (another server's, one stepped). */
+        var skewMs = 0L
+
         /** How long a post takes to go. */
         var slowMs = 0L
         var ids = 0
@@ -814,7 +817,7 @@ class CampTest {
             reads++
             if (!online) return null
             val sent = ticks()
-            return ClockSample(sent, server() + rttMs / 2.0, sent + rttMs * 1_000_000)
+            return ClockSample(sent, server() + skewMs + rttMs / 2.0, sent + rttMs * 1_000_000)
         }
 
         override fun hold(): Job = Job().also { holds += it }
@@ -1022,7 +1025,7 @@ class CampTest {
     }
 
     @Test
-    fun `a member joins with a JOIN and 8 clock samples, listens once the state and the clock are here, and the host lists them`() = runTest {
+    fun `a member joins with a JOIN and 16 clock samples, listens once the state and the clock are here, and the host lists them`() = runTest {
         val net = Net(this, listOf("wren", "kit"))
         net["wren"].player.now = playing
         net["wren"].camp.start(listOf("f-kit"), CampSettings())
@@ -1043,13 +1046,14 @@ class CampTest {
         assertEquals(listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit")), kit.view.state!!.members)
         assertEquals("wren", kit.view.hostName)
         advanceTimeBy(2_000)
-        assertEquals(8, kit.link.clockReads)
+        // ck1: 16 in the first 2 s (8 before), each narrowing the clock.
+        assertEquals(16, kit.link.clockReads)
         assertEquals(SERVER + currentTime, kit.camp.serverNow())
-        // 3 more every 30 s.
+        // 3 more 30 s on.
         advanceTimeBy(30_000)
         runCurrent()
         advanceTimeBy(600)
-        assertEquals(11, kit.link.clockReads)
+        assertEquals(19, kit.link.clockReads)
         assertTrue(kit.link.holds.single().isActive)
     }
 
@@ -2881,6 +2885,87 @@ class CampTest {
         runCurrent()
         assertEquals(reads.first + 3, net["wren"].link.clockReads)
         assertEquals(reads.second + 3, net["kit"].link.clockReads)
+    }
+
+    /** Kit joins Wren's Camp, its clock read at once; Wren hosts. */
+    private suspend fun TestScope.joined(): Net {
+        val net = Net(this, listOf("wren", "kit"))
+        net["wren"].player.now = playing
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        assertTrue(net["kit"].camp.join(camp(net)))
+        runCurrent()
+        return net
+    }
+
+    @Test
+    fun `once the clock holds steady its rounds of samples come twice as far apart each time, up to every 2 minutes`() = runTest {
+        // ck1: 3 samples every 30 s as long as the Camp lived, the clock steady or not.
+        val kit = joined()["kit"]
+        val joinedAt = currentTime
+        // 16 in the first 2 s; rounds of 3, 125 ms apart, at 32 s, then 60 s, then 120 s after each.
+        advanceTimeBy(32_000 - 1)
+        assertEquals(16, kit.link.clockReads)
+        advanceTimeBy(1_000)
+        assertEquals(19, kit.link.clockReads)
+        val rounds = listOf(60_000L, 120_000L, 120_000L)
+        var roundAt = joinedAt + 32_000 + 375
+        rounds.forEachIndexed { i, gap ->
+            roundAt += gap
+            advanceTimeBy(roundAt - currentTime - 1)
+            assertEquals("before round ${i + 2}", 19 + 3 * i, kit.link.clockReads)
+            advanceTimeBy(1_000)
+            assertEquals("round ${i + 2}", 22 + 3 * i, kit.link.clockReads)
+            roundAt += 375
+        }
+        assertEquals(SERVER + currentTime, kit.camp.serverNow())
+    }
+
+    @Test
+    fun `a network change samples the clock afresh at once, as at a join, and its rounds go back to every 30 s`() = runTest {
+        // ck1 (ss1-spec 3): a phone moved to another network went on with its samples of the one before, every 30 s at best.
+        val kit = joined()["kit"]
+        advanceTimeBy(4 * 60_000)
+        runCurrent()
+        val reads = kit.link.clockReads
+        kit.camp.networkChanged()
+        advanceTimeBy(2_100)
+        assertEquals("16 at once", reads + 16, kit.link.clockReads)
+        // The next round 30 s after them, not 2 minutes after the last.
+        advanceTimeBy(29_800)
+        assertEquals(reads + 16, kit.link.clockReads)
+        advanceTimeBy(500)
+        assertEquals(reads + 19, kit.link.clockReads)
+        // Not live: a network change samples nothing.
+        val left = Net(this, listOf("rook"))["rook"]
+        left.camp.networkChanged()
+        advanceTimeBy(5_000)
+        assertEquals(0, left.link.clockReads)
+    }
+
+    @Test
+    fun `network changes over and over sample the clock at most 100 times in 10 minutes, under the server's 120 a socket`() = runTest {
+        // ck1: the server answers at most 120 clock frames a socket in 10 minutes (huddle-server API.md, Socket limits).
+        val kit = joined()["kit"]
+        repeat(120) {
+            kit.camp.networkChanged()
+            advanceTimeBy(5_000)
+        }
+        assertTrue("${kit.link.clockReads} samples", kit.link.clockReads in 90..100)
+    }
+
+    @Test
+    fun `a sample far off the clock takes a few more at once, and 3 that agree move it`() = runTest {
+        // ck1: a reading doubted ([CampClock.doubted]) waited for the next round, 30 s or more, to be dropped or taken.
+        val kit = joined()["kit"]
+        advanceTimeBy(5_000)
+        runCurrent()
+        val reads = kit.link.clockReads
+        kit.link.skewMs = 500
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals("the round's 3, and 3 more at once from its first, doubted", reads + 6, kit.link.clockReads)
+        assertEquals(SERVER + currentTime + 500, kit.camp.serverNow())
     }
 
     @Test
