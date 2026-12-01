@@ -16,14 +16,17 @@ import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
+import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowState
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
 import app.lyrify.library.SongRef
+import app.lyrify.player.CampPicked
 import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
+import app.lyrify.player.pickedSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -282,6 +285,28 @@ class CampScreenTest {
         assertEquals(listOf(CampPick.JUST_ME), campPicks(member(), null))
         assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), campPicks(member(state = state(membersAdd = true)), null))
         assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), campPicks(member(state = state(control = CampControl.EVERYONE)), null))
+    }
+
+    @Test
+    fun `a selection's Play in a Camp adds every song it picked, up to 10, several only toward a host on 4_3, and a list's tap its one song (ma1)`() {
+        val picked = List(3) { SongRef("/storage/emulated/0/Music/Picked $it.mp3") }
+        assertEquals(picked, campPickSongs(CampPicked(picked, 0, pickedSource("3 songs"))))
+        assertEquals(listOf(picked[1]), campPickSongs(CampPicked(picked, 1, QueueSource(SourceKind.SONGS, "songs", ""))))
+        assertEquals(listOf(picked[2]), campPickSongs(CampPicked(picked, 2, QueueSource(SourceKind.PICKED, "downloads", "Gale"))))
+        assertNull(campAddLimit(1, many = false))
+        assertNull(campAddLimit(10, many = true))
+        assertEquals(R.plurals.camp_add_max, campAddLimit(11, many = true))
+        assertEquals(R.plurals.camp_add_max, campAddLimit(11, many = false))
+        assertEquals(R.string.camp_add_one, campAddLimit(2, many = false))
+        // The selection's count says what the Camp takes once there are more (the lead's addition): only while it may add.
+        assertNull(campSelectedCap(10, adds = true))
+        assertEquals(Messages.CAMP_ADD_MAX, campSelectedCap(11, adds = true))
+        assertNull(campSelectedCap(11, adds = false))
+        // Who may add at all: the host, a member the host lets add; none out of a Camp.
+        assertTrue(campAdds(host(), null))
+        assertFalse(campAdds(member(), null))
+        assertTrue(campAdds(member(state = state(membersAdd = true)), null))
+        assertFalse(campAdds(CampView(), null))
     }
 
     @Test

@@ -584,8 +584,12 @@ class CampTest {
             if (action == CampAction.PLAY) now = at()?.copy(playing = true)
         }
 
-        override fun playNext(song: SongRef) {
-            playedNext += song
+        /** Each Play next as it came: one step each. */
+        val nexts = mutableListOf<List<SongRef>>()
+
+        override fun playNext(songs: List<SongRef>) {
+            playedNext += songs
+            nexts.add(songs)
         }
 
         override fun jump(ahead: Int, positionMs: Long) {
@@ -1117,19 +1121,193 @@ class CampTest {
         val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
         kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), copper.path to CampSong(bell, "h-copper"))
         net["wren"].player.mine = mapOf("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
-        assertTrue(kit.camp.add(tinRoof))
+        assertTrue(kit.camp.add(listOf(tinRoof)))
         runCurrent()
         assertEquals(listOf(SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3")), net["wren"].player.playedNext)
         assertEquals(listOf<CampSaid>(CampSaid.Added("kit", ferry)), net["wren"].said)
         // One the host lacks: it asks Kit for the file, which goes with the Camp's id.
-        assertTrue(kit.camp.add(copper))
+        assertTrue(kit.camp.add(listOf(copper)))
         runCurrent()
         assertEquals("h-copper", (net.signals(CampSignalType.NEED, to = "kit").single().message as Message.CampSignal).hash)
         assertEquals(Triple(copper, listOf("f-wren"), camp(net)), kit.files.sent.single())
         // Members add nothing when the host does not let them.
         val closed = camped(members = listOf("kit"))
         closed["kit"].player.songs = kit.player.songs
-        assertFalse(closed["kit"].camp.add(tinRoof))
+        assertFalse(closed["kit"].camp.add(listOf(tinRoof)))
+    }
+
+    @Test
+    fun `the host adds up to 10 songs at once in the order chosen, in one step and one state, its timeline too (ma1)`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val host = net["wren"]
+        val songs = List(12) { SongRef("/storage/emulated/0/Music/Song $it.mp3") }
+        advanceTimeBy(1_000)
+        val before = net.states("kit").size
+        assertTrue(host.camp.add(songs))
+        advanceTimeBy(1_000)
+        assertEquals(listOf(songs.take(Messages.CAMP_ADD_MAX)), host.player.nexts)
+        assertEquals(before + 1, net.states("kit").size)
+        // A host on a handed-over timeline: after its earlier additions, in their order, in one change; one it cannot read is left out.
+        val handed = camped()
+        handed["wren"].camp.leave(handTo = "f-kit")
+        advanceTimeBy(200)
+        val kit = handed["kit"]
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        val reed = SongRef("/storage/emulated/0/Music/Reed Song.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(lantern, "h-tin"), copper.path to CampSong(bell, "h-copper"), reed.path to CampSong(ferry, "h-reed"))
+        assertTrue(kit.camp.add(listOf(tinRoof)))
+        advanceTimeBy(1_000)
+        val sent = handed.states("auk").size
+        assertTrue(kit.camp.add(listOf(copper, SongRef("/storage/emulated/0/Music/Unread.mp3"), reed)))
+        advanceTimeBy(1_000)
+        assertEquals(listOf("h-tin", "h-copper", "h-reed", "h-bell", "h-ferry"), handed.states("auk").last().next.map { it.hash })
+        assertEquals(listOf("s-kit", "s-kit", "s-kit"), handed.states("auk").last().next.take(3).map { it.by })
+        assertEquals(sent + 1, handed.states("auk").size)
+    }
+
+    @Test
+    fun `a member's songs go in one ADD to a host on 4_3, which puts them in in their order, one it lacks holding back those after it (ma1)`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true), v43 = setOf("wren", "kit"))
+        val host = net["wren"]
+        val kit = net["kit"]
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        val reed = SongRef("/storage/emulated/0/Music/Reed Song.mp3")
+        val gale = SongRef("/storage/emulated/0/Music/Gale.mp3")
+        val moss = SongRef("/storage/emulated/0/Music/Moss Hollow.mp3")
+        kit.player.songs = mapOf(
+            tinRoof.path to CampSong(ferry, "h-tin"),
+            copper.path to CampSong(bell, "h-copper", favourite = true),
+            reed.path to CampSong(lantern, "h-reed"),
+            gale.path to CampSong(bell, "h-gale"),
+            moss.path to CampSong(ferry, "h-moss"),
+        )
+        val hostTin = SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3")
+        val hostReed = SongRef("/storage/emulated/0/Music/Mine/Reed Song.mp3")
+        val hostMoss = SongRef("/storage/emulated/0/Music/Mine/Moss Hollow.mp3")
+        host.player.mine = host.player.mine + mapOf("h-tin" to hostTin, "h-reed" to hostReed, "h-moss" to hostMoss)
+        assertTrue(kit.camp.add(listOf(tinRoof, copper, reed)))
+        runCurrent()
+        val add = net.signals(CampSignalType.ADD, to = "wren").single().message as Message.CampSignal
+        assertEquals(listOf(CampSong(ferry, "h-tin"), CampSong(bell, "h-copper", favourite = true), CampSong(lantern, "h-reed")), add.songs)
+        // Tin Roof goes in at once; Copper Moon is asked of Kit, and Reed Song waits behind it.
+        assertEquals(listOf(listOf(hostTin)), host.player.nexts)
+        assertEquals(listOf("h-copper"), net.signals(CampSignalType.NEED, to = "kit").map { (it.message as Message.CampSignal).hash })
+        assertEquals(Triple(copper, listOf("f-wren"), camp(net)), kit.files.sent.single())
+        val hostCopper = SongRef("/storage/emulated/0/Music/Camp/Copper Moon.mp3")
+        host.files.here["h-copper"] = hostCopper
+        advanceTimeBy(2_000)
+        assertEquals(listOf(listOf(hostTin), listOf(hostCopper, hostReed)), host.player.nexts)
+        assertEquals(listOf<CampSaid>(CampSaid.Added("kit", ferry), CampSaid.Added("kit", bell, more = 1)), host.said)
+        assertEquals(CampSong(bell, "h-copper", "s-kit", true), host.view.addedBy["h-copper"])
+        assertEquals(CampSong(lantern, "h-reed", "s-kit"), host.view.addedBy[hostReed.path])
+        // A file that never comes holds the songs after it back for a while only.
+        assertTrue(kit.camp.add(listOf(gale, moss)))
+        advanceTimeBy(Camp.ADD_ORDER_MS - 2_000)
+        assertEquals(2, host.player.nexts.size)
+        advanceTimeBy(3_000)
+        assertEquals(listOf(hostMoss), host.player.nexts.last())
+    }
+
+    @Test
+    fun `the same song added again while it is on its way still holds back the songs after it, and two members' songs keep the order they came in (ma1, Grok review)`() = runTest {
+        val net = camped(members = listOf("kit", "juniper"), settings = CampSettings(membersAdd = true), v43 = setOf("wren", "kit", "juniper"))
+        val host = net["wren"]
+        val kit = net["kit"]
+        val gale = SongRef("/storage/emulated/0/Music/Gale.mp3")
+        val moss = SongRef("/storage/emulated/0/Music/Moss Hollow.mp3")
+        val reed = SongRef("/storage/emulated/0/Music/Reed Song.mp3")
+        val tide = SongRef("/storage/emulated/0/Music/Tide Glass.mp3")
+        kit.player.songs = mapOf(gale.path to CampSong(bell, "h-gale"), moss.path to CampSong(ferry, "h-moss"), reed.path to CampSong(lantern, "h-reed"))
+        net["juniper"].player.songs = mapOf(tide.path to CampSong(ferry, "h-tide"))
+        val hostMoss = SongRef("/storage/emulated/0/Music/Mine/Moss Hollow.mp3")
+        host.player.mine = host.player.mine + ("h-moss" to hostMoss)
+        assertTrue(kit.camp.add(listOf(gale, moss)))
+        runCurrent()
+        // Gale again, still on its way: Moss Hollow still waits for the first.
+        assertTrue(kit.camp.add(listOf(gale)))
+        runCurrent()
+        advanceTimeBy(2_000)
+        assertTrue(host.player.nexts.isEmpty())
+        val hostGale = SongRef("/storage/emulated/0/Music/Camp/Gale.mp3")
+        host.files.here["h-gale"] = hostGale
+        advanceTimeBy(2_000)
+        assertEquals(listOf(listOf(hostGale, hostMoss, hostGale)), host.player.nexts)
+        // Kit's Reed Song, then Juniper's Tide Glass, both on their way, come in together: in the order they were added.
+        assertTrue(kit.camp.add(listOf(reed)))
+        runCurrent()
+        assertTrue(net["juniper"].camp.add(listOf(tide)))
+        runCurrent()
+        val hostReed = SongRef("/storage/emulated/0/Music/Camp/Reed Song.mp3")
+        val hostTide = SongRef("/storage/emulated/0/Music/Camp/Tide Glass.mp3")
+        host.files.here["h-reed"] = hostReed
+        host.files.here["h-tide"] = hostTide
+        advanceTimeBy(2_000)
+        assertEquals(listOf(listOf(hostReed), listOf(hostTide)), host.player.nexts.drop(1))
+    }
+
+    @Test
+    fun `a host on a handed-over timeline puts members' songs in while its player is gone (ma1, Grok review 2)`() = runTest {
+        val net = camped(settings = CampSettings(membersAdd = true), v43 = setOf("wren", "kit", "auk"))
+        net["wren"].camp.leave(handTo = "f-kit")
+        advanceTimeBy(200)
+        val kit = net["kit"]
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        kit.camp.attach(null)
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        net["auk"].player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        kit.files.here["h-tin"] = SongRef("/storage/emulated/0/Music/Camp/Tin Roof.mp3")
+        assertTrue(net["auk"].camp.add(listOf(tinRoof)))
+        advanceTimeBy(2_000)
+        assertEquals("h-tin", net.states("auk").last().next.first().hash)
+    }
+
+    @Test
+    fun `toward a host on 4_2 a member adds one song at a time, as before (ma1)`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
+        val kit = net["kit"]
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), copper.path to CampSong(bell, "h-copper"))
+        assertFalse(campAddsMany(kit.view, kit.state))
+        assertTrue(campAddsMany(net["wren"].view, net["wren"].state))
+        assertFalse(kit.camp.add(listOf(tinRoof, copper)))
+        runCurrent()
+        assertTrue(net.signals(CampSignalType.ADD).isEmpty())
+        assertTrue(kit.camp.add(listOf(tinRoof)))
+        runCurrent()
+        val add = net.signals(CampSignalType.ADD, to = "wren").single().message as Message.CampSignal
+        assertEquals(Triple(ferry, "h-tin", emptyList<CampSong>()), Triple(add.song, add.hash, add.songs))
+        val newer = camped(members = listOf("kit"), v43 = setOf("wren"))
+        assertTrue(campAddsMany(newer["kit"].view, newer["kit"].state))
+    }
+
+    @Test
+    fun `the host takes the first 10 of a longer list, all or none as its rules say, each its sender's, and a member sends 10 at most (ma1)`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true), v43 = setOf("wren", "kit"))
+        val host = net["wren"]
+        val songs = List(12) { CampSong(ferry.copy(title = "Song $it"), "h-$it", by = "s-wren") }
+        host.player.mine = host.player.mine + songs.associate { it.hash to SongRef("/storage/emulated/0/Music/Mine/Song ${it.hash}.mp3") }
+        val kitFriend = host.state.friends.first { it.id == "f-kit" }
+        host.camp.received(kitFriend, Message.CampSignal("m-add", 1, camp(net), CampSignalType.ADD, songs = songs))
+        runCurrent()
+        assertEquals(listOf(songs.take(10).map { host.player.mine.getValue(it.hash) }), host.player.nexts)
+        assertEquals(songs.take(10).map { it.copy(by = "s-kit") }, songs.take(10).map { host.view.addedBy.getValue(it.hash) })
+        // A Camp whose members do not add: none of them goes in, and none is asked for.
+        val closed = camped(members = listOf("kit"), v43 = setOf("wren", "kit"))
+        closed["wren"].camp.received(closed["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-add", 1, camp(closed), CampSignalType.ADD, songs = songs))
+        runCurrent()
+        advanceTimeBy(2_000)
+        assertTrue(closed["wren"].player.nexts.isEmpty())
+        assertTrue(closed.signals(CampSignalType.NEED, to = "kit").isEmpty())
+        // A member's own add of 12 sends the first 10.
+        val kit = net["kit"]
+        val refs = List(12) { SongRef("/storage/emulated/0/Music/Kit $it.mp3") }
+        kit.player.songs = refs.withIndex().associate { (i, ref) -> ref.path to CampSong(bell.copy(title = "Kit $i"), "h-kit-$i") }
+        assertTrue(kit.camp.add(refs))
+        runCurrent()
+        assertEquals((0 until 10).map { "h-kit-$it" }, (net.signals(CampSignalType.ADD, to = "wren").single().message as Message.CampSignal).songs.map { it.hash })
     }
 
     @Test
@@ -1381,8 +1559,8 @@ class CampTest {
         val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
         val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
         kit.player.songs = mapOf(tinRoof.path to CampSong(lantern, "h-tin"), copper.path to CampSong(lantern, "h-copper"))
-        assertTrue(kit.camp.add(tinRoof))
-        assertTrue(kit.camp.add(copper))
+        assertTrue(kit.camp.add(listOf(tinRoof)))
+        assertTrue(kit.camp.add(listOf(copper)))
         advanceTimeBy(200)
         assertEquals(listOf("h-tin", "h-copper", "h-ferry"), net.states("auk").last().next.map { it.hash })
     }
@@ -1533,7 +1711,7 @@ class CampTest {
         assertTrue("the host's paused player is left alone", host.player.controls.isEmpty())
         val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
         host.player.songs = mapOf(tinRoof.path to CampSong(lantern, "h-tin"))
-        assertTrue(host.camp.add(tinRoof))
+        assertTrue(host.camp.add(listOf(tinRoof)))
         advanceTimeBy(200)
         assertEquals(listOf("h-tin", "h-ferry"), net.states("kit").last().next.map { it.hash })
         assertTrue(host.player.playedNext.isEmpty())
@@ -1638,7 +1816,7 @@ class CampTest {
         val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
         kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
         net["wren"].player.mine = mapOf("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
-        assertTrue(kit.camp.add(tinRoof))
+        assertTrue(kit.camp.add(listOf(tinRoof)))
         runCurrent()
         // By the song's hash and by the host's own copy (its own queue's rows), whatever tags the member's copy has: Kit's.
         val added = CampSong(ferry, "h-tin", by = "s-kit")
@@ -1669,7 +1847,7 @@ class CampTest {
         val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
         kit.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin", favourite = true))
         host.player.mine = host.player.mine + ("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
-        assertTrue(kit.camp.add(tinRoof))
+        assertTrue(kit.camp.add(listOf(tinRoof)))
         runCurrent()
         assertTrue((net.signals(CampSignalType.ADD, to = "wren").single().message as Message.CampSignal).favourite)
         host.player.now = host.player.now!!.copy(next = listOf(CampSong(tin, "h-tin")) + host.player.now!!.next)
@@ -1701,19 +1879,19 @@ class CampTest {
         )
         host.player.mine = host.player.mine + ("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3")) + ("h-copper" to SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3"))
         // Kit adds Paper Lantern, playing on the host: Play next leaves it where it is, so it stays the host's.
-        assertTrue(kit.camp.add(lanternTheirs))
+        assertTrue(kit.camp.add(listOf(lanternTheirs)))
         runCurrent()
         val lanternState = sent(playing)
         assertEquals("s-wren" to false, lanternState.by to lanternState.favourite)
         // Tin Roof, Kit's, plays, then the song after it; back to it with Previous, it is still Kit's.
-        assertTrue(kit.camp.add(tinRoof))
+        assertTrue(kit.camp.add(listOf(tinRoof)))
         runCurrent()
         assertEquals(CampSong(tin, "h-tin", "s-kit", true), sent(playing.copy(next = listOf(CampSong(tin, "h-tin")) + playing.next)).next.first())
         sent(CampNow(tin, "h-tin", 0, true, playing.next))
         sent(CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry"))))
         assertEquals("s-kit", sent(CampNow(tin, "h-tin", 0, true, playing.next)).by)
         // Copper Moon, Kit's, taken out before it played, then added by the host itself: the host's.
-        assertTrue(kit.camp.add(copper))
+        assertTrue(kit.camp.add(listOf(copper)))
         runCurrent()
         assertEquals("s-kit", sent(CampNow(tin, "h-tin", 0, true, listOf(CampSong(ferry, "h-copper")) + playing.next)).next.first().by)
         sent(CampNow(tin, "h-tin", 0, true, playing.next))
@@ -1728,7 +1906,7 @@ class CampTest {
         val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
         val hostCopper = SongRef("/storage/emulated/0/Music/Camp/Copper Moon.mp3")
         net["kit"].player.songs = mapOf(copper.path to CampSong(ferry, "h-copper", favourite = true))
-        assertTrue(net["kit"].camp.add(copper))
+        assertTrue(net["kit"].camp.add(listOf(copper)))
         runCurrent()
         assertTrue(host.player.playedNext.isEmpty())
         // The file Kit sent arrives: Play next, and the host's state names Kit with their heart.
@@ -1749,7 +1927,7 @@ class CampTest {
         val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
         kit.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin", favourite = true))
         net["wren"].player.mine = net["wren"].player.mine + ("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
-        assertTrue(kit.camp.add(tinRoof))
+        assertTrue(kit.camp.add(listOf(tinRoof)))
         runCurrent()
         net["wren"].player.now = playing.copy(next = listOf(CampSong(tin, "h-tin")) + playing.next)
         net["wren"].camp.changed()
@@ -1771,8 +1949,8 @@ class CampTest {
         kit.player.songs = mapOf(tinRoof.path to CampSong(lantern, "h-tin", favourite = true))
         net["juniper"].player.songs = mapOf(copper.path to CampSong(ferry, "h-copper", favourite = true))
         kit.player.mine = kit.player.mine + ("h-copper" to SongRef("/storage/emulated/0/Music/Copper Moon.mp3"))
-        assertTrue(kit.camp.add(tinRoof))
-        assertTrue(net["juniper"].camp.add(copper))
+        assertTrue(kit.camp.add(listOf(tinRoof)))
+        assertTrue(net["juniper"].camp.add(listOf(copper)))
         advanceTimeBy(200)
         assertEquals(
             listOf(CampSong(lantern, "h-tin", "s-kit", true), CampSong(ferry, "h-copper", "s-juniper", true), CampSong(bell, "h-bell", "s-wren"), CampSong(ferry, "h-ferry", "s-wren")),
@@ -2804,8 +2982,8 @@ class CampTest {
         net["moss"].camp.control(CampAction.NEXT)
         advanceTimeBy(200)
         assertEquals(listOf(CampAction.NEXT to null), host.player.controls)
-        assertTrue(net["kit"].camp.add(tinRoof))
-        assertFalse(net["moss"].camp.add(tinRoof))
+        assertTrue(net["kit"].camp.add(listOf(tinRoof)))
+        assertFalse(net["moss"].camp.add(listOf(tinRoof)))
         runCurrent()
         assertEquals(listOf(SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3")), host.player.playedNext)
         // Taken back: Kit asks like the others; a control sent before its state came is not taken either.

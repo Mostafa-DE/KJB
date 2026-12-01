@@ -62,12 +62,14 @@ import app.lyrify.books.looksLikeBook
 import app.lyrify.books.readsChaptersFor
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LyricsStatus
+import app.lyrify.huddle.campAddsMany
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUi
 import app.lyrify.tones.SavedTone
 import app.lyrify.tones.ToneFiles
 import app.lyrify.tones.TonePlayer
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 // The song sheet, Add to, Song info, the selection's More and their dialogs; [SongSheetsHost] opens them.
@@ -379,13 +381,18 @@ private fun FavouriteRow(on: Boolean, onToggle: () -> Unit) {
 }
 
 /**
- * Add to, the one door for one song or many. Queues first: the queue playing by name, with Play next and Add to end
- * (without one, Play next and Add to queue), then the other queues and New queue; then Favourites, then the
- * user's playlists and New playlist. A place that already holds every song is ticked.
+ * Add to, the one door for one song or many. In a Camp this phone may add to, Add to the Camp first (ma1), all the songs
+ * at once, or why it cannot take them (more than 10, several toward a host on 4.2: a tap says so, the songs stay
+ * picked). Then queues: the queue playing by name, with Play next and Add to end (without one, Play next and Add to
+ * queue), then the other queues and New queue; then Favourites, then the user's playlists and New playlist. A place that
+ * already holds every song is ticked.
  */
 @Composable
 internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDismiss: () -> Unit, onTarget: (AddTarget) -> Unit) {
-    val targets = remember(ui.queues, ui.playlists.playlists) { addTargets(ui.queues, ui.playlists.playlists) }
+    val view = rememberCampView()
+    val huddle = rememberHuddleState()
+    val camp = campAdds(view, huddle?.self)
+    val targets = remember(ui.queues, ui.playlists.playlists, camp) { addTargets(ui.queues, ui.playlists.playlists, camp) }
     val playing = targets.firstNotNullOfOrNull { (it as? AddTarget.AddToQueue)?.playing }
     val paths = remember(songs) { songs.mapTo(HashSet()) { it.path } }
     val colors = MaterialTheme.colorScheme
@@ -394,6 +401,19 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
         Column(Modifier.padding(horizontal = 8.dp)) {
             Text(stringResource(R.string.lib_add_to_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             Text(title, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (AddTarget.Camp in targets) {
+            // Huddle not read yet: Camp.add itself refuses several toward a host on 4.2.
+            val limit = campAddLimit(songs.size, huddle?.let { campAddsMany(view, it) } ?: true)?.let { campAddLimitWords(it, view.hostName.orEmpty()) }
+            val toasts = LocalToasts.current
+            val scope = rememberCoroutineScope()
+            NavRow(
+                title = stringResource(R.string.camp_add),
+                sub = limit ?: stringResource(R.string.camp_add_to_text),
+                modifier = Modifier.padding(top = 12.dp),
+                lead = { Tile(R.drawable.ic_local_fire_department, brand.highlightContainer, brand.highlight) },
+                trailing = null,
+            ) { if (limit == null) onTarget(AddTarget.Camp) else scope.launch { toasts.show(Toast(limit, R.drawable.ic_info)) } }
         }
         SectionTitle(stringResource(R.string.lib_queues), Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp))
         playing?.let { queue ->
@@ -416,7 +436,7 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
         var heading: Int? = R.string.lib_queues
         targets.forEach { target ->
             val section = when (target) {
-                AddTarget.PlayNext, is AddTarget.AddToQueue -> null
+                AddTarget.Camp, AddTarget.PlayNext, is AddTarget.AddToQueue -> null
                 is AddTarget.Queue, AddTarget.NewQueue -> R.string.lib_queues
                 AddTarget.Favourites -> R.string.lib_favourites
                 is AddTarget.ToPlaylist, AddTarget.NewPlaylist -> R.string.lib_your_playlists
@@ -426,7 +446,7 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
                 SectionTitle(stringResource(section), Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp))
             }
             when (target) {
-                AddTarget.PlayNext, is AddTarget.AddToQueue -> Unit
+                AddTarget.Camp, AddTarget.PlayNext, is AddTarget.AddToQueue -> Unit
                 is AddTarget.Queue -> NavRow(
                     title = target.queue.name,
                     sub = pluralStringResource(R.plurals.lib_songs, target.queue.songs, target.queue.songs),

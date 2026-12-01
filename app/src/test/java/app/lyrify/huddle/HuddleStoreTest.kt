@@ -3,6 +3,9 @@ package app.lyrify.huddle
 import app.lyrify.backup.ZipLimits
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -328,6 +331,51 @@ class HuddleStoreTest {
         assertEquals(listOf("m13"), history.received(2, 5)!!.map { it.id })
         assertEquals(listOf("m10", "m12", "m9", "m13", "m11"), history.cards(0, 10)!!.map { it.id })
         assertTrue(history.received(5, 5)!!.isEmpty())
+    }
+
+    @Test
+    fun `a Camp's song file card is in no list either way, one kept by an older KJB too, and the same song sent with Send is`() = runBlocking {
+        val file = SongFile("audio-mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 8_400_000, 9, 1_700_259_200_000, key = "k".repeat(43), token = "t".repeat(43))
+        val sent = Card(CardKind.SONG, listOf(lantern), file = file)
+        val camp = sent.copy(file = file.copy(campId = "Y2FtcC1vbmUtMTIzNDU2Nw"))
+        val history = history(listOf(Received("m20", "f1", 5_000, camp), Sent("m21", "f1", 5_100, camp), Received("m22", "f1", 4_900, sent), Sent("m23", "f2", 5_300, camp)))
+        // As KJB 4.2.0 kept a member's Camp song in its history, before this KJB: the card's JSON as that version wrote it.
+        val older = """{"k":"song","s":[{"t":"Brass Bell","a":"Kit Calloway","l":"Harbour Glass","d":187500}],"f":{"h":"audio-mp3:${"b2".repeat(32)}","x":"mp3",""" +
+            """"g":"Zm9vYmFyYmF6cXV4MTIzNA","o":"kjb-huddle.up.railway.app","z":8400000,"b":9,"e":1700259200000,"k":"${"k".repeat(43)}","w":"${"t".repeat(43)}","c":"Y2FtcC1vbmUtMTIzNDU2Nw"}}"""
+        history.db.update("INSERT INTO huddle_cards (id, friend, sent, at, card) VALUES ('m24', 'f2', 0, 5400, ?)", older)
+        assertEquals("the older row reads as a Camp's card", "Y2FtcC1vbmUtMTIzNDU2Nw", history.card("m24")?.card?.file?.campId)
+        assertEquals(listOf("m22"), history.thread("f1", 0, 10)!!.map { it.id })
+        assertEquals("a page counts only what shows", listOf("m22"), history.thread("f1", 0, 1)!!.map { it.id })
+        assertTrue(history.thread("f2", 0, 10)!!.isEmpty())
+        assertEquals(listOf("m22"), history.received(0, 10)!!.map { it.id })
+        assertEquals(listOf("m22"), history.received(0, 1)!!.map { it.id })
+        assertEquals("nor in Insights' cards and a backup's", listOf("m22"), history.cards(0, 10)!!.map { it.id })
+    }
+
+    @Test
+    fun `a card sent with Send, with every field a card holds and the Camp key's text in each, names no Camp and shows in every list`() = runBlocking {
+        // The history keeps only the card ([keptCardArgs], Messages.cardJson; a message's lyrics and cover never): every
+        // field it can hold, each text with the very text the Camp filter looks for, quotes and backslashes too.
+        val odd = "Kit \"c\":\\\"c\": c"
+        val file = SongFile("audio-mp3:" + "c3".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 8_400_000, 9, 1_700_259_200_000, key = "c".repeat(43), token = "c".repeat(43))
+        val song = Card(CardKind.SONG, listOf(CardSong(odd, odd, odd, 201_000)), name = odd, note = odd, file = file)
+        val playlist = Card(CardKind.PLAYLIST, listOf(CardSong("c", "c", "c", 0), lantern), name = "c", note = "c")
+        fun keys(json: JsonElement): List<String> = when (json) {
+            is JsonObject -> json.keys.toList() + json.values.flatMap(::keys)
+            is JsonArray -> json.flatMap(::keys)
+            else -> emptyList()
+        }
+        for (card in listOf(song, playlist)) {
+            val json = Messages.cardJson(card)
+            assertFalse("no key c but a Camp's: ${keys(json)}", "c" in keys(json))
+            assertFalse(json.toString().contains("\"c\":"))
+        }
+        assertTrue("a Camp's card is the one that names it", "c" in keys(Messages.cardJson(song.copy(file = file.copy(campId = "Y2FtcC1vbmUtMTIzNDU2Nw")))))
+        val history = history(listOf(Received("m30", "f1", 6_000, song), Sent("m31", "f1", 6_100, playlist)))
+        assertEquals(listOf("m31", "m30"), history.thread("f1", 0, 10)!!.map { it.id })
+        assertEquals(listOf("m30"), history.received(0, 10)!!.map { it.id })
+        assertEquals(listOf("m31", "m30"), history.cards(0, 10)!!.map { it.id })
+        assertEquals(song, history.card("m30")?.card)
     }
 
     @Test

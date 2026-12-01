@@ -232,6 +232,8 @@ fun CollectionActions.act(row: CollectionRow) = when (row) {
 
 /** One place in the Add to sheet, in the order they show. */
 sealed interface AddTarget {
+    data object Camp : AddTarget
+
     data object PlayNext : AddTarget
 
     /** "Add to end" of the queue [playing]; with none playing, "Add to queue" makes one of the songs. */
@@ -251,11 +253,12 @@ sealed interface AddTarget {
 /**
  * The Add to sheet's places, the queues first: the queue playing, by name, with Play next and Add to end (without one
  * they make a queue of the songs), then the other queues in [queues]' order (the Queues page's) and New queue, then
- * Favourites, then the user's [playlists] by name and New playlist.
+ * Favourites, then the user's [playlists] by name and New playlist. In a Camp this phone may add to ([camp]), the Camp
+ * queue before them all (ma1).
  */
-fun addTargets(queues: List<QueueTarget>, playlists: List<Playlist>): List<AddTarget> {
+fun addTargets(queues: List<QueueTarget>, playlists: List<Playlist>, camp: Boolean = false): List<AddTarget> {
     val collator = Collator.getInstance()
-    return listOf(AddTarget.PlayNext, AddTarget.AddToQueue(queues.firstOrNull { it.playing })) +
+    return listOfNotNull(AddTarget.Camp.takeIf { camp }, AddTarget.PlayNext, AddTarget.AddToQueue(queues.firstOrNull { it.playing })) +
         queues.filterNot { it.playing }.map(AddTarget::Queue) +
         listOf(AddTarget.NewQueue, AddTarget.Favourites) +
         playlists.sortedWith(compareBy(collator) { it.name }).map(AddTarget::ToPlaylist) +
@@ -881,15 +884,29 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                     hold(step.song, never, step.place)
                 }
             }
-            is OpenSheet.AddTo -> AddToSheet(step.songs, addToTitle(step.songs, ui, library), ui, onDismiss = sheets::close) { target ->
-                when (target) {
-                    AddTarget.PlayNext -> done(actions.playNext(step.songs))
-                    is AddTarget.AddToQueue -> done(actions.addToEnd(target.playing, step.songs))
-                    is AddTarget.Queue -> done(actions.addToQueue(target.queue, step.songs))
-                    AddTarget.NewQueue -> sheets.show(OpenSheet.NewQueue(step.songs, step.source, step.name))
-                    AddTarget.Favourites -> doneLater { actions.favourite(step.songs, ui.playlists.favouriteSongs) }
-                    is AddTarget.ToPlaylist -> doneLater { actions.addToPlaylist(target.playlist, step.songs) }
-                    AddTarget.NewPlaylist -> sheets.show(OpenSheet.NewPlaylist(step.songs))
+            is OpenSheet.AddTo -> {
+                val camp = rememberCamp()
+                val title = addToTitle(step.songs, ui, library)
+                AddToSheet(step.songs, title, ui, onDismiss = sheets::close) { target ->
+                    when (target) {
+                        // Out of the page's scope: the toast comes once the host was asked, the page gone or not; a selection
+                        // ends once they were added, and stays when they were not, to try again.
+                        AddTarget.Camp -> {
+                            sheets.close()
+                            lasting.launch {
+                                val added = camp.add(step.songs)
+                                if (added) onActed()
+                                toasts.show(Toast(campAddedWords(added, step.songs.size, title, resources), R.drawable.ic_local_fire_department))
+                            }
+                        }
+                        AddTarget.PlayNext -> done(actions.playNext(step.songs))
+                        is AddTarget.AddToQueue -> done(actions.addToEnd(target.playing, step.songs))
+                        is AddTarget.Queue -> done(actions.addToQueue(target.queue, step.songs))
+                        AddTarget.NewQueue -> sheets.show(OpenSheet.NewQueue(step.songs, step.source, step.name))
+                        AddTarget.Favourites -> doneLater { actions.favourite(step.songs, ui.playlists.favouriteSongs) }
+                        is AddTarget.ToPlaylist -> doneLater { actions.addToPlaylist(target.playlist, step.songs) }
+                        AddTarget.NewPlaylist -> sheets.show(OpenSheet.NewPlaylist(step.songs))
+                    }
                 }
             }
             is OpenSheet.Lyrics -> {
@@ -1010,22 +1027,30 @@ private fun addToTitle(songs: List<SongRef>, ui: LibraryUi, library: Library): S
 
 // Selection
 
-/** A page's top bar while it selects songs: Leave selection, "3 selected", and the All checkbox. */
+/**
+ * A page's top bar while it selects songs: Leave selection, "3 selected", and the All checkbox; in a Camp this phone may
+ * add to, past what it takes at once, "Camp takes 10" under "12 selected" (ma1).
+ */
 @Composable
-fun SelectionTopBar(selection: SongSelection, list: List<Song>, under: Boolean, backdrop: GlassBackdrop?, onChange: (SongSelection) -> Unit) =
-    SelectionTopBar(selection.picked(list).size, selection.allOf(list), under, backdrop, onLeave = { onChange(SongSelection()) }) { onChange(selection.all(list)) }
+fun SelectionTopBar(selection: SongSelection, list: List<Song>, under: Boolean, backdrop: GlassBackdrop?, onChange: (SongSelection) -> Unit) {
+    val count = selection.picked(list).size
+    val cap = campSelectedCap(count, campAdds(rememberCampView(), rememberHuddleState()?.self))
+    SelectionTopBar(count, selection.allOf(list), under, backdrop, cap, onLeave = { onChange(SongSelection()) }) { onChange(selection.all(list)) }
+}
 
-/** A page's top bar while it selects (songs, or queues on Queues): Leave selection, "[count] selected", and the All checkbox, ticked when [all]. */
+/**
+ * A page's top bar while it selects (songs, or queues on Queues): Leave selection, "[count] selected", with what a Camp
+ * takes at once ([cap]) when given, and the All checkbox, ticked when [all].
+ */
 @Composable
-fun SelectionTopBar(count: Int, all: Boolean, under: Boolean, backdrop: GlassBackdrop?, onLeave: () -> Unit, onAll: () -> Unit) {
+fun SelectionTopBar(count: Int, all: Boolean, under: Boolean, backdrop: GlassBackdrop?, cap: Int? = null, onLeave: () -> Unit, onAll: () -> Unit) {
     LyrifyTopBar(
         title = {
-            Text(
-                pluralStringResource(R.plurals.lib_selected, count, count),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
+            // What a Camp takes at once on a line of its own, so the count is never cut to show it.
+            Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                Text(pluralStringResource(R.plurals.lib_selected, count, count), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                cap?.let { Text(stringResource(R.string.camp_selected_cap, it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
         },
         under = under,
         backdrop = backdrop,

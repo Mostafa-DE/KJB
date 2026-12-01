@@ -272,8 +272,8 @@ class CampPart : ServicePart, CampPlayer {
         }
     }
 
-    override fun playNext(song: SongRef) {
-        scope?.launch { PlayerGraph.connection(service).playNext(listOf(song)) }
+    override fun playNext(songs: List<SongRef>) {
+        scope?.launch { PlayerGraph.connection(service).playNext(songs) }
     }
 
     override fun jump(ahead: Int, positionMs: Long) {
