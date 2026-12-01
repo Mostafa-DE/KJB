@@ -1047,7 +1047,7 @@ fun SelectionTopBar(count: Int, all: Boolean, under: Boolean, backdrop: GlassBac
     LyrifyTopBar(
         title = {
             // What a Camp takes at once on a line of its own, so the count is never cut to show it.
-            Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+            Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
                 Text(pluralStringResource(R.plurals.lib_selected, count, count), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 cap?.let { Text(stringResource(R.string.camp_selected_cap, it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }

@@ -1248,6 +1248,22 @@ class CampTest {
     }
 
     @Test
+    fun `a host on a handed-over timeline puts members' songs in while its player is gone (ma1, Grok review 2)`() = runTest {
+        val net = camped(settings = CampSettings(membersAdd = true), v43 = setOf("wren", "kit", "auk"))
+        net["wren"].camp.leave(handTo = "f-kit")
+        advanceTimeBy(200)
+        val kit = net["kit"]
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        kit.camp.attach(null)
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        net["auk"].player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        kit.files.here["h-tin"] = SongRef("/storage/emulated/0/Music/Camp/Tin Roof.mp3")
+        assertTrue(net["auk"].camp.add(listOf(tinRoof)))
+        advanceTimeBy(2_000)
+        assertEquals("h-tin", net.states("auk").last().next.first().hash)
+    }
+
+    @Test
     fun `toward a host on 4_2 a member adds one song at a time, as before (ma1)`() = runTest {
         val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
         val kit = net["kit"]

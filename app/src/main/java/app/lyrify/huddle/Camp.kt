@@ -698,6 +698,9 @@ class Camp(
     /** Held from a state's read of the player to its seq ([sendState]): a read made first never takes the higher seq. */
     private val sending = Mutex()
 
+    /** The members' additions go in one call at a time ([placeAdds]), so a later one never overtakes an earlier. */
+    private val placing = Mutex()
+
     /** When (ms) a member last heard its host, or joined; when a host last sent its state. */
     private var lastHeard = 0L
     private var joinedAt = 0L
@@ -1659,12 +1662,13 @@ class Camp(
     }
 
     /**
-     * The members' additions whose songs are here go in while this phone hosts with its player, in the order they came,
-     * each run of one member's in one step: one still on its way holds back the songs of its ADD after it for
-     * [ADD_ORDER_MS] at most, as its file may never come.
+     * The members' additions whose songs are here go in while this phone hosts, in the order they came, each run of one
+     * member's in one step, one call at a time ([placing]): one still on its way holds back the songs of its ADD after it
+     * for [ADD_ORDER_MS] at most, as its file may never come (it goes in once it is here, after them). While the host's
+     * own queue leads, they wait for its player (back once its service is), which they go into.
      */
-    private suspend fun placeAdds() {
-        if (_view.value.phase != CampPhase.HOSTING || player == null) return
+    private suspend fun placeAdds() = placing.withLock {
+        if (_view.value.phase != CampPhase.HOSTING || player == null && _view.value.ownQueue) return@withLock
         val now = nowMs()
         val ready = lock.withLock {
             val held = HashSet<Addition>()
