@@ -464,14 +464,21 @@ object PlaysSchema {
     /** One card by its message id. */
     const val CARD: String = "$CARD_COLUMNS WHERE id = ?"
 
+    /**
+     * Not a Camp's song file (sc1, user 2026-12-01): a song a Camp moved to a member so it plays in sync, which no friend
+     * sent with Send. Only such a card's file names its Camp (`"c"`, Messages' CAMP_ID_KEY: the one key `c` a card's JSON
+     * has), and every KJB since Camps (4.2) names it, so the rows kept before this hide too. Its row stays, as kept.
+     */
+    private const val NOT_CAMP: String = "instr(card, '\"c\":') = 0"
+
     /** A friend's cards, both ways, the newest first: a page, by how many and from which. */
-    const val THREAD: String = "$CARD_COLUMNS WHERE friend = ? ORDER BY at DESC, id DESC LIMIT CAST(? AS INTEGER) OFFSET CAST(? AS INTEGER)"
+    const val THREAD: String = "$CARD_COLUMNS WHERE friend = ? AND $NOT_CAMP ORDER BY at DESC, id DESC LIMIT CAST(? AS INTEGER) OFFSET CAST(? AS INTEGER)"
 
     /** The cards friends sent, the newest first: a page. */
-    const val RECEIVED: String = "$CARD_COLUMNS WHERE sent = 0 ORDER BY at DESC, id DESC LIMIT CAST(? AS INTEGER) OFFSET CAST(? AS INTEGER)"
+    const val RECEIVED: String = "$CARD_COLUMNS WHERE sent = 0 AND $NOT_CAMP ORDER BY at DESC, id DESC LIMIT CAST(? AS INTEGER) OFFSET CAST(? AS INTEGER)"
 
-    /** Every card, both ways, the newest first: a page (a backup). */
-    const val CARDS: String = "$CARD_COLUMNS ORDER BY at DESC, id DESC LIMIT CAST(? AS INTEGER) OFFSET CAST(? AS INTEGER)"
+    /** Every card, both ways, the newest first: a page (a backup, Insights' You and your friends). */
+    const val CARDS: String = "$CARD_COLUMNS WHERE $NOT_CAMP ORDER BY at DESC, id DESC LIMIT CAST(? AS INTEGER) OFFSET CAST(? AS INTEGER)"
 
     private const val FRIEND_PLAY_COLUMNS: String = "SELECT friend, at, title, artist, album, duration_ms, favourite FROM friend_plays"
 

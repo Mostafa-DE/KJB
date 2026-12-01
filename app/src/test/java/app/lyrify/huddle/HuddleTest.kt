@@ -2479,6 +2479,28 @@ class HuddleTest {
     }
 
     @Test
+    fun `a Camp's song file is in neither phone's You and name nor Sent to you, still handed on, and the same song sent with Send is`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val handed = ArrayList<Message>()
+        wren.plug { _, message -> handed += message }
+        val file = SongFile("audio-mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", host, 8_400_000, 9, now + 3 * 86_400_000L, key = "k".repeat(43), token = "t".repeat(43))
+        val camp = Card(CardKind.SONG, listOf(lantern), file = file.copy(campId = campId))
+        val sent = Card(CardKind.SONG, listOf(lantern), file = file)
+        juniper.send(wrenOnJuniper.id, camp)
+        advanceTimeBy(1)
+        juniper.send(wrenOnJuniper.id, sent)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        wren.sync()
+        assertEquals(listOf(sent), wren.thread(juniperOnWren.id, 0, 10).map { it.card })
+        assertEquals(listOf(sent), wren.cards().map { it.card })
+        assertEquals(listOf(sent), wren.inbox.first().map { it.card })
+        assertEquals("the host's own side too", listOf(sent), juniper.thread(wrenOnJuniper.id, 0, 10).map { it.card })
+        assertEquals("the Camp still gets its song", listOf(camp, sent), handed.map { (it as Message.Share).card })
+    }
+
+    @Test
     fun `a friend's wake-up address and level come in their profile, a card wakes their phone with it, and one gone is forgotten until their next profile`() = runTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, juniperState) = phone("Juniper")
