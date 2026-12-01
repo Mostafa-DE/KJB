@@ -1,5 +1,6 @@
 package app.lyrify.huddle
 
+import app.lyrify.audio.Ramp
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.CampSettings
@@ -18,7 +19,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.SecureRandom
+import java.util.EnumMap
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
@@ -64,7 +67,7 @@ fun Message.CampState.rebased(serverNow: Long): Message.CampState {
 class CampClock {
     private val samples = ArrayDeque<ClockSample>()
 
-    /** The server's clock ahead of the phone's monotonic one, in ms; null before a sample. */
+    /** The server's clock ahead of the phone's clock the samples were taken on, in ms; null before a sample. */
     val offsetMs: Long?
         @Synchronized get() = best()?.let { (it.serverMs - (it.sentNanos / 2 + it.backNanos / 2) / NANOS.toDouble()).roundToLong() }
 
@@ -76,6 +79,9 @@ class CampClock {
 
     val ready: Boolean @Synchronized get() = samples.isNotEmpty()
 
+    /** Good enough to follow by: [SETTLED_SAMPLES] samples, or one of a round trip under [WEAK_MS] (camp-sync-audit.md 10). */
+    val settled: Boolean @Synchronized get() = samples.size >= SETTLED_SAMPLES || (rttMs ?: Long.MAX_VALUE) <= WEAK_MS
+
     /** Keeps [sample]; false when its round trip is too long to use. */
     @Synchronized
     fun add(sample: ClockSample): Boolean {
@@ -85,7 +91,7 @@ class CampClock {
         return true
     }
 
-    /** The server's clock at [ticks] of the phone's monotonic clock (nanos), in ms; null before a sample. */
+    /** The server's clock at [ticks] of the phone's clock the samples were taken on (nanos), in ms; null before a sample. */
     fun serverNow(ticks: Long): Long? = offsetMs?.let { ticks / NANOS + it }
 
     private fun best(): ClockSample? = samples.minByOrNull { it.backNanos - it.sentNanos }
@@ -94,6 +100,7 @@ class CampClock {
         const val WINDOW: Int = 16
         const val RTT_MAX_MS: Long = 1_000
         const val WEAK_MS: Long = 300
+        private const val SETTLED_SAMPLES = 3
         private const val NANOS: Long = 1_000_000
     }
 }
@@ -116,8 +123,15 @@ fun drift(d: Long, speed: Float, aimMs: Long, leadMs: Long): Drift {
     return Drift(if (d > 0) 1f - step else 1f + step)
 }
 
-/** The seek lead [leadMs] moved toward a seek that took [measuredMs] to play, by [SEEK_LEAD_WEIGHT], within 0 to [SEEK_LEAD_MAX_MS]. */
-fun seekLead(leadMs: Long, measuredMs: Long): Long = (leadMs + SEEK_LEAD_WEIGHT * (measuredMs - leadMs)).roundToLong().coerceIn(0, SEEK_LEAD_MAX_MS)
+/** The seek lead [leadMs] moved toward a seek that took [measuredMs] to play, by [SEEK_LEAD_WEIGHT], within 0 to [maxMs]. */
+fun seekLead(leadMs: Long, measuredMs: Long, maxMs: Long = SEEK_LEAD_MAX_MS): Long = (leadMs + SEEK_LEAD_WEIGHT * (measuredMs - leadMs)).roundToLong().coerceIn(0, maxMs)
+
+/**
+ * What a follower's move asks of the player, each with its own lead ([CampFollower.leadMs]): a song [PUT_ON] (a load:
+ * open, prepare, decoder), a seek [IN_SONG] on a song here, or either on a song still [ARRIVING] (`kjbfile://`), which
+ * waits for its records.
+ */
+enum class CampSeek { PUT_ON, IN_SONG, ARRIVING }
 
 // Missing songs (spec Amendment 2)
 
@@ -135,103 +149,190 @@ fun filler(missing: CardSong, lengthMs: Long, songs: List<Song>, genres: Set<Str
 
 // Following the timeline
 
-/** A following phone's player now: the song's [path], its place, playing or not, buffering, and its speed. */
-data class CampAt(val path: String?, val positionMs: Long, val playing: Boolean, val buffering: Boolean, val speed: Float)
+/**
+ * A following phone's player now: the song's [path] (null off the Camp's queue, the user's own music), its place, playing
+ * or not, buffering, its speed, held by the phone ([suppressed]: a call, a navigation prompt), and its song's length as
+ * the player decoded it ([durationMs], 0 when not known).
+ */
+data class CampAt(val path: String?, val positionMs: Long, val playing: Boolean, val buffering: Boolean, val speed: Float, val suppressed: Boolean = false, val durationMs: Long = 0)
 
 /**
  * What a following phone's player does now ([CampFollower.step]): put on [play] (in the Camp's queue) at [seekTo], or seek
- * to [seekTo] in the song playing; play at [speed], or wait ([playing] false); its [volume] (a filler fading out); with
- * [next], the Camp's next song, queued after it; [filling] while a filler plays; [done] the hash of the Camp's song just
- * left (a file streamed for it goes, [CampFiles.played]).
+ * to [seekTo] in the song playing; play at [speed], or wait ([playing] false); with [next], the Camp's next song, queued
+ * after it; [filling] while other music plays on for the Camp's song (or silence, with none); [done] the hash of the Camp's
+ * song left (a file streamed for it goes, [CampFiles.played]); [dip], the seek goes inside a dip ([campDip]); [crossfade],
+ * [play] comes in over the music that played on for it ([campCrossfadeMs]).
  */
 data class CampStep(
     val play: SongRef? = null,
     val seekTo: Long? = null,
     val speed: Float = 1f,
     val playing: Boolean = true,
-    val volume: Float = 1f,
     val next: SongRef? = null,
     val filling: Boolean = false,
     val done: String? = null,
+    val dip: Boolean = false,
+    val crossfade: Boolean = false,
 )
 
 /**
  * A member's player following its Camp's shared timeline (spec 2.4, Amendment 2), every [STEP_MS]: the Camp's song (this
  * phone's copy, or one arriving) put on at the aim, the timeline's place plus "My speaker is late", then drift corrected
- * ([drift]); nothing within a second of a seek, nor while buffering. A song that cannot be played when it starts gets a
- * [filler] that fades over its last second; the member comes back at the start of the next song they can play, or live in
- * the missing one when it comes within its first [LIVE_JOIN_MS]. [ticks] is the phone's monotonic clock in nanos. The
- * service's main thread ([app.lyrify.player.CampPart]).
+ * ([drift], a catch-up seek as a dip, [campDip]); nothing within a second of the player playing after a move, nor while
+ * buffering (camp-sync-audit.md). No silence and no waiting (owner, 2026-11-30): while the Camp's song is not here, or
+ * cannot play at the live place yet, what plays plays on (the member's own music, a filler, the Camp's song before), with
+ * nothing playing a [filler]; the Camp's song comes in over it, at the live place, the moment it can play there. [ticks]
+ * is the phone's monotonic clock in nanos. The service's main thread ([app.lyrify.player.CampPart]).
  */
 class CampFollower(private val ticks: () -> Long) {
-    /** The time a seek takes to play, measured ([ready]) and added to each seek's target. */
-    var seekLeadMs: Long = SEEK_LEAD_MS
-        private set
+    /** The time each kind of move takes to play, measured ([ready]) and added to its target (camp-sync-audit.md 5). */
+    private val leads = CampSeek.entries.associateWithTo(EnumMap(CampSeek::class.java)) { SEEK_LEAD_MS }
 
-    /** When the last seek or start went (ms), and whether its time to play is still to be measured. */
+    /** The time a move of [kind] takes to play. */
+    fun leadMs(kind: CampSeek): Long = leads.getValue(kind)
+
+    /** When the last seek or start went and when the player last began to play (ms), and the kind whose time to play is still to be measured. */
     private var seekAt: Long = Long.MIN_VALUE / 2
-    private var measuring = false
+    private var playedAt: Long = Long.MIN_VALUE / 2
+    private var measuring: CampSeek? = null
 
-    /** The missing song's hash a filler plays for, and whether one does (else the member waits in silence). */
+    /**
+     * Catch-up seeks in this song that missed (still over [SEEK_OVER_MS] off once settled): each doubles the settle; after
+     * [MISSES_MAX] the member follows by speed alone till the next song, or till in step [CALM_MS] (camp-sync-audit.md 1).
+     * [checking]: a seek whose landing is still to be looked at; [calmSince], in step since then.
+     */
+    private var misses = 0
+    private var checking = false
+    private var calmSince: Long? = null
+
+    /** The Camp's song (by hash) other music plays on for while it is not here, or cannot play at the live place yet. */
     private var fillingFor: String? = null
-    private var filled = false
 
-    /** The Camp's song of the last step, by hash. */
+    /**
+     * The Camp's song of the last step, by hash, and the path that played it (or would have); the path of the song before
+     * it; songs the timeline left, told as [CampStep.done] once the song after them is [DONE_AFTER_MS] in, so a flip back at
+     * a song's end keeps the file (camp-sync-audit.md 3).
+     */
     private var lastHash: String? = null
+    private var lastPath: String? = null
+    private var leftPath: String? = null
+    private val leaving = LinkedHashSet<String>()
 
-    /** The player plays after a seek or a start: its time to play moves the seek lead. */
+    /**
+     * The song still arriving (`kjbfile://`) each Camp song played or was queued as, by hash: once saved it is the same
+     * audio, played on, not put on again from the saved path (camp-sync-audit.md 9).
+     */
+    private val arrivingAs = HashMap<String, String>()
+
+    /**
+     * The player plays after a seek or a start: its time to play moves its kind's lead, a song still arriving's up to
+     * [ARRIVING_LEAD_MAX_MS]; a song here that took over [STALL_MS] stalled, which is no seek's time.
+     */
     fun ready() {
-        if (!measuring) return
-        measuring = false
-        seekLeadMs = seekLead(seekLeadMs, nowMs() - seekAt)
+        playedAt = nowMs()
+        val kind = measuring ?: return
+        measuring = null
+        val took = playedAt - seekAt
+        if (took < 0 || kind != CampSeek.ARRIVING && took > STALL_MS) return
+        leads[kind] = seekLead(leadMs(kind), took, if (kind == CampSeek.ARRIVING) ARRIVING_LEAD_MAX_MS else SEEK_LEAD_MAX_MS)
     }
 
     /**
      * What the player does now for [state] at [serverNow], [lateMs] the output's "My speaker is late", the player [at]
-     * where it is; [copyOf] a Camp song's copy on this phone (its own or arriving) by hash, [fill] a filler for a song and
-     * the time left of it.
+     * where it is; [copyOf] a Camp song's copy on this phone (its own or arriving) by hash; [ready], whether a song still
+     * arriving plays from a place of its length without waiting ([CampFiles.ready]); [fill] a filler for a song and the time
+     * left of it.
      */
-    fun step(state: Message.CampState, serverNow: Long, lateMs: Long, at: CampAt, copyOf: (String) -> SongRef?, fill: (CardSong, Long) -> SongRef?): CampStep {
+    fun step(state: Message.CampState, serverNow: Long, lateMs: Long, at: CampAt, copyOf: (String) -> SongRef?, ready: (String, Long, Long) -> Boolean = { _, _, _ -> true }, fill: (CardSong, Long) -> SongRef?): CampStep {
         val place = campPlace(state, serverNow) ?: return CampStep(playing = false)
-        val done = lastHash?.takeIf { it != place.hash }
-        lastHash = place.hash
+        if (place.hash != lastHash) {
+            lastHash?.let { gone ->
+                leaving += gone
+                leftPath = lastPath
+            }
+            leaving -= place.hash
+            lastHash = place.hash
+            arrivingAs.keys.retainAll(listOfNotNull(place.hash, state.next.getOrNull(place.index)?.hash))
+            misses = 0
+            checking = false
+            calmSince = null
+        }
+        val done = leaving.firstOrNull()?.takeIf { place.positionMs >= DONE_AFTER_MS }?.also { leaving -= it }
         val copy = copyOf(place.hash)
+        copy?.path?.takeIf { it.startsWith(ARRIVING) }?.let { arrivingAs[place.hash] = it }
+        // On the Camp's song: its copy, or the same audio as it arrived.
+        val onIt = copy != null && at.path != null && (at.path == copy.path || at.path == arrivingAs[place.hash])
+        lastPath = if (onIt) at.path else copy?.path
         val left = place.song.durationMs - place.positionMs
         if (!state.playing) {
             return when {
                 copy == null -> CampStep(playing = false, done = done)
-                at.path != copy.path -> CampStep(play = copy, seekTo = place.positionMs, playing = false, done = done)
+                !onIt -> CampStep(play = copy, seekTo = place.positionMs, playing = false, done = done)
                 abs(at.positionMs - place.positionMs) > SEEK_OVER_MS -> CampStep(seekTo = place.positionMs, playing = false, done = done)
                 else -> CampStep(playing = false, done = done)
             }
         }
-        if (fillingFor == place.hash && (copy == null || place.positionMs >= LIVE_JOIN_MS)) return CampStep(playing = filled, volume = fade(left), filling = true, done = done)
-        fillingFor = null
-        if (copy == null) {
-            fillingFor = place.hash
-            val other = fill(place.song, left)
-            filled = other != null
-            return other?.let { CampStep(play = it, seekTo = 0, volume = fade(left), filling = true, done = done) } ?: CampStep(playing = false, filling = true, done = done)
-        }
         val aim = place.positionMs + lateMs
-        val next = state.next.getOrNull(place.index)?.let { copyOf(it.hash) }
-        if (at.path != copy.path) {
-            sought()
-            return CampStep(play = copy, seekTo = aim + seekLeadMs, next = next, done = done)
+        // Not here, or still arriving and not yet at the live place: what plays plays on (no silence, no waiting); with
+        // nothing playing, a filler, again as one ends.
+        if (copy == null || !onIt && copy.path.startsWith(ARRIVING) && !ready(place.hash, aim, place.song.durationMs)) {
+            fillingFor = place.hash
+            if (at.playing || at.buffering || at.suppressed) return CampStep(filling = true, done = done)
+            return fill(place.song, left)?.let { CampStep(play = it, seekTo = 0, filling = true, done = done) } ?: CampStep(playing = false, filling = true, done = done)
         }
-        if (at.buffering || nowMs() - seekAt < SETTLE_MS) return CampStep(speed = at.speed, next = next, done = done)
-        val drift = drift(at.positionMs - aim, at.speed, aim, seekLeadMs)
-        if (drift.seekTo != null) sought()
-        return CampStep(seekTo = drift.seekTo, speed = drift.speed, next = next, done = done)
+        val next = state.next.getOrNull(place.index)?.let { song -> copyOf(song.hash)?.also { if (it.path.startsWith(ARRIVING)) arrivingAs[song.hash] = it.path } }
+        val arriving = copy.path.startsWith(ARRIVING)
+        // A song's end: the player a moment ahead of the timeline, on the next song already, or a moment behind it, in the
+        // last of the song before with this one queued, moves on by itself; drift then fixes the few ms by speed.
+        val nextPath = state.next.getOrNull(place.index)?.hash?.let(arrivingAs::get)
+        if (next != null && (at.path == next.path || at.path == nextPath) && place.song.durationMs > 0 && at.positionMs + left <= EARLY_END_MS) return CampStep(next = next, done = done)
+        if (at.path != null && at.path == leftPath && place.positionMs < BOUNDARY_MS && at.durationMs > 0 && at.durationMs - at.positionMs < BOUNDARY_MS) return CampStep(next = copy, done = done)
+        // Put on: another song plays, or the player stopped on this one (a record that never came): its copy now, in over
+        // the music that played on for it.
+        if (!onIt || !at.playing && !at.buffering && !at.suppressed) {
+            val kind = if (arriving) CampSeek.ARRIVING else CampSeek.PUT_ON
+            sought(kind)
+            val over = fillingFor != null && (at.playing || at.buffering)
+            fillingFor = null
+            return CampStep(play = copy, seekTo = aim + leadMs(kind), next = next, done = done, crossfade = over)
+        }
+        fillingFor = null
+        // Held by the phone (a call, a navigation prompt): its place stands, and no seek helps; the call is no seek's time.
+        if (at.suppressed) {
+            measuring = null
+            return CampStep(speed = at.speed, next = next, done = done)
+        }
+        // Settled from when the player played after the last move, 1 s, then 2, 4, 8 s after each seek that missed.
+        val now = nowMs()
+        if (at.buffering || now - maxOf(seekAt, playedAt) < SETTLE_MS shl misses) return CampStep(speed = at.speed, next = next, done = done)
+        val d = at.positionMs - aim
+        val off = abs(d) > SEEK_OVER_MS
+        if (checking) {
+            checking = false
+            if (off) misses++
+        }
+        val calm = calmSince
+        when {
+            off -> calmSince = null
+            calm == null -> calmSince = now
+            now - calm >= CALM_MS -> misses = 0
+        }
+        val kind = if (arriving) CampSeek.ARRIVING else CampSeek.IN_SONG
+        val drift = drift(d, at.speed, aim, leadMs(kind))
+        // Seeks that keep missing (a song arriving about as fast as it plays): the member catches up by speed instead.
+        if (drift.seekTo != null && misses >= MISSES_MAX) return CampStep(speed = if (d > 0) 1f - FAST_STEP else 1f + FAST_STEP, next = next, done = done)
+        if (drift.seekTo == null) return CampStep(speed = drift.speed, next = next, done = done)
+        // A dip ([campDip]): the seek goes once the music faded out, that much further on.
+        sought(kind, dip = true)
+        checking = true
+        return CampStep(seekTo = drift.seekTo + DIP_OUT_MS, speed = drift.speed, next = next, done = done, dip = true)
     }
 
-    private fun sought() {
-        seekAt = nowMs()
-        measuring = true
+    /** A move of [kind] goes now, or after a [dip]'s fade out: its time to play is measured from then. */
+    private fun sought(kind: CampSeek, dip: Boolean = false) {
+        seekAt = nowMs() + if (dip) DIP_OUT_MS else 0
+        measuring = kind
     }
-
-    /** A filler's volume with [leftMs] to the next song: down to silence over the last second. */
-    private fun fade(leftMs: Long): Float = (leftMs / FADE_MS.toFloat()).coerceIn(0f, 1f)
 
     private fun nowMs(): Long = ticks() / 1_000_000
 
@@ -239,14 +340,59 @@ class CampFollower(private val ticks: () -> Long) {
         /** The drift loop's step. */
         const val STEP_MS: Long = 500
 
-        /** A missing song that comes within this much of its start is joined live. */
-        const val LIVE_JOIN_MS: Long = 30_000
+        /** A catch-up seek's dip ([campDip]): out over this, its seek then, back in over [DIP_IN_MS] once playing. */
+        const val DIP_OUT_MS: Long = 120
+        const val DIP_IN_MS: Long = 250
 
-        /** No drift is corrected within this much of a seek. */
+        /** No drift is corrected within this much of a seek's playing (doubled for each seek that missed). */
         const val SETTLE_MS: Long = 1_000
 
-        private const val FADE_MS: Long = 1_000
+        /** A song still arriving plays from this address ([SongFiles.SCHEME]). */
+        private const val ARRIVING = "${SongFiles.SCHEME}://"
+
+        /** How near a song's end the player and the timeline may be on either side of it. */
+        private const val BOUNDARY_MS: Long = 1_500
+
+        /**
+         * The player on the next song while the timeline is still on this one, as far into it as this one has left at
+         * most, moved on early by itself (a file seconds shorter than its card), not by a host's Previous.
+         */
+        private const val EARLY_END_MS: Long = 10_000
+
+        /** A song left counts as played once the song after it is this far in. */
+        private const val DONE_AFTER_MS: Long = 2_000
+
+        /** Catch-up seeks that may miss in one song; in step this long, they may again. */
+        private const val MISSES_MAX = 3
+        private const val CALM_MS: Long = 20_000
     }
+}
+
+/**
+ * The fade the Camp's song comes in over the music played meanwhile ([CampStep.crossfade]): the member's own Crossfade
+ * ([crossfadeSeconds]), else [CAMP_CROSSFADE_MS], at most [CAMP_CROSSFADE_MAX_MS] (the Camp plays on through it).
+ */
+fun campCrossfadeMs(crossfadeSeconds: Int): Long = (if (crossfadeSeconds > 0) crossfadeSeconds * 1_000L else CAMP_CROSSFADE_MS).coerceAtMost(CAMP_CROSSFADE_MAX_MS)
+
+/**
+ * A catch-up seek heard as a dip, not a jump ([CampStep.dip]; the owner's "natural, smooth"): the Camp's [gain] down to
+ * silence over [CampFollower.DIP_OUT_MS], the [move] (the seek), then back up over [CampFollower.DIP_IN_MS] once the
+ * player [played] after it, or after [DIP_WAIT_MS] anyway. On the equal-power curve ([Ramp]), a step every [DIP_FRAME_MS].
+ */
+suspend fun campDip(gain: (Float) -> Unit, move: () -> Unit, played: suspend () -> Unit) {
+    suspend fun ramp(up: Boolean, lengthMs: Long) {
+        var ramp = Ramp(up, lengthMs)
+        while (!ramp.done) {
+            gain(ramp.gain)
+            delay(DIP_FRAME_MS)
+            ramp = ramp.played(DIP_FRAME_MS)
+        }
+        gain(ramp.gain)
+    }
+    ramp(up = false, CampFollower.DIP_OUT_MS)
+    move()
+    withTimeoutOrNull(DIP_WAIT_MS) { played() }
+    ramp(up = true, CampFollower.DIP_IN_MS)
 }
 
 // The machines (spec 2.1, Amendments 1 and 2)
@@ -294,8 +440,8 @@ sealed interface CampSaid {
  * [waiting] for a host gone quiet ("Waiting for <host>"), a [weak] connection, a member [asking] to skip (the host), this
  * phone's [copies] of the Camp's songs by hash, its other versions of them ([duplicates], spec 2.6), and whether the
  * Camp follows this host's own queue ([ownQueue]) or a handed-over timeline. A member sees the host away for a while
- * ([hostAway], its own Pause or music), and its own player [filling] in for a song that cannot arrive ("Filling in.
- * You'll rejoin Camp at the next song."). The host knows who added each song a member added ([addedBy], the Camp queue's
+ * ([hostAway], its own Pause or music), and its own player [filling]: other music plays on for the Camp's song, not here
+ * yet ("Getting <song> from <host>", or "Playing your music" when it cannot come). The host knows who added each song a member added ([addedBy], the Camp queue's
  * "Added by": by the song's hash on a handed-over timeline, by the path of the host's copy on its own queue, whatever tags
  * the member's copy has); a member's phone is not told. A member's answer to "Keep this Camp's songs on your phone?" is
  * [keep] (null till it answers, once per join, fx14).
@@ -323,8 +469,18 @@ data class CampView(
     val follows: Boolean get() = phase == CampPhase.LISTENING || phase == CampPhase.HOSTING && !ownQueue && away == null
 }
 
-/** What a host's player plays now, as its Camp's state tells it: the song and its hash, its place, and the next songs. */
-data class CampNow(val song: CardSong, val hash: String, val positionMs: Long, val playing: Boolean, val next: List<CampSong>)
+/**
+ * Whether a member of [state]'s Camp may play, pause, skip and seek it for everyone (its CONTROL): today while everyone
+ * controls. The one place that says so, for the Camp and its screen.
+ */
+fun campControls(state: Message.CampState?): Boolean = state?.control == CampControl.EVERYONE
+
+/**
+ * What a host's player plays now, as its Camp's state tells it: the song and its hash, its place, and the next songs;
+ * [readMs], when its place was read, on the phone's clock since boot (the Camp's [Camp.serverNow] runs on it), null when
+ * not known; [buffering], its player waits for the song's data (a song still arriving).
+ */
+data class CampNow(val song: CardSong, val hash: String, val positionMs: Long, val playing: Boolean, val next: List<CampSong>, val readMs: Long? = null, val buffering: Boolean = false)
 
 /** This phone's copies of a song: the [same] audio, or [other] tags-alike version (another hash). */
 data class CampCopy(val same: SongRef? = null, val other: SongRef? = null)
@@ -390,6 +546,9 @@ interface CampFiles {
     /** Where the received song of [hash] plays from once enough of it is here (saved, or arriving: `kjbfile://`); null till then. */
     fun playable(hash: String): SongRef?
 
+    /** Whether the song of [hash] plays from [fromMs] of its [lengthMs] without waiting (C). */
+    fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean
+
     /** The Camp moved past the song of [hash]: one streamed into the temporary cache goes. */
     fun played(hash: String)
 
@@ -425,9 +584,13 @@ class Camp(
     /** Song files for the Camp ([SongFiles]): the player's follower plays them and lets them go too. */
     val files: CampFiles,
     private val scope: CoroutineScope,
-    /** The phone's monotonic clock in nanos, as the clock samples' ([ClockSample]). */
+    /** The phone's monotonic clock in nanos: the timers, which count only the time the phone is awake. */
     private val ticks: () -> Long = System::nanoTime,
-    /** The phone's clock since boot in ms, deep sleep counted (SystemClock.elapsedRealtime): an empty Camp's pause runs out while the phone sleeps. */
+    /**
+     * The phone's clock since boot in ms, deep sleep counted (SystemClock.elapsedRealtime), as the clock samples'
+     * ([ClockSample]): the server's clock is read on it, so a phone that slept still knows where the Camp is; and an empty
+     * Camp's pause runs out while the phone sleeps.
+     */
     private val bootMs: () -> Long,
     private val random: SecureRandom = SecureRandom(),
     private val log: (String) -> Unit = {},
@@ -458,6 +621,9 @@ class Camp(
     private var hold: Job? = null
     private var live: Job? = null
 
+    /** Fresh clock samples under way ([resample]). */
+    private var resampling: Job? = null
+
     /** A state waiting its [COALESCE_MS] or on its way, and a change since the last one was made ([changed]). */
     private var pending: Job? = null
     private var again = false
@@ -475,6 +641,14 @@ class Camp(
     private var seq = 0L
     private var pausedAll = false
     private var askedAt = 0L
+
+    /**
+     * A member's own control shown at once (E, [guess]): the host's last real state while the Camp's view shows the change
+     * guessed from it, when (server's clock) it was made, and its roll back after [GUESS_MS].
+     */
+    private var real: Message.CampState? = null
+    private var guessedAt = 0L
+    private var guessing: Job? = null
 
     /** The host's state when it went away: its player's song is its first. */
     private var awayFrom: Message.CampState? = null
@@ -511,7 +685,12 @@ class Camp(
 
     private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState)
 
-    /** The player fills in for a Camp song that cannot arrive, or no longer does ([CampStep.filling]). */
+    /** The Camp as this phone sees it set to [view], as its own changes set it: for tests. */
+    internal fun putView(view: CampView) {
+        _view.value = view
+    }
+
+    /** Other music plays on for the Camp's song not here yet, or no longer does ([CampStep.filling]). */
     fun filling(on: Boolean) = _view.update { it.copy(filling = on) }
 
     /** The user chose Delete mine or Keep both for their other version of the song of [hash]: it is no longer listed. */
@@ -544,7 +723,7 @@ class Camp(
     }
 
     /** The server's clock now, in ms; null before a sample. */
-    fun serverNow(): Long? = clock.serverNow(ticks())
+    fun serverNow(): Long? = clock.serverNow(bootMs() * 1_000_000)
 
     /**
      * Starts a Camp for [friendIds] (those at level 2, at most [Messages.CAMP_MEMBERS_MAX]) with [settings], from what the
@@ -560,7 +739,7 @@ class Camp(
         link.serverClock()?.let(clock::add)
         val serverNow = serverNow() ?: return false
         val campId = HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes))
-        val state = Message.CampState("", 0, campId, 0, serverNow, now.positionMs, true, now.song, now.hash, next = now.next.take(Messages.CAMP_NEXT_MAX), control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend, membersKeep = settings.membersKeep)
+        val state = Message.CampState("", 0, campId, 0, serverNow, now.placeMs(), true, now.song, now.hash, next = now.next.take(Messages.CAMP_NEXT_MAX), control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend, membersKeep = settings.membersKeep)
         lock.withLock {
             if (_view.value.phase in LIVE) return false
             reset()
@@ -773,12 +952,85 @@ class Camp(
         return link.post(v.hostId ?: return false) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.ADD, song = added.song, hash = added.hash) } != null
     }
 
-    /** A control on the Camp's player: the host's own; a member's goes to the host while everyone controls. */
+    /**
+     * A control on the Camp's player: the host's own, at once; a member's goes to the host while it may control
+     * ([campControls]), and shows (and plays) at once as the host will make it ([guess]).
+     */
     suspend fun control(action: CampAction, positionMs: Long? = null) {
         val v = _view.value
         if (v.phase == CampPhase.HOSTING) return apply(action, positionMs)
-        if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT || v.state?.control != CampControl.EVERYONE) return
-        link.post(v.hostId ?: return) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.CONTROL, action = action, positionMs = positionMs) }
+        if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT || !campControls(v.state)) return
+        val host = v.hostId ?: return
+        val guessed = guess(action, positionMs)
+        val answer = link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.CONTROL, action = action, positionMs = positionMs) }
+        // Not sent: this guess (never a newer one) goes.
+        if (answer != PostAnswer.POSTED && answer != PostAnswer.WAKE_GONE && guessed != null) lock.withLock { if (guessedAt == guessed) rollBack() }
+    }
+
+    /**
+     * The Camp's view shows a member's [action] at once (4.3, E): the timeline as the host will make it, keeping the host's
+     * seq so its next state is taken. A Previous within a song's first [PREVIOUS_RESTARTS_MS] goes to a song this phone does
+     * not know: none then, and a guess showing goes. The next real state the host sent after it ([heard]) takes over; none
+     * in [GUESS_MS] (refused or lost), the real one shows again, through the usual short fade. When it was made (server's
+     * clock), null for none.
+     */
+    private suspend fun guess(action: CampAction, positionMs: Long?): Long? = lock.withLock {
+        val v = _view.value
+        // Hosting now (a hand-over came first), or out of the Camp: nothing to guess.
+        if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return@withLock null
+        val shown = v.state ?: return@withLock null
+        val serverNow = serverNow() ?: return@withLock null
+        val now = shown.rebased(serverNow).takeIf { it.song != null } ?: return@withLock null
+        val guess = when (action) {
+            CampAction.PLAY -> now.copy(playing = true)
+            CampAction.PAUSE -> now.copy(playing = false)
+            CampAction.NEXT -> now.next.firstOrNull()?.let { now.copy(song = it.song, hash = it.hash, fileId = null, positionMs = 0, next = now.next.drop(1)) }
+            CampAction.PREVIOUS -> now.takeIf { it.positionMs > PREVIOUS_RESTARTS_MS }?.copy(positionMs = 0)
+            CampAction.SEEK -> positionMs?.let { now.copy(positionMs = it) }
+        }
+        if (guess == null) {
+            rollBack()
+            return@withLock null
+        }
+        if (real == null) real = shown
+        guessedAt = serverNow
+        _view.update { it.copy(state = guess.copy(seq = shown.seq)) }
+        guessing?.cancel()
+        guessing = scope.launch {
+            delay(GUESS_MS)
+            lock.withLock { rollBack() }
+        }
+        serverNow
+    }
+
+    /** A guess no state came for: the host's real state shows again. Under [lock]. */
+    private fun rollBack() {
+        guessing?.cancel()
+        guessing = null
+        val back = real ?: return
+        real = null
+        _view.update { it.copy(state = back) }
+    }
+
+    /**
+     * What a member shows for the host's [state] while a guess shows: the state, once it has the guess (same song, playing
+     * or not, within [GUESS_NEAR_MS]) or the host sent it [GUESS_ANSWER_MS] after the guess (its answer, whatever it says);
+     * else, an older state still on its way, the guess, with that state's seq. Under [lock].
+     */
+    private fun shown(state: Message.CampState, guess: Message.CampState): Message.CampState {
+        val serverNow = serverNow() ?: state.serverMs
+        val (said, guessed) = campPlace(state, serverNow) to campPlace(guess, serverNow)
+        val was = real?.let { campPlace(it, serverNow) }
+        fun apart(a: CampPlace?, b: CampPlace?) = abs((a?.positionMs ?: 0) - (b?.positionMs ?: 0))
+        // Nearer the guess than the state before it: a small seek's older state on its way is not its answer.
+        val moved = real?.playing != state.playing || was?.hash != said?.hash || apart(said, guessed) < apart(said, was)
+        val same = moved && state.playing == guess.playing && said?.hash == guessed?.hash && apart(said, guessed) <= GUESS_NEAR_MS
+        if (!same && state.serverMs < guessedAt + GUESS_ANSWER_MS) {
+            real = state
+            return guess.copy(seq = state.seq)
+        }
+        rollBack()
+        return state
     }
 
     /** "Pause for everyone": the timeline stops at its place (a member's goes to the host while everyone controls). */
@@ -797,6 +1049,7 @@ class Camp(
         if (_view.value.phase != CampPhase.HOSTING) return control(CampAction.PLAY)
         val own = lock.withLock {
             pausedAll = false
+            resample()
             _view.value.ownQueue && _view.value.away == null
         }
         if (own) player?.control(CampAction.PLAY, null)
@@ -863,7 +1116,7 @@ class Camp(
     /** A member hears a state of its Camp: newer than the last, from its host or one it was handed to. */
     private suspend fun heard(friend: Friend, state: Message.CampState) {
         val own = if (state.reactions.isEmpty()) null else link.huddle().self
-        val shown = lock.withLock {
+        val floats = lock.withLock {
             val v = _view.value
             if (state.campId != v.campId || v.phase !in MEMBER || state.seq <= (v.state?.seq ?: -1)) return
             if (state.ended) {
@@ -873,25 +1126,28 @@ class Camp(
                 return
             }
             lastHeard = nowMs()
-            val phase = if (v.phase == CampPhase.JOINING && clock.ready) CampPhase.LISTENING else v.phase
+            if ((real ?: v.state)?.playing == false && state.playing) resample()
+            val phase = if (v.phase == CampPhase.JOINING && clock.settled) CampPhase.LISTENING else v.phase
             // Kept without its reactions: they float once, and a member who comes to host never sends them on.
-            _view.update { it.copy(phase = phase, state = state.copy(reactions = emptyList()), hostId = friend.id, hostName = friend.shownName, waiting = false, hostAway = it.hostAway && v.hostId == friend.id) }
+            val bare = state.copy(reactions = emptyList())
+            val shown = if (real != null && v.state != null) shown(bare, v.state) else bare
+            _view.update { it.copy(phase = phase, state = shown, hostId = friend.id, hostName = friend.shownName, waiting = false, hostAway = it.hostAway && v.hostId == friend.id) }
             if (v.hostId != friend.id) _said.tryEmit(CampSaid.HostingNow(friend.shownName))
             arrived(state.reactions, own)
         }
-        shown.forEach(_reactions::tryEmit)
+        floats.forEach(_reactions::tryEmit)
         resolve()
     }
 
     /** A member's reactions to this phone's Camp: they float here, named by who sent them, and go on with the next states. */
     private suspend fun reacted(friend: Friend, react: Message.CampReact) {
-        val shown = lock.withLock {
+        val floats = lock.withLock {
             val v = _view.value
             if (v.phase != CampPhase.HOSTING || react.campId != v.campId || joined.none { it.friendId == friend.id }) return
             arrived(react.reactions.map { it.copy(self = friend.self) }, own = null).also(::ride)
         }
-        shown.forEach(_reactions::tryEmit)
-        if (shown.isNotEmpty()) sendReactions()
+        floats.forEach(_reactions::tryEmit)
+        if (floats.isNotEmpty()) sendReactions()
     }
 
     /**
@@ -1161,6 +1417,7 @@ class Camp(
     private suspend fun takeOver() {
         val huddle = link.huddle()
         val oldHost = lock.withLock {
+            rollBack()
             val v = _view.value
             val base = v.state ?: return
             if (v.phase !in MEMBER) return
@@ -1196,6 +1453,8 @@ class Camp(
         val now = if (own) player.playing() else null
         val levels = link.huddle().friends.associate { it.id to it.level }
         val (state, to, reactions) = lock.withLock {
+            // A change of the host's (not a heartbeat) asked for this state.
+            val change = again
             again = false
             val v = _view.value
             if (v.phase != CampPhase.HOSTING) return
@@ -1203,9 +1462,11 @@ class Camp(
             val base = v.state ?: return
             val timeline = when {
                 // A paused player not paused for everyone is the host's own Pause, heard soon ([paused]): the Camp plays on.
-                !own || now?.playing == false && !pausedAll -> base.rebased(serverNow).copy(playing = !pausedAll)
+                // A heartbeat while the host's player waits for its song's data (one still arriving): the timeline, not the
+                // stalled place, which would move everyone back by the stall; members still hear from the host.
+                !own || now?.playing == false && !pausedAll || now?.buffering == true && !change && !ended -> base.rebased(serverNow).copy(playing = !pausedAll)
                 now == null -> base.copy(song = null, hash = null, fileId = null, positionMs = 0, next = emptyList())
-                else -> base.copy(song = now.song, hash = now.hash, fileId = null, positionMs = now.positionMs, playing = !pausedAll, next = now.next.take(Messages.CAMP_NEXT_MAX))
+                else -> base.copy(song = now.song, hash = now.hash, fileId = null, positionMs = now.placeMs(), playing = !pausedAll, next = now.next.take(Messages.CAMP_NEXT_MAX))
             }
             val state = timeline.copy(
                 seq = ++seq,
@@ -1232,12 +1493,15 @@ class Camp(
         if (gone.isNotEmpty()) lock.withLock { joined = joined.filterNot { it.friendId in gone } }
     }
 
-    /** One clock sample; the first with a state here makes a join a listener. */
+    /** Where the host's song is now: its place when read ([CampNow.readMs]), played on since, as its songs' hashes took a while. */
+    private fun CampNow.placeMs(): Long = positionMs + if (playing && !buffering && readMs != null) (bootMs() - readMs).coerceAtLeast(0) else 0
+
+    /** One clock sample; once the clock is [CampClock.settled] with a state here, a join is a listener. */
     private suspend fun sample() {
         link.serverClock()?.let(clock::add)
         lock.withLock {
             val v = _view.value
-            val listening = v.phase == CampPhase.JOINING && v.state != null && clock.ready
+            val listening = v.phase == CampPhase.JOINING && v.state != null && clock.settled
             _view.update { it.copy(weak = clock.weak, phase = if (listening) CampPhase.LISTENING else it.phase) }
         }
     }
@@ -1332,8 +1596,26 @@ class Camp(
         }
     }
 
-    /** No longer live: the live link let go, the timers stopped, nothing filling in and no host away. Under [lock]. */
+    /**
+     * A few fresh clock samples, at once, as the Camp plays again after Pause for everyone: a phone paused a while may have
+     * moved to another network, or slept. Under [lock], while live.
+     */
+    private fun resample() {
+        if (live == null) return
+        resampling?.cancel()
+        resampling = scope.launch {
+            repeat(LATER_SAMPLES) {
+                sample()
+                delay(SAMPLE_GAP_MS)
+            }
+        }
+    }
+
+    /** No longer live: the live link let go, the timers stopped, nothing playing on for a Camp song and no host away. Under [lock]. */
     private fun stop() {
+        rollBack()
+        resampling?.cancel()
+        resampling = null
         _view.update { it.copy(filling = false, hostAway = false) }
         hold?.cancel()
         hold = null
@@ -1370,6 +1652,16 @@ class Camp(
     private fun nowMs(): Long = ticks() / 1_000_000
 
     companion object {
+        /**
+         * A member's control shown at once ([guess]) rolls back after this without a state; a state the host sent this
+         * long after it is its answer; one this near (same song, playing or not) has it. A Previous this far into a song
+         * starts it again.
+         */
+        const val GUESS_MS: Long = 2_500
+        private const val GUESS_ANSWER_MS: Long = 1_000
+        private const val GUESS_NEAR_MS: Long = 2_000
+        private const val PREVIOUS_RESTARTS_MS: Long = 3_000
+
         /** A state goes this long after the change that started it, with the changes since. */
         const val COALESCE_MS: Long = 150
 
@@ -1431,10 +1723,22 @@ private const val SETTLED_MS: Long = 20
 private const val SLOW_STEP: Float = 0.02f
 private const val FAST_STEP: Float = 0.04f
 
-/** The seek lead's start, its move toward each measured seek, and its most. */
+/** The Camp's song comes in over this with Crossfade off, and over this at most. */
+private const val CAMP_CROSSFADE_MS: Long = 3_000
+private const val CAMP_CROSSFADE_MAX_MS: Long = 6_000
+
+/** A dip waits this long at most for the player to play after its seek; its gain moves every [DIP_FRAME_MS]. */
+private const val DIP_WAIT_MS: Long = 2_000
+private const val DIP_FRAME_MS: Long = 10
+
+/** The seek lead's start, its move toward each measured seek, and its most; a song still arriving's most. */
 private const val SEEK_LEAD_MS: Long = 120
 private const val SEEK_LEAD_WEIGHT: Double = 0.3
 private const val SEEK_LEAD_MAX_MS: Long = 600
+private const val ARRIVING_LEAD_MAX_MS: Long = 5_000
+
+/** A move on a song here that took longer to play stalled (a slow disk, a call): it moves no lead. */
+private const val STALL_MS: Long = 1_500
 
 /** [most] tokens, one more each [everyMs] up to [most] again, on the phone's monotonic clock in ms: a reaction's limits. */
 private class Tokens(private val most: Int, private val everyMs: Long) {

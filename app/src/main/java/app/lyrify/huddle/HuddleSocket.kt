@@ -72,7 +72,7 @@ class HuddleSocket(
     private val scope: CoroutineScope,
     private val log: (String) -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
-    /** The phone's monotonic clock in nanos: around a reading of the server's clock, and for the failed opens' window. */
+    /** The phone's clock in nanos (KJB's: since boot, deep sleep counted): around a reading of the server's clock, and for the failed opens' window. */
     private val ticks: () -> Long = System::nanoTime,
     private val jitter: () -> Double = Math::random,
     private val times: SocketTimes = SocketTimes(),
@@ -238,7 +238,7 @@ class HuddleSocket(
         return ask(ACK, mapOf(TYPE to JsonPrimitive(ACK), ACKS to acks))?.let { it.text(TYPE) == ACKED }
     }
 
-    /** One reading of the server's clock (a `clock` frame), this phone's monotonic clock around it; null when not open or not answered. */
+    /** One reading of the server's clock (a `clock` frame), this phone's clock ([ticks]) around it; null when not open or not answered. */
     suspend fun serverClock(): ClockSample? {
         val sent = ticks()
         val answer = ask(CLOCK, mapOf(TYPE to JsonPrimitive(CLOCK))) ?: return null

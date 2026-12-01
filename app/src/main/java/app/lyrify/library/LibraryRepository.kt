@@ -128,6 +128,10 @@ object LibraryGraph {
         log = { Log.i(LOG_TAG, it) },
     ).also { repository = it }
 
+    /** [made] put in place of the current library ([repository]; null: read again at its next use), answering the one it replaced: for tests. */
+    @Synchronized
+    internal fun putRepository(made: LibraryRepository?): LibraryRepository? = repository.also { repository = made }
+
     /** Playlists and Favourites in app-private `files/datastore/playlists.json`, copies of an unreadable one in `files`. */
     @Synchronized
     fun playlists(context: Context): PlaylistStore = playlists ?: run {

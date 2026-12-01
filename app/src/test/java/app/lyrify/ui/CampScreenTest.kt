@@ -9,6 +9,7 @@ import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FileSeal
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleState
@@ -47,7 +48,8 @@ class CampScreenTest {
         playing: Boolean = true,
         control: CampControl = CampControl.HOST,
         membersAdd: Boolean = false,
-    ) = Message.CampState("s1", 0, "camp-1", 1, 1_000, 0, playing, lantern, "h-lantern", next = listOf(CampSong(bell, "h-bell")), control = control, membersAdd = membersAdd, members = members)
+        autoSend: Boolean = true,
+    ) = Message.CampState("s1", 0, "camp-1", 1, 1_000, 0, playing, lantern, "h-lantern", next = listOf(CampSong(bell, "h-bell")), control = control, membersAdd = membersAdd, autoSend = autoSend, members = members)
 
     private fun member(phase: CampPhase = CampPhase.LISTENING, away: StepOut? = null, state: Message.CampState = state()) =
         CampView(phase, "camp-1", "f-kit", "kit", state, away = away)
@@ -94,6 +96,28 @@ class CampScreenTest {
         assertEquals(CampSync.Filling, campSync(member().copy(filling = true), me, missing = true))
         assertEquals(CampSync.Getting, campSync(member(), me, missing = true))
         assertEquals(CampSync.Weak, campSync(member().copy(weak = true), me, missing = false))
+    }
+
+    @Test
+    fun `while music plays on for the Camp's song, the bar says which song comes from whom and how much of it is here`() {
+        // Owner, 2026-11-30: no silence, no waiting, and clear words that KJB is getting the Camp's song.
+        val filling = member().copy(filling = true)
+        val file = SongFile("h-lantern", "mp3", "file-1", "huddle.example", 62L * FileSeal.RECORD_BYTES, parts = 4, expiresAt = 9_999, key = "key", token = "token")
+        fun entry(stage: FileStage, got: Int = 0) = mapOf("file-1" to IncomingFile("file-1", null, lantern, file, stage, got = got))
+        assertEquals("asked of the host, nothing under way yet", CampGetting(lantern, "kit", null), campGetting(filling, lantern, "h-lantern", emptyMap(), emptyMap()))
+        assertEquals(CampGetting(lantern, "kit", 0.5f), campGetting(filling, lantern, "h-lantern", entry(FileStage.RECEIVING, got = 31), emptyMap()))
+        assertEquals("only streaming: no share to tell", CampGetting(lantern, "kit", null), campGetting(filling, lantern, "h-lantern", emptyMap(), mapOf("file-2" to "h-lantern")))
+        // Nothing comes: the host sends no songs, or the file failed or expired.
+        assertNull(campGetting(member(state = state(autoSend = false)).copy(filling = true), lantern, "h-lantern", emptyMap(), emptyMap()))
+        assertNull(campGetting(filling, lantern, "h-lantern", entry(FileStage.FAILED), emptyMap()))
+        assertNull(campGetting(filling, lantern, "h-lantern", entry(FileStage.EXPIRED), emptyMap()))
+        assertNull("in step, nothing to say", campGetting(member(), lantern, "h-lantern", entry(FileStage.RECEIVING, got = 31), emptyMap()))
+        // The pill: Getting while it comes, else the member's own music.
+        assertEquals(CampSync.Getting, campSync(filling, me, missing = false, getting = true))
+        assertEquals(CampSync.Filling, campSync(filling, me, missing = true))
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        assertTrue(">Getting %1\$s from %2\$s<" in strings)
+        assertFalse("no more Filling in", "Filling in" in strings)
     }
 
     @Test
@@ -417,7 +441,7 @@ class CampScreenTest {
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
         for (words in listOf(
             ">Start a Camp<", ">Your Camp<", ">Camp with %1\$s<", ">Rejoin<", ">Ask to skip<", ">Listen on my own<", ">Add to the Camp<", ">Play just for me<",
-            ">Filling in. You\\'ll rejoin Camp at the next song.<", ">Pause for everyone<", ">Resume for everyone<", ">Hand the Camp to:<", ">End for everyone<",
+            ">Playing your music. You\\'ll rejoin Camp at the next song you have.<", ">Pause for everyone<", ">Resume for everyone<", ">Hand the Camp to:<", ">End for everyone<",
             ">Send only songs you\\'re allowed to share.<", ">My speaker is late<", ">Delete mine<", ">Keep both<", ">Added by %1\$s<",
         )) {
             assertTrue(words, words in strings)

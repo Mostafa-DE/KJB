@@ -403,7 +403,7 @@ class PlayerConnection(
     /** Swipe to remove, or "Remove from queue"; Undo puts the song back (not when the queue went with its last song). */
     fun remove(queueId: String, uid: Long): Undo? = core.edit { book ->
         book.remove(queueId, uid)?.let { removed ->
-            removed.book to if (removed.queueGone) null else Undo { core.change { it.putBack(removed.queueId, removed.item, removed.at, removed.unshuffledAt) } }
+            removed.book to if (removed.queueGone) null else Undo { core.change { it.putBack(removed.queueId, removed.item, removed.at, removed.order) } }
         }
     }
 

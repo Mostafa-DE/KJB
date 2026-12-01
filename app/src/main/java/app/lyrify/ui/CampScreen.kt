@@ -44,6 +44,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +66,7 @@ import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampSaid
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FileSeal
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleGraph
@@ -74,6 +77,7 @@ import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
+import app.lyrify.huddle.campControls
 import app.lyrify.huddle.campPlace
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUi
@@ -95,7 +99,7 @@ import kotlin.math.sin
 
 // The Camp on screen (KJB 4.2, lane A4; the approved mockup handoff/camp/preview-camp-v1.html with header A "Campfire"
 // and button B, items 101 to 113 and 127 to 129): the Campfire header and the Camp's row in the player, the player's
-// campfire button, the Library card, the Rejoin and Filling in bars, and what the Camp says once (CampHost). Labels are
+// campfire button, the Library card, the Rejoin and Getting bars, and what the Camp says once (CampHost). Labels are
 // never cut: they wrap, and the faces row scrolls on its own. The machines are huddle/Camp.kt's (lane A3); the sheets are
 // CampSheets.kt.
 
@@ -168,20 +172,40 @@ fun campControlWords(control: CampControl?, hosting: Boolean): Int = when {
 /**
  * The sync pill for [view]: [missing], the Camp's song playing now is not on this phone yet; [streams], it only streams
  * on a phone almost full ([SongFiles.streaming]), so nothing is downloaded to wait for; or it plays as a [temporary] copy
- * (fx14).
+ * (fx14). While other music plays on for the Camp's song, [getting] it ([campGetting]), else the member's own music.
  */
-fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boolean = false, temporary: Boolean = false): CampSync = when {
+fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boolean = false, temporary: Boolean = false, getting: Boolean = false): CampSync = when {
     view.phase == CampPhase.JOINING -> CampSync.Joining
     view.away == StepOut.PAUSED -> CampSync.PausedHere
     view.state?.playing == false -> CampSync.PausedForEveryone
     view.phase == CampPhase.HOSTING -> campCount(view, huddle)
     view.waiting -> CampSync.Waiting
-    view.filling -> CampSync.Filling
+    view.filling -> if (getting) CampSync.Getting else CampSync.Filling
     missing && !streams -> CampSync.Getting
     view.weak -> CampSync.Weak
     streams -> CampSync.Streaming
     temporary -> CampSync.Temporary
     else -> CampSync.InSync
+}
+
+/**
+ * The Camp's song this phone gets while other music plays on for it (4.3, [CampView.filling]): its [song], from whom
+ * ([from], the host, who sends a Camp's songs), and how much of it came ([progress], 0 to 1; null before its download began,
+ * or for one that only streams).
+ */
+data class CampGetting(val song: CardSong, val from: String, val progress: Float?)
+
+/**
+ * What [view]'s member gets while other music plays on for the Camp's [song] of [hash] (the timeline's now): coming when the
+ * host sends songs or its download is under way ([incoming] by file id, [streaming]); null in step, and when nothing comes
+ * (the host sends none, or its file failed, expired or found no room): the member's own music then ("Playing your music").
+ */
+fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<String, IncomingFile>, streaming: Map<String, String>): CampGetting? {
+    if (!view.filling || view.phase !in setOf(CampPhase.LISTENING, CampPhase.STEPPED_OUT) || song == null || hash == null) return null
+    val entry = incoming.values.firstOrNull { it.file.hash == hash }
+    if (entry != null && entry.stage in setOf(FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM)) return null
+    if (entry == null && hash !in streaming.values && view.state?.autoSend != true) return null
+    return CampGetting(song, view.hostName.orEmpty(), entry?.let { it.got.toFloat() / FileSeal.records(it.file.size).coerceAtLeast(1) })
 }
 
 /**
@@ -213,7 +237,7 @@ enum class CampTap { PLAYER, CAMP, ASK }
 
 fun campTap(view: CampView): CampTap = when {
     view.phase == CampPhase.HOSTING -> if (view.ownQueue && view.away == null) CampTap.PLAYER else CampTap.CAMP
-    view.state?.control == CampControl.EVERYONE -> CampTap.CAMP
+    campControls(view.state) -> CampTap.CAMP
     else -> CampTap.ASK
 }
 
@@ -395,11 +419,13 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
     val now by rememberNow()
     val host = view.hostName.orEmpty()
     val hosting = view.phase == CampPhase.HOSTING
-    val playing = view.state?.let { state -> campPlace(state, camp.serverNow() ?: now)?.hash }
+    val place = view.state?.let { state -> campPlace(state, camp.serverNow() ?: now) }
+    val playing = place?.hash
     val missing = !hosting && playing != null && playing !in view.copies && camp.files.playable(playing) == null
+    val getting = campGetting(view, place?.song, playing, incoming, streaming) != null
     CampBand(
         title = if (hosting) stringResource(R.string.camp_yours) else stringResource(R.string.camp_with, host),
-        sync = campSync(view, huddle, missing, streams = playing in streaming.values, temporary = incoming.values.any { it.file.hash == playing && it.temporary }),
+        sync = campSync(view, huddle, missing, streams = playing in streaming.values, temporary = incoming.values.any { it.file.hash == playing && it.temporary }, getting = getting),
         who = stringResource(campControlWords(view.state?.control, hosting)),
         hostName = host,
         faces = campFaces(view, huddle),
@@ -697,12 +723,17 @@ internal fun CampfireButton(onClick: () -> Unit) {
 
 /**
  * The Camp's bars, above the Now bar and at the top of the player: Rejoin while this phone plays its own music in a Camp
- * ("Camp with <host> is playing", spec 2.5), and "Filling in" while a song that cannot arrive is filled in (item 129).
+ * ("Camp with <host> is playing", spec 2.5); while other music plays on for the Camp's song (4.3), "Getting <song> from
+ * <host>" over how much of it came ([campGetting]), or "Playing your music" when nothing comes.
  */
 @Composable
 internal fun CampBars() {
+    val context = LocalContext.current
     val camp = rememberCamp()
     val view = rememberCampView()
+    val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
+    val streaming by remember(context) { HuddleGraph.files(context).streaming }.collectAsStateWithLifecycle()
+    val now by rememberNow()
     val toasts = LocalToasts.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -717,12 +748,28 @@ internal fun CampBars() {
             }
         }
     }
-    if (view.filling && campPlayer(view)) CampBar(stringResource(R.string.camp_filling), action = null, onClick = null)
+    if (view.filling && campPlayer(view)) {
+        val place = view.state?.let { state -> campPlace(state, camp.serverNow() ?: now) }
+        val getting = campGetting(view, place?.song, place?.hash, incoming, streaming)
+        if (getting == null) {
+            CampBar(stringResource(R.string.camp_filling), action = null, onClick = null)
+        } else {
+            CampBar(
+                stringResource(R.string.camp_getting, getting.song.title, getting.from),
+                action = null,
+                below = { SungBar(getting.progress, Modifier.padding(top = 6.dp).fillMaxWidth(), height = 4.dp) },
+                onClick = null,
+            )
+        }
+    }
 }
 
-/** A slim warm bar with the campfire and its [text] (wrapping, never cut), and an [action] pill when a tap does [onClick]. */
+/**
+ * A slim warm bar with the campfire and its [text] (wrapping, never cut), and an [action] pill when a tap does [onClick];
+ * [below] it, a line of its own (how much of a song came). Its words without a tap are said once as they come (TalkBack).
+ */
 @Composable
-internal fun CampBar(text: String, action: String?, onClick: (() -> Unit)?) {
+internal fun CampBar(text: String, action: String?, below: (@Composable () -> Unit)? = null, onClick: (() -> Unit)?) {
     DarkGround {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -737,7 +784,10 @@ internal fun CampBar(text: String, action: String?, onClick: (() -> Unit)?) {
                 .padding(horizontal = 14.dp, vertical = 6.dp),
         ) {
             Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = HuddleGold, modifier = Modifier.size(18.dp))
-            Text(text, style = MaterialTheme.typography.bodyMedium, color = CampEmberInk, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text(text, style = MaterialTheme.typography.bodyMedium, color = CampEmberInk, modifier = if (onClick == null) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier)
+                below?.invoke()
+            }
             action?.let { Text(it, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = BrandLilac, modifier = Modifier.background(BrandLilac.copy(alpha = 0.16f), CircleShape).padding(horizontal = 10.dp, vertical = 3.dp)) }
         }
     }
