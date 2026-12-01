@@ -1248,6 +1248,69 @@ class CampTest {
     }
 
     @Test
+    fun `songs a member added still waiting on the host as it hands over go to the new host, in the order picked, and none placed goes twice (cf2)`() = runTest {
+        val net = camped(settings = CampSettings(membersAdd = true), v43 = setOf("wren", "kit", "auk"))
+        val auk = net["auk"]
+        val gale = SongRef("/storage/emulated/0/Music/Gale.mp3")
+        val moss = SongRef("/storage/emulated/0/Music/Moss Hollow.mp3")
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        auk.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), gale.path to CampSong(bell, "h-gale"), moss.path to CampSong(lantern, "h-moss"))
+        net["wren"].player.mine = net["wren"].player.mine + mapOf("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"), "h-moss" to SongRef("/storage/emulated/0/Music/Mine/Moss Hollow.mp3"))
+        // Tin Roof, which Wren has, goes in at once: its player plays it next.
+        assertTrue(auk.camp.add(listOf(tinRoof)))
+        advanceTimeBy(1_000)
+        assertEquals(1, net["wren"].player.nexts.size)
+        net["wren"].player.now = playing.copy(positionMs = 61_000, next = listOf(CampSong(ferry, "h-tin")) + playing.next)
+        net["wren"].camp.changed()
+        advanceTimeBy(1_000)
+        assertEquals(listOf("h-tin", "h-bell", "h-ferry"), net.states("auk").last().next.map { it.hash })
+        // Gale's file is on its way to Wren, Moss Hollow waits behind it, as Wren hands the Camp to Kit.
+        assertTrue(auk.camp.add(listOf(gale, moss)))
+        advanceTimeBy(1_000)
+        assertEquals(1, net["wren"].player.nexts.size)
+        assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
+        advanceTimeBy(2_000)
+        val kit = net["kit"]
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        assertEquals(listOf(listOf("h-gale", "h-moss")), net.signals(CampSignalType.ADD, to = "kit").map { (it.message as Message.CampSignal).songs.map { song -> song.hash } })
+        // Kit has neither: it asks Auk for both, and they go in as picked once both are here.
+        assertEquals(listOf("h-gale", "h-moss"), net.signals(CampSignalType.NEED, to = "auk").filter { it.from == "kit" }.map { (it.message as Message.CampSignal).hash })
+        kit.files.here["h-moss"] = SongRef("/storage/emulated/0/Music/Camp/Moss Hollow.mp3")
+        advanceTimeBy(2_000)
+        assertEquals(listOf("h-tin", "h-bell", "h-ferry"), net.states("auk").last().next.map { it.hash })
+        kit.files.here["h-gale"] = SongRef("/storage/emulated/0/Music/Camp/Gale.mp3")
+        advanceTimeBy(2_000)
+        // After Tin Roof, the addition Wren had already put in (Grok review, cf2).
+        val next = net.states("auk").last().next
+        assertEquals(listOf("h-tin", "h-gale", "h-moss", "h-bell", "h-ferry"), next.map { it.hash })
+        assertEquals(listOf("s-auk", "s-auk", "s-auk"), next.take(3).map { it.by })
+        assertTrue(CampSaid.Added("auk", bell, more = 1) in kit.said)
+        // Placed: Auk, hosting next, puts none of them in again.
+        assertTrue(kit.camp.leave(handTo = "f-auk"))
+        advanceTimeBy(2_000)
+        assertEquals(CampPhase.HOSTING, auk.view.phase)
+        assertEquals(listOf("h-tin", "h-gale", "h-moss", "h-bell", "h-ferry"), auk.view.state!!.next.map { it.hash })
+    }
+
+    @Test
+    fun `songs a member added still waiting as the Camp is handed to that member go on its own timeline, in the order picked (cf2)`() = runTest {
+        val net = camped(settings = CampSettings(membersAdd = true), v43 = setOf("wren", "kit", "auk"))
+        val kit = net["kit"]
+        val gale = SongRef("/storage/emulated/0/Music/Gale.mp3")
+        val moss = SongRef("/storage/emulated/0/Music/Moss Hollow.mp3")
+        kit.player.songs = mapOf(gale.path to CampSong(bell, "h-gale"), moss.path to CampSong(lantern, "h-moss"))
+        net["wren"].player.mine = net["wren"].player.mine + ("h-moss" to SongRef("/storage/emulated/0/Music/Mine/Moss Hollow.mp3"))
+        assertTrue(kit.camp.add(listOf(gale, moss)))
+        advanceTimeBy(1_000)
+        assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
+        advanceTimeBy(2_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        val next = net.states("auk").last().next
+        assertEquals(listOf("h-gale", "h-moss", "h-bell", "h-ferry"), next.map { it.hash })
+        assertEquals(listOf("s-kit", "s-kit"), next.take(2).map { it.by })
+    }
+
+    @Test
     fun `a host on a handed-over timeline puts members' songs in while its player is gone (ma1, Grok review 2)`() = runTest {
         val net = camped(settings = CampSettings(membersAdd = true), v43 = setOf("wren", "kit", "auk"))
         net["wren"].camp.leave(handTo = "f-kit")
@@ -2957,6 +3020,88 @@ class CampTest {
         wait(2_000)
         assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
         assertEquals(CampJoin.FREE, net.states("juniper").last().join)
+    }
+
+    @Test
+    fun `an open Camp handed over invites its friends again from the new host, so a friend's one card joins through it (cf2)`() = runTest {
+        val net = camped(listOf("kit"), settings = CampSettings(join = CampJoin.FREE))
+        val rook = net["rook"]
+        val campId = camp(net)
+        assertEquals(listOf("f-wren"), rook.view.invites.map { it.hostId })
+        val startedAt = rook.view.invites.single().startedAt
+        assertTrue(net["wren"].camp.leave("f-kit"))
+        wait(2_000)
+        val kit = net["kit"]
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        // Kit invites the friends not in the Camp with the way in, a wake-up and the song; Wren gets its own invite back only.
+        val again = net.signals(CampSignalType.INVITE).filter { it.from == "kit" }
+        assertEquals(setOf("rook", "wren"), again.map { it.to }.toSet())
+        val toRook = again.single { it.to == "rook" }
+        assertTrue(toRook.wake)
+        assertEquals(CampJoin.FREE, (toRook.message as Message.CampSignal).join)
+        assertEquals(1, again.count { it.to == "wren" })
+        // Rook's card is the one for this Camp, now through Kit, as old as the Camp; Kit lists who has an invite.
+        assertEquals(listOf(CampInvite(campId, "f-kit", "kit", lantern, startedAt, CampJoin.FREE)), rook.view.invites)
+        assertEquals(setOf("f-wren", "f-rook"), kit.view.invitedFriends)
+        assertTrue(rook.camp.join(campId))
+        wait(2_000)
+        assertEquals(CampPhase.LISTENING, rook.view.phase)
+        assertEquals("f-kit", rook.view.hostId)
+        assertEquals(listOf("rook"), kit.view.state!!.members.map { it.name })
+    }
+
+    @Test
+    fun `a new host whose timeline ran out of songs still invites again with the Camp's song, and a member who left rejoins through it (Grok review, cf2)`() = runTest {
+        val net = Net(this, listOf("wren", "kit", "auk", "rook"), v43 = setOf("wren", "kit", "auk", "rook"))
+        net["wren"].player.now = playing.copy(positionMs = 195_000, next = emptyList())
+        assertTrue(net["wren"].camp.start(emptyList(), CampSettings(join = CampJoin.FREE)))
+        runCurrent()
+        listOf("kit", "auk").forEach { member ->
+            assertTrue(net[member].camp.join(camp(net)))
+            wait(2_000)
+        }
+        // The Camp's last song has ended on the timeline as Wren hands it over.
+        wait(4_000)
+        assertTrue(net["wren"].camp.leave("f-kit"))
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
+        assertNull(net["kit"].view.state!!.song)
+        assertEquals(listOf("f-kit"), net["rook"].view.invites.map { it.hostId })
+        // Auk leaves and rejoins from its card: through Kit, not Wren who is gone.
+        val auk = net["auk"]
+        assertEquals("f-kit", auk.view.invites.single().hostId)
+        assertTrue(auk.camp.leave())
+        runCurrent()
+        assertTrue(auk.camp.join(camp(net)))
+        wait(2_000)
+        assertEquals(CampPhase.LISTENING, auk.view.phase)
+        assertEquals("f-kit", auk.view.hostId)
+    }
+
+    @Test
+    fun `an Ask to join Camp taken over after its host went quiet asks the new host, and an Invite only one invites no one new (cf2)`() = runTest {
+        val net = camped(listOf("kit", "auk"), settings = CampSettings(join = CampJoin.FREE))
+        net["wren"].camp.changeRules(CampSettings(join = CampJoin.ASK))
+        wait(1_000)
+        net["wren"].link.online = false
+        wait(61_000)
+        val kit = net["kit"]
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        val rook = net["rook"]
+        assertEquals(listOf("f-kit"), rook.view.invites.map { it.hostId })
+        assertEquals(CampJoin.ASK, rook.view.invites.single().join)
+        assertTrue("no member is invited again", net.signals(CampSignalType.INVITE).none { it.from == "kit" && it.to == "auk" })
+        assertTrue(rook.camp.join(camp(net)))
+        runCurrent()
+        assertEquals(listOf("rook"), kit.view.knocks.map { it.name })
+        kit.camp.letIn("f-rook", true)
+        wait(2_000)
+        assertEquals(CampPhase.LISTENING, rook.view.phase)
+        // Invite only: the new host invites only its old host back.
+        val closed = camped(listOf("kit"))
+        assertTrue(closed["wren"].camp.leave("f-kit"))
+        wait(2_000)
+        assertEquals(listOf("wren"), closed.signals(CampSignalType.INVITE).filter { it.from == "kit" }.map { it.to })
     }
 
     @Test
