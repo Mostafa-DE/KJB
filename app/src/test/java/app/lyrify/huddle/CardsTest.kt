@@ -782,6 +782,38 @@ class CardsTest {
     }
 
     @Test
+    fun `a member's add of several songs goes in one 4,000-byte signal in their order, at most 10, a malformed one does not open (ma1)`() {
+        val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
+        val songs = listOf(CampSong(bell, "h1"), CampSong(lantern, "h2", favourite = true), CampSong(bell.copy(title = "Copper Moon"), "h3"))
+        val add = Message.CampSignal("m1", 1, campId, CampSignalType.ADD, songs = songs)
+        val box = Messages.encode(add)
+        assertEquals(4_000, box.size)
+        assertEquals(add, Messages.decode(box))
+        // One song still goes as 4.2 reads it, in a kilobyte.
+        assertEquals(1024, Messages.encode(Message.CampSignal("m1", 1, campId, CampSignalType.ADD, song = bell, hash = "h1")).size)
+        // Ten of the longest, in a script of 4 bytes a character: all ten and their hashes, their tags cut, and sealed it is
+        // within the 4 KiB the server keeps of a signal.
+        val long = "𝄞".repeat(Messages.TEXT_MAX / 2)
+        val longest = List(Messages.CAMP_ADD_MAX) { CampSong(CardSong(long, long, long, Long.MAX_VALUE), "x".repeat(127) + it, favourite = true) }
+        val full = Messages.encode(Message.CampSignal("m1", 1, campId, CampSignalType.ADD, songs = longest))
+        assertEquals(4_000, full.size)
+        assertTrue(HuddleCrypto.seal(ByteArray(32), full, "b".repeat(43).encodeToByteArray(), SecureRandom()).size <= 4 * 1024)
+        val back = (Messages.decode(full) as Message.CampSignal).songs
+        assertEquals(longest.map { it.hash }, back.map { it.hash })
+        assertTrue(back.all { long.startsWith(it.song.title) && it.song.title.isNotEmpty() && it.favourite })
+        // More than 10 read as the first 10; who added is the sender, never the list's; a song without its hash is passed over.
+        val head = """{"v":1,"i":"m1","t":1,"k":"signal","q":{"c":"$campId","y":"add","n":"""
+        val twelve = (1..12).joinToString(",", "[", "]") { """{"s":{"t":"Song $it","d":1},"h":"h$it","w":"AAECAwQFBgcICQoLDA0ODw"}""" }
+        assertEquals((1..10).map { CampSong(CardSong("Song $it", null, null, 1), "h$it") }, (Messages.decode(boxed("$head$twelve}}")) as Message.CampSignal).songs)
+        assertEquals(listOf(CampSong(CardSong("Song 2", null, null, 1), "h2")), (Messages.decode(boxed(head + """[{"s":{"t":"Song 1","d":1}},{"s":{"t":"Song 2","d":1},"h":"h2"},5]}}""")) as Message.CampSignal).songs)
+        // None that reads, a list that is not one, or neither one song nor a list: it does not open.
+        assertNull(Messages.decode(boxed(head + """[{"h":"h1"}]}}""")))
+        assertNull(Messages.decode(boxed(head + """{"s":{"t":"Song 1","d":1},"h":"h1"}}}""")))
+        assertNull(Messages.decode(boxed(head + "[]}}")))
+        assertNull(Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"signal","q":{"c":"$campId","y":"add"}}""")))
+    }
+
+    @Test
     fun `a member getting the song says so in the Camp's state, which a KJB 4_2 reads as the member it was (cm1)`() {
         val members = listOf(CampMember("Juniper", CampMemberState.LISTENING, getting = true), CampMember("Rook", CampMemberState.STEPPED_OUT))
         val encoded = Messages.encode(camp.copy(members = members))

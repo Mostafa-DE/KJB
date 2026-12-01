@@ -440,8 +440,8 @@ sealed interface CampSaid {
     /** "<host> didn't let you in this time" (cm1). */
     data class NotLetIn(val name: String) : CampSaid
 
-    /** "<name> added <song>". */
-    data class Added(val name: String, val song: CardSong) : CampSaid
+    /** "<name> added <song>", or "<name> added <song> and [more] more" (ma1). */
+    data class Added(val name: String, val song: CardSong, val more: Int = 0) : CampSaid
 
     /** "<host> isn't sending songs": a song this phone lacks plays a filler. */
     data class NotSending(val name: String) : CampSaid
@@ -506,6 +506,14 @@ fun campQueueTaps(view: CampView, huddle: HuddleState): Boolean = when (view.pha
     else -> false
 }
 
+/**
+ * Whether this phone adds several songs at once to [view]'s Camp, when it may add (4.3, ma1): the host; a member while its
+ * host is on 4.3 ([huddle]'s friend at [Messages.LYRICS_LEVEL]), as a KJB before reads one song an ADD and would hold back
+ * what comes after one it cannot open.
+ */
+fun campAddsMany(view: CampView, huddle: HuddleState): Boolean =
+    view.phase == CampPhase.HOSTING || huddle.friends.any { it.id == view.hostId && it.level >= Messages.LYRICS_LEVEL }
+
 /** This state with the song [at] of its next songs playing from its start, the ones before it passed over; null without one. */
 private fun Message.CampState.playingNext(at: Int): Message.CampState? =
     next.getOrNull(at)?.let { copy(song = it.song, hash = it.hash, by = it.by, favourite = it.favourite, fileId = null, positionMs = 0, next = next.drop(at + 1)) }
@@ -557,8 +565,8 @@ interface CampPlayer {
     /** The host's player does [action] (a member's under Everyone controls, a skip the host allowed). */
     fun control(action: CampAction, positionMs: Long?)
 
-    /** The host's queue plays [song] after the song playing and earlier additions. */
-    fun playNext(song: SongRef)
+    /** The host's queue plays [songs] after the song playing and earlier additions, in their order, in one change. */
+    fun playNext(songs: List<SongRef>)
 
     /** The host's player moves [ahead] songs on in its queue, to [positionMs]: back with its Camp after its own Pause. */
     fun jump(ahead: Int, positionMs: Long)
@@ -746,7 +754,7 @@ class Camp(
     /** A host's files sent, by friend and hash; a member's own additions by hash; songs added that the host waits for. */
     private val sentFiles = HashSet<String>()
     private val mine = HashMap<String, SongRef>()
-    private val adds = LinkedHashMap<String, Pair<CampSong, String>>()
+    private val adds = LinkedHashMap<String, Addition>()
 
     /** The hashes added since, kept in order after the song playing (a handed-over host's timeline). */
     private val additions = HashSet<String>()
@@ -765,6 +773,12 @@ class Camp(
     private var reactedAt = -REACT_GAP_MS
     private var reacting: Job? = null
     private var reactAgain = false
+
+    /**
+     * A member's addition the host waits for, by its song's hash in [adds]: its [song] and who added it ([name]), when its
+     * ADD came ([at], ms), the song before it in that ADD it waits for ([after]), and the host's [copy] when it had one.
+     */
+    private data class Addition(val song: CampSong, val name: String, val at: Long, val after: String?, val copy: SongRef?)
 
     /**
      * A host's member: [state] as they told it; [heardAt] when (ms) the host last heard from them, once a HERE came (null:
@@ -1097,26 +1111,42 @@ class Camp(
     }
 
     /**
-     * Add to Camp: [song] goes after the song playing and earlier additions. The host adds; a member asks the host, when
-     * it lets members add (or everyone controls). False when it cannot.
+     * Add to Camp: [songs], the first [Messages.CAMP_ADD_MAX] of them, go after the song playing and earlier additions, in
+     * their order. The host adds them in one step; a member asks the host, when it lets members add (or the member
+     * controls): one song in an ADD as before, several in one ADD while [campAddsMany] (ma1). False when it cannot.
      */
-    suspend fun add(song: SongRef): Boolean {
+    suspend fun add(songs: List<SongRef>): Boolean {
         val v = _view.value
         val player = player ?: return false
+        val adding = songs.distinctBy { it.path }.take(Messages.CAMP_ADD_MAX)
         if (v.phase == CampPhase.HOSTING) {
+            if (adding.isEmpty()) return false
             if (ownLeads()) {
-                player.playNext(song)
+                player.playNext(adding)
                 changed()
                 return true
             }
-            return player.campSong(song)?.let { insert(it.copy(by = link.huddle().self)) } != null
+            val self = link.huddle().self
+            val found = adding.mapNotNull { player.campSong(it)?.copy(by = self) }
+            if (found.isNotEmpty()) insert(found)
+            return found.isNotEmpty()
         }
         val state = v.state ?: return false
         if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return false
-        if (!state.membersAdd && !campControls(state, link.huddle().self)) return false
-        val added = player.campSong(song) ?: return false
-        lock.withLock { mine[added.hash] = song }
-        return link.post(v.hostId ?: return false) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.ADD, song = added.song, hash = added.hash, favourite = added.favourite) } != null
+        val huddle = link.huddle()
+        if (!state.membersAdd && !campControls(state, huddle.self)) return false
+        if (adding.size > 1 && !campAddsMany(v, huddle)) return false
+        val added = adding.mapNotNull { song -> player.campSong(song)?.let { song to it } }
+        if (added.isEmpty()) return false
+        lock.withLock { added.forEach { (song, camp) -> mine[camp.hash] = song } }
+        val one = added.singleOrNull()?.second
+        return link.post(v.hostId ?: return false) { id, at ->
+            if (one != null) {
+                Message.CampSignal(id, at, v.campId, CampSignalType.ADD, song = one.song, hash = one.hash, favourite = one.favourite)
+            } else {
+                Message.CampSignal(id, at, v.campId, CampSignalType.ADD, songs = added.map { it.second })
+            }
+        } != null
     }
 
     /**
@@ -1533,7 +1563,11 @@ class Camp(
                 _view.update { it.copy(asking = CampAsk(friend.id, member!!.name, signal.seq ?: return, song)) }
                 _said.tryEmit(CampSaid.AsksToSkip(member!!.name))
             }
-            CampSignalType.ADD -> if (rules.membersAdd || campControls(_view.value.state, friend.self)) added(friend, CampSong(signal.song ?: return, signal.hash ?: return, friend.self, signal.favourite), member!!.name)
+            // Asked once for all of them; the first 10 at most, whatever the ADD holds (ma1), each the sender's.
+            CampSignalType.ADD -> if (rules.membersAdd || campControls(_view.value.state, friend.self)) {
+                val songs = signal.songs.ifEmpty { listOf(CampSong(signal.song ?: return, signal.hash ?: return, favourite = signal.favourite)) }
+                added(friend, songs.take(Messages.CAMP_ADD_MAX).map { it.copy(by = friend.self) }, member!!.name)
+            }
             CampSignalType.NEED -> if (rules.autoSend) sendFile(friend.id, signal.hash ?: return)
             CampSignalType.CONTROL -> if (campControls(_view.value.state, friend.self)) apply(signal.action ?: return, signal.positionMs)
             CampSignalType.PICK -> if (campControls(_view.value.state, friend.self)) picked(signal.hash ?: return, signal.nth ?: return)
@@ -1598,36 +1632,69 @@ class Camp(
         changed()
     }
 
-    /** [song] after the song playing and earlier additions, on a handed-over host's timeline. */
-    private suspend fun insert(song: CampSong) {
-        lock.withLock { additions += song.hash }
+    /** [songs] after the song playing and earlier additions, in their order, on a handed-over host's timeline, in one change. */
+    private suspend fun insert(songs: List<CampSong>) {
+        val hashes = songs.mapTo(HashSet()) { it.hash }
+        lock.withLock { additions += hashes }
         timeline { state ->
-            val at = state.next.takeWhile { it.hash in additions && it.hash != song.hash }.size
-            state.copy(next = (state.next.take(at) + song + state.next.drop(at).filterNot { it.hash == song.hash }).take(Messages.CAMP_NEXT_MAX))
+            val at = state.next.takeWhile { it.hash in additions && it.hash !in hashes }.size
+            state.copy(next = (state.next.take(at) + songs + state.next.drop(at).filterNot { it.hash in hashes }).take(Messages.CAMP_NEXT_MAX))
         }
     }
 
-    /** A member's addition: the host's copy goes after earlier additions; one the host lacks is asked of the member first. */
-    private suspend fun added(friend: Friend, song: CampSong, name: String) {
-        val copy = player?.copy(song.song, song.hash)?.same ?: files.playable(song.hash)
-        if (copy == null) {
-            lock.withLock { adds[song.hash] = song to name }
-            link.post(friend.id) { id, at -> Message.CampSignal(id, at, _view.value.campId, CampSignalType.NEED, hash = song.hash) }
-            return
+    /**
+     * A member's additions ([songs], in their order, from one ADD): the host's copy of each goes after earlier additions;
+     * one the host lacks is asked of the member first, and the songs after it wait for it ([placeAdds]), so they go in as
+     * the member chose them.
+     */
+    private suspend fun added(friend: Friend, songs: List<CampSong>, name: String) {
+        val now = nowMs()
+        val waiting = songs.mapIndexed { at, song -> Addition(song, name, now, songs.getOrNull(at - 1)?.hash, player?.copy(song.song, song.hash)?.same ?: files.playable(song.hash)) }
+        lock.withLock {
+            waiting.forEach {
+                adds.remove(it.song.hash)
+                adds[it.song.hash] = it
+            }
         }
-        place(copy, song, name)
+        waiting.filter { it.copy == null }.forEach { lacking -> link.post(friend.id) { id, at -> Message.CampSignal(id, at, _view.value.campId, CampSignalType.NEED, hash = lacking.song.hash) } }
+        placeAdds()
     }
 
-    private suspend fun place(copy: SongRef, song: CampSong, name: String) {
+    /**
+     * The members' additions whose songs are here go in, in the order they came, each member's in one step: one still on
+     * its way holds back the songs of its ADD after it for [ADD_ORDER_MS] at most, as its file may never come.
+     */
+    private suspend fun placeAdds() {
+        val now = nowMs()
+        val ready = lock.withLock {
+            val held = HashSet<String>()
+            adds.values.toList().mapNotNull { waiting ->
+                val copy = waiting.copy ?: files.playable(waiting.song.hash)
+                if (now - waiting.at < ADD_ORDER_MS && (copy == null || waiting.after in held)) {
+                    held += waiting.song.hash
+                    return@mapNotNull null
+                }
+                copy?.let {
+                    adds.remove(waiting.song.hash)
+                    waiting to it
+                }
+            }
+        }
+        ready.groupBy { it.first.name }.forEach { (name, songs) -> place(songs.map { (waiting, copy) -> waiting.song to copy }, name) }
+    }
+
+    /** A member's [songs], each with the host's copy, go in in one step: Play next on the host's own queue, else its timeline. */
+    private suspend fun place(songs: List<Pair<CampSong, SongRef>>, name: String) {
         if (ownLeads()) {
             // Play next leaves the song playing where it is, the host's as before.
-            if (player?.playing()?.hash != song.hash) _view.update { it.copy(addedBy = it.addedBy + (song.hash to song) + (copy.path to song)) }
-            player?.playNext(copy)
+            val playing = player?.playing()?.hash
+            _view.update { view -> view.copy(addedBy = view.addedBy + songs.filter { it.first.hash != playing }.flatMap { (song, copy) -> listOf(song.hash to song, copy.path to song) }) }
+            player?.playNext(songs.map { it.second })
             changed()
         } else {
-            insert(song)
+            insert(songs.map { it.first })
         }
-        _said.tryEmit(CampSaid.Added(name, song.song))
+        _said.tryEmit(CampSaid.Added(name, songs.first().first.song, songs.size - 1))
     }
 
     /** A member lacks the song of [hash]: the host sends its file, once per member. */
@@ -1878,14 +1945,7 @@ class Camp(
         // player waiting for its song's data sends the timeline), lists the members as they are now.
         if ((beat || members) && !empty) sendState()
         if (take) takeOver()
-        if (_view.value.phase == CampPhase.HOSTING) {
-            lock.withLock { adds.entries.toList() }.forEach { (hash, waiting) ->
-                files.playable(hash)?.let { copy ->
-                    lock.withLock { adds.remove(hash) }
-                    place(copy, waiting.first, waiting.second)
-                }
-            }
-        }
+        if (_view.value.phase == CampPhase.HOSTING) placeAdds()
     }
 
     /** Live: the live link held, the clock sampled, the timers run. Under [lock]. */
@@ -1989,6 +2049,9 @@ class Camp(
 
         /** A state goes this long after the change that started it, with the changes since. */
         const val COALESCE_MS: Long = 150
+
+        /** The songs of a member's ADD wait at most this long for one before them still on its way (ma1). */
+        const val ADD_ORDER_MS: Long = 120_000
 
         /** A host's state goes at least this often while live. */
         const val HEARTBEAT_MS: Long = 15_000

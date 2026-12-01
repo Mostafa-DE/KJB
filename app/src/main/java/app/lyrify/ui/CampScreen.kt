@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.content.res.Resources
 import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -82,9 +83,11 @@ import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.campControls
 import app.lyrify.huddle.campPlace
 import app.lyrify.library.SongRef
+import app.lyrify.player.CampPicked
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
+import app.lyrify.player.pickedSource
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.Animatable
@@ -299,6 +302,38 @@ fun campFriends(huddle: HuddleState): Pair<List<Friend>, List<Friend>> = huddle.
  */
 fun campInvited(able: List<Friend>, friend: String?): Set<String> =
     able.filter { it.id == friend }.ifEmpty { able.take(Messages.CAMP_MEMBERS_MAX) }.mapTo(LinkedHashSet()) { it.id }
+
+/**
+ * What Add to the Camp takes of a tap waiting for the Camp's sheet ([pick]): every song a selection's Play picked
+ * ([pickedSource], ma1), else the one song tapped in its list.
+ */
+fun campPickSongs(pick: CampPicked): List<SongRef> = if (pick.source.key == pickedSource("").key) pick.songs else listOfNotNull(pick.songs.getOrNull(pick.start))
+
+/**
+ * Why Add to the Camp cannot take [count] songs at once, though this phone may add (ma1): more than
+ * [Messages.CAMP_ADD_MAX], or several while its host is on 4.2 ([many] false, [campAddsMany]). Null when it can.
+ */
+@StringRes
+fun campAddLimit(count: Int, many: Boolean): Int? = when {
+    count > Messages.CAMP_ADD_MAX -> R.string.camp_add_max
+    count > 1 && !many -> R.string.camp_add_one
+    else -> null
+}
+
+/** [limit] ([campAddLimit]) in words, with the most songs or [host]'s name. */
+@Composable
+internal fun campAddLimitWords(@StringRes limit: Int, host: String): String =
+    if (limit == R.string.camp_add_max) stringResource(limit, Messages.CAMP_ADD_MAX) else stringResource(limit, host)
+
+/**
+ * Add to the Camp of [songs] ([Camp.add]) and what its toast says (ma1): [title], the one song's, or how many are in
+ * the Camp queue; or that they could not be added.
+ */
+internal suspend fun addToCamp(camp: Camp, songs: List<SongRef>, title: String, resources: Resources): String = when {
+    !camp.add(songs) -> resources.getString(if (songs.size == 1) R.string.camp_not_added else R.string.camp_not_added_songs)
+    songs.size == 1 -> resources.getString(R.string.camp_added, title)
+    else -> resources.getQuantityString(R.plurals.camp_added_songs, songs.size, songs.size)
+}
 
 /** What a song tapped in a Camp can do, besides Cancel. */
 enum class CampPick { ADD, NOW, JUST_ME }
@@ -958,7 +993,8 @@ internal fun CampHost() {
             val words = when (said) {
                 is CampSaid.HostingNow -> said.name?.let { resources.getString(R.string.camp_hosting, it) } ?: resources.getString(R.string.camp_hosting_you)
                 is CampSaid.CouldNotReach -> resources.getString(R.string.camp_no_reach, said.name)
-                is CampSaid.Added -> resources.getString(R.string.camp_added_said, said.name, said.song.title)
+                is CampSaid.Added ->
+                    if (said.more == 0) resources.getString(R.string.camp_added_said, said.name, said.song.title) else resources.getQuantityString(R.plurals.camp_added_said_more, said.more, said.name, said.song.title, said.more)
                 is CampSaid.NotSending -> resources.getString(R.string.camp_not_sending, said.name)
                 CampSaid.EndedEmpty -> resources.getString(R.string.camp_ended_empty)
                 // The host's answer sheet shows it.

@@ -502,6 +502,13 @@
     <string name="camp_no_adding">%1$s hasn\'t let friends add songs.</string>
     <string name="camp_added">%1$s is in the Camp queue</string>
     <string name="camp_not_added">Couldn\'t add it to the Camp</string>
+    <string name="camp_not_added_songs">Couldn\'t add them to the Camp</string>
+    <plurals name="camp_added_songs">
+        <item quantity="one">%1$d song is in the Camp queue</item>
+        <item quantity="other">%1$d songs are in the Camp queue</item>
+    </plurals>
+    <string name="camp_add_max">Up to %1$d songs at a time</string>
+    <string name="camp_add_one">%1$s\'s KJB takes one song at a time</string>
     <!-- Two copies of a Camp song. -->
     <string name="camp_copies_title">You have another version</string>
     <string name="camp_copies_text">Delete yours or keep both? The Camp plays %1$s\'s copy so everyone hears the same version. It is saved in your kjb folder, which KJB plays first.</string>
@@ -529,6 +536,10 @@
     <string name="camp_hosting">%1$s is hosting now</string>
     <string name="camp_no_reach">Couldn\'t reach %1$s\'s Camp</string>
     <string name="camp_added_said">%1$s added %2$s</string>
+    <plurals name="camp_added_said_more">
+        <item quantity="one">%1$s added %2$s and %3$d more</item>
+        <item quantity="other">%1$s added %2$s and %3$d more</item>
+    </plurals>
     <string name="camp_not_sending">%1$s isn\'t sending songs</string>
     <!-- Camp reactions (4.3, rx1): the react button over the cover in a Camp, and what TalkBack says for each of the six. -->
     <string name="camp_react">React</string>

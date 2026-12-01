@@ -290,6 +290,8 @@ class SongActionsTest {
         )
         // With nothing playing, Play next and Add to queue make a queue of the songs.
         assertEquals(listOf(AddTarget.PlayNext, AddTarget.AddToQueue(null), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist), addTargets(emptyList(), emptyList()))
+        // In a Camp this phone may add to, the Camp queue comes first (ma1).
+        assertEquals(listOf(AddTarget.Camp, AddTarget.PlayNext, AddTarget.AddToQueue(null), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist), addTargets(emptyList(), emptyList(), camp = true))
     }
 
     /** The player's queue commands on a real [QueueBook], as player/PlayerConnection.kt runs them on the core. */
