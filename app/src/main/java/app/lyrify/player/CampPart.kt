@@ -178,6 +178,8 @@ class CampPart : ServicePart, CampPlayer {
             }
         }
         engine.addListener(listener)
+        // The output moved (OutputRoutesPart): the player's place settles on the new route before the follower reads it.
+        scope.launch { output.drop(1).collect { follower.rerouted() } }
         // The host's queue changed after the song playing: the Camp's next songs.
         scope.launch {
             core.book.map { book -> book.current?.let { queue -> queue.id to queue.items.drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1).map { it.song.path } } }

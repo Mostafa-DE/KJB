@@ -734,6 +734,32 @@ class CampTest {
         assertEquals("playing again, off: a first read", CampStep(speed = 1.04f), paused.step(state(positionMs = 62_500, serverMs = SERVER + 3_000), SERVER + 3_500, 0, at(lanternCopy.path, 62_500), copies::get) { _, _ -> null })
     }
 
+    @Test
+    fun `after the output moves the player's place is not read for 2 s, so a reading off by the route change never seeks (ol1)`() {
+        // ol1: right after headphones go in or out, or a Bluetooth device connects, Media3 has no audio timestamp for up to
+        // 2 s and then smooths its position to the new route's: a read then is no slip of the music.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy)
+        fun step(serverMs: Long, positionMs: Long, speed: Float = 1f) = follower.step(state(positionMs = 60_000), SERVER + serverMs, 0, at(lanternCopy.path, positionMs, speed = speed), copies::get) { _, _ -> null }
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        follower.ready()
+        now = 2_000
+        assertEquals("off before the move: a first read", CampStep(speed = 1.04f), step(2_000, 61_500))
+        follower.rerouted()
+        now = 2_500
+        assertEquals("the output moved: no read, the speed it had", CampStep(speed = 1.04f), step(2_500, 61_900, speed = 1.04f))
+        now = 3_000
+        assertEquals(CampStep(speed = 1f), step(3_000, 63_700))
+        now = 3_900
+        assertEquals("still within 2 s of the move", CampStep(speed = 1f), step(3_900, 63_000))
+        now = 4_100
+        assertEquals("then read again, a slip first read afresh", CampStep(speed = 1.04f), step(4_100, 63_600))
+        now = 4_600
+        assertNotNull("still off half a second on: a seek", step(4_600, 64_100).seekTo)
+    }
+
     // The machines, on phones joined by a fake Huddle
 
     private class Sent(val from: String, val to: String, val wake: Boolean, val message: Message)
