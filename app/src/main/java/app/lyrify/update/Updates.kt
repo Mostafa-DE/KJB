@@ -380,22 +380,25 @@ class UpdateChecker(
 
     /**
      * KJB is in front, until the job returned is cancelled (KJB went to the back): checks when due ([checkDue]), then
-     * again an hour after the last check, whichever asked. Each check is a job of its own in [scope], so one under way
-     * runs on when KJB goes.
+     * again an hour after the last check, whichever asked, and looks again at local midnight (Try later's end). Each
+     * check is a job of its own in [scope], so one under way runs on when KJB goes.
      */
     fun checkWhileInFront(): Job = scope.launch {
         while (true) {
             scope.launch {
                 one.withLock {
-                    // A start shows at once the newer KJB the last check found: before the next check is due, and offline.
-                    if (_state.value == UpdateState.Idle) {
-                        port.found()?.takeIf { Releases.newer(it.version, installed) }?.let { _state.value = asked(UpdateState.Checked(it, emptyList(), ask = false), manual = false) }
+                    // The newer KJB the last check found shows at once: at a start (before the next check is due, and
+                    // offline), after a Check for updates without an answer, and from midnight after Try later.
+                    when (val shown = _state.value) {
+                        is UpdateState.Checked -> if (shown.release?.apk != null) _state.value = asked(shown, manual = false)
+                        else -> port.found()?.takeIf { Releases.newer(it.version, installed) }?.let { _state.value = asked(UpdateState.Checked(it, emptyList(), ask = false), manual = false) }
                     }
                     if (checkDue(port.lastCheck(), clock())) check(manual = false)
                 }
             }.join()
             val now = clock()
-            delay(((port.lastCheck() ?: now) + HOUR_MS - now).coerceIn(MIN_WAIT_MS, HOUR_MS))
+            val midnight = LocalDate.ofEpochDay(today() + 1).atStartOfDay(zone()).toInstant().toEpochMilli()
+            delay((minOf((port.lastCheck() ?: now) + HOUR_MS, midnight) - now).coerceIn(MIN_WAIT_MS, HOUR_MS))
         }
     }
 
@@ -423,13 +426,20 @@ class UpdateChecker(
         }
     }
 
-    /** Try later, once KJB's install failed [INSTALL_TRIES] times: its sheet closes for the rest of the day (local time). */
+    /**
+     * Try later, once KJB's install failed [INSTALL_TRIES] times: its sheet closes for the rest of the day (local time).
+     * Kept first, then closed, after any check under way: that check would show the sheet again.
+     */
     fun tryLater() {
-        val shown = _state.value as? UpdateState.Checked ?: return
-        val version = shown.release?.version ?: return
-        if (shown.failures < INSTALL_TRIES) return
-        _state.value = shown.copy(ask = false)
-        scope.launch { one.withLock { port.setFailedInstalls(failedToday(version).copy(laterDay = today())) } }
+        scope.launch {
+            one.withLock {
+                val shown = _state.value as? UpdateState.Checked ?: return@withLock
+                val version = shown.release?.version ?: return@withLock
+                if (shown.failures < INSTALL_TRIES) return@withLock
+                port.setFailedInstalls(failedToday(version).copy(laterDay = today()))
+                _state.value = shown.copy(ask = false)
+            }
+        }
     }
 
     private suspend fun check(manual: Boolean): UpdateState {

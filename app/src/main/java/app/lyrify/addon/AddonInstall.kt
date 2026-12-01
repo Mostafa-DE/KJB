@@ -375,6 +375,7 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
     /** Cancel: stops the download (what it got stays) or abandons the install; back to the start. */
     @Synchronized
     fun cancel() {
+        atSwitch = false
         work?.cancel()
         work = null
         _state.value = InstallState.Idle
