@@ -742,11 +742,12 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val floating = remember { mutableStateListOf<CampReaction>() }
     var open by rememberSaveable { mutableStateOf(false) }
-    // The picker opens with the other seven hidden, and its rows as this phone's counts were when it opened.
+    // The picker opens with the other seven hidden, and its rows as this phone's counts were when it opened, once they are
+    // read: a picker open again after the screen is rebuilt never keeps the defaults shown while they are read.
     var more by remember(open) { mutableStateOf(false) }
-    val settings = rememberSettings()
     val store = rememberSettingsStore()
-    val rows = remember(open) { campReactionRows(settings.camp.reactionsSent) }
+    val settings by store.settings.collectAsStateWithLifecycle(initialValue = null)
+    val rows = remember(open, settings != null) { campReactionRows(settings?.camp?.reactionsSent.orEmpty()) }
     val density = LocalDensity.current
     // How high the react button stands, with the picker while open: the bubbles set off above it, never over a button.
     var controls by remember { mutableStateOf(0.dp) }
