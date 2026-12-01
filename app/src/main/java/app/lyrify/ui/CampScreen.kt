@@ -267,6 +267,17 @@ sealed interface CampCard {
     data class In(val hostName: String, val song: CardSong?) : CampCard
 }
 
+/**
+ * The Camp a [friend]'s face joins (cj1, on their sheet): the open one (Free to join, Ask to join) this phone has an
+ * invite to, under 6 hours old as on the card ([campCard]), that they host or that their Now says they are in ([campId]),
+ * so a member's face joins through its host too. None for an Invite only Camp, nor while this phone is in a Camp or joining
+ * one, as the card shows that one instead.
+ */
+fun campJoinable(view: CampView, friend: Friend, campId: String?, now: Long): CampInvite? = when (view.phase) {
+    CampPhase.HOSTING, CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT -> null
+    else -> view.invites.firstOrNull { it.join != CampJoin.INVITE && now - it.startedAt < INVITE_SHOWN_MS && (it.hostId == friend.id || it.campId == campId) }
+}
+
 /** The card for [view] at [now] (the server's clock, near enough the phone's): an invite only while under 6 hours old (spec 5). */
 fun campCard(view: CampView, now: Long, huddle: HuddleState): CampCard? = when (view.phase) {
     CampPhase.HOSTING -> CampCard.Hosting(view.state?.song, campCount(view, huddle))

@@ -227,6 +227,29 @@ class CampScreenTest {
     private fun member(invite: CampInvite) = member().copy(invites = listOf(invite))
 
     @Test
+    fun `a friend's face joins their open Camp, or the open Camp their Now says they are in, never an Invite only one or one you are in (cj1)`() {
+        val now = 50_000_000L
+        val free = CampInvite("camp-1", "f-kit", "kit", lantern, now - 60_000, CampJoin.FREE)
+        val ask = free.copy(join = CampJoin.ASK)
+        val kit = friend("kit")
+        val auk = friend("auk", rename = "Auk B")
+        // The host's face, Free to join or Ask to join.
+        assertEquals(free, campJoinable(CampView(CampPhase.INVITED, invites = listOf(free)), kit, null, now))
+        assertEquals(ask, campJoinable(CampView(CampPhase.INVITED, invites = listOf(ask)), kit, null, now))
+        // A member's face: their Now names the Camp; joining goes to its host.
+        assertEquals(ask, campJoinable(CampView(CampPhase.INVITED, invites = listOf(ask)), auk, "camp-1", now))
+        assertNull("no invite to the Camp they are in", campJoinable(CampView(CampPhase.INVITED, invites = listOf(ask)), auk, "camp-2", now))
+        assertNull("not the host, and nothing named", campJoinable(CampView(CampPhase.INVITED, invites = listOf(ask)), auk, null, now))
+        assertNull("Invite only", campJoinable(CampView(CampPhase.INVITED, invites = listOf(free.copy(join = CampJoin.INVITE))), kit, "camp-1", now))
+        assertNull("6 hours on, the invite is old", campJoinable(CampView(CampPhase.INVITED, invites = listOf(free.copy(startedAt = now - 6 * 3_600_000L))), kit, null, now))
+        // In that Camp, joining it or hosting another: nothing extra. After you left it, its face joins again.
+        assertNull(campJoinable(member(invite = free), kit, null, now))
+        assertNull(campJoinable(member(CampPhase.JOINING).copy(invites = listOf(free)), kit, null, now))
+        assertNull(campJoinable(host().copy(invites = listOf(free)), kit, null, now))
+        assertEquals(free, campJoinable(CampView(CampPhase.LEFT, "camp-1", invites = listOf(free)), kit, null, now))
+    }
+
+    @Test
     fun `the reaction button shows for the host and for a member whose host has KJB 4_3, and a reaction shows who sent it`() {
         assertTrue(campReacts(host(), me))
         assertFalse("a 4.2 host sends none on", campReacts(member(), me))
