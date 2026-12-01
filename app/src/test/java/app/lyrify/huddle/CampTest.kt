@@ -1994,6 +1994,25 @@ class CampTest {
         assertTrue("${net.heres("kit").size - before} HEREs in a minute", net.heres("kit").size - before <= 7)
     }
 
+    @Test
+    fun `nine 4_3 members, their songs coming and going, keep the host's mailbox under 600 signals an hour, and one gone quiet still shows away (Grok review)`() = runTest {
+        val members = listOf("kit", "rook", "juniper", "bramble", "fennel", "quill", "sable", "thistle", "moss")
+        val net = camped(members, v43 = members.toSet() + "wren")
+        wait(10_000)
+        val before = net.sent.count { it.to == "wren" && it.message is Message.CampSignal }
+        repeat(3_600) { second ->
+            members.forEach { if (second % 2 == 0) net[it].files.here.remove("h-lantern") else net[it].files.here["h-lantern"] = lanternCopy }
+            wait(1_000)
+        }
+        val signals = net.sent.count { it.to == "wren" && it.message is Message.CampSignal } - before
+        assertTrue("$signals signals into the host's mailbox in an hour", signals < 600)
+        // Moss's phone dies: away within three of its HEREs, all the same.
+        net["moss"].link.online = false
+        wait(5 * 60_000)
+        assertEquals(CampMemberState.STEPPED_OUT, net.listed("moss").state)
+        assertEquals(CampMemberState.LISTENING, net.listed("kit").state)
+    }
+
     private companion object {
         /** The server's clock at the test's start. */
         const val SERVER: Long = 1_764_000_000_000
