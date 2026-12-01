@@ -83,6 +83,7 @@ import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.campControls
+import app.lyrify.huddle.campJoins
 import app.lyrify.huddle.campPlace
 import app.lyrify.library.SongRef
 import app.lyrify.player.CampPicked
@@ -267,9 +268,12 @@ fun campTap(view: CampView, self: String?): CampTap = when {
     else -> CampTap.ASK
 }
 
-/** Library's card ([campCard]): a friend's invite (Rejoin, [again], after you left it), your own Camp, or the Camp you are in. */
+/**
+ * Library's card ([campCard]): a friend's invite (Rejoin, [again], after you left it; one this phone [joins] only with its
+ * host on KJB 4.4, [campJoins]), your own Camp, or the Camp you are in.
+ */
 sealed interface CampCard {
-    data class Invited(val invite: CampInvite, val again: Boolean) : CampCard
+    data class Invited(val invite: CampInvite, val again: Boolean, val joins: Boolean = true) : CampCard
 
     data class Hosting(val song: CardSong?, val live: CampSync.Live) : CampCard
 
@@ -291,7 +295,7 @@ fun campJoinable(view: CampView, friend: Friend, campId: String?, now: Long): Ca
 fun campCard(view: CampView, now: Long, huddle: HuddleState): CampCard? = when (view.phase) {
     CampPhase.HOSTING -> CampCard.Hosting(view.state?.song, campCount(view, huddle))
     CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT -> CampCard.In(view.hostName.orEmpty(), view.state?.song)
-    else -> view.invites.filter { now - it.startedAt < INVITE_SHOWN_MS }.maxByOrNull { it.startedAt }?.let { CampCard.Invited(it, again = view.phase == CampPhase.LEFT && it.campId == view.campId) }
+    else -> view.invites.filter { now - it.startedAt < INVITE_SHOWN_MS }.maxByOrNull { it.startedAt }?.let { CampCard.Invited(it, again = view.phase == CampPhase.LEFT && it.campId == view.campId, joins = campJoins(it, huddle)) }
 }
 
 /** Leave's "Hand the Camp to:": the members who are your friends, the longest present first (the first is picked). */
@@ -314,8 +318,8 @@ fun campReactor(view: CampView, huddle: HuddleState, self: String?): CampFace? {
     return faces.getOrNull(1 + (view.state?.members.orEmpty().indexOfFirst { it.self == self }.takeIf { it >= 0 } ?: return null))
 }
 
-/** Start a Camp's friends: those whose KJB can join ([Messages.FILE_LEVEL]), then the others, listed apart. */
-fun campFriends(huddle: HuddleState): Pair<List<Friend>, List<Friend>> = huddle.friends.partition { it.level >= Messages.FILE_LEVEL }
+/** Start a Camp's friends: those whose KJB can join ([Messages.CAMP_LEVEL], 4.4), then the others, listed apart. */
+fun campFriends(huddle: HuddleState): Pair<List<Friend>, List<Friend>> = huddle.friends.partition { it.level >= Messages.CAMP_LEVEL }
 
 /**
  * Invite a friend's friends (cj1): those whose KJB can join ([campFriends]) and who are not in [view]'s Camp
@@ -923,13 +927,14 @@ internal fun CampCardHost(modifier: Modifier, start: Boolean = false) {
         }
     }
     when (val card = campCard(view, now, rememberHuddleState() ?: HuddleState())) {
+        // A host on a KJB before 4.4 (ss1): "Needs KJB 4.4", and a tap says who needs it.
         is CampCard.Invited -> CampCardRow(
             if (card.again) stringResource(R.string.camp_rejoin_line, card.invite.hostName) else stringResource(R.string.camp_queue, card.invite.hostName),
             card.invite.song,
-            stringResource(if (card.again) R.string.camp_rejoin else R.string.camp_join),
+            stringResource(if (!card.joins) R.string.camp_invite_newer else if (card.again) R.string.camp_rejoin else R.string.camp_join),
             modifier,
             onDismiss = { camp.notNow(card.invite.campId) }.takeUnless { card.again },
-        ) { join(card.invite.campId) }
+        ) { if (card.joins) join(card.invite.campId) else scope.launch { toasts.show(Toast(resources.getString(R.string.camp_host_newer, card.invite.hostName), R.drawable.ic_error, Tone.ERROR)) } }
         is CampCard.Hosting -> CampCardRow(
             stringResource(R.string.camp_on_count, card.live.count),
             card.song,

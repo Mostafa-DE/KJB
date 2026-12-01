@@ -44,7 +44,7 @@ class CampScreenTest {
     private val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
     private val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 180_000)
 
-    private fun friend(name: String, level: Int = 2, rename: String? = null) =
+    private fun friend(name: String, level: Int = Messages.LEVEL, rename: String? = null) =
         Friend("f-$name", name, "o-$name", "i-$name", "ok", "ik", "j-$name", addedAt = 1, rename = rename, self = "s-$name", level = level)
 
     private val me = HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend("kit"), friend("auk", rename = "Auk B"), friend("rook", level = 1)))
@@ -145,7 +145,7 @@ class CampScreenTest {
         assertTrue(paused.single { it.you }.away)
         // The host's phone: you first, as the host.
         val hosting = campFaces(host(state(members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit")))), me)
-        assertEquals(listOf(CampFace("Wren", "s-wren", you = true, host = true, away = false), CampFace("kit", "f-kit", you = false, host = false, away = false)), hosting)
+        assertEquals(listOf(CampFace("Wren", "s-wren", you = true, host = true, away = false), CampFace("kit", "f-kit", you = false, host = false, away = false, canControl = true)), hosting)
         assertTrue(campFaces(host(away = StepOut.PAUSED), me).single().away)
     }
 
@@ -223,6 +223,9 @@ class CampScreenTest {
         assertEquals(CampCard.Hosting(lantern, CampSync.Live(3)), campCard(host(listening), now, me))
         assertEquals(CampCard.In("kit", lantern), campCard(member(invite = invite), now, me))
         assertEquals(CampCard.In("kit", lantern), campCard(member(CampPhase.STEPPED_OUT, StepOut.OWN), now, me))
+        // ss1: its host on KJB 4.3, the invite shows, "Needs KJB 4.4", and joins nothing.
+        val older = me.copy(friends = me.friends.map { if (it.name == "kit") it.copy(level = Messages.LYRICS_LEVEL) else it })
+        assertEquals(CampCard.Invited(invite, again = false, joins = false), campCard(CampView(CampPhase.INVITED, invites = listOf(invite)), now, older))
     }
 
     private fun member(invite: CampInvite) = member().copy(invites = listOf(invite))
@@ -289,8 +292,8 @@ class CampScreenTest {
     @Test
     fun `the reaction button shows for the host and for a member whose host has KJB 4_3, and a reaction shows who sent it`() {
         assertTrue(campReacts(host(), me))
-        assertFalse("a 4.2 host sends none on", campReacts(member(), me))
-        val newer = me.copy(friends = listOf(friend("kit", level = 3), friend("juniper", rename = "Juniper B"), friend("rook", level = 1)))
+        assertFalse("a 4.2 host sends none on", campReacts(member(), me.copy(friends = me.friends.map { if (it.name == "kit") it.copy(level = Messages.FILE_LEVEL) else it })))
+        val newer = me.copy(friends = listOf(friend("kit"), friend("juniper", rename = "Juniper B"), friend("rook", level = 1)))
         assertTrue(campReacts(member(), newer))
         assertFalse("not in the Camp's player", campReacts(member(CampPhase.STEPPED_OUT, StepOut.OWN), newer))
         val view = member(state = state(members = listOf(CampMember("juniper", CampMemberState.LISTENING, "s-juniper"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))))
@@ -324,6 +327,8 @@ class CampScreenTest {
     @Test
     fun `Start a Camp invites friends whose KJB can join, all of them ticked up to 9, the others listed apart`() {
         assertEquals(listOf(friend("kit"), friend("auk", rename = "Auk B")) to listOf(friend("rook", level = 1)), campFriends(me))
+        // ss1: a KJB 4.3 cannot join either.
+        assertEquals(emptyList<Friend>() to listOf(friend("moss", level = Messages.LYRICS_LEVEL)), campFriends(HuddleState(friends = listOf(friend("moss", level = Messages.LYRICS_LEVEL)))))
         val many = HuddleState(friends = (1..12).map { friend("f$it") })
         assertEquals(9, campInvited(campFriends(many).first, null).size)
         assertEquals((1..9).map { "f-f$it" }.toSet(), campInvited(campFriends(many).first, null))

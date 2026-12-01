@@ -194,6 +194,22 @@ class HuddlePushTest {
     }
 
     @Test
+    fun `a Camp invite from a host on a KJB before 4_4 shows no notification, as this phone cannot join it (ss1)`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        wren.state.change { it.copy(friends = it.friends.map { friend -> friend.copy(level = Messages.LYRICS_LEVEL) }) }
+        juniper.huddle.post(wrenOnJuniper.id, wake = true) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.INVITE, song = lantern, startedAt = at) }
+        wren.huddle.sync()
+        // Its card reads "Needs KJB 4.4" in KJB instead.
+        assertTrue(wren.shown.notices.isEmpty())
+        wren.state.change { it.copy(friends = it.friends.map { friend -> friend.copy(level = Messages.CAMP_LEVEL) }) }
+        juniper.huddle.post(wrenOnJuniper.id, wake = true) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.INVITE, song = lantern, startedAt = at) }
+        wren.huddle.sync()
+        assertEquals(listOf(PushNotice.CampStarted(juniperOnWren.id, "Juniper", campId, lantern)), wren.shown.notices)
+    }
+
+    @Test
     fun `Huddle's three channels, Camp invites alert, songs from friends as usual, transfers quietly`() {
         assertEquals(
             listOf("huddle_camp" to NotificationManager.IMPORTANCE_HIGH, "huddle_songs" to NotificationManager.IMPORTANCE_DEFAULT, "huddle_transfers" to NotificationManager.IMPORTANCE_LOW),

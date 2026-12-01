@@ -312,15 +312,23 @@ object Messages {
 
     /**
      * What this KJB speaks, told in its profile, invite link and join ([Message.Profile.level]): 2 from KJB 4.2 (song
-     * files, Camp, [FILE_LEVEL]), 3 from 4.3 (a song file's synced lyrics, [LYRICS_LEVEL]). A friend's KJB tells its own.
+     * files, Camp, [FILE_LEVEL]), 3 from 4.3 (a song file's synced lyrics, [LYRICS_LEVEL]), 4 from 4.4 (a Camp's moves
+     * start at one time on every phone, [CAMP_LEVEL]). A friend's KJB tells its own.
      */
-    const val LEVEL: Int = 3
+    const val LEVEL: Int = 4
 
     /** A friend's KJB at this level or more gets a song's file and Camp invites: KJB 4.2. */
     const val FILE_LEVEL: Int = 2
 
     /** A friend's KJB at this level or more gets a song file's synced lyrics with it ([Message.Share.lyrics]): KJB 4.3. */
     const val LYRICS_LEVEL: Int = 3
+
+    /**
+     * A Camp's phones are all at this level (KJB 4.4, ss1): each song change and seek its host makes starts on every one of
+     * them at one time on the Camp's clock ([Message.CampState.serverMs] ahead of now). A host at it invites, lets in and
+     * keeps only friends at it; a phone at it joins only a host at it ([campJoins]). Below it a friend reads "Needs KJB 4.4".
+     */
+    const val CAMP_LEVEL: Int = 4
 
     /**
      * The longest synced lyrics a song's file carries, in bytes of UTF-8 as sent and once rendered ([lyrics]): 16 KiB, five

@@ -585,6 +585,12 @@ fun campQueueTaps(view: CampView, huddle: HuddleState): Boolean = when (view.pha
 fun campAddsMany(view: CampView, huddle: HuddleState): Boolean =
     view.phase == CampPhase.HOSTING || huddle.friends.any { it.id == view.hostId && it.level >= Messages.LYRICS_LEVEL }
 
+/**
+ * Whether this phone joins [invite]'s Camp (ss1): its host is on KJB 4.4 ([huddle]'s friend at [Messages.CAMP_LEVEL]), so
+ * every move in it starts at one time on every phone; with a host before, its card and face read "Needs KJB 4.4".
+ */
+fun campJoins(invite: CampInvite, huddle: HuddleState): Boolean = huddle.friends.any { it.id == invite.hostId && it.level >= Messages.CAMP_LEVEL }
+
 /** This state with the song [at] of its next songs playing from its start, the ones before it passed over; null without one. */
 private fun Message.CampState.playingNext(at: Int): Message.CampState? =
     next.getOrNull(at)?.let { copy(song = it.song, hash = it.hash, by = it.by, favourite = it.favourite, fileId = null, positionMs = 0, next = next.drop(at + 1)) }
@@ -904,7 +910,7 @@ class Camp(
      * the members with the next state, for the next song that comes to them.
      */
     suspend fun changeRules(settings: CampSettings) {
-        val able = link.huddle().friends.filter { it.level >= Messages.FILE_LEVEL }.map { it.id }
+        val able = link.huddle().friends.filter { it.level >= Messages.CAMP_LEVEL }.map { it.id }
         // Who can join changed (cm1): Invite only takes the open invites back; open, every friend not in it is invited
         // (again, with the new way in), the ones new to it with a wake-up; Free to join lets in those asking.
         var join = settings.join
@@ -976,15 +982,15 @@ class Camp(
     fun serverNow(): Long? = clock.serverNow(bootMs() * 1_000_000)
 
     /**
-     * Starts a Camp for [friendIds] (those at level 2, at most [Messages.CAMP_MEMBERS_MAX]) with [settings], from what the
-     * player plays (a paused player plays: the Camp starts playing): each is invited with a wake-up. An open Camp (Ask to
-     * join, Free to join, cm1) invites every friend at level 2 instead, not by name. False with none to invite, nothing
+     * Starts a Camp for [friendIds] (those on KJB 4.4, [Messages.CAMP_LEVEL], at most [Messages.CAMP_MEMBERS_MAX]) with
+     * [settings], from what the player plays (a paused player plays: the Camp starts playing): each is invited with a
+     * wake-up. An open Camp (Ask to join, Free to join, cm1) invites every friend on 4.4 instead, not by name. False with none to invite, nothing
      * playing, no server clock, or a Camp under way.
      */
     suspend fun start(friendIds: List<String>, settings: CampSettings): Boolean {
         if (_view.value.phase in LIVE) return false
         val huddle = link.huddle()
-        val able = huddle.friends.filter { it.level >= Messages.FILE_LEVEL }
+        val able = huddle.friends.filter { it.level >= Messages.CAMP_LEVEL }
         val friends = if (settings.join == CampJoin.INVITE) friendIds.distinct().mapNotNull { id -> able.firstOrNull { it.id == id } }.take(Messages.CAMP_MEMBERS_MAX) else able
         if (friends.isEmpty()) return false
         val now = player?.playing() ?: return false
@@ -1009,12 +1015,12 @@ class Camp(
     }
 
     /**
-     * The host invites one more friend at level 2 (Invite a friend, cj1), who joins without asking; false for anyone else,
+     * The host invites one more friend on KJB 4.4 (Invite a friend, cj1), who joins without asking; false for anyone else,
      * with no song playing, or when the server did not take the invite: then a friend this call listed as invited is not
      * any more, so Invite a friend offers them again.
      */
     suspend fun invite(friendId: String): Boolean {
-        val friend = link.huddle().friends.firstOrNull { it.id == friendId && it.level >= Messages.FILE_LEVEL } ?: return false
+        val friend = link.huddle().friends.firstOrNull { it.id == friendId && it.level >= Messages.CAMP_LEVEL } ?: return false
         var added = false
         val (campId, song, at) = lock.withLock {
             val v = _view.value
@@ -1030,12 +1036,16 @@ class Camp(
         return false
     }
 
-    /** Joins the Camp [campId] of an invite: a JOIN to its host, the clock sampled. False without that invite, or in a Camp. */
+    /**
+     * Joins the Camp [campId] of an invite: a JOIN to its host, the clock sampled. False without that invite, in a Camp, or
+     * with its host on a KJB before 4.4 ([campJoins]).
+     */
     suspend fun join(campId: String): Boolean {
+        val huddle = link.huddle()
         val invite = lock.withLock {
             val v = _view.value
             val invite = v.invites.firstOrNull { it.campId == campId } ?: return false
-            if (v.phase in LIVE) return false
+            if (v.phase in LIVE || !campJoins(invite, huddle)) return false
             reset()
             joinedAt = nowMs()
             joinWait = if (invite.join == CampJoin.ASK) ASK_JOIN_MS else JOIN_WAIT_MS
@@ -1678,6 +1688,12 @@ class Camp(
 
     /** A member's signal to this phone's Camp. */
     private suspend fun hostHeard(friend: Friend, signal: Message.CampSignal) {
+        // A KJB before 4.4 is never in a Camp whose moves start at one time (ss1): on 4.3 it hears Not in at once, as a
+        // host's Not now; 4.2.0, which cannot open one, waits its join out.
+        if (signal.type == CampSignalType.JOIN && friend.level < Messages.CAMP_LEVEL) {
+            if (friend.level >= Messages.LYRICS_LEVEL) link.post(friend.id) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.NOT_IN) }
+            return
+        }
         val member = lock.withLock {
             when (signal.type) {
                 CampSignalType.JOIN -> {
@@ -1923,7 +1939,7 @@ class Camp(
     /**
      * The longest present member hosts: on the host's hand-over, or after [HAND_OVER_MS] without a word from it. The Camp
      * goes on from its timeline with the old host's settings, to the members who are this phone's friends; the old host is
-     * invited back. An open Camp (Ask to join, Free to join) invites again, with a wake-up, every friend at level 2 not in
+     * invited back. An open Camp (Ask to join, Free to join) invites again, with a wake-up, every friend on 4.4 not in
      * it, as [start] does (cf2): their card for it, the one for its id, and a join from a face go to this phone now, not to
      * the old host, which no longer answers.
      */
@@ -1943,7 +1959,7 @@ class Camp(
             // The members' additions the old host put in stay first: songs added from now on go after them (Grok review, cf2).
             val oldSelf = huddle.friends.firstOrNull { it.id == v.hostId }?.self
             additions += base.next.filter { it.by != null && it.by != oldSelf }.map { it.hash }
-            if (base.join != CampJoin.INVITE) opened = huddle.friends.filter { it.level >= Messages.FILE_LEVEL && it.id !in invited }.mapTo(HashSet()) { it.id }
+            if (base.join != CampJoin.INVITE) opened = huddle.friends.filter { it.level >= Messages.CAMP_LEVEL && it.id !in invited }.mapTo(HashSet()) { it.id }
             rules = CampSettings(base.control, base.membersAdd, base.autoSend, base.membersKeep, join = base.join)
             pausedAll = !base.playing
             seq = base.seq
@@ -1970,10 +1986,12 @@ class Camp(
      * The host's state now to each member: from its own queue's player while it follows it, else its timeline moved on;
      * paused for everyone, it stands. A member no longer a friend leaves the Camp. Only [changed], for the host's player
      * moved, sends a [change]; any other state (a heartbeat, a reaction's) leaves a change waiting its [COALESCE_MS] to go
-     * as itself. One at a time from its read of the player ([sending]), so the newest read has the highest seq.
+     * as itself. One at a time from its read of the player ([sending]), so the newest read has the highest seq. A member
+     * whose KJB reads as before 4.4 (an older one installed over it) cannot stay (ss1): it is out, and told the Camp is over.
      */
     private suspend fun sendState(ended: Boolean = false, change: Boolean = false) {
         val levels = link.huddle().friends.associate { it.id to it.level }
+        var out = emptyList<String>()
         val (state, to, reactions) = sending.withLock {
             // Without the player (its service stopped) the host's Camp plays on from its timeline, as while it is away.
             val player = player
@@ -1994,6 +2012,8 @@ class Camp(
                     return
                 }
                 if (change) movedAt = null
+                out = joined.map { it.friendId }.filter { (levels[it] ?: Messages.CAMP_LEVEL) < Messages.CAMP_LEVEL }
+                if (out.isNotEmpty()) joined = joined.filterNot { it.friendId in out }
                 // A member's addition gone from the host's queue before it played is theirs no more: the host may add it
                 // itself later. One that played stays theirs, for a Previous back to it.
                 val takenOut = now?.let { now -> base.next.map { it.hash } - (now.next.map { it.hash } + now.hash).toSet() }.orEmpty()
@@ -2036,6 +2056,7 @@ class Camp(
             }.mapNotNull { it.await() }
         }
         if (gone.isNotEmpty()) lock.withLock { joined = joined.filterNot { it.friendId in gone } }
+        out.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, state.campId, CampSignalType.END) } }
     }
 
     /** Where the host's song is now: its place when read ([CampNow.readMs]), played on since, as its songs' hashes took a while. */

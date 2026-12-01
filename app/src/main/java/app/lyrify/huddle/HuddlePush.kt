@@ -179,8 +179,9 @@ class HuddlePush(
         when {
             // A Camp's song file is the Camp's to fetch (Camp.kt), not a song sent to you.
             message is Message.Share && message.card.file?.campId == null -> notices.show(PushNotice.CardSent(friend.id, friend.shownName, message.id, message.card))
-            // An open Camp's invite (to every friend, cm1) only with "Friends' open Camps" on; it shows in KJB anyway.
-            message is Message.CampSignal && message.type == CampSignalType.INVITE -> if (message.join == CampJoin.INVITE || openCamps()) {
+            // An open Camp's invite (to every friend, cm1) only with "Friends' open Camps" on; it shows in KJB anyway. None
+            // from a host on a KJB before 4.4, whose Camp this phone cannot join (ss1): its card says "Needs KJB 4.4".
+            message is Message.CampSignal && message.type == CampSignalType.INVITE -> if (friend.level >= Messages.CAMP_LEVEL && (message.join == CampJoin.INVITE || openCamps())) {
                 notices.show(PushNotice.CampStarted(friend.id, friend.shownName, message.campId ?: return, message.song ?: return))
             }
             message is Message.CampSignal && message.type == CampSignalType.RESEND -> notices.show(PushNotice.SongAsked(friend.id, friend.shownName, message.song ?: return))

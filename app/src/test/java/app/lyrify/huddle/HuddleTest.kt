@@ -2868,7 +2868,7 @@ class HuddleTest {
     }
 
     @Test
-    fun `friends of a 4_2 phone learn at its first sync on 4_3 that it reads a song file's lyrics, once`() = runTest {
+    fun `friends of a 4_2 phone learn at its first sync on a newer KJB what it speaks, once`() = runTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, juniperState) = phone("Juniper")
         friends(wren, juniper)
@@ -2877,10 +2877,10 @@ class HuddleTest {
         juniperState.change { it.copy(friends = it.friends.map { friend -> friend.copy(level = Messages.FILE_LEVEL) }) }
         wren.sync()
         juniper.sync()
-        assertEquals(Messages.LYRICS_LEVEL, juniperState.now.friends.single().level)
+        assertEquals(Messages.LEVEL, juniperState.now.friends.single().level)
         // Juniper's answer, and Wren's to it: Wren had Juniper at 4.2 too.
         wren.sync()
-        assertEquals(Messages.LYRICS_LEVEL, wrenState.now.friends.single().level)
+        assertEquals(Messages.LEVEL, wrenState.now.friends.single().level)
         juniper.sync()
         val sends = server.requests.count { it == "send" }
         wren.sync()

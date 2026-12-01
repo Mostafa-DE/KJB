@@ -863,7 +863,8 @@ class CampTest {
         }
     }
 
-    private inner class Phone(val name: String, val state: HuddleState, val camp: Camp, val player: FakePlayer, val files: FakeFiles, val link: FakeLink) {
+    private inner class Phone(val name: String, private val huddle: () -> HuddleState, val camp: Camp, val player: FakePlayer, val files: FakeFiles, val link: FakeLink) {
+        val state: HuddleState get() = huddle()
         val said = mutableListOf<CampSaid>()
 
         /** The reactions its Camp screen floats, in order. */
@@ -871,14 +872,15 @@ class CampTest {
         val view: CampView get() = camp.view.value
     }
 
-    private fun friendOf(name: String, level: Int = 2) =
+    private fun friendOf(name: String, level: Int = Messages.LEVEL) =
         Friend("f-$name", name, "o-$name", "i-$name", "ok", "ik", "j-$name", addedAt = 1, self = "s-$name", level = level)
 
     /**
-     * Phones that are each other's friends, at level 2 unless named in [old] (1) or [v43] (KJB 4.3, [Messages.LEVEL]); a
-     * phone not on 4.3 never sends a HERE (cm1), as KJB 4.2.0 has none. [phoneOffsetMs] apart on their monotonic clocks.
+     * Phones that are each other's friends, at this KJB's level ([Messages.LEVEL], 4.4) unless named in [old] (1) or
+     * [levels] (a KJB before, as each one's friends know it); a phone not in [v43] never sends a HERE (cm1), as KJB 4.2.0
+     * has none. [phoneOffsetMs] apart on their monotonic clocks.
      */
-    private inner class Net(private val scope: TestScope, names: List<String>, old: Set<String> = emptySet(), v43: Set<String> = emptySet()) {
+    private inner class Net(private val scope: TestScope, names: List<String>, old: Set<String> = emptySet(), v43: Set<String> = emptySet(), levels: Map<String, Int> = emptyMap()) {
         val sent = mutableListOf<Sent>()
 
         /** Each phone's last answer to "Keep this Camp's songs on your phone?" (Keep unless set). */
@@ -886,14 +888,17 @@ class CampTest {
 
         /** How long the phones slept: their clocks since boot and the server's ran on while their monotonic ones stood. */
         var asleepMs = 0L
+
+        /** Each phone's Huddle: its friends as it knows them ([relevel]). */
+        private val huddles = names.associateWithTo(HashMap()) { name -> HuddleState(name = name, self = "s-$name", friends = names.filter { it != name }.map { friendOf(it, levels[it] ?: if (it in old) 1 else Messages.LEVEL) }) }
         val phones: Map<String, Phone> = names.withIndex().associate { (i, name) ->
-            val me = HuddleState(name = name, self = "s-$name", friends = names.filter { it != name }.map { friendOf(it, if (it in old) 1 else if (it in v43) Messages.LEVEL else 2) })
+            val me = { huddles.getValue(name) }
             val ticks = { (scope.currentTime + i * 7_000_000L) * 1_000_000 }
             val files = FakeFiles()
             val boot = { scope.currentTime + asleepMs }
             lateinit var link: FakeLink
             // Clock samples are taken on the clock since boot (SystemClock.elapsedRealtimeNanos), as the Camp reads them.
-            link = FakeLink({ me }, { boot() * 1_000_000 }, { SERVER + scope.currentTime + asleepMs }) { friendId, wake, message ->
+            link = FakeLink(me, { boot() * 1_000_000 }, { SERVER + scope.currentTime + asleepMs }) { friendId, wake, message ->
                 if (name !in v43 && (message as? Message.CampSignal)?.type == CampSignalType.HERE) return@FakeLink
                 val to = friendId.removePrefix("f-")
                 sent += Sent(name, to, wake, message)
@@ -912,6 +917,9 @@ class CampTest {
             // Each phone's said is heard from the start.
             scope.runCurrent()
         }
+
+        /** Every other phone knows [name]'s KJB at [level] from now on, as a profile from it tells. */
+        fun relevel(name: String, level: Int) = huddles.replaceAll { _, huddle -> huddle.copy(friends = huddle.friends.map { if (it.name == name) it.copy(level = level) else it }) }
 
         fun signals(type: CampSignalType, to: String? = null): List<Sent> = sent.filter { (it.message as? Message.CampSignal)?.type == type && (to == null || it.to == to) }
 
@@ -966,6 +974,62 @@ class CampTest {
         assertEquals(CampPhase.INVITED, net["kit"].view.phase)
         assertEquals(CampInvite(host.view.campId!!, "f-wren", "wren", lantern, SERVER), net["kit"].view.invites.single())
         assertEquals(CampPhase.NONE, net["rook"].view.phase)
+    }
+
+    @Test
+    fun `a host on 4_4 invites and lets in only friends on 4_4, and tells one on 4_3 that asks to join anyway Not in (ss1)`() = runTest {
+        val net = Net(this, listOf("wren", "kit", "juniper", "rook"), levels = mapOf("juniper" to Messages.LYRICS_LEVEL, "rook" to Messages.FILE_LEVEL))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(listOf("f-kit", "f-juniper", "f-rook"), CampSettings()))
+        runCurrent()
+        assertEquals(listOf("kit"), net.signals(CampSignalType.INVITE).map { it.to })
+        assertFalse("Invite a friend (cj1) neither", host.camp.invite("f-juniper"))
+        // A join from a KJB before 4.4 all the same (an invite it kept, a face): 4.3 hears Not in at once, as a host's Not now,
+        // and 4.2, which cannot open one, waits its join out; neither is in the Camp.
+        listOf("juniper", "rook").forEach { name -> host.camp.received(host.state.friends.first { it.name == name }, Message.CampSignal("j-$name", 0, camp(net), CampSignalType.JOIN)) }
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(listOf("juniper"), net.signals(CampSignalType.NOT_IN).map { it.to })
+        assertTrue(host.view.state!!.members.isEmpty())
+        assertTrue(net.states("juniper").isEmpty() && net.states("rook").isEmpty())
+        // Open to every friend: those on 4.4 only.
+        host.camp.changeRules(CampSettings(join = CampJoin.FREE))
+        runCurrent()
+        assertEquals(listOf("kit"), net.signals(CampSignalType.INVITE).map { it.to })
+        assertEquals(setOf("f-kit"), host.view.invitedFriends)
+    }
+
+    @Test
+    fun `a member whose KJB reads as before 4_4 is out of the host's Camp with its next state and told it is over (ss1)`() = runTest {
+        // An older KJB installed over 4.4 tells its level in a profile: it cannot stay in a Camp whose moves start at one time.
+        val net = camped()
+        net.relevel("auk", Messages.LYRICS_LEVEL)
+        net["wren"].camp.changed(player = false)
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(listOf("kit"), net["wren"].view.state!!.members.map { it.name })
+        assertEquals(CampPhase.ENDED, net["auk"].view.phase)
+        assertEquals(CampPhase.LISTENING, net["kit"].view.phase)
+    }
+
+    @Test
+    fun `a phone on 4_4 invited by a host before 4_4 keeps the invite to show but never joins it (ss1)`() = runTest {
+        val net = Net(this, listOf("wren", "kit"), levels = mapOf("wren" to Messages.LYRICS_LEVEL))
+        val kit = net["kit"]
+        // The host's invite, as KJB 4.3 sends it.
+        kit.camp.received(kit.state.friends.single(), Message.CampSignal("i1", 0, camp, CampSignalType.INVITE, song = lantern, startedAt = SERVER))
+        runCurrent()
+        val invite = kit.view.invites.single()
+        assertEquals(CampPhase.INVITED, kit.view.phase)
+        assertFalse(campJoins(invite, kit.state))
+        assertFalse(kit.camp.join(camp))
+        runCurrent()
+        assertEquals(CampPhase.INVITED, kit.view.phase)
+        assertTrue(net.signals(CampSignalType.JOIN).isEmpty())
+        net.relevel("wren", Messages.CAMP_LEVEL)
+        assertTrue("its host on 4.4", campJoins(invite, kit.state))
+        assertTrue(kit.camp.join(camp))
     }
 
     @Test
@@ -1561,7 +1625,9 @@ class CampTest {
 
     @Test
     fun `toward a host on 4_2 a member adds one song at a time, as before (ma1)`() = runTest {
+        // Its host's KJB read as 4.2 once in the Camp: a 4.4 phone joins no host before 4.4 (ss1).
         val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
+        net.relevel("wren", Messages.FILE_LEVEL)
         val kit = net["kit"]
         val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
         val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
@@ -2373,9 +2439,10 @@ class CampTest {
     }
 
     @Test
-    fun `a reaction goes through the host to every member at level 3 with who sent it, and never to a member on 4_2`() = runTest {
-        val net = camped(members = listOf("kit", "juniper", "rook"), v43 = setOf("wren", "kit", "juniper"))
-        val (wren, kit, juniper, rook) = listOf("wren", "kit", "juniper", "rook").map { net[it] }
+    fun `a reaction goes through the host to every member with who sent it`() = runTest {
+        // A member on 4.2, which its reactions never reached, is in no Camp of 4.4 (ss1).
+        val net = camped(members = listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val (wren, kit, juniper) = listOf("wren", "kit", "juniper").map { net[it] }
         assertTrue(kit.camp.react("❤️"))
         assertTrue(wren.camp.react("🤘"))
         advanceTimeBy(1_500)
@@ -2392,10 +2459,6 @@ class CampTest {
         assertEquals(both, juniper.shown.map { it.self to it.emoji }.toSet())
         assertEquals(2, juniper.shown.size)
         assertTrue(net.states("juniper").any { it.reactions.isNotEmpty() })
-        // Rook's KJB is 4.2: the same states, never a reaction in one, and nothing else of them.
-        assertTrue(net.states("rook").isNotEmpty())
-        assertTrue(net.sent.filter { it.to == "rook" }.none { it.message is Message.CampReact || (it.message as? Message.CampState)?.reactions?.isNotEmpty() == true })
-        assertTrue(rook.shown.isEmpty())
         // What a member keeps of a state carries none, so one who comes to host sends none of them on.
         assertTrue(juniper.view.state!!.reactions.isEmpty())
         assertTrue(wren.view.state!!.reactions.isEmpty())
@@ -2403,7 +2466,9 @@ class CampTest {
 
     @Test
     fun `a member whose host is on 4_2 sends no reaction, and sees only their own`() = runTest {
+        // Its host's KJB read as 4.2 once in the Camp: a 4.4 phone joins no host before 4.4 (ss1).
         val net = camped(listOf("kit", "juniper"), v43 = setOf("kit", "juniper"))
+        net.relevel("wren", Messages.FILE_LEVEL)
         assertTrue(net["kit"].camp.react("👏"))
         advanceTimeBy(1_500)
         runCurrent()
@@ -3069,11 +3134,13 @@ class CampTest {
         val heres = net.heres("kit")
         assertEquals(4, heres.size)
         assertTrue(heres.all { it.hash == "h-lantern" && it.campId == camp(net) })
-        // A host on KJB 4.2.0 could not open a HERE, and would hold back what Kit sends after it: it gets none.
+        // A host on KJB 4.2.0 could not open a HERE, and would hold back what Kit sends after it: once its KJB reads as
+        // 4.2.0 it gets none more (a 4.4 phone joins no host before 4.4, ss1).
         val older = camped(listOf("kit"), v43 = setOf("kit"))
+        older.relevel("wren", Messages.FILE_LEVEL)
+        val told = older.heres("kit").size
         wait(92_000)
-        assertTrue(older.heres("kit").isEmpty())
-        assertEquals(CampMember("kit", CampMemberState.LISTENING, "s-kit"), older.listed("kit"))
+        assertEquals(told, older.heres("kit").size)
     }
 
     @Test
@@ -3234,8 +3301,9 @@ class CampTest {
     }
 
     @Test
-    fun `an Ask to join Camp lets in whom the host lets in, a 4_3 friend hears the host's Not now, a 4_2_0 one waits it out (cm1)`() = runTest {
-        val net = Net(this, listOf("wren", "kit", "juniper", "moss"), v43 = setOf("wren", "kit", "moss"))
+    fun `an Ask to join Camp lets in whom the host lets in, and a friend it does not hears the host's Not now (cm1)`() = runTest {
+        // A 4.2.0 friend, which could not open a Not now and waited its join out, is in no Camp of 4.4 (ss1).
+        val net = Net(this, listOf("wren", "kit", "moss"), v43 = setOf("wren", "kit", "moss"))
         val host = net["wren"]
         host.player.now = playing
         assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
@@ -3253,12 +3321,10 @@ class CampTest {
         assertEquals(CampPhase.LISTENING, net["kit"].view.phase)
         assertTrue(host.view.knocks.isEmpty())
         assertEquals(listOf("kit"), host.view.state!!.members.map { it.name })
-        // Moss (4.3) hears Not now at once and is back at the invite; Juniper (4.2.0) could not open it and gets none.
+        // Moss hears Not now at once and is back at the invite.
         assertTrue(net["moss"].camp.join(camp(net)))
-        assertTrue(net["juniper"].camp.join(camp(net)))
         runCurrent()
         host.camp.letIn("f-moss", false)
-        host.camp.letIn("f-juniper", false)
         runCurrent()
         assertEquals(listOf("moss"), net.signals(CampSignalType.NOT_IN).map { it.to })
         assertEquals(CampPhase.INVITED, net["moss"].view.phase)
@@ -3361,21 +3427,13 @@ class CampTest {
     }
 
     @Test
-    fun `a 4_2_0 friend's ask goes before its phone stops waiting, and with no song an open Camp stays as it was (Grok review, cm1)`() = runTest {
+    fun `with no song an open Camp stays as it was (Grok review, cm1)`() = runTest {
+        // A 4.2.0 friend's ask, gone before its phone stopped waiting, is never asked: no KJB before 4.4 joins (ss1).
         val net = Net(this, listOf("wren", "juniper", "kit"), v43 = setOf("wren", "kit"))
         val host = net["wren"]
         host.player.now = playing
         assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
         runCurrent()
-        assertTrue(net["juniper"].camp.join(camp(net)))
-        runCurrent()
-        assertEquals(listOf("juniper"), host.view.knocks.map { it.name })
-        // Its KJB gives up 15 s after it sent the join, so the host's Let in is gone well before.
-        wait(11_000)
-        assertTrue(host.view.knocks.isEmpty())
-        host.camp.letIn("f-juniper", true)
-        runCurrent()
-        assertTrue(host.view.state!!.members.isEmpty())
         // No song (a book plays): Invite only to Free does nothing until a song plays.
         host.camp.changeRules(CampSettings(join = CampJoin.INVITE))
         host.player.now = null
@@ -3605,14 +3663,13 @@ class CampTest {
     // Controllers (cm1, item 3)
 
     @Test
-    fun `the host lets a 4_3 member control and takes it back, their Next and their songs go through, the others still ask, never a 4_2_0 member (cm1)`() = runTest {
-        val net = camped(listOf("kit", "moss", "juniper"), v43 = setOf("wren", "kit", "moss"))
+    fun `the host lets a member control and takes it back, their Next and their songs go through, the others still ask (cm1)`() = runTest {
+        // A 4.2.0 member, which sends no control and was never one who controls, is in no Camp of 4.4 (ss1).
+        val net = camped(listOf("kit", "moss"), v43 = setOf("wren", "kit", "moss"))
         val host = net["wren"]
         val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
         net["wren"].player.mine = net["wren"].player.mine + ("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
         listOf("kit", "moss").forEach { net[it].player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin")) }
-        // Juniper's KJB (4.2.0) sends no control: never one who controls.
-        assertFalse(host.camp.letControl("f-juniper", true))
         assertTrue(host.camp.letControl("f-kit", true))
         wait(1_000)
         assertTrue(net.listed("kit").controls)
@@ -3699,8 +3756,10 @@ class CampTest {
         assertFalse(moss.camp.pick("h-bell", 0))
         assertEquals(shown, moss.view.state)
         assertTrue("the host's own", campQueueTaps(net["wren"].view, net["wren"].state))
-        // Everyone controls, the host on KJB 4.2.0: its rows stay as they were and nothing goes, as 4.2.0 cannot open a PICK.
+        // Everyone controls, the host's KJB read as 4.2.0 once in the Camp (a 4.4 phone joins no host before 4.4, ss1): its
+        // rows stay as they were and nothing goes, as 4.2.0 cannot open a PICK.
         val old = camped(listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        old.relevel("wren", Messages.FILE_LEVEL)
         val kit = old["kit"]
         assertTrue(campControls(kit.view.state, "s-kit"))
         assertFalse(campQueueTaps(kit.view, kit.state))

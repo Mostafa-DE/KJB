@@ -435,7 +435,7 @@ internal fun InviteCampSheet(able: List<Friend>, invited: List<Friend>, room: In
 /**
  * Start a Camp (flow 1): the song it starts with ([song]; none, and it asks for one first), Who can join (cm1: Invite
  * only, Ask to join, Free to join), for Invite only every friend whose KJB can join ticked (up to 9, "4 of 10 people";
- * from a friend's "⋯", that [friend] alone, fx16) and the others greyed with "Needs KJB 4.2" (an open Camp picks no one:
+ * from a friend's "⋯", that [friend] alone, fx16) and the others greyed with "Needs KJB 4.4" (an open Camp picks no one:
  * every friend whose KJB can join sees it), Who controls, Friends can add songs, Send songs friends don't have and, while it sends them,
  * Friends can keep the songs (fx14), from the host's last choices ([defaults]); Start a Camp hands them on.
  */
@@ -471,7 +471,7 @@ internal fun StartCampSheet(able: List<Friend>, unable: List<Friend>, song: Stri
                 Text(stringResource(R.string.camp_invite_count, picked.size + 1), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = colors.onSurfaceVariant)
             }
             // Up to 9 friends: a tenth stays unticked.
-            CampFriendPicker(able, unable, stringResource(R.string.camp_invite_old), picked, Messages.CAMP_MEMBERS_MAX) { picked = it }
+            CampFriendPicker(able, unable, stringResource(R.string.camp_invite_newer), picked, Messages.CAMP_MEMBERS_MAX) { picked = it }
             Text(stringResource(R.string.camp_invite_text), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
         Text(stringResource(R.string.camp_who_controls), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
