@@ -202,6 +202,36 @@ class CampTest {
     }
 
     @Test
+    fun `a song put on is not put on again till it plays, though the player is not on it yet or not playing yet`() {
+        // cs1 item 3 (Grok #2): a second state while the load was on its way (a coalesced change, a guess's answer) put
+        // the song on again, from a jump the bridge took for a new move: a restart of a song already sounding.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        fun step(serverMs: Long, at: CampAt, positionMs: Long = 60_000, seq: Long = 1) = follower.step(state(positionMs = positionMs, seq = seq), SERVER + serverMs, 0, at, copies::get) { _, _ -> null }
+        assertEquals(lanternCopy, step(0, at(null, 0, playing = false)).play)
+        now = 50
+        assertEquals("the host's state 50 ms on, the player not there yet", CampStep(next = bellCopy), step(0, at(null, 0, playing = false), positionMs = 60_050, seq = 2))
+        now = 300
+        assertEquals("there, not playing yet", CampStep(next = bellCopy), step(250, at(lanternCopy.path, 60_120, playing = false), positionMs = 60_050, seq = 2))
+        // It plays: a real mismatch after that is put on again.
+        follower.ready()
+        now = 2_000
+        assertEquals(lanternCopy, step(1_950, at(null, 0, playing = false), positionMs = 60_050, seq = 2).play)
+        // One that never plays (its file failed) goes on again once it stalled; paused for everyone, the same.
+        val stuck = CampFollower { now * 1_000_000 }
+        now = 0
+        assertEquals(lanternCopy, stuck.step(state(positionMs = 60_000), SERVER, 0, at(null, 0, playing = false), copies::get) { _, _ -> null }.play)
+        now = 1_000
+        assertNull(stuck.step(state(positionMs = 60_000), SERVER + 1_000, 0, at(null, 0, playing = false), copies::get) { _, _ -> null }.play)
+        now = 1_600
+        assertEquals(lanternCopy, stuck.step(state(positionMs = 60_000), SERVER + 1_600, 0, at(null, 0, playing = false), copies::get) { _, _ -> null }.play)
+        val paused = CampFollower { now * 1_000_000 }
+        assertEquals(lanternCopy, paused.step(state(positionMs = 60_000, playing = false), SERVER, 0, at(null, 0, playing = false), copies::get) { _, _ -> null }.play)
+        assertEquals(CampStep(playing = false), paused.step(state(positionMs = 60_000, playing = false, seq = 2), SERVER, 0, at(null, 0, playing = false), copies::get) { _, _ -> null })
+    }
+
+    @Test
     fun `paused for everyone, a member waits at the Camp's place`() {
         val follower = CampFollower { 0 }
         val copies = mapOf("h-lantern" to lanternCopy)
