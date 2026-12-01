@@ -873,6 +873,13 @@ class Camp(
         if (player != null) scope.launch { resolve() }
     }
 
+    /**
+     * The Camp this phone is in, host or member, while anyone may join or ask to (Ask to join, Free to join; cj1): its id
+     * goes with this phone's now, so a friend's KJB holding its invite joins it from this phone's face, through its host.
+     * Null for an Invite only Camp, out of one, and while a join waits (asking, or before its first state).
+     */
+    fun openCampId(): String? = _view.value.let { v -> v.campId.takeIf { v.phase in LIVE && (v.state?.join == CampJoin.ASK || v.state?.join == CampJoin.FREE) } }
+
     /** The server's clock now, in ms; null before a sample. */
     fun serverNow(): Long? = clock.serverNow(bootMs() * 1_000_000)
 

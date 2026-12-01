@@ -2999,6 +2999,36 @@ class CampTest {
         assertEquals(CampPhase.LISTENING, open["kit"].view.phase)
     }
 
+    @Test
+    fun `the host and a member of an open Camp name it for their now, never one Invite only nor before the join is in (cj1)`() = runTest {
+        val net = Net(this, listOf("wren", "kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
+        runCurrent()
+        assertEquals(camp(net), host.camp.openCampId())
+        // Asking: not in it yet.
+        assertTrue(net["kit"].camp.join(camp(net)))
+        runCurrent()
+        assertNull(net["kit"].camp.openCampId())
+        host.camp.letIn("f-kit", true)
+        wait(2_000)
+        assertEquals(camp(net), net["kit"].camp.openCampId())
+        assertNull("only invited", net["juniper"].camp.openCampId())
+        // Turned Invite only: no longer, on both phones once the state came.
+        host.camp.changeRules(CampSettings(join = CampJoin.INVITE))
+        wait(1_000)
+        assertNull(host.camp.openCampId())
+        assertNull(net["kit"].camp.openCampId())
+        // Left, it is not theirs to name.
+        host.camp.changeRules(CampSettings(join = CampJoin.FREE))
+        wait(1_000)
+        assertEquals(camp(net), net["kit"].camp.openCampId())
+        net["kit"].camp.leave()
+        runCurrent()
+        assertNull(net["kit"].camp.openCampId())
+    }
+
     // Controllers (cm1, item 3)
 
     @Test
