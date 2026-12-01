@@ -1476,7 +1476,8 @@ class Camp(
         val v = _view.value
         val place = v.state?.takeIf { v.phase == CampPhase.HOSTING && !v.ownQueue }?.let { state -> serverNow()?.let { campPlace(state, it) } }
         if (place == null || place.hash != hash || place.song.durationMs == durationMs) return
-        timeline { state -> if (state.hash == hash) state.copy(song = state.song?.copy(durationMs = durationMs)) else state }
+        // A place past the new end is the song's end: the next song from its start, not that far in (Grok review).
+        timeline { state -> if (state.hash == hash) state.copy(song = state.song?.copy(durationMs = durationMs), positionMs = minOf(state.positionMs, durationMs)) else state }
     }
 
     /**
@@ -1851,22 +1852,28 @@ class Camp(
      * one the host lacks is asked of the member first, and the songs after it wait for it ([placeAdds]), so they go in as
      * the member chose them.
      */
-    private suspend fun added(friend: Friend, songs: List<CampSong>, name: String) {
+    private suspend fun added(friend: Friend, songs: List<CampSong>, name: String, held: UnreadAdd? = null): Boolean {
         val now = nowMs()
         val player = player
         val found = songs.map { song -> player?.copy(song.song, song.hash) }
-        // This host's library not read yet (cs2 item 2): no answer, found or not, so no NEED for a song it may have. The ADD
-        // waits whole, after any before it, and goes in once the library is read, looked at again each second ([tick]), as
-        // [resolve] does.
-        if (player != null && (found.any { it == null } || lock.withLock { unreadAdds.isNotEmpty() })) {
-            lock.withLock { unreadAdds += UnreadAdd(friend, songs, name) }
-            return
-        }
         val copies = songs.indices.map { at -> found[at]?.same ?: files.playable(songs[at].hash) }
         val waiting = songs.indices.fold(emptyList<Addition>()) { made, at -> made + Addition(songs[at], name, now, made.lastOrNull(), copies[at]) }
-        lock.withLock { adds += waiting }
+        // This host's library not read yet (cs2 item 2): no answer, found or not, so no NEED for a song it may have. The ADD
+        // waits whole, after any held before it, and goes in once the library is read, looked at again each second
+        // ([tick]), as [resolve] does. A held one ([held], the first of them) stays first till it goes in, so one that comes
+        // meanwhile waits behind it; one let go meanwhile (a new Camp) goes nowhere (Grok review).
+        val goes = lock.withLock {
+            when {
+                player != null && found.any { it == null } -> false.also { if (held == null) unreadAdds += UnreadAdd(friend, songs, name) }
+                held != null -> unreadAdds.remove(held)
+                unreadAdds.isNotEmpty() -> false.also { unreadAdds += UnreadAdd(friend, songs, name) }
+                else -> true
+            }.also { if (it) adds += waiting }
+        }
+        if (!goes) return false
         waiting.filter { it.copy == null }.map { it.song.hash }.distinct().forEach { hash -> link.post(friend.id) { id, at -> Message.CampSignal(id, at, _view.value.campId, CampSignalType.NEED, hash = hash) } }
         placeAdds()
+        return true
     }
 
     /**
@@ -2189,8 +2196,11 @@ class Camp(
         // player waiting for its song's data sends the timeline), lists the members as they are now.
         if ((beat || members) && !empty) sendState()
         if (take) takeOver()
-        // Members' ADDs held for this host's library (cs2 item 2), again in the order they came.
-        if (_view.value.phase == CampPhase.HOSTING) lock.withLock { unreadAdds.toList().also { unreadAdds.clear() } }.forEach { added(it.friend, it.songs, it.name) }
+        // Members' ADDs held for this host's library (cs2 item 2), the first first, in the order they came.
+        while (_view.value.phase == CampPhase.HOSTING) {
+            val held = lock.withLock { unreadAdds.firstOrNull() } ?: break
+            if (!added(held.friend, held.songs, held.name, held)) break
+        }
         placeAdds()
         // A Camp song not looked for yet (the library read late, the timeline gone on past the songs a state named).
         resolve()

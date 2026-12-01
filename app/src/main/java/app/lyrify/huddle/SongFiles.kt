@@ -382,9 +382,12 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
     /** Whether a window has room for [record]: from where the player reads, [window] on. A file kept has room for all. */
     fun fits(record: Int): Boolean = keep || lock.withLock { record in cursor until cursor + window }
 
-    /** Record [record], opened; none once its part is deleted (a Camp's temporary copy let go mid-run, fx14). */
+    /**
+     * Record [record], opened; none once its part is deleted (a Camp's temporary copy let go mid-run, fx14), or once it
+     * [failed]: a fetch still under way puts nothing back into a window let go (cs2 item 3).
+     */
     fun put(record: Int, plain: ByteArray) = lock.withLock {
-        if (deleted) return@withLock
+        if (deleted || failed) return@withLock
         if (keep) {
             if (!part.isFile) part.parentFile?.mkdirs()
             open().apply {
@@ -1375,8 +1378,9 @@ class SongFiles(
      */
     override fun played(hash: String) {
         streams.entries.filter { it.value.first.hash == hash }.forEach { (fileId, stream) ->
+            // Let go once: the follower's and the Camp's end may both come for it.
             synchronized(streams) {
-                streams.remove(fileId)
+                streams.remove(fileId) ?: return@forEach
                 _streaming.update { it - fileId }
             }
             _arriving.update { it - "$SCHEME://$fileId" }

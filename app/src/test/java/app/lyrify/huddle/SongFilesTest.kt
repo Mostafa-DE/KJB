@@ -1414,6 +1414,23 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a window let go takes no record a fetch still under way brings, so nothing reads it after (cs2 item 3, Grok review)`() {
+        // Grok review: a pull still under way put a record back into a window closed off the caller's thread.
+        val bytes = Random(33).nextBytes(4 * FileSeal.RECORD_BYTES)
+        val arrival = Arrival(File(folder.newFolder("let-go"), "x.mp3"), bytes.size.toLong(), keep = false, waitMs = 100)
+        arrival.failed = true
+        arrival.close()
+        arrival.put(0, bytes.copyOfRange(0, FileSeal.RECORD_BYTES))
+        assertFalse(arrival.has(0))
+        val read = try {
+            arrival.read(0, ByteArray(10), 0, 10)
+        } catch (_: IOException) {
+            -1
+        }
+        assertEquals(-1, read)
+    }
+
+    @Test
     fun `while the player reads a song still arriving a fetch takes 4 records at most, so a record it waits for never waits behind a part`() {
         // Camp sync audit, issue 1: a record the player waited for came only after a whole 1 MiB GET under way.
         val arrival = Arrival(File(folder.newFolder("runs"), "x.mp3"), 40L * FileSeal.RECORD_BYTES, keep = true, waitMs = 1_000)

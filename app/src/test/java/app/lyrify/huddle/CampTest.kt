@@ -821,7 +821,13 @@ class CampTest {
         /** The library read: till then no copy is known, found or not. */
         var libraryRead = true
 
-        override suspend fun copy(song: CardSong, hash: String): CampCopy? = CampCopy(mine[hash], others[hash]).takeIf { libraryRead }
+        /** How long a song's hash takes to read, by hash, for [copy]. */
+        var copyMs = mapOf<String, Long>()
+
+        override suspend fun copy(song: CardSong, hash: String): CampCopy? {
+            copyMs[hash]?.let { delay(it) }
+            return CampCopy(mine[hash], others[hash]).takeIf { libraryRead }
+        }
 
         override suspend fun campSong(song: SongRef): CampSong? = songs[song.path]
 
@@ -1670,6 +1676,32 @@ class CampTest {
         assertEquals(listOf(listOf(hostTin)), host.player.nexts)
         assertEquals(listOf("h-copper"), net.signals(CampSignalType.NEED, to = "kit").map { (it.message as Message.CampSignal).hash })
         assertEquals(listOf<CampSaid>(CampSaid.Added("kit", ferry)), host.said)
+    }
+
+    @Test
+    fun `a member's ADD that comes while a held one is looked at goes in after it (cs2 item 2, Grok review)`() = runTest {
+        // Grok review: the tick took the held ADDs off the list before looking at them again, so one that came meanwhile
+        // went in first.
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true), v43 = setOf("wren", "kit"))
+        val host = net["wren"]
+        val kit = net["kit"]
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), copper.path to CampSong(bell, "h-copper"))
+        val hostTin = SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3")
+        val hostCopper = SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3")
+        host.player.mine = host.player.mine + mapOf("h-tin" to hostTin, "h-copper" to hostCopper)
+        host.player.libraryRead = false
+        assertTrue(kit.camp.add(listOf(tinRoof)))
+        wait(1_500)
+        // Read now, the held song's hash takes 3 s; Copper Moon comes meanwhile.
+        host.player.copyMs = mapOf("h-tin" to 3_000L)
+        host.player.libraryRead = true
+        wait(1_000)
+        assertTrue(kit.camp.add(listOf(copper)))
+        wait(6_000)
+        assertEquals(listOf(listOf(hostTin), listOf(hostCopper)), host.player.nexts)
+        assertTrue(net.signals(CampSignalType.NEED, to = "kit").isEmpty())
     }
 
     @Test
@@ -3556,6 +3588,21 @@ class CampTest {
         wait(1_000)
         assertEquals("h-bell", net.states("auk").last().hash)
         assertEquals(180_000L, net.states("auk").last().song!!.durationMs)
+    }
+
+    @Test
+    fun `a decoded length shorter than where the timeline is starts the next song from its start, not that far in (cs2 item 1, Grok review)`() = runTest {
+        // Grok review: the place past the new end was spent in the next song, so the phones began it a minute in.
+        val net = camped()
+        net["wren"].camp.leave(handTo = "f-kit")
+        wait(1_000)
+        val kit = net["kit"]
+        assertTrue(campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.positionMs > 60_000)
+        kit.camp.decoded("h-lantern", 30_000)
+        wait(1_000)
+        val place = campPlace(net.states("auk").last(), net["auk"].camp.serverNow()!!)!!
+        assertEquals("h-bell", place.hash)
+        assertTrue("from its start: ${place.positionMs}", place.positionMs < 1_500)
     }
 
     @Test
