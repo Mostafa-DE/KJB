@@ -688,6 +688,18 @@ class CardsTest {
         assertEquals("a mode of a newer KJB is an invite", CampJoin.INVITE, unknown.join)
     }
 
+    @Test
+    fun `a member who controls says so in the Camp's state, which a KJB 4_2 reads as the member it was (cm1)`() {
+        val members = listOf(CampMember("Juniper", CampMemberState.LISTENING, "s-juniper", controls = true), CampMember("Rook", CampMemberState.LISTENING))
+        assertEquals(members, (Messages.decode(Messages.encode(camp.copy(members = members))) as Message.CampState).members)
+        // Only when it does: nothing more on the wire for the others.
+        assertFalse(""""c":true""" in Messages.encode(camp.copy(members = members.drop(1))).toString(Charsets.UTF_8))
+        // KJB 4.2.0's member reader takes n, e and w (git v4.2.0, Cards.kt:361-365) and passes over "c".
+        val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":"""
+        val older = Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","o":3,"r":1000,"p":0,"b":true,"m":[{"n":"Juniper","e":"listening","c":true}]}}""")) as Message.CampState
+        assertEquals(listOf(CampMember("Juniper", CampMemberState.LISTENING, controls = true)), older.members)
+    }
+
     // A song file's synced lyrics (4.3). Made-up lines only.
 
     private val lrc = "[00:10.00]Paper boats at dawn\n[00:20.5]Harbour lights below\n[00:31.25]Rowing home again\n"

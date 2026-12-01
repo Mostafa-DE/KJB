@@ -213,7 +213,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             val state = view.state
             CampSettingsSheet(
                 hosting = view.phase == CampPhase.HOSTING,
-                controls = campTap(view) != CampTap.ASK,
+                controls = campTap(view, huddle.self) != CampTap.ASK,
                 playing = state?.playing != false,
                 rules = CampSettings(state?.control ?: read.camp.control, state?.membersAdd ?: read.camp.membersAdd, state?.autoSend ?: read.camp.autoSend, state?.membersKeep ?: read.camp.membersKeep, join = state?.join ?: read.camp.join),
                 lateMs = read.camp.lateMs[output.id] ?: 0,
@@ -251,7 +251,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             val matcher = rememberCardMatcher()
             val now by rememberNow()
             val shown = ui
-            val own = campTap(view) == CampTap.PLAYER && shown != null
+            val own = campTap(view, huddle.self) == CampTap.PLAYER && shown != null
             // The host's own queue leads the Camp: its rows, each with its handle, a tap that plays it now and Take out, in the
             // order a drag shows. Else (a handed-over timeline, or the host paused just for itself) the Camp's timeline now.
             val queue = shown?.queue?.takeIf { own }
@@ -277,7 +277,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                     view.state?.control == CampControl.EVERYONE -> stringResource(R.string.camp_queue_all)
                     else -> stringResource(R.string.camp_queue_host, host)
                 },
-                onAdd = if (view.phase == CampPhase.HOSTING || CampPick.ADD in campPicks(view)) {
+                onAdd = if (view.phase == CampPhase.HOSTING || CampPick.ADD in campPicks(view, huddle.self)) {
                     {
                         close()
                         nav.select(DockTab.LIBRARY)
@@ -715,7 +715,7 @@ internal fun LeaveCampSheet(heirs: List<Friend>, onHand: (Friend) -> Unit, onEnd
  * a member's as the host lists them), or listening. Names wrap, never cut; TalkBack reads each row as one.
  */
 @Composable
-internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onDismiss: () -> Unit) {
+internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl: ((CampFace, Boolean) -> Unit)? = null, onDismiss: () -> Unit) {
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Text(stringResource(R.string.camp_members), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp).semantics { heading() })
         faces.forEach { face ->
@@ -889,7 +889,7 @@ internal fun CampAnswerSheets(view: CampView) {
         CampPickSheet(
             song?.title ?: ref.path.substringAfterLast('/'),
             song?.artist,
-            campPicks(view),
+            campPicks(view, rememberHuddleState()?.self),
             host,
             onPick = { chosen ->
                 if (chosen == CampPick.ADD) {

@@ -207,7 +207,7 @@ fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<St
  * who they are), the [host], [away] (their own Pause or music, quiet for a while, or a host not heard from: greyed), and
  * a member [getting] the song as the host lists them (cm1).
  */
-data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean, val getting: Boolean = false)
+data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean, val getting: Boolean = false, val controls: Boolean = false, val canControl: Boolean = false)
 
 /**
  * Who is in [view]'s Camp, the host first, then the members the longest present first: your friends by the name you call
@@ -234,9 +234,9 @@ fun campMissing(view: CampView, playing: String?, files: CampFiles): Boolean =
 /** Where Next, Previous and a seek go: the host's own player, the Camp's timeline, or, a member's under Only I control, an ask. */
 enum class CampTap { PLAYER, CAMP, ASK }
 
-fun campTap(view: CampView): CampTap = when {
+fun campTap(view: CampView, self: String?): CampTap = when {
     view.phase == CampPhase.HOSTING -> if (view.ownQueue && view.away == null) CampTap.PLAYER else CampTap.CAMP
-    campControls(view.state) -> CampTap.CAMP
+    campControls(view.state, self) -> CampTap.CAMP
     else -> CampTap.ASK
 }
 
@@ -278,7 +278,7 @@ enum class CampPick { ADD, NOW, JUST_ME }
  * with it; a member adds it when the host lets members add (or everyone controls), and can always play it just for
  * themselves.
  */
-fun campPicks(view: CampView): List<CampPick> = when {
+fun campPicks(view: CampView, self: String?): List<CampPick> = when {
     view.phase == CampPhase.HOSTING && view.ownQueue -> listOf(CampPick.ADD, CampPick.NOW)
     view.phase == CampPhase.HOSTING -> listOf(CampPick.ADD, CampPick.JUST_ME)
     view.state?.let { it.membersAdd || it.control == CampControl.EVERYONE } == true -> listOf(CampPick.ADD, CampPick.JUST_ME)
@@ -369,7 +369,7 @@ internal fun rememberCampSteer(view: CampView, ui: PlayerUi, onAsk: () -> Unit):
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     if (!campPlayer(view)) return null
-    return when (campTap(view)) {
+    return when (campTap(view, rememberHuddleState()?.self)) {
         CampTap.PLAYER -> null
         CampTap.CAMP -> { action, at ->
             val state = view.state
@@ -583,7 +583,7 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
     var saving by remember(ui.item.song) { mutableStateOf<((SongRef) -> Unit)?>(null) }
     val waiting = { scope.launch { toasts.show(Toast(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info)) } }
     val hosting = view.phase == CampPhase.HOSTING
-    val adds = hosting || CampPick.ADD in campPicks(view)
+    val adds = hosting || CampPick.ADD in campPicks(view, rememberHuddleState()?.self)
     Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
         if (hosting) {
             RoundButton(R.drawable.ic_stop_circle, stringResource(R.string.camp_end), tint = MaterialTheme.colorScheme.error, onClick = onEnd)

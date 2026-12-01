@@ -156,13 +156,13 @@ class CampScreenTest {
 
     @Test
     fun `Next, Previous and a seek go to the host's own player, to the Camp, or ask the host to skip`() {
-        assertEquals(CampTap.PLAYER, campTap(host()))
+        assertEquals(CampTap.PLAYER, campTap(host(), null))
         // A host away, or on a handed-over timeline, changes the Camp's timeline.
-        assertEquals(CampTap.CAMP, campTap(host(away = StepOut.PAUSED)))
-        assertEquals(CampTap.CAMP, campTap(host(ownQueue = false)))
-        assertEquals(CampTap.CAMP, campTap(member(state = state(control = CampControl.EVERYONE))))
-        assertEquals(CampTap.ASK, campTap(member()))
-        assertEquals(CampTap.ASK, campTap(member(CampPhase.STEPPED_OUT, StepOut.PAUSED)))
+        assertEquals(CampTap.CAMP, campTap(host(away = StepOut.PAUSED), null))
+        assertEquals(CampTap.CAMP, campTap(host(ownQueue = false), null))
+        assertEquals(CampTap.CAMP, campTap(member(state = state(control = CampControl.EVERYONE)), null))
+        assertEquals(CampTap.ASK, campTap(member(), null))
+        assertEquals(CampTap.ASK, campTap(member(CampPhase.STEPPED_OUT, StepOut.PAUSED), null))
     }
 
     @Test
@@ -230,11 +230,11 @@ class CampScreenTest {
 
     @Test
     fun `for a song tapped in a Camp the host adds it or plays it now, a member adds it when let and else plays it just for themselves`() {
-        assertEquals(listOf(CampPick.ADD, CampPick.NOW), campPicks(host()))
-        assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), campPicks(host(ownQueue = false)))
-        assertEquals(listOf(CampPick.JUST_ME), campPicks(member()))
-        assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), campPicks(member(state = state(membersAdd = true))))
-        assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), campPicks(member(state = state(control = CampControl.EVERYONE))))
+        assertEquals(listOf(CampPick.ADD, CampPick.NOW), campPicks(host(), null))
+        assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), campPicks(host(ownQueue = false), null))
+        assertEquals(listOf(CampPick.JUST_ME), campPicks(member(), null))
+        assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), campPicks(member(state = state(membersAdd = true)), null))
+        assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), campPicks(member(state = state(control = CampControl.EVERYONE)), null))
     }
 
     @Test
@@ -457,7 +457,7 @@ class CampScreenTest {
         // Seeks go through campSeek from the Camp's place.
         assertTrue(File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().contains("campSeek(state, camp.serverNow() ?: System.currentTimeMillis(), ui.positionAt(SystemClock.elapsedRealtime()), at)"))
         // The Camp queue is the host's own player's only while it leads (not while the host is paused just for itself).
-        assertTrue(sheets.contains("val own = campTap(view) == CampTap.PLAYER && shown != null"))
+        assertTrue(sheets.contains("val own = campTap(view, huddle.self) == CampTap.PLAYER && shown != null"))
         // Listen on my own skips and says so only once this phone is out of the Camp; Ask to skip says so once asked.
         assertTrue(sheets.contains("if (camp.stepOut(StepOut.OWN)) {\n                            connection.next()"))
         assertTrue(sheets.contains("if (camp.askSkip()) toasts.show("))
@@ -495,5 +495,15 @@ class CampScreenTest {
         val view = CampView(CampPhase.JOINING, "camp-1", "f-kit", "Kit", invites = listOf(invite))
         assertEquals(CampSync.Asking, campSync(view, HuddleState(), missing = false))
         assertEquals(CampSync.Joining, campSync(view.copy(invites = listOf(invite.copy(join = CampJoin.FREE))), HuddleState(), missing = false))
+    }
+
+    @Test
+    fun `a member the host lets control skips and adds songs for everyone, the others ask (cm1)`() {
+        val members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit", controls = true), CampMember("moss", CampMemberState.LISTENING, "s-moss"))
+        val view = CampView(CampPhase.LISTENING, "camp-1", "f-wren", "Wren", state(members = members))
+        assertEquals(CampTap.CAMP, campTap(view, "s-kit"))
+        assertEquals(CampTap.ASK, campTap(view, "s-moss"))
+        assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), campPicks(view, "s-kit"))
+        assertEquals(listOf(CampPick.JUST_ME), campPicks(view, "s-moss"))
     }
 }

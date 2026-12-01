@@ -2201,6 +2201,55 @@ class CampTest {
         assertEquals(CampJoin.FREE, net.states("juniper").last().join)
     }
 
+    // Controllers (cm1, item 3)
+
+    @Test
+    fun `the host lets a 4_3 member control and takes it back, their Next and their songs go through, the others still ask, never a 4_2_0 member (cm1)`() = runTest {
+        val net = camped(listOf("kit", "moss", "juniper"), v43 = setOf("wren", "kit", "moss"))
+        val host = net["wren"]
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        net["wren"].player.mine = net["wren"].player.mine + ("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
+        listOf("kit", "moss").forEach { net[it].player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin")) }
+        // Juniper's KJB (4.2.0) sends no control: never one who controls.
+        assertFalse(host.camp.letControl("f-juniper", true))
+        assertTrue(host.camp.letControl("f-kit", true))
+        wait(1_000)
+        assertTrue(net.listed("kit").controls)
+        assertFalse(net.listed("moss").controls)
+        assertTrue(net.states("moss").last().members.single { it.name == "kit" }.controls)
+        assertTrue(campControls(net["kit"].view.state, "s-kit"))
+        assertFalse(campControls(net["moss"].view.state, "s-moss"))
+        // Kit's Next and its song go through; Moss's Next is not sent, and its song is not let in.
+        net["kit"].camp.control(CampAction.NEXT)
+        net["moss"].camp.control(CampAction.NEXT)
+        advanceTimeBy(200)
+        assertEquals(listOf(CampAction.NEXT to null), host.player.controls)
+        assertTrue(net["kit"].camp.add(tinRoof))
+        assertFalse(net["moss"].camp.add(tinRoof))
+        runCurrent()
+        assertEquals(listOf(SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3")), host.player.playedNext)
+        // Taken back: Kit asks like the others; a control sent before its state came is not taken either.
+        assertTrue(host.camp.letControl("f-kit", false))
+        host.camp.received(net["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("c1", 1, camp(net), CampSignalType.CONTROL, action = CampAction.NEXT))
+        wait(1_000)
+        assertFalse(net.listed("kit").controls)
+        assertFalse(campControls(net["kit"].view.state, "s-kit"))
+        assertEquals(1, host.player.controls.size)
+    }
+
+    @Test
+    fun `one who controls still does after a hand-over, and Everyone controls lets everyone, as before (cm1)`() = runTest {
+        val net = camped(listOf("kit", "moss"), v43 = setOf("wren", "kit", "moss"))
+        assertTrue(net["wren"].camp.letControl("f-moss", true))
+        wait(1_000)
+        assertTrue(net["wren"].camp.leave("f-kit"))
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
+        assertTrue(net.states("moss").last().members.single { it.name == "moss" }.controls)
+        assertTrue(campControls(Message.CampState("s", 0, "c", 1, 1, 0, true, lantern, "h", control = CampControl.EVERYONE), "s-rook"))
+        assertFalse(campControls(null, "s-rook"))
+    }
+
     private companion object {
         /** The server's clock at the test's start. */
         const val SERVER: Long = 1_764_000_000_000

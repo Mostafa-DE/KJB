@@ -99,7 +99,7 @@ enum class CampMemberState { LISTENING, STEPPED_OUT }
  * Camp is handed over (spec Amendment 1); and whether they are [getting] the song playing, as their HERE told the host
  * (4.3, cm1; a KJB before passes over it and reads the member as it was).
  */
-data class CampMember(val name: String, val state: CampMemberState, val self: String? = null, val getting: Boolean = false)
+data class CampMember(val name: String, val state: CampMemberState, val self: String? = null, val getting: Boolean = false, val controls: Boolean = false)
 
 /** A song a Camp plays next ([Message.CampState.next]), with its audio's [hash]. */
 data class CampSong(val song: CardSong, val hash: String)

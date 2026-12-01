@@ -401,6 +401,10 @@
     <string name="camp_asks_join">%1$s asks to join</string>
     <string name="camp_asks_join_text">They\'ll hear what plays now, in sync with you.</string>
     <string name="camp_let_in">Let in</string>
+    <!-- cm1: the host lets a member on KJB 4.3 skip and pick songs for everyone, from Who's in the Camp. -->
+    <string name="camp_let_control">Let them control</string>
+    <string name="camp_take_control">Take back</string>
+    <string name="camp_member_controls">Can control</string>
     <string name="camp_not_let_in">%1$s didn\'t let you in this time</string>
     <string name="camp_who_controls">Who controls</string>
     <string name="camp_only_me">Only me</string>
@@ -463,6 +467,9 @@
     <string name="camp_queue_you">Shared by everyone in the Camp. You control it.</string>
     <string name="camp_queue_all">Shared by everyone in the Camp. Everyone controls it.</string>
     <string name="camp_queue_host">Shared by everyone in the Camp. %1$s controls it.</string>
+    <!-- cm1: the host and the members it lets control: "Wren and Kit", "You and Kit", "Wren, Kit and you". -->
+    <string name="camp_queue_with">Shared by everyone in the Camp. %1$s control it.</string>
+    <string name="camp_you_in_list">you</string>
     <string name="camp_added_by">Added by %1$s</string>
     <string name="camp_play_row">Play %1$s now</string>
     <string name="camp_take_out">Take %1$s out</string>

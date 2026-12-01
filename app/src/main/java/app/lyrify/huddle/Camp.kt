@@ -483,7 +483,7 @@ data class CampView(
  * Whether a member of [state]'s Camp may play, pause, skip and seek it for everyone (its CONTROL): today while everyone
  * controls. The one place that says so, for the Camp and its screen.
  */
-fun campControls(state: Message.CampState?): Boolean = state?.control == CampControl.EVERYONE
+fun campControls(state: Message.CampState?, self: String?): Boolean = state?.control == CampControl.EVERYONE
 
 /**
  * What a host's player plays now, as its Camp's state tells it: the song and its hash, its place, and the next songs;
@@ -857,6 +857,9 @@ class Camp(
         }
     }
 
+    /** The host lets the member [friendId] control ([on]) or takes it back. */
+    suspend fun letControl(friendId: String, on: Boolean): Boolean = false
+
     /** The invite to [campId] is put away (Not now). */
     fun notNow(campId: String) {
         _view.update { v ->
@@ -1010,7 +1013,7 @@ class Camp(
     suspend fun control(action: CampAction, positionMs: Long? = null) {
         val v = _view.value
         if (v.phase == CampPhase.HOSTING) return apply(action, positionMs)
-        if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT || !campControls(v.state)) return
+        if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT || !campControls(v.state, link.huddle().self)) return
         val host = v.hostId ?: return
         val guessed = guess(action, positionMs)
         val answer = link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.CONTROL, action = action, positionMs = positionMs) }
