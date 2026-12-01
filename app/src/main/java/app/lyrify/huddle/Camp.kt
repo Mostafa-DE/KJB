@@ -950,7 +950,7 @@ class Camp(
         val guess = when (action) {
             CampAction.PLAY -> now.copy(playing = true)
             CampAction.PAUSE -> now.copy(playing = false)
-            CampAction.NEXT -> now.next.firstOrNull()?.let { now.copy(song = it.song, hash = it.hash, fileId = null, positionMs = 0, next = now.next.drop(1)) }
+            CampAction.NEXT -> now.next.firstOrNull()?.let { now.copy(song = it.song, hash = it.hash, by = it.by, favourite = it.favourite, fileId = null, positionMs = 0, next = now.next.drop(1)) }
             CampAction.PREVIOUS -> now.takeIf { it.positionMs > PREVIOUS_RESTARTS_MS }?.copy(positionMs = 0)
             CampAction.SEEK -> positionMs?.let { now.copy(positionMs = it) }
         }
@@ -1250,8 +1250,9 @@ class Camp(
     }
 
     private suspend fun place(copy: SongRef, song: CampSong, name: String) {
-        _view.update { it.copy(addedBy = it.addedBy + (song.hash to song) + (copy.path to song)) }
         if (ownLeads()) {
+            // Play next leaves the song playing where it is, the host's as before.
+            if (player?.playing()?.hash != song.hash) _view.update { it.copy(addedBy = it.addedBy + (song.hash to song) + (copy.path to song)) }
             player?.playNext(copy)
             changed()
         } else {
@@ -1350,6 +1351,9 @@ class Camp(
             if (v.phase != CampPhase.HOSTING) return
             val serverNow = serverNow() ?: return
             val base = v.state ?: return
+            // A member's addition gone from the host's queue before it played is theirs no more: the host may add it itself
+            // later. One that played stays theirs, for a Previous back to it.
+            val takenOut = now?.let { now -> base.next.map { it.hash } - (now.next.map { it.hash } + now.hash).toSet() }.orEmpty()
             val timeline = when {
                 // A paused player not paused for everyone is the host's own Pause, heard soon ([paused]): the Camp plays on.
                 // A heartbeat while the host's player waits for its song's data (one still arriving): the timeline, not the
@@ -1375,7 +1379,7 @@ class Camp(
             )
             lastSent = nowMs()
             // An ask to skip is for its song: once another plays it goes.
-            _view.update { it.copy(state = state, asking = it.asking?.takeIf { ask -> ask.song?.hash == state.hash }) }
+            _view.update { it.copy(state = state, addedBy = it.addedBy.filterValues { song -> song.hash !in takenOut }, asking = it.asking?.takeIf { ask -> ask.song?.hash == state.hash }) }
             state to joined.map { it.friendId }
         }
         val gone = coroutineScope { to.map { friend -> async { friend.takeIf { link.post(friend) { id, at -> state.copy(id = id, at = at) } == null } } }.mapNotNull { it.await() } }
