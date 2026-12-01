@@ -14,6 +14,10 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import app.lyrify.data.LedgerState
+import app.lyrify.huddle.CampMember
+import app.lyrify.huddle.CampMemberState
+import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleFiles
@@ -168,6 +172,44 @@ class HuddleOrderTest {
         } finally {
             live?.value = emptyMap()
             began?.value = emptyMap()
+            runBlocking { HuddleFiles.of(activity).change { HuddleState() } }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h2400dp-xxhdpi")
+    fun aFriendListeningInYourCampPlaysOnTheFriendsRowAndInListeningNowAndOutOfItAsBefore() {
+        val activity = compose.activity
+        val now = System.currentTimeMillis()
+        val camp = HuddleGraph.camp(activity)
+        // Juniper listens in your Camp on a KJB that tells no now of it; Wren plays on her own; Rook played an hour ago.
+        val listener = juniper.copy(self = "s-juniper")
+        val state = HuddleState(
+            name = "Me",
+            friends = listOf(wren, listener, rook.copy(lastPlayed = now - 3_600_000)),
+            live = mapOf(wren.id to told(lantern, now, ago = 1_000, positionMs = 5_000)),
+            playingSince = mapOf(wren.id to now - 30_000),
+        )
+        val members = listOf(CampMember("Juniper", CampMemberState.LISTENING, "s-juniper"))
+        val hosting = CampView(CampPhase.HOSTING, "Y2FtcC1vbmUtMTIzNDU2Nw", null, "Me", Message.CampState("s1", 0, "Y2FtcC1vbmUtMTIzNDU2Nw", 1, now - 10_000, 0, true, bell, "h-bell", members = members), ownQueue = true)
+        val faces = { order { name, said -> said == name || said.startsWith("$name,") } }
+        val cards = { order { name, said -> said.startsWith("$name, Playing now,") || said.startsWith("$name, Paused,") } }
+        var page by mutableStateOf(false)
+        try {
+            camp.putView(hosting)
+            compose.setContent { Shell { if (page) HuddlePage(onBack = {}) else FriendsRow(state, now, Modifier.fillMaxWidth(), onFriend = {}, onInvite = {}, onPrivately = {}) } }
+            assertEquals(listOf("Wren", "Juniper", "Rook"), faces())
+            // Out of the Camp: as before, Juniper never seen playing.
+            camp.putView(hosting.copy(phase = CampPhase.ENDED))
+            assertEquals(listOf("Wren", "Rook", "Juniper"), faces())
+            // Listening now on the Huddle page.
+            runBlocking { HuddleFiles.of(activity).change { state.copy(live = emptyMap(), playingSince = emptyMap()) } }
+            camp.putView(hosting)
+            page = true
+            compose.waitUntil(10_000) { cards().isNotEmpty() }
+            assertEquals(listOf("Juniper"), cards())
+        } finally {
+            camp.putView(CampView())
             runBlocking { HuddleFiles.of(activity).change { HuddleState() } }
         }
     }

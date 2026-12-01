@@ -74,7 +74,7 @@ data class Release(val versionCode: Int, val name: String, val cards: List<Whats
  * ticket's purple, a friend's blue to the ink violet, the story's teal sea, a friend's amber to coral, and a friend's
  * violet to the ink violet. 4.3: the coral glow to the ticket's pink, a friend's blue to the ticket's purple, a friend's
  * pink to amber, the story's teal to the ink violet, a friend's green to the story's deep sea, the medal's violet to
- * the ink violet, and a friend's teal to the ticket's pink (av1).
+ * the ink violet, a friend's teal to the ticket's pink (av1), and a friend's coral to the ticket's purple (cj1).
  */
 val RELEASES: List<Release> = listOf(
     Release(
@@ -88,6 +88,7 @@ val RELEASES: List<Release> = listOf(
             WhatsNewCard(R.string.whats_new_widget_title, R.string.whats_new_widget_text, R.drawable.ic_widgets, listOf(FriendColors[6], StoryTeal[2])),
             WhatsNewCard(R.string.whats_new_update_title, R.string.whats_new_update_text, R.drawable.ic_system_update, listOf(MedalViolet[1], OwnFaceColor)),
             WhatsNewCard(R.string.whats_new_photo_title, R.string.whats_new_photo_text, R.drawable.ic_photo_library, listOf(FriendColors[1], HuddleTicket[2]), TryIt.PHOTO),
+            WhatsNewCard(R.string.whats_new_face_title, R.string.whats_new_face_text, R.drawable.ic_person, listOf(FriendColors[0], HuddleTicket[0]), TryIt.HUDDLE),
         ),
     ),
     Release(

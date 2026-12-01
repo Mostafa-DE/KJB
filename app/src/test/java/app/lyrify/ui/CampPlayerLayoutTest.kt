@@ -660,6 +660,45 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun theHostInvitesAFriendFromWhoIsInTheCampAndAMemberCannot() {
+        camp(hosting)
+        var sheet by mutableStateOf<CampSheet?>(CampSheet.Members)
+        compose.setContent { Shell(1f) { CampSheetsHost(sheet) { sheet = it } } }
+        val activity = compose.activity
+        val invite = hasText(activity.getString(R.string.camp_invite_friend)) and hasClickAction()
+        compose.waitUntil(10_000) { compose.onAllNodes(invite).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(invite).performClick()
+        compose.runOnIdle { assertEquals(CampSheet.Invite, sheet) }
+        // A member's Who's in the Camp, even one who controls, has no invite.
+        camp(member.copy(state = state.copy(control = CampControl.EVERYONE)))
+        sheet = CampSheet.Members
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_members))).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(activity.getString(R.string.camp_invite_friend)).assertDoesNotExist()
+        camp(CampView())
+    }
+
+    @Test
+    fun theInvitePickerTicksFriendsUpToTheRoomLeftAndShowsFriendsWithAnInviteAsInvited() {
+        val kit = friend.copy(id = "f-kit", name = "Kit", self = "s-kit")
+        val moss = friend.copy(id = "f-moss", name = "Moss", self = "s-moss")
+        val juniper = friend.copy(id = "f-juniper", name = "Juniper", self = "s-juniper")
+        var invited: List<String>? = null
+        compose.setContent { Shell(1f) { InviteCampSheet(listOf(kit, moss), listOf(juniper), room = 1, onDismiss = {}) { invited = it } } }
+        val activity = compose.activity
+        val send = hasText(activity.getString(R.string.camp_invite)) and hasClickAction()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Kit")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(send).assertIsNotEnabled()
+        // Juniper has an invite: shown as Invited, nothing to tick.
+        compose.onNodeWithText(activity.getString(R.string.camp_invited)).assertExists()
+        compose.onNode(hasText("Juniper") and hasClickAction()).assertDoesNotExist()
+        // Room for one more: Moss stays unticked after Kit.
+        compose.onNodeWithText("Kit").performClick()
+        compose.onNodeWithText("Moss").performClick()
+        compose.onNode(send).performClick()
+        compose.runOnIdle { assertEquals(listOf("f-kit"), invited) }
+    }
+
+    @Test
     fun theCampQueueSaysWhoControlsIt() {
         val activity = compose.activity
         val juniperControls = state.copy(members = listOf(CampMember("Juniper", CampMemberState.LISTENING, "s-juniper", controls = true), CampMember("Moss", CampMemberState.LISTENING, "s-moss")))

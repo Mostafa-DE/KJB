@@ -138,6 +138,25 @@ class CardsTest {
     }
 
     @Test
+    fun `a now names the open Camp its sender is in, and a KJB 4_2_0 reads it as it did, passing over the key (cj1)`() {
+        val camp = "Y2FtcC1vbmUtMTIzNDU2Nw"
+        val playing = Message.Now("m1", 1_700_000_000_000, lantern, NowState.PLAYING, 72_000, playingSince = 1_699_999_000_000, openCamp = camp)
+        fun sent(message: Message): JsonObject = Messages.encode(message).let { box -> Json.parseToJsonElement(box.copyOfRange(0, box.indexOf(0x80.toByte())).decodeToString()) as JsonObject }
+        assertEquals("still a kilobyte", 1024, Messages.encode(playing).size)
+        assertEquals(playing, Messages.decode(Messages.encode(playing)))
+        // KJB 4.2.0 reads a now's own keys only (v4.2.0 Cards.kt:327-335) and passes over any other (its own CardsTest:623).
+        // The Camp's id is one new key beside those, "oc", never "c" (PlayLog's NOT_CAMP marks a Camp song by "c":);
+        // without it the now is the one a 4.2 phone sends, read the same.
+        assertEquals(setOf("ps", "oc"), sent(playing).keys - setOf("v", "i", "t", "k", "s", "e", "p", "f", "j"))
+        assertFalse("\"c\":" in sent(playing).toString())
+        assertEquals(playing.copy(openCamp = null), Messages.decode(boxed(JsonObject(sent(playing) - "oc").toString())))
+        assertNull("none unless named", (Messages.decode(Messages.encode(playing.copy(openCamp = null))) as Message.Now).openCamp)
+        // An id that is not a Camp's reads as none.
+        val odd = Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"now","s":{"t":"Paper Lantern","d":1},"e":"playing","p":0,"oc":"not a camp"}""")) as Message.Now
+        assertNull(odd.openCamp)
+    }
+
+    @Test
     fun `a now with a cover brings it back, every cover in one size that seals within the server's 12 KiB, and a friend's too large reads as none`() {
         val largest = Random(7).nextBytes(Messages.COVER_MAX_BYTES)
         val long = "ن".repeat(Messages.TEXT_MAX)

@@ -92,19 +92,27 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `KJB 4_3's release is this build's versionCode 21 with its seven cards, and 4_2's stays at 19`() {
+    fun `KJB 4_3's release is this build's versionCode 21 with its cards, and 4_2's stays at 19`() {
         assertEquals(listOf(21, 19), RELEASES.map { it.versionCode })
         assertEquals(BuildConfig.VERSION_CODE, RELEASES.first().versionCode)
         assertEquals(listOf("4.3", "4.2"), RELEASES.map { it.name })
         val new = RELEASES.first()
         assertEquals(
-            listOf(R.string.whats_new_join_title, R.string.whats_new_control_title, R.string.whats_new_react_title, R.string.whats_new_getting_title, R.string.whats_new_widget_title, R.string.whats_new_update_title, R.string.whats_new_photo_title),
+            listOf(R.string.whats_new_join_title, R.string.whats_new_control_title, R.string.whats_new_react_title, R.string.whats_new_getting_title, R.string.whats_new_widget_title, R.string.whats_new_update_title, R.string.whats_new_photo_title, R.string.whats_new_face_title),
             new.cards.map { it.title },
         )
-        assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, null, null, TryIt.PHOTO), new.cards.map { it.tryIt })
+        assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, null, null, TryIt.PHOTO, TryIt.HUDDLE), new.cards.map { it.tryIt })
         // The owner's words for card 7 (av1).
         assertEquals("Your photo in Huddle", text(R.string.whats_new_photo_title))
         assertEquals("Tap your name at the top of the Huddle page to add a photo. Your friends see it wherever your face shows.", text(R.string.whats_new_photo_text))
+    }
+
+    @Test
+    fun `4_3's last card says, in the owner's words, that a friend's face joins their Camp and hosts invite more (cj1)`() {
+        val card = RELEASES.first().cards.last()
+        assertEquals("Join from a friend's face", text(card.title))
+        assertEquals("Tap a friend's face to join the Camp they're in, or ask to join. Hosts can invite more friends any time in Who's in the Camp.", text(card.text))
+        assertEquals(TryIt.HUDDLE, card.tryIt)
     }
 
     @Test
@@ -333,7 +341,7 @@ class WhatsNewTest {
         compose.setContent {
             Shell {
                 nav = LocalNavigator.current
-                WhatsNewSheet(listOf(Release(21, "4.3", listOf(RELEASES.first().cards.last())))) {}
+                WhatsNewSheet(listOf(Release(21, "4.3", listOf(RELEASES.first().cards.single { it.tryIt == TryIt.PHOTO })))) {}
             }
         }
         compose.onNodeWithText(text(R.string.whats_new_try)).performClick()

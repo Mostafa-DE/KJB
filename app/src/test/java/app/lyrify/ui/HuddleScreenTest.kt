@@ -152,7 +152,7 @@ class HuddleScreenTest {
     fun `the friends row and Listening now both put friends in that one order, neither its own (ho1)`() {
         val row = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText().substringAfter("internal fun FriendsRow(").substringBefore("\n}\n")
         val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().substringAfter("fun HuddlePage(").substringBefore("\n}\n")
-        assertTrue(row.contains("items(faceOrder(state, friendsNow(state, now)), key = { it.friend.id }) { friend ->"))
+        assertTrue(row.contains("items(faceOrder(state, friendsNow(state, now, campView, campNow)), key = { it.friend.id }) { friend ->"))
         assertTrue(page.contains("val listening = faceOrder(shown, friends.filter { it.playing || it.paused })"))
         // Neither sorts again on its own (Grok review 3).
         assertFalse(row.contains("sortedWith") || row.contains("sortedBy"))
@@ -455,7 +455,7 @@ class HuddleScreenTest {
         val row = everywhere.substringAfter("internal fun FriendsRow(").substringBefore("\n}\n")
         // The cover only from what friendsNow says of each friend (their newest now), never read again from the state.
         // Changed on purpose (hv2, then ho1): in the one order the row and Listening now share (faceOrder).
-        assertTrue(row.contains("items(faceOrder(state, friendsNow(state, now)), key = { it.friend.id }) { friend ->"))
+        assertTrue(row.contains("items(faceOrder(state, friendsNow(state, now, campView, campNow)), key = { it.friend.id }) { friend ->"))
         assertTrue(row.contains("cover = friend.cover?.takeIf { friend.playing }?.picture"))
         assertFalse(row.contains("state.live"))
         val parts = File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText()
@@ -558,9 +558,9 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `What leaves your phone says each song you play goes with a small picture of its cover, and when you started and last stopped playing`() {
+    fun `What leaves your phone says each song you play goes with a small picture of its cover, when you started and last stopped playing, and the open Camp you are in`() {
         assertTrue(
-            "so each song you play goes to them too, with a small picture of its cover, when you started playing and when you last stopped, unless you stop sharing with them or listen privately." in
+            "so each song you play goes to them too, with a small picture of its cover, when you started playing and when you last stopped, and which Camp you are in while friends can join it or ask to, unless you stop sharing with them or listen privately." in
                 File("src/main/res/values/strings_huddle.xml").readText(),
         )
     }
