@@ -2196,6 +2196,56 @@ class CampTest {
         assertEquals("the timeline, not the stalled place", campPlace(timeline, SERVER + currentTime), campPlace(rules, SERVER + currentTime))
     }
 
+    @Test
+    fun `Pause and Resume for everyone while the host's player waits for its song's data stop and start the Camp at its timeline's place`() = runTest {
+        // Grok's round 2 of hb1: they went as a move of the host's player, and the Camp stopped at the stalled place.
+        val net = camped(listOf("kit"))
+        val wren = net["wren"]
+        wren.player.now = playing
+        wren.camp.changed()
+        advanceTimeBy(1_000)
+        runCurrent()
+        val timeline = net.states("kit").last()
+        wren.player.buffering = true
+        advanceTimeBy(3_000)
+        runCurrent()
+        wren.camp.pauseForEveryone()
+        advanceTimeBy(500)
+        runCurrent()
+        val paused = net.states("kit").last()
+        assertFalse(paused.playing)
+        assertEquals("the timeline's place, not the stalled one", campPlace(timeline, paused.serverMs), campPlace(paused, paused.serverMs))
+        advanceTimeBy(5_000)
+        runCurrent()
+        wren.camp.resumeForEveryone()
+        advanceTimeBy(500)
+        runCurrent()
+        val resumed = net.states("kit").last()
+        assertTrue(resumed.playing)
+        assertEquals("from where it stopped", campPlace(paused, resumed.serverMs), campPlace(resumed, resumed.serverMs))
+    }
+
+    @Test
+    fun `the host back in its Camp while its player waits for the Camp's place sends the timeline, never the place it left`() = runTest {
+        // Grok's round 2 of hb1: the host's rejoin went as a move of its player, and sent the stalled place.
+        val net = camped(listOf("kit"))
+        val wren = net["wren"]
+        wren.camp.paused()
+        wren.player.now = playing.copy(playing = false)
+        advanceTimeBy(20_000)
+        runCurrent()
+        val timeline = net.states("kit").last()
+        // Its jump to the Camp's place: the player waits for that place's data.
+        wren.player.now = playing
+        wren.player.buffering = true
+        wren.camp.played()
+        advanceTimeBy(500)
+        runCurrent()
+        assertNull(wren.view.away)
+        val back = net.states("kit").last()
+        assertEquals("the timeline, not the stalled place", campPlace(timeline, SERVER + currentTime), campPlace(back, SERVER + currentTime))
+    }
+
     // The sync audit (camp-sync-audit.md), on phones
 
     @Test
