@@ -65,6 +65,15 @@ class HuddleTest {
     /** [huddle]'s new invite link with [card]. */
     private suspend fun link(huddle: Huddle, card: Card? = null): String = (huddle.invite(card) as Invited.Link).text
 
+    /**
+     * A now in [state] from a friend's KJB before 4.3, which tells neither when its playing began nor when it last stopped,
+     * to the friend [to] (their record on the sender's phone), as the server got it at the test's time.
+     */
+    private fun nowFromOlderKjb(to: Friend, state: NowState, song: CardSong, positionMs: Long) {
+        val now = Messages.encode(Message.Now("older-${System.nanoTime()}", 0, song, state, positionMs))
+        server.replay(to.outBox, HuddleCrypto.encode(HuddleCrypto.seal(HuddleCrypto.decode(to.outKey)!!, now, to.outBox.encodeToByteArray(), random)))
+    }
+
     /** Wren invites Juniper with [card], Juniper accepts, Wren's KJB sees the join: both are friends. */
     private suspend fun friends(wren: Huddle, juniper: Huddle, card: Card? = null): Pair<Friend, Friend> {
         val link = link(wren, card)
@@ -1109,8 +1118,208 @@ class HuddleTest {
         advanceTimeBy(Huddle.NOW_GAP_MS + 1)
         wren.sync()
         assertEquals(setOf(juniperOnWren.id), wren.state.first().live.keys)
+        assertEquals(setOf(juniperOnWren.id), wren.state.first().playingSince.keys)
         assertTrue(wren.remove(juniperOnWren.id))
         assertTrue(wren.state.first().live.isEmpty())
+        assertTrue("when they began playing too (Grok review, ho1)", wren.state.first().playingSince.isEmpty())
+    }
+
+    @Test
+    fun `a now tells friends when this playing began and when playing last stopped, and neither while you listen privately`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, _) = friends(wren, juniper)
+        val told = suspend { wren.state.first().live.getValue(juniperOnWren.id) }
+        val began = now + testScheduler.currentTime
+        juniper.listening(NowState.PLAYING, 40_000, began) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        assertEquals("when the player began, on Juniper's clock", began, told().playingSince)
+        assertNull(told().lastPlayed)
+        // Their next song, a seek, and its cover's own now: the same stretch.
+        juniper.listening(NowState.PLAYING, 0, now + testScheduler.currentTime) { bell to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        juniper.listening(NowState.PLAYING, 90_000, now + testScheduler.currentTime) { bell to false }
+        advanceTimeBy(Huddle.COVER_AFTER_MS + 1)
+        wren.sync()
+        assertEquals(began, told().playingSince)
+        // Paused, then stopped: when playing stopped, the pause.
+        val paused = now + testScheduler.currentTime
+        juniper.listening(NowState.PAUSED, 95_000, paused) { bell to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        assertEquals(NowState.PAUSED, told().state)
+        assertNull(told().playingSince)
+        assertEquals(paused, told().lastPlayed)
+        juniper.listening(NowState.STOPPED, 95_000, now + testScheduler.currentTime) { bell to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        assertEquals(NowState.STOPPED, told().state)
+        assertEquals(paused, told().lastPlayed)
+        // Playing again: a new stretch.
+        val again = now + testScheduler.currentTime
+        juniper.listening(NowState.PLAYING, 0, again) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        assertEquals(again, told().playingSince)
+        // Listen privately: the stop it tells says neither.
+        juniper.listenPrivately(now + Huddle.HOUR_MS * 2)
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        assertEquals(NowState.STOPPED, told().state)
+        assertNull(told().playingSince)
+        assertNull(told().lastPlayed)
+    }
+
+    @Test
+    fun `a friend's playing began and last played as their KJB tells, and last played is kept on the phone across a restart`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper", ahead = -4_000)
+        val (juniperOnWren, _) = friends(wren, juniper)
+        val began = now - 4_000 + testScheduler.currentTime
+        juniper.listening(NowState.PLAYING, 0, began) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        assertEquals("theirs, not when Wren's phone saw it", began, wren.state.first().playingSince[juniperOnWren.id])
+        advanceTimeBy(60_000)
+        val paused = now - 4_000 + testScheduler.currentTime
+        juniper.listening(NowState.PAUSED, 60_000, paused) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        assertEquals(paused, wrenState.now.friends.single().lastPlayed)
+        // Stopped after the pause: it stays.
+        juniper.listening(NowState.STOPPED, 60_000, now + testScheduler.currentTime) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        assertEquals(paused, wrenState.now.friends.single().lastPlayed)
+        // Wren's KJB starts again: nothing in memory, last played from huddle.json.
+        val (opened, _) = phone(storage = wrenState)
+        assertEquals(paused, opened.state.first().friends.single().lastPlayed)
+        assertTrue(HuddleJson.encode(wrenState.now).contains("\"lastPlayed\":$paused"))
+    }
+
+    @Test
+    fun `a friend whose clock is ahead keeps their place, their times taken as told, never cut to this phone's (Grok review, ho1)`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper", ahead = 5 * 60_000L)
+        val (juniperOnWren, _) = friends(wren, juniper)
+        val began = now + 5 * 60_000L + testScheduler.currentTime
+        juniper.listening(NowState.PLAYING, 0, began) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        assertEquals(began, wren.state.first().playingSince[juniperOnWren.id])
+        // A minute on, their next song: the same place.
+        advanceTimeBy(60_000)
+        juniper.listening(NowState.PLAYING, 0, now + 5 * 60_000L + testScheduler.currentTime) { bell to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        assertEquals(began, wren.state.first().playingSince[juniperOnWren.id])
+        // Paused, then a minute on stopped: the same last played.
+        val paused = now + 5 * 60_000L + testScheduler.currentTime
+        juniper.listening(NowState.PAUSED, 60_000, paused) { bell to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        advanceTimeBy(60_000)
+        juniper.listening(NowState.STOPPED, 60_000, now + 5 * 60_000L + testScheduler.currentTime) { bell to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        assertEquals(paused, wrenState.now.friends.single().lastPlayed)
+    }
+
+    @Test
+    fun `a friend on an older KJB starts playing when this phone first sees it, and last played when it last saw them play`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val since = suspend { wren.state.first().playingSince[juniperOnWren.id] }
+        // When they last played: as Wren's KJB holds it (in memory while they play), and in huddle.json (once they stop).
+        val lastPlayed = suspend { wren.state.first().friends.single().lastPlayed }
+        val kept = { wrenState.now.friends.single().lastPlayed }
+        nowFromOlderKjb(wrenOnJuniper, NowState.PLAYING, lantern, 40_000)
+        val first = now + testScheduler.currentTime
+        wren.sync()
+        assertEquals("when Wren's phone saw it, not when the song began", first, since())
+        assertEquals("seen playing as the server got it", first, lastPlayed())
+        assertNull("not written while they play", kept())
+        // Their next song, and its heartbeat: still the same stretch; last seen playing moves on.
+        advanceTimeBy(60_000)
+        nowFromOlderKjb(wrenOnJuniper, NowState.PLAYING, bell, 0)
+        wren.sync()
+        advanceTimeBy(60_000)
+        nowFromOlderKjb(wrenOnJuniper, NowState.PLAYING, bell, 60_000)
+        val heartbeat = now + testScheduler.currentTime
+        wren.sync()
+        assertEquals(first, since())
+        assertEquals(heartbeat, lastPlayed())
+        assertNull("nor at a heartbeat: written once a stop", kept())
+        // Paused: last seen playing stays the heartbeat, written now they stopped. Then playing again: a new stretch.
+        advanceTimeBy(5_000)
+        nowFromOlderKjb(wrenOnJuniper, NowState.PAUSED, bell, 65_000)
+        wren.sync()
+        assertEquals(heartbeat, lastPlayed())
+        assertEquals(heartbeat, kept())
+        advanceTimeBy(5_000)
+        nowFromOlderKjb(wrenOnJuniper, NowState.PLAYING, bell, 65_000)
+        val again = now + testScheduler.currentTime
+        wren.sync()
+        assertEquals(again, since())
+        assertEquals(again, lastPlayed())
+        assertEquals("the stop before, until this stretch stops", heartbeat, kept())
+        // No word for two heartbeats and more (Wren's phone shows them not playing), then a now: a new stretch too.
+        advanceTimeBy(3 * 60_000L)
+        nowFromOlderKjb(wrenOnJuniper, NowState.PLAYING, lantern, 0)
+        val later = now + testScheduler.currentTime
+        wren.sync()
+        assertEquals(later, since())
+        assertTrue("in memory only, never in huddle.json", wrenState.now.playingSince.isEmpty())
+        assertFalse(HuddleJson.encode(wren.state.first()).contains("playingSince"))
+    }
+
+    @Test
+    fun `when a friend last played goes to huddle_json once they stop, a now let go too, and a restart while they play keeps the stop before`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (_, wrenOnJuniper) = friends(wren, juniper)
+        val kept = { wrenState.now.friends.single().lastPlayed }
+        nowFromOlderKjb(wrenOnJuniper, NowState.PLAYING, lantern, 0)
+        val first = now + testScheduler.currentTime
+        wren.sync()
+        assertNull(kept())
+        advanceTimeBy(30_000)
+        nowFromOlderKjb(wrenOnJuniper, NowState.PAUSED, lantern, 30_000)
+        wren.sync()
+        assertEquals(first, kept())
+        advanceTimeBy(30_000)
+        nowFromOlderKjb(wrenOnJuniper, NowState.PLAYING, lantern, 30_000)
+        val seen = now + testScheduler.currentTime
+        wren.sync()
+        assertEquals(seen, wren.state.first().friends.single().lastPlayed)
+        assertEquals(first, kept())
+        // KJB starts again while they play: the stop before, as written (Grok review 4).
+        val (restarted, _) = phone(storage = wrenState)
+        assertEquals(first, restarted.state.first().friends.single().lastPlayed)
+        // No word from them for two heartbeats and more: Wren's phone shows them stopped, and writes it at its next read.
+        advanceTimeBy(3 * 60_000L)
+        juniper.played(bell, now + testScheduler.currentTime)
+        wren.sync()
+        assertEquals(seen, kept())
+    }
+
+    @Test
+    fun `friends on an older KJB already playing when KJB opens start playing at the same moment for it`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (kestrel, _) = phone("Kestrel")
+        val (juniper, juniperState) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val (juniperOnKestrel, kestrelOnJuniper) = friends(kestrel, juniper)
+        nowFromOlderKjb(juniperOnWren, NowState.PLAYING, lantern, 0)
+        advanceTimeBy(30_000)
+        nowFromOlderKjb(juniperOnKestrel, NowState.PLAYING, bell, 0)
+        // Juniper's KJB opens: nothing in memory, both nows on the server, Wren's the older.
+        val (opened, _) = phone(storage = juniperState)
+        val seen = now + testScheduler.currentTime
+        opened.sync()
+        assertEquals(mapOf(wrenOnJuniper.id to seen, kestrelOnJuniper.id to seen), opened.state.first().playingSince)
     }
 
     @Test
@@ -1125,7 +1334,7 @@ class HuddleTest {
         assertTrue(wren.sync())
         val live = wren.state.first().live
         assertEquals(setOf(juniperOnWren.id), live.keys)
-        assertEquals("as of when the server got it", listOf(Message.Now("-", now + Huddle.NOW_GAP_MS, bell, NowState.PLAYING, 30_000, favourite = true)), live.values.map { it.copy(id = "-") })
+        assertEquals("as of when the server got it", listOf(Message.Now("-", now + Huddle.NOW_GAP_MS, bell, NowState.PLAYING, 30_000, favourite = true, playingSince = now)), live.values.map { it.copy(id = "-") })
         assertTrue("in memory only, never in huddle.json", wrenState.now.live.isEmpty())
         assertFalse("never in huddle.json", HuddleJson.encode(wren.state.first()).contains("\"live\""))
         assertEquals("the play is kept as before", listOf(FriendPlay(juniperOnWren.id, now, bell)), wrenState.now.plays)
