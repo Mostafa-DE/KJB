@@ -1156,15 +1156,16 @@ class Camp(
     }
 
     /**
-     * Of [reactions] as they come, those to float: not seen before, not this phone's [own], of the last [REACT_STALE_MS] on
-     * the server's clock (either way), and within each sender's [REACT_TAPS] a second. Each id is seen once, shown or not.
-     * Under [lock].
+     * Of [reactions] as they come, those to float, oldest first: not seen before, not this phone's [own], of the last
+     * [REACT_STALE_MS] on the server's clock (either way), and within each sender's [REACT_TAPS] a second, each on its own
+     * time (a send holds [REACT_RIDE_MS] of taps). Each id is seen once, shown or not. Under [lock].
      */
     private fun arrived(reactions: List<CampReaction>, own: String?): List<CampReaction> {
         val serverNow = serverNow() ?: return emptyList()
-        return reactions.filter { reaction ->
+        val now = nowMs()
+        return reactions.sortedBy { it.at }.filter { reaction ->
             firstSeen(reaction.id) && (own == null || reaction.self != own) && abs(serverNow - reaction.at) <= REACT_STALE_MS &&
-                senders.getOrPut(reaction.self.orEmpty()) { Tokens(REACT_TAPS, REACT_TAP_MS) }.take(nowMs())
+                senders.getOrPut(reaction.self.orEmpty()) { Tokens(REACT_TAPS, REACT_TAP_MS) }.take(now - (serverNow - reaction.at).coerceAtLeast(0))
         }
     }
 
@@ -1182,8 +1183,9 @@ class Camp(
     }
 
     /**
-     * The reactions riding go on, one send each [REACT_GAP_MS] at most: the host's next state ([changed]; [sendState] gives
-     * them to the members at [Messages.LYRICS_LEVEL] only), or a member's own to its host at that level. A send costs the
+     * The reactions riding go on, one send each [REACT_GAP_MS] at most: the host's state at once ([sendState] gives them to
+     * the members at [Messages.LYRICS_LEVEL] only; no change of the host's, so a player waiting for its song's data sends
+     * the timeline, as a heartbeat does), or a member's own to its host at that level. A send costs the
      * messages it takes, [REACT_SEND_LEAST] at least, from [sends]: one mailbox gets 590 an hour at most, under huddle-server's
      * 1,200 Camp messages an hour (limits.ts mailboxCamps) beside the host's states, and a host of 9 sends 1,770 an hour at
      * most (14 MB of states), within a socket's frames and an address's bytes. Past that a reaction only floats here.
@@ -1205,7 +1207,7 @@ class Camp(
                     if (v.phase == CampPhase.HOSTING) null else Triple(v.hostId!!, v.campId!!, riding.map { it.copy(self = null) })
                 }
                 if (toHost == null) {
-                    changed()
+                    sendState()
                 } else {
                     val (host, campId, reactions) = toHost
                     link.post(host) { id, at -> Message.CampReact(id, at, campId, reactions) }
@@ -1462,7 +1464,8 @@ class Camp(
             val change = again
             again = false
             val v = _view.value
-            if (v.phase != CampPhase.HOSTING) return
+            // End's state is the last: one on its way (a reaction's, a change's) never goes after it.
+            if (v.phase != CampPhase.HOSTING || v.state?.ended == true) return
             val serverNow = serverNow() ?: return
             val base = v.state ?: return
             val timeline = when {
@@ -1745,15 +1748,18 @@ private const val ARRIVING_LEAD_MAX_MS: Long = 5_000
 /** A move on a song here that took longer to play stalled (a slow disk, a call): it moves no lead. */
 private const val STALL_MS: Long = 1_500
 
-/** [most] tokens, one more each [everyMs] up to [most] again, on the phone's monotonic clock in ms: a reaction's limits. */
+/**
+ * [most] tokens, one more each [everyMs] up to [most] again, on the phone's monotonic clock in ms: a reaction's limits. A
+ * time before the last gives none back.
+ */
 private class Tokens(private val most: Int, private val everyMs: Long) {
     private var left = most.toDouble()
     private var at: Long? = null
 
     /** Spends [count] when there are that many at [now]. */
     fun take(now: Long, count: Int = 1): Boolean {
-        left = minOf(most.toDouble(), left + (now - (at ?: now)).toDouble() / everyMs)
-        at = now
+        left = minOf(most.toDouble(), left + (now - (at ?: now)).coerceAtLeast(0).toDouble() / everyMs)
+        at = maxOf(at ?: now, now)
         if (left < count) return false
         left -= count
         return true

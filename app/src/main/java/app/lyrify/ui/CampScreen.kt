@@ -634,9 +634,10 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
  * A Camp's reactions over the cover (4.3, rx1; the owner's "emojis flowing from the song details from who"): each rises
  * from the song's details with a little sideways drift and fades out in [REACTION_MS], the face of who sent it on it; at
  * most [Messages.CAMP_REACTIONS_MAX] at once, so a burst never floods the cover. With animations removed each shows a
- * moment where it starts, without moving. The react button ([campReacts]) sits at the corner away from the lyrics chip
- * and opens the six on one row, each a tap to send, until it closes them. Reactions that come while no Camp screen is open
- * are never shown. Decorative to TalkBack, but the buttons, which it reads by name.
+ * moment where it starts, without moving; past the most, the newest takes the oldest's place. The react button
+ * ([campReacts]) sits at the corner away from the lyrics chip and opens the six in a row above it across the cover, each
+ * a tap to send, until it closes them. Reactions that come while no Camp screen is open are never shown. Decorative to
+ * TalkBack, but the buttons, which it reads by name.
  */
 @Composable
 internal fun CampReactions(view: CampView, modifier: Modifier) {
@@ -646,21 +647,25 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val floating = remember { mutableStateListOf<CampReaction>() }
     var open by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(camp) { camp.reactions.collect { if (floating.size < Messages.CAMP_REACTIONS_MAX) floating += it } }
+    LaunchedEffect(camp) {
+        camp.reactions.collect {
+            if (floating.size >= Messages.CAMP_REACTIONS_MAX) floating.removeAt(0)
+            floating += it
+        }
+    }
     BoxWithConstraints(modifier) {
         if (campReacts(view, huddle)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp)) {
-                ChromeIconButton(if (open) R.drawable.ic_close else R.drawable.ic_add_reaction, stringResource(if (open) R.string.camp_react_close else R.string.camp_react), { open = !open })
+            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp)) {
                 if (open) {
-                    // Six of 44 dp, narrower on a narrow phone so the row always fits.
-                    Row(Modifier.weight(1f, fill = false).padding(start = 6.dp).background(HuddleCardGround.copy(alpha = 0.9f), CircleShape)) {
+                    // Six of 48 dp across the cover, even on a 360 dp phone; narrower only on a narrower one, so the row always fits.
+                    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).background(HuddleCardGround.copy(alpha = 0.9f), CircleShape), horizontalArrangement = Arrangement.SpaceEvenly) {
                         Messages.CAMP_REACTIONS.zip(REACTION_WORDS).forEach { (emoji, words) ->
                             val label = stringResource(words)
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .weight(1f, fill = false)
-                                    .size(44.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .clickable(role = Role.Button) { scope.launch { camp.react(emoji) } }
                                     .clearAndSetSemantics {
@@ -671,6 +676,7 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
                         }
                     }
                 }
+                ChromeIconButton(if (open) R.drawable.ic_close else R.drawable.ic_add_reaction, stringResource(if (open) R.string.camp_react_close else R.string.camp_react), { open = !open })
             }
         }
         val rise = maxHeight * 0.7f
