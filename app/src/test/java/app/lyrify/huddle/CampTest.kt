@@ -1253,12 +1253,21 @@ class CampTest {
         val auk = net["auk"]
         val gale = SongRef("/storage/emulated/0/Music/Gale.mp3")
         val moss = SongRef("/storage/emulated/0/Music/Moss Hollow.mp3")
-        auk.player.songs = mapOf(gale.path to CampSong(bell, "h-gale"), moss.path to CampSong(lantern, "h-moss"))
-        net["wren"].player.mine = net["wren"].player.mine + ("h-moss" to SongRef("/storage/emulated/0/Music/Mine/Moss Hollow.mp3"))
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        auk.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), gale.path to CampSong(bell, "h-gale"), moss.path to CampSong(lantern, "h-moss"))
+        net["wren"].player.mine = net["wren"].player.mine + mapOf("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"), "h-moss" to SongRef("/storage/emulated/0/Music/Mine/Moss Hollow.mp3"))
+        // Tin Roof, which Wren has, goes in at once: its player plays it next.
+        assertTrue(auk.camp.add(listOf(tinRoof)))
+        advanceTimeBy(1_000)
+        assertEquals(1, net["wren"].player.nexts.size)
+        net["wren"].player.now = playing.copy(positionMs = 61_000, next = listOf(CampSong(ferry, "h-tin")) + playing.next)
+        net["wren"].camp.changed()
+        advanceTimeBy(1_000)
+        assertEquals(listOf("h-tin", "h-bell", "h-ferry"), net.states("auk").last().next.map { it.hash })
         // Gale's file is on its way to Wren, Moss Hollow waits behind it, as Wren hands the Camp to Kit.
         assertTrue(auk.camp.add(listOf(gale, moss)))
         advanceTimeBy(1_000)
-        assertTrue(net["wren"].player.nexts.isEmpty())
+        assertEquals(1, net["wren"].player.nexts.size)
         assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
         advanceTimeBy(2_000)
         val kit = net["kit"]
@@ -1268,18 +1277,19 @@ class CampTest {
         assertEquals(listOf("h-gale", "h-moss"), net.signals(CampSignalType.NEED, to = "auk").filter { it.from == "kit" }.map { (it.message as Message.CampSignal).hash })
         kit.files.here["h-moss"] = SongRef("/storage/emulated/0/Music/Camp/Moss Hollow.mp3")
         advanceTimeBy(2_000)
-        assertEquals(listOf("h-bell", "h-ferry"), net.states("auk").last().next.map { it.hash })
+        assertEquals(listOf("h-tin", "h-bell", "h-ferry"), net.states("auk").last().next.map { it.hash })
         kit.files.here["h-gale"] = SongRef("/storage/emulated/0/Music/Camp/Gale.mp3")
         advanceTimeBy(2_000)
+        // After Tin Roof, the addition Wren had already put in (Grok review, cf2).
         val next = net.states("auk").last().next
-        assertEquals(listOf("h-gale", "h-moss", "h-bell", "h-ferry"), next.map { it.hash })
-        assertEquals(listOf("s-auk", "s-auk"), next.take(2).map { it.by })
+        assertEquals(listOf("h-tin", "h-gale", "h-moss", "h-bell", "h-ferry"), next.map { it.hash })
+        assertEquals(listOf("s-auk", "s-auk", "s-auk"), next.take(3).map { it.by })
         assertTrue(CampSaid.Added("auk", bell, more = 1) in kit.said)
         // Placed: Auk, hosting next, puts none of them in again.
         assertTrue(kit.camp.leave(handTo = "f-auk"))
         advanceTimeBy(2_000)
         assertEquals(CampPhase.HOSTING, auk.view.phase)
-        assertEquals(listOf("h-gale", "h-moss", "h-bell", "h-ferry"), auk.view.state!!.next.map { it.hash })
+        assertEquals(listOf("h-tin", "h-gale", "h-moss", "h-bell", "h-ferry"), auk.view.state!!.next.map { it.hash })
     }
 
     @Test
@@ -3038,6 +3048,34 @@ class CampTest {
         assertEquals(CampPhase.LISTENING, rook.view.phase)
         assertEquals("f-kit", rook.view.hostId)
         assertEquals(listOf("rook"), kit.view.state!!.members.map { it.name })
+    }
+
+    @Test
+    fun `a new host whose timeline ran out of songs still invites again with the Camp's song, and a member who left rejoins through it (Grok review, cf2)`() = runTest {
+        val net = Net(this, listOf("wren", "kit", "auk", "rook"), v43 = setOf("wren", "kit", "auk", "rook"))
+        net["wren"].player.now = playing.copy(positionMs = 195_000, next = emptyList())
+        assertTrue(net["wren"].camp.start(emptyList(), CampSettings(join = CampJoin.FREE)))
+        runCurrent()
+        listOf("kit", "auk").forEach { member ->
+            assertTrue(net[member].camp.join(camp(net)))
+            wait(2_000)
+        }
+        // The Camp's last song has ended on the timeline as Wren hands it over.
+        wait(4_000)
+        assertTrue(net["wren"].camp.leave("f-kit"))
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
+        assertNull(net["kit"].view.state!!.song)
+        assertEquals(listOf("f-kit"), net["rook"].view.invites.map { it.hostId })
+        // Auk leaves and rejoins from its card: through Kit, not Wren who is gone.
+        val auk = net["auk"]
+        assertEquals("f-kit", auk.view.invites.single().hostId)
+        assertTrue(auk.camp.leave())
+        runCurrent()
+        assertTrue(auk.camp.join(camp(net)))
+        wait(2_000)
+        assertEquals(CampPhase.LISTENING, auk.view.phase)
+        assertEquals("f-kit", auk.view.hostId)
     }
 
     @Test

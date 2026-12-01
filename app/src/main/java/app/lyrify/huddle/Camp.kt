@@ -1197,7 +1197,8 @@ class Camp(
             unplaced += songs
         }
         val sent = sendAdd(v.hostId ?: return false, v.campId, songs)
-        if (!sent) lock.withLock { unplaced.removeAll(songs.toSet()) }
+        // One of each, so the same song added again on its way stays.
+        if (!sent) lock.withLock { songs.forEach { unplaced.remove(it) } }
         return sent
     }
 
@@ -1428,7 +1429,13 @@ class Camp(
             // Kept without its reactions: they float once, and a member who comes to host never sends them on.
             val bare = state.copy(reactions = emptyList())
             val shown = if (real != null && v.state != null) shown(bare, v.state) else bare
-            _view.update { it.copy(phase = phase, state = shown, hostId = friend.id, hostName = friend.shownName, waiting = false, hostAway = it.hostAway && v.hostId == friend.id) }
+            // Its invite names the host it is with now, so a Rejoin after Leave goes to it, not to one gone (cf2).
+            _view.update {
+                it.copy(
+                    phase = phase, state = shown, hostId = friend.id, hostName = friend.shownName, waiting = false, hostAway = it.hostAway && v.hostId == friend.id,
+                    invites = it.invites.map { invite -> if (invite.campId == state.campId) invite.copy(hostId = friend.id, hostName = friend.shownName) else invite },
+                )
+            }
             // This member's songs the Camp has now are placed; the others go again to a new host (cf2).
             val placed = listOfNotNull(state.hash).plus(state.next.map { it.hash }).toSet()
             unplaced.removeAll { it.hash in placed }
@@ -1439,10 +1446,8 @@ class Camp(
             arrived(state.reactions, own)
         }
         floats.forEach(_reactions::tryEmit)
-        if (resend.isNotEmpty()) {
-            val many = campAddsMany(_view.value, link.huddle())
-            resend.chunked(if (many) Messages.CAMP_ADD_MAX else 1).forEach { sendAdd(friend.id, state.campId, it) }
-        }
+        // Several in one ADD only to a host on 4.3, as [campAddsMany] says of the member this phone was as it heard it.
+        resend.chunked(if (friend.level >= Messages.LYRICS_LEVEL) Messages.CAMP_ADD_MAX else 1).forEach { sendAdd(friend.id, state.campId, it) }
         resolve()
     }
 
@@ -1822,6 +1827,8 @@ class Camp(
      */
     private suspend fun takeOver() {
         val huddle = link.huddle()
+        // The Camp's song as it was handed over: its invites name it, though its timeline may have run out of songs since.
+        var told: CardSong? = null
         val (oldHost, opening, own) = lock.withLock {
             rollBack()
             val v = _view.value
@@ -1831,6 +1838,9 @@ class Camp(
                 huddle.friends.firstOrNull { it.self != null && it.self == member.self }?.let { Joined(it.id, member.name, member.self, member.state, controls = member.controls) }
             }
             invited = joined.mapTo(HashSet()) { it.friendId } + listOfNotNull(v.hostId)
+            // The members' additions the old host put in stay first: songs added from now on go after them (Grok review, cf2).
+            val oldSelf = huddle.friends.firstOrNull { it.id == v.hostId }?.self
+            additions += base.next.filter { it.by != null && it.by != oldSelf }.map { it.hash }
             if (base.join != CampJoin.INVITE) opened = huddle.friends.filter { it.level >= Messages.FILE_LEVEL && it.id !in invited }.mapTo(HashSet()) { it.id }
             rules = CampSettings(base.control, base.membersAdd, base.autoSend, base.membersKeep, join = base.join)
             pausedAll = !base.playing
@@ -1840,6 +1850,7 @@ class Camp(
             // Its player follows the timeline now, paused only with it (pausedAll): a member's old Pause is over.
             playerPaused = false
             // Its own songs added that the old host still waited for go on its timeline (cf2).
+            told = base.song
             Triple(v.hostId, opened, unplaced.map { it.copy(by = huddle.self) }.also { unplaced.clear() })
         }
         log("camp: hosting now, ${joined.size} members")
@@ -1847,9 +1858,10 @@ class Camp(
         sendState()
         if (own.isNotEmpty()) insert(own)
         val v = _view.value
-        val song = v.state?.song ?: return
+        val state = v.state ?: return
+        val song = state.song ?: told ?: return
         oldHost?.let { host -> link.post(host, wake = true) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.INVITE, song = song, startedAt = startedAt) } }
-        opening.forEach { friend -> link.post(friend, wake = true) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.INVITE, song = song, startedAt = startedAt, join = v.state.join) } }
+        opening.forEach { friend -> link.post(friend, wake = true) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.INVITE, song = song, startedAt = startedAt, join = state.join) } }
     }
 
     /**
