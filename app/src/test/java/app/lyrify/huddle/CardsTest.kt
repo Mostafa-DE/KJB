@@ -556,11 +556,12 @@ class CardsTest {
         val full = camp.copy(
             song = longest, hash = "x".repeat(128), fileId = "Zm9vYmFyYmF6cXV4MTIzNA", by = "AAECAwQFBgcICQoLDA0ODw", favourite = true,
             next = List(20) { CampSong(longest, "x".repeat(128), by = "AAECAwQFBgcICQoLDA0ODw", favourite = true) },
-            members = List(9) { CampMember("\uD834\uDD1E".repeat(Invites.NAME_MAX / 2), CampMemberState.STEPPED_OUT, self = "AAECAwQFBgcICQoLDA0ODw") },
+            // Each getting the song too (cm1, 4.3).
+            members = List(9) { CampMember("\uD834\uDD1E".repeat(Invites.NAME_MAX / 2), CampMemberState.STEPPED_OUT, self = "AAECAwQFBgcICQoLDA0ODw", getting = true) },
         )
         val plain = Messages.encode(full)
         assertEquals(8_000, plain.size)
-        assertTrue(Messages.decode(plain) is Message.CampState)
+        assertEquals(full.members, (Messages.decode(plain) as Message.CampState).members)
         // huddle-server keeps a camp message of 8 KiB at most (limits.ts dataBytes.camp), counted sealed.
         val sealed = HuddleCrypto.seal(ByteArray(32), plain, "b".repeat(43).encodeToByteArray(), SecureRandom())
         assertTrue("${sealed.size}", sealed.size <= 8 * 1024)
@@ -685,6 +686,29 @@ class CardsTest {
         val plain = JsonObject(sent(state) + ("q" to JsonObject(q - "w" - "f" + ("n" to JsonArray((q["n"] as JsonArray).map { JsonObject(it as JsonObject - "w" - "f") })))))
         assertEquals(state.copy(by = null, favourite = false, next = state.next.map { it.copy(by = null, favourite = false) }), Messages.decode(boxed(plain.toString())))
         assertEquals(add.copy(favourite = false), Messages.decode(boxed(JsonObject(sent(add) + ("q" to JsonObject(sent(add)["q"] as JsonObject - "f"))).toString())))
+    }
+
+    @Test
+    fun `a member getting the song says so in the Camp's state, which a KJB 4_2 reads as the member it was (cm1)`() {
+        val members = listOf(CampMember("Juniper", CampMemberState.LISTENING, getting = true), CampMember("Rook", CampMemberState.STEPPED_OUT))
+        val encoded = Messages.encode(camp.copy(members = members))
+        assertEquals(members, (Messages.decode(encoded) as Message.CampState).members)
+        // A member's reader takes its name, state and who and passes over a field it does not know ("later"): the member and
+        // the state stay. KJB 4.2.0's reader is these lines but for "o" (git v4.2.0, Cards.kt:361-365), so it reads a member
+        // getting the song as the member it was.
+        val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":"""
+        val older = Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","o":3,"r":1000,"p":0,"b":true,"m":[{"n":"Juniper","e":"listening","o":true,"later":[1]},{"n":"Rook","e":"stepped_out"}]}}""")) as Message.CampState
+        assertEquals(listOf(CampMember("Juniper", CampMemberState.LISTENING, getting = true), CampMember("Rook", CampMemberState.STEPPED_OUT)), older.members)
+        assertEquals("a field of a newer KJB in a member is passed over", 2, older.members.size)
+    }
+
+    @Test
+    fun `a member's here goes with the song it is getting or none, and only in its Camp (cm1)`() {
+        for (here in listOf(Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.HERE), Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.HERE, hash = "audio-mp3:" + "a1".repeat(32)))) {
+            assertEquals(here, Messages.decode(Messages.encode(here)))
+        }
+        val head = """{"v":1,"i":"m1","t":1,"k":"signal","q":"""
+        assertNull("a here without its Camp", Messages.decode(boxed(head + """{"y":"here"}}""")))
     }
 
     // A song file's synced lyrics (4.3). Made-up lines only.

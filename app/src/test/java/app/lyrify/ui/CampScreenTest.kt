@@ -163,6 +163,16 @@ class CampScreenTest {
     }
 
     @Test
+    fun `a face says whether that member is getting the song as the host lists them, and a host gone quiet is away (cm1)`() {
+        val members = listOf(CampMember("aya", CampMemberState.LISTENING, "s-aya", getting = true), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"))
+        val faces = campFaces(member(state = state(members = members)).copy(waiting = true), me)
+        // "Waiting for <host>": no state from them for 45 s.
+        assertTrue(faces.first().away)
+        assertEquals(listOf(false, true, false), faces.map { it.getting })
+        assertFalse(campFaces(member(state = state(members = members)), me).first().away)
+    }
+
+    @Test
     fun `Next, Previous and a seek go to the host's own player, to the Camp, or ask the host to skip`() {
         assertEquals(CampTap.PLAYER, campTap(host()))
         // A host away, or on a handed-over timeline, changes the Camp's timeline.
