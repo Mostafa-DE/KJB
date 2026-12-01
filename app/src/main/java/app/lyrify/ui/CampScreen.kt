@@ -1060,7 +1060,9 @@ private const val REACTION_STILL_MS = 1_200
 private val REACTION_SWAY = 14.dp
 
 /** What TalkBack says for each of [Messages.CAMP_REACTIONS]. */
-private val REACTION_WORDS = listOf(R.string.camp_react_love, R.string.camp_react_fire, R.string.camp_react_laugh, R.string.camp_react_wow, R.string.camp_react_clap, R.string.camp_react_rock)
+internal val REACTION_WORDS: List<Int> = listOf(R.string.camp_react_love, R.string.camp_react_fire, R.string.camp_react_laugh, R.string.camp_react_wow, R.string.camp_react_clap, R.string.camp_react_rock)
+
+internal val REACTION_ART: List<Int> = emptyList()
 
 /** How long an invite shows on Library's card (spec 5). */
 private const val INVITE_SHOWN_MS: Long = 6 * 3_600_000L

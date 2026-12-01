@@ -813,7 +813,7 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun reactionsFloatTheNewest12OverTheCoverNeverOverAButtonStillWithAnimationsRemovedTheSixAre48DpAndTapsReachTheCover() {
+    fun reactionsFloatTheNewest12OverTheCoverNeverOverAButtonStillWithAnimationsRemovedTheTwelveAre48DpInTwoRowsOfSixAndTapsReachTheCover() {
         // Grok's review of rx1: the 13th at once was dropped, not the oldest; the six were 44 dp, narrower at 360 dp. The lead
         // on its render: bubbles rose through the open six and hid one; none may cover a button.
         var reduced by mutableStateOf(false)
@@ -833,7 +833,7 @@ class CampPlayerLayoutTest {
         }
         compose.mainClock.advanceTimeByFrame()
         fun react(n: Int) {
-            camp.putReaction(CampReaction("cmVhY3Qtb25lLTEyMzQ1N${'A' + n}", Messages.CAMP_REACTIONS[n % 6], 0))
+            camp.putReaction(CampReaction("cmVhY3Qtb25lLTEyMzQ1N${'A' + n}", Messages.CAMP_REACTIONS[n % Messages.CAMP_REACTIONS.size], 0))
             compose.waitForIdle()
             compose.mainClock.advanceTimeByFrame()
         }
@@ -864,20 +864,44 @@ class CampPlayerLayoutTest {
         assertEquals(start.topLeft, bubbles().single().topLeft)
         compose.mainClock.advanceTimeBy(1_000)
         assertTrue(bubbles().isEmpty())
-        // React opens the six, each 48 dp to touch across the cover, and a tap beside them reaches the cover.
+        // React opens the twelve (rx2, 4.4), two rows of six, each 48 dp to touch across the cover, and a tap beside them
+        // reaches the cover.
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react)).performClick()
         compose.mainClock.advanceTimeByFrame()
-        for (words in listOf(R.string.camp_react_love, R.string.camp_react_fire, R.string.camp_react_laugh, R.string.camp_react_wow, R.string.camp_react_clap, R.string.camp_react_rock)) {
-            val button = compose.onNodeWithContentDescription(compose.activity.getString(words)).assertHasClickAction().getBoundsInRoot()
-            assertTrue("$words: ${button.right - button.left} by ${button.bottom - button.top}", button.right - button.left >= 48.dp && button.bottom - button.top >= 48.dp)
-        }
+        val emoji = REACTION_WORDS.map { words -> compose.onNodeWithContentDescription(compose.activity.getString(words)).assertHasClickAction().getBoundsInRoot() }
+        emoji.forEachIndexed { n, button -> assertTrue("${n + 1}: ${button.right - button.left} by ${button.bottom - button.top}", button.right - button.left >= 48.dp && button.bottom - button.top >= 48.dp) }
+        assertEquals(1, emoji.take(6).map { it.top }.distinct().size)
+        assertEquals(1, emoji.drop(6).map { it.top }.distinct().size)
+        assertTrue("the second row under the first", emoji[6].top >= emoji[0].bottom)
+        assertTrue("each row left to right in the list's order", emoji.chunked(6).all { row -> row.zipWithNext().all { (left, right) -> right.left >= left.right } })
         reduced = false
         compose.mainClock.advanceTimeByFrame()
         repeat(12) { react(14 + it) }
-        clear(2_500, listOf(R.string.camp_react_close, R.string.camp_react_love, R.string.camp_react_fire, R.string.camp_react_laugh, R.string.camp_react_wow, R.string.camp_react_clap, R.string.camp_react_rock))
+        clear(2_500, listOf(R.string.camp_react_close) + REACTION_WORDS)
         compose.onNodeWithTag(CAMP).performTouchInput { click(center) }
         compose.mainClock.advanceTimeByFrame()
         assertEquals(1, flips)
+    }
+
+    @Test
+    fun theTwelveReactionsFitACoverOnTheNarrowestPhoneAtTwiceTheFontEachWholeAndNoneOverAnother() {
+        // rx2 (4.4): a 320 dp phone's cover, the player's 24 dp each side, at the largest font Android offers.
+        compose.setContent {
+            Shell(2f) {
+                Box(Modifier.size(272.dp).testTag(CAMP)) { CampReactions(hosting, Modifier.matchParentSize()) }
+            }
+        }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react)).performClick()
+        val cover = compose.onNodeWithTag(CAMP).getBoundsInRoot()
+        val emoji = REACTION_WORDS.map { words -> compose.onNodeWithContentDescription(compose.activity.getString(words)).assertHasClickAction().getBoundsInRoot() }
+        emoji.forEachIndexed { n, button ->
+            assertTrue("${n + 1} at $button, in the cover $cover", button.left >= cover.left && button.right <= cover.right && button.top >= cover.top && button.bottom <= cover.bottom)
+            assertTrue("${n + 1}: ${button.right - button.left} wide", button.right - button.left >= 40.dp && button.bottom - button.top >= 40.dp)
+        }
+        emoji.forEachIndexed { n, button ->
+            emoji.drop(n + 1).forEach { other -> assertFalse("$button over $other", button.left < other.right && other.left < button.right && button.top < other.bottom && other.top < button.bottom) }
+        }
+        assertEquals(2, emoji.map { it.top }.distinct().size)
     }
 
     @Test

@@ -311,7 +311,33 @@ class CampScreenTest {
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("if (inCamp) CampReactions("))
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
-        for (words in listOf(">React<", ">Close reactions<", ">Love<", ">Fire<", ">Laugh<", ">Wow<", ">Clap<", ">Rock on<")) assertTrue(words, words in strings)
+        for (words in listOf(">React<", ">Close reactions<", ">Love<", ">Fire<", ">Laugh<", ">Wow<", ">Clap<", ">Rock on<", ">Pig<", ">Angry<", ">Guitar<", ">Dance<", ">Cry<", ">Music notes<")) {
+            assertTrue(words, words in strings)
+        }
+    }
+
+    @Test
+    fun `each of the twelve reactions has its words and its own Noto animation, an animated WebP of 128 px, the twelve under 1_5 MB`() {
+        assertEquals(Messages.CAMP_REACTIONS.size, REACTION_WORDS.size)
+        assertEquals(Messages.CAMP_REACTIONS.size, REACTION_WORDS.distinct().size)
+        assertEquals(Messages.CAMP_REACTIONS.size, REACTION_ART.distinct().size)
+        // res/raw holds the twelve and nothing else; each a WebP with an animation (VP8X with its animation flag, ANIM and
+        // its frames), on a canvas of 128 px: sharp at 32 dp on the densest screens.
+        val art = File("src/main/res/raw").listFiles().orEmpty().sortedBy { it.name }
+        assertEquals(Messages.CAMP_REACTIONS.size, art.size)
+        art.forEach { file ->
+            val bytes = file.readBytes()
+            assertTrue(file.name, file.name.matches(Regex("reaction_[a-z]+\\.webp")))
+            assertEquals(file.name, "RIFF", bytes.decodeToString(0, 4))
+            assertEquals(file.name, bytes.size - 8, java.nio.ByteBuffer.wrap(bytes, 4, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).int)
+            assertEquals(file.name, "WEBPVP8X", bytes.decodeToString(8, 16))
+            assertTrue(file.name, bytes[20].toInt() and 0x02 != 0)
+            assertEquals(file.name, 128, 1 + (bytes[24].toInt() and 0xFF) + (bytes[25].toInt() and 0xFF shl 8) + (bytes[26].toInt() and 0xFF shl 16))
+            assertEquals(file.name, 128, 1 + (bytes[27].toInt() and 0xFF) + (bytes[28].toInt() and 0xFF shl 8) + (bytes[29].toInt() and 0xFF shl 16))
+            assertEquals(file.name, "ANIM", bytes.decodeToString(30, 34))
+            assertTrue(file.name, "ANMF" in String(bytes, Charsets.ISO_8859_1))
+        }
+        assertTrue("${art.sumOf { it.length() }} bytes", art.sumOf { it.length() } < 1_500_000)
     }
 
     @Test

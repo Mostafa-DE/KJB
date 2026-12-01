@@ -378,6 +378,8 @@ dependencies {
     // The sound analysis's models (sound/Sound.kt), on the CPU: the same ONNX Runtime the AI add-on runs.
     implementation(libs.onnxruntime.android)
     implementation(libs.coil.compose)
+    // The Camp reactions' animated emoji (CampScreen.kt): AnimatedImageDecoder plays an animated WebP.
+    implementation(libs.coil.gif)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
     implementation(libs.media3.common)
