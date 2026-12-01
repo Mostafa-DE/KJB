@@ -125,6 +125,35 @@ class QueuesTest {
     }
 
     @Test
+    fun `a Camp's queue holds its song playing then exactly the Camp's next one, moved there when it played before, the song playing untouched`() {
+        // Camp sync (cs1 item 1): KJB 4.3 only added a next song missing from the queue, at its end, so after an ADD the
+        // song after the one playing was an old one, and it played at the song's end.
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        val along = playing(2).playAlong(folder[0], 61_000, camp, now = 2).book
+        val id = along.currentId!!
+        val book = along.campNext(id, folder[1])!!
+        assertEquals(listOf("Rips 1", "Rips 2"), paths(book.current))
+        val playingUid = book.current!!.current!!.uid
+        // An ADD makes the Camp's next songs Rips 3 then Rips 2: Rips 3 is next, and Rips 2 no longer is.
+        val added = book.campNext(id, folder[2])!!
+        assertEquals(listOf("Rips 1", "Rips 3"), paths(added.current))
+        assertEquals(playingUid, added.current!!.current!!.uid)
+        assertEquals(61_000L, added.current!!.positionMs)
+        assertEquals("no move of the player", book.jumps, added.jumps)
+        assertNull("so already: nothing changes", added.campNext(id, folder[2]))
+        // Rips 3 plays; Rips 1, played before, is next again: it moves there, the same song, never in twice.
+        val later = added.playAlong(folder[2], 0, camp, now = 3).book
+        val back = later.campNext(id, folder[0])!!
+        assertEquals(listOf("Rips 3", "Rips 1"), paths(back.current))
+        assertEquals("Rips 3", currentName(back))
+        assertEquals(playingUid, back.current!!.items.last().uid)
+        // No next song (the Camp's last, or one not on this phone yet): nothing after the song playing.
+        val none = back.campNext(id, null)!!
+        assertEquals(listOf("Rips 3"), paths(none.current))
+        assertNull("the song playing next again: the queue holds it once", none.campNext(id, folder[2]))
+    }
+
+    @Test
     fun `Shuffle leaves a Camp's queue in the Camp's order while that Camp is live, and shuffles it once the Camp is over`() {
         val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
         val book = playing(2).playAlong(folder[0], 0, camp, now = 2).book.playAlong(folder[1], 0, camp, now = 3).book

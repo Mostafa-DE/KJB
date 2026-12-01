@@ -1,7 +1,16 @@
 package app.lyrify.player
 
+import androidx.media3.common.C
 import androidx.media3.common.Player
+import app.lyrify.huddle.CampStep
+import app.lyrify.huddle.CampView
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.Message
+import app.lyrify.library.SongRef
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** A Camp in the player (player/CampPart.kt): the decisions its follower's loop makes about the player. */
@@ -17,5 +26,43 @@ class CampPartTest {
         assertEquals(PausedBy.USER, pausedBy(Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE))
         // Headphones out: the music stops, as the user would want, and they Play to come back in.
         assertEquals(PausedBy.USER, pausedBy(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY))
+    }
+
+    private val ferry = SongRef("/storage/emulated/0/Music/Night Ferry.mp3")
+
+    @Test
+    fun `a Play goes once the player is on the queue's song, never on the song it was on, and a pause goes at once`() {
+        // cs1 item 1: at a song's end KJB 4.3 played at once, before the queue's change reached the player, so it went on
+        // to its next song from the start before the Camp's song, put on at its place, reached it.
+        assertNull(campPlay(CampStep(play = ferry, seekTo = 61_000), playWhenReady = false, onQueueSong = false))
+        assertNull("a later step before the player is there", campPlay(CampStep(), playWhenReady = false, onQueueSong = false))
+        assertEquals(true, campPlay(CampStep(), playWhenReady = false, onQueueSong = true))
+        assertEquals(false, campPlay(CampStep(play = ferry, seekTo = 61_000, playing = false), playWhenReady = true, onQueueSong = false))
+        assertEquals(false, campPlay(CampStep(playing = false), playWhenReady = true, onQueueSong = true))
+        assertNull("playing already: the song comes in over the short fade", campPlay(CampStep(play = ferry, seekTo = 61_000), playWhenReady = true, onQueueSong = false))
+        assertNull(campPlay(CampStep(playing = false), playWhenReady = false, onQueueSong = true))
+    }
+
+    @Test
+    fun `the follower steps again at once for a new state and for a Camp song found on this phone, not for anything else`() {
+        // cs1 items 1 and 7: a copy found waited up to half a second for the next step.
+        val state = Message.CampState("s1", 0, "c".repeat(22), 1, 5_000, 0, true, CardSong("Night Ferry", "Kit Calloway", null, 240_000), "h-ferry")
+        val was = CampView(state = state)
+        assertFalse(campWakes(was, was.copy(weak = true, filling = true)))
+        assertTrue(campWakes(was, was.copy(copies = mapOf("h-ferry" to ferry))))
+        assertTrue(campWakes(was, was.copy(state = state.copy(seq = 2, positionMs = 30_000))))
+    }
+
+    @Test
+    fun `a player is at its song's end once it paused there by itself or ended, and no more once a song is put on`() {
+        val end = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+        assertTrue(campEnded(Player.STATE_READY, playWhenReady = false, pausedFor = end, positionMs = 201_000, durationMs = 201_000))
+        assertTrue("the queue's end", campEnded(Player.STATE_ENDED, playWhenReady = false, pausedFor = end, positionMs = 201_000, durationMs = 201_000))
+        // The next song put on at the Camp's place, waiting to play: its pause is still the one at the song's end.
+        assertFalse(campEnded(Player.STATE_BUFFERING, playWhenReady = false, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
+        assertFalse(campEnded(Player.STATE_READY, playWhenReady = false, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
+        assertFalse("not known yet", campEnded(Player.STATE_BUFFERING, playWhenReady = false, pausedFor = end, positionMs = 0, durationMs = C.TIME_UNSET))
+        assertFalse("the user's Pause", campEnded(Player.STATE_READY, playWhenReady = false, pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST, positionMs = 201_000, durationMs = 201_000))
+        assertFalse(campEnded(Player.STATE_READY, playWhenReady = true, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
     }
 }

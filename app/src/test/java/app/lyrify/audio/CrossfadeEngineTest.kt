@@ -138,6 +138,31 @@ class CrossfadeEngineTest {
     }
 
     @Test
+    fun `while a live Camp's follower drives it each song pauses at its end, the one playing and each one coming in by hand`() = runTest {
+        // Camp sync (cs1 item 1): with Crossfade off a song's end went on to the next song by itself, from its start,
+        // before the follower put it on at the Camp's place: a flash of its start, or of a song the Camp no longer plays.
+        val rig = FadeRig(this, crossfadeSeconds = 0)
+        rig.engine.handFadeMs = SHORT_FADE_MS
+        rig.engine.setPauseAtEndOfItems(true)
+        rig.run(10_000)
+        rig.engine.seek(1, 0)
+        rig.two(rig.live)
+        rig.run(FakeSlot.BUFFER_MS + SHORT_FADE_MS + 50)
+        rig.runToLeft(-500)
+        assertEquals("no song started by itself", listOf(rig.start(0), rig.start(1)), rig.heard.starts)
+        assertEquals(1, rig.engine.index)
+        assertFalse(rig.engine.playWhenReady)
+        assertEquals(Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM, rig.engine.pausedFor)
+        // Followed no more: songs go on by themselves again.
+        rig.engine.setPauseAtEndOfItems(false)
+        rig.engine.seek(2, 0)
+        rig.engine.setPlayWhenReady(true)
+        rig.run(1_000)
+        rig.runToLeft(-500)
+        assertEquals(rig.start(3, natural = true), rig.heard.starts.last())
+    }
+
+    @Test
     fun `in a live Camp the Camp's song comes in over the music played meanwhile with the fade asked for, once and only soon after`() = runTest {
         val rig = FadeRig(this, crossfadeSeconds = 0)
         rig.engine.handFadeMs = SHORT_FADE_MS

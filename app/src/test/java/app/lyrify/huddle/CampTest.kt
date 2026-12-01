@@ -170,8 +170,8 @@ class CampTest {
 
     // Following the timeline
 
-    private fun at(path: String?, positionMs: Long, playing: Boolean = true, buffering: Boolean = false, speed: Float = 1f, suppressed: Boolean = false, durationMs: Long = 0) =
-        CampAt(path, positionMs, playing, buffering, speed, suppressed, durationMs)
+    private fun at(path: String?, positionMs: Long, playing: Boolean = true, buffering: Boolean = false, speed: Float = 1f, suppressed: Boolean = false, durationMs: Long = 0, ended: Boolean = false) =
+        CampAt(path, positionMs, playing, buffering, speed, suppressed, durationMs, ended)
 
     private val lanternCopy = SongRef("/storage/emulated/0/Music/Paper Lantern.flac")
     private val bellCopy = SongRef("/storage/emulated/0/Music/Brass Bell.mp3")
@@ -402,9 +402,10 @@ class CampTest {
         now = 100
         follower.ready()
         now = 1_500
-        // 500 ms of the lantern left on the timeline; the player went on to the bell 100 ms early (an encoder's padding).
-        assertEquals(CampStep(next = bellCopy), step(1_500, at(bellCopy.path, 100, durationMs = 187_500)))
-        // The timeline's bell 300 ms in, the player 200 ms from the lantern's end: it goes on by itself, the bell queued.
+        // 500 ms of the lantern left on the timeline; the player went on to the bell 100 ms early by itself (before its
+        // pause at a song's end held it, cs1 item 1): it waits there silent, its start heard, till the timeline is there.
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = 500), step(1_500, at(bellCopy.path, 100, durationMs = 187_500)))
+        // The timeline's bell 300 ms in, the player 200 ms from the lantern's end: the lantern plays out, the bell next.
         now = 2_300
         assertEquals(CampStep(next = bellCopy), step(2_300, at(lanternCopy.path, 200_800, durationMs = 201_000)))
         // A host's Next is no song's end: far from it, the bell is put on.
@@ -413,22 +414,63 @@ class CampTest {
     }
 
     @Test
-    fun `a file seconds shorter than its card moves on early, and the follower lets it, never putting the old song back each step`() {
-        // Grok review: a VBR file whose length in the library is seconds too long had the old song put back every step.
+    fun `a file seconds shorter than its card waits silent at its end for the timeline, never putting the old song back each step`() {
+        // Grok review: a VBR file whose length in the library is seconds too long had the old song put back every step;
+        // KJB 4.3 let it go on early to the next song, then sought back in it (cs1 item 1).
         var now = 0L
         val follower = CampFollower { now * 1_000_000 }
-        val stream = SongRef("kjbfile://" + "f".repeat(22))
-        val copies = mutableMapOf("h-lantern" to lanternCopy, "h-bell" to stream)
+        val copies = mutableMapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
         fun step(serverMs: Long, at: CampAt) = follower.step(state(positionMs = 190_000), SERVER + serverMs, 0, at, copies::get) { _, _ -> null }
         step(0, at(null, 0))
         now = 100
         follower.ready()
         now = 7_000
-        // 4 s of the lantern left on the timeline; the file ended 5 s early, and the bell (now saved) plays 1 s in.
-        copies["h-bell"] = bellCopy
-        assertEquals(CampStep(next = bellCopy), step(7_000, at(stream.path, 1_000)))
+        // 4 s of the lantern left on the timeline; the file ended 5 s early and paused there.
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = 4_000), step(7_000, at(lanternCopy.path, 196_000, playing = false, durationMs = 196_000, ended = true)))
+        now = 9_000
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = 2_000), step(9_000, at(lanternCopy.path, 196_000, playing = false, durationMs = 196_000, ended = true)))
+        // The timeline at the bell, 500 ms in: put on there, with a load's lead.
+        now = 11_500
+        assertEquals(CampStep(play = bellCopy, seekTo = 500 + follower.leadMs(CampSeek.PUT_ON)), step(11_500, at(lanternCopy.path, 196_000, playing = false, durationMs = 196_000, ended = true)))
         // The host's Previous is no early end: the lantern from the start, the player well into the bell.
         assertEquals(lanternCopy, follower.step(state(positionMs = 0, seq = 2), SERVER + 7_000, 0, at(bellCopy.path, 60_000), copies::get) { _, _ -> null }.play)
+    }
+
+    @Test
+    fun `a player that ends its song a moment before the timeline waits there, and a moment behind it the next song goes on at the live place`() {
+        // cs1 item 1: KJB 4.3's player went on to the next song from its start by itself and was sought back or ahead.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy, "h-ferry" to SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))
+        fun step(serverMs: Long, at: CampAt) = follower.step(state(positionMs = 199_000), SERVER + serverMs, 0, at, copies::get) { _, _ -> null }
+        step(0, at(null, 0))
+        now = 100
+        follower.ready()
+        // The player ended the lantern 300 ms before the timeline: silent, the next step as the timeline gets to the bell.
+        now = 1_700
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = 300), step(1_700, at(lanternCopy.path, 201_000, playing = false, durationMs = 201_000, ended = true)))
+        // There: the bell goes on at the live place, with the ferry after it.
+        now = 2_010
+        assertEquals(CampStep(play = bellCopy, seekTo = 10 + follower.leadMs(CampSeek.PUT_ON), next = copies["h-ferry"]), step(2_010, at(lanternCopy.path, 201_000, playing = false, durationMs = 201_000, ended = true)))
+    }
+
+    @Test
+    fun `a player held at the next song's start a moment ahead of the timeline plays on from there, nothing heard twice`() {
+        // cs1 item 1: the bell's first 150 ms played before the player's pause held it; KJB 4.3 sought back over them.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        fun step(serverMs: Long, at: CampAt) = follower.step(state(positionMs = 199_000), SERVER + serverMs, 0, at, copies::get) { _, _ -> null }
+        step(0, at(null, 0))
+        now = 100
+        follower.ready()
+        now = 1_800
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = 200), step(1_800, at(bellCopy.path, 150, durationMs = 187_500)))
+        // The timeline 30 ms into the bell: it plays on, no seek, drift taking the 120 ms ahead by speed.
+        now = 2_030
+        assertEquals(CampStep(), step(2_030, at(bellCopy.path, 150, playing = false, durationMs = 187_500)))
+        // 600 ms ahead (held too long) is more than drift takes: put on at the live place.
+        assertEquals(bellCopy, step(2_030, at(bellCopy.path, 630, playing = false, durationMs = 187_500)).play)
     }
 
     @Test

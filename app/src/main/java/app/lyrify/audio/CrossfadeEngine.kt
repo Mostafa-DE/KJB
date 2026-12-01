@@ -435,6 +435,19 @@ class CrossfadeEngine(
      */
     val pausedFor: Int get() = active.pausedFor
 
+    /** Each song pauses at its end ([setPauseAtEndOfItems]). */
+    private var pauseAtEnd: Boolean = false
+
+    /**
+     * Each song pauses at its end instead of going on to the next (a live Camp's follower puts each song on itself,
+     * player/CampPart.kt), the player playing and each one that comes in by hand.
+     */
+    fun setPauseAtEndOfItems(pause: Boolean) {
+        if (pause == pauseAtEnd) return
+        pauseAtEnd = pause
+        active.setPauseAtEndOfItems(pause)
+    }
+
     /** A live Camp's own gain over both players (its dips, player/CampPart.kt), apart from the sleep timer's [volume]. */
     var campGain: Float = 1f
         set(value) {
@@ -849,6 +862,7 @@ class CrossfadeEngine(
         tail = out
         tailRamp = Ramp(up = false, lengthMs = lengthMs)
         active = incoming
+        if (pauseAtEnd) incoming.setPauseAtEndOfItems(true)
         mayBePlaying.clear()
         lean = false
         activeRamp = Ramp(up = true, lengthMs = lengthMs)
@@ -895,6 +909,7 @@ class CrossfadeEngine(
         tail = out
         tailRamp = Ramp(up = false, lengthMs = lengthMs)
         active = incoming
+        if (pauseAtEnd) incoming.setPauseAtEndOfItems(true)
         mayBePlaying.clear()
         lean = false
         activeRamp = Ramp(up = true, lengthMs = lengthMs)

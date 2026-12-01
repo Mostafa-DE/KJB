@@ -17,6 +17,7 @@ import app.lyrify.huddle.CampNow
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampPlayer
 import app.lyrify.huddle.CampSong
+import app.lyrify.huddle.CampStep
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.HuddleGraph
@@ -44,8 +45,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -63,6 +66,24 @@ fun pausedBy(reason: Int): PausedBy = when (reason) {
     Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS, Player.PLAY_WHEN_READY_CHANGE_REASON_SUPPRESSED_TOO_LONG -> PausedBy.PHONE
     else -> PausedBy.USER
 }
+
+/**
+ * Whether a following player is asked to play or to pause for [step] now, as [playWhenReady] is: a Play goes once the
+ * player is [onQueueSong] (the queue's change, a song put on, reaches it a moment later; a Play before would start the song
+ * it was on, at a song's end the next one from its start); a pause at once. Null leaves it as it is.
+ */
+fun campPlay(step: CampStep, playWhenReady: Boolean, onQueueSong: Boolean): Boolean? = step.playing.takeIf { it != playWhenReady && (!it || onQueueSong) }
+
+/** Whether a following player's loop steps again at once for the Camp's view [now], [was] at its last step: a new state, or a Camp song found on this phone. */
+fun campWakes(was: CampView, now: CampView): Boolean = now.state != was.state || now.copies != was.copies
+
+/**
+ * Whether a following player stopped at its song's end by itself ([app.lyrify.huddle.CampAt.ended]): in [state] ended, or
+ * paused there ([pausedFor], [PausedBy.CAMP]) and still there at [positionMs] of its [durationMs]. A song put on after that
+ * pause is no end, though the pause's reason stays the player's own till it plays.
+ */
+fun campEnded(state: Int, playWhenReady: Boolean, pausedFor: Int, positionMs: Long, durationMs: Long): Boolean =
+    state == Player.STATE_ENDED || !playWhenReady && pausedBy(pausedFor) == PausedBy.CAMP && durationMs > 0 && positionMs >= durationMs
 
 /** Who paused a following phone's player ([pausedBy]). */
 enum class PausedBy { CAMP, PHONE, USER }
@@ -106,9 +127,12 @@ class CampPart : ServicePart, CampPlayer {
         val output = LiveEq.of(service).output
         val follower = CampFollower(System::nanoTime)
         val hostMoved = { if (camp.view.value.let { it.phase == CampPhase.HOSTING && it.ownQueue }) scope.launch { camp.changed() } }
+        // The player moved by itself or as asked (a song started, it played or stopped, it ended): the follower steps at once.
+        val stirred = MutableStateFlow(0L)
         val listener = object : EngineListener {
             override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
                 hostMoved()
+                stirred.value++
             }
 
             override fun onSeeked(fromMs: Long, toMs: Long) {
@@ -117,6 +141,11 @@ class CampPart : ServicePart, CampPlayer {
 
             override fun onPlayingChanged(playing: Boolean) {
                 if (playing) follower.ready()
+                stirred.value++
+            }
+
+            override fun onEnded() {
+                stirred.value++
             }
         }
         engine.addListener(listener)
@@ -165,7 +194,12 @@ class CampPart : ServicePart, CampPlayer {
                         if (ownQueue) launch { camp.stepOut(StepOut.OWN) }
                         val state = view.state
                         val serverNow = camp.serverNow()
+                        // The next step at the latest: the timeline at its next song while the player waits at a song's end.
+                        var wakeMs = CampFollower.STEP_MS
                         if (view.follows && !ownPause && !heldByPhone && !ownQueue && state != null && source != null && serverNow != null) {
+                            // No song of the Camp's queue starts by itself while the Camp drives the player: the follower
+                            // puts each one on. The member's own music playing on for a Camp song not here goes on as ever.
+                            engine.setPauseAtEndOfItems(onCamp)
                             val uid = engine.loaded.getOrNull(engine.index)
                             val at = CampAt(
                                 queue?.takeIf { onCamp }?.items?.firstOrNull { it.uid == uid }?.song?.path,
@@ -175,6 +209,7 @@ class CampPart : ServicePart, CampPlayer {
                                 engine.playbackParameters.speed,
                                 engine.suppression != Player.PLAYBACK_SUPPRESSION_REASON_NONE,
                                 engine.durationMs.coerceAtLeast(0),
+                                campEnded(engine.playbackState, engine.playWhenReady, engine.pausedFor, engine.positionMs, engine.durationMs),
                             )
                             val late = settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0
                             val step = follower.step(state, serverNow, late, at, { hash -> camp.view.value.copies[hash] ?: camp.files.playable(hash) }, camp.files::ready) { song, left ->
@@ -189,7 +224,9 @@ class CampPart : ServicePart, CampPlayer {
                                 step.play != null -> {
                                     // The Camp's song in over the music that played on for it (C), else over the short fade.
                                     if (step.crossfade) engine.fadeNextChange(campCrossfadeMs(settings.value.audio.crossfadeSeconds))
-                                    core.switch { it.playAlong(step.play, step.seekTo ?: 0, source, core.now()) }
+                                    // With the Camp's next song after it in the same change: a change of its own after the
+                                    // switch would take the player's place back to the song it is leaving.
+                                    core.switch { book -> book.playAlong(step.play, step.seekTo ?: 0, source, core.now()).let { it.copy(book = it.book.campNext(it.book.currentId!!, step.next) ?: it.book) } }
                                 }
                                 // Back in once the player plays after its seek (at once when the seek kept it playing).
                                 step.seekTo != null && step.dip -> dip = launch {
@@ -200,17 +237,20 @@ class CampPart : ServicePart, CampPlayer {
                                 }
                                 step.seekTo != null -> engine.seek(engine.index, step.seekTo)
                             }
-                            step.next?.let { next ->
-                                core.book.value.current?.takeIf { it.from(source) && it.items.none { item -> item.song.path == next.path } }?.let { ours -> core.change { book -> book.addTo(ours.id, listOf(next))?.book ?: book } }
+                            // The Camp's next song right after the song playing, and no other ([QueueBook.campNext]).
+                            if (step.play == null) {
+                                core.book.value.let { book -> book.current?.takeIf { it.from(source) && book.campNext(it.id, step.next) != null } }?.let { ours -> core.change { book -> book.campNext(ours.id, step.next) ?: book } }
                             }
-                            if (engine.playWhenReady != step.playing) engine.setPlayWhenReady(step.playing)
-                            wanted = step.playing
+                            campPlay(step, engine.playWhenReady, onQueueSong = core.book.value.current?.current?.uid == engine.loaded.getOrNull(engine.index))?.let(engine::setPlayWhenReady)
+                            wanted = engine.playWhenReady
                             held = !step.playing
+                            step.wakeMs?.let { wakeMs = minOf(wakeMs, it) }
                             camp.filling(step.filling)
                             step.done?.let(camp.files::played)
                             _speed.value = Speed(step.speed)
                             _following.value = true
                         } else {
+                            engine.setPauseAtEndOfItems(false)
                             held = false
                             camp.filling(false)
                             // The host plays its own queue at 1; one away plays at their own speeds.
@@ -218,13 +258,15 @@ class CampPart : ServicePart, CampPlayer {
                             _following.value = false
                         }
                         wasOnCamp = source != null && core.book.value.current?.from(source) == true
-                        // The next step, or at once when the Camp's state changes (a host's state, a member's own control).
-                        withTimeoutOrNull(CampFollower.STEP_MS) { camp.view.first { it.state != view.state } }
+                        // The next step, or at once when the Camp's state changes (a host's state, a member's own control),
+                        // a Camp song is found here, or the player moved.
+                        withTimeoutOrNull(wakeMs) { merge(camp.view.filter { campWakes(view, it) }, stirred.drop(1)).first() }
                     }
                 } finally {
                     // The Camp over, or the player stopping, mid-dip.
                     dip?.cancel()
                     engine.campGain = 1f
+                    engine.setPauseAtEndOfItems(false)
                 }
             }
         }

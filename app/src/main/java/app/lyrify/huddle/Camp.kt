@@ -158,17 +158,19 @@ fun filler(missing: CardSong, lengthMs: Long, songs: List<Song>, genres: Set<Str
 
 /**
  * A following phone's player now: the song's [path] (null off the Camp's queue, the user's own music), its place, playing
- * or not, buffering, its speed, held by the phone ([suppressed]: a call, a navigation prompt), and its song's length as
- * the player decoded it ([durationMs], 0 when not known).
+ * or not, buffering, its speed, held by the phone ([suppressed]: a call, a navigation prompt), its song's length as the
+ * player decoded it ([durationMs], 0 when not known), and [ended]: it stopped at its song's end by itself (it pauses at
+ * each song's end while it follows, player/CampPart.kt), never going on to the next song.
  */
-data class CampAt(val path: String?, val positionMs: Long, val playing: Boolean, val buffering: Boolean, val speed: Float, val suppressed: Boolean = false, val durationMs: Long = 0)
+data class CampAt(val path: String?, val positionMs: Long, val playing: Boolean, val buffering: Boolean, val speed: Float, val suppressed: Boolean = false, val durationMs: Long = 0, val ended: Boolean = false)
 
 /**
  * What a following phone's player does now ([CampFollower.step]): put on [play] (in the Camp's queue) at [seekTo], or seek
  * to [seekTo] in the song playing; play at [speed], or wait ([playing] false); with [next], the Camp's next song, queued
  * after it; [filling] while other music plays on for the Camp's song (or silence, with none); [done] the hash of the Camp's
  * song left (a file streamed for it goes, [CampFiles.played]); [dip], the seek goes inside a dip ([campDip]); [crossfade],
- * [play] comes in over the music that played on for it ([campCrossfadeMs]).
+ * [play] comes in over the music that played on for it ([campCrossfadeMs]); [wakeMs], the next step this soon at the latest
+ * (the timeline at its next song).
  */
 data class CampStep(
     val play: SongRef? = null,
@@ -180,6 +182,7 @@ data class CampStep(
     val done: String? = null,
     val dip: Boolean = false,
     val crossfade: Boolean = false,
+    val wakeMs: Long? = null,
 )
 
 /**
@@ -289,11 +292,18 @@ class CampFollower(private val ticks: () -> Long) {
         }
         val next = state.next.getOrNull(place.index)?.let { song -> copyOf(song.hash)?.also { if (it.path.startsWith(ARRIVING)) arrivingAs[song.hash] = it.path } }
         val arriving = copy.path.startsWith(ARRIVING)
-        // A song's end: the player a moment ahead of the timeline, on the next song already, or a moment behind it, in the
-        // last of the song before with this one queued, moves on by itself; drift then fixes the few ms by speed.
+        // A song's end (cs1 item 1): no song starts by itself. The player at its song's end with the timeline still in it
+        // ([CampAt.ended]), or on the next song a moment before the timeline (it went on before its pause at the end held
+        // it, its start heard), waits there silent till the timeline is at the next song. A moment behind the timeline it
+        // plays out the song before, which then ends, and this one goes on at the live place.
         val nextPath = state.next.getOrNull(place.index)?.hash?.let(arrivingAs::get)
-        if (next != null && (at.path == next.path || at.path == nextPath) && place.song.durationMs > 0 && at.positionMs + left <= EARLY_END_MS) return CampStep(next = next, done = done)
-        if (at.path != null && at.path == leftPath && place.positionMs < BOUNDARY_MS && at.durationMs > 0 && at.durationMs - at.positionMs < BOUNDARY_MS) return CampStep(next = copy, done = done)
+        if (onIt && at.ended || next != null && (at.path == next.path || at.path == nextPath) && place.song.durationMs > 0 && left <= BOUNDARY_MS) {
+            return CampStep(playing = false, next = next, done = done, wakeMs = left.takeIf { place.song.durationMs > 0 })
+        }
+        if (!at.ended && at.path != null && at.path == leftPath && place.positionMs < BOUNDARY_MS && at.durationMs > 0 && at.durationMs - at.positionMs < BOUNDARY_MS) return CampStep(next = copy, done = done)
+        // Held on the Camp's song a moment ahead of the aim (the next song's start, heard as it went on): it plays on from
+        // there, nothing heard twice, and drift takes the rest by speed.
+        if (onIt && !at.playing && !at.buffering && !at.suppressed && at.positionMs - aim in 0..SEEK_OVER_MS) return CampStep(next = next, done = done)
         // Put on: another song plays, or the player stopped on this one (a record that never came): its copy now, in over
         // the music that played on for it.
         if (!onIt || !at.playing && !at.buffering && !at.suppressed) {
@@ -359,12 +369,6 @@ class CampFollower(private val ticks: () -> Long) {
 
         /** How near a song's end the player and the timeline may be on either side of it. */
         private const val BOUNDARY_MS: Long = 1_500
-
-        /**
-         * The player on the next song while the timeline is still on this one, as far into it as this one has left at
-         * most, moved on early by itself (a file seconds shorter than its card), not by a host's Previous.
-         */
-        private const val EARLY_END_MS: Long = 10_000
 
         /** A song left counts as played once the song after it is this far in. */
         private const val DONE_AFTER_MS: Long = 2_000
