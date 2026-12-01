@@ -561,8 +561,6 @@ class SongFilesTest {
 
     @Test
     fun `the phone's library that could not be read has no songs, so a friend's ask waits, and one read with none is empty (fx16)`() = runBlocking {
-        val field = LibraryGraph::class.java.getDeclaredField("repository").apply { isAccessible = true }
-        val before = field.get(LibraryGraph)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         var read: SongsRead = SongsRead.Unavailable("made up: no All files access")
         val source = object : LibrarySource {
@@ -572,14 +570,14 @@ class SongFilesTest {
         }
         // The library comes from LibraryGraph, set here, so the context is never asked for anything.
         val phone = PhoneFiles(object : ContextWrapper(null) {})
+        val before = LibraryGraph.putRepository(LibraryRepository(source, flowOf(Settings()), scope))
         try {
-            field.set(LibraryGraph, LibraryRepository(source, flowOf(Settings()), scope))
             assertNull(withTimeout(10_000) { phone.songs() })
             read = SongsRead.Songs(emptyList())
-            field.set(LibraryGraph, LibraryRepository(source, flowOf(Settings()), scope))
+            LibraryGraph.putRepository(LibraryRepository(source, flowOf(Settings()), scope))
             assertEquals(emptyList<Song>(), withTimeout(10_000) { phone.songs() })
         } finally {
-            field.set(LibraryGraph, before)
+            LibraryGraph.putRepository(before)
             scope.cancel()
         }
     }
@@ -1344,6 +1342,46 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a Camp song plays from a place without waiting once its records from just before it to 10 s on are here`() {
+        assertEquals(31..35, campRecords(fromMs = 100_000, lengthMs = 200_000, records = 64))
+        assertEquals(0..3, campRecords(fromMs = 0, lengthMs = 200_000, records = 64))
+        assertEquals(62..63, campRecords(fromMs = 199_000, lengthMs = 200_000, records = 64))
+        assertEquals("a length not known: all of it", 0 until 64, campRecords(fromMs = 100_000, lengthMs = 0, records = 64))
+    }
+
+    @Test
+    fun `a Camp song not playing yet is fetched from the live place on, its first record first, and is ready once those are here`() {
+        // Owner, 2026-11-30: the Camp's song comes in at the live place the moment it can play there.
+        val bytes = Random(31).nextBytes(64 * FileSeal.RECORD_BYTES)
+        val arrival = Arrival(File(folder.newFolder("aimed"), "x.mp3"), bytes.size.toLong(), keep = true, waitMs = 1_000)
+        fun put(record: Int) = arrival.put(record, bytes.copyOfRange(record * FileSeal.RECORD_BYTES, (record + 1) * FileSeal.RECORD_BYTES))
+        assertFalse(arrival.readyAt(31..35))
+        assertEquals("its first record first: the player reads its header there", 0, arrival.next())
+        put(0)
+        assertEquals("then from the live place on", 31, arrival.next())
+        (31..34).forEach(::put)
+        assertFalse(arrival.readyAt(31..35))
+        put(35)
+        assertTrue(arrival.readyAt(31..35))
+        // Read by the player, the fetch goes where it reads, not where a later look aims.
+        arrival.hold()
+        arrival.readyAt(50..54)
+        assertEquals(36, arrival.next())
+    }
+
+    @Test
+    fun `while the player reads a song still arriving a fetch takes 4 records at most, so a record it waits for never waits behind a part`() {
+        // Camp sync audit, issue 1: a record the player waited for came only after a whole 1 MiB GET under way.
+        val arrival = Arrival(File(folder.newFolder("runs"), "x.mp3"), 40L * FileSeal.RECORD_BYTES, keep = true, waitMs = 1_000)
+        assertEquals("nothing reads it: to its part's end", FileSeal.PART_RECORDS - 1, arrival.runEnd(0))
+        arrival.hold()
+        assertEquals(3, arrival.runEnd(0))
+        assertEquals(19, arrival.runEnd(16))
+        arrival.release()
+        assertEquals(31, arrival.runEnd(16))
+    }
+
+    @Test
     fun `a part deleted while the player reads it goes once the player lets go, and a saved song's reader closes its file`() {
         val bytes = Random(21).nextBytes(2 * FileSeal.RECORD_BYTES + 10)
         val part = File(folder.newFolder("held"), "x.mp3")
@@ -1710,7 +1748,8 @@ class SongFilesTest {
      * Huddle's server's song files and its bucket, as huddle-server/API.md has them: links name `f/<file>/<nnnn>`, a PUT
      * stores a part, a GET reads a range of one (404 until it is there), `done` lists the parts missing with new links,
      * an ack by every recipient ends the file. [getsLeft], [putsLeft], [downloadsLeft] and [acksLeft] answer nothing past
-     * them (no network); past [grantsLeft] the file ended in between; [tamper] changes what a GET reads.
+     * them (no network); past [grantsLeft] the file ended in between; [tamper] changes what a GET reads. One call at a time,
+     * as songs fetched together call it from several threads at once (fx7: two GETs adding to [gets] together threw).
      */
     private class FakeFiles(private val clock: () -> Long) : FileServer, Bucket {
         class Stored(val owner: String, val size: Long, val parts: Int, val expiresAt: Long, val tokens: MutableSet<String>, val acked: MutableSet<String> = HashSet(), var complete: Boolean = false)
@@ -1731,58 +1770,72 @@ class SongFilesTest {
         var afterPut: () -> Unit = {}
 
         fun expire() {
-            files.keys.toList().forEach { file -> objects.keys.removeAll { it.startsWith("f/$file/") } }
-            files.clear()
+            synchronized(this) {
+                files.keys.toList().forEach { file -> objects.keys.removeAll { it.startsWith("f/$file/") } }
+                files.clear()
+            }
         }
 
         private fun links(file: String, parts: List<Int>, how: String) = parts.map { "https://songs-1a2b.storage.test/f/$file/${"%04d".format(it)}?X-Amz-$how" }
 
         override suspend fun createFile(owner: String, size: Long, recipients: List<FileRecipient>): FileMade {
-            calls += "create"
-            // Random on the real server: never the same id twice, here across servers too.
-            val file = "F${made.getAndIncrement()}".padEnd(22, 'x')
-            val parts = ((size + Messages.FILE_PART_BYTES - 1) / Messages.FILE_PART_BYTES).toInt()
-            files[file] = Stored(owner, size, parts, clock() + 3 * DAY_MS, recipients.mapTo(HashSet()) { it.token })
-            return FileMade.Made(file, parts, clock() + 3 * DAY_MS, links(file, (0 until parts).toList(), "put"))
+            synchronized(this) {
+                calls += "create"
+                // Random on the real server: never the same id twice, here across servers too.
+                val file = "F${made.getAndIncrement()}".padEnd(22, 'x')
+                val parts = ((size + Messages.FILE_PART_BYTES - 1) / Messages.FILE_PART_BYTES).toInt()
+                files[file] = Stored(owner, size, parts, clock() + 3 * DAY_MS, recipients.mapTo(HashSet()) { it.token })
+                return FileMade.Made(file, parts, clock() + 3 * DAY_MS, links(file, (0 until parts).toList(), "put"))
+            }
         }
 
         override suspend fun grantFile(owner: String, file: String, recipient: FileRecipient): FileGrant {
-            calls += "grant"
-            if (grantsLeft-- <= 0) expireOne(file)
-            val stored = files[file]?.takeIf { it.owner == owner } ?: return FileGrant.GONE
-            stored.tokens += recipient.token
-            return FileGrant.GRANTED
+            synchronized(this) {
+                calls += "grant"
+                if (grantsLeft-- <= 0) expireOne(file)
+                val stored = files[file]?.takeIf { it.owner == owner } ?: return FileGrant.GONE
+                stored.tokens += recipient.token
+                return FileGrant.GRANTED
+            }
         }
 
         override suspend fun doneFile(owner: String, file: String): FileDone {
-            calls += "done"
-            val stored = files[file]?.takeIf { it.owner == owner } ?: return FileDone.Gone
-            val missing = (0 until stored.parts).filter { "f/$file/${"%04d".format(it)}" !in objects }
-            if (missing.isNotEmpty()) return FileDone.Missing(missing, links(file, missing, "put"))
-            stored.complete = true
-            return FileDone.Complete
+            synchronized(this) {
+                calls += "done"
+                val stored = files[file]?.takeIf { it.owner == owner } ?: return FileDone.Gone
+                val missing = (0 until stored.parts).filter { "f/$file/${"%04d".format(it)}" !in objects }
+                if (missing.isNotEmpty()) return FileDone.Missing(missing, links(file, missing, "put"))
+                stored.complete = true
+                return FileDone.Complete
+            }
         }
 
         override suspend fun downloadFile(file: String, token: String): FileLinks {
-            calls += "download"
-            if (downloadsLeft-- <= 0) return FileLinks.NoAnswer
-            val stored = files[file]?.takeIf { token in it.tokens && clock() < it.expiresAt } ?: return FileLinks.Gone
-            return FileLinks.Ready(stored.size, stored.parts, stored.expiresAt, stored.complete, links(file, (0 until stored.parts).toList(), "get"))
+            synchronized(this) {
+                calls += "download"
+                if (downloadsLeft-- <= 0) return FileLinks.NoAnswer
+                val stored = files[file]?.takeIf { token in it.tokens && clock() < it.expiresAt } ?: return FileLinks.Gone
+                return FileLinks.Ready(stored.size, stored.parts, stored.expiresAt, stored.complete, links(file, (0 until stored.parts).toList(), "get"))
+            }
         }
 
         override suspend fun ackFile(file: String, token: String): Boolean {
-            calls += "ack $file"
-            if (acksLeft-- <= 0) return false
-            val stored = files[file] ?: return true
-            if (token in stored.tokens) stored.acked += token
-            if (stored.acked == stored.tokens) expireOne(file)
-            return true
+            synchronized(this) {
+                calls += "ack $file"
+                if (acksLeft-- <= 0) return false
+                val stored = files[file] ?: return true
+                if (token in stored.tokens) stored.acked += token
+                if (stored.acked == stored.tokens) expireOne(file)
+                return true
+            }
         }
 
         override suspend fun deleteFile(owner: String, file: String): Boolean {
-            calls += "delete"
-            if (files[file]?.owner == owner) expireOne(file)
-            return true
+            synchronized(this) {
+                calls += "delete"
+                if (files[file]?.owner == owner) expireOne(file)
+                return true
+            }
         }
 
         private fun expireOne(file: String) {
@@ -1793,20 +1846,24 @@ class SongFilesTest {
         private fun name(url: String) = url.substringAfter(".storage.test/").substringBefore('?')
 
         override suspend fun put(url: String, body: ByteArray): Int? {
-            if (putsLeft-- <= 0) return null
-            objects[name(url)] = body
-            puts += name(url).takeLast(4).toInt()
-            afterPut()
-            return 200
+            synchronized(this) {
+                if (putsLeft-- <= 0) return null
+                objects[name(url)] = body
+                puts += name(url).takeLast(4).toInt()
+                afterPut()
+                return 200
+            }
         }
 
         override suspend fun get(url: String, from: Long, to: Long): Got? {
-            if (getsLeft-- <= 0) return null
-            val name = name(url)
-            gets += Get(name.takeLast(4).toInt(), from, to)
-            val part = tamper(name, objects[name] ?: return Got(404, ByteArray(0)))
-            if (from >= part.size) return Got(416, ByteArray(0))
-            return Got(206, part.copyOfRange(from.toInt(), minOf(part.size.toLong(), to + 1).toInt()))
+            synchronized(this) {
+                if (getsLeft-- <= 0) return null
+                val name = name(url)
+                gets += Get(name.takeLast(4).toInt(), from, to)
+                val part = tamper(name, objects[name] ?: return Got(404, ByteArray(0)))
+                if (from >= part.size) return Got(416, ByteArray(0))
+                return Got(206, part.copyOfRange(from.toInt(), minOf(part.size.toLong(), to + 1).toInt()))
+            }
         }
     }
 

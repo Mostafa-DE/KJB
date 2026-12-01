@@ -580,7 +580,8 @@ fun HuddlePage(onBack: (() -> Unit)?) {
             return@PageFrame
         }
         val friends = friendsNow(shown, now)
-        val listening = friends.filter { it.playing || it.paused }
+        // A to Z, so no card moves as nows come (hv2); the idle list's order is their latest play's start, which a tick never moves.
+        val listening = friends.filter { it.playing || it.paused }.sortedWith(compareBy<FriendNow, String>(Collator.getInstance()) { it.friend.shownName }.thenBy { it.friend.id })
         val names = shown.friends.associate { it.id to it.shownName }
         val inbox = cards?.filter { it.friend in names }
         LazyColumn(
