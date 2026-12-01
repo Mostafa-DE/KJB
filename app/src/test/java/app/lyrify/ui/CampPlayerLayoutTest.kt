@@ -4,6 +4,7 @@ import android.icu.text.ListFormatter
 import androidx.activity.ComponentActivity
 import android.os.Looper
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -950,6 +951,29 @@ class CampPlayerLayoutTest {
             inOneRow(listOf("🐖", "🎶", "❤️", "🔥", "😂", "😮"))
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_more)).assertExists()
             compose.onNodeWithContentDescription(words("🐷")).assertDoesNotExist()
+        } finally {
+            sent(emptyMap())
+        }
+    }
+
+    @Test
+    fun aPickerOpenAgainAfterTheScreenIsRebuiltShowsThisPhonesSixMostSentNotANewPhones() {
+        // Grok's review of rx2, round 2: a rotation, a font change or the process ending rebuilt the screen with the
+        // picker open, its rows frozen from the defaults shown while the settings were read: 4.3's six.
+        val activity = compose.activity
+        fun sent(counts: Map<String, Int>) = runBlocking { Lyrify.settings(activity).update { it.copy(camp = it.camp.copy(reactionsSent = counts)) } }
+        fun left(emoji: String) = compose.onNodeWithContentDescription(activity.getString(REACTION_WORDS[Messages.CAMP_REACTIONS.indexOf(emoji)])).getBoundsInRoot().left
+        try {
+            sent(mapOf("🎸" to 7, "🐷" to 2))
+            val restoration = StateRestorationTester(compose)
+            restoration.setContent { Shell(1f) { Box(Modifier.size(312.dp)) { CampReactions(hosting, Modifier.matchParentSize()) } } }
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
+            assertTrue(left("🎸") < left("🐷") && left("🐷") < left("❤️"))
+            restoration.emulateSavedInstanceStateRestore()
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_close)).assertExists()
+            assertTrue("the guitar first, then the pig face, then the heart", left("🎸") < left("🐷") && left("🐷") < left("❤️"))
         } finally {
             sent(emptyMap())
         }
