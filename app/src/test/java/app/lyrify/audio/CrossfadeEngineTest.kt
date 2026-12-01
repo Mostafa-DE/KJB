@@ -14,10 +14,13 @@ import app.lyrify.player.ExtrasSaid
 import app.lyrify.player.FakeExtrasPort
 import app.lyrify.player.POSITION_EVERY_MS
 import app.lyrify.player.PlayTracker
+import app.lyrify.player.PlaybackPlace
+import app.lyrify.player.PlayerCore
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.Playing
 import app.lyrify.player.Projected
 import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueStorage
 import app.lyrify.player.Repeat
 import app.lyrify.player.SleepDriver
 import app.lyrify.player.SleepTimer
@@ -29,6 +32,7 @@ import app.lyrify.player.sessionView
 import app.lyrify.player.sleepAfter
 import app.lyrify.player.sleepFadeVolume
 import app.lyrify.settings.RememberPlace
+import app.lyrify.settings.Settings
 import app.lyrify.stats.FakePlayLog
 import app.lyrify.stats.PlayCounter
 import app.lyrify.stats.PlayEnd
@@ -37,6 +41,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -767,6 +772,32 @@ class CrossfadeEngineTest {
         })
         backgroundScope.launch { driver.run() }
         return extras
+    }
+
+    @Test
+    fun `in a live Camp a song coming in by hand takes the Camp's speed, never its own saved one or its book's`() = runTest {
+        // cs1 item 10 (Codex #8): a hand fade's player came in at the song's saved speed while the Camp played at 1, and the
+        // speeds applied after never changed, so the member drifted and was sought.
+        val storage = object : QueueStorage {
+            override suspend fun load(): Pair<QueueBook, Repeat> = QueueBook() to Repeat.OFF
+
+            override suspend fun saveBook(book: QueueBook) = Unit
+
+            override suspend fun savePlace(place: PlaybackPlace) = Unit
+        }
+        val core = PlayerCore(storage, backgroundScope, wall = { currentTime })
+        runCurrent()
+        val songs = tones(2)
+        core.switch { it.play(songs.map { song -> song.ref }, 0, PLAYLIST, currentTime) }
+        val saved = core.book.value.current!!.items[1].uid
+        val extras = PlayerExtras(MemorySongState(SongState(speeds = mapOf(songs[1].path to Speed(1.5f)))), backgroundScope)
+        runCurrent()
+        var camp: Speed? = Speed(0.98f)
+        val rules = QueueFadeRules(core, extras, { Settings() }, bookSpeed = { Speed(1.25f) }, campSpeed = { camp })
+        assertEquals(PlaybackParameters(0.98f), rules.parametersOf(saved))
+        camp = null
+        assertEquals("a book's own, out of a Camp", PlaybackParameters(1.25f), rules.parametersOf(saved))
+        assertEquals("the song's own", PlaybackParameters(1.5f), QueueFadeRules(core, extras, { Settings() }).parametersOf(saved))
     }
 
     @Test

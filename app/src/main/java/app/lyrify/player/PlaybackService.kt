@@ -191,7 +191,7 @@ class PlaybackService : MediaLibraryService() {
         engine = CrossfadeEngine(
             newSlot = { GaplessEngine(this, settings::value, levels, ::mediaItem) },
             itemOf = ::mediaItem,
-            rules = QueueFadeRules(core, PlayerExtras.of(this), settings::value) { bookSpeed() },
+            rules = QueueFadeRules(core, PlayerExtras.of(this), settings::value, bookSpeed = { bookSpeed() }, campSpeed = { CampPart.speed.value }),
             focusOf = { control -> MediaFocus(this, mainLooper, control) },
             scope = scope,
             clock = SystemClock::elapsedRealtime,

@@ -1234,9 +1234,16 @@ class MediaFocus(context: Context, looper: Looper, control: AudioFocusManager.Pl
 
 /**
  * The rules from the queue playing ([core]), the extras (the part repeating, the sleep timer, speeds) and the settings; a
- * book's parts play at the book's speed ([bookSpeed], null while music plays).
+ * book's parts play at the book's speed ([bookSpeed], null while music plays), and a live Camp's songs at the Camp's
+ * ([campSpeed], player/CampPart.kt; null outside one), as ExtrasDriver plays them.
  */
-class QueueFadeRules(private val core: PlayerCore, private val extras: PlayerExtras, private val settings: () -> Settings, private val bookSpeed: () -> Speed? = { null }) : FadeRules {
+class QueueFadeRules(
+    private val core: PlayerCore,
+    private val extras: PlayerExtras,
+    private val settings: () -> Settings,
+    private val bookSpeed: () -> Speed? = { null },
+    private val campSpeed: () -> Speed? = { null },
+) : FadeRules {
     override fun mayFade(from: Long, to: Long): Boolean =
         mayCrossfade(core.book.value.current, from, to, settings().advanced.keepAlbumsGapless, extras.state.value.part, extras.sleep.value)
 
@@ -1245,7 +1252,7 @@ class QueueFadeRules(private val core: PlayerCore, private val extras: PlayerExt
 
     override fun parametersOf(uid: Long): PlaybackParameters? {
         val song = core.book.value.current?.items?.firstOrNull { it.uid == uid }?.song ?: return null
-        val speed = bookSpeed() ?: extras.state.value.speedOf(song.path)
+        val speed = campSpeed() ?: bookSpeed() ?: extras.state.value.speedOf(song.path)
         return PlaybackParameters(speed.speed, speed.pitch)
     }
 }
