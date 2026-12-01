@@ -409,8 +409,8 @@ class HuddleScreenTest {
         val everywhere = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText()
         val row = everywhere.substringAfter("internal fun FriendsRow(").substringBefore("\n}\n")
         // The cover only from what friendsNow says of each friend (their newest now), never read again from the state.
-        // Changed on purpose (hv2, then ho1): those playing by when they began, then the others A to Z (HuddleOrderTest).
-        assertTrue(row.contains("items(friendsNow(state, now).sortedWith(compareByDescending<FriendNow> { it.playing }.thenBy { if (it.playing) state.playingSince[it.friend.id] ?: Long.MAX_VALUE else 0L }.thenBy(Collator.getInstance()) { it.friend.shownName }.thenBy { it.friend.id }), key = { it.friend.id }) { friend ->"))
+        // Changed on purpose (hv2, then ho1): those playing by when they began, then the others by who stopped last (HuddleOrderTest).
+        assertTrue(row.contains("items(friendsNow(state, now).sortedWith(compareByDescending<FriendNow> { it.playing }.thenBy { if (it.playing) state.playingSince[it.friend.id] ?: Long.MAX_VALUE else 0L }.thenByDescending { if (it.playing) 0L else it.friend.lastPlayed ?: Long.MIN_VALUE }.thenBy(Collator.getInstance()) { it.friend.shownName }.thenBy { it.friend.id }), key = { it.friend.id }) { friend ->"))
         assertTrue(row.contains("cover = friend.cover?.takeIf { friend.playing }?.picture"))
         assertFalse(row.contains("state.live"))
         val parts = File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText()

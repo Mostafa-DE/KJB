@@ -1269,7 +1269,7 @@ class HuddleTest {
         assertTrue(wren.sync())
         val live = wren.state.first().live
         assertEquals(setOf(juniperOnWren.id), live.keys)
-        assertEquals("as of when the server got it", listOf(Message.Now("-", now + Huddle.NOW_GAP_MS, bell, NowState.PLAYING, 30_000, favourite = true)), live.values.map { it.copy(id = "-") })
+        assertEquals("as of when the server got it", listOf(Message.Now("-", now + Huddle.NOW_GAP_MS, bell, NowState.PLAYING, 30_000, favourite = true, playingSince = now)), live.values.map { it.copy(id = "-") })
         assertTrue("in memory only, never in huddle.json", wrenState.now.live.isEmpty())
         assertFalse("never in huddle.json", HuddleJson.encode(wren.state.first()).contains("\"live\""))
         assertEquals("the play is kept as before", listOf(FriendPlay(juniperOnWren.id, now, bell)), wrenState.now.plays)

@@ -452,6 +452,9 @@ object Messages {
                     id, at, song, state, root.long(POSITION_KEY)?.takeIf { it >= 0 } ?: return null, favourite = root.flag(FAVOURITE_KEY) == true,
                     // A cover that is not base64url, or larger than any this KJB sends: the now reads without it.
                     cover = root.text(COVER_KEY)?.let(HuddleCrypto::decode)?.takeIf { it.size in 1..COVER_MAX_BYTES }?.let(::NowCover),
+                    // A time that is not one reads as none: their KJB told neither, as one before 4.3.
+                    playingSince = root.long(PLAYING_SINCE_KEY)?.takeIf { it > 0 },
+                    lastPlayed = root.long(LAST_PLAYED_KEY)?.takeIf { it > 0 },
                 )
             }
             CAMP -> {
@@ -625,6 +628,8 @@ object Messages {
                     put(POSITION_KEY, JsonPrimitive(message.positionMs))
                     if (message.favourite) put(FAVOURITE_KEY, JsonPrimitive(true))
                     message.cover?.let { put(COVER_KEY, JsonPrimitive(HuddleCrypto.encode(it.jpeg))) }
+                    message.playingSince?.let { put(PLAYING_SINCE_KEY, JsonPrimitive(it)) }
+                    message.lastPlayed?.let { put(LAST_PLAYED_KEY, JsonPrimitive(it)) }
                 }
                 is Message.CampState -> {
                     put(KIND_KEY, JsonPrimitive(CAMP))
@@ -817,6 +822,10 @@ object Messages {
     private const val STATE_KEY = "e"
     private const val POSITION_KEY = "p"
     private const val COVER_KEY = "j"
+
+    /** A now's two times (4.3, ho1): two letters, as every one letter is another key's somewhere. */
+    private const val PLAYING_SINCE_KEY = "ps"
+    private const val LAST_PLAYED_KEY = "pl"
     private const val SELF_KEY = "w"
     private const val PUSH_KEY = "u"
     private const val LEVEL_KEY = "g"
