@@ -271,7 +271,7 @@ class NowCover(val jpeg: ByteArray) {
  * song, "h" its audio's hash, "g" its file, "w" who added it and "f" a favourite of theirs (4.3), "n" the next songs ("s",
  * "h", "w", "f"), "y" who controls or the signal's type, "d" members add, "u" the host sends songs, "k" members keep them
  * (fx14), "m" members ("n" name, "e" state, "w" who, "o" getting the song, 4.3), "z" ended, "a" a control's action, "f" an
- * add's favourite (4.3), "x" a state's or a member's reactions ("i" id, "e" emoji, "r" time, "w" who; 4.3, kind "react"
+ * add's favourite (4.3), "n" which of the next songs of its hash a pick is (4.3, pk1), "x" a state's or a member's reactions ("i" id, "e" emoji, "r" time, "w" who; 4.3, kind "react"
  * for a member's). A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e"
  * expiry, "k" key, "w" token, "c" the Camp; its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the
  * AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not
@@ -502,7 +502,7 @@ object Messages {
                     )
                     CampSignalType.WANT, CampSignalType.NOT_HERE, CampSignalType.NOT_NOW -> Message.CampSignal(id, at, null, type, song = song ?: return null)
                     CampSignalType.HERE -> Message.CampSignal(id, at, campId, type, hash = hash)
-                    CampSignalType.PICK -> null
+                    CampSignalType.PICK -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null, nth = signal.long(NTH_KEY)?.takeIf { it in 0 until CAMP_NEXT_MAX }?.toInt() ?: return null)
                 }
             }
             else -> null
@@ -665,6 +665,7 @@ object Messages {
                                 message.fileId?.let { put(FILE_ID_KEY, JsonPrimitive(it)) }
                                 if (message.join != CampJoin.INVITE) put(JOIN_KEY, JsonPrimitive(message.join.name.lowercase()))
                                 if (message.favourite) put(FAVOURITE_KEY, JsonPrimitive(true))
+                                message.nth?.let { put(NTH_KEY, JsonPrimitive(it)) }
                             },
                         ),
                     )
@@ -803,6 +804,7 @@ object Messages {
     private const val REACTIONS_KEY = "x"
     private const val EMOJI_KEY = "e"
     private const val ACTION_KEY = "a"
+    private const val NTH_KEY = "n"
     private const val FILE_KEY = "f"
     private const val EXT_KEY = "x"
     private const val HOST_KEY = "o"
