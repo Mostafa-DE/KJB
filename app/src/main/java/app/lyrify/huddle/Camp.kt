@@ -67,20 +67,25 @@ fun Message.CampState.rebased(serverNow: Long): Message.CampState {
 // The clock (spec 2.4)
 
 /**
- * The server's clock as this phone reads it, from the clock samples ([ClockSample]) of the last [WINDOW]: the offset of
- * the one with the lowest round trip, whose error is at most half that trip. A sample of a round trip over [RTT_MAX_MS] is
- * dropped; over [WEAK_MS] the connection is weak ("Weak connection, Camp may drift"). Safe from any thread.
+ * The server's clock as this phone reads it, from the clock samples ([ClockSample]) of the last [WINDOW] (ck1). Each
+ * sample bounds the offset: its reading, give or take half its round trip, wider by [DRIFT_PPM] of its age (the phone's
+ * clock drifts off the server's). The offset is the middle of where all the samples' bounds meet, so the fastest round
+ * trips decide it, each one narrowing it. A sample whose bounds do not meet them is doubted and kept aside ([doubted]): it
+ * is dropped once one that meets comes, and [SETTLED_SAMPLES] in a row that agree with each other start the clock over on
+ * them with the samples before that agree too (another server, its clock stepped). A sample of a round trip over
+ * [RTT_MAX_MS] is dropped; over [WEAK_MS] the connection is weak ("Weak connection, Camp may drift"). Safe from any thread.
  */
 class CampClock {
     private val samples = ArrayDeque<ClockSample>()
+    private val doubts = ArrayDeque<ClockSample>()
 
     /** The server's clock ahead of the phone's clock the samples were taken on, in ms; null before a sample. */
     val offsetMs: Long?
-        @Synchronized get() = best()?.let(::offsetOf)
+        @Synchronized get() = bounds(samples)?.let { (it.start + it.endInclusive) / 2 }?.roundToLong()
 
-    /** The lowest round trip kept, in ms. */
+    /** The round trip now: the lowest of the newest [SETTLED_SAMPLES] kept (one round), in ms. */
     val rttMs: Long?
-        @Synchronized get() = best()?.let { (it.backNanos - it.sentNanos) / NANOS }
+        @Synchronized get() = samples.takeLast(SETTLED_SAMPLES).minOfOrNull { it.backNanos - it.sentNanos }?.let { it / NANOS }
 
     val weak: Boolean get() = (rttMs ?: 0) > WEAK_MS
 
@@ -89,17 +94,31 @@ class CampClock {
     /** Good enough to follow by: [SETTLED_SAMPLES] samples (camp-sync-audit.md 10), never one alone however quick (cs1 item 8). */
     val settled: Boolean @Synchronized get() = samples.size >= SETTLED_SAMPLES
 
-    /**
-     * Keeps [sample]; false when its round trip is too long to use. One of a round trip within [WEAK_MS] over
-     * [SEEK_OVER_MS] off the offset (another network, another server; more than the error of either) starts the window
-     * over: the samples before are no authority any more, and the clock settles again (cs1 item 8).
-     */
+    /** A sample far off the clock waits for the next ones to drop it or to start the clock over. */
+    val doubted: Boolean @Synchronized get() = doubts.isNotEmpty()
+
+    /** Keeps [sample], as the clock or doubted; false when its round trip is too long to use. */
     @Synchronized
     fun add(sample: ClockSample): Boolean {
-        val rtt = sample.backNanos - sample.sentNanos
-        if (rtt !in 0..RTT_MAX_MS * NANOS) return false
-        if (rtt <= WEAK_MS * NANOS && offsetMs?.let { abs(offsetOf(sample) - it) > SEEK_OVER_MS } == true) samples.clear()
-        samples.addLast(sample)
+        if (sample.backNanos - sample.sentNanos !in 0..RTT_MAX_MS * NANOS) return false
+        when {
+            bounds(samples + sample) != null -> {
+                doubts.clear()
+                samples.addLast(sample)
+            }
+            bounds(doubts + sample) == null -> {
+                doubts.clear()
+                doubts.addLast(sample)
+            }
+            doubts.size + 1 < SETTLED_SAMPLES -> doubts.addLast(sample)
+            else -> {
+                val agreed = doubts + sample
+                val kept = samples.reversed().fold(agreed) { kept, old -> if (bounds(kept + old) != null) kept + old else kept }
+                samples.clear()
+                samples.addAll(kept.sortedBy { it.backNanos })
+                doubts.clear()
+            }
+        }
         while (samples.size > WINDOW) samples.removeFirst()
         return true
     }
@@ -107,15 +126,36 @@ class CampClock {
     /** The server's clock at [ticks] of the phone's clock the samples were taken on (nanos), in ms; null before a sample. */
     fun serverNow(ticks: Long): Long? = offsetMs?.let { ticks / NANOS + it }
 
-    private fun best(): ClockSample? = samples.minByOrNull { it.backNanos - it.sentNanos }
+    /** Every sample gone: a new Camp settles on samples of its own. */
+    @Synchronized
+    fun clear() {
+        samples.clear()
+        doubts.clear()
+    }
 
-    private fun offsetOf(sample: ClockSample): Long = (sample.serverMs - (sample.sentNanos / 2 + sample.backNanos / 2) / NANOS.toDouble()).roundToLong()
+    /** Where all of [kept]'s bounds meet, as of the newest of them, in ms; null when they do not meet, or none. */
+    private fun bounds(kept: Collection<ClockSample>): ClosedFloatingPointRange<Double>? {
+        val at = kept.maxOfOrNull { it.backNanos } ?: return null
+        val low = kept.maxOf { offsetOf(it) - errorOf(it, at) }
+        val high = kept.minOf { offsetOf(it) + errorOf(it, at) }
+        return (low..high).takeUnless { it.isEmpty() }
+    }
+
+    private fun offsetOf(sample: ClockSample): Double = sample.serverMs - (sample.sentNanos / 2 + sample.backNanos / 2) / NANOS.toDouble()
+
+    private fun errorOf(sample: ClockSample, at: Long): Double = ((sample.backNanos - sample.sentNanos) / 2 + (at - sample.backNanos) * DRIFT_PPM / 1_000_000) / NANOS.toDouble()
 
     companion object {
         const val WINDOW: Int = 16
         const val RTT_MAX_MS: Long = 1_000
         const val WEAK_MS: Long = 300
         private const val SETTLED_SAMPLES = 3
+
+        /**
+         * How far a phone's clock since boot may drift off the server's, in parts per million: phones' crystals and their
+         * sleep clock are made to about 20 to 50, the server's runs to NTP's; twice the worst, so honest samples always meet.
+         */
+        private const val DRIFT_PPM: Long = 100
         private const val NANOS: Long = 1_000_000
     }
 }
@@ -714,8 +754,9 @@ interface CampFiles {
  *   in, Ask to join lists each one asking ([CampView.knocks]) for the host's Let in ([letIn]) while their KJB waits.
  *   Its state goes to each member at every change ([changed], coalesced [COALESCE_MS]) and every [HEARTBEAT_MS]: the
  *   host's own queue while it follows it, else the timeline moved on ([rebased]).
- * - A member joins ([join]): a JOIN, 8 clock samples [SAMPLE_GAP_MS] apart (3 every [SAMPLES_EVERY_MS] after), and
- *   [CampPhase.LISTENING] once a state and the clock are here; nothing in [JOIN_WAIT_MS] goes back to the invite.
+ * - A member joins ([join]): a JOIN, 16 clock samples [SAMPLE_GAP_MS] apart (then rounds of 3, further apart as the
+ *   clock holds steady, [sampleClock]), and [CampPhase.LISTENING] once a state and the clock are here; nothing in
+ *   [JOIN_WAIT_MS] goes back to the invite.
  * - Every Pause is personal ([paused]): the member steps out, the host is away; Play rejoins live ([played]). "Pause for
  *   everyone" ([pauseForEveryone]) stops the timeline at its place and "Resume for everyone" starts it there.
  * - A member hearing no state for [WAITING_MS] shows "Waiting"; after [HAND_OVER_MS] the longest present member hosts
@@ -781,8 +822,12 @@ class Camp(
     private var hold: Job? = null
     private var live: Job? = null
 
-    /** Fresh clock samples under way ([resample]). */
+    /** The clock's samples as at a join ([sampleClock]), and fresh ones under way ([resample]). */
+    private var sampling: Job? = null
     private var resampling: Job? = null
+
+    /** Clock samples: [CLOCK_ROOM], one more each [CLOCK_ROOM_MS] on the clock since boot, as the server's window runs (ck1). Under [lock]. */
+    private val clockRoom = Tokens(CLOCK_ROOM, CLOCK_ROOM_MS)
 
     /**
      * A state waiting its [COALESCE_MS] or on its way, a change since the last one read the player ([changed]), and whether
@@ -1012,7 +1057,9 @@ class Camp(
         val friends = if (settings.join == CampJoin.INVITE) friendIds.distinct().mapNotNull { id -> able.firstOrNull { it.id == id } }.take(Messages.CAMP_MEMBERS_MAX) else able
         if (friends.isEmpty()) return false
         val now = player?.playing() ?: return false
-        link.serverClock()?.let(clock::add)
+        // A new Camp's clock starts empty: the samples of the Camp before are no authority on it (ck1).
+        clock.clear()
+        if (lock.withLock { clockRoom.take(bootMs()) }) link.serverClock()?.let(clock::add)
         val serverNow = serverNow() ?: return false
         val campId = HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes))
         val state = Message.CampState("", 0, campId, 0, serverNow, now.placeMs(), true, now.song, now.hash, by = huddle.self, favourite = now.favourite, next = now.next.take(Messages.CAMP_NEXT_MAX).map { it.copy(by = huddle.self) }, control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend, membersKeep = settings.membersKeep, join = settings.join)
@@ -1061,6 +1108,7 @@ class Camp(
             val invite = v.invites.firstOrNull { it.campId == campId } ?: return false
             if (v.phase in LIVE) return false
             reset()
+            clock.clear()
             joinedAt = nowMs()
             joinWait = if (invite.join == CampJoin.ASK) ASK_JOIN_MS else JOIN_WAIT_MS
             lastHeard = joinedAt
@@ -1442,6 +1490,19 @@ class Camp(
         if (own) player?.control(CampAction.PAUSE, null)
         // Stopped where it is, no move: while the player waits for its song's data, at the timeline's place.
         changed(player = false)
+    }
+
+    /** The phone moved to another network (HuddleGraph): while live, the clock is sampled afresh as at a join (ck1). */
+    fun networkChanged() {
+        scope.launch {
+            lock.withLock {
+                if (live == null) return@withLock
+                resampling?.cancel()
+                resampling = null
+                sampling?.cancel()
+                sampling = sampleClock()
+            }
+        }
     }
 
     /** "Resume for everyone": the timeline starts again from its place, now. */
@@ -2074,17 +2135,19 @@ class Camp(
         CampMember(member.name, if (quiet) CampMemberState.STEPPED_OUT else member.state, member.self, getting = !quiet && hash != null && member.getting == hash, controls = member.controls)
     }
 
-    /** One clock sample; once the clock is [CampClock.settled] with a state here, a join is a listener. */
-    private suspend fun sample() {
-        val settled = clock.settled
-        link.serverClock()?.let(clock::add)
+    /** One clock sample, true when kept; once the clock is [CampClock.settled] with a state here, a join is a listener. */
+    private suspend fun sample(): Boolean {
+        if (!lock.withLock { clockRoom.take(bootMs()) }) return false
+        val doubted = clock.doubted
+        val kept = link.serverClock()?.let(clock::add) == true
         lock.withLock {
-            // A sample far off the offset started the clock over ([CampClock.add]): a few more at once.
-            if (settled && !clock.settled) resample()
+            // A sample far off the clock ([CampClock.doubted]): a few more at once, to drop it or start the clock over on them.
+            if (!doubted && clock.doubted) resample()
             val v = _view.value
             val listening = v.phase == CampPhase.JOINING && v.state != null && clock.settled
             _view.update { it.copy(weak = clock.weak, phase = if (listening) CampPhase.LISTENING else it.phase) }
         }
+        return kept
     }
 
     /**
@@ -2185,20 +2248,8 @@ class Camp(
     /** Live: the live link held, the clock sampled, the timers run. Under [lock]. */
     private fun goLive() {
         hold = link.hold()
+        sampling = sampleClock()
         live = scope.launch {
-            launch {
-                repeat(JOIN_SAMPLES) {
-                    sample()
-                    delay(SAMPLE_GAP_MS)
-                }
-                while (true) {
-                    delay(SAMPLES_EVERY_MS)
-                    repeat(LATER_SAMPLES) {
-                        sample()
-                        delay(SAMPLE_GAP_MS)
-                    }
-                }
-            }
             while (true) {
                 delay(if (_view.value.phase == CampPhase.HOSTING) (lastSent + HEARTBEAT_MS - nowMs()).coerceIn(1, TICK_MS) else TICK_MS)
                 tick()
@@ -2207,8 +2258,33 @@ class Camp(
     }
 
     /**
-     * A few fresh clock samples, at once, as the Camp plays again after Pause for everyone: a phone paused a while may have
-     * moved to another network, or slept. Under [lock], while live.
+     * The clock sampled as at a join (ck1): [JOIN_SAMPLES] [SAMPLE_GAP_MS] apart, then rounds of [LATER_SAMPLES]
+     * [SAMPLES_EVERY_MS] apart; the wait doubles after each round the clock held steady (a sample kept, the clock moved
+     * under [SETTLED_MS], what the follower takes as in step, nothing doubted) up to [SAMPLES_EVERY_MAX_MS], and is back to
+     * [SAMPLES_EVERY_MS] after one that did not. Under [lock].
+     */
+    private fun sampleClock(): Job = scope.launch {
+        repeat(JOIN_SAMPLES) {
+            sample()
+            delay(SAMPLE_GAP_MS)
+        }
+        var everyMs = SAMPLES_EVERY_MS
+        while (true) {
+            delay(everyMs)
+            val before = clock.offsetMs
+            var kept = 0
+            repeat(LATER_SAMPLES) {
+                if (sample()) kept++
+                delay(SAMPLE_GAP_MS)
+            }
+            val steady = kept > 0 && !clock.doubted && before != null && clock.offsetMs?.let { abs(it - before) < SETTLED_MS } == true
+            everyMs = if (steady) minOf(everyMs * 2, SAMPLES_EVERY_MAX_MS) else SAMPLES_EVERY_MS
+        }
+    }
+
+    /**
+     * A few fresh clock samples, at once, as the Camp plays again after Pause for everyone (a phone paused a while may have
+     * moved to another network, or slept), or as one sample is doubted ([sample]). Under [lock], while live.
      */
     private fun resample() {
         if (live == null) return
@@ -2224,6 +2300,8 @@ class Camp(
     /** No longer live: the live link let go, the timers stopped, nothing playing on for a Camp song and no host away. Under [lock]. */
     private fun stop() {
         rollBack()
+        sampling?.cancel()
+        sampling = null
         resampling?.cancel()
         resampling = null
         _view.update { it.copy(filling = false, hostAway = false) }
@@ -2320,11 +2398,19 @@ class Camp(
         /** A host's Camp with no one else in it, its player paused or stopped this long, ends (cp1). */
         const val EMPTY_PAUSED_MS: Long = 15 * 60_000
 
-        /** Clock samples: 8 at the start, [SAMPLE_GAP_MS] apart; then 3 every [SAMPLES_EVERY_MS]. */
-        private const val JOIN_SAMPLES = 8
+        /**
+         * Clock samples ([sampleClock], ck1): 16 at the start, [SAMPLE_GAP_MS] apart, 2 s as the 8 before took; then 3,
+         * [SAMPLES_EVERY_MS] on, up to [SAMPLES_EVERY_MAX_MS] apart once steady (a phone's clock drifts at most 12 ms off
+         * the server's in that, under [SETTLED_MS]). At most [CLOCK_ROOM], one more each [CLOCK_ROOM_MS]: 100 in any 10
+         * minutes, however often the network changes, under the server's 120 a socket (huddle-server API.md).
+         */
+        private const val JOIN_SAMPLES = 16
         private const val LATER_SAMPLES = 3
-        private const val SAMPLE_GAP_MS: Long = 250
+        private const val SAMPLE_GAP_MS: Long = 125
         private const val SAMPLES_EVERY_MS: Long = 30_000
+        private const val SAMPLES_EVERY_MAX_MS: Long = 120_000
+        private const val CLOCK_ROOM = 40
+        private const val CLOCK_ROOM_MS: Long = 10_000
         private const val TICK_MS: Long = 1_000
 
         /**
@@ -2379,8 +2465,8 @@ private const val ARRIVING_LEAD_MAX_MS: Long = 5_000
 private const val STALL_MS: Long = 1_500
 
 /**
- * [most] tokens, one more each [everyMs] up to [most] again, on the phone's monotonic clock in ms: a reaction's limits. A
- * time before the last gives none back.
+ * [most] tokens, one more each [everyMs] up to [most] again, on a monotonic clock of the phone's in ms: a reaction's limits,
+ * the clock samples' room. A time before the last gives none back.
  */
 private class Tokens(private val most: Int, private val everyMs: Long) {
     private var left = most.toDouble()
