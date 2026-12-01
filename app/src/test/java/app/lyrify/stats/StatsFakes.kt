@@ -5,8 +5,8 @@ import app.lyrify.library.Playlist
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.settings.Settings
+import org.sqlite.JDBC
 import java.sql.Connection
-import java.sql.DriverManager
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.time.DayOfWeek
@@ -14,6 +14,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.ZoneId
+import java.util.Properties
 
 /** The play as 3.1.0 kept it: its song, start, time heard and count, and nothing more, for tests of those alone. */
 fun LoggedPlay.as310(): LoggedPlay = LoggedPlay(song, startedAt, heardMs, counted)
@@ -154,7 +155,9 @@ class FakePlayLog(plays: List<LoggedPlay> = emptyList(), interactions: List<Inte
  * ([loggedPlayOf], [songPlaysOf], [storedPlayOf], [interactionOf]). Made at [version] (3.1.0's file is version 2); [upgrade] runs the steps after it as PlaysDb does.
  */
 class JdbcPlayLog(version: Int = PlaysSchema.VERSION) : PlayLogStore, AutoCloseable {
-    val connection: Connection = DriverManager.getConnection("jdbc:sqlite::memory:")
+    // The driver itself, not DriverManager: a Robolectric test in the same JVM registers it under its own class loader,
+    // which DriverManager then hides from every other test (av1, HuddlePhotosTest).
+    val connection: Connection = JDBC().connect("jdbc:sqlite::memory:", Properties())
 
     init {
         upgrade(0, version)

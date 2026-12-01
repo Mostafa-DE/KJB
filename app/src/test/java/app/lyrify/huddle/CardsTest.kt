@@ -116,6 +116,47 @@ class CardsTest {
     }
 
     @Test
+    fun `a now tells when this playing began and when playing last stopped, and a KJB 4_2_0 reads it as it did, passing over both (ho1)`() {
+        val playing = Message.Now("m1", 1_700_000_000_000, lantern, NowState.PLAYING, 72_000, playingSince = 1_699_999_000_000)
+        val paused = Message.Now("m2", 1_700_000_000_001, bell, NowState.PAUSED, 0, lastPlayed = 1_700_000_000_001)
+        fun sent(message: Message): JsonObject = Messages.encode(message).let { box -> Json.parseToJsonElement(box.copyOfRange(0, box.indexOf(0x80.toByte())).decodeToString()) as JsonObject }
+        for (now in listOf(playing, paused)) {
+            assertEquals("still a kilobyte", 1024, Messages.encode(now).size)
+            assertEquals(now, Messages.decode(Messages.encode(now)))
+        }
+        // KJB 4.2.0 reads a now's own keys only (v4.2.0 Cards.kt:327-335, from any JSON object, BackupSections.kt:426-427)
+        // and passes over any other (its own CardsTest:623). The two times are new keys beside those, "ps" and "pl"; without
+        // them the now is the one a 4.2 phone sends, read the same.
+        assertEquals(setOf("ps"), sent(playing).keys - setOf("v", "i", "t", "k", "s", "e", "p", "f", "j"))
+        assertEquals(setOf("pl"), sent(paused).keys - setOf("v", "i", "t", "k", "s", "e", "p", "f", "j"))
+        assertEquals(playing.copy(playingSince = null), Messages.decode(boxed(JsonObject(sent(playing) - "ps").toString())))
+        assertEquals(paused.copy(lastPlayed = null), Messages.decode(boxed(JsonObject(sent(paused) - "pl").toString())))
+        // A time that is not one reads as none.
+        val odd = Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"now","s":{"t":"Paper Lantern","d":1},"e":"paused","p":0,"ps":"soon","pl":-5}""")) as Message.Now
+        assertNull(odd.playingSince)
+        assertNull(odd.lastPlayed)
+    }
+
+    @Test
+    fun `a now names the open Camp its sender is in, and a KJB 4_2_0 reads it as it did, passing over the key (cj1)`() {
+        val camp = "Y2FtcC1vbmUtMTIzNDU2Nw"
+        val playing = Message.Now("m1", 1_700_000_000_000, lantern, NowState.PLAYING, 72_000, playingSince = 1_699_999_000_000, openCamp = camp)
+        fun sent(message: Message): JsonObject = Messages.encode(message).let { box -> Json.parseToJsonElement(box.copyOfRange(0, box.indexOf(0x80.toByte())).decodeToString()) as JsonObject }
+        assertEquals("still a kilobyte", 1024, Messages.encode(playing).size)
+        assertEquals(playing, Messages.decode(Messages.encode(playing)))
+        // KJB 4.2.0 reads a now's own keys only (v4.2.0 Cards.kt:327-335) and passes over any other (its own CardsTest:623).
+        // The Camp's id is one new key beside those, "oc", never "c" (PlayLog's NOT_CAMP marks a Camp song by "c":);
+        // without it the now is the one a 4.2 phone sends, read the same.
+        assertEquals(setOf("ps", "oc"), sent(playing).keys - setOf("v", "i", "t", "k", "s", "e", "p", "f", "j"))
+        assertFalse("\"c\":" in sent(playing).toString())
+        assertEquals(playing.copy(openCamp = null), Messages.decode(boxed(JsonObject(sent(playing) - "oc").toString())))
+        assertNull("none unless named", (Messages.decode(Messages.encode(playing.copy(openCamp = null))) as Message.Now).openCamp)
+        // An id that is not a Camp's reads as none.
+        val odd = Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"now","s":{"t":"Paper Lantern","d":1},"e":"playing","p":0,"oc":"not a camp"}""")) as Message.Now
+        assertNull(odd.openCamp)
+    }
+
+    @Test
     fun `a now with a cover brings it back, every cover in one size that seals within the server's 12 KiB, and a friend's too large reads as none`() {
         val largest = Random(7).nextBytes(Messages.COVER_MAX_BYTES)
         val long = "ن".repeat(Messages.TEXT_MAX)
@@ -969,6 +1010,58 @@ class CardsTest {
         val broken = JsonObject(sent + ("f" to JsonPrimitive("later")))
         assertEquals(Card(CardKind.SONG, listOf(lantern)), Messages.cardOf(broken))
         assertNull("a file on an album's card is no file", Messages.cardOf(Messages.cardJson(Card(CardKind.ALBUM, listOf(lantern, bell), name = "Harbour Glass", file = file)))?.file)
+    }
+
+    @Test
+    fun `a profile with a photo brings it back in one size that seals within the server's 4 KiB, beside the longest name and a wake-up address (av1)`() {
+        val largest = Random(7).nextBytes(Messages.PHOTO_MAX_BYTES)
+        // The longest name in a script of 3 bytes a character, every other field a profile holds.
+        val profile = Message.Profile("m1", 1_700_000_000_000, "語".repeat(Invites.NAME_MAX), taken = true, self = "AAECAwQFBgcICQoLDA0ODw", push = push, level = Messages.LEVEL, photo = NowCover(largest))
+        val bytes = Messages.encode(profile)
+        assertEquals(4_000, bytes.size)
+        assertEquals("a small photo, the same size: its length tells nothing of the picture", 4_000, Messages.encode(profile.copy(name = "Juniper", photo = NowCover(byteArrayOf(1, 2, 3)))).size)
+        val back = Messages.decode(bytes) as Message.Profile
+        assertArrayEquals(largest, back.photo?.jpeg)
+        assertEquals(profile.copy(photo = null), back.copy(photo = null))
+        // huddle-server's limit for a profile (src/lib/limits.ts, dataBytes.profile; API.md).
+        val sealed = HuddleCrypto.seal(ByteArray(32), bytes, "b".repeat(43).encodeToByteArray(), SecureRandom())
+        assertTrue("${sealed.size} bytes sealed", sealed.size <= 4 * 1024)
+        assertEquals("without a photo, the smallest size as before", 1024, Messages.encode(profile.copy(photo = null)).size)
+    }
+
+    @Test
+    fun `a profile whose wake-up address leaves no room for the photo goes without it, and never past the server's 4 KiB (av1)`() {
+        val photo = NowCover(Random(1).nextBytes(Messages.PHOTO_MAX_BYTES))
+        val profile = Message.Profile("m1", 1, "Juniper", push = "A".repeat(1_500), level = Messages.LEVEL, photo = photo)
+        val bytes = Messages.encode(profile)
+        assertEquals(4_000, bytes.size)
+        assertEquals(profile.copy(photo = null), Messages.decode(bytes))
+        assertEquals("one past the smallest size without a photo seals within 4 KiB too", 4_000, Messages.encode(profile.copy(photo = null)).size)
+    }
+
+    @Test
+    fun `a friend's photo too large or not base64url reads as none, and the profile still reads (av1)`() {
+        for (photo in listOf(HuddleCrypto.encode(ByteArray(Messages.PHOTO_MAX_BYTES + 1)), "not base64!", "")) {
+            val read = Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper","g":3,"ph":"$photo"}""")) as Message.Profile
+            assertNull(photo, read.photo)
+            assertEquals("Juniper", read.name)
+        }
+        assertArrayEquals(byteArrayOf(1, 2, 3), (Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper","g":3,"ph":"${HuddleCrypto.encode(byteArrayOf(1, 2, 3))}"}""")) as Message.Profile).photo?.jpeg)
+    }
+
+    @Test
+    fun `a KJB 4_2_0 reads a 4_3 profile with a photo as the profile it was, and a 4_2 profile reads with no photo (av1)`() {
+        // KJB 4.2.0 reads the whole box as any JSON object (v4.2.0 Cards.kt:312, SectionJson.jsonObject in v4.2.0
+        // BackupSections.kt:426-430), and its PROFILE branch (v4.2.0 Cards.kt:320-326) reads "n", "x", "w", "u" and "g" by
+        // name: any other key is passed over. The photo is one new key beside them, "ph"; without it the profile is the one
+        // a 4.2 phone sends, read the same.
+        val profile = Message.Profile("m1", 1, "Juniper", taken = true, self = "AAECAwQFBgcICQoLDA0ODw", push = push, level = Messages.LEVEL, photo = NowCover(Random(3).nextBytes(2_000)))
+        val box = Messages.encode(profile)
+        val sent = Json.parseToJsonElement(box.copyOfRange(0, box.indexOf(0x80.toByte())).decodeToString()) as JsonObject
+        assertEquals(setOf("ph"), sent.keys - setOf("v", "i", "t", "k", "n", "x", "w", "u", "g"))
+        assertEquals(profile.copy(photo = null), Messages.decode(boxed(JsonObject(sent - "ph").toString())))
+        // A 4.2 friend's profile: no photo, so their face keeps its letter.
+        assertNull((Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper","w":"AAECAwQFBgcICQoLDA0ODw","u":"$push","g":2}""")) as Message.Profile).photo)
     }
 
     @Test

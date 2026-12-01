@@ -69,6 +69,7 @@ import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.downloads.Downloads
+import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
@@ -78,6 +79,7 @@ import app.lyrify.huddle.Friend
 import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.KeptCard
@@ -207,7 +209,7 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
                     title = friend.shownName,
                     sub = if (withoutFile(friend, sendsFile)) stringResource(R.string.camp_invite_old) else null,
                     description = listOfNotNull(stringResource(R.string.huddle_send_to, friend.shownName), stringResource(R.string.camp_invite_old).takeIf { withoutFile(friend, sendsFile) }).joinToString(", "),
-                    lead = { FriendFace(friend.shownName, friendColor(friend.id), 44.dp) },
+                    lead = { FriendFace(friend.shownName, friendColor(friend.id), 44.dp, id = friend.id) },
                     trailing = { Icon(painterResource(R.drawable.ic_send), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
                 ) {
                     if (!busy && ready()) {
@@ -371,7 +373,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                 }
             },
         ) {
-            SentBy(card.kind, sender, color, kept.at, to = from.takeIf { mine })
+            SentBy(card.kind, sender, color, kept.at, to = from.takeIf { mine }, id = if (mine) HuddlePhotos.OWN else kept.friend)
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp)) {
                 Box(Modifier.rotate(-4f).shadow(14.dp, RoundedCornerShape(26.dp), ambientColor = LocalChromeColors.current.shadowStrong, spotColor = LocalChromeColors.current.shadowStrong)) {
                     FriendArt((match as? Match.Found)?.song ?: (match as? Match.Maybe)?.song, color, RECEIVED_COVER, RoundedCornerShape(26.dp))
@@ -430,7 +432,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
             if (answerable) LyrifyButton(stringResource(R.string.huddle_send_back), onClick = sendBack, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_send)
         },
     ) {
-        SentBy(card.kind, sender, color, kept.at, to = from.takeIf { mine })
+        SentBy(card.kind, sender, color, kept.at, to = from.takeIf { mine }, id = if (mine) HuddlePhotos.OWN else kept.friend)
         Fact(if (card.kind == CardKind.ALBUM) R.drawable.ic_album else R.drawable.ic_queue_music, cardLine(card))
         card.note?.let { Fact(R.drawable.ic_notes, stringResource(R.string.huddle_note_quoted, it)) }
         if (missing.isNotEmpty()) Text(pluralStringResource(R.plurals.huddle_missing_some, missing.size, missing.size), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -478,14 +480,14 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
 
 /**
  * Who sent a card ("Wren sent you a song", on their face), or to whom you sent it ([to]: "You sent Wren a song", on
- * yours), and when: the top of the card opened, a heading for TalkBack.
+ * yours), and when: the top of the card opened, a heading for TalkBack. [id]: whose face, for its photo ([FriendFace]).
  */
 @Composable
-private fun SentBy(kind: CardKind, from: String, color: Color, at: Long, to: String? = null) {
+private fun SentBy(kind: CardKind, from: String, color: Color, at: Long, to: String? = null, id: String? = null) {
     val context = LocalContext.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }) {
-            FriendFace(from, color, 40.dp, gap = LocalChromeColors.current.sheet)
+            FriendFace(from, color, 40.dp, gap = LocalChromeColors.current.sheet, id = id)
             Column(Modifier.weight(1f)) {
                 Text(
                     stringResource(
@@ -778,8 +780,9 @@ internal fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, 
  * play now (with the bars) or when they last did, and their "⋯"; their song with its cover glowing behind (yours, else
  * their colour), "Artist · Album" on one line, its length, and where they are in it while they play; then one main button
  * ([FriendSongButton]): Play for a song you have, from the top in their one queue ([playIt]), else Get <name>'s copy and
- * each step of getting it. A loose match asks "Is this the song?" first. Nothing shared yet: Send <name> a song. Under it,
- * "Shared between you" and "<name>'s recent plays" open the history ([onPage]).
+ * each step of getting it. A loose match asks "Is this the song?" first. Nothing shared yet: Send <name> a song. Over it,
+ * the open Camp they host or are in, to Join or Ask to join (cj1, [campJoinable]). Under it, "Shared between you" and
+ * "<name>'s recent plays" open the history ([onPage]).
  */
 @Composable
 internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?, onPlayer: () -> Unit, onPage: ((Page) -> Unit)?, onSheet: (HuddleSheet?) -> Unit) {
@@ -790,7 +793,12 @@ internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?
     val files = remember(context) { HuddleGraph.files(context) }
     val wants by files.wants.collectAsStateWithLifecycle()
     val incoming by files.incoming.collectAsStateWithLifecycle()
-    val current = friendsNow(state, now).firstOrNull { it.friend.id == friend.id }
+    val camp = rememberCamp()
+    val campView = rememberCampView()
+    val lifecycle = LocalLifecycleOwner.current.lifecycleScope
+    val toasts = LocalToasts.current
+    val resources = LocalResources.current
+    val current = friendsNow(state, now, campView, camp.serverNow() ?: now).firstOrNull { it.friend.id == friend.id }
     val play = current?.play
     val playing = current?.playing == true
     val found = remember(matcher, play) { play?.let { matcher?.match(it.song) } }
@@ -809,7 +817,7 @@ internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(sheet.copy(alpha = 0.42f), sheet.copy(alpha = 0.92f)))))
             Column(Modifier.padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    FriendFace(name, color, 44.dp, ring = if (playing) FaceRing.LIVE else FaceRing.IDLE, gap = sheet)
+                    FriendFace(name, color, 44.dp, ring = if (playing) FaceRing.LIVE else FaceRing.IDLE, gap = sheet, id = friend.id)
                     Column(Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }) {
                         Text(name, style = PeekName, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -862,6 +870,16 @@ internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
+            // Their open Camp, or the one they are in (cj1): Join or Ask to join, as the Library card's Join does.
+            campJoinable(campView, friend, state.live[friend.id]?.openCamp, now)?.let { invite ->
+                CampCardRow(stringResource(R.string.camp_queue, invite.hostName), invite.song, stringResource(if (invite.join == CampJoin.ASK) R.string.camp_join_ask else R.string.camp_join), Modifier) {
+                    close()
+                    // On the activity's scope: the join outlives the sheet.
+                    lifecycle.launch {
+                        if (camp.join(invite.campId)) onPlayer() else toasts.show(Toast(resources.getString(R.string.camp_not_joined), R.drawable.ic_error, Tone.ERROR))
+                    }
+                }
+            }
             when {
                 // Nothing shared yet: a song of yours for them.
                 play == null -> LyrifyButton(stringResource(R.string.huddle_send_song_to, name), onClick = { onSheet(HuddleSheet.SendTo(friend.id)) }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_send)
@@ -960,7 +978,7 @@ internal fun FriendMenuSheet(friend: Friend, onPage: ((Page) -> Unit)?, onCamp: 
     val sharing = friend.sharePlays
     LyrifySheet(onDismiss = { onSheet(null) }, spacing = 4.dp, padding = 12.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(start = 8.dp, bottom = 8.dp).semantics(mergeDescendants = true) { heading() }) {
-            FriendFace(name, friendColor(friend.id), 48.dp, gap = LocalChromeColors.current.sheet)
+            FriendFace(name, friendColor(friend.id), 48.dp, gap = LocalChromeColors.current.sheet, id = friend.id)
             Column(Modifier.weight(1f)) {
                 Text(name, style = PeekName, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(

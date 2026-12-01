@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -32,6 +33,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -42,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -84,6 +87,8 @@ import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.CampView
+import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
@@ -91,6 +96,7 @@ import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleBackup
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Invites
@@ -99,6 +105,7 @@ import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.NowState
 import app.lyrify.huddle.PendingInvite
+import app.lyrify.huddle.playsAt
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.Want
 import app.lyrify.library.LibraryGraph
@@ -166,21 +173,50 @@ data class FriendNow(val friend: Friend, val play: FriendPlay?, val playing: Boo
 /**
  * Every friend as [FriendNow], the one place every screen reads what friends play: the friends row, the page, their
  * song's sheet, the player, the Now bar and the bar's dot. Playing only while their newest now ([HuddleState.live]) says
- * so, at most [LIVE_MS] old, and not more than [END_GRACE_MS] past their song's end; paused for [PAUSED_KEPT_MS] after
- * the pause; stopped, or past those, as their latest play. Those playing first, the song begun last first, then everyone
- * else, paused or not, by their latest play, the newest first (user 2026-11-23), then those who never shared one, by name.
+ * so ([playsAt]); paused for [PAUSED_KEPT_MS] after the pause; stopped, or past those, as their latest play. Those
+ * playing first, the song begun last first, then everyone else, paused or not, by their latest play, the newest first
+ * (user 2026-11-23), then those who never shared one, by name. A friend listening in this phone's [camp] (its host, or a
+ * member the Camp's state lists as listening, as Who's in the Camp shows them) plays the Camp's song with it, even without
+ * a now of it (cj1: a KJB 4.2 member's player plays a file the host sent, which its now never told), or is paused with it
+ * while it is paused for everyone. The Camp's place goes by the server's clock ([serverNow]), the bar by the phone's.
  */
-fun friendsNow(state: HuddleState, now: Long): List<FriendNow> {
+fun friendsNow(state: HuddleState, now: Long, camp: CampView = CampView(), serverNow: Long = now): List<FriendNow> {
     val collator = Collator.getInstance()
     val latest = state.plays.groupBy { it.friend }.mapValues { (_, plays) -> plays.maxBy { it.at } }
+    val place = camp.state?.let { campPlace(it, serverNow) }
+    val listening = if (place == null) emptySet() else campFaces(camp, state).filterNot { it.you || it.away }.mapTo(HashSet()) { it.key }.intersect(campMemberIds(camp, state))
     return state.friends.map { friend ->
         val live = state.live[friend.id]
-        val playing = live != null && live.state == NowState.PLAYING && now - live.at <= LIVE_MS &&
-            (live.song.durationMs <= 0 || now <= live.at + live.song.durationMs - live.positionMs + END_GRACE_MS)
+        val playing = live != null && playsAt(live, now)
         val paused = live != null && live.state == NowState.PAUSED && now - live.at <= PAUSED_KEPT_MS
-        FriendNow(friend, if (live != null && (playing || paused)) FriendPlay(friend.id, live.at - live.positionMs, live.song, live.favourite) else latest[friend.id], playing, paused, live?.cover?.takeIf { playing || paused })
+        val camped = place?.takeIf { !playing && friend.id in listening }
+        FriendNow(
+            friend,
+            camped?.let { FriendPlay(friend.id, now - it.positionMs, it.song) } ?: if (live != null && (playing || paused)) FriendPlay(friend.id, live.at - live.positionMs, live.song, live.favourite) else latest[friend.id],
+            playing || camped != null && camp.state?.playing == true,
+            if (camped == null) paused else camp.state?.playing == false,
+            live?.cover?.takeIf { camped == null && (playing || paused) },
+        )
     }.sortedWith(
         compareByDescending<FriendNow> { it.playing }.thenByDescending { it.play?.at ?: Long.MIN_VALUE }.thenBy(collator) { it.friend.shownName },
+    )
+}
+
+/**
+ * [friends] as the friends row and the Huddle page's Listening now put them, the one order both share (ho1, the owner's):
+ * those playing first, whoever began playing first first ([HuddleState.playingSince], so a new song moves nobody), then
+ * the others, whoever stopped last first ([Friend.lastPlayed]; nothing told nor seen, their latest play's start), then
+ * those never seen playing; ties A to Z by the name you see, then by id. A face or card moves only when someone starts or
+ * stops playing (hv2: none moves as nows come).
+ */
+fun faceOrder(state: HuddleState, friends: List<FriendNow>): List<FriendNow> {
+    val latestPlay = state.plays.groupBy { it.friend }.mapValues { (_, plays) -> plays.maxOf { it.at } }
+    return friends.sortedWith(
+        compareByDescending<FriendNow> { it.playing }
+            .thenBy { if (it.playing) state.playingSince[it.friend.id] ?: Long.MAX_VALUE else 0L }
+            .thenByDescending { if (it.playing) 0L else it.friend.lastPlayed ?: latestPlay[it.friend.id] ?: Long.MIN_VALUE }
+            .thenBy(Collator.getInstance()) { it.friend.shownName }
+            .thenBy { it.friend.id },
     )
 }
 
@@ -337,12 +373,6 @@ fun huddleLive(state: HuddleState, now: Long): HuddleLive =
 
 /** Whether Library's [tab] leads with the friends row: the tab Library [opensOn], once there is a friend. */
 fun friendsRowShows(tab: LibraryTab, opensOn: LibraryTab, state: HuddleState): Boolean = tab == opensOn && state.friends.isNotEmpty()
-
-/** A friend's "playing" is let go this long after it was told: two heartbeats missed ([app.lyrify.huddle.SharedPlays.HEARTBEAT_MS]) and a little. */
-private const val LIVE_MS: Long = 150_000
-
-/** How long past their song's end a friend still shows as playing: the next song's now on its way, a clock a little off. */
-private const val END_GRACE_MS: Long = 30_000
 
 /** A paused friend leaves Listening now this long after the pause. */
 private const val PAUSED_KEPT_MS: Long = 10 * 60_000L
@@ -530,6 +560,14 @@ fun HuddlePage(onBack: (() -> Unit)?) {
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var playNow by rememberSaveable { mutableStateOf(false) }
     var naming by rememberSaveable { mutableStateOf(false) }
+    var profile by rememberSaveable { mutableStateOf(false) }
+    // Opened at your photo and name (What's new's Try it): the sheet opens, once for each time it is asked.
+    val ask = nav.opened
+    var asked by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(ask) {
+        if (ask.count != asked && ask.page == Page.Huddle(profile = true)) profile = true
+        asked = ask.count
+    }
     var passphrase by rememberSaveable { mutableStateOf(false) }
     var privacy by rememberSaveable { mutableStateOf(false) }
     // Never in the saved state: the clipboard may hold more than the invite.
@@ -543,6 +581,19 @@ fun HuddlePage(onBack: (() -> Unit)?) {
         topBar = { under, backdrop ->
             val menu: @Composable RowScope.() -> Unit = {
                 if (state != null && gate != NameGate.NAME) {
+                    // Your face and name (4.3, av1): your photo and name in a sheet.
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.huddle_profile_title)) { profile = true }
+                            .heightIn(min = 48.dp)
+                            .padding(start = 4.dp, end = 10.dp),
+                    ) {
+                        FriendFace(state.name.orEmpty(), OwnFaceColor, 32.dp, id = HuddlePhotos.OWN)
+                        Text(state.name.orEmpty(), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp))
+                    }
                     var open by remember { mutableStateOf(false) }
                     Box {
                         ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.menu_more), { open = true })
@@ -553,7 +604,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                             })
                             MenuRow(stringResource(R.string.huddle_name_title), R.drawable.ic_person, detail = state.name, onClick = {
                                 open = false
-                                naming = true
+                                profile = true
                             })
                             MenuRow(stringResource(R.string.huddle_passphrase_title), R.drawable.ic_lock, detail = stringResource(if (state.backupKey != null) R.string.huddle_backup_on else R.string.huddle_backup_off), onClick = {
                                 open = false
@@ -579,9 +630,10 @@ fun HuddlePage(onBack: (() -> Unit)?) {
             NameGatePage(Modifier.padding(padding))
             return@PageFrame
         }
-        val friends = friendsNow(shown, now)
-        // A to Z, so no card moves as nows come (hv2); the idle list's order is their latest play's start, which a tick never moves.
-        val listening = friends.filter { it.playing || it.paused }.sortedWith(compareBy<FriendNow, String>(Collator.getInstance()) { it.friend.shownName }.thenBy { it.friend.id })
+        val friends = friendsNow(shown, now, rememberCampView(), rememberCamp().serverNow() ?: now)
+        // The friends row's order (faceOrder), so no card moves as nows come; the idle list's order is their latest play's
+        // start, which a tick never moves.
+        val listening = faceOrder(shown, friends.filter { it.playing || it.paused })
         val names = shown.friends.associate { it.id to it.shownName }
         val inbox = cards?.filter { it.friend in names }
         LazyColumn(
@@ -784,7 +836,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                     NavRow(
                         title = name,
                         sub = friend.play?.let { play -> stringResource(R.string.huddle_played, songBy(resources, play.song), ago(play.at, now)) } ?: stringResource(R.string.huddle_nothing_yet),
-                        lead = { FriendFace(name, friendColor(friend.friend.id), 44.dp, ring = FaceRing.IDLE) },
+                        lead = { FriendFace(name, friendColor(friend.friend.id), 44.dp, ring = FaceRing.IDLE, id = friend.friend.id) },
                         trailing = { ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.huddle_friend_more, name), { sheet = HuddleSheet.Menu(friend.friend.id) }, glass = false) },
                     ) { sheet = HuddleSheet.Menu(friend.friend.id) }
                 }
@@ -813,13 +865,15 @@ fun HuddlePage(onBack: (() -> Unit)?) {
         }
     }
     val shown = state ?: return
-    if (naming) {
-        if (gate == NameGate.NEW_NAME) {
-            NewNameDialog(shown) { naming = false }
-        } else {
-            NameDialog(stringResource(R.string.huddle_name_title), shown.name.orEmpty(), R.drawable.ic_person, onDismiss = { naming = false }, confirm = R.string.huddle_save) { name ->
-                naming = false
-                scope.launch { huddle.setName(name) }
+    if (naming && gate == NameGate.NEW_NAME) NewNameDialog(shown) { naming = false }
+    if (profile) {
+        val photo = LocalPhotos.current[HuddlePhotos.OWN]
+        ProfileSheet(shown.name.orEmpty(), photo, onDismiss = { profile = false }) { name, chosen ->
+            profile = false
+            scope.launch {
+                // Asked for, it is kept even if the page closes meanwhile: the photo first, so the new name's profile carries it.
+                val kept = withContext(NonCancellable) { (chosen === photo || huddle.setPhoto(chosen)) && huddle.setName(name) }
+                if (!kept) toasts.say(resources, R.string.lib_not_saved)
             }
         }
     }

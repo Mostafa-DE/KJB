@@ -79,6 +79,7 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
@@ -137,6 +138,10 @@ sealed interface CampSheet {
     /** Who's in the Camp, from the header's faces (cm1). */
     @Serializable @SerialName("members")
     data object Members : CampSheet
+
+    /** The host's Invite a friend, from Who's in the Camp (cj1). */
+    @Serializable @SerialName("invite")
+    data object Invite : CampSheet
 }
 
 /** A [CampSheet] in the saved state: its JSON; one this version cannot read again is no sheet. */
@@ -373,9 +378,56 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 campFaces(view, huddle),
                 getting = campMissing(view, playing, camp.files),
                 onControl = if (view.phase == CampPhase.HOSTING) { face, on -> scope.launch { camp.letControl(face.key, on) } } else null,
+                onInvite = if (view.phase == CampPhase.HOSTING) { { onSheet(CampSheet.Invite) } } else null,
                 onDismiss = close,
             )
         }
+        CampSheet.Invite -> {
+            val (able, invited) = campInvitable(view, huddle)
+            InviteCampSheet(able, invited, Messages.CAMP_MEMBERS_MAX - view.state?.members.orEmpty().size, onDismiss = close) { ids ->
+                close()
+                lifecycle.launch {
+                    val sent = ids.count { camp.invite(it) }
+                    if (sent > 0) {
+                        toasts.show(Toast(resources.getQuantityString(R.plurals.camp_invited_count, sent, sent), R.drawable.ic_local_fire_department))
+                    } else {
+                        toasts.show(Toast(resources.getString(R.string.camp_not_invited), R.drawable.ic_error, Tone.ERROR))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Invite a friend while the Camp runs (cj1, the host's, from Who's in the Camp): the friends whose KJB can join and who are
+ * not in it ([campInvitable]), ticked up to the [room] left, and apart the [invited] ones, greyed as Invited. Each one
+ * invited gets a notification and joins without asking, in any way in.
+ */
+@Composable
+internal fun InviteCampSheet(able: List<Friend>, invited: List<Friend>, room: Int, onDismiss: () -> Unit, onInvite: (List<String>) -> Unit) {
+    var picked by rememberSaveable { mutableStateOf(listOf<String>()) }
+    val colors = MaterialTheme.colorScheme
+    LyrifySheet(
+        onDismiss = onDismiss,
+        spacing = 12.dp,
+        footer = {
+            LyrifyButton(stringResource(R.string.camp_invite), onClick = { onInvite(picked) }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_send, enabled = picked.isNotEmpty())
+        },
+    ) {
+        Text(stringResource(R.string.camp_invite_friend), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        Text(
+            stringResource(
+                when {
+                    room <= 0 -> R.string.camp_invite_full
+                    able.isEmpty() -> R.string.camp_invite_everyone
+                    else -> R.string.camp_invite_more_text
+                },
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant,
+        )
+        CampFriendPicker(able, invited, stringResource(R.string.camp_invited), picked, room) { picked = it }
     }
 }
 
@@ -417,16 +469,8 @@ internal fun StartCampSheet(able: List<Friend>, unable: List<Friend>, song: Stri
                 Text(stringResource(R.string.camp_invite), style = MaterialTheme.typography.titleMedium)
                 Text(stringResource(R.string.camp_invite_count, picked.size + 1), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = colors.onSurfaceVariant)
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                able.forEach { friend ->
-                    val on = friend.id in picked
-                    CampInviteTile(friend, on, line = null, Modifier.toggleable(on, role = Role.Checkbox) { want ->
-                        // Up to 9 friends: a tenth stays unticked.
-                        if (!want) picked = picked - friend.id else if (picked.size < Messages.CAMP_MEMBERS_MAX) picked = picked + friend.id
-                    })
-                }
-                unable.forEach { friend -> CampInviteTile(friend, on = false, line = stringResource(R.string.camp_invite_old), Modifier.alpha(0.6f)) }
-            }
+            // Up to 9 friends: a tenth stays unticked.
+            CampFriendPicker(able, unable, stringResource(R.string.camp_invite_old), picked, Messages.CAMP_MEMBERS_MAX) { picked = it }
             Text(stringResource(R.string.camp_invite_text), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
         Text(stringResource(R.string.camp_who_controls), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
@@ -456,13 +500,30 @@ private fun CampJoinChoice(join: CampJoin, onJoin: (CampJoin) -> Unit) {
     )
 }
 
+/**
+ * The friends a Camp can invite, as tiles ([CampInviteTile]): the [able] ones to tick, at most [max] of them ([picked]), a
+ * friend more staying unticked; then the [others], greyed with their [line] ("Needs KJB 4.2", "Invited"), nothing to tick.
+ */
+@Composable
+private fun CampFriendPicker(able: List<Friend>, others: List<Friend>, line: String, picked: List<String>, max: Int, onPicked: (List<String>) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        able.forEach { friend ->
+            val on = friend.id in picked
+            CampInviteTile(friend, on, line = null, Modifier.toggleable(on, role = Role.Checkbox) { want ->
+                if (!want) onPicked(picked - friend.id) else if (picked.size < max) onPicked(picked + friend.id)
+            })
+        }
+        others.forEach { friend -> CampInviteTile(friend, on = false, line = line, Modifier.alpha(0.6f)) }
+    }
+}
+
 /** A friend to invite: their face with a check while ticked, their whole name under it, and a [line] ("Needs KJB 4.2"). */
 @Composable
 private fun CampInviteTile(friend: Friend, on: Boolean, line: String?, modifier: Modifier) {
     val brand = LocalBrandColors.current
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier.width(76.dp).clip(RoundedCornerShape(18.dp)).heightIn(min = 48.dp).padding(vertical = 4.dp)) {
         Box {
-            FriendFace(friend.shownName, friendColor(friend.id), 52.dp, ring = if (on) FaceRing.LIVE else FaceRing.NONE, gap = LocalChromeColors.current.sheet)
+            FriendFace(friend.shownName, friendColor(friend.id), 52.dp, ring = if (on) FaceRing.LIVE else FaceRing.NONE, gap = LocalChromeColors.current.sheet, id = friend.id)
             if (on) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).size(20.dp).background(brand.highlight, CircleShape)) {
                     Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = brand.onHighlight, modifier = Modifier.size(14.dp))
@@ -748,7 +809,7 @@ internal fun LeaveCampSheet(heirs: List<Friend>, onHand: (Friend) -> Unit, onEnd
                             .heightIn(min = 56.dp)
                             .padding(horizontal = 8.dp),
                     ) {
-                        FriendFace(friend.shownName, friendColor(friend.id), 36.dp, gap = LocalChromeColors.current.sheet)
+                        FriendFace(friend.shownName, friendColor(friend.id), 36.dp, gap = LocalChromeColors.current.sheet, id = friend.id)
                         Text(friend.shownName, style = MaterialTheme.typography.bodyLarge, color = if (friend.id == picked) LocalBrandColors.current.onHighlightContainer else colors.onSurface, modifier = Modifier.weight(1f))
                         if (friend.id == picked) Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = LocalBrandColors.current.highlight, modifier = Modifier.size(22.dp))
                     }
@@ -766,10 +827,11 @@ internal fun LeaveCampSheet(heirs: List<Friend>, onHand: (Friend) -> Unit, onEnd
  * first, then the members the longest present first, each with their face and, in plain words, where they are: away
  * (their own Pause or music, or not heard from for a while), getting the song (yours as this phone knows it, [getting];
  * a member's as the host lists them), or listening, and whether they can control (cm1). On the host's phone ([onControl])
- * a member on KJB 4.3 has Let them control, or Take back. Names wrap, never cut; TalkBack reads each row as one.
+ * a member on KJB 4.3 has Let them control, or Take back; and under everyone, Invite a friend ([onInvite], cj1). Names
+ * wrap, never cut; TalkBack reads each row as one.
  */
 @Composable
-internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl: ((CampFace, Boolean) -> Unit)? = null, onDismiss: () -> Unit) {
+internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl: ((CampFace, Boolean) -> Unit)? = null, onInvite: (() -> Unit)? = null, onDismiss: () -> Unit) {
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Text(stringResource(R.string.camp_members), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp).semantics { heading() })
         faces.forEach { face ->
@@ -778,7 +840,7 @@ internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.heightIn(min = 56.dp).padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
-                FriendFace(face.name, if (face.you) OwnFaceColor else friendColor(face.key), 40.dp, ring = if (face.away) FaceRing.AWAY else FaceRing.LIVE, gap = LocalChromeColors.current.sheet)
+                FriendFace(face.name, if (face.you) OwnFaceColor else friendColor(face.key), 40.dp, ring = if (face.away) FaceRing.AWAY else FaceRing.LIVE, gap = LocalChromeColors.current.sheet, id = if (face.you) HuddlePhotos.OWN else face.key)
                 Column(Modifier.weight(1f)) {
                     Text(face.name, style = MaterialTheme.typography.bodyLarge)
                     Text(
@@ -804,6 +866,7 @@ internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl
                 }
             }
         }
+        onInvite?.let { ActionRow(R.drawable.ic_add, stringResource(R.string.camp_invite_friend), onClick = it) }
     }
 }
 

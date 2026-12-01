@@ -25,7 +25,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -35,11 +41,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.SecureRandom
 import java.util.zip.GZIPInputStream
@@ -91,6 +99,12 @@ data class Friend(
     val push: String? = null,
     /** What their KJB speaks ([Messages.LEVEL]), from their invite, join or profile: 1 for a KJB before 4.2. */
     val level: Int = 1,
+    /**
+     * When they last played (ho1, the friends row's order of those not playing): when their KJB says playing last stopped
+     * or paused ([Message.Now.lastPlayed], 4.3), else when this phone last saw them play (a now that plays, as the server
+     * got it). Null until either. Written once they stop; while they play, Huddle holds the newest in memory.
+     */
+    val lastPlayed: Long? = null,
 ) {
     val shownName: String get() = rename ?: taken ?: name
 }
@@ -229,12 +243,32 @@ data class HuddleState(
      * ([Huddle.state] adds it), never in huddle.json or a backup.
      */
     @Transient val live: Map<String, Message.Now> = emptyMap(),
+    /**
+     * When this phone first saw each friend start playing, for their stretch of playing (its clock), by friend id: the
+     * friends row puts those playing in this order. A new song keeps it; a stop, a pause or a now let go and then playing
+     * again starts a new one. Read only while they play; in memory only, as [live].
+     */
+    @Transient val playingSince: Map<String, Long> = emptyMap(),
 ) {
     companion object {
         /** Listen privately until turned back on. */
         const val FOREVER: Long = Long.MAX_VALUE
     }
 }
+
+/**
+ * Whether [live], a friend's newest now, says they play at [now] (this phone's clock): playing, at most [LIVE_MS] old,
+ * and not more than [END_GRACE_MS] past their song's end. What every screen shows (app.lyrify.ui.friendsNow) and when
+ * each began playing ([HuddleState.playingSince]) both go by it.
+ */
+internal fun playsAt(live: Message.Now, now: Long): Boolean = live.state == NowState.PLAYING && now - live.at <= LIVE_MS &&
+    (live.song.durationMs <= 0 || now <= live.at + live.song.durationMs - live.positionMs + END_GRACE_MS)
+
+/** A friend's "playing" is let go this long after it was told: two heartbeats missed ([SharedPlays.HEARTBEAT_MS]) and a little. */
+private const val LIVE_MS: Long = 150_000
+
+/** How long past their song's end a friend still shows as playing: the next song's now on its way, a clock a little off. */
+private const val END_GRACE_MS: Long = 30_000
 
 /** Each friend's latest of [plays], as [HuddleState.plays] keeps them: the first of two at the same time. */
 internal fun latestPlays(plays: List<FriendPlay>): List<FriendPlay> = plays.groupBy { it.friend }.map { (_, its) -> its.maxBy { it.at } }
@@ -305,19 +339,26 @@ object HuddleBackup {
     /** Whether [section] is sealed (it names its kdf), so its restore asks for the passphrase and only that opens it; a plain one is not. */
     fun locked(section: String): Boolean = jsonObject(section)?.text(KDF_KEY) != null
 
-    /** What a section holds, opened: Huddle's state, and its history ([HuddleLog]): cards both ways and friends' plays. */
-    data class Opened(val state: HuddleState, val cards: List<KeptCard>, val plays: List<FriendPlay>)
+    /**
+     * What a section holds, opened: Huddle's state, its history ([HuddleLog]): cards both ways and friends' plays, and
+     * the [photos] (4.3, av1: yours and friends', [HuddlePhotos]).
+     */
+    data class Opened(val state: HuddleState, val cards: List<KeptCard>, val plays: List<FriendPlay>, val photos: Map<String, NowCover> = emptyMap())
 
     /**
      * [state]'s section with its [history] (whole lines, the newest first, every card before any play, within [bytes]
-     * packed): sealed with its [HuddleState.backupKey], plain without one; null when the history cannot be read, as a
+     * packed) and [photos] (yours and those of its friends, before the history): sealed with its [HuddleState.backupKey], plain without one; null when the history cannot be read, as a
      * backup leaves out any store that cannot be (BackupStores.snapshot).
      */
-    suspend fun seal(state: HuddleState, history: HuddleLog, random: SecureRandom, bytes: Int = HISTORY_BYTES): String? {
+    suspend fun seal(state: HuddleState, history: HuddleLog, random: SecureRandom, bytes: Int = HISTORY_BYTES, photos: Map<String, NowCover> = emptyMap()): String? {
         val key = state.backupKey
         val packed = ByteArrayOutputStream()
         GZIPOutputStream(packed).bufferedWriter().use { out ->
             out.appendLine(HuddleJson.encode(state.copy(inbox = emptyList(), outbox = emptyList(), backupKey = null, push = null)))
+            // Your photo and those of the friends in it (4.3, av1), a line each: a KJB before passes over them.
+            photos.filterKeys { id -> id == HuddlePhotos.OWN || state.friends.any { it.id == id } }.forEach { (id, photo) ->
+                out.appendLine(JsonObject(mapOf(PHOTO_LINE to JsonObject(mapOf(PHOTO_ID to JsonPrimitive(id), PHOTO_JPEG to JsonPrimitive(HuddleCrypto.encode(photo.jpeg)))))).toString())
+            }
             // The plays only while there is room after every card.
             val room = pages({ packed.size() >= bytes }, { history.cards(it, PAGE) }) { card ->
                 val bare = card.card.file?.let { card.card.copy(file = it.copy(key = null, token = null)) } ?: card.card
@@ -400,17 +441,22 @@ object HuddleBackup {
                     val state = HuddleJson.decode(lines.next()).copy(backupKey = backupKey)
                     val cards = ArrayList<KeptCard>()
                     val plays = ArrayList<FriendPlay>()
+                    val photos = HashMap<String, NowCover>()
                     lines.forEach { line ->
                         val item = jsonObject(line) ?: return@forEach
                         try {
                             item[RECEIVED_LINE]?.let { cards += HuddleJson.json.decodeFromJsonElement(Received.serializer(), it) }
                             item[SENT_LINE]?.let { cards += HuddleJson.json.decodeFromJsonElement(Sent.serializer(), it) }
                             item[PLAY_LINE]?.let { plays += HuddleJson.json.decodeFromJsonElement(FriendPlay.serializer(), it) }
+                            (item[PHOTO_LINE] as? JsonObject)?.let { photo ->
+                                val id = photo.text(PHOTO_ID) ?: return@let
+                                photo.text(PHOTO_JPEG)?.let(HuddleCrypto::decode)?.takeIf { it.size in 1..Messages.PHOTO_MAX_BYTES }?.let { photos[id] = NowCover(it) }
+                            }
                         } catch (_: SerializationException) {
                             // Not what this version reads in that line: left out, the rest restores.
                         }
                     }
-                    Opened(state, cards, plays)
+                    Opened(state, cards, plays, photos)
                 }
             }
         } catch (_: SerializationException) {
@@ -465,6 +511,9 @@ object HuddleBackup {
     private const val RECEIVED_LINE = "received"
     private const val SENT_LINE = "sent"
     private const val PLAY_LINE = "play"
+    private const val PHOTO_LINE = "photo"
+    private const val PHOTO_ID = "id"
+    private const val PHOTO_JPEG = "jpeg"
 }
 
 /**
@@ -582,6 +631,91 @@ class HuddleFiles internal constructor(private val store: DataStore<HuddleState>
             val file = context.applicationContext.dataStoreFile("huddle.json")
             HuddleFiles(huddleStore(file, context.applicationContext.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log), log)
         }.also { shared = it }
+    }
+}
+
+/**
+ * Huddle's photos (4.3, av1): yours ([OWN]) and each friend's by their [Friend.id], as their profile brought it
+ * ([Message.Profile.photo]), a small JPEG file each in [dir], app-private (never in huddle.json, which is written often,
+ * nor Android's backups; KJB's own backup carries them, [HuddleBackup]). Read once off the main thread ([load]); [shown]
+ * holds them, empty until then.
+ */
+class HuddlePhotos(private val dir: File, private val io: CoroutineDispatcher = Dispatchers.IO, private val log: (String) -> Unit = {}) {
+    private val held = MutableStateFlow<Map<String, NowCover>>(emptyMap())
+
+    /** Every photo held, yours under [OWN]: what the faces draw. */
+    val shown: StateFlow<Map<String, NowCover>> = held.asStateFlow()
+
+    /** One read or write at a time; [read] once [dir] was read. */
+    private val lock = Mutex()
+    private var read = false
+
+    /** Every photo, read from [dir] at the first call: each `<id>.jpg` within [Messages.PHOTO_MAX_BYTES]. */
+    suspend fun load(): Map<String, NowCover> = lock.withLock { loaded() }
+
+    /**
+     * [id]'s photo kept (written aside, then moved over the one before), or let go for none; false when it could not be
+     * written, or [id] is not a key KJB makes, and the one before stays.
+     */
+    suspend fun put(id: String, photo: NowCover?): Boolean = lock.withLock {
+        loaded()
+        if (!KEY.matches(id)) return@withLock false
+        val file = File(dir, id + SUFFIX)
+        val aside = File(dir, id + SUFFIX + PART)
+        val written = withContext(io) {
+            try {
+                if (photo == null) {
+                    Files.deleteIfExists(file.toPath())
+                } else {
+                    dir.mkdirs()
+                    FileOutputStream(aside).use { out ->
+                        out.write(photo.jpeg)
+                        out.fd.sync()
+                    }
+                    Files.move(aside.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                }
+                true
+            } catch (e: IOException) {
+                aside.delete()
+                log("huddle: a photo not written (${e.javaClass.simpleName})")
+                false
+            }
+        }
+        if (written) held.update { if (photo == null) it - id else it + (id to photo) }
+        written
+    }
+
+    /** The photos of friends not among [ids] let go: friends who left or were removed. Yours stays. */
+    suspend fun keep(ids: Set<String>) {
+        load().keys.filter { it != OWN && it !in ids }.forEach { put(it, null) }
+    }
+
+    /** What [dir] holds, read at the first call; under [lock]. */
+    private suspend fun loaded(): Map<String, NowCover> {
+        if (!read) {
+            held.value = withContext(io) {
+                dir.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(SUFFIX) && it.length() in 1..Messages.PHOTO_MAX_BYTES }.mapNotNull { file ->
+                    try {
+                        file.name.removeSuffix(SUFFIX) to NowCover(file.readBytes())
+                    } catch (e: IOException) {
+                        log("huddle: a photo not read (${e.javaClass.simpleName})")
+                        null
+                    }
+                }.toMap()
+            }
+            read = true
+        }
+        return held.value
+    }
+
+    companion object {
+        /** Your own photo's key, never a friend's id (base64url of [Huddle]'s friend id bytes). */
+        const val OWN: String = "own"
+
+        /** A key KJB makes: [OWN] or a friend's id, base64url, so always a plain file name. */
+        private val KEY = Regex("[A-Za-z0-9_-]{1,64}")
+        private const val SUFFIX = ".jpg"
+        private const val PART = ".part"
     }
 }
 

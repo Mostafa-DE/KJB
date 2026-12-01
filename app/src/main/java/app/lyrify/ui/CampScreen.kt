@@ -74,6 +74,7 @@ import app.lyrify.huddle.FileSeal
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
@@ -267,6 +268,17 @@ sealed interface CampCard {
     data class In(val hostName: String, val song: CardSong?) : CampCard
 }
 
+/**
+ * The Camp a [friend]'s face joins (cj1, on their sheet): the open one (Free to join, Ask to join) this phone has an
+ * invite to, under 6 hours old as on the card ([campCard]), that they host or that their Now says they are in ([campId]),
+ * so a member's face joins through its host too; the newest of them, as the card. None for an Invite only Camp, nor while this phone is in a Camp or joining
+ * one, as the card shows that one instead.
+ */
+fun campJoinable(view: CampView, friend: Friend, campId: String?, now: Long): CampInvite? = when (view.phase) {
+    CampPhase.HOSTING, CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT -> null
+    else -> view.invites.filter { it.join != CampJoin.INVITE && now - it.startedAt < INVITE_SHOWN_MS && (it.hostId == friend.id || it.campId == campId) }.maxByOrNull { it.startedAt }
+}
+
 /** The card for [view] at [now] (the server's clock, near enough the phone's): an invite only while under 6 hours old (spec 5). */
 fun campCard(view: CampView, now: Long, huddle: HuddleState): CampCard? = when (view.phase) {
     CampPhase.HOSTING -> CampCard.Hosting(view.state?.song, campCount(view, huddle))
@@ -296,6 +308,13 @@ fun campReactor(view: CampView, huddle: HuddleState, self: String?): CampFace? {
 
 /** Start a Camp's friends: those whose KJB can join ([Messages.FILE_LEVEL]), then the others, listed apart. */
 fun campFriends(huddle: HuddleState): Pair<List<Friend>, List<Friend>> = huddle.friends.partition { it.level >= Messages.FILE_LEVEL }
+
+/**
+ * Invite a friend's friends (cj1): those whose KJB can join ([campFriends]) and who are not in [view]'s Camp
+ * ([campMemberIds]), then apart the ones its invite already went to ([CampView.invitedFriends]).
+ */
+fun campInvitable(view: CampView, huddle: HuddleState): Pair<List<Friend>, List<Friend>> =
+    campFriends(huddle).first.filterNot { it.id in campMemberIds(view, huddle) }.partition { it.id !in view.invitedFriends }
 
 /**
  * The friends ticked at first: [friend] alone, from their "⋯" (fx16), while they can join; else all who can, up to
@@ -560,7 +579,7 @@ internal fun CampBand(title: String, sync: CampSync, who: String, hostName: Stri
                             },
                         ) {
                             others.take(shown).forEach { face ->
-                                FriendFace(face.name, friendColor(face.key), STACK_FACE, ring = if (face.away) FaceRing.AWAY else FaceRing.LIVE, gap = HuddleCardGround)
+                                FriendFace(face.name, friendColor(face.key), STACK_FACE, ring = if (face.away) FaceRing.AWAY else FaceRing.LIVE, gap = HuddleCardGround, id = if (face.you) HuddlePhotos.OWN else face.key)
                             }
                             if (others.size > shown) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.size(STACK_FACE).background(lerp(HuddleCardGround, BrandLilac, 0.24f), CircleShape)) {
@@ -784,7 +803,7 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
                 ) {
                     // An emoji draws its own colours: the ink is the Camp card's, as on its ground.
                     Text(reaction.emoji, fontSize = 26.sp, color = BrandLilac)
-                    face?.let { FriendFace(it.name, if (it.you) OwnFaceColor else friendColor(it.key), 22.dp, Modifier.padding(start = 4.dp), gap = Color.Transparent) }
+                    face?.let { FriendFace(it.name, if (it.you) OwnFaceColor else friendColor(it.key), 22.dp, Modifier.padding(start = 4.dp), gap = Color.Transparent, id = if (it.you) HuddlePhotos.OWN else it.key) }
                 }
             }
         }

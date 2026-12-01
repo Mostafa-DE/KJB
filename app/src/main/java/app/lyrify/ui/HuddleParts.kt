@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -92,8 +93,10 @@ import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.KeptCard
 import app.lyrify.huddle.Match
+import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.Sent
 import app.lyrify.library.Song
@@ -117,7 +120,9 @@ enum class FaceRing { LIVE, IDLE, AWAY, NONE }
  * ring and greys the face a little, AWAY greys it through, as light as its colour so the letter reads as well; [gap] is
  * the ground it sits on, kept as a thin ring between face and ring. [playing] adds the moving bars at its foot, [paused]
  * a still pause mark there, [mail] a small wiggling badge at its top (a card not opened yet), all sized for the friends
- * row's 56 dp faces. Decorative: the name and what they play are words beside it.
+ * row's 56 dp faces. [id]: whose face it is, a friend's [app.lyrify.huddle.Friend.id] or [HuddlePhotos.OWN] for yours,
+ * so their photo ([LocalPhotos], 4.3) shows in place of the letter, the [cover] still before it. Decorative: the name
+ * and what they play are words beside it.
  */
 @Composable
 internal fun FriendFace(
@@ -131,6 +136,7 @@ internal fun FriendFace(
     paused: Boolean = false,
     mail: Boolean = false,
     cover: ImageBitmap? = null,
+    id: String? = null,
 ) {
     // Not right now: the colour a little greyed, toward the mean of its channels. Away: a grey of the colour's own
     // luminance, so lilac keeps the colour's contrast on it.
@@ -157,8 +163,9 @@ internal fun FriendFace(
                     drawCircle(Brush.radialGradient(listOf(lerp(ground, BrandLilac, 0.3f), ground), Offset(this.size.width * 0.32f, this.size.height * 0.26f), this.size.width * 0.64f))
                 },
         ) {
-            if (cover != null) {
-                Image(cover, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().clip(CircleShape))
+            val picture = cover ?: id?.let { LocalPhotos.current[it] }?.picture
+            if (picture != null) {
+                Image(picture, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().clip(CircleShape))
             } else {
                 Text(
                     name.trim().takeIf(String::isNotEmpty)?.let { String(Character.toChars(it.codePointAt(0))).uppercase() }.orEmpty(),
@@ -184,6 +191,12 @@ internal fun FriendFace(
         if (mail) MailBadge(gap, Modifier.align(Alignment.TopEnd).offset(6.dp, (-4).dp))
     }
 }
+
+/**
+ * Huddle's photos by whose they are ([HuddlePhotos.shown]: yours under [HuddlePhotos.OWN], friends' by id), as the app's
+ * shell provides them; none elsewhere, so every face shows its letter.
+ */
+val LocalPhotos = compositionLocalOf<Map<String, NowCover>> { emptyMap() }
 
 /** An empty seat: a dashed circle with a plus (Invite), or with [word] in it ("You", on the join screen). Decorative. */
 @Composable
@@ -501,7 +514,7 @@ internal fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, n
                 val playing = stringResource(if (friend.paused) R.string.huddle_paused else R.string.huddle_playing_now)
                 val length = lengthWords(play.song.durationMs)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FriendFace(name, color, 44.dp, ring = if (friend.paused) FaceRing.IDLE else FaceRing.LIVE, gap = HuddleCardGround)
+                    FriendFace(name, color, 44.dp, ring = if (friend.paused) FaceRing.IDLE else FaceRing.LIVE, gap = HuddleCardGround, id = friend.friend.id)
                     Column(Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = listOfNotNull(name, playing, songBy(resources, play.song), length.ifEmpty { null }).joinToString(", ") }) {
                         Text(name, style = CardName, color = BrandLilac, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -539,7 +552,7 @@ internal fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, n
  * their colour's pattern), then [from]'s face and who sent it ([line]: "From Wren", "From you"), the song (and under it
  * its length, [lengthMs], on a song's card), whether you have it ([have], or [some] of a list; a card you sent that
  * never got there, [undelivered], says so there instead) and a play button. Tilted a little, [tilt] degrees. A tap
- * opens the card; the play button plays it (or opens it, when it is not here).
+ * opens the card; the play button plays it (or opens it, when it is not here). [id]: whose face, for its photo ([FriendFace]).
  */
 @Composable
 internal fun Postcard(
@@ -558,6 +571,7 @@ internal fun Postcard(
     undelivered: Boolean = false,
     lengthMs: Long = 0,
     file: Pair<FileStage, String>? = null,
+    id: String? = null,
 ) {
     val paper = if (LocalDarkTheme.current) DarkPaper else LightPaper
     val colors = MaterialTheme.colorScheme
@@ -608,7 +622,7 @@ internal fun Postcard(
                 }
                 .padding(top = 6.dp),
         ) {
-            FriendFace(from, color, 28.dp, gap = paper.paper)
+            FriendFace(from, color, 28.dp, gap = paper.paper, id = id)
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(line, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = lerp(color, colors.onSurface, 0.38f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -670,6 +684,7 @@ internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: C
         undelivered = (kept as? Sent)?.delivered == false,
         lengthMs = if (card.kind == CardKind.SONG) card.songs.first().durationMs else 0,
         file = (kept as? Received)?.card?.file?.let { incoming[it.fileId] }?.let { it.stage to copyWords(CopyState.File(it), name, wifiOnly) },
+        id = if (kept is Sent) HuddlePhotos.OWN else kept.friend,
     )
 }
 

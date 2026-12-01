@@ -10,10 +10,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import app.lyrify.huddle.CampInvite
+import app.lyrify.huddle.CampJoin
+import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
@@ -130,6 +135,49 @@ class PeekSheetTest {
         camp = false
         compose.waitForIdle()
         assertEquals(0, count("Start a Camp with Wren"))
+    }
+
+    @Test
+    fun theHostsFaceJoinsTheirOpenCampOrAsksToAndAnInviteOnlyOneShowsNothing() {
+        val camp = HuddleGraph.camp(compose.activity)
+        val invite = CampInvite("Y2FtcC1vbmUtMTIzNDU2Nw", wren.id, "Wren", tideCard, System.currentTimeMillis() - 60_000, CampJoin.FREE)
+        camp.putView(CampView(CampPhase.INVITED, invites = listOf(invite)))
+        compose.setContent { Shell { PeekSheet(wren, state(), CardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {}) } }
+        compose.waitForIdle()
+        compose.onNodeWithText("Wren's Camp").assertExists()
+        compose.onNode(hasText("Join") and hasClickAction()).assertExists()
+        camp.putView(CampView(CampPhase.INVITED, invites = listOf(invite.copy(join = CampJoin.ASK))))
+        compose.waitForIdle()
+        compose.onNode(hasText("Ask to join") and hasClickAction()).assertExists()
+        assertEquals(0, count("Join"))
+        camp.putView(CampView(CampPhase.INVITED, invites = listOf(invite.copy(join = CampJoin.INVITE))))
+        compose.waitForIdle()
+        for (words in listOf("Wren's Camp", "Join", "Ask to join")) assertEquals(words, 0, count(words))
+        // The song's own button is there all along.
+        compose.onNodeWithText("Play").assertExists()
+        camp.putView(CampView())
+    }
+
+    @Test
+    fun aMembersFaceJoinsTheOpenCampTheirNowNamesThroughItsHost() {
+        val camp = HuddleGraph.camp(compose.activity)
+        val id = "Y2FtcC1vbmUtMTIzNDU2Nw"
+        // Kit hosts; Wren, a member, plays along and says so in her now.
+        camp.putView(CampView(CampPhase.INVITED, invites = listOf(CampInvite(id, "f-kit", "Kit", tideCard, System.currentTimeMillis() - 60_000, CampJoin.ASK))))
+        var inCamp by mutableStateOf<String?>(id)
+        compose.setContent {
+            val now = System.currentTimeMillis()
+            val state = state().let { it.copy(live = mapOf(wren.id to it.live.getValue(wren.id).copy(at = now - 10_000, openCamp = inCamp))) }
+            Shell { PeekSheet(wren, state, CardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {}) }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Kit's Camp").assertExists()
+        compose.onNode(hasText("Ask to join") and hasClickAction()).assertExists()
+        // Her now names no Camp: nothing.
+        inCamp = null
+        compose.waitForIdle()
+        assertEquals(0, count("Kit's Camp"))
+        camp.putView(CampView())
     }
 
     @Test

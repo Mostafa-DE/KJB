@@ -72,7 +72,6 @@ import app.lyrify.huddle.Received
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.settings.LibraryTab
-import java.text.Collator
 import java.util.Date
 import kotlinx.coroutines.launch
 
@@ -151,11 +150,11 @@ private fun HuddleFriends(tab: LibraryTab, modifier: Modifier, bleed: Dp = 0.dp)
 }
 
 /**
- * The friends row: a lock first while you listen privately (until when), Invite, then every friend A to Z by the name you
- * see, so no face moves as nows come (hv2; the ring says who plays), each a 56 dp face over their name and a short line. Playing
- * now shows their song's cover in the face when their KJB sent one (else their letter, in colour) with the live ring, the
- * bars and their song's title; paused, their letter greyed through, still, with a pause mark and "Paused"; not playing,
- * greyed and still, and when they last played. A card not opened yet wiggles a badge on its sender's face.
+ * The friends row: a lock first while you listen privately (until when), Invite, then every friend in [faceOrder], so a
+ * face moves only when someone starts or stops playing, each a 56 dp face over their name and a short line. Playing now
+ * shows their song's cover in the face when their KJB sent one (else their letter, in colour) with the live ring, the bars
+ * and their song's title; paused, their letter greyed through, still, with a pause mark and "Paused"; not playing, greyed
+ * and still, and when they last played. A card not opened yet wiggles a badge on its sender's face.
  */
 @Composable
 internal fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFriend: (String) -> Unit, onInvite: () -> Unit, onPrivately: () -> Unit) {
@@ -168,6 +167,9 @@ internal fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFri
     val list = rememberLazyListState()
     val rows = LocalSidewaysRows.current
     DisposableEffect(rows, list) { onDispose { rows?.remove(list) } }
+    // Friends listening in this phone's Camp play its song (cj1).
+    val campView = rememberCampView()
+    val campNow = rememberCamp().serverNow() ?: now
     LazyRow(modifier.onGloballyPositioned { rows?.set(list, it.boundsInWindow()) }, state = list, contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (until != null) {
             item(key = "private") {
@@ -182,7 +184,7 @@ internal fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFri
         item(key = "invite") {
             RowFace(stringResource(R.string.huddle_row_invite), stringResource(R.string.huddle_row_invite_line), strong = false, description = stringResource(R.string.huddle_invite), onClick = onInvite) { SeatFace(56.dp) }
         }
-        items(friendsNow(state, now).sortedWith(compareBy<FriendNow, String>(Collator.getInstance()) { it.friend.shownName }.thenBy { it.friend.id }), key = { it.friend.id }) { friend ->
+        items(faceOrder(state, friendsNow(state, now, campView, campNow)), key = { it.friend.id }) { friend ->
             val name = friend.friend.shownName
             val play = friend.play
             val sent = friend.friend.id in waiting
@@ -204,7 +206,7 @@ internal fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFri
                 description = if (sent) listOf(said, stringResource(R.string.huddle_sent_you)).joinToString(", ") else said,
                 onClick = { onFriend(friend.friend.id) },
             ) {
-                FriendFace(name, friendColor(friend.friend.id), 56.dp, ring = if (friend.playing) FaceRing.LIVE else FaceRing.AWAY, playing = friend.playing, paused = friend.paused, mail = sent, cover = friend.cover?.takeIf { friend.playing }?.picture)
+                FriendFace(name, friendColor(friend.friend.id), 56.dp, ring = if (friend.playing) FaceRing.LIVE else FaceRing.AWAY, playing = friend.playing, paused = friend.paused, mail = sent, cover = friend.cover?.takeIf { friend.playing }?.picture, id = friend.friend.id)
             }
         }
     }
@@ -243,7 +245,7 @@ internal fun FromCard(received: Received, friend: Friend, now: Long, matcher: Ca
             .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FriendFace(name, color, 28.dp, gap = Color.Transparent)
+            FriendFace(name, color, 28.dp, gap = Color.Transparent, id = friend.id)
             Text(who, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = lerp(color, colors.onSurface, 0.38f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Text("· " + whenSent(context, received.at, now), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1)
             if (!received.opened) NewMark()
@@ -317,7 +319,7 @@ fun NowBarFriend(title: String, artist: String?) {
             .clickable(role = Role.Button) { sheet = HuddleSheet.Peek(friend.id) }
             .semantics { contentDescription = label },
     ) {
-        FriendFace(name, friendColor(friend.id), 36.dp, ring = FaceRing.LIVE, gap = LocalChromeColors.current.bar)
+        FriendFace(name, friendColor(friend.id), 36.dp, ring = FaceRing.LIVE, gap = LocalChromeColors.current.bar, id = friend.id)
     }
 }
 
@@ -349,7 +351,7 @@ internal fun PlayerFriendChip(title: String, artist: String?) {
                 .clickable(role = Role.Button) { sheet = HuddleSheet.Peek(friend.id) }
                 .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
         ) {
-            FriendFace(name, color, 32.dp, gap = Color.Transparent)
+            FriendFace(name, color, 32.dp, gap = Color.Transparent, id = friend.id)
             Text(
                 if (on.sameSong) stringResource(R.string.huddle_on_song, name) else stringResource(R.string.huddle_on_artist, name, artist.orEmpty()),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -373,7 +375,7 @@ internal fun CoverFriends(title: String, artist: String?, modifier: Modifier) {
     if (same.isEmpty()) return
     Row(modifier) {
         same.forEachIndexed { at, on ->
-            FriendFace(on.friend.friend.shownName, friendColor(on.friend.friend.id), 52.dp, Modifier.offset(x = (-14 * at).dp), ring = FaceRing.LIVE)
+            FriendFace(on.friend.friend.shownName, friendColor(on.friend.friend.id), 52.dp, Modifier.offset(x = (-14 * at).dp), ring = FaceRing.LIVE, id = on.friend.friend.id)
         }
     }
 }

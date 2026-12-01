@@ -400,15 +400,15 @@ class ChromeTest {
     @Test
     fun `the header's Huddle opens the page Tools' Huddle row opens, from every bar root, so it asks for a name there first`() {
         // Back from it comes back to the header's page (NavTest); Tools' row keeps going back to Tools.
-        assertTrue(mainHeader(), "HuddleButton(word) { nav.open(Page.Huddle, keepOrigin = true) }" in mainHeader())
-        assertEquals(Page.Huddle, Tool.HUDDLE.page)
+        assertTrue(mainHeader(), "HuddleButton(word) { nav.open(Page.Huddle(), keepOrigin = true) }" in mainHeader())
+        assertEquals(Page.Huddle(), Tool.HUDDLE.page)
         // Huddle on the bar too (its optional item) changes nothing: the header still opens Tools' Huddle page.
         val bar = listOf(DockTab.LIBRARY, DockTab.HUDDLE, DockTab.SEARCH, DockTab.TOOLS)
         DockTab.entries.filter { it != DockTab.HUDDLE }.forEach { root ->
             listOf(DOCK_TABS, bar).forEach { docked ->
-                val opened = NavState.start(root).open(Page.Huddle, docked = docked, keepOrigin = true)
+                val opened = NavState.start(root).open(Page.Huddle(), docked = docked, keepOrigin = true)
                 assertEquals("$root", DockTab.TOOLS, opened.tab)
-                assertEquals("$root", listOf<Page>(Page.Huddle), opened.pages)
+                assertEquals("$root", listOf<Page>(Page.Huddle()), opened.pages)
             }
         }
         // That page asks for a name before anything else until one is picked, then shows Huddle.

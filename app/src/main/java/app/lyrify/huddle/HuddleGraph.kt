@@ -16,8 +16,10 @@ import app.lyrify.auto.coverUri
 import app.lyrify.downloads.Downloads
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
+import app.lyrify.library.SongRef
 import app.lyrify.logFailures
 import app.lyrify.player.CoverFound
+import app.lyrify.player.ReceivedFiles
 import app.lyrify.stats.HeardTime
 import app.lyrify.stats.PlayEnd
 import app.lyrify.stats.PlayEvent
@@ -133,6 +135,7 @@ object HuddleGraph {
     private var files: SongFiles? = null
     private var push: HuddlePush? = null
     private var matcher: StateFlow<CardMatcher?>? = null
+    private var photos: HuddlePhotos? = null
 
     /** The hosts KJB reads invite links of: Huddle's Railway address (AndroidManifest.xml) and the user's own domain (plan Q3.2), pasted only until 4.1. */
     val hosts: List<String> = listOf(BuildConfig.HUDDLE_HOST, BuildConfig.HUDDLE_DOMAIN)
@@ -154,7 +157,7 @@ object HuddleGraph {
             },
         )
         val history = SqlHuddleLog(StatsGraph.db(context), log = log)
-        Huddle(HuddleFiles.of(context), server, BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, history, log, socket).also { made ->
+        Huddle(HuddleFiles.of(context), server, BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, history, log, socket, openCamp = { camp?.openCampId() }, photos = photos(context)).also { made ->
             // Song files hear friends' cards from Huddle's first sync on, and go on with what was under way.
             val link = object : FileFriends {
                 override suspend fun friends(): List<Friend> = made.state.first().friends
@@ -206,6 +209,15 @@ object HuddleGraph {
     @Synchronized
     internal fun putMatcher(flow: StateFlow<CardMatcher?>?): StateFlow<CardMatcher?>? = matcher.also { matcher = flow }
 
+    /**
+     * Your photo and friends' (4.3, av1), in app-private `files/huddle-photos`, read off the main thread as it is made: the
+     * faces draw them without making Huddle.
+     */
+    @Synchronized
+    fun photos(context: Context): HuddlePhotos = photos ?: HuddlePhotos(File(context.applicationContext.filesDir, "huddle-photos"), log = { Log.w(LOG_TAG, it) }).also { made ->
+        scope.launch { made.load() }
+    }.also { photos = it }
+
     /** The Camp (huddle/Camp.kt), plugged into Huddle as it is made. */
     @Synchronized
     fun camp(context: Context): Camp {
@@ -251,22 +263,33 @@ object HuddleGraph {
                         }) { CoverFound.NoArt }
                     }
                 }
-            }) { shared(app, path) }
+            }) { shared(app, path, now = true) }
         }
     }
+
+    /**
+     * The photo your profile carries (4.3, av1) from [square], the circle's square the owner cut: at [Messages.PHOTO_PX], else
+     * [Messages.COVER_PX], at the best of [COVER_QUALITIES] within [Messages.PHOTO_MAX_BYTES]; null when none fits.
+     */
+    fun photoOf(square: Bitmap): NowCover? = listOf(Messages.PHOTO_PX, Messages.COVER_PX).asSequence().flatMap { px ->
+        val scaled = if (square.width > px) square.scale(px, px) else square
+        COVER_QUALITIES.asSequence().map { quality -> ByteArrayOutputStream().also { out -> scaled.compress(Bitmap.CompressFormat.JPEG, quality, out) }.toByteArray() }
+    }.firstOrNull { it.size in 1..Messages.PHOTO_MAX_BYTES }?.let(::NowCover)
 
     /** The JPEG qualities a now's cover is tried at ([plays]), the best first. */
     private val COVER_QUALITIES = listOf(85, 70, 55, 40)
 
     /**
      * The song at [path] as friends get it, and whether it is a favourite: music only (no audiobook, podcast or book), its
-     * tags as the library reads them, once it is read (the player can start first). Null for no song, and when no friend
-     * gets your plays (nothing is read then).
+     * tags as the library reads them, once it is read (the player can start first). For a [now], a Camp's song
+     * this phone plays from a copy the host sent, not in the library ([Camp.playingSong], cj1), as the Camp tells it. Null
+     * for no song, and when no friend gets your plays (nothing is read then).
      */
-    private suspend fun shared(context: Context, path: String): Pair<CardSong, Boolean>? {
+    private suspend fun shared(context: Context, path: String, now: Boolean = false): Pair<CardSong, Boolean>? {
         if (huddle(context).state.first().friends.none { it.sharePlays }) return null
         val library = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library ?: return null
-        val song = library.song(path) ?: return null
+        // A Camp file the player plays as it arrives keeps its kjbfile:// path once saved (CampFollower): its arriving song.
+        val song = library.song(path) ?: ReceivedFiles.song(context, SongRef(path))?.takeIf { now } ?: return if (now) camp(context).playingSong(path)?.let { it to false } else null
         // A book's part the user marked can start before the player had the library: its play is no song's.
         if (song.isAudiobook || song.isPodcast || library.bookOf(path) != null) return null
         return Messages.song(song) to Lyrify.favourites(context).songs.first().any { it.path == path }
