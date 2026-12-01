@@ -341,8 +341,15 @@ object Messages {
     /** The songs one Add to the Camp takes at most (4.3, ma1): a member's in one ADD, the host's in one step. */
     const val CAMP_ADD_MAX: Int = 10
 
-    /** A Camp's reactions, the only ones sent or shown (4.3, rx1): a heart, fire, laughing, wow, clapping and rock on. */
-    val CAMP_REACTIONS: List<String> = listOf("\u2764\uFE0F", "\uD83D\uDD25", "\uD83D\uDE02", "\uD83D\uDE2E", "\uD83D\uDC4F", "\uD83E\uDD18")
+    /**
+     * A Camp's reactions, the only ones sent or shown (4.3, rx1): a heart, fire, laughing, wow, clapping and rock on; then
+     * (4.4, rx2) a pig, angry, a guitar, dancing, crying and music notes. 4.3's six stay first: a 4.3 phone reads only those
+     * and leaves the others out (reactionsOf), so a friend on 4.3 just never sees the new ones.
+     */
+    val CAMP_REACTIONS: List<String> = listOf(
+        "\u2764\uFE0F", "\uD83D\uDD25", "\uD83D\uDE02", "\uD83D\uDE2E", "\uD83D\uDC4F", "\uD83E\uDD18",
+        "\uD83D\uDC16", "\uD83D\uDE21", "\uD83C\uDFB8", "\uD83D\uDC83", "\uD83D\uDE2D", "\uD83C\uDFB6",
+    )
 
     /** The reactions a Camp's state or a member's reactions carry at most, the newest: a few seconds' worth of everyone's. */
     const val CAMP_REACTIONS_MAX: Int = 12

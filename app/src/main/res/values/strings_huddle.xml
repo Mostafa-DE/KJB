@@ -567,7 +567,7 @@
         <item quantity="other">%1$s added %2$s and %3$d more</item>
     </plurals>
     <string name="camp_not_sending">%1$s isn\'t sending songs</string>
-    <!-- Camp reactions (4.3, rx1): the react button over the cover in a Camp, and what TalkBack says for each of the six. -->
+    <!-- Camp reactions (4.3, rx1; twelve in 4.4, rx2): the react button over the cover in a Camp, and what TalkBack says for each. -->
     <string name="camp_react">React</string>
     <string name="camp_react_close">Close reactions</string>
     <string name="camp_react_love">Love</string>
@@ -576,6 +576,12 @@
     <string name="camp_react_wow">Wow</string>
     <string name="camp_react_clap">Clap</string>
     <string name="camp_react_rock">Rock on</string>
+    <string name="camp_react_pig">Pig</string>
+    <string name="camp_react_angry">Angry</string>
+    <string name="camp_react_guitar">Guitar</string>
+    <string name="camp_react_dance">Dance</string>
+    <string name="camp_react_cry">Cry</string>
+    <string name="camp_react_notes">Music notes</string>
     <!-- Notifications (lane A5, KJB 4.2): what friends send while KJB is not in front; huddle/HuddlePush.kt. -->
     <string name="huddle_camp_channel">Camp invites</string>
     <string name="huddle_songs_channel">Songs from friends</string>

@@ -98,7 +98,7 @@ val THIRD_PARTY: List<Shipped> = listOf(
     Shipped("atomicfu", "org.jetbrains.kotlinx: atomicfu 0.28.0", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
     Shipped("JetBrains annotations", "org.jetbrains: annotations 23.0.0", APACHE, "JetBrains s.r.o.", listOf(APACHE_TEXT)),
     Shipped("JSpecify", "org.jspecify: jspecify 1.0.0", APACHE, "The JSpecify Authors", listOf(APACHE_TEXT)),
-    Shipped("Coil", "io.coil-kt.coil3 3.6.3: coil, coil-compose, coil-core", APACHE, "Coil Contributors", listOf(APACHE_TEXT)),
+    Shipped("Coil", "io.coil-kt.coil3 3.6.3: coil, coil-compose, coil-core, coil-gif", APACHE, "Coil Contributors", listOf(APACHE_TEXT)),
     Shipped("Okio", "com.squareup.okio: okio 3.18.1", APACHE, "Square, Inc.", listOf(APACHE_TEXT)),
     Shipped("OkHttp", "com.squareup.okhttp3: okhttp 5.5.1 (okhttp-android), Huddle's live link to its server", APACHE, "Square, Inc.", listOf(APACHE_TEXT)),
     Shipped(
@@ -143,6 +143,7 @@ val THIRD_PARTY: List<Shipped> = listOf(
     Shipped("Material Symbols", "The app's icons", APACHE, "Google LLC", listOf(APACHE_TEXT)),
     Shipped("Bricolage Grotesque", "The app's title font", "OFL 1.1", "The Bricolage Grotesque Project Authors", listOf("ofl-1.1.txt")),
     Shipped("Roboto Flex", "The app's text font", "OFL 1.1", "The Roboto Flex Project Authors", listOf("ofl-1.1-roboto-flex.txt")),
+    Shipped("Noto Animated Emoji", "The Camp reactions' animated emoji, cut to 128 px and 15 frames a second", "CC BY 4.0", "Google LLC", listOf("cc-by-4.0.txt")),
     Shipped(
         "ONNX Runtime for sound analysis",
         "com.microsoft.onnxruntime: onnxruntime-android 1.30.0 (libonnxruntime.so, libonnxruntime4j_jni.so), with its third-party notices",

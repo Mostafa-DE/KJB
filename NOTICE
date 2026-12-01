@@ -74,8 +74,9 @@ Third-party software and assets built into the app (player, screens and storage)
 - JetBrains Java annotations 23.0.0 (https://github.com/JetBrains/java-annotations), Apache License 2.0, Copyright
   JetBrains s.r.o.
 - JSpecify 1.0.0 (https://github.com/jspecify/jspecify), Apache License 2.0, Copyright The JSpecify Authors.
-- Coil 3.6.3 (io.coil-kt.coil3:coil-compose, https://github.com/coil-kt/coil), Apache License 2.0,
-  Copyright 2026 Coil Contributors. Loads song covers from the phone; no network use.
+- Coil 3.6.3 (io.coil-kt.coil3:coil-compose and coil-gif, https://github.com/coil-kt/coil), Apache License 2.0,
+  Copyright 2026 Coil Contributors. Loads song covers from the phone and plays the Camp reactions' animated emoji; no
+  network use.
 - Okio 3.18.1 (https://github.com/square/okio), Apache License 2.0, Copyright Square, Inc. Brought in by Coil,
   DataStore and OkHttp.
 - OkHttp 5.5.1 (com.squareup.okhttp3:okhttp, https://github.com/square/okhttp), Apache License 2.0, Copyright Square,
@@ -110,6 +111,10 @@ Third-party software and assets built into the app (player, screens and storage)
   ofl/robotoflex), cut with fontTools' instancer to its weight (400 to 700) and optical size axes, the others fixed at
   their defaults, and bundled as app/src/main/res/font/roboto_flex.ttf. SIL Open Font License 1.1, full text at the end
   of this file.
+- Noto Animated Emoji (https://googlefonts.github.io/noto-emoji-animation/), by Google, Creative Commons Attribution 4.0
+  International (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/; full text in the app, cc-by-4.0.txt). The
+  animated WebP of each of the twelve Camp reactions, bundled as app/src/main/res/raw/reaction_*.webp. Changed by KJB:
+  cut from 512 to 128 px a side and from 30 to 15 frames a second.
 
 Third-party software built into the app (tags)
 

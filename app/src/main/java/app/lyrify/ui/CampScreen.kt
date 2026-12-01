@@ -104,6 +104,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.sp
 import app.lyrify.huddle.CampReaction
+import coil3.compose.AsyncImage
 import kotlin.math.sin
 
 // The Camp on screen (KJB 4.2, lane A4; the approved mockup handoff/camp/preview-camp-v1.html with header A "Campfire"
@@ -716,12 +717,12 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
 
 /**
  * A Camp's reactions over the cover (4.3, rx1; the owner's "emojis flowing from the song details from who"): each rises
- * from the song's details (above the react button, and the six while open, so none covers a button) with a little
+ * from the song's details (above the react button, and the twelve while open, so none covers a button) with a little
  * sideways drift and fades out in [REACTION_MS], the face of who sent it on it; at
  * most [Messages.CAMP_REACTIONS_MAX] at once, so a burst never floods the cover. With animations removed each shows a
  * moment where it starts, without moving; past the most, the newest takes the oldest's place. The react button
- * ([campReacts]) sits at the corner away from the lyrics chip and opens the six in a row above it across the cover, each
- * a tap to send, until it closes them. Reactions that come while no Camp screen is open are never shown. Decorative to
+ * ([campReacts]) sits at the corner away from the lyrics chip and opens the twelve (4.4, rx2), two rows of six above it
+ * across the cover, each a tap to send, until it closes them. Each emoji plays its Noto animation ([ReactionEmoji]). Reactions that come while no Camp screen is open are never shown. Decorative to
  * TalkBack, but the buttons, which it reads by name.
  */
 @Composable
@@ -733,7 +734,7 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
     val floating = remember { mutableStateListOf<CampReaction>() }
     var open by rememberSaveable { mutableStateOf(false) }
     val density = LocalDensity.current
-    // How high the react button stands, with the six while open: the bubbles set off above it, never over a button.
+    // How high the react button stands, with the twelve while open: the bubbles set off above it, never over a button.
     var controls by remember { mutableStateOf(0.dp) }
     val reacts = campReacts(view, huddle)
     LaunchedEffect(camp) {
@@ -746,22 +747,27 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
         if (reacts) {
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().onSizeChanged { controls = with(density) { it.height.toDp() } }.padding(10.dp)) {
                 if (open) {
-                    // Six of 48 dp across the cover, even on a 360 dp phone; narrower only on a narrower one, so the row always fits.
-                    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).background(HuddleCardGround.copy(alpha = 0.9f), CircleShape), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        Messages.CAMP_REACTIONS.zip(REACTION_WORDS).forEach { (emoji, words) ->
-                            val label = stringResource(words)
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .clickable(role = Role.Button) { scope.launch { camp.react(emoji) } }
-                                    .clearAndSetSemantics {
-                                        contentDescription = label
-                                        role = Role.Button
-                                    },
-                            ) { Text(emoji, fontSize = 24.sp, color = BrandLilac) }
+                    // Two rows of six of 48 dp across the cover, even on a 360 dp phone; narrower only on a narrower one, so
+                    // each row always fits.
+                    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp).background(HuddleCardGround.copy(alpha = 0.9f), RoundedCornerShape(24.dp))) {
+                        Messages.CAMP_REACTIONS.zip(REACTION_WORDS).chunked(6).forEach { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                row.forEach { (emoji, words) ->
+                                    val label = stringResource(words)
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .clickable(role = Role.Button) { scope.launch { camp.react(emoji) } }
+                                            .clearAndSetSemantics {
+                                                contentDescription = label
+                                                role = Role.Button
+                                            },
+                                    ) { ReactionEmoji(emoji) }
+                                }
+                            }
                         }
                     }
                 }
@@ -801,12 +807,27 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
                         .background(HuddleCardGround.copy(alpha = 0.85f), CircleShape)
                         .padding(start = 8.dp, end = if (face == null) 8.dp else 4.dp, top = 4.dp, bottom = 4.dp),
                 ) {
-                    // An emoji draws its own colours: the ink is the Camp card's, as on its ground.
-                    Text(reaction.emoji, fontSize = 26.sp, color = BrandLilac)
+                    ReactionEmoji(reaction.emoji)
                     face?.let { FriendFace(it.name, if (it.you) OwnFaceColor else friendColor(it.key), 22.dp, Modifier.padding(start = 4.dp), gap = Color.Transparent, id = if (it.you) HuddlePhotos.OWN else it.key) }
                 }
             }
         }
+    }
+}
+
+/**
+ * A reaction's [emoji] as Google's Noto Animated Emoji plays it (4.4, rx2; [REACTION_ART]), looping while it shows; with
+ * animations removed, or should its animation not load, the plain emoji, still. Decorative: its button or bubble says it.
+ */
+@Composable
+private fun ReactionEmoji(emoji: String) {
+    val art = REACTION_ART.getOrNull(Messages.CAMP_REACTIONS.indexOf(emoji))
+    var failed by remember(emoji) { mutableStateOf(false) }
+    if (art == null || failed || LocalReducedMotion.current) {
+        // An emoji draws its own colours: the ink is the Camp card's, as on its ground.
+        Text(emoji, fontSize = 26.sp, color = BrandLilac)
+    } else {
+        AsyncImage(art, contentDescription = null, modifier = Modifier.size(32.dp), onError = { failed = true })
     }
 }
 
@@ -1060,9 +1081,20 @@ private const val REACTION_STILL_MS = 1_200
 private val REACTION_SWAY = 14.dp
 
 /** What TalkBack says for each of [Messages.CAMP_REACTIONS]. */
-internal val REACTION_WORDS: List<Int> = listOf(R.string.camp_react_love, R.string.camp_react_fire, R.string.camp_react_laugh, R.string.camp_react_wow, R.string.camp_react_clap, R.string.camp_react_rock)
+internal val REACTION_WORDS: List<Int> = listOf(
+    R.string.camp_react_love, R.string.camp_react_fire, R.string.camp_react_laugh, R.string.camp_react_wow, R.string.camp_react_clap, R.string.camp_react_rock,
+    R.string.camp_react_pig, R.string.camp_react_angry, R.string.camp_react_guitar, R.string.camp_react_dance, R.string.camp_react_cry, R.string.camp_react_notes,
+)
 
-internal val REACTION_ART: List<Int> = emptyList()
+/**
+ * Each of [Messages.CAMP_REACTIONS] as Google's Noto Animated Emoji (CC BY 4.0, credited in NOTICE): its animated WebP
+ * from googlefonts.github.io/noto-emoji-animation, cut to 128 px (sharp at 32 dp on the densest screens) and 15 frames a
+ * second, so the twelve together stay under 1.5 MB. The pig is U+1F416, as Noto animates no pig face.
+ */
+internal val REACTION_ART: List<Int> = listOf(
+    R.raw.reaction_love, R.raw.reaction_fire, R.raw.reaction_laugh, R.raw.reaction_wow, R.raw.reaction_clap, R.raw.reaction_rock,
+    R.raw.reaction_pig, R.raw.reaction_angry, R.raw.reaction_guitar, R.raw.reaction_dance, R.raw.reaction_cry, R.raw.reaction_notes,
+)
 
 /** How long an invite shows on Library's card (spec 5). */
 private const val INVITE_SHOWN_MS: Long = 6 * 3_600_000L
