@@ -1972,26 +1972,26 @@ class CampTest {
     }
 
     @Test
-    fun `a member getting the song shows so on every phone until it is here, telling the host at once but at most every 10 s`() = runTest {
+    fun `a member getting the song shows so on every phone until it is here, telling the host at once but at most every 10 s a member`() = runTest {
         val net = camped(listOf("kit", "aya"), v43 = setOf("wren", "kit", "aya"))
         wait(2_000)
         // Both lack the lantern playing.
         assertTrue(net.listed("kit").getting)
         assertTrue(net.listed("aya").getting)
         assertTrue(net.states("kit").last().members.single { it.name == "aya" }.getting)
-        // The lantern arrives on Kit's phone: listening, without waiting for its 30 s.
+        // The lantern arrives on Kit's phone: listening, without waiting for its 30 s (20 s at most, two members).
         net["kit"].files.here["h-lantern"] = lanternCopy
-        wait(12_000)
+        wait(22_000)
         assertFalse(net.listed("kit").getting)
         assertTrue(net.listed("aya").getting)
         assertFalse(net.states("aya").last().members.single { it.name == "kit" }.getting)
-        // A song that comes and goes each second says so at most every 10 s: far under the 600 signals an hour a mailbox takes.
+        // A song that comes and goes each second says so at most every 20 s: all the members' HEREs stay under 360 an hour.
         val before = net.heres("kit").size
         repeat(60) { second ->
             if (second % 2 == 0) net["kit"].files.here.remove("h-lantern") else net["kit"].files.here["h-lantern"] = lanternCopy
             wait(1_000)
         }
-        assertTrue("${net.heres("kit").size - before} HEREs in a minute", net.heres("kit").size - before <= 7)
+        assertTrue("${net.heres("kit").size - before} HEREs in a minute", net.heres("kit").size - before <= 4)
     }
 
     @Test

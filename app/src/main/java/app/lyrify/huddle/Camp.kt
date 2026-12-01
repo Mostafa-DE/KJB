@@ -571,9 +571,11 @@ interface CampFiles {
  *   (as after the host's Leave with a hand-over, [leave]), with the old host's settings and timeline; after [GONE_MS] it is
  *   over. The Camp never stops because of one phone (item 129).
  * - A member on 4.3 tells a host on 4.3 it is here (HERE) every [HERE_MS], and at once (at most every [HERE_GAP_MS]) when
- *   the song it is getting changes; the host lists one not heard from for [QUIET_MS] since as away (STEPPED_OUT, which a
- *   KJB 4.2.0 reads), never taking them out, and each one getting the song playing ([CampMember.getting], cm1). A member
- *   that never said HERE (KJB 4.2.0, or a host thought older) is never away for being quiet.
+ *   the song it is getting changes, both [HERE_EACH_MS] a member at least, so a full Camp's HEREs stay under 360 an hour
+ *   into the host's mailbox (it takes 600 signals); the host lists one not heard from for [QUIET_HERES] of those as away
+ *   (STEPPED_OUT, which a KJB 4.2.0 reads), never taking them out, and each one getting the song playing
+ *   ([CampMember.getting], cm1). A member that never said HERE (KJB 4.2.0, or a host thought older) is never away for
+ *   being quiet.
  * - A song a member lacks is asked for once (NEED) when it plays or is next, if the host sends songs; a Camp song's file
  *   comes through [files], kept, or as a temporary copy when the host or the member keeps none (fx14), or streamed when the
  *   disk is full.
@@ -1395,10 +1397,10 @@ class Camp(
 
     /**
      * The host's members as its state lists them at [now] with the song of [hash] playing: one not heard from for
-     * [QUIET_MS] since their last HERE away, and each getting that song as their last HERE said. Under [lock].
+     * [QUIET_HERES] HEREs since their last away, and each getting that song as their last HERE said. Under [lock].
      */
     private fun listed(hash: String?, now: Long): List<CampMember> = joined.map { member ->
-        val quiet = member.heardAt?.let { now - it >= QUIET_MS } == true
+        val quiet = member.heardAt?.let { now - it >= QUIET_HERES * maxOf(HERE_MS, joined.size * HERE_EACH_MS) } == true
         CampMember(member.name, if (quiet) CampMemberState.STEPPED_OUT else member.state, member.self, getting = !quiet && hash != null && member.getting == hash)
     }
 
@@ -1456,7 +1458,8 @@ class Camp(
                     // Only to a host on 4.3: a KJB before cannot open a HERE and would hold back what this phone sends after it.
                     if (huddle.friends.firstOrNull { it.id == v.hostId }?.level?.let { it >= Messages.LYRICS_LEVEL } == true) {
                         val getting = missing.takeIf { v.phase == CampPhase.LISTENING }
-                        if (now - toldAt >= HERE_MS || getting != toldGetting && now - toldAt >= HERE_GAP_MS) {
+                        val gap = maxOf(HERE_GAP_MS, (v.state?.members?.size ?: 1) * HERE_EACH_MS)
+                        if (now - toldAt >= maxOf(HERE_MS, gap) || getting != toldGetting && now - toldAt >= gap) {
                             toldAt = now
                             toldGetting = getting
                             hostId = v.hostId
@@ -1613,12 +1616,14 @@ class Camp(
         const val GONE_MS: Long = 180_000
 
         /**
-         * A member on 4.3 says HERE this often, and at once when the song it is getting changes, at most this often (well
-         * under the server's 600 signals an hour a mailbox); one quiet this long since is away (cm1).
+         * A member on 4.3 says HERE this often, and at once when the song it is getting changes, at most this often; both
+         * at least this long for each member in the Camp, so all their HEREs stay under 360 an hour into the host's mailbox
+         * (the server takes 600 signals an hour into one); one quiet for this many HEREs is away (cm1).
          */
         private const val HERE_MS: Long = 30_000
         private const val HERE_GAP_MS: Long = 10_000
-        private const val QUIET_MS: Long = 90_000
+        private const val HERE_EACH_MS: Long = 10_000
+        private const val QUIET_HERES = 3
 
         /** A host's Camp with no one else in it, its player paused or stopped this long, ends (cp1). */
         const val EMPTY_PAUSED_MS: Long = 15 * 60_000
