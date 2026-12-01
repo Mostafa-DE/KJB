@@ -212,7 +212,8 @@ class CampPart : ServicePart, CampPlayer {
                         val by = if (wants != wanted && !wants && !held) pausedBy(engine.pausedFor) else null
                         val ownPause = by == PausedBy.USER
                         if (wants != wanted) {
-                            if (wants) launch { camp.played() } else if (ownPause) launch { camp.paused() }
+                            // A queue played to its end off the Camp's timeline (a host's own): stopped, no Pause (cs1 item 12).
+                            if (wants) launch { camp.played() } else if (ownPause) launch { camp.paused() } else if (by == PausedBy.CAMP && !view.follows) launch { camp.stopped() }
                             wanted = wants
                         }
                         heldByPhone = !wants && (heldByPhone || by == PausedBy.PHONE)
@@ -376,12 +377,14 @@ class CampPart : ServicePart, CampPlayer {
 
     override fun playNext(songs: List<SongRef>, play: Boolean) {
         scope?.launch {
-            val connection = PlayerGraph.connection(service)
-            connection.playNext(songs)
-            // The Camp's timeline ran out (cs1 item 12): the first of them plays now, unless the player plays something.
+            PlayerGraph.connection(service).playNext(songs)
+            // The Camp's timeline ran out (cs1 item 12): the first of them that is music plays now in this queue, unless the
+            // player plays something; never as a book's part, which would leave the queue.
             if (!play || service.playbackEngine.playWhenReady) return@launch
-            val queue = core.book.value.current ?: return@launch
-            queue.items.indexOfFirst { it.song.path == songs.first().path }.takeIf { it >= 0 }?.let { connection.jump(queue.id, it) }
+            val lib = ready() ?: return@launch
+            val first = songs.firstOrNull { song -> lib.song(song.path)?.let(::music) == true } ?: return@launch
+            core.switch { book -> book.current?.let { queue -> queue.items.indexOfFirst { it.song.path == first.path }.takeIf { it >= 0 }?.let { book.jump(queue.id, it, core.now()) } } }
+            session.player.play()
         }
     }
 

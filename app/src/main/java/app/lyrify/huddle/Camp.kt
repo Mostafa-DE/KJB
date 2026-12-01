@@ -1444,6 +1444,14 @@ class Camp(
     }
 
     /**
+     * The player stopped at its queue's end by itself (a pause of KJB's, not the user's; cs1 item 12): only the empty
+     * Camp's 15 minutes count it, as they count a Pause ([played] ends it). No step out.
+     */
+    suspend fun stopped() {
+        lock.withLock { playerPaused = true }
+    }
+
+    /**
      * The player plays again: after a personal Pause, back in the Camp live ([rejoin]). The host's own queue, paused for
      * everyone, is paused again: only Resume for everyone starts the Camp.
      */
@@ -1810,22 +1818,24 @@ class Camp(
     /**
      * [songs] after the song playing and earlier additions, in their order, on a handed-over host's timeline, in one change.
      * On a timeline that ran out (no song playing), the first plays from now and the rest follow it, as songs added to a
-     * queue that ended play (cs1 item 11), on this host's player too: one away (its own Pause) is back in (cs1 item 12).
+     * queue that ended play (cs1 item 11), on this host's player too: one away after its own Pause is back in (cs1 item
+     * 12); one on its own music stays on it till its Rejoin.
      */
     private suspend fun insert(songs: List<CampSong>) {
-        val ended = ranOut()
+        var ended = false
         val hashes = songs.mapTo(HashSet()) { it.hash }
         lock.withLock { additions += hashes }
         timeline { state ->
             val first = songs.first()
-            if (state.song == null) {
+            ended = state.song == null
+            if (ended) {
                 state.copy(song = first.song, hash = first.hash, by = first.by, favourite = first.favourite, fileId = null, positionMs = 0, next = songs.drop(1).take(Messages.CAMP_NEXT_MAX))
             } else {
                 val at = state.next.takeWhile { it.hash in additions && it.hash !in hashes }.size
                 state.copy(next = (state.next.take(at) + songs + state.next.drop(at).filterNot { it.hash in hashes }).take(Messages.CAMP_NEXT_MAX))
             }
         }
-        if (ended && _view.value.away != null) rejoin()
+        if (ended && _view.value.away == StepOut.PAUSED) rejoin()
     }
 
     /**
@@ -2103,9 +2113,7 @@ class Camp(
                     }
                     beat = now - lastSent >= HEARTBEAT_MS
                     // A handed-over host's player, following its timeline, is held paused for everyone without a Pause of its own.
-                    // Its own queue played to its end (its state names no song): the player waits at its first song, a pause of
-                    // KJB's (cs1 item 12).
-                    val still = player == null || playerPaused || pausedAll && v.away == null || v.ownQueue && v.away == null && v.state?.song == null
+                    val still = player == null || playerPaused || pausedAll && v.away == null
                     emptySince = if (joined.isEmpty() && still) emptySince ?: boot else null
                     empty = emptySince?.let { boot - it >= EMPTY_PAUSED_MS } == true
                     if (empty) emptySince = null

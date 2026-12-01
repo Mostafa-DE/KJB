@@ -1294,12 +1294,43 @@ class CampTest {
         assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
         runCurrent()
         wait(10_000)
+        // Parked at its first song by KJB: CampPart tells the Camp it stopped, no Pause.
         host.player.now = playing.copy(positionMs = 0, playing = false, next = emptyList())
+        host.camp.stopped()
         host.camp.changed()
         wait(Camp.EMPTY_PAUSED_MS - 2_000)
         assertEquals(CampPhase.HOSTING, host.view.phase)
+        assertNull(host.view.away)
         wait(4_000)
         assertEquals(CampPhase.ENDED, host.view.phase)
+    }
+
+    @Test
+    fun `a host alone on its own queue playing a book or a podcast, which the Camp does not share, keeps its Camp (cs1 item 12, Grok review)`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        host.player.now = null
+        host.camp.changed()
+        wait(2 * Camp.EMPTY_PAUSED_MS)
+        assertNull(host.view.state!!.song)
+        assertEquals(CampPhase.HOSTING, host.view.phase)
+    }
+
+    @Test
+    fun `a handed-over host on its own music stays on it when songs are added once the timeline ran out (cs1 item 12, Grok review)`() = runTest {
+        val kit = handedOver(paused = false)
+        assertTrue(kit.camp.stepOut(StepOut.OWN))
+        wait(700_000)
+        assertNull("the timeline ran out", campPlace(kit.view.state!!, kit.camp.serverNow()!!))
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        assertTrue(kit.camp.add(listOf(tinRoof)))
+        wait(1_000)
+        assertEquals("h-tin", campPlace(kit.view.state!!, kit.camp.serverNow()!!)?.hash)
+        assertEquals("only Rejoin brings it back", StepOut.OWN, kit.view.away)
     }
 
     @Test
