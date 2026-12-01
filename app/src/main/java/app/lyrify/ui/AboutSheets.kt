@@ -3,7 +3,6 @@ package app.lyrify.ui
 import android.content.Context
 import android.text.format.DateUtils
 import android.text.format.Formatter
-import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -39,6 +38,7 @@ import app.lyrify.addon.KjbAddons
 import app.lyrify.crash.CrashEntry
 import app.lyrify.crash.CrashLog
 import app.lyrify.update.AddonUpdate
+import app.lyrify.update.INSTALL_TRIES
 import app.lyrify.update.UpdateState
 import app.lyrify.update.Updates
 import kotlinx.coroutines.Dispatchers
@@ -60,16 +60,18 @@ fun UpdateHost() {
 }
 
 /**
- * "KJB <ver> is out": the version on the phone, the release notes and Install, which downloads, checks and installs the
- * update (its progress, the phone's install switch, Android's dialog, or why it failed); and each add-on's update (the AI,
- * Downloads) when this KJB brings a newer one. Not now, or putting the sheet away, keeps it for Check for updates.
+ * "Update KJB", a newer KJB with its file: Update downloads, checks and installs it (its progress, the phone's install
+ * switch, Android's dialog, or why it failed), and nothing else puts the sheet away (4.3, owner: everyone runs the latest
+ * KJB; music plays on under it). After a failed install it says so, and after [INSTALL_TRIES] Try later puts it off for
+ * the day ([onTryLater]). "KJB <ver> is out", a release without a file KJB can check, and each add-on's update (the AI,
+ * Downloads) when this KJB brings a newer one: Not now, or putting the sheet away, keeps it for Check for updates.
  */
 @Composable
 internal fun UpdateSheet(checked: UpdateState.Checked, onDismiss: () -> Unit, onTryLater: () -> Unit) {
     val context = LocalContext.current
     val release = checked.release
     val apk = release?.apk
-    val installer = apk?.let { remember(context, it) { Updates.installer(context, release.version, it) } }
+    val installer = apk?.let { remember(context, release.version, it) { Updates.installer(context, release.version, it) } }
     val idle = remember { MutableStateFlow<InstallState>(InstallState.Idle) }
     val install by (installer?.state ?: idle).collectAsStateWithLifecycle()
     // Back from the phone's "Install unknown apps" switch: the installs go on.
@@ -81,20 +83,37 @@ internal fun UpdateSheet(checked: UpdateState.Checked, onDismiss: () -> Unit, on
     val openInstallSettings = { context.startFirst(listOf(AddonInstalls.installSettings(context))) }
     LyrifySheet(
         onDismiss = onDismiss,
+        dismissible = installer == null,
         footer = {
-            if (installer != null) InstallButtons(install, installer::start, installer::cancel, openInstallSettings, Modifier.fillMaxWidth())
-            if (installer == null || install == InstallState.Idle || install is InstallState.Failed) {
+            if (installer == null) {
                 LyrifyButton(stringResource(R.string.update_not_now), onClick = onDismiss, kind = ButtonKind.GHOST, modifier = Modifier.fillMaxWidth())
+            } else {
+                val toSwitch = {
+                    installer.toSwitch()
+                    openInstallSettings()
+                }
+                InstallButtons(install, installer::start, installer::cancel, toSwitch, Modifier.fillMaxWidth())
+                if (checked.failures >= INSTALL_TRIES && install !is InstallState.Downloading && install != InstallState.Installing) {
+                    LyrifyButton(stringResource(R.string.update_try_later), onClick = onTryLater, kind = ButtonKind.GHOST, modifier = Modifier.fillMaxWidth())
+                }
             }
         },
     ) {
         if (release != null) {
-            Text(stringResource(R.string.update_title, release.version), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             Text(
-                if (apk != null) stringResource(R.string.update_detail, BuildConfig.VERSION_NAME) else stringResource(R.string.update_no_file),
+                if (apk != null) stringResource(R.string.update_forced_title) else stringResource(R.string.update_title, release.version),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                if (apk != null) stringResource(R.string.update_forced_detail, release.version) else stringResource(R.string.update_no_file),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            // An install that failed before (another try, or before KJB started again); this try's own failure says why.
+            if (checked.failures > 0 && install !is InstallState.Failed) {
+                Text(stringResource(R.string.update_failed_before), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            }
             InstallLine(install)
             if (release.notes.isNotBlank()) {
                 SectionTitle(stringResource(R.string.update_notes))
@@ -120,7 +139,7 @@ private fun AddonUpdateSection(update: AddonUpdate, asHeading: Boolean, onOpenSe
     val detail = if (update.addon == KjbAddons.DOWNLOADS) R.string.update_dl_detail else R.string.update_addon_detail
     Text(stringResource(detail), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     InstallLine(install)
-    InstallButtons(install, installer::start, installer::cancel, onOpenSettings, compact = true, start = R.string.update_addon_action)
+    InstallButtons(install, installer::start, installer::cancel, onOpenSettings, compact = true)
 }
 
 /** "AI add-on 3.0.1" or "Downloads add-on 3.0.1". */
@@ -155,7 +174,7 @@ private fun InstallLine(install: InstallState) {
     Text(line, style = MaterialTheme.typography.bodyMedium, color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
 }
 
-/** An install's button: [start] it (Try again after a failure), Cancel it while it runs, or open the phone's install switch. */
+/** An install's button: Update ([onStart]; Try again after a failure), Cancel it while it runs, or open the phone's install switch. */
 @Composable
 private fun InstallButtons(
     install: InstallState,
@@ -164,10 +183,9 @@ private fun InstallButtons(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
-    @StringRes start: Int = R.string.update_install,
 ) {
     when (install) {
-        InstallState.Idle -> LyrifyButton(stringResource(start), onClick = onStart, modifier = modifier, compact = compact)
+        InstallState.Idle -> LyrifyButton(stringResource(R.string.update_action), onClick = onStart, modifier = modifier, compact = compact)
         is InstallState.Failed -> LyrifyButton(stringResource(R.string.update_try_again), onClick = onStart, modifier = modifier, compact = compact)
         InstallState.NeedsPermission -> {
             LyrifyButton(stringResource(R.string.update_open_settings), onClick = onOpenSettings, modifier = modifier, compact = compact)

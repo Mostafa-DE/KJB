@@ -61,6 +61,8 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -69,6 +71,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -343,8 +346,9 @@ fun HelpSheet(title: String, vararg text: String, action: String? = null, onActi
 /**
  * KJB's sheet: a floating card 8 dp from the edges, 32 dp corners all round, its own handle, the scrolling [content],
  * the toast slot, and a pinned [footer] (the action row stays in view). Drag, scrim, back and the window stay
- * ModalBottomSheet's. [padding] is the content's side margin; [scroll] where the content starts (the run log: its end).
- * Inside a [SheetFlow] it is only that flow's current step, in the flow's own window.
+ * ModalBottomSheet's; not [dismissible], none of them puts it away (a newer KJB's update sheet), only its buttons do.
+ * [padding] is the content's side margin; [scroll] where the content starts (the run log: its end). Inside a [SheetFlow]
+ * it is only that flow's current step, in the flow's own window.
  */
 @Composable
 fun LyrifySheet(
@@ -353,12 +357,13 @@ fun LyrifySheet(
     spacing: Dp = 16.dp,
     padding: Dp = 20.dp,
     scroll: ScrollState = rememberScrollState(),
+    dismissible: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (LocalSheetFlow.current) {
         Column { SheetBody(footer, spacing, padding, scroll, content) }
     } else {
-        SheetWindow(onDismiss) { SheetBody(footer, spacing, padding, scroll, content) }
+        SheetWindow(onDismiss, dismissible) { SheetBody(footer, spacing, padding, scroll, content) }
     }
 }
 
@@ -390,17 +395,21 @@ fun <K : Any> SheetFlow(step: K?, onDismiss: () -> Unit, content: @Composable (K
 /** Whether a LyrifySheet is a step of a [SheetFlow], drawn in the flow's window. */
 private val LocalSheetFlow = staticCompositionLocalOf { false }
 
-/** A sheet's window and card: the scrim, the card floating 8 dp from the edges with its handle, short of the status bar. */
+/**
+ * A sheet's window and card: the scrim, the card floating 8 dp from the edges with its handle, short of the status bar.
+ * Not [dismissible]: a drag lets it go back up, and back and the scrim do nothing.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SheetWindow(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     val chrome = LocalChromeColors.current
     val colors = MaterialTheme.colorScheme
     // A tall sheet stops short of the status bar.
     val top = WindowInsets.statusBars.getTop(LocalDensity.current)
+    val canHide by rememberUpdatedState(dismissible)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { canHide || it != SheetValue.Hidden }),
         shape = RectangleShape,
         containerColor = Color.Transparent,
         contentColor = colors.onSurface,
@@ -408,6 +417,7 @@ private fun SheetWindow(onDismiss: () -> Unit, content: @Composable ColumnScope.
         scrimColor = chrome.scrim,
         dragHandle = null,
         contentWindowInsets = { WindowInsets(0) },
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissible, shouldDismissOnClickOutside = dismissible),
     ) {
         SheetWindowExit()
         Column(

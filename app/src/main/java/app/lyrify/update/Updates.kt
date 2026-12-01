@@ -59,6 +59,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URISyntaxException
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -185,6 +186,9 @@ internal class SingleInstall<K : Any, T : Any>(private val make: (K) -> T, priva
 
 /** An hour, the check's spacing: GitHub answers 60 requests an hour from one address without an account. */
 private const val HOUR_MS: Long = 60 * 60_000L
+
+/** The failed installs of a newer KJB after which its sheet offers Try later. */
+const val INSTALL_TRIES: Int = 2
 
 /** The shortest wait in front before the time is looked at again, should the last check's time not have been kept. */
 private const val MIN_WAIT_MS: Long = 60_000L
@@ -381,7 +385,15 @@ class UpdateChecker(
      */
     fun checkWhileInFront(): Job = scope.launch {
         while (true) {
-            scope.launch { one.withLock { if (checkDue(port.lastCheck(), clock())) check(manual = false) } }.join()
+            scope.launch {
+                one.withLock {
+                    // A start shows at once the newer KJB the last check found: before the next check is due, and offline.
+                    if (_state.value == UpdateState.Idle) {
+                        port.found()?.takeIf { Releases.newer(it.version, installed) }?.let { _state.value = asked(UpdateState.Checked(it, emptyList(), ask = false), manual = false) }
+                    }
+                    if (checkDue(port.lastCheck(), clock())) check(manual = false)
+                }
+            }.join()
             val now = clock()
             delay(((port.lastCheck() ?: now) + HOUR_MS - now).coerceIn(MIN_WAIT_MS, HOUR_MS))
         }
@@ -390,38 +402,76 @@ class UpdateChecker(
     /** Check now: asks GitHub whatever the time; the sheet shows any offer. It runs on when the screen that asked closes. */
     suspend fun checkNow(): UpdateState = scope.async { one.withLock { check(manual = true) } }.await()
 
-    /** Not now, or the sheet put away: it closes, and the check in front does not show this offer again. */
+    /** Not now, or the sheet put away: it closes, and the check in front does not show this offer again (but a newer KJB). */
     fun dismiss() {
         val shown = _state.value as? UpdateState.Checked ?: return
         _state.value = shown.copy(ask = false)
         offerOf(shown)?.let { offer -> scope.launch { port.setDismissed(offer) } }
     }
 
-    @Suppress("UNUSED_PARAMETER")
-    fun failed(version: String) = Unit
+    /**
+     * An install of KJB [version] failed (its download, its check, Android's installer, or the install switch left off):
+     * one more kept for that version; the sheet showing it says so, and offers Try later after [INSTALL_TRIES].
+     */
+    fun failed(version: String) {
+        scope.launch {
+            one.withLock {
+                val failed = failedToday(version).let { it.copy(count = it.count + 1) }
+                port.setFailedInstalls(failed)
+                (_state.value as? UpdateState.Checked)?.takeIf { it.release?.version == version }?.let { _state.value = it.copy(failures = failed.count) }
+            }
+        }
+    }
 
-    fun tryLater() = Unit
+    /** Try later, once KJB's install failed [INSTALL_TRIES] times: its sheet closes for the rest of the day (local time). */
+    fun tryLater() {
+        val shown = _state.value as? UpdateState.Checked ?: return
+        val version = shown.release?.version ?: return
+        if (shown.failures < INSTALL_TRIES) return
+        _state.value = shown.copy(ask = false)
+        scope.launch { one.withLock { port.setFailedInstalls(failedToday(version).copy(laterDay = today())) } }
+    }
 
     private suspend fun check(manual: Boolean): UpdateState {
         // The check in front shows no Checking: an update sheet open over KJB would close under the user while it asks.
         if (manual) _state.value = UpdateState.Checking
         port.setLastCheck(clock())
         val result = when (val fetched = port.latest()) {
-            // In front, no answer keeps what the last one found, its sheet too; the next hour asks again.
-            Fetched.NoAnswer -> _state.value.takeIf { !manual && it is UpdateState.Checked } ?: UpdateState.Failed
+            // In front, no answer keeps what the last one found, its sheet too (back the day after Try later); the next
+            // hour asks again.
+            Fetched.NoAnswer -> (_state.value as? UpdateState.Checked)?.takeIf { !manual }?.let { asked(it, manual = false) } ?: UpdateState.Failed
             is Fetched.Answer -> {
                 val release = fetched.release.takeIf { Releases.newer(it.version, installed) }
+                port.setFound(release?.takeIf { it.apk != null })
                 val addons = addonsOffered.filter { offered -> port.addonInstalled(offered.addon)?.let { Releases.newer(offered.version, it) } == true }
-                val checked = UpdateState.Checked(release, addons, ask = false)
-                val offer = offerOf(checked)
-                // The offer the sheet shows stays shown, even one put off that Check for updates showed again.
-                val showing = (_state.value as? UpdateState.Checked)?.takeIf { it.ask }?.let(::offerOf)
-                checked.copy(ask = offer != null && (manual || offer == showing || offer != port.dismissed()))
+                asked(UpdateState.Checked(release, addons, ask = false), manual)
             }
         }
         _state.value = result
         return result
     }
+
+    /**
+     * [checked] as the sheet takes it: whether it shows ([UpdateState.Checked.ask]), and the failed installs of a newer
+     * KJB with its file. That KJB always shows (everyone runs the latest KJB, 4.3): Not now never puts it off, Try later
+     * does for the day it was tapped on. Any other offer shows unless Not now put it off. Check for updates shows any
+     * offer, and the offer the sheet shows stays shown, even one put off that Check for updates showed again.
+     */
+    private suspend fun asked(checked: UpdateState.Checked, manual: Boolean): UpdateState.Checked {
+        val offer = offerOf(checked) ?: return checked.copy(ask = false)
+        val showing = (_state.value as? UpdateState.Checked)?.takeIf { it.ask }?.let(::offerOf)
+        val kept = manual || offer == showing
+        val release = checked.release?.takeIf { it.apk != null } ?: return checked.copy(ask = kept || offer != port.dismissed())
+        val failed = failedToday(release.version)
+        return checked.copy(ask = kept || failed.laterDay == null, failures = failed.count)
+    }
+
+    /** The failed installs kept for KJB [version]: none of another version, and none once the day of Try later is over. */
+    private suspend fun failedToday(version: String): FailedInstalls =
+        port.failedInstalls()?.takeIf { it.version == version && (it.laterDay == null || it.laterDay == today()) } ?: FailedInstalls(version, 0)
+
+    /** Today on the phone's calendar ([LocalDate.toEpochDay]): Try later lasts until its midnight. */
+    private fun today(): Long = Instant.ofEpochMilli(clock()).atZone(zone()).toLocalDate().toEpochDay()
 
     /** What [checked] offers, as one key: what Not now puts off. */
     private fun offerOf(checked: UpdateState.Checked): String? =
@@ -444,15 +494,24 @@ private class AndroidUpdatePort(private val context: Context) : UpdatePort {
 
     override suspend fun setDismissed(offer: String) = withContext(Dispatchers.IO) { prefs.edit { putString(DISMISSED, offer) } }
 
+    override suspend fun found(): Release? = withContext(Dispatchers.IO) { prefs.getString(FOUND, null)?.let { decoded<Release>(it) } }
+
+    override suspend fun setFound(release: Release?) = withContext(Dispatchers.IO) {
+        prefs.edit { if (release == null) remove(FOUND) else putString(FOUND, Json.encodeToString(release)) }
+    }
+
+    override suspend fun failedInstalls(): FailedInstalls? = withContext(Dispatchers.IO) { prefs.getString(FAILED, null)?.let { decoded<FailedInstalls>(it) } }
+
+    override suspend fun setFailedInstalls(failed: FailedInstalls) = withContext(Dispatchers.IO) { prefs.edit { putString(FAILED, Json.encodeToString(failed)) } }
+
+    /** What KJB kept as JSON; null when it is not (any more) what this KJB reads. */
+    private inline fun <reified T> decoded(json: String): T? = try {
+        Json.decodeFromString<T>(json)
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
     /** The add-on's version, when it is installed and signed with KJB's key (an add-on that is not KJB's is never updated). */
-    override suspend fun found(): Release? = null
-
-    override suspend fun setFound(release: Release?) = Unit
-
-    override suspend fun failedInstalls(): FailedInstalls? = null
-
-    override suspend fun setFailedInstalls(failed: FailedInstalls) = Unit
-
     override fun addonInstalled(addon: KjbAddon): String? {
         val info = context.packageManager.signed(addon.packageName) ?: return null
         return info.versionName?.takeIf { signedByPin(addon, signers(info)) }
@@ -461,6 +520,8 @@ private class AndroidUpdatePort(private val context: Context) : UpdatePort {
     private companion object {
         const val LAST_CHECK = "lastCheck"
         const val DISMISSED = "dismissed"
+        const val FOUND = "found"
+        const val FAILED = "failedInstalls"
     }
 }
 
@@ -570,7 +631,7 @@ object Updates {
     private var checker: UpdateChecker? = null
 
     @Volatile
-    private var installs: SingleInstall<ReleaseApk, AddonInstaller>? = null
+    private var installs: SingleInstall<Pair<String, ReleaseApk>, AddonInstaller>? = null
 
     fun checker(context: Context): UpdateChecker = checker ?: synchronized(this) {
         checker ?: UpdateChecker(AndroidUpdatePort(context.applicationContext), BuildConfig.VERSION_NAME, offeredAddons(KjbAddons.ALL), System::currentTimeMillis, scope)
@@ -578,16 +639,17 @@ object Updates {
     }
 
     /**
-     * Installs [apk], a newer KJB: the same installer for the same file, so its download and state carry on; another
-     * release's cancels the one before.
+     * Installs [apk], KJB [version]: the same installer for the same file, so its download and state carry on; another
+     * release's cancels the one before. Each failed try counts for that version ([UpdateChecker.failed]).
      */
     fun installer(context: Context, version: String, apk: ReleaseApk): AddonInstaller {
+        val app = context.applicationContext
         val one = installs ?: synchronized(this) {
-            installs ?: SingleInstall<ReleaseApk, AddonInstaller>(
-                make = { release -> AddonInstaller(SelfInstallPort(context.applicationContext, release), pinned = true, scope) },
+            installs ?: SingleInstall<Pair<String, ReleaseApk>, AddonInstaller>(
+                make = { (release, file) -> AddonInstaller(SelfInstallPort(app, file), pinned = true, scope, onFailed = { checker(app).failed(release) }) },
                 cancel = AddonInstaller::cancel,
             ).also { installs = it }
         }
-        return one.get(apk)
+        return one.get(version to apk)
     }
 }

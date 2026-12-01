@@ -29,10 +29,8 @@
     <string name="update_line_latest">KJB %1$s is the latest</string>
     <string name="update_line_failed">Couldn\'t check</string>
     <string name="update_title">KJB %1$s is out</string>
-    <string name="update_detail">You have %1$s. KJB downloads the update from github.com and checks it is signed like this KJB, then your phone asks you to confirm.</string>
     <string name="update_no_file">This release has no file KJB can check. Get it from KJB\'s release page instead.</string>
     <string name="update_notes">What\'s new</string>
-    <string name="update_install">Install</string>
     <string name="update_not_now">Not now</string>
     <string name="update_cancel">Cancel</string>
     <string name="update_try_again">Try again</string>
@@ -53,7 +51,7 @@
     <string name="update_addon_detail">This KJB comes with a newer AI add-on. KJB downloads it, then your phone asks you to confirm.</string>
     <string name="update_dl_title">Downloads add-on %1$s</string>
     <string name="update_dl_detail">This KJB comes with a newer Downloads add-on. KJB downloads it, then your phone asks you to confirm.</string>
-    <string name="update_addon_action">Update</string>
+    <string name="update_action">Update</string>
     <string name="update_up_to_date">KJB is up to date</string>
     <string name="update_check_failed">Couldn\'t check for updates</string>
 

@@ -22,7 +22,6 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -125,7 +124,7 @@ class UpdateSheetTest {
         show(UpdateState.Checked(newer, emptyList(), ask = true))
         val title = text(R.string.update_forced_title)
         compose.onNodeWithText(title).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.update_addon_action)).assertHasClickAction()
+        compose.onNodeWithText(text(R.string.update_action)).assertHasClickAction()
         compose.onAllNodesWithText(text(R.string.update_not_now)).assertCountEquals(0)
         compose.onAllNodesWithText(text(R.string.update_try_later)).assertCountEquals(0)
         compose.onAllNodesWithText(text(R.string.update_failed_before)).assertCountEquals(0)
@@ -134,7 +133,7 @@ class UpdateSheetTest {
 
         assertEquals(0, dismissed)
         compose.onNodeWithText(title).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.update_addon_action)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.update_action)).assertIsDisplayed()
     }
 
     @Test
@@ -164,8 +163,8 @@ class UpdateSheetTest {
         show(UpdateState.Checked(newer, emptyList(), ask = true, failures = 2))
         compose.onNodeWithText(text(R.string.update_failed_before)).assertIsDisplayed()
         // Reachable by TalkBack: a button with its words, as Update is.
-        compose.onNodeWithText(text(R.string.update_addon_action)).assertHasClickAction()
-        compose.onNodeWithText(text(R.string.update_try_later)).performScrollTo().assertHasClickAction().performClick()
+        compose.onNodeWithText(text(R.string.update_action)).assertHasClickAction()
+        compose.onNodeWithText(text(R.string.update_try_later)).assertIsDisplayed().assertHasClickAction().performClick()
         settle()
 
         assertEquals(1, later)
