@@ -80,6 +80,7 @@ import app.lyrify.logFailures
 import app.lyrify.player.CoverFound
 import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
+import app.lyrify.player.RESUME_WAIT_MS
 import app.lyrify.player.ServicePart
 import app.lyrify.settings.WidgetControl
 import app.lyrify.settings.WidgetSettings
@@ -162,7 +163,8 @@ private fun tinted(look: WidgetSettings): Boolean = look.theme != WidgetTheme.AR
  * queue holds, paused ([saved]), until the service runs again.
  */
 internal object Widgets {
-    // Guards the state and its cover only, never an update: provideGlance takes it too ([reconcile]).
+    // Guards the state and its cover only, never an update: provideGlance takes it too ([reconcile]). [stopped] never
+    // takes it, as it blocks the main thread a holder may wait for (a cover's read).
     private val lock = Mutex()
     private val current = MutableStateFlow(Shown(WidgetState.Empty))
     val shown: StateFlow<Shown> = current.asStateFlow()
@@ -192,19 +194,29 @@ internal object Widgets {
     }
 
     /**
-     * The playback service stops: the song it held stays, paused, at once, then the song the saved queue holds ([reconcile]:
-     * the empty state when the queue was cleared). The update is handed to Glance before this returns (it waits at most
-     * [STOP_WAIT_MS]), as the process may go soon after; a widget session still running redraws from [shown].
+     * The playback service stops, on the main thread: the song it held stays, paused, at once, then the song the saved
+     * queue holds ([afterStop]: the empty state when the queue was cleared). Without the lock and without reading a
+     * cover; a draw that started before is not shown ([reconcile]). The update is handed to Glance before this returns
+     * (it waits at most [STOP_WAIT_MS]), as the process may go soon after; a widget session still running redraws from
+     * [shown].
      */
     fun stopped(context: Context) {
         playerAlive = false
         sessionCovers = null
-        current.value = current.value.let { it.copy(state = onScreen(it.state, playerAlive = false)) }
         runBlocking(Dispatchers.Default) {
+            stop(null)
             withTimeoutOrNull(STOP_WAIT_MS) {
-                reconcile(context)
+                stop(saved(context))
                 if (placed(context)) update(context)
             }
+        }
+    }
+
+    /** [afterStop] on what is shown now, set only if nothing else was set meanwhile, else on that. */
+    private suspend fun stop(saved: WidgetState?) {
+        while (true) {
+            val before = current.value
+            if (current.compareAndSet(before, afterStop(before, saved, SystemClock.elapsedRealtime()))) return
         }
     }
 
@@ -219,9 +231,9 @@ internal object Widgets {
         val saved = if (playerAlive) null else saved(context)
         lock.withLock {
             val before = current.value
-            current.value = reconciled(before, saved, { playerAlive }, SystemClock.elapsedRealtime(), tinted(look)) { thumbnails(context, it, saved ?: before.state, tinted(look)) }.copy(look = look)
-            // The service stopped as it was set ([stopped] sets the song paused outside the lock): it stays paused.
-            if (!playerAlive) current.value = current.value.let { it.copy(state = onScreen(it.state, playerAlive = false)) }
+            val shown = reconciled(before, saved, { playerAlive }, SystemClock.elapsedRealtime(), tinted(look)) { thumbnails(context, it, saved ?: before.state, tinted(look)) }
+            // The service stopped meanwhile ([stopped] sets the state outside the lock): what it set stays.
+            current.compareAndSet(before, shown.copy(look = look))
         }
     }
 
@@ -246,9 +258,10 @@ internal object Widgets {
     /**
      * The song the saved queue holds, paused, as the player shows it once started ([states]): read in this process, as
      * the player reads it on a cold start (the queues, then the library); the empty state when there is nothing to
-     * resume or the library cannot be read; null when they are not read within [START_MS].
+     * resume or the library cannot be read; null when they are not read within [RESUME_WAIT_MS], when a Play would not
+     * resume it either.
      */
-    private suspend fun saved(context: Context): WidgetState? = withTimeoutOrNull(START_MS) {
+    private suspend fun saved(context: Context): WidgetState? = withTimeoutOrNull(RESUME_WAIT_MS) {
         PlayerGraph.core(context).ready.first { it }
         LibraryGraph.repository(context).state.first { it != LibraryState.Loading }
         states(context, flowOf(false)).first()
@@ -350,14 +363,17 @@ internal object Widgets {
         return shown.copy(state = onScreen(shown.state, alive(), saved))
     }
 
-    internal suspend fun afterStop(before: Shown, saved: WidgetState?, now: Long): Shown = before
+    /**
+     * What the widgets show once the service stopped ([stopped]), from what they showed [before]: [onScreen]'s song (the
+     * [saved] queue's, paused; the song shown, paused, before that is read) in [before]'s look, its cover kept when it is
+     * the same song's ([withCover] at [now]), else none until the next draw reads it: a cover is never read here.
+     */
+    internal suspend fun afterStop(before: Shown, saved: WidgetState?, now: Long): Shown =
+        withCover(onScreen(before.state, playerAlive = false, saved), before, now, before.tint) { null }.copy(look = before.look)
 
     /** Long enough for Glance to take the update, short enough for the service's onDestroy on the main thread. */
     private const val STOP_WAIT_MS: Long = 1_000
 }
-
-/** Long enough for a cold start: the queues and the library read before the last queue resumes, or the widget shows its song. */
-private const val START_MS: Long = 5_000
 
 /**
  * The widgets' part of the playback service: while the service runs, the widgets show the song the player holds in the
@@ -902,6 +918,9 @@ class WidgetTransport : ActionCallback {
     }
 
     private companion object {
+        /** Long enough for a cold start: the queues and the library read before the last queue resumes. */
+        const val START_MS: Long = 5_000
+
         /** Pause, Next, Previous, the jumps, Shuffle and Repeat: the session answers within this, or there was nothing to do. */
         const val DELIVERED_MS: Long = 1_000
 
