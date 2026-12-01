@@ -817,7 +817,8 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
 
 /**
  * A reaction's [emoji] as Google's Noto Animated Emoji plays it (4.4, rx2; [REACTION_ART]), looping while it shows; with
- * animations removed, or should its animation not load, the plain emoji, still. Decorative: its button or bubble says it.
+ * animations removed, or should its animation not load, the plain emoji, still. Both keep their size at every font, like
+ * an icon, so neither is cut by its 48 dp cell. Decorative: its button or bubble says it.
  */
 @Composable
 internal fun ReactionEmoji(emoji: String) {
@@ -825,7 +826,7 @@ internal fun ReactionEmoji(emoji: String) {
     var failed by remember(emoji) { mutableStateOf(false) }
     if (art == null || failed || LocalReducedMotion.current) {
         // An emoji draws its own colours: the ink is the Camp card's, as on its ground.
-        Text(emoji, fontSize = 26.sp, color = BrandLilac)
+        with(LocalDensity.current) { Text(emoji, fontSize = 26.dp.toSp(), lineHeight = 32.dp.toSp(), color = BrandLilac) }
     } else {
         AsyncImage(art, contentDescription = null, modifier = Modifier.size(32.dp), onError = { failed = true })
     }
