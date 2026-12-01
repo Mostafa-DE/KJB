@@ -117,7 +117,7 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `the friends row and Listening now put friends in one order, playing by when they began, then who stopped last, never seen last, ties A to Z then by id (ho1)`() {
+    fun `the friends row and Listening now put friends in one order, playing by when they began, then who stopped last (their latest play when nothing else says), never seen last, ties A to Z then by id (ho1)`() {
         val now = 10_000_000L
         val state = HuddleState(
             friends = listOf(
@@ -129,7 +129,11 @@ class HuddleScreenTest {
                 friend("f6", "Avocet").copy(lastPlayed = now - 3_600_000),
                 friend("f8", "Alder"),
                 friend("f7", "Alder"),
+                friend("f9", "Bracken"),
             ),
+            // Their latest plays: Bracken's seeds when they last played (none seen nor told, from before 4.3); Moss's, newer
+            // than the stop Moss's KJB told, does not.
+            plays = listOf(FriendPlay("f9", now - 600_000, bell), FriendPlay("f5", now - 1_000, bell)),
             // Their songs began in another order than their playing: Wren's first.
             live = mapOf(
                 "f1" to told(lantern, NowState.PLAYING, now - 1_000, positionMs = 150_000),
@@ -140,7 +144,7 @@ class HuddleScreenTest {
             // Juniper and Kestrel at the same moment (KJB opened while both played), Wren after.
             playingSince = mapOf("f1" to now - 10_000, "f2" to now - 60_000, "f3" to now - 60_000),
         )
-        assertEquals(listOf("f2", "f3", "f1", "f4", "f6", "f5", "f7", "f8"), faceOrder(state, friendsNow(state, now)).map { it.friend.id })
+        assertEquals(listOf("f2", "f3", "f1", "f4", "f9", "f6", "f5", "f7", "f8"), faceOrder(state, friendsNow(state, now)).map { it.friend.id })
     }
 
     @Test
