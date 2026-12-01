@@ -566,6 +566,30 @@ class CardsTest {
         // at most, each with its sender, leave such a state exactly as it was.
         val reactions = List(Messages.CAMP_REACTIONS_MAX) { CampReaction("cmVhY3Qtb25lLTEyMzQ1N${"%c".format('A' + it)}", "🤘", Long.MAX_VALUE, self = "AAECAwQFBgcICQoLDA0ODw") }
         assertArrayEquals(plain, Messages.encode(full.copy(reactions = reactions)))
+        // cm1 (4.3): who can join at the top ("j") and each of the 9 members getting the song ("o") and controlling ("c"),
+        // beside the 12 reactions and who added each song and their favourite ("w", "f"): still one 8,000-byte state. What
+        // gives way, in order: the reactions, then the songs' tags, cut by half till it fits; never a member, a flag or
+        // who can join.
+        val most = full.copy(join = CampJoin.FREE, members = full.members.map { it.copy(controls = true) }, reactions = reactions)
+        val box = Messages.encode(most)
+        assertEquals(8_000, box.size)
+        val back = Messages.decode(box) as Message.CampState
+        assertEquals(most.members, back.members)
+        assertEquals(CampJoin.FREE, back.join)
+        assertTrue("the reactions went first", back.reactions.isEmpty())
+        assertEquals(20, back.next.size)
+        assertTrue("then the tags were cut", back.song!!.title.length < longest.title.length)
+        assertTrue(HuddleCrypto.seal(ByteArray(32), box, "b".repeat(43).encodeToByteArray(), SecureRandom()).size <= 8 * 1024)
+        // The room left once every tag is cut to its least (one character): what the hashes, the members and the flags
+        // leave, far from the 8,000 bytes a state takes.
+        val one = CardSong("a", "a", "a", Long.MAX_VALUE)
+        val least = most.copy(song = one, next = most.next.map { it.copy(song = one) }, reactions = emptyList())
+        val used = Messages.encode(least).indexOfFirst { it == 0x80.toByte() }
+        assertTrue("$used of 8,000 bytes with the tags at their least", used <= 6_500)
+        // Of which cm1's "j", "o" and "c" take under 200 bytes.
+        val bare = least.copy(join = CampJoin.INVITE, members = least.members.map { it.copy(getting = false, controls = false) })
+        val cm1 = used - Messages.encode(bare).indexOfFirst { it == 0x80.toByte() }
+        assertTrue("$cm1 bytes for who can join, getting and controls", cm1 < 200)
         // huddle-server keeps a camp message of 8 KiB at most (limits.ts dataBytes.camp), counted sealed.
         val sealed = HuddleCrypto.seal(ByteArray(32), plain, "b".repeat(43).encodeToByteArray(), SecureRandom())
         assertTrue("${sealed.size}", sealed.size <= 8 * 1024)
