@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -311,19 +312,18 @@ fun campPickSongs(pick: CampPicked): List<SongRef> = if (pick.source.key == pick
 
 /**
  * Why Add to the Camp cannot take [count] songs at once, though this phone may add (ma1): more than
- * [Messages.CAMP_ADD_MAX], or several while its host is on 4.2 ([many] false, [campAddsMany]). Null when it can.
+ * [Messages.CAMP_ADD_MAX] (a plural's id), or several while its host is on 4.2 ([many] false, [campAddsMany]). Null when it can.
  */
-@StringRes
 fun campAddLimit(count: Int, many: Boolean): Int? = when {
-    count > Messages.CAMP_ADD_MAX -> R.string.camp_add_max
+    count > Messages.CAMP_ADD_MAX -> R.plurals.camp_add_max
     count > 1 && !many -> R.string.camp_add_one
     else -> null
 }
 
 /** [limit] ([campAddLimit]) in words, with the most songs or [host]'s name. */
 @Composable
-internal fun campAddLimitWords(@StringRes limit: Int, host: String): String =
-    if (limit == R.string.camp_add_max) stringResource(limit, Messages.CAMP_ADD_MAX) else stringResource(limit, host)
+internal fun campAddLimitWords(limit: Int, host: String): String =
+    if (limit == R.plurals.camp_add_max) pluralStringResource(limit, Messages.CAMP_ADD_MAX, Messages.CAMP_ADD_MAX) else stringResource(limit, host)
 
 /**
  * Add to the Camp of [songs] ([Camp.add]) and what its toast says (ma1): [title], the one song's, or how many are in

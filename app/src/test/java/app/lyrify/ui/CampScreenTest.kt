@@ -294,8 +294,8 @@ class CampScreenTest {
         assertEquals(listOf(picked[2]), campPickSongs(CampPicked(picked, 2, QueueSource(SourceKind.PICKED, "downloads", "Gale"))))
         assertNull(campAddLimit(1, many = false))
         assertNull(campAddLimit(10, many = true))
-        assertEquals(R.string.camp_add_max, campAddLimit(11, many = true))
-        assertEquals(R.string.camp_add_max, campAddLimit(11, many = false))
+        assertEquals(R.plurals.camp_add_max, campAddLimit(11, many = true))
+        assertEquals(R.plurals.camp_add_max, campAddLimit(11, many = false))
         assertEquals(R.string.camp_add_one, campAddLimit(2, many = false))
     }
 
