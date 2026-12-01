@@ -3,7 +3,14 @@ package app.lyrify.ui
 import android.icu.text.ListFormatter
 import androidx.activity.ComponentActivity
 import android.os.Looper
+import android.graphics.drawable.Animatable
 import androidx.compose.ui.geometry.Offset
+import coil3.BitmapImage
+import coil3.DrawableImage
+import coil3.gif.AnimatedImageDecoder
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -813,7 +820,7 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun reactionsFloatTheNewest12OverTheCoverNeverOverAButtonStillWithAnimationsRemovedTheSixAre48DpAndTapsReachTheCover() {
+    fun reactionsFloatTheNewest12OverTheCoverNeverOverAButtonStillWithAnimationsRemovedThePickerIsSixAndMoreThenTwoRowsOfSixAndTapsReachTheCover() {
         // Grok's review of rx1: the 13th at once was dropped, not the oldest; the six were 44 dp, narrower at 360 dp. The lead
         // on its render: bubbles rose through the open six and hid one; none may cover a button.
         var reduced by mutableStateOf(false)
@@ -833,7 +840,7 @@ class CampPlayerLayoutTest {
         }
         compose.mainClock.advanceTimeByFrame()
         fun react(n: Int) {
-            camp.putReaction(CampReaction("cmVhY3Qtb25lLTEyMzQ1N${'A' + n}", Messages.CAMP_REACTIONS[n % 6], 0))
+            camp.putReaction(CampReaction("cmVhY3Qtb25lLTEyMzQ1N${'A' + n}", Messages.CAMP_REACTIONS[n % Messages.CAMP_REACTIONS.size], 0))
             compose.waitForIdle()
             compose.mainClock.advanceTimeByFrame()
         }
@@ -864,20 +871,156 @@ class CampPlayerLayoutTest {
         assertEquals(start.topLeft, bubbles().single().topLeft)
         compose.mainClock.advanceTimeBy(1_000)
         assertTrue(bubbles().isEmpty())
-        // React opens the six, each 48 dp to touch across the cover, and a tap beside them reaches the cover.
+        // React opens the picker (rx2, 4.4, the owner's layout B): this phone's six most sent (none yet: 4.3's six) and More,
+        // one row of seven 48 dp high across the cover, 44 dp wide where there is room (41.7 at a 312 dp cover).
+        fun bounds(words: Int) = compose.onNodeWithContentDescription(compose.activity.getString(words)).assertHasClickAction().getBoundsInRoot()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react)).performClick()
         compose.mainClock.advanceTimeByFrame()
-        for (words in listOf(R.string.camp_react_love, R.string.camp_react_fire, R.string.camp_react_laugh, R.string.camp_react_wow, R.string.camp_react_clap, R.string.camp_react_rock)) {
-            val button = compose.onNodeWithContentDescription(compose.activity.getString(words)).assertHasClickAction().getBoundsInRoot()
-            assertTrue("$words: ${button.right - button.left} by ${button.bottom - button.top}", button.right - button.left >= 48.dp && button.bottom - button.top >= 48.dp)
+        val first = (REACTION_WORDS.take(6) + R.string.camp_react_more).map(::bounds)
+        first.forEachIndexed { n, button -> assertTrue("${n + 1}: ${button.right - button.left} by ${button.bottom - button.top}", button.right - button.left >= 40.dp && button.bottom - button.top >= 48.dp) }
+        assertEquals(1, first.map { it.top }.distinct().size)
+        assertTrue("left to right in order, More last", first.zipWithNext().all { (left, right) -> right.left >= left.right })
+        REACTION_WORDS.drop(6).forEach { compose.onNodeWithContentDescription(compose.activity.getString(it)).assertDoesNotExist() }
+        // More: the other twelve in two rows of six under the first, in the list's order and in its columns, each as wide as
+        // the first row's (the owner's three rows of 6, 4.4, rx2); the first row keeps its emoji, order and places across;
+        // More becomes Fewer in its place.
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react_more)).performClick()
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react_more)).assertDoesNotExist()
+        val opened = (REACTION_WORDS.take(6) + R.string.camp_react_fewer).map(::bounds)
+        assertEquals(first.map { it.left }, opened.map { it.left })
+        assertEquals(1, opened.map { it.top }.distinct().size)
+        val more = REACTION_WORDS.drop(6).map(::bounds).chunked(6)
+        assertEquals(2, more.size)
+        more.forEachIndexed { n, row ->
+            assertEquals(opened.take(6).map { it.left }, row.map { it.left })
+            assertEquals(opened.take(6).map { it.right - it.left }, row.map { it.right - it.left })
+            assertEquals(1, row.map { it.top }.distinct().size)
+            assertTrue("row ${n + 2} under the one before", row[0].top >= (if (n == 0) opened else more[n - 1])[0].bottom)
+            row.forEach { button -> assertTrue("$button", button.bottom - button.top >= 48.dp) }
         }
         reduced = false
         compose.mainClock.advanceTimeByFrame()
         repeat(12) { react(14 + it) }
-        clear(2_500, listOf(R.string.camp_react_close, R.string.camp_react_love, R.string.camp_react_fire, R.string.camp_react_laugh, R.string.camp_react_wow, R.string.camp_react_clap, R.string.camp_react_rock))
-        compose.onNodeWithTag(CAMP).performTouchInput { click(center) }
+        clear(2_500, listOf(R.string.camp_react_close, R.string.camp_react_fewer) + REACTION_WORDS)
+        // Above the picker, whose three rows now reach past the cover's middle.
+        compose.onNodeWithTag(CAMP).performTouchInput { click(Offset(centerX, height / 4f)) }
         compose.mainClock.advanceTimeByFrame()
         assertEquals(1, flips)
+    }
+
+    @Test
+    fun theEighteenReactionsAndFewerFitACoverOnTheNarrowestPhoneAtTwiceTheFontEachEmojiWholeAndNoneOverAnother() {
+        // rx2 (4.4): a 320 dp phone's cover, the player's 24 dp each side, at the largest font Android offers.
+        compose.setContent {
+            Shell(2f) {
+                Box(Modifier.size(272.dp).testTag(CAMP)) { CampReactions(hosting, Modifier.matchParentSize()) }
+            }
+        }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react)).performClick()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react_more)).performClick()
+        val cover = compose.onNodeWithTag(CAMP).getBoundsInRoot()
+        val emoji = (REACTION_WORDS + R.string.camp_react_fewer).map { words -> compose.onNodeWithContentDescription(compose.activity.getString(words)).assertHasClickAction().getBoundsInRoot() }
+        emoji.forEachIndexed { n, button ->
+            assertTrue("${n + 1} at $button, in the cover $cover", button.left >= cover.left && button.right <= cover.right && button.top >= cover.top && button.bottom <= cover.bottom)
+            // Seven columns across 252 dp: 36 dp each, so every cell holds its whole 32 dp emoji, never made smaller; 48 dp high.
+            assertTrue("${n + 1}: ${button.right - button.left} wide", button.right - button.left >= 32.dp && button.bottom - button.top >= 48.dp)
+        }
+        emoji.forEachIndexed { n, button ->
+            emoji.drop(n + 1).forEach { other -> assertFalse("$button over $other", button.left < other.right && other.left < button.right && button.top < other.bottom && other.top < button.bottom) }
+        }
+        // Three rows of six, the first with Fewer, in the same columns.
+        assertEquals(3, emoji.map { it.top }.distinct().size)
+        val rows = REACTION_WORDS.indices.map { emoji[it] }.chunked(6)
+        rows.drop(1).forEach { row -> assertEquals(rows[0].map { it.left }, row.map { it.left }) }
+    }
+
+    @Test
+    fun thePickersFirstRowIsThisPhonesSixMostSentFixedWhileItIsOpenAndItOpensWithoutTheOthersEachTime() {
+        val activity = compose.activity
+        fun sent(counts: Map<String, Int>) = runBlocking { Lyrify.settings(activity).update { it.copy(camp = it.camp.copy(reactionsSent = counts)) } }
+        fun words(emoji: String) = activity.getString(REACTION_WORDS[Messages.CAMP_REACTIONS.indexOf(emoji)])
+        fun bounds(emoji: String) = compose.onNodeWithContentDescription(words(emoji)).getBoundsInRoot()
+        fun inOneRow(emoji: List<String>) = emoji.map(::bounds).let { row ->
+            assertEquals(emoji.toString(), 1, row.map { it.top }.distinct().size)
+            assertTrue(emoji.toString(), row.zipWithNext().all { (left, right) -> right.left >= left.right })
+        }
+        try {
+            sent(mapOf("🎶" to 5, "🐷" to 3, "🔥" to 3, "🎸" to 1))
+            compose.setContent { Shell(1f) { Box(Modifier.size(312.dp)) { CampReactions(hosting, Modifier.matchParentSize()) } } }
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
+            // The most sent first, the fire before the pig face (both 3, the fire first in the list), the unsent after.
+            inOneRow(listOf("🎶", "🔥", "🐷", "🎸", "❤️", "😂"))
+            compose.onNodeWithContentDescription(words("🐖")).assertDoesNotExist()
+            // Sent meanwhile, the pig now leads; the open row stays as it opened.
+            sent(mapOf("🐖" to 9, "🎶" to 5))
+            compose.waitForIdle()
+            inOneRow(listOf("🎶", "🔥", "🐷", "🎸", "❤️", "😂"))
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_more)).performClick()
+            inOneRow(listOf("😮", "👏", "🤘", "🐖", "😡", "💃"))
+            inOneRow(listOf("😭", "😢", "🤯", "🫶", "😴", "😎"))
+            // Closed and opened again: the new order, and the others hidden until More.
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_close)).performClick()
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
+            inOneRow(listOf("🐖", "🎶", "❤️", "🔥", "😂", "😮"))
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_more)).assertExists()
+            compose.onNodeWithContentDescription(words("🐷")).assertDoesNotExist()
+        } finally {
+            sent(emptyMap())
+        }
+    }
+
+    @Test
+    fun aPickerOpenAgainAfterTheScreenIsRebuiltShowsThisPhonesSixMostSentNotANewPhones() {
+        // Grok's review of rx2, round 2: a rotation, a font change or the process ending rebuilt the screen with the
+        // picker open, its rows frozen from the defaults shown while the settings were read: 4.3's six.
+        val activity = compose.activity
+        fun sent(counts: Map<String, Int>) = runBlocking { Lyrify.settings(activity).update { it.copy(camp = it.camp.copy(reactionsSent = counts)) } }
+        fun left(emoji: String) = compose.onNodeWithContentDescription(activity.getString(REACTION_WORDS[Messages.CAMP_REACTIONS.indexOf(emoji)])).getBoundsInRoot().left
+        try {
+            sent(mapOf("🎸" to 7, "🐷" to 2))
+            val restoration = StateRestorationTester(compose)
+            restoration.setContent { Shell(1f) { Box(Modifier.size(312.dp)) { CampReactions(hosting, Modifier.matchParentSize()) } } }
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
+            assertTrue(left("🎸") < left("🐷") && left("🐷") < left("❤️"))
+            restoration.emulateSavedInstanceStateRestore()
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_close)).assertExists()
+            assertTrue("the guitar first, then the pig face, then the heart", left("🎸") < left("🐷") && left("🐷") < left("❤️"))
+        } finally {
+            sent(emptyMap())
+        }
+    }
+
+    @Test
+    fun onlyAReactionsArtPlaysTheAppsImageLoaderDecodesAnyOtherAnimatedImageStill() {
+        // The lead on rx2: coil-gif's service loader put AnimatedImageDecoder on the app's one loader, so a GIF or WebP
+        // cover preview in Covers and tags would have played. Only a reaction's own request asks for it.
+        val activity = compose.activity
+        val loader = songImageLoader(activity)
+        assertTrue(loader.components.decoderFactories.none { it is AnimatedImageDecoder.Factory })
+        // The same animated WebP: still as any other image, playing as a reaction.
+        val still = runBlocking { loader.execute(ImageRequest.Builder(activity).data(R.raw.reaction_love).build()) }
+        assertTrue("$still", (still as SuccessResult).image is BitmapImage)
+        val playing = runBlocking { loader.execute(reactionArtRequest(activity, R.raw.reaction_love)) }
+        assertTrue("$playing", ((playing as SuccessResult).image as? DrawableImage)?.drawable is Animatable)
+    }
+
+    @Test
+    fun aStillReactionAtTwiceTheFontFitsTheNarrowestCellAsItsAnimationDoes() {
+        // Grok's review of rx2: the plain emoji (animations removed, or its art not loading) was 26 sp, 52 dp at font 2,
+        // clipped by its 48 dp cell, 42 dp on a 320 dp phone. It keeps the animation's size at every font, like an icon.
+        compose.setContent {
+            Shell(2f) {
+                CompositionLocalProvider(LocalReducedMotion provides true) {
+                    Box(Modifier.testTag(CAMP)) { ReactionEmoji(Messages.CAMP_REACTIONS[6]) }
+                }
+            }
+        }
+        val still = compose.onNodeWithTag(CAMP).getBoundsInRoot()
+        assertTrue("${still.right - still.left} by ${still.bottom - still.top}", still.right - still.left <= 40.dp && still.bottom - still.top <= 40.dp)
     }
 
     @Test

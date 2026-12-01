@@ -311,7 +311,51 @@ class CampScreenTest {
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("if (inCamp) CampReactions("))
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
-        for (words in listOf(">React<", ">Close reactions<", ">Love<", ">Fire<", ">Laugh<", ">Wow<", ">Clap<", ">Rock on<")) assertTrue(words, words in strings)
+        for (words in listOf(">React<", ">Close reactions<", ">Love<", ">Fire<", ">Laugh<", ">Wow<", ">Clap<", ">Rock on<", ">Pig face<", ">Pig<", ">Angry<", ">Guitar<", ">Dance<", ">Cry<", ">Tear<", ">Music notes<", ">Mind blown<", ">Heart hands<", ">Sleepy<", ">Cool<", ">More reactions<", ">Fewer reactions<")) {
+            assertTrue(words, words in strings)
+        }
+    }
+
+    @Test
+    fun `each of the eighteen reactions has its words and its own Noto art, 128 px, animated but the pig face, all under 2_1 MB`() {
+        assertEquals(18, Messages.CAMP_REACTIONS.size)
+        assertEquals(Messages.CAMP_REACTIONS.size, REACTION_WORDS.size)
+        assertEquals(Messages.CAMP_REACTIONS.size, REACTION_WORDS.distinct().size)
+        assertEquals(Messages.CAMP_REACTIONS.size, REACTION_ART.distinct().size)
+        // The pig face, which Noto does not animate: its still Noto image, a PNG of 128 px, bounced by the app.
+        val pigFace = File("src/main/res/drawable-nodpi/reaction_pig_face.png")
+        val png = pigFace.readBytes()
+        assertEquals(listOf(0x89, 0x50, 0x4E, 0x47), png.take(4).map { it.toInt() and 0xFF })
+        assertEquals(128, java.nio.ByteBuffer.wrap(png, 16, 4).int)
+        assertEquals(128, java.nio.ByteBuffer.wrap(png, 20, 4).int)
+        // res/raw holds the seventeen others and nothing else; each a WebP with an animation (VP8X with its animation flag,
+        // ANIM and its frames), on a canvas of 128 px: sharp at 32 dp on the densest screens.
+        val art = File("src/main/res/raw").listFiles().orEmpty().sortedBy { it.name }
+        assertEquals(Messages.CAMP_REACTIONS.size - 1, art.size)
+        art.forEach { file ->
+            val bytes = file.readBytes()
+            assertTrue(file.name, file.name.matches(Regex("reaction_[a-z]+\\.webp")))
+            assertEquals(file.name, "RIFF", bytes.decodeToString(0, 4))
+            assertEquals(file.name, bytes.size - 8, java.nio.ByteBuffer.wrap(bytes, 4, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).int)
+            assertEquals(file.name, "WEBPVP8X", bytes.decodeToString(8, 16))
+            assertTrue(file.name, bytes[20].toInt() and 0x02 != 0)
+            assertEquals(file.name, 128, 1 + (bytes[24].toInt() and 0xFF) + (bytes[25].toInt() and 0xFF shl 8) + (bytes[26].toInt() and 0xFF shl 16))
+            assertEquals(file.name, 128, 1 + (bytes[27].toInt() and 0xFF) + (bytes[28].toInt() and 0xFF shl 8) + (bytes[29].toInt() and 0xFF shl 16))
+            assertEquals(file.name, "ANIM", bytes.decodeToString(30, 34))
+            assertTrue(file.name, "ANMF" in String(bytes, Charsets.ISO_8859_1))
+        }
+        assertTrue("${art.sumOf { it.length() } + pigFace.length()} bytes", art.sumOf { it.length() } + pigFace.length() < 2_100_000)
+    }
+
+    @Test
+    fun `the picker's first row is this phone's six most sent, ties and a new phone in the list's order, the others after in the list's order`() {
+        // A new phone: 4.3's six, then the new twelve, six to a row.
+        assertEquals(Messages.CAMP_REACTIONS.chunked(6), campReactionRows(emptyMap()))
+        // The most sent first; the fire and the pig face tie at 3, so the fire, first in the list, goes first; the unsent
+        // fill the row in the list's order. A count of an emoji KJB does not have changes nothing.
+        val rows = campReactionRows(mapOf("🎶" to 5, "🐷" to 3, "🔥" to 3, "🎸" to 1, "🦄" to 50))
+        assertEquals(listOf("🎶", "🔥", "🐷", "🎸", "❤️", "😂"), rows[0])
+        assertEquals(listOf(listOf("😮", "👏", "🤘", "🐖", "😡", "💃"), listOf("😭", "😢", "🤯", "🫶", "😴", "😎")), rows.drop(1))
     }
 
     @Test

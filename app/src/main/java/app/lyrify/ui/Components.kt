@@ -137,6 +137,7 @@ import coil3.fetch.Fetcher
 import coil3.fetch.ImageFetchResult
 import coil3.key.Keyer
 import coil3.memory.MemoryCache
+import coil3.serviceLoaderEnabled
 import coil3.request.ImageRequest
 import coil3.request.Options
 import coil3.request.crossfade
@@ -992,9 +993,12 @@ private const val BACKDROP_EXTRA = "kjb#backdrop"
  * The image loader of the whole app: song covers from MediaStore, cross-fading in. No network. The covers it keeps in
  * memory take at most [COVERS_IN_MEMORY] of the phone's ordinary heap for an app (its memory class): Coil's own share,
  * which its default takes of the large heap KJB asks for (the manifest's largeHeap), some 100 MB on most phones (PW1).
+ * Nothing joins its parts by Coil's service loader: coil-gif's AnimatedImageDecoder would play every GIF or animated
+ * WebP, a cover preview in Covers and tags too; only a Camp reaction's own request asks for it ([reactionArtRequest]).
  */
 fun songImageLoader(context: Context): ImageLoader =
     ImageLoader.Builder(context)
+        .serviceLoaderEnabled(false)
         .components {
             add(SongArtKeyer())
             add(SongArtFetcher.Factory())
