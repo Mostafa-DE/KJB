@@ -1,5 +1,8 @@
 package app.lyrify.player
 
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
 import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.session.MediaLibraryService
@@ -35,8 +38,13 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -55,6 +63,10 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.resume
 
 /**
  * Who paused a following phone's player, by Media3's [reason] for it ([PlaybackEngine.playWhenReady] gone false,
@@ -109,6 +121,50 @@ suspend fun campDipSeek(engine: CrossfadeEngine, index: Int, toMs: Long) {
 
 /** A dip looks this often whether the player plays again after its seek. */
 private const val DIP_LOOK_MS: Long = 10
+
+/**
+ * Where a live Camp's follower loop runs (mt1, ss1-spec 4): on [main]'s thread, the player's application thread, which
+ * every player call needs (Media3; PlayerCore and the session player are main-thread only too), but never behind the UI
+ * work queued there. Its waits run on [wake]'s thread, and each step woken goes to the front of [main]'s queue, ahead of
+ * an app switch's or a frame's tasks, in the order woken. Already on the main thread, it runs at once
+ * (Dispatchers.Main.immediate's way). A single long task the main thread is in still holds it: nothing else may touch
+ * the player meanwhile; the music itself plays on (ExoPlayer's own playback thread).
+ */
+@OptIn(InternalCoroutinesApi::class)
+internal class CampFront(private val main: Handler, private val wake: Handler) : CoroutineDispatcher(), Delay {
+    private val woken = ConcurrentLinkedQueue<Runnable>()
+    private val posted = AtomicBoolean()
+
+    /** Every step woken, in order: each post to the queue's front would go before the one posted just before it. */
+    private val run = Runnable {
+        posted.set(false)
+        while (true) (woken.poll() ?: break).run()
+    }
+
+    override fun isDispatchNeeded(context: CoroutineContext): Boolean = Looper.myLooper() != main.looper
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        woken += block
+        if (!posted.getAndSet(true)) main.postAtFrontOfQueue(run)
+    }
+
+    override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) {
+        // Resumed from [wake]'s thread: dispatched to the main thread's front.
+        val resume = Runnable { continuation.resume(Unit) }
+        wake.postDelayed(resume, timeMillis.coerceAtMost(MAX_WAIT_MS))
+        continuation.invokeOnCancellation { wake.removeCallbacks(resume) }
+    }
+
+    override fun invokeOnTimeout(timeMillis: Long, block: Runnable, context: CoroutineContext): DisposableHandle {
+        wake.postDelayed(block, timeMillis.coerceAtMost(MAX_WAIT_MS))
+        return DisposableHandle { wake.removeCallbacks(block) }
+    }
+
+    private companion object {
+        /** Handler's postDelayed overflows past this (kotlinx's HandlerContext caps it the same). */
+        const val MAX_WAIT_MS = Long.MAX_VALUE / 2
+    }
+}
 
 /** Who paused a following phone's player ([pausedBy]). */
 enum class PausedBy { CAMP, PHONE, USER }
@@ -185,7 +241,9 @@ class CampPart : ServicePart, CampPlayer {
         }
         // The live Camp's id: only its own queue keeps the Camp's order (Shuffle, Keep this mood).
         scope.launch { camp.view.map { view -> view.campId?.takeIf { view.phase in LIVE } }.distinctUntilChanged().collect { _liveCamp.value = it } }
-        scope.launch {
+        // The follower, woken off the main thread and stepping ahead of the UI work queued there (mt1).
+        val wake = HandlerThread("camp-wake").apply { start() }
+        scope.launch(CampFront(Handler.createAsync(service.mainLooper), Handler(wake.looper))) {
             camp.view.map { it.phase in LIVE }.distinctUntilChanged().collectLatest { on ->
                 _live.value = on
                 if (!on) {
@@ -314,6 +372,7 @@ class CampPart : ServicePart, CampPlayer {
             _liveCamp.value = null
             _speed.value = null
             _following.value = false
+            wake.quitSafely()
         }
     }
 

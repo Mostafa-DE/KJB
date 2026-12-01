@@ -1,5 +1,9 @@
 package app.lyrify.player
 
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import app.lyrify.audio.FadeRig
@@ -18,16 +22,78 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * A Camp in the player (player/CampPart.kt): the decisions its follower's loop makes about the player, and the host's side
  * of a tap on a song of the Camp queue (pk1, [CampPart.pick]): which of its queue's songs plays now, found among its next
  * songs as its Camp's state names them to the members ([CampPart.playing]). Made-up names only.
  */
+@RunWith(RobolectricTestRunner::class)
 class CampPartTest {
+    @Test
+    fun `a live Camp's step wakes off the main thread and runs ahead of the UI work queued there, on time`() {
+        // mt1 (ss1-spec 4): the follower's loop ran on Dispatchers.Main.immediate, so its wake and its seek waited behind
+        // whatever an app switch or a recomposition had queued on the main thread.
+        val wake = HandlerThread("camp-wake-test").apply { start() }
+        val scope = CoroutineScope(SupervisorJob() + CampFront(Handler.createAsync(Looper.getMainLooper()), Handler(wake.looper)))
+        val start = SystemClock.uptimeMillis()
+        val steps = mutableListOf<Long>()
+        var uiRan = 0
+        // The loop's shape: wait for the next step, or a wake, then step (here: note when).
+        scope.launch {
+            repeat(2) {
+                withTimeoutOrNull(CampFollower.STEP_MS) { awaitCancellation() }
+                steps += SystemClock.uptimeMillis() - start
+            }
+        }
+        // An app switch: three 300 ms tasks queued on the main thread before the step is due.
+        repeat(3) { Handler(Looper.getMainLooper()).post { uiRan++; ShadowSystemClock.advanceBy(Duration.ofMillis(300)) } }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(CampFollower.STEP_MS))
+        shadowOf(wake.looper).idle()
+        shadowOf(Looper.getMainLooper()).runOneTask()
+        assertEquals("the step ran first, at its time", listOf(CampFollower.STEP_MS), steps)
+        assertEquals(0, uiRan)
+        // The next step comes at the first moment the main thread is free again.
+        shadowOf(Looper.getMainLooper()).runOneTask()
+        shadowOf(Looper.getMainLooper()).runOneTask()
+        shadowOf(Looper.getMainLooper()).runOneTask()
+        assertEquals(3, uiRan)
+        shadowOf(wake.looper).idle()
+        shadowOf(Looper.getMainLooper()).runOneTask()
+        assertEquals(listOf(CampFollower.STEP_MS, CampFollower.STEP_MS + 900), steps)
+        scope.cancel()
+        wake.quitSafely()
+    }
+
+    @Test
+    fun `steps woken off the main thread run there before the UI work queued, in the order they were woken`() {
+        val wake = HandlerThread("camp-wake-test").apply { start() }
+        val front = CampFront(Handler.createAsync(Looper.getMainLooper()), Handler(wake.looper))
+        val ran = mutableListOf<String>()
+        Handler(Looper.getMainLooper()).post { ran += "ui" }
+        Thread {
+            front.dispatch(EmptyCoroutineContext) { ran += "first" }
+            front.dispatch(EmptyCoroutineContext) { ran += "second" }
+        }.apply { start() }.join()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("first", "second", "ui"), ran)
+        wake.quitSafely()
+    }
+
     @Test
     fun `only the user's own Pause steps a following phone out, the player's pause at a song's end goes on, another app's sound holds it`() {
         // Camp sync (cs1 item 2): KJB 4.3 took every pause it did not make itself for the user's, so a song's end, or
