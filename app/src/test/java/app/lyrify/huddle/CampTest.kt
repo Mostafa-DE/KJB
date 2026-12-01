@@ -191,14 +191,17 @@ class CampTest {
         assertEquals(CampStep(next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 1_500, 0, at(lanternCopy.path, 60_900), copies::get) { _, _ -> null })
         now = 1_100
         assertEquals(CampStep(next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 2_100, 0, at(lanternCopy.path, 61_000, buffering = true), copies::get) { _, _ -> null })
-        // It plays; a second on, 100 ms ahead: a little slower; 500 ms behind: a seek, with the in-song lead (the start's
-        // 1.1 s is a put-on's lead).
+        // It plays; a second on, 100 ms ahead: a little slower; 500 ms behind: faster at once, and a seek once a step half a
+        // second on still finds it so (cs1 item 5), with the in-song lead (the start's 1.1 s is a put-on's lead).
         follower.ready()
         now = 2_100
         assertEquals(CampStep(speed = 0.98f, next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 2_100, 0, at(lanternCopy.path, 62_200), copies::get) { _, _ -> null })
         assertEquals("the start took 1.1 s", seekLead(120, 1_100), follower.leadMs(CampSeek.PUT_ON))
         val lead = follower.leadMs(CampSeek.IN_SONG)
-        assertEquals(CampStep(seekTo = 63_100 + lead + CampFollower.DIP_OUT_MS, next = bellCopy, dip = true), follower.step(state(positionMs = 60_000), SERVER + 3_100, 0, at(lanternCopy.path, 62_600, speed = 0.98f), copies::get) { _, _ -> null })
+        now = 3_100
+        assertEquals(CampStep(speed = 1.04f, next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 3_100, 0, at(lanternCopy.path, 62_600, speed = 0.98f), copies::get) { _, _ -> null })
+        now = 3_600
+        assertEquals(CampStep(seekTo = 63_600 + lead + CampFollower.DIP_OUT_MS, next = bellCopy, dip = true), follower.step(state(positionMs = 60_000), SERVER + 3_600, 0, at(lanternCopy.path, 63_120, speed = 1.04f), copies::get) { _, _ -> null })
     }
 
     @Test
@@ -327,7 +330,8 @@ class CampTest {
 
     @Test
     fun `catch-up seeks that miss back off 1, 2 and 4 s from when the song plays, and after 3 in a song the member follows by speed`() {
-        // Audit issue 1: on a song still arriving each seek lands late, and KJB 4.2 sought again each second, for ever.
+        // Audit issue 1: on a song still arriving each seek lands late, and KJB 4.2 sought again each second, for ever. Each
+        // seek waits for a step half a second on that still finds the player off (cs1 item 5).
         var now = 0L
         val follower = CampFollower { now * 1_000_000 }
         val copies = mapOf("h-lantern" to lanternCopy)
@@ -336,36 +340,44 @@ class CampTest {
         now = 100
         follower.ready()
         now = 1_200
-        assertNotNull("1.2 s behind: a seek", step(1_200, 60_000).seekTo)
-        now = 1_500
+        assertNull("1.2 s behind: faster first", step(1_200, 60_000).seekTo)
+        now = 1_700
+        assertNotNull("still so half a second on: a seek", step(1_700, 60_500).seekTo)
+        now = 2_000
         follower.ready()
-        now = 2_400
-        assertNull("settling 1 s from when it played, not from the seek", step(2_400, 61_000).seekTo)
-        now = 2_600
-        assertNotNull("it missed: a second seek", step(2_600, 61_200).seekTo)
-        now = 2_700
+        now = 2_900
+        assertNull("settling 1 s from when it played, not from the seek", step(2_900, 61_200).seekTo)
+        now = 3_100
+        assertNull("it missed: faster first", step(3_100, 61_400).seekTo)
+        now = 3_700
+        assertNull("2 s now", step(3_700, 62_000).seekTo)
+        now = 4_100
+        assertNotNull("a second seek", step(4_100, 62_400).seekTo)
+        now = 4_300
         follower.ready()
-        now = 4_000
-        assertNull("2 s now", step(4_000, 62_000).seekTo)
-        now = 4_800
-        assertNotNull("it missed again: a third", step(4_800, 62_800).seekTo)
-        now = 4_900
-        follower.ready()
+        now = 6_400
+        assertNull("it missed again: faster first", step(6_400, 64_400).seekTo)
         now = 8_000
-        assertNull("4 s now", step(8_000, 65_000).seekTo)
-        now = 9_000
-        val speed = step(9_000, 67_000)
+        assertNull("4 s now", step(8_000, 66_000).seekTo)
+        now = 8_400
+        assertNotNull("a third", step(8_400, 66_400).seekTo)
+        now = 8_500
+        follower.ready()
+        now = 12_600
+        val speed = step(12_600, 70_600)
         assertNull("a third miss: no more seeks in this song", speed.seekTo)
         assertEquals("it catches up by speed", 1.04f, speed.speed)
         now = 15_000
         assertNull(step(15_000, 73_000).seekTo)
         // In step again for 20 s: seeks are back.
-        now = 16_000
-        step(16_000, 76_000)
-        now = 36_100
-        step(36_100, 96_100)
+        now = 16_600
+        step(16_600, 76_600)
+        now = 36_700
+        step(36_700, 96_700)
         now = 37_000
-        assertNotNull(step(37_000, 95_000).seekTo)
+        assertNull(step(37_000, 95_000).seekTo)
+        now = 37_500
+        assertNotNull(step(37_500, 95_500).seekTo)
     }
 
     @Test
@@ -381,9 +393,11 @@ class CampTest {
         assertEquals(seekLead(120, 500), follower.leadMs(CampSeek.PUT_ON))
         assertEquals(120L, follower.leadMs(CampSeek.IN_SONG))
         now = 2_000
-        assertNotNull(follower.step(state(positionMs = 60_000), SERVER + 2_000, 0, at(lanternCopy.path, 61_000), copies::get) { _, _ -> null }.seekTo)
+        assertNull("a step half a second on first (cs1 item 5)", follower.step(state(positionMs = 60_000), SERVER + 2_000, 0, at(lanternCopy.path, 61_000), copies::get) { _, _ -> null }.seekTo)
+        now = 2_500
+        assertNotNull(follower.step(state(positionMs = 60_000), SERVER + 2_500, 0, at(lanternCopy.path, 61_500), copies::get) { _, _ -> null }.seekTo)
         // It played 2 s later: a stall, not a seek's time.
-        now = 4_200
+        now = 4_700
         follower.ready()
         assertEquals(120L, follower.leadMs(CampSeek.IN_SONG))
         assertEquals(seekLead(120, 500), follower.leadMs(CampSeek.PUT_ON))
@@ -399,8 +413,10 @@ class CampTest {
         assertEquals(120L, arriving.leadMs(CampSeek.PUT_ON))
         assertEquals(120L, arriving.leadMs(CampSeek.IN_SONG))
         now = 4_500
-        val again = arriving.step(state(positionMs = 60_000), SERVER + 4_500, 0, at(stream.path, 62_000), streamed::get) { _, _ -> null }
-        assertTrue("its next seek lands with its own lead", again.seekTo!! >= 64_500 + arriving.leadMs(CampSeek.ARRIVING))
+        assertNull(arriving.step(state(positionMs = 60_000), SERVER + 4_500, 0, at(stream.path, 62_000), streamed::get) { _, _ -> null }.seekTo)
+        now = 5_000
+        val again = arriving.step(state(positionMs = 60_000), SERVER + 5_000, 0, at(stream.path, 62_500), streamed::get) { _, _ -> null }
+        assertTrue("its next seek lands with its own lead", again.seekTo!! >= 65_000 + arriving.leadMs(CampSeek.ARRIVING))
     }
 
     @Test
@@ -418,7 +434,9 @@ class CampTest {
         follower.ready()
         assertEquals(120L, follower.leadMs(CampSeek.PUT_ON))
         now = 31_100
-        assertNotNull("one seek then", follower.step(state(positionMs = 60_000), SERVER + 31_100, 0, at(lanternCopy.path, 60_200), copies::get) { _, _ -> null }.seekTo)
+        assertNull(follower.step(state(positionMs = 60_000), SERVER + 31_100, 0, at(lanternCopy.path, 60_200), copies::get) { _, _ -> null }.seekTo)
+        now = 31_600
+        assertNotNull("one seek then", follower.step(state(positionMs = 60_000), SERVER + 31_600, 0, at(lanternCopy.path, 60_700), copies::get) { _, _ -> null }.seekTo)
     }
 
     @Test
@@ -542,10 +560,12 @@ class CampTest {
         now = 100
         follower.ready()
         now = 1_200
-        val seek = follower.step(state(positionMs = 60_000), SERVER + 1_200, 0, at(lanternCopy.path, 60_000), copies::get) { _, _ -> null }
-        assertEquals(CampStep(seekTo = 61_200 + 120 + CampFollower.DIP_OUT_MS, dip = true), seek)
+        follower.step(state(positionMs = 60_000), SERVER + 1_200, 0, at(lanternCopy.path, 60_000), copies::get) { _, _ -> null }
+        now = 1_700
+        val seek = follower.step(state(positionMs = 60_000), SERVER + 1_700, 0, at(lanternCopy.path, 60_500), copies::get) { _, _ -> null }
+        assertEquals(CampStep(seekTo = 61_700 + 120 + CampFollower.DIP_OUT_MS, dip = true), seek)
         // The seek goes as the dip ends: its time to play counts from there.
-        now = 1_200 + CampFollower.DIP_OUT_MS + 200
+        now = 1_700 + CampFollower.DIP_OUT_MS + 200
         follower.ready()
         assertEquals(seekLead(120, 200), follower.leadMs(CampSeek.IN_SONG))
 
@@ -578,6 +598,45 @@ class CampTest {
         advanceTimeBy(CampFollower.DIP_OUT_MS + 2_000 + CampFollower.DIP_IN_MS + 50)
         runCurrent()
         assertEquals(1f, gains.last().second)
+    }
+
+    @Test
+    fun `a dip cut short by a song put on comes back up from where it was over 250 ms, never at once`() = runTest {
+        // cs1 item 5 (Claude R5): a put-on mid-dip set the gain to full at once on the song going out, then faded it.
+        val gains = mutableListOf<Float>()
+        launch { campRamp({ gains += it }, up = true, CampFollower.DIP_IN_MS, fromGain = 0.3f) }
+        runCurrent()
+        assertEquals(0.3f, gains.first(), 0.01f)
+        advanceTimeBy(CampFollower.DIP_IN_MS / 2)
+        runCurrent()
+        assertTrue("on its way: ${gains.last()}", gains.last() in 0.4f..0.95f)
+        advanceTimeBy(CampFollower.DIP_IN_MS)
+        runCurrent()
+        assertEquals(1f, gains.last())
+        assertTrue("up all the way", gains.zipWithNext().all { (a, b) -> b >= a })
+    }
+
+    @Test
+    fun `a slip over 400 ms is sought only once a step half a second on still finds it, a passing one left to speed`() {
+        // cs1 item 5: KJB 4.3 dipped and sought at the first step that found the player 400 ms off, though a slip (another
+        // app opening, an underrun) can be gone by the next.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy)
+        fun step(serverMs: Long, positionMs: Long) = follower.step(state(positionMs = 60_000), SERVER + serverMs, 0, at(lanternCopy.path, positionMs), copies::get) { _, _ -> null }
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        follower.ready()
+        now = 2_000
+        assertEquals("a slip: faster for now, no seek", CampStep(speed = 1.04f), step(2_000, 61_500))
+        now = 2_500
+        assertEquals("gone by the next step", CampStep(), step(2_500, 62_480))
+        now = 3_000
+        assertEquals(CampStep(speed = 1.04f), step(3_000, 62_500))
+        now = 3_200
+        assertEquals("a step woken sooner confirms nothing", CampStep(speed = 1.04f), step(3_200, 62_700))
+        now = 3_500
+        assertEquals(CampStep(seekTo = 63_500 + follower.leadMs(CampSeek.IN_SONG) + CampFollower.DIP_OUT_MS, dip = true), step(3_500, 63_000))
     }
 
     // The machines, on phones joined by a fake Huddle

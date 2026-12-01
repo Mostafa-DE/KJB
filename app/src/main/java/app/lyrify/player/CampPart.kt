@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.session.MediaLibraryService
 import app.lyrify.Lyrify
+import app.lyrify.audio.CrossfadeEngine
 import app.lyrify.audio.LiveEq
 import app.lyrify.backup.SongMatcher
 import app.lyrify.books.playsAsBook
@@ -26,6 +27,7 @@ import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.campCrossfadeMs
 import app.lyrify.huddle.campDip
+import app.lyrify.huddle.campRamp
 import app.lyrify.huddle.filler
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
@@ -90,6 +92,20 @@ fun campEnded(state: Int, playWhenReady: Boolean, pausedFor: Int, positionMs: Lo
  * as the library says, so every phone, 4.2's too, moves on to the next song where the host's player does (cs1 item 4).
  */
 fun campCard(song: Song, decodedMs: Long): CardSong = Messages.song(song).let { if (decodedMs > 0) it.copy(durationMs = decodedMs) else it }
+
+/**
+ * A catch-up seek to [toMs] of the song at [index] heard as a dip on [engine]'s Camp gain ([campDip]), back in once it plays
+ * after it (at once when the seek kept it playing). None once the player went on to another song meanwhile (cs1 item 5).
+ */
+suspend fun campDipSeek(engine: CrossfadeEngine, index: Int, toMs: Long) {
+    campDip({ engine.campGain = it }, { if (engine.index == index) engine.seek(index, toMs) }) {
+        delay(DIP_LOOK_MS)
+        while (!engine.isPlaying) delay(DIP_LOOK_MS)
+    }
+}
+
+/** A dip looks this often whether the player plays again after its seek. */
+private const val DIP_LOOK_MS: Long = 10
 
 /** Who paused a following phone's player ([pausedBy]). */
 enum class PausedBy { CAMP, PHONE, USER }
@@ -226,32 +242,36 @@ class CampPart : ServicePart, CampPlayer {
                                 // Another filler than the one that just ended.
                                 fillerFor(song, left, camp.view.value, except = at.path)
                             }
-                            if (step.play != null || step.seekTo != null) {
-                                dip?.cancel()
-                                engine.campGain = 1f
-                            }
+                            // A dip under way ends with the next move, a pause or a step out (cs1 item 5).
+                            if (step.play != null || step.seekTo != null || !step.playing) dip?.cancel()
                             when {
                                 step.play != null -> {
+                                    // Cut short mid-dip, the gain comes back up as the song comes in over its fade, never
+                                    // at once on the song going out.
+                                    if (step.playing && engine.campGain < 1f) dip = launch { campRamp({ engine.campGain = it }, up = true, CampFollower.DIP_IN_MS, engine.campGain) }
                                     // The Camp's song in over the music that played on for it (C), else over the short fade.
                                     if (step.crossfade) engine.fadeNextChange(campCrossfadeMs(settings.value.audio.crossfadeSeconds))
                                     // With the Camp's next song after it in the same change: a change of its own after the
                                     // switch would take the player's place back to the song it is leaving.
                                     core.switch { book -> book.playAlong(step.play, step.seekTo ?: 0, source, core.now()).let { it.copy(book = it.book.campNext(it.book.currentId!!, step.next) ?: it.book) } }
                                 }
-                                // Back in once the player plays after its seek (at once when the seek kept it playing).
-                                step.seekTo != null && step.dip -> dip = launch {
-                                    campDip({ engine.campGain = it }, { engine.seek(engine.index, step.seekTo) }) {
-                                        delay(DIP_LOOK_MS)
-                                        while (!engine.isPlaying) delay(DIP_LOOK_MS)
-                                    }
+                                step.seekTo != null && step.dip -> {
+                                    engine.campGain = 1f
+                                    val index = engine.index
+                                    dip = launch { campDipSeek(engine, index, step.seekTo) }
                                 }
-                                step.seekTo != null -> engine.seek(engine.index, step.seekTo)
+                                step.seekTo != null -> {
+                                    engine.campGain = 1f
+                                    engine.seek(engine.index, step.seekTo)
+                                }
                             }
                             // The Camp's next song right after the song playing, and no other ([QueueBook.campNext]).
                             if (step.play == null) {
                                 core.book.value.let { book -> book.current?.takeIf { it.from(source) && book.campNext(it.id, step.next) != null } }?.let { ours -> core.change { book -> book.campNext(ours.id, step.next) ?: book } }
                             }
                             campPlay(step, engine.playWhenReady, onQueueSong = core.book.value.current?.current?.uid == engine.loaded.getOrNull(engine.index))?.let(engine::setPlayWhenReady)
+                            // Paused, a dip cut short is back to full, silent.
+                            if (!step.playing) engine.campGain = 1f
                             wanted = engine.playWhenReady
                             held = !step.playing
                             step.wakeMs?.let { wakeMs = minOf(wakeMs, it) }
@@ -261,6 +281,8 @@ class CampPart : ServicePart, CampPlayer {
                             _following.value = true
                         } else {
                             engine.setPauseAtEndOfItems(false)
+                            dip?.cancel()
+                            engine.campGain = 1f
                             held = false
                             camp.filling(false)
                             // The host plays its own queue at 1; one away plays at their own speeds.
@@ -398,9 +420,6 @@ class CampPart : ServicePart, CampPlayer {
 
     companion object {
         private val LIVE = setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT, CampPhase.HOSTING)
-
-        /** A dip looks this often whether the player plays again after its seek. */
-        private const val DIP_LOOK_MS: Long = 10
 
         private val _live = MutableStateFlow(false)
 

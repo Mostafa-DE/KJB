@@ -215,6 +215,9 @@ class CampFollower(private val ticks: () -> Long) {
     private var checking = false
     private var calmSince: Long? = null
 
+    /** When (ms) a step first found the player over [SEEK_OVER_MS] off since the last move: sought only once still so [STEP_MS] on (cs1 item 5). */
+    private var slipAt: Long? = null
+
     /** The Camp's song (by hash) other music plays on for while it is not here, or cannot play at the live place yet. */
     private var fillingFor: String? = null
 
@@ -275,6 +278,7 @@ class CampFollower(private val ticks: () -> Long) {
             checking = false
             calmSince = null
             putOn = null
+            slipAt = null
         }
         val done = leaving.firstOrNull()?.takeIf { place.positionMs >= DONE_AFTER_MS }?.also { leaving -= it }
         val copy = copyOf(place.hash)
@@ -357,7 +361,14 @@ class CampFollower(private val ticks: () -> Long) {
         val drift = drift(d, at.speed, aim, leadMs(kind))
         // Seeks that keep missing (a song arriving about as fast as it plays): the member catches up by speed instead.
         if (drift.seekTo != null && misses >= MISSES_MAX) return CampStep(speed = if (d > 0) 1f - FAST_STEP else 1f + FAST_STEP, next = next, done = done)
-        if (drift.seekTo == null) return CampStep(speed = drift.speed, next = next, done = done)
+        if (drift.seekTo == null) {
+            slipAt = null
+            return CampStep(speed = drift.speed, next = next, done = done)
+        }
+        // Over [SEEK_OVER_MS] off: a seek only once a step [STEP_MS] on, from a fresh read, still finds it so; a passing slip
+        // (another app opening, an underrun) is gone by then, and meanwhile the player catches up by speed.
+        val since = slipAt ?: now.also { slipAt = it }
+        if (now - since < STEP_MS) return CampStep(speed = if (d > 0) 1f - FAST_STEP else 1f + FAST_STEP, next = next, done = done)
         // A dip ([campDip]): the seek goes once the music faded out, that much further on.
         sought(kind, dip = true)
         checking = true
@@ -368,6 +379,7 @@ class CampFollower(private val ticks: () -> Long) {
     private fun sought(kind: CampSeek, dip: Boolean = false) {
         seekAt = nowMs() + if (dip) DIP_OUT_MS else 0
         measuring = kind
+        slipAt = null
     }
 
     private fun nowMs(): Long = ticks() / 1_000_000
@@ -405,24 +417,30 @@ class CampFollower(private val ticks: () -> Long) {
 fun campCrossfadeMs(crossfadeSeconds: Int): Long = (if (crossfadeSeconds > 0) crossfadeSeconds * 1_000L else CAMP_CROSSFADE_MS).coerceAtMost(CAMP_CROSSFADE_MAX_MS)
 
 /**
+ * The Camp's [gain] moving [up] to full or down to silence over [lengthMs] from [fromGain], on the equal-power curve
+ * ([Ramp]), a step every [DIP_FRAME_MS]: a dip's two halves ([campDip]), and a dip cut short by a song put on coming back
+ * up as that song's fade comes in (player/CampPart.kt).
+ */
+suspend fun campRamp(gain: (Float) -> Unit, up: Boolean, lengthMs: Long, fromGain: Float = if (up) 0f else 1f) {
+    var ramp = Ramp(up, lengthMs, fromGain)
+    while (!ramp.done) {
+        gain(ramp.gain)
+        delay(DIP_FRAME_MS)
+        ramp = ramp.played(DIP_FRAME_MS)
+    }
+    gain(ramp.gain)
+}
+
+/**
  * A catch-up seek heard as a dip, not a jump ([CampStep.dip]; the owner's "natural, smooth"): the Camp's [gain] down to
  * silence over [CampFollower.DIP_OUT_MS], the [move] (the seek), then back up over [CampFollower.DIP_IN_MS] once the
  * player [played] after it, or after [DIP_WAIT_MS] anyway. On the equal-power curve ([Ramp]), a step every [DIP_FRAME_MS].
  */
 suspend fun campDip(gain: (Float) -> Unit, move: () -> Unit, played: suspend () -> Unit) {
-    suspend fun ramp(up: Boolean, lengthMs: Long) {
-        var ramp = Ramp(up, lengthMs)
-        while (!ramp.done) {
-            gain(ramp.gain)
-            delay(DIP_FRAME_MS)
-            ramp = ramp.played(DIP_FRAME_MS)
-        }
-        gain(ramp.gain)
-    }
-    ramp(up = false, CampFollower.DIP_OUT_MS)
+    campRamp(gain, up = false, CampFollower.DIP_OUT_MS)
     move()
     withTimeoutOrNull(DIP_WAIT_MS) { played() }
-    ramp(up = true, CampFollower.DIP_IN_MS)
+    campRamp(gain, up = true, CampFollower.DIP_IN_MS)
 }
 
 // The machines (spec 2.1, Amendments 1 and 2)

@@ -2,6 +2,8 @@ package app.lyrify.player
 
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import app.lyrify.audio.FadeRig
+import app.lyrify.huddle.CampFollower
 import app.lyrify.huddle.CampStep
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
@@ -12,6 +14,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
 import org.junit.Test
 
 /** A Camp in the player (player/CampPart.kt): the decisions its follower's loop makes about the player. */
@@ -75,5 +79,24 @@ class CampPartTest {
         assertEquals("Paper Lantern", campCard(tagged, decodedMs = 201_000).title)
         assertEquals(203_000L, campCard(tagged, decodedMs = C.TIME_UNSET).durationMs)
         assertEquals(203_000L, campCard(tagged, decodedMs = 0).durationMs)
+    }
+
+    @Test
+    fun `a catch-up seek's dip seeks nothing once the player went on to another song in its fade out, and seeks in the same song`() = runTest {
+        // cs1 item 5 (Claude R5): the dip's seek went to the old song's place in whatever song played by then.
+        val rig = FadeRig(this, crossfadeSeconds = 0)
+        rig.run(10_000)
+        val first = launch { campDipSeek(rig.engine, 0, 30_000) }
+        rig.run(50)
+        rig.engine.seek(1, 5_000)
+        rig.run(CampFollower.DIP_OUT_MS + 300)
+        assertEquals(1, rig.engine.index)
+        assertTrue("no seek to the old song's place: ${rig.engine.positionMs}", rig.engine.positionMs < 30_000)
+        rig.run(CampFollower.DIP_IN_MS + 2_000)
+        assertTrue(first.isCompleted)
+        assertEquals(1f, rig.engine.campGain)
+        launch { campDipSeek(rig.engine, 1, 40_000) }
+        rig.run(CampFollower.DIP_OUT_MS + 50)
+        assertTrue(rig.engine.positionMs >= 40_000)
     }
 }
