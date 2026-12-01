@@ -1022,7 +1022,8 @@ class Camp(
             if (pausedAll) player?.control(CampAction.PAUSE, null)
         }
         told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.REJOIN) } }
-        changed()
+        // The player goes to the timeline's place, no place of its own: while it waits for that place's data, the timeline.
+        changed(player = false)
     }
 
     /** A member asks the host to skip the song playing. False when it could not (not in a Camp, or not sent). */
@@ -1179,7 +1180,8 @@ class Camp(
             _view.value.ownQueue && _view.value.away == null
         }
         if (own) player?.control(CampAction.PAUSE, null)
-        changed()
+        // Stopped where it is, no move: while the player waits for its song's data, at the timeline's place.
+        changed(player = false)
     }
 
     /** "Resume for everyone": the timeline starts again from its place, now. */
@@ -1191,7 +1193,7 @@ class Camp(
             _view.value.ownQueue && _view.value.away == null
         }
         if (own) player?.control(CampAction.PLAY, null)
-        changed()
+        changed(player = false)
     }
 
     /** The player paused, not for the Camp: a personal Pause ([stepOut]). One the Camp made (paused for everyone) is none. */
@@ -1215,9 +1217,9 @@ class Camp(
     }
 
     /**
-     * The host's player moved (another song, a seek, the queue changed), or ([player] false) only its members or rules did:
-     * its state goes within [COALESCE_MS]; a change while one is on its way (its player still read) goes in another right
-     * after it.
+     * The host's player moved (another song, a seek, the queue changed), or ([player] false) only its members, its rules,
+     * or whether it plays: its state goes within [COALESCE_MS]; a change while one is on its way (its player still read)
+     * goes in another right after it.
      */
     suspend fun changed(player: Boolean = true) {
         lock.withLock {
