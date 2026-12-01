@@ -67,6 +67,8 @@ class FakeSlot(
         private set
     var gapless: Boolean = true
         private set
+    var wakeMode: Int = C.WAKE_MODE_LOCAL
+        private set
 
     var handed: Long = 0
         private set
@@ -299,6 +301,11 @@ class FakeSlot(
     override fun setAudioSessionId(id: Int) {
         calls += "session $id"
         sessionId = id
+    }
+
+    override fun setWakeMode(mode: Int) {
+        calls += "wake $mode"
+        wakeMode = mode
     }
 
     override fun addListener(listener: EngineListener) {

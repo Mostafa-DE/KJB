@@ -1,5 +1,6 @@
 package app.lyrify.audio
 
+import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -135,6 +136,25 @@ class CrossfadeEngineTest {
         rig.engine.handFadeMs = 0
         rig.engine.seek(3, 0)
         assertEquals(listOf(coming), rig.live)
+    }
+
+    @Test
+    fun `while a Camp is live every player holds the Wi-Fi awake too, each one coming in by hand as well, and lets it go after`() = runTest {
+        // cs1 item 9: with the screen off a Camp's player held only the CPU awake, and the Wi-Fi slept under the Camp's
+        // states and clock samples.
+        val rig = FadeRig(this, crossfadeSeconds = 0)
+        rig.engine.handFadeMs = SHORT_FADE_MS
+        rig.engine.setWakeMode(C.WAKE_MODE_NETWORK)
+        rig.run(10_000)
+        assertEquals(C.WAKE_MODE_NETWORK, rig.made(0).wakeMode)
+        rig.engine.seek(1, 0)
+        val (_, coming) = rig.two(rig.live)
+        assertEquals(C.WAKE_MODE_NETWORK, coming.wakeMode)
+        rig.run(FakeSlot.BUFFER_MS + SHORT_FADE_MS + 50)
+        rig.engine.setWakeMode(C.WAKE_MODE_LOCAL)
+        assertEquals(C.WAKE_MODE_LOCAL, coming.wakeMode)
+        rig.engine.seek(2, 0)
+        assertEquals(C.WAKE_MODE_LOCAL, rig.two(rig.live).second.wakeMode)
     }
 
     @Test

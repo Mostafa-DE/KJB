@@ -315,6 +315,8 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
         player.audioSessionId = id
     }
 
+    override fun setWakeMode(mode: Int) = player.setWakeMode(mode)
+
     override fun addListener(listener: EngineListener) {
         listeners += listener
     }

@@ -249,11 +249,13 @@ class PlaybackService : MediaLibraryService() {
                 .collect { engine.setRepeat(it); player.changed() }
         }
         // A live Camp plays without Crossfade (CampPart), each change by hand to another song (Next, Previous, a song
-        // picked, the Camp's own song put on) over the short fade.
+        // picked, the Camp's own song put on) over the short fade, and holds the Wi-Fi awake with the screen off: its
+        // states and clock samples keep coming.
         scope.launch {
             combine(settings, CampPart.live) { now, camp -> now to camp }.collect { (now, camp) ->
                 engine.setCrossfade(if (camp) 0 else now.audio.crossfadeSeconds)
                 engine.handFadeMs = if (camp) SHORT_FADE_MS else 0
+                engine.setWakeMode(if (camp) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
                 engine.setGapless(now.advanced.gaplessPlayback)
                 player.changed()
             }

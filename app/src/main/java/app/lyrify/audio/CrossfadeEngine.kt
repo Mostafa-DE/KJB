@@ -199,6 +199,9 @@ interface FadeSlot : PlaybackEngine {
 
     /** Plays in audio session [id], shared by both players, so what the phone binds to the session follows the music. */
     fun setAudioSessionId(id: Int)
+
+    /** What it holds awake while it plays: the CPU ([C.WAKE_MODE_LOCAL]), or the Wi-Fi too ([C.WAKE_MODE_NETWORK]). */
+    fun setWakeMode(mode: Int)
 }
 
 /** What the engine asks the app before a fade. Main thread, quick, no I/O. */
@@ -437,6 +440,19 @@ class CrossfadeEngine(
 
     /** Each song pauses at its end ([setPauseAtEndOfItems]). */
     private var pauseAtEnd: Boolean = false
+
+    /** What the players hold awake while they play ([setWakeMode]). */
+    private var wakeMode: Int = C.WAKE_MODE_LOCAL
+
+    /**
+     * What the players hold awake while they play ([FadeSlot.setWakeMode]): the Wi-Fi too while a Camp is live, so its
+     * states and clock keep coming with the screen off (PlaybackService; cs1 item 9).
+     */
+    fun setWakeMode(mode: Int) {
+        if (mode == wakeMode) return
+        wakeMode = mode
+        listOfNotNull(active, standby, tail).forEach { it.setWakeMode(mode) }
+    }
 
     /**
      * Each song pauses at its end instead of going on to the next (a live Camp's follower puts each song on itself,
@@ -987,13 +1003,14 @@ class CrossfadeEngine(
         if (at >= 0) active.seek(at, positionMs) else loadAt(active, index, positionMs)
     }
 
-    /** A second player set up as the first: its audio session, the engine's focus, no offload, the same settings. */
+    /** A second player set up as the first: its audio session, the engine's focus, no offload, the same settings (what it holds awake too). */
     private fun makeSlot(parameters: PlaybackParameters): FadeSlot {
         val slot = newSlot()
         active.audioSessionId.takeIf { it != C.AUDIO_SESSION_ID_UNSET }?.let(slot::setAudioSessionId)
         slot.setFocusHandled(false)
         slot.setOffload(false)
         slot.setGapless(gapless)
+        slot.setWakeMode(wakeMode)
         slot.setRepeat(slotRepeat)
         slot.setPlaybackParameters(parameters)
         slot.volume = 0f
