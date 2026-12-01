@@ -496,6 +496,27 @@ fun campControls(state: Message.CampState?, self: String?): Boolean =
     state?.control == CampControl.EVERYONE || self != null && state?.members.orEmpty().any { it.self == self && it.controls }
 
 /**
+ * Whether a tap on a song of [view]'s Camp queue plays it now for everyone (pk1): the host's; a member's who controls
+ * ([campControls]) while its host is on 4.3 ([huddle]'s friend at [Messages.LYRICS_LEVEL]), as a KJB before cannot open a
+ * PICK and would hold back what comes after it.
+ */
+fun campQueueTaps(view: CampView, huddle: HuddleState): Boolean = when (view.phase) {
+    CampPhase.HOSTING -> true
+    CampPhase.LISTENING, CampPhase.STEPPED_OUT -> campControls(view.state, huddle.self) && huddle.friends.any { it.id == view.hostId && it.level >= Messages.LYRICS_LEVEL }
+    else -> false
+}
+
+/** This state with the song [at] of its next songs playing from its start, the ones before it passed over; null without one. */
+private fun Message.CampState.playingNext(at: Int): Message.CampState? =
+    next.getOrNull(at)?.let { copy(song = it.song, hash = it.hash, by = it.by, favourite = it.favourite, fileId = null, positionMs = 0, next = next.drop(at + 1)) }
+
+/**
+ * Where the one of these songs of [hash] with [nth] more of it after it is among them (0 the last; counted from the end, as
+ * the songs before go as they play); null for none.
+ */
+private fun List<CampSong>.nth(hash: String, nth: Int): Int? = withIndex().filter { it.value.hash == hash }.asReversed().getOrNull(nth)?.index
+
+/**
  * What a host's player plays now, as its Camp's state tells it: the song and its hash, its place, and the next songs;
  * [readMs], when its place was read, on the phone's clock since boot (the Camp's [Camp.serverNow] runs on it), null when
  * not known; [buffering], its player waits for the song's data (a song still arriving); the song a [favourite] of this
@@ -541,6 +562,9 @@ interface CampPlayer {
 
     /** The host's player moves [ahead] songs on in its queue, to [positionMs]: back with its Camp after its own Pause. */
     fun jump(ahead: Int, positionMs: Long)
+
+    /** The host's queue plays now its next song of [hash] with [nth] more of it after it, as a tap on its row does (pk1). */
+    fun pick(hash: String, nth: Int)
 }
 
 /**
@@ -605,6 +629,8 @@ interface CampFiles {
  * - Reactions (4.3, rx1, [react]): each floats on its own phone at once; a member's go to the host, at level 3 only
  *   ([Message.CampReact]), and the host's states carry everyone's to the members at level 3, never to one on 4.2. Never
  *   kept: shown only on a Camp screen open then ([reactions]).
+ * - A tap on a song of the Camp queue plays it now for everyone (4.3, pk1, [pick]): a member who controls asks a host at
+ *   level 3 (PICK) and hears it at once, as with its other controls ([guess]).
  *
  * Logs name steps and counts only, never a name, a song, an id or a hash. One change at a time ([lock]); sends go outside it.
  */
@@ -693,6 +719,9 @@ class Camp(
     private var real: Message.CampState? = null
     private var guessedAt = 0L
     private var guessing: Job? = null
+
+    /** When (ms) this phone last played a song of the Camp queue now ([pick]). */
+    private var pickedAt = Long.MIN_VALUE / 2
 
     /** The host's state when it went away: its player's song is its first. */
     private var awayFrom: Message.CampState? = null
@@ -1091,6 +1120,22 @@ class Camp(
     }
 
     /**
+     * A tap on a song of the Camp queue (pk1, [campQueueTaps]): its next song of [hash] with [nth] more of it after it (the
+     * same song may come twice) plays now, for everyone. The host's plays at once ([picked]); a member's goes to the host
+     * and shows (and plays) at once as the host will make it ([guess]). False when it cannot, was not sent, or within
+     * [PICK_GAP_MS] of the last one that went: a double tap's second would find another copy of a song queued twice.
+     */
+    suspend fun pick(hash: String, nth: Int): Boolean {
+        val v = _view.value
+        if (!campQueueTaps(v, link.huddle())) return false
+        val last = lock.withLock { pickedAt.takeIf { nowMs() - it >= PICK_GAP_MS }?.also { pickedAt = nowMs() } } ?: return false
+        val done = if (v.phase == CampPhase.HOSTING) picked(hash, nth) else ask(v, { now -> now.next.nth(hash, nth)?.let { now.playingNext(it) } }) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.PICK, hash = hash, nth = nth) }
+        // None went: a tap again goes at once.
+        if (!done) lock.withLock { pickedAt = last }
+        return done
+    }
+
+    /**
      * A control on the Camp's player: the host's own, at once; a member's goes to the host while it may control
      * ([campControls]), and shows (and plays) at once as the host will make it ([guess]).
      */
@@ -1098,34 +1143,45 @@ class Camp(
         val v = _view.value
         if (v.phase == CampPhase.HOSTING) return apply(action, positionMs)
         if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT || !campControls(v.state, link.huddle().self)) return
-        val host = v.hostId ?: return
-        val guessed = guess(action, positionMs)
-        val answer = link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.CONTROL, action = action, positionMs = positionMs) }
-        // Not sent: this guess (never a newer one) goes.
-        if (answer != PostAnswer.POSTED && answer != PostAnswer.WAKE_GONE && guessed != null) lock.withLock { if (guessedAt == guessed) rollBack() }
+        // A Previous within a song's first [PREVIOUS_RESTARTS_MS] goes to a song this phone does not know: none to show.
+        ask(v, { now ->
+            when (action) {
+                CampAction.PLAY -> now.copy(playing = true)
+                CampAction.PAUSE -> now.copy(playing = false)
+                CampAction.NEXT -> now.playingNext(0)
+                CampAction.PREVIOUS -> now.takeIf { it.positionMs > PREVIOUS_RESTARTS_MS }?.copy(positionMs = 0)
+                CampAction.SEEK -> positionMs?.let { now.copy(positionMs = it) }
+            }
+        }) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.CONTROL, action = action, positionMs = positionMs) }
     }
 
     /**
-     * The Camp's view shows a member's [action] at once (4.3, E): the timeline as the host will make it, keeping the host's
-     * seq so its next state is taken. A Previous within a song's first [PREVIOUS_RESTARTS_MS] goes to a song this phone does
-     * not know: none then, and a guess showing goes. The next real state the host sent after it ([heard]) takes over; none
-     * in [GUESS_MS] (refused or lost), the real one shows again, through the usual short fade. When it was made (server's
-     * clock), null for none.
+     * A member's control or pick ([make]) goes to the host of [v], shown at once as [change] makes the timeline now
+     * ([guess]); not sent, this guess (never a newer one) goes. False when it was not sent.
      */
-    private suspend fun guess(action: CampAction, positionMs: Long?): Long? = lock.withLock {
+    private suspend fun ask(v: CampView, change: (Message.CampState) -> Message.CampState?, make: (id: String, at: Long) -> Message): Boolean {
+        val host = v.hostId ?: return false
+        val guessed = guess(change)
+        val answer = link.post(host, make = make)
+        val sent = answer == PostAnswer.POSTED || answer == PostAnswer.WAKE_GONE
+        if (!sent && guessed != null) lock.withLock { if (guessedAt == guessed) rollBack() }
+        return sent
+    }
+
+    /**
+     * The Camp's view shows a member's control or pick at once (4.3, E; pk1): the timeline as the host will make it
+     * ([change] of it now), keeping the host's seq so its next state is taken. One it cannot show (none from [change]): a
+     * guess showing goes. The next real state the host sent after it ([heard]) takes over; none in [GUESS_MS] (refused or
+     * lost), the real one shows again, through the usual short fade. When it was made (server's clock), null for none.
+     */
+    private suspend fun guess(change: (Message.CampState) -> Message.CampState?): Long? = lock.withLock {
         val v = _view.value
         // Hosting now (a hand-over came first), or out of the Camp: nothing to guess.
         if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return@withLock null
         val shown = v.state ?: return@withLock null
         val serverNow = serverNow() ?: return@withLock null
         val now = shown.rebased(serverNow).takeIf { it.song != null } ?: return@withLock null
-        val guess = when (action) {
-            CampAction.PLAY -> now.copy(playing = true)
-            CampAction.PAUSE -> now.copy(playing = false)
-            CampAction.NEXT -> now.next.firstOrNull()?.let { now.copy(song = it.song, hash = it.hash, by = it.by, favourite = it.favourite, fileId = null, positionMs = 0, next = now.next.drop(1)) }
-            CampAction.PREVIOUS -> now.takeIf { it.positionMs > PREVIOUS_RESTARTS_MS }?.copy(positionMs = 0)
-            CampAction.SEEK -> positionMs?.let { now.copy(positionMs = it) }
-        }
+        val guess = change(now)
         if (guess == null) {
             rollBack()
             return@withLock null
@@ -1480,6 +1536,7 @@ class Camp(
             CampSignalType.ADD -> if (rules.membersAdd || campControls(_view.value.state, friend.self)) added(friend, CampSong(signal.song ?: return, signal.hash ?: return, friend.self, signal.favourite), member!!.name)
             CampSignalType.NEED -> if (rules.autoSend) sendFile(friend.id, signal.hash ?: return)
             CampSignalType.CONTROL -> if (campControls(_view.value.state, friend.self)) apply(signal.action ?: return, signal.positionMs)
+            CampSignalType.PICK -> if (campControls(_view.value.state, friend.self)) picked(signal.hash ?: return, signal.nth ?: return)
             else -> Unit
         }
     }
@@ -1497,12 +1554,28 @@ class Camp(
         }
         timeline { state ->
             when (action) {
-                CampAction.NEXT -> state.next.firstOrNull()?.let { state.copy(song = it.song, hash = it.hash, by = it.by, favourite = it.favourite, fileId = null, positionMs = 0, next = state.next.drop(1)) }
-                    ?: state.copy(song = null, hash = null, fileId = null, positionMs = 0)
+                CampAction.NEXT -> state.playingNext(0) ?: state.copy(song = null, hash = null, fileId = null, positionMs = 0)
                 CampAction.PREVIOUS -> state.copy(positionMs = 0)
                 else -> state.copy(positionMs = positionMs ?: state.positionMs)
             }
         }
+    }
+
+    /**
+     * The host plays now its Camp's next song of [hash] with [nth] more of it after it (a member's PICK, or its own tap on a
+     * handed-over timeline): its own queue's player plays it, as a tap on its row does, else the timeline moves to it. False
+     * when the Camp has no such song next (a member's queue out of date): nothing changes.
+     */
+    private suspend fun picked(hash: String, nth: Int): Boolean {
+        val now = lock.withLock { _view.value.state?.let { state -> serverNow()?.let(state::rebased) } } ?: return false
+        if (now.next.nth(hash, nth) == null) return false
+        if (ownLeads()) {
+            player?.pick(hash, nth)
+            changed()
+        } else {
+            timeline { state -> state.next.nth(hash, nth)?.let { state.playingNext(it) } ?: state }
+        }
+        return true
     }
 
     /**
@@ -1910,6 +1983,9 @@ class Camp(
         private const val GUESS_ANSWER_MS: Long = 1_000
         private const val GUESS_NEAR_MS: Long = 2_000
         private const val PREVIOUS_RESTARTS_MS: Long = 3_000
+
+        /** A tap on a song of the Camp queue this soon after the last is a double tap's second ([pick]). */
+        private const val PICK_GAP_MS: Long = 1_000
 
         /** A state goes this long after the change that started it, with the changes since. */
         const val COALESCE_MS: Long = 150

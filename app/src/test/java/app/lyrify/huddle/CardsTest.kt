@@ -836,6 +836,23 @@ class CardsTest {
         assertEquals(listOf(CampMember("Juniper", CampMemberState.LISTENING, controls = true)), older.members)
     }
 
+    @Test
+    fun `a member's pick goes with the song's hash and how many of it come after it, and one missing either, or out of the queue's reach, does not open (pk1)`() {
+        val hash = "audio-mp3:" + "a1".repeat(32)
+        for (nth in listOf(0, 1, Messages.CAMP_NEXT_MAX - 1)) {
+            val pick = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.PICK, hash = hash, nth = nth)
+            assertEquals(pick, Messages.decode(Messages.encode(pick)))
+        }
+        val head = """{"v":1,"i":"m1","t":1,"k":"signal","q":"""
+        assertNull("no hash", Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"pick","n":0}}""")))
+        assertNull("not a hash", Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"pick","h":"tin roof","n":0}}""")))
+        assertNull("no copy", Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"pick","h":"$hash"}}""")))
+        assertNull("before the first", Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"pick","h":"$hash","n":-1}}""")))
+        assertNull("past the next songs a state carries", Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"pick","h":"$hash","n":${Messages.CAMP_NEXT_MAX}}}""")))
+        assertNull("not a number", Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"pick","h":"$hash","n":"one"}}""")))
+        assertNull("of no Camp", Messages.decode(boxed(head + """{"y":"pick","h":"$hash","n":0}}""")))
+    }
+
     // A song file's synced lyrics (4.3). Made-up lines only.
 
     private val lrc = "[00:10.00]Paper boats at dawn\n[00:20.5]Harbour lights below\n[00:31.25]Rowing home again\n"

@@ -286,6 +286,19 @@ class CampPart : ServicePart, CampPlayer {
         }
     }
 
+    override fun pick(hash: String, nth: Int) {
+        scope?.launch {
+            val lib = ready() ?: return@launch
+            val queue = core.book.value.current ?: return@launch
+            // Its next songs as the Camp's state names them ([playing]): the music after the song playing, the first ones.
+            val next = queue.items.drop(queue.index + 1).mapNotNull { item -> lib.song(item.song.path)?.takeIf(::music)?.let { item to it } }.take(Messages.CAMP_NEXT_MAX)
+            val uid = next.filter { (_, song) -> hashOf(song) == hash }.asReversed().getOrNull(nth)?.first?.uid ?: return@launch
+            // Found by its uid in the queue as it is once the hashes are read, as the host's own tap on its row finds it.
+            val at = core.book.value.current?.takeIf { it.id == queue.id }?.items?.indexOfFirst { it.uid == uid }?.takeIf { it >= 0 } ?: return@launch
+            PlayerGraph.connection(service).jump(queue.id, at)
+        }
+    }
+
     /**
      * A filler for a Camp's [song] not here yet, [left] ms of it to go: of this phone's music, near the Camp's genres;
      * never the song at [except] (the filler that just ended).
