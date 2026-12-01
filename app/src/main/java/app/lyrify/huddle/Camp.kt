@@ -641,6 +641,9 @@ class Camp(
     /** When (ms) a member last heard its host, or joined; when a host last sent its state. */
     private var lastHeard = 0L
     private var joinedAt = 0L
+
+    /** How long this join waits for its state: longer for an Ask to join Camp's host to let it in (cm1), as its invite was. */
+    private var joinWait = JOIN_WAIT_MS
     private var lastSent = 0L
     private var startedAt = 0L
 
@@ -718,32 +721,39 @@ class Camp(
     suspend fun changeRules(settings: CampSettings) {
         val able = link.huddle().friends.filter { it.level >= Messages.FILE_LEVEL }.map { it.id }
         // Who can join changed (cm1): Invite only takes the open invites back; open, every friend not in it is invited
-        // (again, with the new way in), the ones new to it with a wake-up.
+        // (again, with the new way in), the ones new to it with a wake-up; Free to join lets in those asking.
+        var join = settings.join
         var closed = emptySet<String>()
         var opening = emptyList<String>()
+        var new = emptySet<String>()
+        var asking = emptyList<String>()
         val v = lock.withLock {
             val v = _view.value
             if (v.phase != CampPhase.HOSTING) return
             val was = rules.join
-            rules = settings
-            _view.update { it.copy(state = it.state?.copy(control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend, membersKeep = settings.membersKeep, join = settings.join)) }
-            if (settings.join != was && settings.join == CampJoin.INVITE) {
+            // An open Camp's invite carries its song: with none playing (a book), who can join stays as it was.
+            if (join != CampJoin.INVITE && v.state?.song == null) join = was
+            rules = settings.copy(join = join)
+            _view.update { it.copy(state = it.state?.copy(control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend, membersKeep = settings.membersKeep, join = join)) }
+            if (join != was && join == CampJoin.INVITE) {
                 closed = opened - invited
                 opened = emptySet()
                 knockUntil.clear()
                 _view.update { it.copy(knocks = emptyList()) }
-            } else if (settings.join != was) {
+            } else if (join != was) {
                 opening = able.filterNot { id -> id in invited || joined.any { it.friendId == id } }
+                new = opening.filterNotTo(HashSet()) { it in opened }
+                opened = opened + opening
+                if (join == CampJoin.FREE) asking = v.knocks.map { it.friendId }
             }
             v
         }
         changed()
         closed.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.END) } }
-        val song = v.state?.song ?: return
-        val new = lock.withLock { opening.filterNot { it in opened }.also { opened = opened + opening } }
         opening.forEach { friend ->
-            link.post(friend, wake = friend in new) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.INVITE, song = song, startedAt = startedAt, join = settings.join) }
+            link.post(friend, wake = friend in new) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.INVITE, song = v.state?.song, startedAt = startedAt, join = join) }
         }
+        asking.forEach { letIn(it, true) }
     }
 
     /**
@@ -814,6 +824,7 @@ class Camp(
             if (v.phase in LIVE) return false
             reset()
             joinedAt = nowMs()
+            joinWait = if (invite.join == CampJoin.ASK) ASK_JOIN_MS else JOIN_WAIT_MS
             lastHeard = joinedAt
             startedAt = invite.startedAt
             _view.update { it.copy(phase = CampPhase.JOINING, campId = campId, hostId = invite.hostId, hostName = invite.hostName, state = null, away = null, waiting = false, asking = null, copies = emptyMap(), duplicates = emptyMap(), ownQueue = false, keep = null) }
@@ -825,20 +836,23 @@ class Camp(
 
     /**
      * The host's answer to [friendId] asking to join its Ask to join Camp ([CampView.knocks], cm1): Let in ([yes]) joins
-     * them as an invite's JOIN does; Not now tells a friend on 4.3 at once (NOT_IN), one before waits its join out.
+     * them as an invite's JOIN does while there is room; Not now (or no room) tells a friend on 4.3 at once (NOT_IN), one
+     * before waits its join out.
      */
     suspend fun letIn(friendId: String, yes: Boolean) {
         val friend = link.huddle().friends.firstOrNull { it.id == friendId } ?: return
-        val campId = lock.withLock {
+        val (campId, admit) = lock.withLock {
             val v = _view.value
             if (v.phase != CampPhase.HOSTING || v.knocks.none { it.friendId == friendId }) return
             knockUntil -= friendId
             _view.update { it.copy(knocks = it.knocks.filterNot { knock -> knock.friendId == friendId }) }
-            if (yes) invited = invited + friendId
-            v.campId!!
+            // A full Camp has no room: Not now.
+            val admit = yes && joined.size < Messages.CAMP_MEMBERS_MAX
+            if (admit) invited = invited + friendId
+            v.campId!! to admit
         }
         when {
-            yes -> hostHeard(friend, Message.CampSignal("", 0, campId, CampSignalType.JOIN))
+            admit -> hostHeard(friend, Message.CampSignal("", 0, campId, CampSignalType.JOIN))
             friend.level >= Messages.LYRICS_LEVEL -> link.post(friendId) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.NOT_IN) }
         }
     }
@@ -1209,13 +1223,17 @@ class Camp(
         lock.withLock {
             val v = _view.value
             val left = v.invites.filterNot { it.campId == campId }
-            val over = v.campId == campId && v.phase in MEMBER
+            // A join still waiting (asking an Ask to join host, cm1) only puts the invite away: Invite only took it back.
+            val joining = v.campId == campId && v.phase == CampPhase.JOINING
+            val over = v.campId == campId && v.phase in MEMBER && !joining
+            if (joining) stop()
             if (over) {
                 stop()
                 files.ended()
             }
             val phase = when {
                 over -> CampPhase.ENDED
+                joining -> if (left.isEmpty()) CampPhase.NONE else CampPhase.INVITED
                 v.phase == CampPhase.INVITED && left.isEmpty() -> CampPhase.NONE
                 else -> v.phase
             }
@@ -1229,17 +1247,19 @@ class Camp(
             when (signal.type) {
                 CampSignalType.JOIN -> {
                     if (friend.id !in invited) {
-                        // An open Camp's invite (cm1): Free to join lets them in; Ask to join asks the host, for as long as
-                        // their KJB waits (a minute on 4.3, 15 s before); Invite only (since) none.
+                        // An open Camp's invite (cm1): Free to join lets them in while there is room; Ask to join asks the
+                        // host, for as long as their KJB waits (a minute on 4.3, 15 s before); Invite only (since) none.
                         if (friend.id !in opened || rules.join == CampJoin.INVITE) return
                         if (rules.join == CampJoin.ASK) {
-                            knockUntil[friend.id] = nowMs() + if (friend.level >= Messages.LYRICS_LEVEL) ASK_JOIN_MS else JOIN_WAIT_MS
+                            // Gone a little before their KJB stops waiting, so no Let in comes after it.
+                            knockUntil[friend.id] = nowMs() - KNOCK_EARLY_MS + if (friend.level >= Messages.LYRICS_LEVEL) ASK_JOIN_MS else JOIN_WAIT_MS
                             if (_view.value.knocks.none { it.friendId == friend.id }) {
                                 _view.update { it.copy(knocks = it.knocks + CampKnock(friend.id, friend.shownName)) }
                                 _said.tryEmit(CampSaid.AsksToJoin(friend.shownName))
                             }
                             return
                         }
+                        if (joined.size >= Messages.CAMP_MEMBERS_MAX) return
                         invited = invited + friend.id
                     }
                     if (joined.none { it.friendId == friend.id }) {
@@ -1532,7 +1552,7 @@ class Camp(
                     // As the last state went: its song's members getting it, the quiet ones away.
                     members = v.state?.let { state -> listed(state.hash, now) != state.members } == true
                 }
-                CampPhase.JOINING -> if (now - joinedAt >= if (v.invites.any { it.campId == v.campId && it.join == CampJoin.ASK }) ASK_JOIN_MS else JOIN_WAIT_MS) {
+                CampPhase.JOINING -> if (now - joinedAt >= joinWait) {
                     stop()
                     _view.update { it.copy(phase = if (it.invites.any { invite -> invite.campId == it.campId }) CampPhase.INVITED else CampPhase.NONE) }
                     _said.tryEmit(CampSaid.CouldNotReach(v.hostName.orEmpty()))
@@ -1696,8 +1716,9 @@ class Camp(
         /** A join without a state in this time goes back to its invite. */
         const val JOIN_WAIT_MS: Long = 15_000
 
-        /** A join asking an Ask to join Camp's host waits this long for Let in (cm1). */
+        /** A join asking an Ask to join Camp's host waits this long for Let in (cm1); the host's ask goes this much before. */
         const val ASK_JOIN_MS: Long = 60_000
+        private const val KNOCK_EARLY_MS: Long = 5_000
 
         /** A member without a state this long shows "Waiting for <host>", then the longest present one hosts, then it is over. */
         const val WAITING_MS: Long = 45_000
