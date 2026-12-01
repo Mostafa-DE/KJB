@@ -242,7 +242,7 @@ internal fun YouAndFriends(friends: FriendsCard, settings: Settings) {
     InsightsCard {
         CardHead(stringResource(R.string.insights_friends_title), R.drawable.ic_group, stringResource(R.string.insights_friends_line))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            JoinedFaces(stringResource(R.string.huddle_you), closest.name, friendColor(closest.friend), size = 64.dp, ring = FaceRing.LIVE, gap = colors.surfaceContainerLow)
+            JoinedFaces(stringResource(R.string.huddle_you), closest.name, friendColor(closest.friend), size = 64.dp, ring = FaceRing.LIVE, gap = colors.surfaceContainerLow, id = closest.friend)
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                 Text(stringResource(R.string.insights_most_like_you).uppercase(), style = CardKicker.copy(fontSize = 11.5.sp), color = colors.onSurfaceVariant)
                 Counted(closest.percent.toLong(), display(44, 46, -0.03, weight = 700), colors.onSurface) {
@@ -293,7 +293,7 @@ internal fun YouAndFriends(friends: FriendsCard, settings: Settings) {
                             drawArc(color, -90f, filled, true)
                         },
                     ) {
-                        FriendFace(match.name, color, 48.dp, ring = if (match.past) FaceRing.IDLE else FaceRing.NONE)
+                        FriendFace(match.name, color, 48.dp, ring = if (match.past) FaceRing.IDLE else FaceRing.NONE, id = match.friend)
                     }
                     Text(match.name, style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold), color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
                     Text(stringResource(R.string.insights_percent, formatCount(match.percent)), style = display(13, 16, weight = 700).tabular(), color = colors.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics {})

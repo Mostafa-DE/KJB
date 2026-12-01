@@ -151,7 +151,9 @@ sealed interface Message {
      * ([taken]: pick another, so they can tell you apart). The server keeps only the newest one waiting. [self]: who they
      * are ([HuddleState.self], from KJB 4.1; none from an older KJB), so a new invite or join from them is known as theirs.
      * [push]: their phone's wake-up address (its Firebase token, spec 4), none without one; [level]: what their KJB
-     * speaks ([Messages.LEVEL]; 1 from a KJB before 4.2).
+     * speaks ([Messages.LEVEL]; 1 from a KJB before 4.2). [photo]: theirs (4.3, av1), a JPEG of at most
+     * [Messages.PHOTO_MAX_BYTES], cut round from a square of [Messages.PHOTO_PX]; none once they removed it, from a KJB
+     * before 4.3, and to a friend's KJB below [Messages.LYRICS_LEVEL], which cannot show it.
      */
     data class Profile(
         override val id: String,
@@ -161,6 +163,7 @@ sealed interface Message {
         val self: String? = null,
         val push: String? = null,
         val level: Int = 1,
+        val photo: NowCover? = null,
     ) : Message
 
     /**
@@ -264,7 +267,8 @@ sealed interface Message {
 
 /**
  * The cover of the song a friend plays, as their now brings it ([Message.Now.cover]): a JPEG of at most
- * [Messages.COVER_MAX_BYTES], cut square to about [Messages.COVER_PX].
+ * [Messages.COVER_MAX_BYTES], cut square to about [Messages.COVER_PX]. Also a photo, as a profile brings it
+ * ([Message.Profile.photo], 4.3): at most [Messages.PHOTO_MAX_BYTES], about [Messages.PHOTO_PX] square.
  */
 class NowCover(val jpeg: ByteArray) {
     /**
@@ -283,7 +287,8 @@ class NowCover(val jpeg: ByteArray) {
  * Messages as their sealed boxes hold them: JSON, then 0x80 and zero bytes up to one of a few sizes ([SIZES]), so the
  * server learns little from a box's length. Keys are short to fit long playlists: "v" format, "i" id, "t" time, "k" kind,
  * "c" card, "s" song or songs, "n" name, "m" note, "f" a favourite, "x" your name taken, "e" a now's state, "p" its place
- * in millis, "j" its cover (a JPEG, base64url), "w" who a friend is, "u" their wake-up address, "g" what their KJB speaks;
+ * in millis, "j" its cover (a JPEG, base64url), "w" who a friend is, "u" their wake-up address, "g" what their KJB speaks,
+ * "ph" their photo (a JPEG, base64url; 4.3, av1);
  * a song is "t" title, "a" artist, "l" album, "d" length in millis. A Camp's state or signal is "q": "c" the Camp, "o" a
  * state's or an ask to skip's seq, "r" the server's time of a state or an invite's start, "p" place, "b" playing, "s"
  * song, "h" its audio's hash, "g" its file, "w" who added it and "f" a favourite of theirs (4.3), "n" the next songs ("s",
@@ -348,6 +353,15 @@ object Messages {
     /** The largest cover a now carries, in bytes: a larger one from a friend reads as none. */
     const val COVER_MAX_BYTES: Int = 6 * 1024
 
+    /** A profile's photo is cut square to this many pixels a side (4.3, av1): sharp on the Huddle page's largest faces. */
+    const val PHOTO_PX: Int = 128
+
+    /**
+     * The largest photo a profile carries, in bytes (4.3, av1): base64url beside the longest name and a wake-up address,
+     * it stays within the profile's one size with a photo, [PROFILE_PHOTO_SIZE]. A larger one from a friend reads as none.
+     */
+    const val PHOTO_MAX_BYTES: Int = 2_560
+
     /** A card of [songs] from the library, their tags as they are (a friend's KJB matches by tags, not by KJB's renames), trimmed to the limits. */
     fun card(kind: CardKind, songs: List<Song>, name: String? = null, note: String? = null): Card =
         Card(kind = kind, songs = songs.take(SONGS_MAX).map(::song), name = clip(name, TEXT_MAX), note = clip(note, NOTE_MAX))
@@ -380,7 +394,11 @@ object Messages {
     fun encode(message: Message): ByteArray {
         val cover = (message as? Message.Now)?.cover
         require(cover == null || cover.jpeg.size <= COVER_MAX_BYTES) { "a cover of ${cover?.jpeg?.size} bytes" }
+        val photo = (message as? Message.Profile)?.photo
+        require(photo == null || photo.jpeg.size <= PHOTO_MAX_BYTES) { "a photo of ${photo?.jpeg?.size} bytes" }
         var plain = json(message)
+        // A profile whose wake-up address leaves no room for the photo in its one size goes without it.
+        if (photo != null && plain.size >= PROFILE_PHOTO_SIZE) return encode((message as Message.Profile).copy(photo = null))
         // The tags' room: the smallest size (a Camp's state and an ADD of several songs their own), and a now's cover on top of it.
         val room = when {
             message is Message.CampState -> CAMP_SIZE
@@ -417,6 +435,8 @@ object Messages {
             message is Message.CampState -> CAMP_SIZE.also { require(plain.size < it) { "a Camp's state of ${plain.size} bytes" } }
             // Always within it: tags cut to one character leave the 10 songs' hashes under 2 KB.
             message is Message.CampSignal && message.songs.isNotEmpty() -> CAMP_ADD_SIZE.also { require(plain.size < it) { "an ADD of ${plain.size} bytes" } }
+            // A profile with a photo, or past the smallest size: one size within the server's 4 KiB (av1).
+            message is Message.Profile && (photo != null || plain.size >= SIZES.first()) && plain.size < PROFILE_PHOTO_SIZE -> PROFILE_PHOTO_SIZE
             else -> SIZES.first { it > plain.size }
         }
         return plain + END + ByteArray(size - plain.size - 1)
@@ -445,6 +465,8 @@ object Messages {
                     id, at, it, taken = root.flag(TAKEN_KEY) == true, self = root.text(SELF_KEY)?.takeIf(Invites.SELF::matches),
                     // An address not Firebase's reads as none; no level is a KJB before 4.2.
                     push = root.text(PUSH_KEY)?.takeIf(PUSH::matches), level = root.int(LEVEL_KEY)?.takeIf { level -> level >= 1 } ?: 1,
+                    // A photo that is not base64url, or larger than any this KJB sends: the profile reads without it.
+                    photo = root.text(PHOTO_KEY)?.let(HuddleCrypto::decode)?.takeIf { photo -> photo.size in 1..PHOTO_MAX_BYTES }?.let(::NowCover),
                 )
             }
             NOW -> {
@@ -625,6 +647,7 @@ object Messages {
                     message.self?.let { put(SELF_KEY, JsonPrimitive(it)) }
                     message.push?.let { put(PUSH_KEY, JsonPrimitive(it)) }
                     if (message.level > 1) put(LEVEL_KEY, JsonPrimitive(message.level))
+                    message.photo?.let { put(PHOTO_KEY, JsonPrimitive(HuddleCrypto.encode(it.jpeg))) }
                 }
                 is Message.Now -> {
                     put(KIND_KEY, JsonPrimitive(NOW))
@@ -793,6 +816,12 @@ object Messages {
     /** The one size of an ADD of several songs (ma1): sealed it is 29 bytes more, within the 4 KiB huddle-server keeps of a `signal`. */
     private const val CAMP_ADD_SIZE: Int = 4_000
 
+    /**
+     * The one size of a profile with a photo (4.3, av1): sealed it is 29 bytes more, within the 4 KiB huddle-server keeps
+     * of a `profile`. One without a photo keeps the smallest size that fits it.
+     */
+    private const val PROFILE_PHOTO_SIZE: Int = 4_000
+
     /** A Camp's members besides the host, at most (spec 2.1). */
     const val CAMP_MEMBERS_MAX: Int = 9
 
@@ -838,6 +867,7 @@ object Messages {
     private const val SELF_KEY = "w"
     private const val PUSH_KEY = "u"
     private const val LEVEL_KEY = "g"
+    private const val PHOTO_KEY = "ph"
     private const val CAMP_KEY = "q"
     private const val CAMP_ID_KEY = "c"
     private const val SEQ_KEY = "o"

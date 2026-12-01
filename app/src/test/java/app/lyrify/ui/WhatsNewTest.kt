@@ -98,10 +98,13 @@ class WhatsNewTest {
         assertEquals(listOf("4.3", "4.2"), RELEASES.map { it.name })
         val new = RELEASES.first()
         assertEquals(
-            listOf(R.string.whats_new_join_title, R.string.whats_new_control_title, R.string.whats_new_react_title, R.string.whats_new_getting_title, R.string.whats_new_widget_title, R.string.whats_new_update_title, R.string.whats_new_face_title),
+            listOf(R.string.whats_new_join_title, R.string.whats_new_control_title, R.string.whats_new_react_title, R.string.whats_new_getting_title, R.string.whats_new_widget_title, R.string.whats_new_update_title, R.string.whats_new_photo_title, R.string.whats_new_face_title),
             new.cards.map { it.title },
         )
-        assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, null, null, TryIt.HUDDLE), new.cards.map { it.tryIt })
+        assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, null, null, TryIt.PHOTO, TryIt.HUDDLE), new.cards.map { it.tryIt })
+        // The owner's words for card 7 (av1).
+        assertEquals("Your photo in Huddle", text(R.string.whats_new_photo_title))
+        assertEquals("Tap your name at the top of the Huddle page to add a photo. Your friends see it wherever your face shows.", text(R.string.whats_new_photo_text))
     }
 
     @Test
@@ -328,8 +331,24 @@ class WhatsNewTest {
         }
         compose.onNodeWithText(text(R.string.whats_new_try)).performClick()
         compose.waitForIdle()
-        val entry = nav.state.stacks.values.flatten().single { it.page == Page.Huddle }
+        val entry = nav.state.stacks.values.flatten().single { it.page == Page.Huddle() }
         assertTrue(entry.origin != null)
+    }
+
+    @Test
+    fun `Try it on Your photo opens the Huddle page at your photo and name, and Back from it comes back where it was (av1)`() {
+        lateinit var nav: Navigator
+        compose.setContent {
+            Shell {
+                nav = LocalNavigator.current
+                WhatsNewSheet(listOf(Release(21, "4.3", listOf(RELEASES.first().cards.single { it.tryIt == TryIt.PHOTO })))) {}
+            }
+        }
+        compose.onNodeWithText(text(R.string.whats_new_try)).performClick()
+        compose.waitForIdle()
+        val entry = nav.state.stacks.values.flatten().single { it.page == Page.Huddle(profile = true) }
+        assertTrue(entry.origin != null)
+        assertEquals(Page.Huddle(profile = true), nav.opened.page)
     }
 
     // Settings

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -32,6 +33,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -42,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -93,6 +96,7 @@ import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleBackup
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Invites
@@ -556,6 +560,14 @@ fun HuddlePage(onBack: (() -> Unit)?) {
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var playNow by rememberSaveable { mutableStateOf(false) }
     var naming by rememberSaveable { mutableStateOf(false) }
+    var profile by rememberSaveable { mutableStateOf(false) }
+    // Opened at your photo and name (What's new's Try it): the sheet opens, once for each time it is asked.
+    val ask = nav.opened
+    var asked by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(ask) {
+        if (ask.count != asked && ask.page == Page.Huddle(profile = true)) profile = true
+        asked = ask.count
+    }
     var passphrase by rememberSaveable { mutableStateOf(false) }
     var privacy by rememberSaveable { mutableStateOf(false) }
     // Never in the saved state: the clipboard may hold more than the invite.
@@ -569,6 +581,19 @@ fun HuddlePage(onBack: (() -> Unit)?) {
         topBar = { under, backdrop ->
             val menu: @Composable RowScope.() -> Unit = {
                 if (state != null && gate != NameGate.NAME) {
+                    // Your face and name (4.3, av1): your photo and name in a sheet.
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.huddle_profile_title)) { profile = true }
+                            .heightIn(min = 48.dp)
+                            .padding(start = 4.dp, end = 10.dp),
+                    ) {
+                        FriendFace(state.name.orEmpty(), OwnFaceColor, 32.dp, id = HuddlePhotos.OWN)
+                        Text(state.name.orEmpty(), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp))
+                    }
                     var open by remember { mutableStateOf(false) }
                     Box {
                         ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.menu_more), { open = true })
@@ -579,7 +604,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                             })
                             MenuRow(stringResource(R.string.huddle_name_title), R.drawable.ic_person, detail = state.name, onClick = {
                                 open = false
-                                naming = true
+                                profile = true
                             })
                             MenuRow(stringResource(R.string.huddle_passphrase_title), R.drawable.ic_lock, detail = stringResource(if (state.backupKey != null) R.string.huddle_backup_on else R.string.huddle_backup_off), onClick = {
                                 open = false
@@ -811,7 +836,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                     NavRow(
                         title = name,
                         sub = friend.play?.let { play -> stringResource(R.string.huddle_played, songBy(resources, play.song), ago(play.at, now)) } ?: stringResource(R.string.huddle_nothing_yet),
-                        lead = { FriendFace(name, friendColor(friend.friend.id), 44.dp, ring = FaceRing.IDLE) },
+                        lead = { FriendFace(name, friendColor(friend.friend.id), 44.dp, ring = FaceRing.IDLE, id = friend.friend.id) },
                         trailing = { ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.huddle_friend_more, name), { sheet = HuddleSheet.Menu(friend.friend.id) }, glass = false) },
                     ) { sheet = HuddleSheet.Menu(friend.friend.id) }
                 }
@@ -840,13 +865,15 @@ fun HuddlePage(onBack: (() -> Unit)?) {
         }
     }
     val shown = state ?: return
-    if (naming) {
-        if (gate == NameGate.NEW_NAME) {
-            NewNameDialog(shown) { naming = false }
-        } else {
-            NameDialog(stringResource(R.string.huddle_name_title), shown.name.orEmpty(), R.drawable.ic_person, onDismiss = { naming = false }, confirm = R.string.huddle_save) { name ->
-                naming = false
-                scope.launch { huddle.setName(name) }
+    if (naming && gate == NameGate.NEW_NAME) NewNameDialog(shown) { naming = false }
+    if (profile) {
+        val photo = LocalPhotos.current[HuddlePhotos.OWN]
+        ProfileSheet(shown.name.orEmpty(), photo, onDismiss = { profile = false }) { name, chosen ->
+            profile = false
+            scope.launch {
+                // Asked for, it is kept even if the page closes meanwhile: the photo first, so the new name's profile carries it.
+                val kept = withContext(NonCancellable) { (chosen === photo || huddle.setPhoto(chosen)) && huddle.setName(name) }
+                if (!kept) toasts.say(resources, R.string.lib_not_saved)
             }
         }
     }

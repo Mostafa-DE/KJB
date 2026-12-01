@@ -285,7 +285,7 @@ internal fun Slide(slide: StorySlide, page: InsightsPage, settings: Settings, st
                 StorySlide.FRIEND -> cards.friends?.let { friends ->
                     val closest = friends.matches.first()
                     Box(Modifier.align(Alignment.CenterHorizontally)) {
-                        JoinedFaces(stringResource(R.string.huddle_you), closest.name, friendColor(closest.friend), size = 108.dp, gap = StoryCoral[2])
+                        JoinedFaces(stringResource(R.string.huddle_you), closest.name, friendColor(closest.friend), size = 108.dp, gap = StoryCoral[2], id = closest.friend)
                     }
                     Text(stringResource(R.string.insights_most_like_you).uppercase(), style = SlideKicker, color = InsightsBarNow[1], modifier = Modifier.padding(top = 12.dp).rise(clock))
                     Text(stringResource(R.string.insights_story_alike, closest.name, closest.percent), style = SlideTitle, color = BrandLilac, modifier = Modifier.padding(top = 8.dp).rise(clock, 100))

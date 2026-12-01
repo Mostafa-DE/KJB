@@ -1013,6 +1013,58 @@ class CardsTest {
     }
 
     @Test
+    fun `a profile with a photo brings it back in one size that seals within the server's 4 KiB, beside the longest name and a wake-up address (av1)`() {
+        val largest = Random(7).nextBytes(Messages.PHOTO_MAX_BYTES)
+        // The longest name in a script of 3 bytes a character, every other field a profile holds.
+        val profile = Message.Profile("m1", 1_700_000_000_000, "語".repeat(Invites.NAME_MAX), taken = true, self = "AAECAwQFBgcICQoLDA0ODw", push = push, level = Messages.LEVEL, photo = NowCover(largest))
+        val bytes = Messages.encode(profile)
+        assertEquals(4_000, bytes.size)
+        assertEquals("a small photo, the same size: its length tells nothing of the picture", 4_000, Messages.encode(profile.copy(name = "Juniper", photo = NowCover(byteArrayOf(1, 2, 3)))).size)
+        val back = Messages.decode(bytes) as Message.Profile
+        assertArrayEquals(largest, back.photo?.jpeg)
+        assertEquals(profile.copy(photo = null), back.copy(photo = null))
+        // huddle-server's limit for a profile (src/lib/limits.ts, dataBytes.profile; API.md).
+        val sealed = HuddleCrypto.seal(ByteArray(32), bytes, "b".repeat(43).encodeToByteArray(), SecureRandom())
+        assertTrue("${sealed.size} bytes sealed", sealed.size <= 4 * 1024)
+        assertEquals("without a photo, the smallest size as before", 1024, Messages.encode(profile.copy(photo = null)).size)
+    }
+
+    @Test
+    fun `a profile whose wake-up address leaves no room for the photo goes without it, and never past the server's 4 KiB (av1)`() {
+        val photo = NowCover(Random(1).nextBytes(Messages.PHOTO_MAX_BYTES))
+        val profile = Message.Profile("m1", 1, "Juniper", push = "A".repeat(1_500), level = Messages.LEVEL, photo = photo)
+        val bytes = Messages.encode(profile)
+        assertEquals(4_000, bytes.size)
+        assertEquals(profile.copy(photo = null), Messages.decode(bytes))
+        assertEquals("one past the smallest size without a photo seals within 4 KiB too", 4_000, Messages.encode(profile.copy(photo = null)).size)
+    }
+
+    @Test
+    fun `a friend's photo too large or not base64url reads as none, and the profile still reads (av1)`() {
+        for (photo in listOf(HuddleCrypto.encode(ByteArray(Messages.PHOTO_MAX_BYTES + 1)), "not base64!", "")) {
+            val read = Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper","g":3,"ph":"$photo"}""")) as Message.Profile
+            assertNull(photo, read.photo)
+            assertEquals("Juniper", read.name)
+        }
+        assertArrayEquals(byteArrayOf(1, 2, 3), (Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper","g":3,"ph":"${HuddleCrypto.encode(byteArrayOf(1, 2, 3))}"}""")) as Message.Profile).photo?.jpeg)
+    }
+
+    @Test
+    fun `a KJB 4_2_0 reads a 4_3 profile with a photo as the profile it was, and a 4_2 profile reads with no photo (av1)`() {
+        // KJB 4.2.0 reads the whole box as any JSON object (v4.2.0 Cards.kt:312, SectionJson.jsonObject in v4.2.0
+        // BackupSections.kt:426-430), and its PROFILE branch (v4.2.0 Cards.kt:320-326) reads "n", "x", "w", "u" and "g" by
+        // name: any other key is passed over. The photo is one new key beside them, "ph"; without it the profile is the one
+        // a 4.2 phone sends, read the same.
+        val profile = Message.Profile("m1", 1, "Juniper", taken = true, self = "AAECAwQFBgcICQoLDA0ODw", push = push, level = Messages.LEVEL, photo = NowCover(Random(3).nextBytes(2_000)))
+        val box = Messages.encode(profile)
+        val sent = Json.parseToJsonElement(box.copyOfRange(0, box.indexOf(0x80.toByte())).decodeToString()) as JsonObject
+        assertEquals(setOf("ph"), sent.keys - setOf("v", "i", "t", "k", "n", "x", "w", "u", "g"))
+        assertEquals(profile.copy(photo = null), Messages.decode(boxed(JsonObject(sent - "ph").toString())))
+        // A 4.2 friend's profile: no photo, so their face keeps its letter.
+        assertNull((Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper","w":"AAECAwQFBgcICQoLDA0ODw","u":"$push","g":2}""")) as Message.Profile).photo)
+    }
+
+    @Test
     fun `a Yes to Is this the song plays that copy from then on, and a No never asks about it again (item 142)`() {
         val single = song("Music/Singles/Paper Lantern.mp3", title = "Paper Lantern", album = "Singles", durationMs = 200_500)
         assertEquals(Match.Maybe(single), CardMatcher(listOf(single)).match(lantern))

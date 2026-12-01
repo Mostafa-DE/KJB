@@ -579,7 +579,7 @@ fun MainTopBar(tab: DockTab, under: Boolean, backdrop: GlassBackdrop?, actions: 
                     subcompose("huddle") {
                         // Opened as Tools' Huddle row opens it (so on its name step until one is picked); Back comes back here.
                         val nav = LocalNavigator.current
-                        HuddleButton(word) { nav.open(Page.Huddle, keepOrigin = true) }
+                        HuddleButton(word) { nav.open(Page.Huddle(), keepOrigin = true) }
                     }.map { it.measure(loose) }
                 }
                 val end = buttons + huddle.sumOf { it.width }

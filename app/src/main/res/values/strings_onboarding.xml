@@ -87,6 +87,8 @@
     <string name="whats_new_widget_text">When KJB isn\'t running, the widget still shows the last song you played. Tap Play to carry on.</string>
     <string name="whats_new_update_title">Updates come to you</string>
     <string name="whats_new_update_text">When a new KJB is out, KJB asks you to update, so you and your friends stay on the same KJB.</string>
+    <string name="whats_new_photo_title">Your photo in Huddle</string>
+    <string name="whats_new_photo_text">Tap your name at the top of the Huddle page to add a photo. Your friends see it wherever your face shows.</string>
     <string name="whats_new_face_title">Join from a friend\'s face</string>
     <string name="whats_new_face_text">Tap a friend\'s face to join the Camp they\'re in, or ask to join. Hosts can invite more friends any time in Who\'s in the Camp.</string>
 

@@ -206,7 +206,7 @@ internal fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFri
                 description = if (sent) listOf(said, stringResource(R.string.huddle_sent_you)).joinToString(", ") else said,
                 onClick = { onFriend(friend.friend.id) },
             ) {
-                FriendFace(name, friendColor(friend.friend.id), 56.dp, ring = if (friend.playing) FaceRing.LIVE else FaceRing.AWAY, playing = friend.playing, paused = friend.paused, mail = sent, cover = friend.cover?.takeIf { friend.playing }?.picture)
+                FriendFace(name, friendColor(friend.friend.id), 56.dp, ring = if (friend.playing) FaceRing.LIVE else FaceRing.AWAY, playing = friend.playing, paused = friend.paused, mail = sent, cover = friend.cover?.takeIf { friend.playing }?.picture, id = friend.friend.id)
             }
         }
     }
@@ -245,7 +245,7 @@ internal fun FromCard(received: Received, friend: Friend, now: Long, matcher: Ca
             .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FriendFace(name, color, 28.dp, gap = Color.Transparent)
+            FriendFace(name, color, 28.dp, gap = Color.Transparent, id = friend.id)
             Text(who, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = lerp(color, colors.onSurface, 0.38f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Text("· " + whenSent(context, received.at, now), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1)
             if (!received.opened) NewMark()
@@ -319,7 +319,7 @@ fun NowBarFriend(title: String, artist: String?) {
             .clickable(role = Role.Button) { sheet = HuddleSheet.Peek(friend.id) }
             .semantics { contentDescription = label },
     ) {
-        FriendFace(name, friendColor(friend.id), 36.dp, ring = FaceRing.LIVE, gap = LocalChromeColors.current.bar)
+        FriendFace(name, friendColor(friend.id), 36.dp, ring = FaceRing.LIVE, gap = LocalChromeColors.current.bar, id = friend.id)
     }
 }
 
@@ -351,7 +351,7 @@ internal fun PlayerFriendChip(title: String, artist: String?) {
                 .clickable(role = Role.Button) { sheet = HuddleSheet.Peek(friend.id) }
                 .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
         ) {
-            FriendFace(name, color, 32.dp, gap = Color.Transparent)
+            FriendFace(name, color, 32.dp, gap = Color.Transparent, id = friend.id)
             Text(
                 if (on.sameSong) stringResource(R.string.huddle_on_song, name) else stringResource(R.string.huddle_on_artist, name, artist.orEmpty()),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -375,7 +375,7 @@ internal fun CoverFriends(title: String, artist: String?, modifier: Modifier) {
     if (same.isEmpty()) return
     Row(modifier) {
         same.forEachIndexed { at, on ->
-            FriendFace(on.friend.friend.shownName, friendColor(on.friend.friend.id), 52.dp, Modifier.offset(x = (-14 * at).dp), ring = FaceRing.LIVE)
+            FriendFace(on.friend.friend.shownName, friendColor(on.friend.friend.id), 52.dp, Modifier.offset(x = (-14 * at).dp), ring = FaceRing.LIVE, id = on.friend.friend.id)
         }
     }
 }

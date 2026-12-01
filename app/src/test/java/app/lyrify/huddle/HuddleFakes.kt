@@ -3,11 +3,14 @@ package app.lyrify.huddle
 import app.lyrify.stats.JdbcPlayLog
 import app.lyrify.stats.PlayRow
 import app.lyrify.stats.PlaysSchema
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.nio.file.Files
 
 /**
  * Huddle's server in memory, as huddle-server/API.md has it: invite slots made by their owner, accepted once, read and
@@ -152,6 +155,12 @@ class MemoryHuddle(initial: HuddleState = HuddleState()) : HuddleStorage {
         return writable
     }
 }
+
+/**
+ * Photos (4.3, av1) in [dir], a new folder of the laptop's temporary files by default: a phone of the tests' own, its
+ * files read and written in place, so a test's virtual time never runs on while they are.
+ */
+fun tempPhotos(dir: File = Files.createTempDirectory("kjb-photos").toFile().apply { deleteOnExit() }): HuddlePhotos = HuddlePhotos(dir, io = Dispatchers.Unconfined)
 
 val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000)
 val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 187_500)

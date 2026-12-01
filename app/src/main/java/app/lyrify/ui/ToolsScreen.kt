@@ -57,7 +57,7 @@ enum class Tool(@StringRes val title: Int, @DrawableRes val icon: Int, val page:
     DOWNLOADS(R.string.dl_title, R.drawable.ic_download, Page.Downloads),
     AI(R.string.ai_title, R.drawable.ic_auto_awesome, Page.Ai),
     INSIGHTS(R.string.stats_title, R.drawable.ic_bar_chart, Page.Listening),
-    HUDDLE(R.string.huddle_title, R.drawable.ic_group, Page.Huddle),
+    HUDDLE(R.string.huddle_title, R.drawable.ic_group, Page.Huddle()),
     SETTINGS(R.string.settings_title, R.drawable.ic_settings, Page.Settings()),
 }
 

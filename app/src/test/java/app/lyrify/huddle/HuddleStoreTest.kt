@@ -251,10 +251,12 @@ class HuddleStoreTest {
     fun `the section holds no name, title, note, mailbox or key in the clear`() = runBlocking {
         // A fixed seed, so the salt and the box (random base64) are the same each run: a short name like "Kea" turned up in
         // them now and then by chance (INT13), while a name sealed in the clear shows on every run.
-        val random = SecureRandom.getInstance("SHA1PRNG").apply { setSeed(7L) }
+        // The JDK's own SHA1PRNG, which a seed set first makes the same each run: a Robolectric test in the same JVM puts
+        // Conscrypt first, whose SHA1PRNG only adds the seed to its own (av1, HuddlePhotosTest).
+        val random = SecureRandom.getInstance("SHA1PRNG", "SUN").apply { setSeed(7L) }
         val key = HuddleBackup.newKey("correct horse".toCharArray(), random, rounds = 1_000)
         val section = HuddleBackup.seal(full.copy(backupKey = key), history(cards, plays), random)!!
-        val again = SecureRandom.getInstance("SHA1PRNG").apply { setSeed(7L) }
+        val again = SecureRandom.getInstance("SHA1PRNG", "SUN").apply { setSeed(7L) }
         val sameKey = HuddleBackup.newKey("correct horse".toCharArray(), again, rounds = 1_000)
         assertEquals("the same seed seals the same section", section, HuddleBackup.seal(full.copy(backupKey = sameKey), history(cards, plays), again))
         listOf("Wren", "Juniper", "Kea", "out-f1", "in-f1", "ok-f1", "ik-f1", "private-key-1", "owner-id-1", key.key, "correct horse", "Paper Lantern", "Kit Calloway", "Sunday drive", "for the coast", "for the drive")

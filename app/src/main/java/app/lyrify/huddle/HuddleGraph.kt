@@ -135,6 +135,7 @@ object HuddleGraph {
     private var files: SongFiles? = null
     private var push: HuddlePush? = null
     private var matcher: StateFlow<CardMatcher?>? = null
+    private var photos: HuddlePhotos? = null
 
     /** The hosts KJB reads invite links of: Huddle's Railway address (AndroidManifest.xml) and the user's own domain (plan Q3.2), pasted only until 4.1. */
     val hosts: List<String> = listOf(BuildConfig.HUDDLE_HOST, BuildConfig.HUDDLE_DOMAIN)
@@ -156,7 +157,7 @@ object HuddleGraph {
             },
         )
         val history = SqlHuddleLog(StatsGraph.db(context), log = log)
-        Huddle(HuddleFiles.of(context), server, BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, history, log, socket, openCamp = { camp?.openCampId() }).also { made ->
+        Huddle(HuddleFiles.of(context), server, BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, history, log, socket, openCamp = { camp?.openCampId() }, photos = photos(context)).also { made ->
             // Song files hear friends' cards from Huddle's first sync on, and go on with what was under way.
             val link = object : FileFriends {
                 override suspend fun friends(): List<Friend> = made.state.first().friends
@@ -208,6 +209,15 @@ object HuddleGraph {
     @Synchronized
     internal fun putMatcher(flow: StateFlow<CardMatcher?>?): StateFlow<CardMatcher?>? = matcher.also { matcher = flow }
 
+    /**
+     * Your photo and friends' (4.3, av1), in app-private `files/huddle-photos`, read off the main thread as it is made: the
+     * faces draw them without making Huddle.
+     */
+    @Synchronized
+    fun photos(context: Context): HuddlePhotos = photos ?: HuddlePhotos(File(context.applicationContext.filesDir, "huddle-photos"), log = { Log.w(LOG_TAG, it) }).also { made ->
+        scope.launch { made.load() }
+    }.also { photos = it }
+
     /** The Camp (huddle/Camp.kt), plugged into Huddle as it is made. */
     @Synchronized
     fun camp(context: Context): Camp {
@@ -256,6 +266,15 @@ object HuddleGraph {
             }) { shared(app, path, now = true) }
         }
     }
+
+    /**
+     * The photo your profile carries (4.3, av1) from [square], the circle's square the owner cut: at [Messages.PHOTO_PX], else
+     * [Messages.COVER_PX], at the best of [COVER_QUALITIES] within [Messages.PHOTO_MAX_BYTES]; null when none fits.
+     */
+    fun photoOf(square: Bitmap): NowCover? = listOf(Messages.PHOTO_PX, Messages.COVER_PX).asSequence().flatMap { px ->
+        val scaled = if (square.width > px) square.scale(px, px) else square
+        COVER_QUALITIES.asSequence().map { quality -> ByteArrayOutputStream().also { out -> scaled.compress(Bitmap.CompressFormat.JPEG, quality, out) }.toByteArray() }
+    }.firstOrNull { it.size in 1..Messages.PHOTO_MAX_BYTES }?.let(::NowCover)
 
     /** The JPEG qualities a now's cover is tried at ([plays]), the best first. */
     private val COVER_QUALITIES = listOf(85, 70, 55, 40)

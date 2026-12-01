@@ -410,7 +410,8 @@ class HuddleScreenTest {
             "Modifier.size(56.dp).background(chrome.action, CircleShape)",
             "Icon(painterResource(R.drawable.ic_lock), contentDescription = null, tint = chrome.onAction, modifier = Modifier.size(24.dp))",
             "RowFace(stringResource(R.string.huddle_row_invite), stringResource(R.string.huddle_row_invite_line), strong = false, description = stringResource(R.string.huddle_invite), onClick = onInvite) { SeatFace(56.dp) }",
-            "FriendFace(name, friendColor(friend.friend.id), 56.dp, ring = if (friend.playing) FaceRing.LIVE else FaceRing.AWAY, playing = friend.playing, paused = friend.paused, mail = sent, cover = friend.cover?.takeIf { friend.playing }?.picture)",
+            // Changed on purpose (av1): the face knows whose it is, for their photo.
+            "FriendFace(name, friendColor(friend.friend.id), 56.dp, ring = if (friend.playing) FaceRing.LIVE else FaceRing.AWAY, playing = friend.playing, paused = friend.paused, mail = sent, cover = friend.cover?.takeIf { friend.playing }?.picture, id = friend.friend.id)",
             "contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 6.dp)",
             // Under each name: their song while they play, Paused, or "15 min ago"; under Private, until when.
             "friend.playing -> play.song.title",
@@ -459,9 +460,11 @@ class HuddleScreenTest {
         assertFalse(row.contains("state.live"))
         val parts = File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText()
         val face = parts.substringAfter("internal fun FriendFace(").substringBefore("\n}\n")
-        // The cover fills the face inside the live ring and its gap, cut round; without one, the letter as before.
+        // The cover fills the face inside the live ring and its gap, cut round; without one, the friend's photo (av1, changed
+        // on purpose), else the letter as before.
         assertTrue(face.contains("cover: ImageBitmap? = null,"))
-        assertTrue(face.contains("Image(cover, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().clip(CircleShape))"))
+        assertTrue(face.contains("val picture = cover ?: id?.let { LocalPhotos.current[it] }?.picture"))
+        assertTrue(face.contains("Image(picture, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().clip(CircleShape))"))
         // Away: the quiet ring, no motion, the face greyed through but as light as its colour, so the letter reads as well.
         assertTrue(face.contains("FaceRing.IDLE, FaceRing.AWAY -> Box(Modifier.matchParentSize().border(2.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape))"))
         assertTrue(face.contains("FaceRing.AWAY -> color.luminance().let { Color(it, it, it, colorSpace = ColorSpaces.LinearSrgb).convert(ColorSpaces.Srgb) }"))

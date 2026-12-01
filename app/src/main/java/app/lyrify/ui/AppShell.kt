@@ -76,6 +76,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.lyrics.Removal
 import app.lyrify.media.CurrentTrack
 import app.lyrify.media.NowPlaying
@@ -265,6 +266,8 @@ fun AppShell(
     // song in KJB's player).
     TourShell(nav, bar) { pages.currentState.takeIf { it == pages.targetState } }
 
+    // Huddle's photos on every face (4.3, av1), read off the main thread.
+    val photos by remember(context) { HuddleGraph.photos(context).shown }.collectAsStateWithLifecycle()
     // The song KJB plays shows as playing in the lists, while the Now bar shows KJB's own song (not another app's).
     CompositionLocalProvider(
         LocalNavigator provides nav,
@@ -272,6 +275,7 @@ fun AppShell(
         LocalPlayingPath provides (bar as? NowBarShows.Own)?.now?.path,
         LocalDockBar provides DockBar(items, dot, offers, huddleLive),
         LocalDoubleTaps provides doubleTaps,
+        LocalPhotos provides photos,
     ) {
         SharedTransitionLayout(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).doubleTapHost(doubleTaps)) {
             // The page layer with its Now bar and dock: under the views, but over the views a back swipe from a page
@@ -432,7 +436,7 @@ private fun PageContent(
         Page.Bookmarks -> BookmarksPage { back() }
         Page.Ai -> AiPage(ai, counts, aiWaiting, aiDoneToday, aiActions, onOpenStatus = { nav.open(Page.Songs(it.group, it)) }) { back() }
         Page.Downloads -> DownloadsPage { back() }
-        Page.Huddle -> HuddlePage { back() }
+        is Page.Huddle -> HuddlePage { back() }
         is Page.HuddlePages -> HuddleHistoryPage(page)
         Page.CoversTags -> CoversTagsPage()
         Page.TagHistory -> TagHistoryPage()
