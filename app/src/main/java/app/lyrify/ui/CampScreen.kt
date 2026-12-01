@@ -173,12 +173,20 @@ fun campCount(view: CampView, huddle: HuddleState): CampSync.Live {
     return CampSync.Live(guests.size + 1, guests.singleOrNull()?.name)
 }
 
-/** Who can change songs in a Camp of [control], for the header and Camp settings (fx5, item 11): you ([hosting]), the host, or everyone. */
+/**
+ * Who can change songs in [view]'s Camp, for the header and Camp settings (fx5, item 11): everyone; else the host and the
+ * members it lets control ([campControls], cf2), [self] among them (the host, or a member let control) or not.
+ */
 @StringRes
-fun campControlWords(control: CampControl?, hosting: Boolean): Int = when {
-    control == CampControl.EVERYONE -> R.string.camp_control_all
-    hosting -> R.string.camp_control_you
-    else -> R.string.camp_control_host
+fun campControlWords(view: CampView, self: String?): Int {
+    val others = view.state?.members.orEmpty().any { it.controls && it.self != self }
+    return when {
+        view.state?.control == CampControl.EVERYONE -> R.string.camp_control_all
+        view.phase == CampPhase.HOSTING -> if (others) R.string.camp_control_you_others else R.string.camp_control_you
+        campControls(view.state, self) -> R.string.camp_control_you_others
+        others -> R.string.camp_control_host_others
+        else -> R.string.camp_control_host
+    }
 }
 
 /**
@@ -503,7 +511,7 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
     CampBand(
         title = if (hosting) stringResource(R.string.camp_yours) else stringResource(R.string.camp_with, host),
         sync = campSync(view, huddle, missing, streams = playing in streaming.values, temporary = incoming.values.any { it.file.hash == playing && it.temporary }, getting = getting),
-        who = stringResource(campControlWords(view.state?.control, hosting)),
+        who = stringResource(campControlWords(view, huddle.self)),
         hostName = host,
         faces = campFaces(view, huddle),
         onClose = onClose,
