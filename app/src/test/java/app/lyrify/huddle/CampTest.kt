@@ -2959,6 +2959,98 @@ class CampTest {
         assertEquals(CampJoin.FREE, net.states("juniper").last().join)
     }
 
+    @Test
+    fun `the host invites a friend while its Camp runs, in any way in, its view lists who has an invite, and no member can invite (cj1)`() = runTest {
+        val net = Net(this, listOf("wren", "kit", "juniper", "moss", "rook"), old = setOf("rook"), v43 = setOf("wren", "kit", "juniper", "moss"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        assertEquals(setOf("f-kit"), host.view.invitedFriends)
+        assertTrue(net["kit"].camp.join(camp(net)))
+        wait(2_000)
+        // Juniper, invited now, gets the invite with a wake-up and joins at once.
+        assertTrue(host.camp.invite("f-juniper"))
+        runCurrent()
+        val juniper = net.signals(CampSignalType.INVITE, to = "juniper").single()
+        assertTrue(juniper.wake)
+        assertEquals(lantern, (juniper.message as Message.CampSignal).song)
+        assertEquals(setOf("f-kit", "f-juniper"), host.view.invitedFriends)
+        assertTrue(net["juniper"].camp.join(camp(net)))
+        wait(2_000)
+        assertEquals(CampPhase.LISTENING, net["juniper"].view.phase)
+        // A member invites no one, nor does its view list anyone; Rook's KJB (before 4.2) cannot join.
+        assertFalse(net["kit"].camp.invite("f-moss"))
+        assertFalse(host.camp.invite("f-rook"))
+        runCurrent()
+        assertTrue(net.signals(CampSignalType.INVITE, to = "moss").isEmpty())
+        assertTrue(net["kit"].view.invitedFriends.isEmpty())
+        // An invite the server never took is no invite: Moss stays to invite again (Grok review, cj1).
+        host.link.online = false
+        assertFalse(host.camp.invite("f-moss"))
+        assertEquals(setOf("f-kit", "f-juniper"), host.view.invitedFriends)
+        host.link.online = true
+        assertTrue(host.camp.invite("f-moss"))
+        assertEquals(setOf("f-kit", "f-juniper", "f-moss"), host.view.invitedFriends)
+        // An Ask to join Camp: its open invite went to every friend whose KJB can join; one invited by name joins without asking.
+        val open = Net(this, listOf("wren", "kit", "rook"), old = setOf("rook"), v43 = setOf("wren", "kit"))
+        open["wren"].player.now = playing
+        assertTrue(open["wren"].camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
+        runCurrent()
+        assertEquals(setOf("f-kit"), open["wren"].view.invitedFriends)
+        assertTrue(open["wren"].camp.invite("f-kit"))
+        runCurrent()
+        assertTrue(open["kit"].camp.join(camp(open)))
+        wait(2_000)
+        assertTrue(open["wren"].view.knocks.isEmpty())
+        assertEquals(CampPhase.LISTENING, open["kit"].view.phase)
+    }
+
+    @Test
+    fun `the host and a member of an open Camp name it for their now, never one Invite only nor before the join is in (cj1)`() = runTest {
+        val net = Net(this, listOf("wren", "kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
+        runCurrent()
+        assertEquals(camp(net), host.camp.openCampId())
+        // Asking: not in it yet.
+        assertTrue(net["kit"].camp.join(camp(net)))
+        runCurrent()
+        assertNull(net["kit"].camp.openCampId())
+        host.camp.letIn("f-kit", true)
+        wait(2_000)
+        assertEquals(camp(net), net["kit"].camp.openCampId())
+        assertNull("only invited", net["juniper"].camp.openCampId())
+        // Turned Invite only: no longer, on both phones once the state came.
+        host.camp.changeRules(CampSettings(join = CampJoin.INVITE))
+        wait(1_000)
+        assertNull(host.camp.openCampId())
+        assertNull(net["kit"].camp.openCampId())
+        // Left, it is not theirs to name.
+        host.camp.changeRules(CampSettings(join = CampJoin.FREE))
+        wait(1_000)
+        assertEquals(camp(net), net["kit"].camp.openCampId())
+        net["kit"].camp.leave()
+        runCurrent()
+        assertNull(net["kit"].camp.openCampId())
+    }
+
+    @Test
+    fun `a member playing the Camp's file of a song tells friends it as the Camp's song, and none of its other paths, nor once out (cj1)`() = runTest {
+        val net = camped(listOf("kit"))
+        val kit = net["kit"]
+        // Kit's copies came from the host: no song of the library, a file of the Camp's own.
+        kit.files.here["h-lantern"] = SongRef("${SongFiles.SCHEME}://file-lantern")
+        kit.files.here["h-bell"] = SongRef("/storage/emulated/0/Music/kjb/Kit Calloway - Brass Bell.mp3")
+        assertEquals(lantern, kit.camp.playingSong("${SongFiles.SCHEME}://file-lantern"))
+        assertEquals("the next song, as the player moves on first", bell, kit.camp.playingSong("/storage/emulated/0/Music/kjb/Kit Calloway - Brass Bell.mp3"))
+        assertNull(kit.camp.playingSong("${SongFiles.SCHEME}://file-other"))
+        kit.camp.leave()
+        runCurrent()
+        assertNull(kit.camp.playingSong("${SongFiles.SCHEME}://file-lantern"))
+    }
+
     // Controllers (cm1, item 3)
 
     @Test

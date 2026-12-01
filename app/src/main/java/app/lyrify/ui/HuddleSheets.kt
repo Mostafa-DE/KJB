@@ -69,6 +69,7 @@ import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.downloads.Downloads
+import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
@@ -778,8 +779,9 @@ internal fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, 
  * play now (with the bars) or when they last did, and their "⋯"; their song with its cover glowing behind (yours, else
  * their colour), "Artist · Album" on one line, its length, and where they are in it while they play; then one main button
  * ([FriendSongButton]): Play for a song you have, from the top in their one queue ([playIt]), else Get <name>'s copy and
- * each step of getting it. A loose match asks "Is this the song?" first. Nothing shared yet: Send <name> a song. Under it,
- * "Shared between you" and "<name>'s recent plays" open the history ([onPage]).
+ * each step of getting it. A loose match asks "Is this the song?" first. Nothing shared yet: Send <name> a song. Over it,
+ * the open Camp they host or are in, to Join or Ask to join (cj1, [campJoinable]). Under it, "Shared between you" and
+ * "<name>'s recent plays" open the history ([onPage]).
  */
 @Composable
 internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?, onPlayer: () -> Unit, onPage: ((Page) -> Unit)?, onSheet: (HuddleSheet?) -> Unit) {
@@ -790,7 +792,12 @@ internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?
     val files = remember(context) { HuddleGraph.files(context) }
     val wants by files.wants.collectAsStateWithLifecycle()
     val incoming by files.incoming.collectAsStateWithLifecycle()
-    val current = friendsNow(state, now).firstOrNull { it.friend.id == friend.id }
+    val camp = rememberCamp()
+    val campView = rememberCampView()
+    val lifecycle = LocalLifecycleOwner.current.lifecycleScope
+    val toasts = LocalToasts.current
+    val resources = LocalResources.current
+    val current = friendsNow(state, now, campView, camp.serverNow() ?: now).firstOrNull { it.friend.id == friend.id }
     val play = current?.play
     val playing = current?.playing == true
     val found = remember(matcher, play) { play?.let { matcher?.match(it.song) } }
@@ -862,6 +869,16 @@ internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
+            // Their open Camp, or the one they are in (cj1): Join or Ask to join, as the Library card's Join does.
+            campJoinable(campView, friend, state.live[friend.id]?.openCamp, now)?.let { invite ->
+                CampCardRow(stringResource(R.string.camp_queue, invite.hostName), invite.song, stringResource(if (invite.join == CampJoin.ASK) R.string.camp_join_ask else R.string.camp_join), Modifier) {
+                    close()
+                    // On the activity's scope: the join outlives the sheet.
+                    lifecycle.launch {
+                        if (camp.join(invite.campId)) onPlayer() else toasts.show(Toast(resources.getString(R.string.camp_not_joined), R.drawable.ic_error, Tone.ERROR))
+                    }
+                }
+            }
             when {
                 // Nothing shared yet: a song of yours for them.
                 play == null -> LyrifyButton(stringResource(R.string.huddle_send_song_to, name), onClick = { onSheet(HuddleSheet.SendTo(friend.id)) }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_send)

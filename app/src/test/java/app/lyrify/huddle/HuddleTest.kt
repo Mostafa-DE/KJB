@@ -51,9 +51,10 @@ class HuddleTest {
         ahead: Long = 0,
         history: JdbcHuddleLog = history(),
         log: (String) -> Unit = {},
+        openCamp: () -> String? = { null },
     ): Pair<Huddle, MemoryHuddle> {
         server.clock = { now + testScheduler.currentTime }
-        return Huddle(storage, server, host, hosts, { now + ahead + testScheduler.currentTime }, random, backgroundScope, history, log) to storage
+        return Huddle(storage, server, host, hosts, { now + ahead + testScheduler.currentTime }, random, backgroundScope, history, log, openCamp = openCamp) to storage
     }
 
     /** The cards friends sent [this] phone, the newest first, as Sent to you's See all lists them. */
@@ -1169,6 +1170,35 @@ class HuddleTest {
         assertEquals(NowState.STOPPED, told().state)
         assertNull(told().playingSince)
         assertNull(told().lastPlayed)
+    }
+
+    @Test
+    fun `a now names the open Camp you are in, read as it goes, and none while you listen privately (cj1)`() = runTest {
+        val camp = "Y2FtcC1vbmUtMTIzNDU2Nw"
+        var open: String? = camp
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper", openCamp = { open })
+        val (juniperOnWren, _) = friends(wren, juniper)
+        val told = suspend { wren.state.first().live.getValue(juniperOnWren.id) }
+        juniper.listening(NowState.PLAYING, 0, now + testScheduler.currentTime) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        assertEquals(camp, told().openCamp)
+        // Out of it (left, or Invite only now): the next now names none.
+        open = null
+        juniper.listening(NowState.PLAYING, 0, now + testScheduler.currentTime) { bell to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        assertNull(told().openCamp)
+        // Listen privately: the stop it tells names none either.
+        open = camp
+        juniper.listening(NowState.PLAYING, 0, now + testScheduler.currentTime) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        juniper.listenPrivately(now + Huddle.HOUR_MS)
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        assertEquals(NowState.STOPPED, told().state)
+        assertNull(told().openCamp)
     }
 
     @Test

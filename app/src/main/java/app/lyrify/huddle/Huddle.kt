@@ -200,6 +200,8 @@ class Huddle(
     private val log: (String) -> Unit = {},
     /** The server's live link while KJB is in front ([syncWhileInFront]); none: HTTP only. */
     private val socket: HuddleSocket? = null,
+    /** The open Camp this phone is in ([Camp.openCampId]), read for each now (cj1); none: no Camp. */
+    private val openCamp: () -> String? = { null },
 ) {
     /** Friends' newest nows, by friend id: in memory only. */
     private val live = MutableStateFlow<Map<String, Message.Now>>(emptyMap())
@@ -511,8 +513,9 @@ class Huddle(
                         newId(MESSAGE_ID_BYTES), at, song, state, positionMs, favourite, (found as? CoverFound.Own)?.cover?.let(::NowCover),
                         playingSince = if (state != NowState.PLAYING) null else shown?.playingSince?.takeIf { played } ?: at,
                         lastPlayed = if (state == NowState.PLAYING) null else if (played) at else shown?.lastPlayed,
+                        openCamp = openCamp(),
                     )
-                } ?: shown?.takeIf { it.state != NowState.STOPPED }?.copy(id = newId(MESSAGE_ID_BYTES), at = at, state = NowState.STOPPED, cover = null, playingSince = null, lastPlayed = null)
+                } ?: shown?.takeIf { it.state != NowState.STOPPED }?.copy(id = newId(MESSAGE_ID_BYTES), at = at, state = NowState.STOPPED, cover = null, playingSince = null, lastPlayed = null, openCamp = null)
                     ?: return@launch
                 shown = next
                 when {

@@ -13,6 +13,7 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileSeal
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
+import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
@@ -227,6 +228,65 @@ class CampScreenTest {
     private fun member(invite: CampInvite) = member().copy(invites = listOf(invite))
 
     @Test
+    fun `friends listening in your Camp play its song, a 4_2 member with no now too, and out of the Camp as before (cj1)`() {
+        // The Camp's lantern began at 1,000 on the server's clock; a minute on.
+        val now = 61_000L
+        val members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit"), CampMember("auk", CampMemberState.STEPPED_OUT, "s-auk"))
+        val earlier = FriendPlay("f-auk", 500, bell)
+        val huddle = me.copy(plays = listOf(earlier))
+        fun of(camp: CampView) = friendsNow(huddle, now, camp).associateBy { it.friend.id }
+        // The host's phone: Kit listens, Auk stepped out (their own music: their own now says what).
+        val hosting = of(host(state(members = members)))
+        assertTrue(hosting.getValue("f-kit").playing)
+        assertEquals(FriendPlay("f-kit", 1_000, lantern), hosting.getValue("f-kit").play)
+        assertFalse(hosting.getValue("f-auk").playing)
+        assertEquals(earlier, hosting.getValue("f-auk").play)
+        // A member's phone: the host plays it too, and Kit, whose host is here.
+        val asMember = of(member(state = state(members = listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk")))))
+        assertTrue(asMember.getValue("f-kit").playing)
+        assertTrue(asMember.getValue("f-auk").playing)
+        // Paused for everyone: they are paused with it, not playing (Grok review).
+        val paused = of(host(state(members = members, playing = false)))
+        assertFalse(paused.getValue("f-kit").playing)
+        assertTrue(paused.getValue("f-kit").paused)
+        // The Camp's place by the server's clock, the bar's by the phone's (Grok review): a phone 10 s behind the server.
+        val behind = friendsNow(huddle, now - 10_000, host(state(members = members)), serverNow = now).associateBy { it.friend.id }
+        assertEquals(FriendPlay("f-kit", now - 10_000 - 60_000, lantern), behind.getValue("f-kit").play)
+        // The host away or gone quiet: not playing for it.
+        assertFalse(of(member().copy(hostAway = true)).getValue("f-kit").playing)
+        // Left, or no Camp: as before.
+        assertFalse(of(member().copy(phase = CampPhase.LEFT)).getValue("f-kit").playing)
+        assertEquals(friendsNow(huddle, now), friendsNow(huddle, now, CampView()))
+        assertEquals(earlier, of(CampView()).getValue("f-auk").play)
+    }
+
+    @Test
+    fun `a friend's face joins their open Camp, or the open Camp their Now says they are in, never an Invite only one or one you are in (cj1)`() {
+        val now = 50_000_000L
+        val free = CampInvite("camp-1", "f-kit", "kit", lantern, now - 60_000, CampJoin.FREE)
+        val ask = free.copy(join = CampJoin.ASK)
+        val kit = friend("kit")
+        val auk = friend("auk", rename = "Auk B")
+        // The host's face, Free to join or Ask to join.
+        assertEquals(free, campJoinable(CampView(CampPhase.INVITED, invites = listOf(free)), kit, null, now))
+        assertEquals(ask, campJoinable(CampView(CampPhase.INVITED, invites = listOf(ask)), kit, null, now))
+        // A member's face: their Now names the Camp; joining goes to its host.
+        assertEquals(ask, campJoinable(CampView(CampPhase.INVITED, invites = listOf(ask)), auk, "camp-1", now))
+        assertNull("no invite to the Camp they are in", campJoinable(CampView(CampPhase.INVITED, invites = listOf(ask)), auk, "camp-2", now))
+        assertNull("not the host, and nothing named", campJoinable(CampView(CampPhase.INVITED, invites = listOf(ask)), auk, null, now))
+        assertNull("Invite only", campJoinable(CampView(CampPhase.INVITED, invites = listOf(free.copy(join = CampJoin.INVITE))), kit, "camp-1", now))
+        assertNull("6 hours on, the invite is old", campJoinable(CampView(CampPhase.INVITED, invites = listOf(free.copy(startedAt = now - 6 * 3_600_000L))), kit, null, now))
+        // In that Camp, joining it or hosting another: nothing extra. After you left it, its face joins again.
+        assertNull(campJoinable(member(invite = free), kit, null, now))
+        assertNull(campJoinable(member(CampPhase.JOINING).copy(invites = listOf(free)), kit, null, now))
+        assertNull(campJoinable(host().copy(invites = listOf(free)), kit, null, now))
+        assertEquals(free, campJoinable(CampView(CampPhase.LEFT, "camp-1", invites = listOf(free)), kit, null, now))
+        // Two of Kit's open Camps (one handed to them, one their own now): the newest, as the card (Grok review).
+        val newer = free.copy(campId = "camp-2", startedAt = now - 1_000)
+        assertEquals(newer, campJoinable(CampView(CampPhase.INVITED, invites = listOf(free, newer)), kit, null, now))
+    }
+
+    @Test
     fun `the reaction button shows for the host and for a member whose host has KJB 4_3, and a reaction shows who sent it`() {
         assertTrue(campReacts(host(), me))
         assertFalse("a 4.2 host sends none on", campReacts(member(), me))
@@ -276,6 +336,16 @@ class CampScreenTest {
         // Rook's KJB cannot join, and a friend gone meanwhile is not listed: the sheet ticks all who can.
         assertEquals(setOf("f-kit", "f-auk"), campInvited(able, "f-rook"))
         assertEquals(setOf("f-kit", "f-auk"), campInvited(able, "f-gone"))
+    }
+
+    @Test
+    fun `Invite a friend lists the friends whose KJB can join who are not in the Camp, the ones with an invite apart (cj1)`() {
+        val juniper = friend("juniper")
+        val huddle = me.copy(friends = me.friends + juniper)
+        val members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit"))
+        // Kit is in it, Rook's KJB cannot join, Auk has an invite.
+        assertEquals(listOf(juniper) to listOf(friend("auk", rename = "Auk B")), campInvitable(host(state(members = members)).copy(invitedFriends = setOf("f-kit", "f-auk")), huddle))
+        assertEquals(listOf(friend("kit"), friend("auk", rename = "Auk B"), juniper) to emptyList<Friend>(), campInvitable(host(), huddle))
     }
 
     @Test
