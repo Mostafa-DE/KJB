@@ -23,6 +23,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.random.Random
 
 /**
  * A Camp (spec 2 and Amendments 1 and 2): the shared timeline, the clock, drift, the filler, and the host's and members'
@@ -99,16 +101,16 @@ class CampTest {
         ClockSample(atMs * 1_000_000, (atMs + upMs + offsetMs).toDouble(), (atMs + rttMs) * 1_000_000)
 
     @Test
-    fun `the clock takes the offset of the sample with the lowest round trip of the last 16, and jitter moves it no more than that trip`() {
+    fun `the clock takes the middle of where the bounds of its last 16 samples meet, and jitter moves it no more than half the best trip`() {
         val clock = CampClock()
         assertFalse(clock.ready)
         assertNull(clock.serverNow(0))
-        // Round trips of 80 to 290 ms, each split unevenly: the best has 20 ms, 12 of them on the way there.
+        // Round trips of 80 to 290 ms, each split unevenly: the best has 20 ms, 12 of them on the way there. Each sample's
+        // reading is within half its trip of the true offset; they all meet from 1 ms under it to 5 ms over (ck1).
         val trips = listOf(80L to 70L, 150L to 10L, 20L to 12L, 290L to 280L, 120L to 5L, 60L to 50L, 200L to 20L, 90L to 89L)
         trips.forEachIndexed { i, (rtt, up) -> assertTrue(clock.add(sample(i * 250L, rtt, up))) }
         assertTrue(clock.ready)
         assertEquals(20L, clock.rttMs)
-        // Its own error: 12 ms up of 20 is 2 ms off the middle.
         assertEquals(OFFSET + 2, clock.offsetMs)
         assertTrue(abs(clock.offsetMs!! - OFFSET) <= clock.rttMs!! / 2)
         assertEquals(5_000 + OFFSET + 2, clock.serverNow(5_000 * 1_000_000L))
@@ -122,9 +124,52 @@ class CampTest {
     }
 
     @Test
-    fun `the clock settles on 3 samples, never on one, and a good sample far off its offset starts it over`() {
+    fun `under jittered round trips the clock comes within half the best trip of the true offset, nearer than the fastest sample alone, a fast reading off by more than its trip dropped`() {
+        // ck1 (ss1-spec 3): the offset was the fastest sample's own reading, however unevenly its trip was split, and one
+        // fast reading off by more than its trip (stamped late on its way) was the clock. 50 bursts of 16, each way 10 ms
+        // and a jitter of 30 ms on average, one such reading 150 ms off somewhere in each.
+        var error = 0L
+        var fastestError = 0L
+        repeat(50) { seed ->
+            val random = Random(seed)
+            val clock = CampClock()
+            val trips = List(16) { (10 + (-ln(1 - random.nextDouble()) * 30).toLong()) to (10 + (-ln(1 - random.nextDouble()) * 30).toLong()) }
+            val late = random.nextInt(trips.size + 1)
+            trips.forEachIndexed { i, (up, down) ->
+                if (i == late) clock.add(sample(i * 125L - 60, 4, 2, OFFSET + 150))
+                clock.add(sample(i * 125L, up + down, up))
+            }
+            if (late == trips.size) clock.add(sample(trips.size * 125L, 4, 2, OFFSET + 150))
+            val off = abs(clock.offsetMs!! - OFFSET)
+            assertTrue("burst $seed: $off ms off, best trip ${clock.rttMs} ms", off * 2 <= clock.rttMs!! + 1)
+            assertEquals(trips.minOf { (up, down) -> up + down }, clock.rttMs)
+            error += off
+            fastestError += trips.minBy { (up, down) -> up + down }.let { (up, down) -> abs(up - down) / 2 }
+        }
+        assertTrue("$error ms off in all, the fastest samples alone $fastestError ms", error < fastestError)
+    }
+
+    @Test
+    fun `a fast sample minutes old gives way to a fresh one as the phone's clock drifts`() {
+        // ck1: once steady the Camp samples every 2 minutes, so the window holds samples up to 10 minutes old, and a phone's
+        // clock drifts tens of ppm off the server's. The fastest sample was the clock however old it was.
+        val clock = CampClock()
+        assertTrue(clock.add(sample(0, 10, 5)))
+        assertTrue(clock.add(sample(125, 40, 20)))
+        assertTrue(clock.add(sample(250, 40, 20)))
+        assertEquals(OFFSET, clock.offsetMs)
+        // 10 minutes on, the phone's clock 50 ppm slow: the server is 30 ms further ahead. The old samples' bounds grew by
+        // up to 100 ppm of their age (60 ms), so the first fresh one meets them, and it is the clock.
+        assertTrue(clock.add(sample(600_000, 40, 20, OFFSET + 30)))
+        assertFalse(clock.doubted)
+        assertEquals(OFFSET + 30, clock.offsetMs)
+    }
+
+    @Test
+    fun `the clock settles on 3 samples, never on one, and one sample far off is doubted, 3 agreeing far off start it over`() {
         // cs1 item 8 (Grok #4b): one sample under 300 ms settled the clock, and after a network change the best sample of
-        // up to two minutes before stayed the authority.
+        // up to two minutes before stayed the authority. ck1: one good sample far off was the clock at once, though one
+        // reading off by more than its trip (stamped late) is all it takes; now it is doubted till 3 agree.
         val clock = CampClock()
         assertTrue(clock.add(sample(0, 250, 125)))
         assertFalse("one sample", clock.settled)
@@ -133,18 +178,26 @@ class CampTest {
         assertTrue(clock.add(sample(500, 120, 60)))
         assertTrue(clock.settled)
         assertEquals(OFFSET, clock.offsetMs)
-        // A weak sample far off moves nothing: the best one stays.
+        assertFalse(clock.doubted)
+        // A weak sample far off moves nothing: the samples before stay the clock.
         assertTrue(clock.add(sample(750, 600, 300, offsetMs = OFFSET + 2_000)))
         assertEquals(OFFSET, clock.offsetMs)
         assertTrue(clock.settled)
-        // A good one 500 ms off: the samples before go, it is the offset now, and the clock settles again on 3.
+        assertTrue(clock.doubted)
+        // A good one 500 ms off moves nothing either, and one that meets the clock ends the doubt.
         assertTrue(clock.add(sample(1_000, 200, 100, offsetMs = OFFSET + 500)))
+        assertEquals(OFFSET, clock.offsetMs)
+        assertTrue(clock.doubted)
+        assertTrue(clock.add(sample(1_250, 100, 50)))
+        assertFalse(clock.doubted)
+        assertEquals(OFFSET, clock.offsetMs)
+        // 3 in a row 500 ms off that agree: the samples before go, and the clock is settled on them.
+        assertTrue(clock.add(sample(1_500, 200, 100, offsetMs = OFFSET + 500)))
+        assertTrue(clock.add(sample(1_750, 200, 100, offsetMs = OFFSET + 500)))
+        assertEquals(OFFSET, clock.offsetMs)
+        assertTrue(clock.add(sample(2_000, 200, 100, offsetMs = OFFSET + 500)))
+        assertFalse(clock.doubted)
         assertEquals(OFFSET + 500, clock.offsetMs)
-        assertFalse(clock.settled)
-        // Within 400 ms of it: one more sample of the same window.
-        assertTrue(clock.add(sample(1_250, 100, 50, offsetMs = OFFSET + 450)))
-        assertEquals(OFFSET + 450, clock.offsetMs)
-        assertTrue(clock.add(sample(1_500, 150, 75, offsetMs = OFFSET + 500)))
         assertTrue(clock.settled)
     }
 

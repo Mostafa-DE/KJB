@@ -67,20 +67,25 @@ fun Message.CampState.rebased(serverNow: Long): Message.CampState {
 // The clock (spec 2.4)
 
 /**
- * The server's clock as this phone reads it, from the clock samples ([ClockSample]) of the last [WINDOW]: the offset of
- * the one with the lowest round trip, whose error is at most half that trip. A sample of a round trip over [RTT_MAX_MS] is
- * dropped; over [WEAK_MS] the connection is weak ("Weak connection, Camp may drift"). Safe from any thread.
+ * The server's clock as this phone reads it, from the clock samples ([ClockSample]) of the last [WINDOW] (ck1). Each
+ * sample bounds the offset: its reading, give or take half its round trip, wider by [DRIFT_PPM] of its age (the phone's
+ * clock drifts off the server's). The offset is the middle of where all the samples' bounds meet, so the fastest round
+ * trips decide it, each one narrowing it. A sample whose bounds do not meet them is doubted and kept aside ([doubted]): it
+ * is dropped once one that meets comes, and [SETTLED_SAMPLES] in a row that agree with each other start the clock over on
+ * them with the samples before that agree too (another server, its clock stepped). A sample of a round trip over
+ * [RTT_MAX_MS] is dropped; over [WEAK_MS] the connection is weak ("Weak connection, Camp may drift"). Safe from any thread.
  */
 class CampClock {
     private val samples = ArrayDeque<ClockSample>()
+    private val doubts = ArrayDeque<ClockSample>()
 
     /** The server's clock ahead of the phone's clock the samples were taken on, in ms; null before a sample. */
     val offsetMs: Long?
-        @Synchronized get() = best()?.let(::offsetOf)
+        @Synchronized get() = bounds(samples)?.let { (it.start + it.endInclusive) / 2 }?.roundToLong()
 
     /** The lowest round trip kept, in ms. */
     val rttMs: Long?
-        @Synchronized get() = best()?.let { (it.backNanos - it.sentNanos) / NANOS }
+        @Synchronized get() = samples.minOfOrNull { it.backNanos - it.sentNanos }?.let { it / NANOS }
 
     val weak: Boolean get() = (rttMs ?: 0) > WEAK_MS
 
@@ -89,17 +94,31 @@ class CampClock {
     /** Good enough to follow by: [SETTLED_SAMPLES] samples (camp-sync-audit.md 10), never one alone however quick (cs1 item 8). */
     val settled: Boolean @Synchronized get() = samples.size >= SETTLED_SAMPLES
 
-    /**
-     * Keeps [sample]; false when its round trip is too long to use. One of a round trip within [WEAK_MS] over
-     * [SEEK_OVER_MS] off the offset (another network, another server; more than the error of either) starts the window
-     * over: the samples before are no authority any more, and the clock settles again (cs1 item 8).
-     */
+    /** A sample far off the clock waits for the next ones to drop it or to start the clock over. */
+    val doubted: Boolean @Synchronized get() = doubts.isNotEmpty()
+
+    /** Keeps [sample], as the clock or doubted; false when its round trip is too long to use. */
     @Synchronized
     fun add(sample: ClockSample): Boolean {
-        val rtt = sample.backNanos - sample.sentNanos
-        if (rtt !in 0..RTT_MAX_MS * NANOS) return false
-        if (rtt <= WEAK_MS * NANOS && offsetMs?.let { abs(offsetOf(sample) - it) > SEEK_OVER_MS } == true) samples.clear()
-        samples.addLast(sample)
+        if (sample.backNanos - sample.sentNanos !in 0..RTT_MAX_MS * NANOS) return false
+        when {
+            bounds(samples + sample) != null -> {
+                doubts.clear()
+                samples.addLast(sample)
+            }
+            bounds(doubts + sample) == null -> {
+                doubts.clear()
+                doubts.addLast(sample)
+            }
+            doubts.size + 1 < SETTLED_SAMPLES -> doubts.addLast(sample)
+            else -> {
+                val agreed = doubts + sample
+                val kept = samples.reversed().fold(agreed) { kept, old -> if (bounds(kept + old) != null) kept + old else kept }
+                samples.clear()
+                samples.addAll(kept.sortedBy { it.backNanos })
+                doubts.clear()
+            }
+        }
         while (samples.size > WINDOW) samples.removeFirst()
         return true
     }
@@ -107,15 +126,29 @@ class CampClock {
     /** The server's clock at [ticks] of the phone's clock the samples were taken on (nanos), in ms; null before a sample. */
     fun serverNow(ticks: Long): Long? = offsetMs?.let { ticks / NANOS + it }
 
-    private fun best(): ClockSample? = samples.minByOrNull { it.backNanos - it.sentNanos }
+    /** Where all of [kept]'s bounds meet, as of the newest of them, in ms; null when they do not meet, or none. */
+    private fun bounds(kept: Collection<ClockSample>): ClosedFloatingPointRange<Double>? {
+        val at = kept.maxOfOrNull { it.backNanos } ?: return null
+        val low = kept.maxOf { offsetOf(it) - errorOf(it, at) }
+        val high = kept.minOf { offsetOf(it) + errorOf(it, at) }
+        return (low..high).takeUnless { it.isEmpty() }
+    }
 
-    private fun offsetOf(sample: ClockSample): Long = (sample.serverMs - (sample.sentNanos / 2 + sample.backNanos / 2) / NANOS.toDouble()).roundToLong()
+    private fun offsetOf(sample: ClockSample): Double = sample.serverMs - (sample.sentNanos / 2 + sample.backNanos / 2) / NANOS.toDouble()
+
+    private fun errorOf(sample: ClockSample, at: Long): Double = ((sample.backNanos - sample.sentNanos) / 2 + (at - sample.backNanos) * DRIFT_PPM / 1_000_000) / NANOS.toDouble()
 
     companion object {
         const val WINDOW: Int = 16
         const val RTT_MAX_MS: Long = 1_000
         const val WEAK_MS: Long = 300
         private const val SETTLED_SAMPLES = 3
+
+        /**
+         * How far a phone's clock since boot may drift off the server's, in parts per million: phones' crystals and their
+         * sleep clock are made to about 20 to 50, the server's runs to NTP's; twice the worst, so honest samples always meet.
+         */
+        private const val DRIFT_PPM: Long = 100
         private const val NANOS: Long = 1_000_000
     }
 }
