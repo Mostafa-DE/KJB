@@ -511,9 +511,9 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `What leaves your phone says each song you play goes with a small picture of its cover`() {
+    fun `What leaves your phone says each song you play goes with a small picture of its cover, and when you started and last stopped playing`() {
         assertTrue(
-            "so each song you play goes to them too, with a small picture of its cover, unless you stop sharing with them or listen privately." in
+            "so each song you play goes to them too, with a small picture of its cover, when you started playing and when you last stopped, unless you stop sharing with them or listen privately." in
                 File("src/main/res/values/strings_huddle.xml").readText(),
         )
     }
