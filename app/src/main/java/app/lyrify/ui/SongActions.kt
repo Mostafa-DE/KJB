@@ -1029,7 +1029,7 @@ private fun addToTitle(songs: List<SongRef>, ui: LibraryUi, library: Library): S
 
 /**
  * A page's top bar while it selects songs: Leave selection, "3 selected", and the All checkbox; in a Camp this phone may
- * add to, past what it takes at once, "12 selected · Camp takes 10" (ma1).
+ * add to, past what it takes at once, "Camp takes 10" under "12 selected" (ma1).
  */
 @Composable
 fun SelectionTopBar(selection: SongSelection, list: List<Song>, under: Boolean, backdrop: GlassBackdrop?, onChange: (SongSelection) -> Unit) {
@@ -1046,13 +1046,11 @@ fun SelectionTopBar(selection: SongSelection, list: List<Song>, under: Boolean, 
 fun SelectionTopBar(count: Int, all: Boolean, under: Boolean, backdrop: GlassBackdrop?, cap: Int? = null, onLeave: () -> Unit, onAll: () -> Unit) {
     LyrifyTopBar(
         title = {
-            val selected = pluralStringResource(R.plurals.lib_selected, count, count)
-            Text(
-                cap?.let { stringResource(R.string.camp_selected_cap, selected, it) } ?: selected,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
+            // What a Camp takes at once on a line of its own, so the count is never cut to show it.
+            Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+                Text(pluralStringResource(R.plurals.lib_selected, count, count), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                cap?.let { Text(stringResource(R.string.camp_selected_cap, it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
         },
         under = under,
         backdrop = backdrop,

@@ -507,8 +507,8 @@
         <item quantity="one">Added %1$d song to the Camp</item>
         <item quantity="other">Added %1$d songs to the Camp</item>
     </plurals>
-    <!-- A selection's count past what a Camp takes at once, as "12 selected · Camp takes 10". -->
-    <string name="camp_selected_cap">%1$s · Camp takes %2$d</string>
+    <!-- Under a selection's count past what a Camp takes at once ("12 selected"). -->
+    <string name="camp_selected_cap">Camp takes %1$d</string>
     <string name="camp_add_to_text">Plays for everyone in the Camp</string>
     <plurals name="camp_add_max">
         <item quantity="one">Up to %1$d song at a time</item>
