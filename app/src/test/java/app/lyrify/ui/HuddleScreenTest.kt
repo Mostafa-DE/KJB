@@ -132,7 +132,7 @@ class HuddleScreenTest {
             ),
             // Their songs began in another order than their playing: Wren's first.
             live = mapOf(
-                "f1" to told(lantern, NowState.PLAYING, now - 1_000, positionMs = 300_000),
+                "f1" to told(lantern, NowState.PLAYING, now - 1_000, positionMs = 150_000),
                 "f2" to told(bell, NowState.PLAYING, now - 1_000, positionMs = 1_000),
                 "f3" to told(bell, NowState.PLAYING, now - 1_000, positionMs = 2_000),
                 "f4" to told(lantern, NowState.PAUSED, now - 5_000, positionMs = 50_000),
