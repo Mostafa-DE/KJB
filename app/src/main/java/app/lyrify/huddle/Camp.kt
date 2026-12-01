@@ -673,7 +673,8 @@ class Camp(
     /**
      * Reactions: this phone's taps and each sender's as they come (by who), at most [REACT_TAPS] a second; the reactions of
      * the last [REACT_RIDE_MS] that go with each send ([riding]: the host's are everyone's, a member's its own), the sends'
-     * room, every id seen (shown or not), and the next send waiting its turn ([REACT_GAP_MS]).
+     * room, every id seen (shown or not), the sends waiting their turn ([REACT_GAP_MS]) or on their way, and a tap since
+     * the last one was made ([sendReactions]).
      */
     private val taps = Tokens(REACT_TAPS, REACT_TAP_MS)
     private val senders = HashMap<String, Tokens>()
@@ -682,6 +683,7 @@ class Camp(
     private val reactionIds = LinkedHashSet<String>()
     private var reactedAt = -REACT_GAP_MS
     private var reacting: Job? = null
+    private var reactAgain = false
 
     private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState)
 
@@ -1127,7 +1129,7 @@ class Camp(
             if (state.ended) {
                 stop()
                 files.ended()
-                _view.update { it.copy(phase = CampPhase.ENDED, state = state, waiting = false, invites = it.invites.filterNot { invite -> invite.campId == state.campId }) }
+                _view.update { it.copy(phase = CampPhase.ENDED, state = state.copy(reactions = emptyList()), waiting = false, invites = it.invites.filterNot { invite -> invite.campId == state.campId }) }
                 return
             }
             lastHeard = nowMs()
@@ -1184,34 +1186,42 @@ class Camp(
 
     /**
      * The reactions riding go on, one send each [REACT_GAP_MS] at most: the host's state at once ([sendState] gives them to
-     * the members at [Messages.LYRICS_LEVEL] only; no change of the host's, so a player waiting for its song's data sends
-     * the timeline, as a heartbeat does), or a member's own to its host at that level. A send costs the
+     * the members at [Messages.LYRICS_LEVEL] only; no change of the host's: a player waiting for its song's data sends the
+     * timeline, as a heartbeat does, and a change on its way still goes as one), or a member's own to its host at that
+     * level. A send costs the
      * messages it takes, [REACT_SEND_LEAST] at least, from [sends]: one mailbox gets 590 an hour at most, under huddle-server's
      * 1,200 Camp messages an hour (limits.ts mailboxCamps) beside the host's states, and a host of 9 sends 1,770 an hour at
      * most (14 MB of states), within a socket's frames and an address's bytes. Past that a reaction only floats here.
      */
     private suspend fun sendReactions() {
         lock.withLock {
+            reactAgain = true
             if (reacting != null) return
+            // Kept till its send is made, so the Camp's end ([stop]) stops one still reading the player or on its way.
             reacting = scope.launch {
-                delay((reactedAt + REACT_GAP_MS - nowMs()).coerceAtLeast(0))
-                val friends = link.huddle().friends
-                val toHost = lock.withLock {
-                    reacting = null
-                    val v = _view.value
-                    val to = if (v.phase == CampPhase.HOSTING) joined.map { it.friendId } else listOfNotNull(v.hostId)
-                    ride(emptyList())
-                    val reads = to.any { id -> friends.any { it.id == id && it.level >= Messages.LYRICS_LEVEL } }
-                    if (riding.isEmpty() || !reads || !sends.take(nowMs(), maxOf(to.size, REACT_SEND_LEAST))) return@launch
-                    reactedAt = nowMs()
-                    if (v.phase == CampPhase.HOSTING) null else Triple(v.hostId!!, v.campId!!, riding.map { it.copy(self = null) })
-                }
-                if (toHost == null) {
-                    sendState()
-                } else {
-                    val (host, campId, reactions) = toHost
-                    link.post(host) { id, at -> Message.CampReact(id, at, campId, reactions) }
-                }
+                do {
+                    delay((reactedAt + REACT_GAP_MS - nowMs()).coerceAtLeast(0))
+                    val friends = link.huddle().friends
+                    val toHost = lock.withLock {
+                        reactAgain = false
+                        val v = _view.value
+                        val to = if (v.phase == CampPhase.HOSTING) joined.map { it.friendId } else listOfNotNull(v.hostId)
+                        ride(emptyList())
+                        val reads = to.any { id -> friends.any { it.id == id && it.level >= Messages.LYRICS_LEVEL } }
+                        if (riding.isEmpty() || !reads || !sends.take(nowMs(), maxOf(to.size, REACT_SEND_LEAST))) {
+                            reacting = null
+                            return@launch
+                        }
+                        reactedAt = nowMs()
+                        if (v.phase == CampPhase.HOSTING) null else Triple(v.hostId!!, v.campId!!, riding.map { it.copy(self = null) })
+                    }
+                    if (toHost == null) {
+                        sendState(reaction = true)
+                    } else {
+                        val (host, campId, reactions) = toHost
+                        link.post(host) { id, at -> Message.CampReact(id, at, campId, reactions) }
+                    }
+                } while (lock.withLock { reactAgain || run { reacting = null; false } })
             }
         }
     }
@@ -1453,16 +1463,17 @@ class Camp(
      * The host's state now to each member: from its own queue's player while it follows it, else its timeline moved on;
      * paused for everyone, it stands. A member no longer a friend leaves the Camp.
      */
-    private suspend fun sendState(ended: Boolean = false) {
+    private suspend fun sendState(ended: Boolean = false, reaction: Boolean = false) {
         // Without the player (its service stopped) the host's Camp plays on from its timeline, as while it is away.
         val player = player
         val own = player != null && _view.value.let { it.ownQueue && it.away == null }
         val now = if (own) player.playing() else null
         val levels = link.huddle().friends.associate { it.id to it.level }
         val (state, to, reactions) = lock.withLock {
-            // A change of the host's (not a heartbeat) asked for this state.
-            val change = again
-            again = false
+            // A change of the host's (not a heartbeat) asked for this state; a reaction's leaves one waiting its COALESCE_MS
+            // to go as itself.
+            val change = again && !reaction
+            if (!reaction) again = false
             val v = _view.value
             // End's state is the last: one on its way (a reaction's, a change's) never goes after it.
             if (v.phase != CampPhase.HOSTING || v.state?.ended == true) return
