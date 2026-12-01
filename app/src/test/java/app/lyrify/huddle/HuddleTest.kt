@@ -1199,6 +1199,34 @@ class HuddleTest {
     }
 
     @Test
+    fun `a friend whose clock is ahead keeps their place, their times taken as told, never cut to this phone's (Grok review, ho1)`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper", ahead = 5 * 60_000L)
+        val (juniperOnWren, _) = friends(wren, juniper)
+        val began = now + 5 * 60_000L + testScheduler.currentTime
+        juniper.listening(NowState.PLAYING, 0, began) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        assertEquals(began, wren.state.first().playingSince[juniperOnWren.id])
+        // A minute on, their next song: the same place.
+        advanceTimeBy(60_000)
+        juniper.listening(NowState.PLAYING, 0, now + 5 * 60_000L + testScheduler.currentTime) { bell to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        assertEquals(began, wren.state.first().playingSince[juniperOnWren.id])
+        // Paused, then a minute on stopped: the same last played.
+        val paused = now + 5 * 60_000L + testScheduler.currentTime
+        juniper.listening(NowState.PAUSED, 60_000, paused) { bell to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        advanceTimeBy(60_000)
+        juniper.listening(NowState.STOPPED, 60_000, now + 5 * 60_000L + testScheduler.currentTime) { bell to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        assertEquals(paused, wrenState.now.friends.single().lastPlayed)
+    }
+
+    @Test
     fun `a friend on an older KJB starts playing when this phone first sees it, and last played when it last saw them play`() = runTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, _) = phone("Juniper")
