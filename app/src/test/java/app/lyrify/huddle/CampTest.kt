@@ -824,9 +824,10 @@ class CampTest {
 
     private val playing = CampNow(lantern, "h-lantern", 60_000, true, listOf(CampSong(bell, "h-bell"), CampSong(ferry, "h-ferry")))
 
-    /** Wren hosts for [members] (each joined), Kit and Auk listen; the clock samples taken. */
-    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "auk"), settings: CampSettings = CampSettings(), v43: Set<String> = emptySet()): Net {
+    /** Wren hosts for [members] (each joined, its clock samples taking [rttMs] there and back), Kit and Auk listen; the clock samples taken. */
+    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "auk"), settings: CampSettings = CampSettings(), v43: Set<String> = emptySet(), rttMs: Long = 40): Net {
         val net = Net(this, listOf("wren") + members + listOfNotNull("rook".takeIf { "rook" !in members }), v43 = v43)
+        members.forEach { net[it].link.rttMs = rttMs }
         net["wren"].player.now = playing
         net["wren"].player.mine = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy, "h-ferry" to SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))
         members.forEach { net[it].player.mine = mapOf("h-bell" to bellCopy) }
@@ -2742,6 +2743,53 @@ class CampTest {
         advanceTimeBy(Camp.COALESCE_MS + 50)
         runCurrent()
         assertEquals(net.states("kit").last(), kit.view.state)
+    }
+
+    @Test
+    fun `on a slow connection a state the host sent before a member's Next got there is not its answer, and the guess holds`() = runTest {
+        // cs1 item 6: on a slow uplink a state the host sent a second after the tap, before it heard the Next, counted as
+        // its answer: the old song came back for a moment, then the Next.
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE), rttMs = 600)
+        val kit = net["kit"]
+        val wren = net["wren"]
+        kit.link.slowMs = 1_300
+        launch { kit.camp.control(CampAction.NEXT) }
+        runCurrent()
+        assertEquals("h-bell", kit.view.state!!.hash)
+        advanceTimeBy(950)
+        runCurrent()
+        wren.camp.changed(player = false)
+        advanceTimeBy(Camp.COALESCE_MS + 50)
+        runCurrent()
+        assertEquals("the host's state 1.15 s on, before the Next got there", "h-lantern", net.states("kit").last().hash)
+        assertEquals("the guess holds", "h-bell", kit.view.state!!.hash)
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(listOf(CampAction.NEXT to null), wren.player.controls)
+        wren.player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")))
+        wren.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 50)
+        runCurrent()
+        assertEquals(net.states("kit").last(), kit.view.state)
+    }
+
+    @Test
+    fun `a member's control that got to the host late rolls back 2_5 s after it got there, not after the tap`() = runTest {
+        // cs1 item 6: the guess rolled back 2.5 s after the tap, though its answer could still be on its way.
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        val before = kit.view.state
+        net["wren"].link.online = false
+        kit.link.slowMs = 2_000
+        launch { kit.camp.control(CampAction.PAUSE) }
+        runCurrent()
+        assertFalse(kit.view.state!!.playing)
+        advanceTimeBy(3_000)
+        runCurrent()
+        assertFalse("there at 2 s: its answer may still come", kit.view.state!!.playing)
+        advanceTimeBy(1_600)
+        runCurrent()
+        assertEquals("rolled back", before, kit.view.state)
     }
 
     @Test

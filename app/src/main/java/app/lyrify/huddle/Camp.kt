@@ -1283,7 +1283,8 @@ class Camp(
         val guessed = guess(change)
         val answer = link.post(host, make = make)
         val sent = answer == PostAnswer.POSTED || answer == PostAnswer.WAKE_GONE
-        if (!sent && guessed != null) lock.withLock { if (guessedAt == guessed) rollBack() }
+        // Not sent, the guess goes now; sent, its answer takes the host's own time from now, not from the tap (cs1 item 6).
+        if (guessed != null) lock.withLock { if (guessedAt == guessed && real != null) if (sent) awaitAnswer() else rollBack() }
         return sent
     }
 
@@ -1308,12 +1309,17 @@ class Camp(
         if (real == null) real = shown
         guessedAt = serverNow
         _view.update { it.copy(state = guess.copy(seq = shown.seq)) }
+        awaitAnswer()
+        serverNow
+    }
+
+    /** The guess showing rolls back after [GUESS_MS] unless the host's answer comes first ([shown]). Under [lock]. */
+    private fun awaitAnswer() {
         guessing?.cancel()
         guessing = scope.launch {
             delay(GUESS_MS)
             lock.withLock { rollBack() }
         }
-        serverNow
     }
 
     /** A guess no state came for: the host's real state shows again. Under [lock]. */
@@ -1338,7 +1344,9 @@ class Camp(
         // Nearer the guess than the state before it: a small seek's older state on its way is not its answer.
         val moved = real?.playing != state.playing || was?.hash != said?.hash || apart(said, guessed) < apart(said, was)
         val same = moved && state.playing == guess.playing && said?.hash == guessed?.hash && apart(said, guessed) <= GUESS_NEAR_MS
-        if (!same && state.serverMs < guessedAt + GUESS_ANSWER_MS) {
+        // Sent before the host could have heard the control (a slow uplink, cs1 item 6): two of this phone's round trips to
+        // the server and the host's coalescing at least.
+        if (!same && state.serverMs < guessedAt + maxOf(GUESS_ANSWER_MS, 2 * (clock.rttMs ?: 0) + COALESCE_MS)) {
             real = state
             // The guess is of the timeline only: who is in the Camp and who controls it are the state's (cm1).
             return guess.copy(seq = state.seq, control = state.control, membersAdd = state.membersAdd, autoSend = state.autoSend, membersKeep = state.membersKeep, members = state.members, join = state.join, reactions = state.reactions)
@@ -2138,9 +2146,9 @@ class Camp(
 
     companion object {
         /**
-         * A member's control shown at once ([guess]) rolls back after this without a state; a state the host sent this
-         * long after it is its answer; one this near (same song, playing or not) has it. A Previous this far into a song
-         * starts it again.
+         * A member's control shown at once ([guess]) rolls back this long after it got to the server without a state; a
+         * state the host sent this long after it is its answer (longer on a slow connection, [shown]); one this near (same
+         * song, playing or not) has it. A Previous this far into a song starts it again.
          */
         const val GUESS_MS: Long = 2_500
         private const val GUESS_ANSWER_MS: Long = 1_000
