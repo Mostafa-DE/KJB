@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -205,8 +206,22 @@ class Huddle(
     /** Friends' newest nows, by friend id: in memory only. */
     private val live = MutableStateFlow<Map<String, Message.Now>>(emptyMap())
 
-    /** What Huddle keeps, with friends' nows from memory ([HuddleState.live]). */
-    val state: Flow<HuddleState> = combine(storage.state, live) { kept, nows -> kept.copy(live = nows) }
+    /** When this phone first saw each friend start playing, by friend id ([HuddleState.playingSince]): in memory only. */
+    private val since = MutableStateFlow<Map<String, Long>>(emptyMap())
+
+    /**
+     * When each friend last played, as the nows read tell it ([Friend.lastPlayed]), by friend id: huddle.json gets it only
+     * once they stop ([fetch]), never at each heartbeat.
+     */
+    private val played = MutableStateFlow<Map<String, Long>>(emptyMap())
+
+    /**
+     * What Huddle keeps, with friends' nows, when they began playing and when they last played from memory
+     * ([HuddleState.live], [HuddleState.playingSince], [Friend.lastPlayed]).
+     */
+    val state: Flow<HuddleState> = combine(storage.state, live, since, played) { kept, nows, starts, last ->
+        kept.copy(friends = kept.friends.map { friend -> last[friend.id]?.let { friend.copy(lastPlayed = it) } ?: friend }, live = nows, playingSince = starts)
+    }
 
     private val _cardsWritten = MutableStateFlow(0)
 
@@ -493,8 +508,16 @@ class Huddle(
             val found = read?.let { withTimeoutOrNull(COVER_WAIT_MS) { it.await() } }
             val message = nowLock.withLock {
                 if (nows.get() != told) return@launch
-                val next = yours?.let { (song, favourite) -> Message.Now(newId(MESSAGE_ID_BYTES), at, song, state, positionMs, favourite, (found as? CoverFound.Own)?.cover?.let(::NowCover)) }
-                    ?: shown?.takeIf { it.state != NowState.STOPPED }?.copy(id = newId(MESSAGE_ID_BYTES), at = at, state = NowState.STOPPED, cover = null)
+                // When this playing began, kept through new songs, seeks and heartbeats; when playing last stopped or paused.
+                // Neither while you listen privately or play what is not shared: that stop tells nothing of when.
+                val next = yours?.let { (song, favourite) ->
+                    val played = shown?.state == NowState.PLAYING
+                    Message.Now(
+                        newId(MESSAGE_ID_BYTES), at, song, state, positionMs, favourite, (found as? CoverFound.Own)?.cover?.let(::NowCover),
+                        playingSince = if (state != NowState.PLAYING) null else shown?.playingSince?.takeIf { played } ?: at,
+                        lastPlayed = if (state == NowState.PLAYING) null else if (played) at else shown?.lastPlayed,
+                    )
+                } ?: shown?.takeIf { it.state != NowState.STOPPED }?.copy(id = newId(MESSAGE_ID_BYTES), at = at, state = NowState.STOPPED, cover = null, playingSince = null, lastPlayed = null)
                     ?: return@launch
                 shown = next
                 when {
@@ -595,6 +618,8 @@ class Huddle(
         }
         if (!kept) return false
         live.update { it - friendId }
+        since.update { it - friendId }
+        played.update { it - friendId }
         photos.put(friendId, null)
         flush()
         server.dropBoxes(listOf(friend.inBox))
@@ -1103,8 +1128,22 @@ class Huddle(
             var answers = false
             // Friends who went as one you had already (twinless): neither a friend nor a past friend.
             var twins = emptyList<Friend>()
+            // When each friend last played, with this read's nows: as their KJB says (4.3, as told), else when one plays, as
+            // the server got it. Kept in memory ([played]) at once, before any write, so a cancel never leaves memory older
+            // than huddle.json (Grok review 4); written once they stop: a stop, a pause, or a now let go.
+            val lastPlayed = played.updateAndGet { held ->
+                held + read.mapNotNull { (id, message) ->
+                    (message as? Message.Now)?.let { told -> (told.lastPlayed ?: minOf(told.at, now).takeIf { told.state == NowState.PLAYING })?.let { id to it } }
+                }
+            }
+            val newest = live.value + read.mapNotNull { (id, message) -> (message as? Message.Now)?.let { id to it } }
             val written = storage.change { state ->
-                state.copy(friends = state.friends.map { it.copy(notOpenedReads = notOpened[it.id] ?: it.notOpenedReads) })
+                state.copy(
+                    friends = state.friends.map { friend ->
+                        val stopped = lastPlayed[friend.id]?.takeIf { newest[friend.id]?.let { playsAt(it, now) } != true }
+                        friend.copy(notOpenedReads = notOpened[friend.id] ?: friend.notOpenedReads, lastPlayed = stopped ?: friend.lastPlayed)
+                    },
+                )
                     .received(read, now, photo)
                     .also { next -> answers = next.outbox.any { out -> state.outbox.none { it.id == out.id } } }
                     .also { next -> twins = state.friends.filter { friend -> next.friends.none { it.id == friend.id } && next.past.none { it.id == friend.id } } }
@@ -1116,6 +1155,17 @@ class Huddle(
             // A friend's now shows live, in memory only; one who left (a goodbye in this read, or removed meanwhile) goes.
             // Only a song's first now brings its cover: the next ones keep the one held for the same song.
             val here = now().friends.mapTo(HashSet()) { it.id }
+            played.update { held -> held.filterKeys { it in here } }
+            // A friend whose now plays began playing when their KJB says (4.3), as told: a clock ahead cut to this phone's
+            // would move them at each now; else now, unless the one held played still (a new song, a heartbeat). The server
+            // keeps only their newest now, so one each. Before [live], so nobody shows playing without it.
+            since.update { held ->
+                val began = read.mapNotNull { (id, message) ->
+                    val told = (message as? Message.Now)?.takeIf { playsAt(it, now) } ?: return@mapNotNull null
+                    told.playingSince?.let { id to it } ?: (id to now).takeIf { live.value[id]?.let { old -> playsAt(old, now) } != true }
+                }
+                (held + began).filterKeys { it in here }
+            }
             live.update { held ->
                 (held + read.mapNotNull { (id, message) -> (message as? Message.Now)?.let { id to it.copy(cover = it.cover ?: held[id]?.takeIf { old -> old.song == it.song }?.cover) } })
                     .filterKeys { it in here }
@@ -1171,9 +1221,10 @@ class Huddle(
             val friend = state.friends.firstOrNull { it.id == friendId } ?: continue
             // A friend's clock may be ahead: nothing is kept as from later than now.
             val at = minOf(message.at, now)
-            // A now is live only ([live]), never kept; a Camp's state goes to the Camp only ([plugged]), each one read; so does a
-            // member's HERE (cm1): one heard twice says the same, and its id kept every 30 s would write and push others out;
-            // and a member's reactions, so a burst of them never pushes a card's out of [Friend.seen].
+            // A now is live only ([live]), and when they last played once they stop ([fetch]); a Camp's state goes to the
+            // Camp only ([plugged]), each one read; so does a member's HERE (cm1): one heard twice says the same, and its id
+            // kept every 30 s would write and push others out; and a member's reactions, so a burst of them never pushes a
+            // card's out of [Friend.seen].
             if (message is Message.Now || message is Message.CampState || message is Message.CampReact || (message as? Message.CampSignal)?.type == CampSignalType.HERE) continue
             if (message is Message.Play) {
                 // Each friend's latest play only (every play is in the history, [fetch]); the one just read first, so it wins

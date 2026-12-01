@@ -99,6 +99,12 @@ data class Friend(
     val push: String? = null,
     /** What their KJB speaks ([Messages.LEVEL]), from their invite, join or profile: 1 for a KJB before 4.2. */
     val level: Int = 1,
+    /**
+     * When they last played (ho1, the friends row's order of those not playing): when their KJB says playing last stopped
+     * or paused ([Message.Now.lastPlayed], 4.3), else when this phone last saw them play (a now that plays, as the server
+     * got it). Null until either. Written once they stop; while they play, Huddle holds the newest in memory.
+     */
+    val lastPlayed: Long? = null,
 ) {
     val shownName: String get() = rename ?: taken ?: name
 }
@@ -237,12 +243,32 @@ data class HuddleState(
      * ([Huddle.state] adds it), never in huddle.json or a backup.
      */
     @Transient val live: Map<String, Message.Now> = emptyMap(),
+    /**
+     * When this phone first saw each friend start playing, for their stretch of playing (its clock), by friend id: the
+     * friends row puts those playing in this order. A new song keeps it; a stop, a pause or a now let go and then playing
+     * again starts a new one. Read only while they play; in memory only, as [live].
+     */
+    @Transient val playingSince: Map<String, Long> = emptyMap(),
 ) {
     companion object {
         /** Listen privately until turned back on. */
         const val FOREVER: Long = Long.MAX_VALUE
     }
 }
+
+/**
+ * Whether [live], a friend's newest now, says they play at [now] (this phone's clock): playing, at most [LIVE_MS] old,
+ * and not more than [END_GRACE_MS] past their song's end. What every screen shows (app.lyrify.ui.friendsNow) and when
+ * each began playing ([HuddleState.playingSince]) both go by it.
+ */
+internal fun playsAt(live: Message.Now, now: Long): Boolean = live.state == NowState.PLAYING && now - live.at <= LIVE_MS &&
+    (live.song.durationMs <= 0 || now <= live.at + live.song.durationMs - live.positionMs + END_GRACE_MS)
+
+/** A friend's "playing" is let go this long after it was told: two heartbeats missed ([SharedPlays.HEARTBEAT_MS]) and a little. */
+private const val LIVE_MS: Long = 150_000
+
+/** How long past their song's end a friend still shows as playing: the next song's now on its way, a clock a little off. */
+private const val END_GRACE_MS: Long = 30_000
 
 /** Each friend's latest of [plays], as [HuddleState.plays] keeps them: the first of two at the same time. */
 internal fun latestPlays(plays: List<FriendPlay>): List<FriendPlay> = plays.groupBy { it.friend }.map { (_, its) -> its.maxBy { it.at } }

@@ -117,6 +117,50 @@ class HuddleScreenTest {
     }
 
     @Test
+    fun `the friends row and Listening now put friends in one order, playing by when they began, then who stopped last (their latest play when nothing else says), never seen last, ties A to Z then by id (ho1)`() {
+        val now = 10_000_000L
+        val state = HuddleState(
+            friends = listOf(
+                friend("f1", "Wren"),
+                friend("f2", "Juniper"),
+                friend("f3", "Kestrel"),
+                friend("f4", "Rook").copy(lastPlayed = now - 5_000),
+                friend("f5", "Moss").copy(lastPlayed = now - 3_600_000),
+                friend("f6", "Avocet").copy(lastPlayed = now - 3_600_000),
+                friend("f8", "Alder"),
+                friend("f7", "Alder"),
+                friend("f9", "Bracken"),
+            ),
+            // Their latest plays: Bracken's seeds when they last played (none seen nor told, from before 4.3); Moss's, newer
+            // than the stop Moss's KJB told, does not.
+            // An older huddle.json may still hold an older play first (Grok review 4): the latest counts.
+            plays = listOf(FriendPlay("f9", now - 7_200_000, lantern), FriendPlay("f9", now - 600_000, bell), FriendPlay("f5", now - 1_000, bell)),
+            // Their songs began in another order than their playing: Wren's first.
+            live = mapOf(
+                "f1" to told(lantern, NowState.PLAYING, now - 1_000, positionMs = 150_000),
+                "f2" to told(bell, NowState.PLAYING, now - 1_000, positionMs = 1_000),
+                "f3" to told(bell, NowState.PLAYING, now - 1_000, positionMs = 2_000),
+                "f4" to told(lantern, NowState.PAUSED, now - 5_000, positionMs = 50_000),
+            ),
+            // Juniper and Kestrel at the same moment (KJB opened while both played), Wren after.
+            playingSince = mapOf("f1" to now - 10_000, "f2" to now - 60_000, "f3" to now - 60_000),
+        )
+        assertEquals(listOf("f2", "f3", "f1", "f4", "f9", "f6", "f5", "f7", "f8"), faceOrder(state, friendsNow(state, now)).map { it.friend.id })
+    }
+
+    @Test
+    fun `the friends row and Listening now both put friends in that one order, neither its own (ho1)`() {
+        val row = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText().substringAfter("internal fun FriendsRow(").substringBefore("\n}\n")
+        val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().substringAfter("fun HuddlePage(").substringBefore("\n}\n")
+        assertTrue(row.contains("items(faceOrder(state, friendsNow(state, now)), key = { it.friend.id }) { friend ->"))
+        assertTrue(page.contains("val listening = faceOrder(shown, friends.filter { it.playing || it.paused })"))
+        // Neither sorts again on its own (Grok review 3).
+        assertFalse(row.contains("sortedWith") || row.contains("sortedBy"))
+        assertTrue(page.contains("items(listening, key = { it.friend.id })"))
+        assertFalse(page.contains("Collator") || page.contains("listening.sorted"))
+    }
+
+    @Test
     fun `Send to a friend lists the one you sent to last first, then the rest by the name you see`() {
         val rook = friend("f1", "rook")
         val juniper = friend("f2", "Juniper", lastSentAt = 10)
@@ -410,8 +454,8 @@ class HuddleScreenTest {
         val everywhere = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText()
         val row = everywhere.substringAfter("internal fun FriendsRow(").substringBefore("\n}\n")
         // The cover only from what friendsNow says of each friend (their newest now), never read again from the state.
-        // Changed on purpose (hv2): the row puts them A to Z (HuddleOrderTest).
-        assertTrue(row.contains("items(friendsNow(state, now).sortedWith(compareBy<FriendNow, String>(Collator.getInstance()) { it.friend.shownName }.thenBy { it.friend.id }), key = { it.friend.id }) { friend ->"))
+        // Changed on purpose (hv2, then ho1): in the one order the row and Listening now share (faceOrder).
+        assertTrue(row.contains("items(faceOrder(state, friendsNow(state, now)), key = { it.friend.id }) { friend ->"))
         assertTrue(row.contains("cover = friend.cover?.takeIf { friend.playing }?.picture"))
         assertFalse(row.contains("state.live"))
         val parts = File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText()
@@ -514,9 +558,9 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `What leaves your phone says each song you play goes with a small picture of its cover`() {
+    fun `What leaves your phone says each song you play goes with a small picture of its cover, and when you started and last stopped playing`() {
         assertTrue(
-            "so each song you play goes to them too, with a small picture of its cover, unless you stop sharing with them or listen privately." in
+            "so each song you play goes to them too, with a small picture of its cover, when you started playing and when you last stopped, unless you stop sharing with them or listen privately." in
                 File("src/main/res/values/strings_huddle.xml").readText(),
         )
     }
@@ -775,5 +819,20 @@ class HuddleScreenTest {
         assertTrue(sheets.contains("onDismiss = { asking = null },\n                onDismissButton = {"))
         // The cards look again once an answer is kept. Changed on purpose (fx8): with Huddle's saved song files too.
         assertTrue(File("src/main/java/app/lyrify/huddle/Cards.kt").readText().contains("build(songs, links.first, links.second, saved)"))
+    }
+
+    @Test
+    fun `What leaves your phone and the server's own list name what 4_3 adds, as the release notes do`() {
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        val privacy = Regex("""<string name="huddle_privacy">(.*?)</string>""", RegexOption.DOT_MATCHES_ALL).find(strings)!!.groupValues[1]
+        for (said in listOf("In a Camp", "reactions", "still there", "An open Camp", "synced lyrics", "fingerprint")) {
+            assertTrue(said, privacy.contains(said))
+        }
+        val api = File("../huddle-server/API.md").readText()
+        val sees = api.substring(api.indexOf("## What the server can see"))
+        for (said in listOf("reactions", "`HERE`", "picks", "join answers", "lyrics", "open Camp")) {
+            assertTrue(said, sees.contains(said))
+        }
+        assertTrue((privacy + sees).none { it == '\u2014' })
     }
 }

@@ -102,6 +102,7 @@ import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.NowState
 import app.lyrify.huddle.PendingInvite
+import app.lyrify.huddle.playsAt
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.Want
 import app.lyrify.library.LibraryGraph
@@ -169,21 +170,38 @@ data class FriendNow(val friend: Friend, val play: FriendPlay?, val playing: Boo
 /**
  * Every friend as [FriendNow], the one place every screen reads what friends play: the friends row, the page, their
  * song's sheet, the player, the Now bar and the bar's dot. Playing only while their newest now ([HuddleState.live]) says
- * so, at most [LIVE_MS] old, and not more than [END_GRACE_MS] past their song's end; paused for [PAUSED_KEPT_MS] after
- * the pause; stopped, or past those, as their latest play. Those playing first, the song begun last first, then everyone
- * else, paused or not, by their latest play, the newest first (user 2026-11-23), then those who never shared one, by name.
+ * so ([playsAt]); paused for [PAUSED_KEPT_MS] after the pause; stopped, or past those, as their latest play. Those
+ * playing first, the song begun last first, then everyone else, paused or not, by their latest play, the newest first
+ * (user 2026-11-23), then those who never shared one, by name.
  */
 fun friendsNow(state: HuddleState, now: Long): List<FriendNow> {
     val collator = Collator.getInstance()
     val latest = state.plays.groupBy { it.friend }.mapValues { (_, plays) -> plays.maxBy { it.at } }
     return state.friends.map { friend ->
         val live = state.live[friend.id]
-        val playing = live != null && live.state == NowState.PLAYING && now - live.at <= LIVE_MS &&
-            (live.song.durationMs <= 0 || now <= live.at + live.song.durationMs - live.positionMs + END_GRACE_MS)
+        val playing = live != null && playsAt(live, now)
         val paused = live != null && live.state == NowState.PAUSED && now - live.at <= PAUSED_KEPT_MS
         FriendNow(friend, if (live != null && (playing || paused)) FriendPlay(friend.id, live.at - live.positionMs, live.song, live.favourite) else latest[friend.id], playing, paused, live?.cover?.takeIf { playing || paused })
     }.sortedWith(
         compareByDescending<FriendNow> { it.playing }.thenByDescending { it.play?.at ?: Long.MIN_VALUE }.thenBy(collator) { it.friend.shownName },
+    )
+}
+
+/**
+ * [friends] as the friends row and the Huddle page's Listening now put them, the one order both share (ho1, the owner's):
+ * those playing first, whoever began playing first first ([HuddleState.playingSince], so a new song moves nobody), then
+ * the others, whoever stopped last first ([Friend.lastPlayed]; nothing told nor seen, their latest play's start), then
+ * those never seen playing; ties A to Z by the name you see, then by id. A face or card moves only when someone starts or
+ * stops playing (hv2: none moves as nows come).
+ */
+fun faceOrder(state: HuddleState, friends: List<FriendNow>): List<FriendNow> {
+    val latestPlay = state.plays.groupBy { it.friend }.mapValues { (_, plays) -> plays.maxOf { it.at } }
+    return friends.sortedWith(
+        compareByDescending<FriendNow> { it.playing }
+            .thenBy { if (it.playing) state.playingSince[it.friend.id] ?: Long.MAX_VALUE else 0L }
+            .thenByDescending { if (it.playing) 0L else it.friend.lastPlayed ?: latestPlay[it.friend.id] ?: Long.MIN_VALUE }
+            .thenBy(Collator.getInstance()) { it.friend.shownName }
+            .thenBy { it.friend.id },
     )
 }
 
@@ -340,12 +358,6 @@ fun huddleLive(state: HuddleState, now: Long): HuddleLive =
 
 /** Whether Library's [tab] leads with the friends row: the tab Library [opensOn], once there is a friend. */
 fun friendsRowShows(tab: LibraryTab, opensOn: LibraryTab, state: HuddleState): Boolean = tab == opensOn && state.friends.isNotEmpty()
-
-/** A friend's "playing" is let go this long after it was told: two heartbeats missed ([app.lyrify.huddle.SharedPlays.HEARTBEAT_MS]) and a little. */
-private const val LIVE_MS: Long = 150_000
-
-/** How long past their song's end a friend still shows as playing: the next song's now on its way, a clock a little off. */
-private const val END_GRACE_MS: Long = 30_000
 
 /** A paused friend leaves Listening now this long after the pause. */
 private const val PAUSED_KEPT_MS: Long = 10 * 60_000L
@@ -597,8 +609,9 @@ fun HuddlePage(onBack: (() -> Unit)?) {
             return@PageFrame
         }
         val friends = friendsNow(shown, now)
-        // A to Z, so no card moves as nows come (hv2); the idle list's order is their latest play's start, which a tick never moves.
-        val listening = friends.filter { it.playing || it.paused }.sortedWith(compareBy<FriendNow, String>(Collator.getInstance()) { it.friend.shownName }.thenBy { it.friend.id })
+        // The friends row's order (faceOrder), so no card moves as nows come; the idle list's order is their latest play's
+        // start, which a tick never moves.
+        val listening = faceOrder(shown, friends.filter { it.playing || it.paused })
         val names = shown.friends.associate { it.id to it.shownName }
         val inbox = cards?.filter { it.friend in names }
         LazyColumn(

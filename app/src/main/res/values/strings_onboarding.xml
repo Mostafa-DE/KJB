@@ -74,6 +74,19 @@
     <string name="whats_new_built_text">For you is a fresh mix every day. On Repeat keeps the songs you\'ve played most in the last 30 days.</string>
     <string name="whats_new_lyrics_title">Lyrics you can share</string>
     <string name="whats_new_lyrics_text">Hold a word in the lyrics and choose your words. Share them as a quote card, copy them, or translate them with your translator app.</string>
+    <!-- KJB 4.3's cards. -->
+    <string name="whats_new_join_title">Who can join your Camp</string>
+    <string name="whats_new_join_text">When you start a Camp, pick who can join: only the friends you invite, friends who ask first, or any friend, up to 10 people.</string>
+    <string name="whats_new_control_title">Share the controls</string>
+    <string name="whats_new_control_text">Tap the faces at the top of a Camp to see who\'s listening. Let a friend control, and they can skip songs or tap one in the queue to play it for everyone.</string>
+    <string name="whats_new_react_title">React together</string>
+    <string name="whats_new_react_text">In a Camp, tap the smiley on the cover and send a heart, fire or a laugh. Your friends in the Camp see it float up.</string>
+    <string name="whats_new_getting_title">No silence when you join</string>
+    <string name="whats_new_getting_text">Joining a Camp with a song you don\'t have? Your own music plays on while it comes in, then the Camp\'s song fades in, in sync.</string>
+    <string name="whats_new_widget_title">Your widget remembers</string>
+    <string name="whats_new_widget_text">When KJB isn\'t running, the widget still shows the last song you played. Tap Play to carry on.</string>
+    <string name="whats_new_update_title">Updates come to you</string>
+    <string name="whats_new_update_text">When a new KJB is out, KJB asks you to update, so you and your friends stay on the same KJB.</string>
 
     <!-- Asked when the AI is switched on, or its download starts. -->
     <string name="ask_progress_title">Show progress</string>

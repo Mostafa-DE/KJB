@@ -164,7 +164,7 @@ Message kinds and how long the server keeps them:
 | `card` | A song, album or playlist, with an optional note | 65,536 bytes | Until acknowledged or deleted; 30 days at most |
 | `profile` | The sender's display name, and from KJB 4.3 their photo if they added one (a small JPEG, 128 px at most) | 4,096 bytes | Until acknowledged; 30 days at most. A new profile replaces an unread older one in the same mailbox |
 | `play` | One live listening event | 2,048 bytes | Until the first `inbox` call returns it (then deleted at once); 24 hours at most. A mailbox keeps its newest 500 plays; older ones are dropped |
-| `now` | What the sender's player does now (playing, paused or stopped, where in the song), sent at each change and every minute while it plays; once a song with a cover has played 5 s, a now of its own also carries a small picture of it | 12,288 bytes | Until a new now replaces it in the same mailbox; 10 minutes at most. Every `inbox` call gets it, and neither a read nor `ack` deletes it |
+| `now` | What the sender's player does now (playing, paused or stopped, where in the song), and from KJB 4.3 when this stretch of playing began or when playing last stopped, sent at each change and every minute while it plays; once a song with a cover has played 5 s, a now of its own also carries a small picture of it | 12,288 bytes | Until a new now replaces it in the same mailbox; 10 minutes at most. Every `inbox` call gets it, and neither a read nor `ack` deletes it |
 | `camp` | A Camp host's state (what plays and where), sent at each change and every 15 s while it plays | 8,192 bytes | Like a now: until a new Camp state replaces it in the same mailbox; 10 minutes at most. Every read gets it, and neither a read nor `ack` deletes it |
 | `signal` | A Camp signal (invite, join, leave, ask to skip, a song asked for again...) | 4,096 bytes | Until acknowledged; 12 hours at most |
 
@@ -612,6 +612,11 @@ every 10 minutes.
   counter is keyed by the token's SHA-256. Google sees that a phone was woken, from KJB's Firebase project, and never
   from whom or why: the message holds only `{"w": "1"}`.
 - Camp states and signals are sealed like every other message: the server sees that a Camp runs (their times and
-  sizes), roughly how many take part and when it pauses, never who, what song or where in it.
+  sizes), roughly how many take part and when it pauses, never who, what song or where in it. Since KJB 4.3 that
+  includes reactions (`camp` messages, at most one a second from a member), each member's `HERE` check-in to its
+  host (a `signal` every 30 to 90 s, so their times show that a member is still in a Camp), picks of a queued song,
+  join answers, and the state's new fields (who added each song, favourites, who controls, who is getting the song,
+  the join mode). An open Camp's invite goes to every friend's mailbox at once: the server sees how many got one.
+- Synced lyrics sent with a song file ride inside the same sealed `card` message: only its size grows.
 - The server's own logs hold one line per request (method, URL, status, time; no path or query ever carries an id),
   and unexpected errors without request data. No ids, no data and no IPs.
