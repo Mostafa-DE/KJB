@@ -19,6 +19,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -129,6 +130,9 @@ class UpdateSheetTest {
         compose.onAllNodesWithText(text(R.string.update_try_later)).assertCountEquals(0)
         compose.onAllNodesWithText(text(R.string.update_failed_before)).assertCountEquals(0)
 
+        // No handle: nothing says it can be dragged away (the lead's review of fu1).
+        compose.onAllNodesWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true).assertCountEquals(0)
+
         tryToPutAway(title)
 
         assertEquals(0, dismissed)
@@ -143,6 +147,7 @@ class UpdateSheetTest {
             show(addon)
             val title = compose.activity.getString(R.string.update_addon_title, "3.0.1")
             compose.onNodeWithText(title).assertIsDisplayed()
+            compose.onAllNodesWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true).assertCountEquals(1)
             when (way) {
                 "drag" -> compose.onNodeWithText(title).performTouchInput { swipeDown(startY = centerY, endY = centerY + 1_500f, durationMillis = 150) }
                 "back" -> (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()

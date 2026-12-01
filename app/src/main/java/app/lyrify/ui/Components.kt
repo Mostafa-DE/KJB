@@ -104,6 +104,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -397,7 +398,7 @@ private val LocalSheetFlow = staticCompositionLocalOf { false }
 
 /**
  * A sheet's window and card: the scrim, the card floating 8 dp from the edges with its handle, short of the status bar.
- * Not [dismissible]: a drag lets it go back up, and back and the scrim do nothing.
+ * Not [dismissible]: no handle, a drag lets it go back up, and back and the scrim do nothing.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -436,12 +437,13 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
                 .shadow(16.dp, SheetShape, ambientColor = chrome.shadow, spotColor = chrome.shadow)
                 .background(chrome.sheet, SheetShape),
         ) {
+            // The handle says the sheet drags away; one that can't keeps its room, empty.
             Box(
                 Modifier
                     .align(Alignment.CenterHorizontally)
                     .padding(vertical = 9.dp)
                     .size(36.dp, 4.dp)
-                    .background(colors.outline.copy(alpha = 0.5f), CircleShape),
+                    .then(if (dismissible) Modifier.testTag(SHEET_HANDLE_TAG).background(colors.outline.copy(alpha = 0.5f), CircleShape) else Modifier),
             )
             content()
         }
@@ -1070,6 +1072,9 @@ private val EMPTY_RISE = 8.dp
 
 /** A sheet's distance from the screen's sides and bottom. */
 private val SHEET_GAP = 8.dp
+
+/** A sheet's handle, the sign it can be dragged away. */
+const val SHEET_HANDLE_TAG: String = "sheet handle"
 
 /** Above this text scale, a dialog's buttons stack. */
 private const val STACK_FONT_SCALE = 1.3f
