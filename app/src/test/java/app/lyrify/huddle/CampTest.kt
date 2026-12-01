@@ -1696,7 +1696,7 @@ class CampTest {
 
     @Test
     fun `a reaction floats on your own screen at once, before any answer, and none waits for a screen that opens later`() = runTest {
-        val net = camped(newer = setOf("wren", "kit", "aya"))
+        val net = camped(listOf("kit", "juniper"), newer = setOf("wren", "kit", "juniper"))
         val kit = net["kit"]
         kit.link.online = false
         assertTrue(kit.camp.react("🔥"))
@@ -1714,8 +1714,8 @@ class CampTest {
 
     @Test
     fun `a reaction goes through the host to every member at level 3 with who sent it, and never to a member on 4_2`() = runTest {
-        val net = camped(members = listOf("kit", "aya", "rook"), newer = setOf("wren", "kit", "aya"))
-        val (wren, kit, aya, rook) = listOf("wren", "kit", "aya", "rook").map { net[it] }
+        val net = camped(members = listOf("kit", "juniper", "rook"), newer = setOf("wren", "kit", "juniper"))
+        val (wren, kit, juniper, rook) = listOf("wren", "kit", "juniper", "rook").map { net[it] }
         assertTrue(kit.camp.react("❤️"))
         assertTrue(wren.camp.react("🤘"))
         advanceTimeBy(1_500)
@@ -1729,33 +1729,33 @@ class CampTest {
         assertEquals(2, wren.shown.size)
         // Kit's own first, at once, and not again when the host sends it on.
         assertEquals(listOf("s-kit" to "❤️", "s-wren" to "🤘"), kit.shown.map { it.self to it.emoji })
-        assertEquals(both, aya.shown.map { it.self to it.emoji }.toSet())
-        assertEquals(2, aya.shown.size)
-        assertTrue(net.states("aya").any { it.reactions.isNotEmpty() })
+        assertEquals(both, juniper.shown.map { it.self to it.emoji }.toSet())
+        assertEquals(2, juniper.shown.size)
+        assertTrue(net.states("juniper").any { it.reactions.isNotEmpty() })
         // Rook's KJB is 4.2: the same states, never a reaction in one, and nothing else of them.
         assertTrue(net.states("rook").isNotEmpty())
         assertTrue(net.sent.filter { it.to == "rook" }.none { it.message is Message.CampReact || (it.message as? Message.CampState)?.reactions?.isNotEmpty() == true })
         assertTrue(rook.shown.isEmpty())
         // What a member keeps of a state carries none, so one who comes to host sends none of them on.
-        assertTrue(aya.view.state!!.reactions.isEmpty())
+        assertTrue(juniper.view.state!!.reactions.isEmpty())
         assertTrue(wren.view.state!!.reactions.isEmpty())
     }
 
     @Test
     fun `a member whose host is on 4_2 sends no reaction, and sees only their own`() = runTest {
-        val net = camped(newer = setOf("kit", "aya"))
+        val net = camped(listOf("kit", "juniper"), newer = setOf("kit", "juniper"))
         assertTrue(net["kit"].camp.react("👏"))
         advanceTimeBy(1_500)
         runCurrent()
         assertTrue(net.sent.none { it.message is Message.CampReact })
         assertEquals(listOf("👏"), net["kit"].shown.map { it.emoji })
         assertTrue(net["wren"].shown.isEmpty())
-        assertTrue(net["aya"].shown.isEmpty())
+        assertTrue(net["juniper"].shown.isEmpty())
     }
 
     @Test
     fun `a phone sends 5 reactions a second at most, one more each fifth of a second after, and a tap past that shows nothing`() = runTest {
-        val net = camped(newer = setOf("wren", "kit", "aya"))
+        val net = camped(listOf("kit", "juniper"), newer = setOf("wren", "kit", "juniper"))
         val kit = net["kit"]
         repeat(5) { assertTrue(kit.camp.react("👏")) }
         assertFalse(kit.camp.react("👏"))
@@ -1767,15 +1767,15 @@ class CampTest {
         advanceTimeBy(2_000)
         runCurrent()
         assertEquals(6, net["wren"].shown.size)
-        assertEquals(6, net["aya"].shown.size)
+        assertEquals(6, net["juniper"].shown.size)
     }
 
     @Test
     fun `reactions go at most once a second each way, each send with those of the last 2 seconds`() = runTest {
-        val net = camped(newer = setOf("wren", "kit", "aya"))
+        val net = camped(listOf("kit", "juniper"), newer = setOf("wren", "kit", "juniper"))
         val kit = net["kit"]
         val start = net.sent.size
-        val states = net.states("aya").size
+        val states = net.states("juniper").size
         // Kit taps every 250 ms for 3 s.
         repeat(12) {
             assertTrue(kit.camp.react("🔥"))
@@ -1786,20 +1786,20 @@ class CampTest {
         assertTrue("${reacts.size}", reacts.size in 3..4)
         assertTrue(reacts.all { it.reactions.size <= 8 })
         assertEquals(12, reacts.flatMap { it.reactions }.map { it.id }.toSet().size)
-        val relayed = net.states("aya").size - states
+        val relayed = net.states("juniper").size - states
         assertTrue("$relayed", relayed in 3..4)
         advanceTimeBy(2_000)
         runCurrent()
         assertEquals(12, net["wren"].shown.size)
-        assertEquals(12, net["aya"].shown.size)
+        assertEquals(12, net["juniper"].shown.size)
     }
 
     @Test
     fun `on arrival a reaction over 5 s old, one seen already, your own, and a sender's past 5 at once are dropped`() = runTest {
-        val net = camped(newer = setOf("wren", "kit", "aya"))
+        val net = camped(listOf("kit", "juniper"), newer = setOf("wren", "kit", "juniper"))
         val kit = net["kit"]
         val now = kit.camp.serverNow()!!
-        fun reaction(n: Int, agoMs: Long, self: String = "s-aya", at: Long = now) = CampReaction("cmVhY3Qtb25lLTEyMzQ1N${'A' + n}", "🔥", at - agoMs, self)
+        fun reaction(n: Int, agoMs: Long, self: String = "s-juniper", at: Long = now) = CampReaction("cmVhY3Qtb25lLTEyMzQ1N${'A' + n}", "🔥", at - agoMs, self)
         val base = kit.view.state!!
         val host = friendOf("wren", Messages.LYRICS_LEVEL)
         kit.camp.received(host, base.copy(seq = base.seq + 10, reactions = listOf(reaction(0, 5_001), reaction(1, 100, "s-kit")) + List(7) { reaction(2 + it, 100) }))
@@ -1810,7 +1810,7 @@ class CampTest {
         advanceTimeBy(1_000)
         runCurrent()
         assertEquals(5, kit.shown.size)
-        // A second on, Aya's next one shows; one in an older state does not.
+        // A second on, Juniper's next one shows; one in an older state does not.
         kit.camp.received(host, base.copy(seq = base.seq + 12, reactions = listOf(reaction(20, 50, at = kit.camp.serverNow()!!))))
         kit.camp.received(host, base.copy(seq = base.seq + 5, reactions = listOf(reaction(21, 50, at = kit.camp.serverNow()!!))))
         runCurrent()
@@ -1821,12 +1821,12 @@ class CampTest {
         val from = List(7) { CampReaction("cmVhY3QtdHdvLTEyMzQ1N${'A' + it}", "👏", hostNow - if (it == 0) 6_000 else 10) }
         wren.camp.received(friendOf("kit", Messages.LYRICS_LEVEL), Message.CampReact("x1", 0, camp(net), from))
         wren.camp.received(friendOf("rook", Messages.LYRICS_LEVEL), Message.CampReact("x2", 0, camp(net), listOf(CampReaction("cmVhY3QtdGhyZWUtMTIzNA", "👏", hostNow))))
-        wren.camp.received(friendOf("aya", Messages.LYRICS_LEVEL), Message.CampReact("x3", 0, "d".repeat(22), listOf(CampReaction("cmVhY3QtZm91ci0xMjM0NQ", "👏", hostNow))))
+        wren.camp.received(friendOf("juniper", Messages.LYRICS_LEVEL), Message.CampReact("x3", 0, "d".repeat(22), listOf(CampReaction("cmVhY3QtZm91ci0xMjM0NQ", "👏", hostNow))))
         runCurrent()
         assertEquals(5, wren.shown.size)
         assertTrue(wren.shown.all { it.self == "s-kit" })
         // A member whose KJB tells no self: theirs float too, with no face.
-        wren.camp.received(friendOf("aya", Messages.LYRICS_LEVEL).copy(self = null), Message.CampReact("x4", 0, camp(net), listOf(CampReaction("cmVhY3QtZml2ZS0xMjM0NQ", "👏", hostNow))))
+        wren.camp.received(friendOf("juniper", Messages.LYRICS_LEVEL).copy(self = null), Message.CampReact("x4", 0, camp(net), listOf(CampReaction("cmVhY3QtZml2ZS0xMjM0NQ", "👏", hostNow))))
         runCurrent()
         assertEquals(6, wren.shown.size)
         assertNull(wren.shown.last().self)
@@ -1834,23 +1834,72 @@ class CampTest {
 
     @Test
     fun `tapping on for 20 minutes, each mailbox gets well under the server's Camp messages an hour, and reactions still come`() = runTest {
-        val net = camped(newer = setOf("wren", "kit", "aya"))
+        val net = camped(listOf("kit", "juniper"), newer = setOf("wren", "kit", "juniper"))
         val start = net.sent.size
         repeat(20 * 60 * 5) {
             net["kit"].camp.react("🔥")
-            net["aya"].camp.react("👏")
+            net["juniper"].camp.react("👏")
             advanceTimeBy(200)
         }
         runCurrent()
         val sent = net.sent.drop(start)
         // huddle-server takes 1,200 Camp messages an hour into one mailbox (limits.ts mailboxCamps): a third of an hour here.
-        for ((from, to) in listOf("kit" to "wren", "aya" to "wren", "wren" to "kit", "wren" to "aya")) {
+        for ((from, to) in listOf("kit" to "wren", "juniper" to "wren", "wren" to "kit", "wren" to "juniper")) {
             val count = sent.count { it.from == from && it.to == to && (it.message is Message.CampState || it.message is Message.CampReact) }
             assertTrue("$from to $to: $count", count < 1_200 / 3)
         }
         // Past the first minutes' burst, some still come.
-        assertTrue(net["aya"].shown.filter { it.self == "s-kit" }.size > 150)
-        assertEquals(CampPhase.LISTENING, net["aya"].view.phase)
+        assertTrue(net["juniper"].shown.filter { it.self == "s-kit" }.size > 150)
+        assertEquals(CampPhase.LISTENING, net["juniper"].view.phase)
+    }
+
+    @Test
+    fun `a member's send of 2 seconds' taps counts each on its own time on arrival, so 10 taps 200 ms apart all float`() = runTest {
+        // Grok's review: the limit took a send as one instant, kept 5 of its 10 and never showed the others.
+        val net = camped(listOf("kit"), newer = setOf("wren", "kit"))
+        val wren = net["wren"]
+        val hostNow = wren.camp.serverNow()!!
+        val taps = List(10) { CampReaction("cmVhY3Qtc2l4LTEyMzQ1N${'A' + it}", "👏", hostNow - 2_000 + it * 200L) }
+        wren.camp.received(friendOf("kit", Messages.LYRICS_LEVEL), Message.CampReact("x1", 0, camp(net), taps.reversed()))
+        runCurrent()
+        assertEquals("all ten, oldest first", taps.map { it.id }, wren.shown.map { it.id })
+    }
+
+    @Test
+    fun `End's last state stays the Camp's last, and a tap while it is on its way sends no newer state`() = runTest {
+        // Grok's review: a reaction's state could go out after End's, the Camp live again in it.
+        val net = camped(listOf("kit"), newer = setOf("wren", "kit"))
+        val wren = net["wren"]
+        wren.link.slowMs = 500
+        backgroundScope.launch { wren.camp.end() }
+        runCurrent()
+        wren.link.slowMs = 0
+        assertTrue(wren.camp.react("🔥"))
+        advanceTimeBy(2_000)
+        runCurrent()
+        val last = net.states("kit").maxBy { it.seq }
+        assertTrue("seq ${last.seq}", last.ended)
+        assertEquals(CampPhase.ENDED, net["kit"].view.phase)
+    }
+
+    @Test
+    fun `a reaction's state while the host's player waits for its song's data carries the timeline, never the stalled place`() = runTest {
+        // A reaction is no change of the host's (sy2, audit issue 7): its state goes as a heartbeat's does.
+        val net = camped(listOf("kit"), newer = setOf("wren", "kit"))
+        val wren = net["wren"]
+        wren.player.now = playing
+        wren.camp.changed()
+        advanceTimeBy(1_000)
+        runCurrent()
+        val timeline = net.states("kit").last()
+        wren.player.buffering = true
+        advanceTimeBy(3_000)
+        runCurrent()
+        assertTrue(wren.camp.react("🔥"))
+        advanceTimeBy(500)
+        runCurrent()
+        val reacted = net.states("kit").last { it.reactions.isNotEmpty() }
+        assertEquals("the timeline, not the stalled place", campPlace(timeline, SERVER + currentTime), campPlace(reacted, SERVER + currentTime))
     }
 
     // The sync audit (camp-sync-audit.md), on phones

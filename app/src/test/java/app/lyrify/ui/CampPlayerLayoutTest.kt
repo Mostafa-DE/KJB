@@ -59,12 +59,17 @@ import androidx.compose.ui.unit.dp
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.test.assertHasClickAction
+import app.lyrify.huddle.CampReaction
 import app.lyrify.huddle.CampMember
 import app.lyrify.huddle.CampMemberState
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Message
+import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.SongRef
@@ -602,6 +607,61 @@ class CampPlayerLayoutTest {
         val results = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
         assertFalse("\"$words\" is cut", results.single().isLineEllipsized(0))
+    }
+
+    @Test
+    fun reactionsFloatTheNewest12OverTheCoverStillWithAnimationsRemovedTheSixAre48DpAndTapsReachTheCover() {
+        // Grok's review of rx1: the 13th at once was dropped, not the oldest; the six were 44 dp, narrower at 360 dp.
+        var reduced by mutableStateOf(false)
+        var flips = 0
+        val camp = HuddleGraph.camp(compose.activity)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Shell(1f) {
+                CompositionLocalProvider(LocalReducedMotion provides reduced) {
+                    // The cover on a 360 dp phone: the player's 24 dp each side.
+                    Box(Modifier.size(312.dp).testTag(CAMP)) {
+                        Box(Modifier.fillMaxSize().clickable { flips++ })
+                        CampReactions(hosting, Modifier.matchParentSize())
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        fun react(n: Int) {
+            camp.putReaction(CampReaction("cmVhY3Qtb25lLTEyMzQ1N${'A' + n}", Messages.CAMP_REACTIONS[n % 6], 0))
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeByFrame()
+        }
+        fun bubbles() = compose.onAllNodesWithTag(CAMP_REACTION_TAG, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+        repeat(12) { react(it) }
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals(12, bubbles().size)
+        react(12)
+        assertEquals(12, bubbles().size)
+        val low = with(compose.density) { bubbles().maxOf { it.bottom }.toDp() }
+        assertTrue("the newest, just set off from the song's details: its bottom at $low", low > 260.dp)
+        compose.mainClock.advanceTimeBy(3_000)
+        assertTrue(bubbles().isEmpty())
+        // With animations removed: one shows a moment where it starts, without moving.
+        reduced = true
+        compose.mainClock.advanceTimeByFrame()
+        react(13)
+        val start = bubbles().single()
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals(start.topLeft, bubbles().single().topLeft)
+        compose.mainClock.advanceTimeBy(1_000)
+        assertTrue(bubbles().isEmpty())
+        // React opens the six, each 48 dp to touch across the cover, and a tap beside them reaches the cover.
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react)).performClick()
+        compose.mainClock.advanceTimeByFrame()
+        for (words in listOf(R.string.camp_react_love, R.string.camp_react_fire, R.string.camp_react_laugh, R.string.camp_react_wow, R.string.camp_react_clap, R.string.camp_react_rock)) {
+            val button = compose.onNodeWithContentDescription(compose.activity.getString(words)).assertHasClickAction().getBoundsInRoot()
+            assertTrue("$words: ${button.right - button.left} by ${button.bottom - button.top}", button.right - button.left >= 48.dp && button.bottom - button.top >= 48.dp)
+        }
+        compose.onNodeWithTag(CAMP).performTouchInput { click(center) }
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(1, flips)
     }
 
     @Test

@@ -558,6 +558,9 @@ class CardsTest {
         val plain = Messages.encode(full)
         assertEquals(8_000, plain.size)
         assertTrue(Messages.decode(plain) is Message.CampState)
+        // 4.3's reactions never push it over: the 12 at most, each with its sender, leave such a state exactly as it was.
+        val reactions = List(Messages.CAMP_REACTIONS_MAX) { CampReaction("cmVhY3Qtb25lLTEyMzQ1N${"%c".format('A' + it)}", "🤘", Long.MAX_VALUE, self = "AAECAwQFBgcICQoLDA0ODw") }
+        assertArrayEquals(plain, Messages.encode(full.copy(reactions = reactions)))
         // huddle-server keeps a camp message of 8 KiB at most (limits.ts dataBytes.camp), counted sealed.
         val sealed = HuddleCrypto.seal(ByteArray(32), plain, "b".repeat(43).encodeToByteArray(), SecureRandom())
         assertTrue("${sealed.size}", sealed.size <= 8 * 1024)
@@ -663,6 +666,10 @@ class CardsTest {
         assertEquals(react, Messages.decode(box))
         // A kind of its own, which a 4.2 phone does not open (Camp.kt sends one to a host at level 3 only).
         assertTrue(box.decodeToString().contains(""""k":"react""""))
+        // Its most, 12 of the longest emoji, still 1 KiB.
+        val most = react.copy(reactions = List(Messages.CAMP_REACTIONS_MAX) { CampReaction("cmVhY3Qtb25lLTEyMzQ1N${"%c".format('A' + it)}", "❤️", Long.MAX_VALUE) })
+        assertEquals(1024, Messages.encode(most).size)
+        assertEquals(most, Messages.decode(Messages.encode(most)))
     }
 
     @Test

@@ -701,7 +701,7 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
                             scaleX = pop
                             scaleY = pop
                         }
-                        .clearAndSetSemantics { }
+                        .clearAndSetSemantics { testTag = CAMP_REACTION_TAG }
                         .background(HuddleCardGround.copy(alpha = 0.85f), CircleShape)
                         .padding(start = 8.dp, end = if (face == null) 8.dp else 4.dp, top = 4.dp, bottom = 4.dp),
                 ) {
@@ -950,6 +950,9 @@ const val CAMP_WHO_TAG: String = "camp who"
 
 /** The faces row's tag, for the device tests (CampScreenDeviceTest). */
 const val CAMP_FACES_TAG: String = "camp faces"
+
+/** A reaction's tag as it floats, for the tests (CampPlayerLayoutTest); TalkBack passes over it. */
+const val CAMP_REACTION_TAG: String = "camp reaction"
 
 /** A reaction rises and fades in [REACTION_MS], swaying [REACTION_SWAY] each way; with animations removed it shows [REACTION_STILL_MS]. */
 private const val REACTION_MS = 2_300

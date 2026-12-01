@@ -690,6 +690,11 @@ class Camp(
         _view.value = view
     }
 
+    /** [reaction] floats on a Camp screen open now, as one heard does: for tests. */
+    internal fun putReaction(reaction: CampReaction) {
+        _reactions.tryEmit(reaction)
+    }
+
     /** Other music plays on for the Camp's song not here yet, or no longer does ([CampStep.filling]). */
     fun filling(on: Boolean) = _view.update { it.copy(filling = on) }
 
