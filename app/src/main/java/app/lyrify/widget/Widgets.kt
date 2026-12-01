@@ -77,6 +77,7 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
 import app.lyrify.logFailures
+import app.lyrify.player.CoverFound
 import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.ServicePart
@@ -105,12 +106,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -154,8 +157,9 @@ internal sealed interface CoverRead {
 private fun tinted(look: WidgetSettings): Boolean = look.theme != WidgetTheme.ART
 
 /**
- * The widgets' state in this process, and the updates pushed to them. In memory only: a fresh process (after a restart
- * of the phone, or once KJB was killed) has no player, so the widgets show the empty state until the service runs again.
+ * The widgets' state in this process, and the updates pushed to them. In memory only: without a player (the service
+ * stopped, or a fresh process after a restart of the phone or once KJB was killed) the widgets show the song the saved
+ * queue holds, paused ([saved]), until the service runs again.
  */
 internal object Widgets {
     // Guards the state and its cover only, never an update: provideGlance takes it too ([reconcile]).
@@ -188,29 +192,66 @@ internal object Widgets {
     }
 
     /**
-     * The playback service stops: nothing is loaded. The update is handed to Glance before this returns (it waits at
-     * most [STOP_WAIT_MS]), as the process may go soon after; a widget session still running redraws from [shown].
+     * The playback service stops: the song it held stays, paused, at once, then the song the saved queue holds ([reconcile]:
+     * the empty state when the queue was cleared). The update is handed to Glance before this returns (it waits at most
+     * [STOP_WAIT_MS]), as the process may go soon after; a widget session still running redraws from [shown].
      */
     fun stopped(context: Context) {
         playerAlive = false
         sessionCovers = null
-        current.value = Shown(WidgetState.Empty, look = current.value.look)
-        runBlocking(Dispatchers.Default) { withTimeoutOrNull(STOP_WAIT_MS) { if (placed(context)) update(context) } }
+        current.value = current.value.let { it.copy(state = onScreen(it.state, playerAlive = false)) }
+        runBlocking(Dispatchers.Default) {
+            withTimeoutOrNull(STOP_WAIT_MS) {
+                reconcile(context)
+                if (placed(context)) update(context)
+            }
+        }
     }
 
     /**
-     * A widget is drawn: in the look Settings give now, without a live player (the process was killed and started again
-     * since) the empty state, else the song with its cover, read now if it was not yet (the widget was placed after the
-     * song started, or the theme changed between the glow and the tint).
+     * A widget is drawn: in the look Settings give now, without a live player (the service stopped, or the process was
+     * killed and started again since) the song the saved queue holds, paused ([saved]), else the song playing; with its
+     * cover, read now if it was not yet (the widget was placed after the song started, or the theme changed between the
+     * glow and the tint).
      */
     suspend fun reconcile(context: Context) {
         val look = Lyrify.settings(context).settings.first().widget
+        val saved = if (playerAlive) null else saved(context)
         lock.withLock {
             val before = current.value
-            current.value = reconciled(before, null, { playerAlive }, SystemClock.elapsedRealtime(), tinted(look)) { thumbnails(context, it, before.state, tinted(look)) }.copy(look = look)
-            // The service stopped as it was set ([stopped] sets the empty state outside the lock): the empty state stays.
-            if (!playerAlive) current.value = Shown(WidgetState.Empty, look = look)
+            current.value = reconciled(before, saved, { playerAlive }, SystemClock.elapsedRealtime(), tinted(look)) { thumbnails(context, it, saved ?: before.state, tinted(look)) }.copy(look = look)
+            // The service stopped as it was set ([stopped] sets the song paused outside the lock): it stays paused.
+            if (!playerAlive) current.value = current.value.let { it.copy(state = onScreen(it.state, playerAlive = false)) }
         }
+    }
+
+    /**
+     * The widgets' states from the player's queues and the library ([widgetStates]), as the player [playing] says: the
+     * playback service's while it runs ([WidgetPart]), and the saved queue's without it ([saved]).
+     */
+    fun states(context: Context, playing: Flow<Boolean>): Flow<WidgetState> {
+        val settings = Lyrify.settings(context).settings
+        return widgetStates(
+            book = PlayerGraph.core(context).book,
+            library = LibraryGraph.repository(context).state.map { (it as? LibraryState.Ready)?.library },
+            playing = playing,
+            favourites = LibraryGraph.favourites(context).songs,
+            settings = settings.map { it.library },
+            versions = CoverVersions.versions,
+            playback = settings.map { it.playback },
+            repeat = PlayerGraph.core(context).repeat,
+        )
+    }
+
+    /**
+     * The song the saved queue holds, paused, as the player shows it once started ([states]): read in this process, as
+     * the player reads it on a cold start (the queues, then the library); the empty state when there is nothing to
+     * resume or the library cannot be read; null when they are not read within [START_MS].
+     */
+    private suspend fun saved(context: Context): WidgetState? = withTimeoutOrNull(START_MS) {
+        PlayerGraph.core(context).ready.first { it }
+        LibraryGraph.repository(context).state.first { it != LibraryState.Loading }
+        states(context, flowOf(false)).first()
     }
 
     /** The widgets drawn again: after a tap that no player answers (the heart on a widget left from before a kill), or a new look. */
@@ -261,26 +302,36 @@ internal object Widgets {
 
     /**
      * The own cover at [path] for [state] (a song's, or a file another app opened), from the session's covers
-     * ([SessionCovers]: the song playing and those either side are read ahead and kept for the lock screen), at the uri
-     * the session has for it: sharp at the cover's slot on this screen ([sharpCover]), and its background for each
-     * layout ([glowBitmap]: the glow, or the tint with [tint]), off the main thread. [CoverRead.NoArt] when the session
-     * answers the default cover; null when it could not be read now, or no player runs.
+     * ([SessionCovers]: the song playing and those either side are read ahead and kept for the lock screen), or read here
+     * as the session reads it ([CarCovers.read]) when no player runs, at the uri the session has for it: sharp at the
+     * cover's slot on this screen ([sharpCover]), and its background for each layout ([glowBitmap]: the glow, or the tint
+     * with [tint]), off the main thread. [CoverRead.NoArt] when it has none (the session answers the default cover); null
+     * when it could not be read now.
      */
     private suspend fun thumbnails(context: Context, path: String, state: WidgetState, tint: Boolean): CoverRead? {
-        val covers = sessionCovers ?: return null
-        val future = covers(CarCovers.uris(context).of(path, (state as? WidgetState.Loaded)?.coverVersion ?: 0))
-        val own = suspendCancellableCoroutine<Result<Bitmap?>> { done ->
-            future.addListener({
-                if (!done.isActive) return@addListener
-                try {
-                    done.resume(Result.success(future.get()))
-                } catch (e: ExecutionException) {
-                    Log.w(LOG_TAG, "widget: no cover (${e.cause?.javaClass?.simpleName})")
-                    done.resume(Result.failure(e))
-                }
-            }, ContextCompat.getMainExecutor(context))
-            done.invokeOnCancellation { future.cancel(false) }
-        }.getOrElse { return null } ?: return CoverRead.NoArt
+        val uri = CarCovers.uris(context).of(path, (state as? WidgetState.Loaded)?.coverVersion ?: 0)
+        val covers = sessionCovers
+        val own = if (covers == null) {
+            when (val found = withContext(Dispatchers.IO) { CarCovers.read<CoverFound<Bitmap>>(context, uri, { CoverFound.Own(it) }) { CoverFound.NoArt } }) {
+                null -> return null
+                CoverFound.NoArt -> return CoverRead.NoArt
+                is CoverFound.Own -> found.cover
+            }
+        } else {
+            val future = covers(uri)
+            suspendCancellableCoroutine<Result<Bitmap?>> { done ->
+                future.addListener({
+                    if (!done.isActive) return@addListener
+                    try {
+                        done.resume(Result.success(future.get()))
+                    } catch (e: ExecutionException) {
+                        Log.w(LOG_TAG, "widget: no cover (${e.cause?.javaClass?.simpleName})")
+                        done.resume(Result.failure(e))
+                    }
+                }, ContextCompat.getMainExecutor(context))
+                done.invokeOnCancellation { future.cancel(false) }
+            }.getOrElse { return null } ?: return CoverRead.NoArt
+        }
         return withContext(Dispatchers.IO) {
             val px = coverPx(context.resources.displayMetrics.density)
             CoverRead.Own(sharpCover(own, px), GlowLayout.entries.associateWith { glowBitmap(own, it, tint) })
@@ -288,27 +339,30 @@ internal object Widgets {
     }
 
     /**
-     * What a widget drawn now shows ([reconcile]), from what it showed [before]: the empty state without a live player
-     * ([alive]), else the song with its cover ([withCover], at [now], its background the tint with [tint]). The service
-     * may stop while the cover is [read]: then the empty state, never the song it had.
+     * What a widget drawn now shows ([reconcile]), from what it showed [before]: [onScreen]'s song (the one playing with a
+     * live player ([alive]), else the [saved] queue's, paused) with its cover ([withCover], at [now], its background the
+     * tint with [tint]). The service may stop while the cover is [read]: then that song paused, never playing.
      */
     internal suspend fun reconciled(before: Shown, saved: WidgetState?, alive: () -> Boolean, now: Long, tint: Boolean, read: suspend (String) -> CoverRead?): Shown {
-        val state = onScreen(before.state, alive())
+        val state = onScreen(before.state, alive(), saved)
         if (state == WidgetState.Empty) return Shown(state)
         val shown = withCover(state, before, now, tint, read)
-        return if (alive()) shown else Shown(WidgetState.Empty)
+        return shown.copy(state = onScreen(shown.state, alive(), saved))
     }
 
     /** Long enough for Glance to take the update, short enough for the service's onDestroy on the main thread. */
     private const val STOP_WAIT_MS: Long = 1_000
 }
 
+/** Long enough for a cold start: the queues and the library read before the last queue resumes, or the widget shows its song. */
+private const val START_MS: Long = 5_000
+
 /**
  * The widgets' part of the playback service: while the service runs, the widgets show the song the player holds in the
  * look Settings give them, pushed only when the song, the play state, the favourite, the queue, Shuffle, Repeat or that
- * look changes ([widgetStates]); when it stops, the empty state. Playing is what the notification shows: Pause while the
- * player means to play, buffering included. Covers come from the session's own ([PlaybackService.sessionCover]). An
- * update that fails is logged by its exception's name, and the next one goes on.
+ * look changes ([Widgets.states]); when it stops, the song the saved queue holds, paused ([Widgets.stopped]). Playing is
+ * what the notification shows: Pause while the player means to play, buffering included. Covers come from the session's
+ * own ([PlaybackService.sessionCover]). An update that fails is logged by its exception's name, and the next one goes on.
  */
 @OptIn(UnstableApi::class)
 class WidgetPart : ServicePart {
@@ -327,18 +381,7 @@ class WidgetPart : ServicePart {
         Widgets.started(service::sessionCover)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
         scope.launch {
-            val settings = Lyrify.settings(context).settings
-            val states = widgetStates(
-                book = PlayerGraph.core(context).book,
-                library = LibraryGraph.repository(context).state.map { (it as? LibraryState.Ready)?.library },
-                playing = playing,
-                favourites = LibraryGraph.favourites(context).songs,
-                settings = settings.map { it.library },
-                versions = CoverVersions.versions,
-                playback = settings.map { it.playback },
-                repeat = PlayerGraph.core(context).repeat,
-            )
-            combine(states, settings.map { it.widget }.distinctUntilChanged(), ::Pair).collect { (state, look) ->
+            combine(Widgets.states(context, playing), Lyrify.settings(context).settings.map { it.widget }.distinctUntilChanged(), ::Pair).collect { (state, look) ->
                 try {
                     Widgets.show(context, state, look)
                 } catch (e: CancellationException) {
@@ -734,8 +777,8 @@ private fun Heart(state: WidgetState.Loaded, size: Dp, ink: WidgetInk) {
 // Nothing playing: the K on its black tile, as before, in the look's colours.
 
 /**
- * Nothing loaded (the player is not running, or it was ended): the K on its black tile (when the cover is on), "KJB" and
- * "Nothing playing", and Play, which resumes the last queue; a tap anywhere else opens the player. In [look]'s colours
+ * Nothing to resume (KJB never played, or the queue was cleared): the K on its black tile (when the cover is on), "KJB"
+ * and "Nothing playing", and Play, which resumes the last queue; a tap anywhere else opens the player. In [look]'s colours
  * with its transparency; From album art, with no cover to glow, on the glow's dark base. From Android 12 the home screen
  * picks Match system's light or dark colours as it draws the widget; Android 11 takes them when the widget is made.
  */
@@ -778,9 +821,11 @@ private val ROW_UID = ActionParameters.Key<Long>("uid")
 
 /**
  * A button of the session's: its command through a MediaController, which starts the playback service when it does not
- * run (a tap on a widget may start a foreground service). The controller is let go only once the player shows it took
- * the command, or after a short wait: Play keeps it until the player plays, so on a cold start the service is in the
- * foreground before it is unbound (and on nothing loaded, Play resumes the last queue).
+ * run (a tap on a widget may start a foreground service). It is sent once the session offers it ([WidgetCommand.offered]:
+ * on a cold start Next, the jumps and the rest wait for the saved queue to be loaded, at most [START_MS]), and the
+ * controller is let go only once the player shows it took the command, or after a short wait: Play keeps it until the
+ * player plays, so on a cold start the service is in the foreground before it is unbound (and on nothing loaded, Play
+ * resumes the last queue).
  */
 class WidgetTransport : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
@@ -789,6 +834,10 @@ class WidgetTransport : ActionCallback {
             // A receiver's context may not bind a service; the app's may.
             val controller = connect(context.applicationContext) ?: return@withContext
             try {
+                if (withTimeoutOrNull(START_MS) { offered(controller, command) } == null) {
+                    Log.w(LOG_TAG, "widget: ${command.name} not offered")
+                    return@withContext
+                }
                 val took = withTimeoutOrNull(if (command == WidgetCommand.PLAY) START_MS else DELIVERED_MS) { send(controller, command) } != null
                 if (command == WidgetCommand.PLAY && took) delay(SETTLE_MS)
             } finally {
@@ -814,6 +863,23 @@ class WidgetTransport : ActionCallback {
         }
     }
 
+    /** Returns once the session offers [command] ([WidgetCommand.offered]): at once while the player runs with a queue. */
+    private suspend fun offered(controller: MediaController, command: WidgetCommand) = suspendCancellableCoroutine<Unit> { done ->
+        val listener = object : Player.Listener {
+            override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
+                if (availableCommands.contains(command.offered) && done.isActive) {
+                    controller.removeListener(this)
+                    done.resume(Unit)
+                }
+            }
+        }
+        controller.addListener(listener)
+        if (controller.isCommandAvailable(command.offered)) {
+            controller.removeListener(listener)
+            done.resume(Unit)
+        }
+    }
+
     /** [command] sent, until the player shows it took it ([WidgetCommand.took]); the listener is in place before it is sent. */
     private suspend fun send(controller: MediaController, command: WidgetCommand) = suspendCancellableCoroutine<Unit> { done ->
         val listener = object : Player.Listener {
@@ -834,9 +900,6 @@ class WidgetTransport : ActionCallback {
     }
 
     private companion object {
-        /** Long enough for a cold start: the queues and the library read before the last queue resumes. */
-        const val START_MS: Long = 5_000
-
         /** Pause, Next, Previous, the jumps, Shuffle and Repeat: the session answers within this, or there was nothing to do. */
         const val DELIVERED_MS: Long = 1_000
 
@@ -852,7 +915,7 @@ class WidgetHeart : ActionCallback {
         val favourite = parameters[FAVOURITE] ?: return
         val stored = LibraryGraph.favourites(context.applicationContext).setSongs(listOf(SongRef(path, parameters[SONG_ID])), !favourite)
         if (!stored) Log.w(LOG_TAG, "widget: the heart could not be stored")
-        // A widget left from before a kill: no player pushes, so it is drawn again (the empty state).
+        // No player pushes (the service stopped, or a widget left from before a kill): it is drawn again from the saved queue.
         if (!Widgets.playerAlive) Widgets.refresh(context.applicationContext)
     }
 }
