@@ -159,6 +159,28 @@ class PeekSheetTest {
     }
 
     @Test
+    fun aMembersFaceJoinsTheOpenCampTheirNowNamesThroughItsHost() {
+        val camp = HuddleGraph.camp(compose.activity)
+        val id = "Y2FtcC1vbmUtMTIzNDU2Nw"
+        // Kit hosts; Wren, a member, plays along and says so in her now.
+        camp.putView(CampView(CampPhase.INVITED, invites = listOf(CampInvite(id, "f-kit", "Kit", tideCard, System.currentTimeMillis() - 60_000, CampJoin.ASK))))
+        var inCamp by mutableStateOf<String?>(id)
+        compose.setContent {
+            val now = System.currentTimeMillis()
+            val state = state().let { it.copy(live = mapOf(wren.id to it.live.getValue(wren.id).copy(at = now - 10_000, openCamp = inCamp))) }
+            Shell { PeekSheet(wren, state, CardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {}) }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Kit's Camp").assertExists()
+        compose.onNode(hasText("Ask to join") and hasClickAction()).assertExists()
+        // Her now names no Camp: nothing.
+        inCamp = null
+        compose.waitForIdle()
+        assertEquals(0, count("Kit's Camp"))
+        camp.putView(CampView())
+    }
+
+    @Test
     fun theMainButtonSaysEachStepOfGettingTheFriendsCopy() {
         val file = SongFile("audio:mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 327_680, 1, System.currentTimeMillis() + 3 * 24 * 60 * 60 * 1000L)
         fun arriving(stage: FileStage) = CopyState.File(IncomingFile(file.fileId, wren.id, tideCard, file, stage, got = 2))

@@ -870,7 +870,7 @@ internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
             // Their open Camp, or the one they are in (cj1): Join or Ask to join, as the Library card's Join does.
-            campJoinable(campView, friend, null, now)?.let { invite ->
+            campJoinable(campView, friend, state.live[friend.id]?.openCamp, now)?.let { invite ->
                 CampCardRow(stringResource(R.string.camp_queue, invite.hostName), invite.song, stringResource(if (invite.join == CampJoin.ASK) R.string.camp_join_ask else R.string.camp_join), Modifier) {
                     close()
                     // On the activity's scope: the join outlives the sheet.

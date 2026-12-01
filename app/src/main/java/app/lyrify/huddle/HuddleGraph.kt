@@ -154,7 +154,7 @@ object HuddleGraph {
             },
         )
         val history = SqlHuddleLog(StatsGraph.db(context), log = log)
-        Huddle(HuddleFiles.of(context), server, BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, history, log, socket).also { made ->
+        Huddle(HuddleFiles.of(context), server, BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, history, log, socket, openCamp = { camp?.openCampId() }).also { made ->
             // Song files hear friends' cards from Huddle's first sync on, and go on with what was under way.
             val link = object : FileFriends {
                 override suspend fun friends(): List<Friend> = made.state.first().friends

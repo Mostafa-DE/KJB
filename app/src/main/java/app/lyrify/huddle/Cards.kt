@@ -170,7 +170,9 @@ sealed interface Message {
      * own (or, read late, the song's next now that plays); the others carry none, and the friend's KJB keeps the one it
      * has for the same song. From 4.3 (ho1; a KJB before reads past them): when this stretch of playing began
      * ([playingSince], a now that plays) and when playing last stopped or paused ([lastPlayed], one that does not), on the
-     * friend's clock; neither while they listen privately, nor from a KJB before.
+     * friend's clock; neither while they listen privately, nor from a KJB before. The [openCamp] they are in (4.3, cj1;
+     * [Camp.openCampId]): its id while anyone may join or ask to, so a friend it invited joins from their face, through its
+     * host; none for an Invite only Camp, out of one, while they listen privately, nor from a KJB before.
      */
     data class Now(
         override val id: String,
@@ -182,6 +184,7 @@ sealed interface Message {
         val cover: NowCover? = null,
         val playingSince: Long? = null,
         val lastPlayed: Long? = null,
+        val openCamp: String? = null,
     ) : Message
 
     /**
@@ -455,6 +458,8 @@ object Messages {
                     // A time that is not one reads as none: their KJB told neither, as one before 4.3.
                     playingSince = root.long(PLAYING_SINCE_KEY)?.takeIf { it > 0 },
                     lastPlayed = root.long(LAST_PLAYED_KEY)?.takeIf { it > 0 },
+                    // An id that is not a Camp's reads as none.
+                    openCamp = root.text(OPEN_CAMP_KEY)?.takeIf(RANDOM_ID::matches),
                 )
             }
             CAMP -> {
@@ -630,6 +635,7 @@ object Messages {
                     message.cover?.let { put(COVER_KEY, JsonPrimitive(HuddleCrypto.encode(it.jpeg))) }
                     message.playingSince?.let { put(PLAYING_SINCE_KEY, JsonPrimitive(it)) }
                     message.lastPlayed?.let { put(LAST_PLAYED_KEY, JsonPrimitive(it)) }
+                    message.openCamp?.let { put(OPEN_CAMP_KEY, JsonPrimitive(it)) }
                 }
                 is Message.CampState -> {
                     put(KIND_KEY, JsonPrimitive(CAMP))
@@ -826,6 +832,9 @@ object Messages {
     /** A now's two times (4.3, ho1): two letters, as every one letter is another key's somewhere. */
     private const val PLAYING_SINCE_KEY = "ps"
     private const val LAST_PLAYED_KEY = "pl"
+
+    /** A now's open Camp (4.3, cj1): two letters as those, and never "c", PlayLog's mark of a Camp song (NOT_CAMP). */
+    private const val OPEN_CAMP_KEY = "oc"
     private const val SELF_KEY = "w"
     private const val PUSH_KEY = "u"
     private const val LEVEL_KEY = "g"
