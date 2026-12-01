@@ -64,6 +64,7 @@ import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.CampMember
+import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampKnock
 import app.lyrify.huddle.CampMemberState
@@ -664,6 +665,9 @@ class CampPlayerLayoutTest {
         // No one but the host: as before.
         camp(member.copy(state = state.copy(members = listOf(CampMember("Moss", CampMemberState.LISTENING, "s-moss")))))
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_queue_host, member.hostName))).fetchSemanticsNodes().isNotEmpty() }
+        // Everyone controls: so says the host's queue too (Grok review).
+        camp(hosting.copy(state = juniperControls.copy(control = CampControl.EVERYONE)))
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_queue_all))).fetchSemanticsNodes().isNotEmpty() }
         camp(CampView())
     }
 
