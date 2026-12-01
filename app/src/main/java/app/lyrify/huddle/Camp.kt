@@ -723,6 +723,9 @@ class Camp(
     /** Held from a state's read of the player to its seq ([sendState]): a read made first never takes the higher seq. */
     private val sending = Mutex()
 
+    /** When (ms) the host's player change waiting to go was made ([changed]); null while none waits. */
+    private var movedAt: Long? = null
+
     /** The members' additions go in one call at a time ([placeAdds]), so a later one never overtakes an earlier. */
     private val placing = Mutex()
 
@@ -1379,7 +1382,10 @@ class Camp(
         lock.withLock {
             if (_view.value.phase != CampPhase.HOSTING) return
             again = true
-            if (player) moved = true
+            if (player) {
+                moved = true
+                if (movedAt == null) movedAt = nowMs()
+            }
             if (pending != null) return
             pending = scope.launch {
                 do {
@@ -1859,6 +1865,14 @@ class Camp(
                 if (v.phase != CampPhase.HOSTING || v.state?.ended == true) return
                 val serverNow = serverNow() ?: return
                 val base = v.state ?: return
+                // A change of the host's while its player loads the song (cs1 item 4): it goes once the music moves, from
+                // there, or as it is after [STALL_MS]; meanwhile the members play on from the last state.
+                if (change && !ended && now?.buffering == true && nowMs() - (movedAt ?: nowMs()) < STALL_MS) {
+                    again = true
+                    moved = true
+                    return
+                }
+                if (change) movedAt = null
                 // A member's addition gone from the host's queue before it played is theirs no more: the host may add it
                 // itself later. One that played stays theirs, for a Previous back to it.
                 val takenOut = now?.let { now -> base.next.map { it.hash } - (now.next.map { it.hash } + now.hash).toSet() }.orEmpty()
@@ -2069,6 +2083,7 @@ class Camp(
         pending = null
         again = false
         moved = false
+        movedAt = null
         live?.cancel()
         live = null
         reacting?.cancel()

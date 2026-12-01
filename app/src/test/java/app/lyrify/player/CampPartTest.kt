@@ -7,6 +7,7 @@ import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Message
 import app.lyrify.library.SongRef
+import app.lyrify.library.song
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -64,5 +65,15 @@ class CampPartTest {
         assertFalse("not known yet", campEnded(Player.STATE_BUFFERING, playWhenReady = false, pausedFor = end, positionMs = 0, durationMs = C.TIME_UNSET))
         assertFalse("the user's Pause", campEnded(Player.STATE_READY, playWhenReady = false, pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST, positionMs = 201_000, durationMs = 201_000))
         assertFalse(campEnded(Player.STATE_READY, playWhenReady = true, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
+    }
+
+    @Test
+    fun `a host's state names its song as long as its player decoded it, so every phone moves on where the host's does`() {
+        // cs1 item 4 (Grok #4): the library's length of a VBR file can be seconds off the decoded one.
+        val tagged = song("Music/Harbour Glass/01 Paper Lantern.mp3", title = "Paper Lantern", durationMs = 203_000)
+        assertEquals(201_000L, campCard(tagged, decodedMs = 201_000).durationMs)
+        assertEquals("Paper Lantern", campCard(tagged, decodedMs = 201_000).title)
+        assertEquals(203_000L, campCard(tagged, decodedMs = C.TIME_UNSET).durationMs)
+        assertEquals(203_000L, campCard(tagged, decodedMs = 0).durationMs)
     }
 }

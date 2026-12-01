@@ -85,6 +85,12 @@ fun campWakes(was: CampView, now: CampView): Boolean = now.state != was.state ||
 fun campEnded(state: Int, playWhenReady: Boolean, pausedFor: Int, positionMs: Long, durationMs: Long): Boolean =
     state == Player.STATE_ENDED || !playWhenReady && pausedBy(pausedFor) == PausedBy.CAMP && durationMs > 0 && positionMs >= durationMs
 
+/**
+ * [song] as a host's Camp state names it: as long as its player decoded it ([decodedMs]; 0 or less when not known yet), not
+ * as the library says, so every phone, 4.2's too, moves on to the next song where the host's player does (cs1 item 4).
+ */
+fun campCard(song: Song, decodedMs: Long): CardSong = Messages.song(song).let { if (decodedMs > 0) it.copy(durationMs = decodedMs) else it }
+
 /** Who paused a following phone's player ([pausedBy]). */
 enum class PausedBy { CAMP, PHONE, USER }
 
@@ -140,7 +146,11 @@ class CampPart : ServicePart, CampPlayer {
             }
 
             override fun onPlayingChanged(playing: Boolean) {
-                if (playing) follower.ready()
+                // A host's music moving again (a song loaded, a stall over): its state goes from where it is now.
+                if (playing) {
+                    follower.ready()
+                    hostMoved()
+                }
                 stirred.value++
             }
 
@@ -292,6 +302,7 @@ class CampPart : ServicePart, CampPlayer {
         // take a while (camp-sync-audit.md 6), and a stalled host sends the timeline (7).
         var readMs = 0L
         var buffering = false
+        var decodedMs = 0L
         val (song, next, place) = withContext(Dispatchers.Main.immediate) {
             val queue = core.book.value.current ?: return@withContext null
             val item = queue.current ?: return@withContext null
@@ -300,13 +311,14 @@ class CampPart : ServicePart, CampPlayer {
             val positionMs = if (engine.loaded.getOrNull(engine.index) == item.uid) engine.positionMs else queue.positionMs
             readMs = SystemClock.elapsedRealtime()
             buffering = engine.playbackState == Player.STATE_BUFFERING
+            if (engine.loaded.getOrNull(engine.index) == item.uid) decodedMs = engine.durationMs
             val next = queue.items.drop(queue.index + 1).mapNotNull { lib.song(it.song.path) }.filter(::music).take(Messages.CAMP_NEXT_MAX)
             Triple(lib.song(item.song.path)?.takeIf(::music) ?: return@withContext null, next, positionMs to engine.playWhenReady)
         } ?: return null
         val hash = hashOf(song) ?: return null
         // This phone's favourites among them: the hearts in the Camp queue.
         val favourites = LibraryGraph.favourites(service).songs.first().mapTo(HashSet()) { it.path }
-        return CampNow(Messages.song(song), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it, favourite = s.path in favourites) } }, readMs, buffering, song.path in favourites)
+        return CampNow(campCard(song, decodedMs), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it, favourite = s.path in favourites) } }, readMs, buffering, song.path in favourites)
     }
 
     override suspend fun copy(song: CardSong, hash: String): CampCopy {

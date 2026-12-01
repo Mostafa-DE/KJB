@@ -2406,6 +2406,54 @@ class CampTest {
     }
 
     @Test
+    fun `a host's change while its player loads the song goes once the music moves, stamped from there, never ahead of the host`() = runTest {
+        // cs1 item 4 (Grok #4): KJB 4.3 stamped a Next at once as playing from the place it stalled at; members started
+        // before the host's music did, ahead of it by the rest of its load till the next state.
+        val net = camped(listOf("kit"))
+        val wren = net["wren"]
+        wren.player.now = playing
+        wren.camp.changed()
+        advanceTimeBy(1_000)
+        runCurrent()
+        // The host's Next: the bell, its player loading it for 450 ms.
+        wren.player.buffering = true
+        wren.player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")))
+        wren.camp.changed()
+        advanceTimeBy(450)
+        runCurrent()
+        assertTrue("nothing of the bell while it loads", net.states("kit").none { it.hash == "h-bell" })
+        // It plays: the state goes (CampPart tells the Camp on the player's playing edge), from the bell's place then.
+        wren.player.buffering = false
+        wren.player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")))
+        val started = currentTime
+        wren.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 200)
+        runCurrent()
+        val first = net.states("kit").first { it.hash == "h-bell" }
+        assertTrue(first.playing)
+        assertEquals("the host's own place in the bell", (currentTime - started).toDouble(), campPlace(first, SERVER + currentTime)!!.positionMs.toDouble(), 5.0)
+    }
+
+    @Test
+    fun `a host's change whose song is still loading after a while goes as it is, so members are not left on the song before`() = runTest {
+        val net = camped(listOf("kit"))
+        val wren = net["wren"]
+        wren.player.now = playing
+        wren.camp.changed()
+        advanceTimeBy(1_000)
+        runCurrent()
+        wren.player.buffering = true
+        wren.player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")))
+        wren.camp.changed()
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertTrue(net.states("kit").none { it.hash == "h-bell" })
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals("h-bell", net.states("kit").last().hash)
+    }
+
+    @Test
     fun `a heartbeat's slow read of the player never lands after a change's state read later, so members keep the newer place`() = runTest {
         // Grok's review of hb1: two states read the player at once, and the one read first took the higher seq.
         val net = camped(listOf("kit"))
