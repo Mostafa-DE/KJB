@@ -1902,6 +1902,51 @@ class CampTest {
         assertEquals("the timeline, not the stalled place", campPlace(timeline, SERVER + currentTime), campPlace(reacted, SERVER + currentTime))
     }
 
+    @Test
+    fun `a reaction's state still reading the player when End comes is dropped, never laid on the next Camp, and End's state keeps no reactions`() = runTest {
+        // Grok's round 2: the reaction's send was no longer the Camp's to stop, and wrote the old Camp's place on the next one.
+        val net = camped(listOf("kit"), newer = setOf("wren", "kit"))
+        val wren = net["wren"]
+        wren.player.hashMs = 500
+        assertTrue(wren.camp.react("🔥"))
+        advanceTimeBy(100)
+        runCurrent()
+        wren.player.hashMs = 0
+        wren.camp.end()
+        assertTrue(wren.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        val fresh = wren.view.state
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(fresh, wren.view.state)
+        // Kit's view of the ended Camp holds the state without the reactions it carried.
+        assertTrue(net.states("kit").last().let { it.ended && it.reactions.isNotEmpty() })
+        assertTrue(net["kit"].view.state!!.reactions.isEmpty())
+    }
+
+    @Test
+    fun `a seek while a reaction's state reads the player still goes as the host's change, never the place before it`() = runTest {
+        // Grok's round 2: the reaction's state took the seek's change as its own and sent the place before it; the seek's
+        // state then sent that place on as the timeline, while the player buffered.
+        val net = camped(listOf("kit"), newer = setOf("wren", "kit"))
+        val wren = net["wren"]
+        wren.player.now = playing
+        wren.camp.changed()
+        advanceTimeBy(1_000)
+        runCurrent()
+        wren.player.hashMs = 300
+        assertTrue(wren.camp.react("🔥"))
+        advanceTimeBy(100)
+        runCurrent()
+        wren.player.now = playing.copy(positionMs = 150_000)
+        wren.player.buffering = true
+        wren.camp.changed()
+        advanceTimeBy(2_000)
+        runCurrent()
+        val place = campPlace(net.states("kit").last(), SERVER + currentTime)!!.positionMs
+        assertTrue("the seek's place, not the one before it: $place", place >= 150_000)
+    }
+
     // The sync audit (camp-sync-audit.md), on phones
 
     @Test
