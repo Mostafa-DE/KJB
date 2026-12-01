@@ -321,6 +321,24 @@ class ExtrasDriverTest {
     }
 
     @Test
+    fun `a Camp song that starts as the Camp's speed is set resumes no place of its own, before that speed's collector ran`() = runTest {
+        // Grok review (cs1): back from a step-out (no Camp speed while away), the Camp's song can start inside the queue's
+        // change, before the driver collected the Camp's speed, and Remember my place moved it.
+        val extras = PlayerExtras(MemoryStorage(SongState(places = mapOf(long.path to 300_000))), backgroundScope)
+        val port = FakeExtrasPort()
+        val campSpeed = kotlinx.coroutines.flow.MutableStateFlow<Speed?>(null)
+        val driver = ExtrasDriver(port, extras, songs::get, campSpeed = campSpeed) { RememberPlace.ALL_SONGS }
+        backgroundScope.launch { driver.run() }
+        runCurrent()
+        campSpeed.value = Speed()
+        port.index = 0
+        port.positionMs = 0
+        port.durationMs = long.durationMs
+        driver.songStarted(long.uid, lap = false, natural = false)
+        assertEquals(emptyList<Pair<Int, Long>>(), port.seeks)
+    }
+
+    @Test
     fun `in a Camp a part on its song never takes the player back to A, at the song's end, after a seek, or as it is set`() = runTest {
         // cs1 item 10 (Codex #8): the part's loop was off in a Camp, but a song's end and a seek past B still went to A.
         val port = FakeExtrasPort()

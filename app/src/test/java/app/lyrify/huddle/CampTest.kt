@@ -685,6 +685,39 @@ class CampTest {
         assertEquals(CampStep(seekTo = 63_500 + follower.leadMs(CampSeek.IN_SONG) + CampFollower.DIP_OUT_MS, dip = true), step(3_500, 63_000))
     }
 
+    @Test
+    fun `a slip read before a step that looked at no drift (buffering, the timeline paused) confirms nothing after it`() {
+        // Grok review (cs1 item 5): the first read of a slip stayed through buffering or a pause, so the first read after
+        // it alone dipped and sought.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy)
+        fun step(serverMs: Long, positionMs: Long, buffering: Boolean = false) = follower.step(state(positionMs = 60_000), SERVER + serverMs, 0, at(lanternCopy.path, positionMs, playing = !buffering, buffering = buffering), copies::get) { _, _ -> null }
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        follower.ready()
+        now = 2_000
+        assertEquals(CampStep(speed = 1.04f), step(2_000, 61_500))
+        now = 2_500
+        assertEquals("buffering: no drift read", CampStep(), step(2_500, 61_500, buffering = true))
+        now = 3_500
+        assertEquals("off again: a first read", CampStep(speed = 1.04f), step(3_500, 63_000))
+        now = 4_000
+        assertNotNull("still off half a second on: a seek", step(4_000, 63_500).seekTo)
+
+        val paused = CampFollower { now * 1_000_000 }
+        now = 0
+        paused.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        paused.ready()
+        now = 2_000
+        assertEquals(CampStep(speed = 1.04f), paused.step(state(positionMs = 60_000), SERVER + 2_000, 0, at(lanternCopy.path, 61_500), copies::get) { _, _ -> null })
+        now = 2_500
+        assertEquals(CampStep(playing = false), paused.step(state(positionMs = 62_500, serverMs = SERVER + 2_500, playing = false), SERVER + 2_500, 0, at(lanternCopy.path, 62_500), copies::get) { _, _ -> null })
+        now = 3_500
+        assertEquals("playing again, off: a first read", CampStep(speed = 1.04f), paused.step(state(positionMs = 62_500, serverMs = SERVER + 3_000), SERVER + 3_500, 0, at(lanternCopy.path, 62_500), copies::get) { _, _ -> null })
+    }
+
     // The machines, on phones joined by a fake Huddle
 
     private class Sent(val from: String, val to: String, val wake: Boolean, val message: Message)
@@ -2864,6 +2897,28 @@ class CampTest {
         runCurrent()
         assertFalse("there at 2 s: its answer may still come", kit.view.state!!.playing)
         advanceTimeBy(1_600)
+        runCurrent()
+        assertEquals("rolled back", before, kit.view.state)
+    }
+
+    @Test
+    fun `a member's control whose post takes over 2_5 s is not rolled back on its way, and waits 2_5 s once there`() = runTest {
+        // Grok review (cs1 item 6): the 2.5 s from the tap still ran, so a post that took longer rolled the guess back
+        // before it got to the server, and nothing waited for its answer.
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        val before = kit.view.state
+        net["wren"].link.online = false
+        kit.link.slowMs = 3_000
+        launch { kit.camp.control(CampAction.PAUSE) }
+        runCurrent()
+        advanceTimeBy(2_900)
+        runCurrent()
+        assertFalse("on its way: the guess holds", kit.view.state!!.playing)
+        advanceTimeBy(2_400)
+        runCurrent()
+        assertFalse("there at 3 s: its answer may still come", kit.view.state!!.playing)
+        advanceTimeBy(300)
         runCurrent()
         assertEquals("rolled back", before, kit.view.state)
     }

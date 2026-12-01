@@ -76,8 +76,11 @@ fun pausedBy(reason: Int): PausedBy = when (reason) {
  */
 fun campPlay(step: CampStep, playWhenReady: Boolean, onQueueSong: Boolean): Boolean? = step.playing.takeIf { it != playWhenReady && (!it || onQueueSong) }
 
-/** Whether a following player's loop steps again at once for the Camp's view [now], [was] at its last step: a new state, or a Camp song found on this phone or known not to be. */
-fun campWakes(was: CampView, now: CampView): Boolean = now.state != was.state || now.copies != was.copies || now.lookedUp != was.lookedUp
+/**
+ * Whether a following player's loop steps again at once for the Camp's view [now], [was] at its last step: a new state, a
+ * Camp song found on this phone or known not to be, or the phone back in the Camp's timeline or out of it (a Rejoin).
+ */
+fun campWakes(was: CampView, now: CampView): Boolean = now.state != was.state || now.copies != was.copies || now.lookedUp != was.lookedUp || now.follows != was.follows
 
 /**
  * Whether a following player stopped at its song's end by itself ([app.lyrify.huddle.CampAt.ended]): in [state] ended, or
@@ -242,6 +245,9 @@ class CampPart : ServicePart, CampPlayer {
                                 // Another filler than the one that just ended.
                                 fillerFor(song, left, camp.view.value, except = at.path)
                             }
+                            // The Camp's speed before any move: a song started inside the queue's change is the Camp's,
+                            // never resumed at a place of its own ([ExtrasDriver]), back from a step-out too.
+                            _speed.value = Speed(step.speed)
                             // A dip under way ends with the next move, a pause or a step out (cs1 item 5).
                             if (step.play != null || step.seekTo != null || !step.playing) dip?.cancel()
                             when {
@@ -277,7 +283,6 @@ class CampPart : ServicePart, CampPlayer {
                             step.wakeMs?.let { wakeMs = minOf(wakeMs, it) }
                             camp.filling(step.filling)
                             step.done?.let(camp.files::played)
-                            _speed.value = Speed(step.speed)
                             _following.value = true
                         } else {
                             engine.setPauseAtEndOfItems(false)

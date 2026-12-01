@@ -452,7 +452,7 @@ class ExtrasDriver(
      * A live Camp's speed, the drift loop's (player/CampPart.kt), null outside one: the Camp's songs play at it, never
      * loop a part, and neither keep nor resume a place of their own (spec 2.7).
      */
-    private val campSpeed: Flow<Speed?> = flowOf(null),
+    private val campSpeed: StateFlow<Speed?> = MutableStateFlow(null),
     private val mode: () -> RememberPlace,
 ) {
     private var current: Playing? = null
@@ -462,12 +462,11 @@ class ExtrasDriver(
     private val path = MutableStateFlow<String?>(null)
     private val playing = MutableStateFlow(false)
 
-    /** A Camp is live ([campSpeed]). */
-    private var inCamp = false
+    /** A Camp is live ([campSpeed]): read as it is now, as a Camp's song can start inside the change that set it. */
+    private val inCamp: Boolean get() = campSpeed.value != null
 
     /** Runs until cancelled. */
     suspend fun run() = coroutineScope {
-        launch { campSpeed.collect { inCamp = it != null } }
         launch { combine(path, extras.state, bookSpeed, campSpeed) { song, state, book, camp -> camp ?: book ?: state.speedOf(song) }.distinctUntilChanged().collect { port.setSpeed(it.speed, it.pitch) } }
         // A part set or moved while its song plays takes the player into it; the loop runs while the song plays. In a Camp
         // neither moves the player: the Camp does (cs1 item 10).

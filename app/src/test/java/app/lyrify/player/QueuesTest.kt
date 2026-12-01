@@ -151,6 +151,12 @@ class QueuesTest {
         val none = back.campNext(id, null)!!
         assertEquals(listOf("Rips 3"), paths(none.current))
         assertNull("the song playing next again: the queue holds it once", none.campNext(id, folder[2]))
+        // The Camp's next song queued while it arrived (kjbfile://), then saved: the saved copy takes its place, not a
+        // second one after it (Claude R1a').
+        val arriving = SongRef("kjbfile://" + "f".repeat(22))
+        val streamed = none.campNext(id, arriving)!!
+        assertEquals(listOf("Rips 3", "f".repeat(22)), paths(streamed.current))
+        assertEquals(listOf("Rips 3", "Rips 4"), paths(streamed.campNext(id, folder[3])!!.current))
     }
 
     @Test

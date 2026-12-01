@@ -4,10 +4,12 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import app.lyrify.audio.FadeRig
 import app.lyrify.huddle.CampFollower
+import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampStep
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Message
+import app.lyrify.huddle.StepOut
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import org.junit.Assert.assertEquals
@@ -57,6 +59,10 @@ class CampPartTest {
         assertTrue(campWakes(was, was.copy(copies = mapOf("h-ferry" to ferry))))
         assertTrue("looked for and not here: a filler now", campWakes(was, was.copy(lookedUp = setOf("h-ferry"))))
         assertTrue(campWakes(was, was.copy(state = state.copy(seq = 2, positionMs = 30_000))))
+        // Grok review (cs1): a Rejoin waited up to half a second for the next step, its player's pause at a song's end off.
+        val away = CampView(phase = CampPhase.STEPPED_OUT, state = state, away = StepOut.PAUSED)
+        assertTrue("back in: it follows again", campWakes(away, away.copy(phase = CampPhase.LISTENING, away = null)))
+        assertTrue("stepped out", campWakes(away.copy(phase = CampPhase.LISTENING, away = null), away))
     }
 
     @Test

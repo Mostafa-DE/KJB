@@ -223,7 +223,10 @@ class CampFollower(private val ticks: () -> Long) {
     private var checking = false
     private var calmSince: Long? = null
 
-    /** When (ms) a step first found the player over [SEEK_OVER_MS] off since the last move: sought only once still so [STEP_MS] on (cs1 item 5). */
+    /**
+     * When (ms) a step first found the player over [SEEK_OVER_MS] off since the last move: sought only once still so
+     * [STEP_MS] on (cs1 item 5). A step with the timeline or the player not playing (paused, buffering, at its end) lets it go.
+     */
     private var slipAt: Long? = null
 
     /** The Camp's song (by hash) other music plays on for while it is not here, or cannot play at the live place yet. */
@@ -283,6 +286,8 @@ class CampFollower(private val ticks: () -> Long) {
         fill: (CardSong, Long) -> SongRef?,
     ): CampStep {
         val place = campPlace(state, serverNow) ?: return CampStep(playing = false)
+        // A slip read before a pause, a stall or a song's end is no read of the music playing after it.
+        if (!state.playing || !at.playing) slipAt = null
         if (place.hash != lastHash) {
             lastHash?.let { gone ->
                 leaving += gone
@@ -1332,7 +1337,10 @@ class Camp(
         if (real == null) real = shown
         guessedAt = serverNow
         _view.update { it.copy(state = guess.copy(seq = shown.seq)) }
-        awaitAnswer()
+        // Its wait for an answer starts once it got to the server ([ask]), however long the post takes; one for a guess
+        // before goes.
+        guessing?.cancel()
+        guessing = null
         serverNow
     }
 
