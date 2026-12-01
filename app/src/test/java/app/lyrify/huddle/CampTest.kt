@@ -2146,6 +2146,56 @@ class CampTest {
         assertTrue("the seek's place, not the one before it: $place", place >= 150_000)
     }
 
+    @Test
+    fun `a heartbeat's slow read of the player never lands after a change's state read later, so members keep the newer place`() = runTest {
+        // Grok's review of hb1: two states read the player at once, and the one read first took the higher seq.
+        val net = camped(listOf("kit"))
+        val wren = net["wren"]
+        wren.player.now = playing
+        wren.camp.changed()
+        advanceTimeBy(1_000)
+        runCurrent()
+        wren.player.hashMs = 2_000
+        val reads = wren.player.reads
+        advanceTimeBy(Camp.COALESCE_MS + Camp.HEARTBEAT_MS - 1_000 + 100)
+        runCurrent()
+        assertEquals("the heartbeat reads the player", reads + 1, wren.player.reads)
+        wren.player.hashMs = 0
+        wren.player.now = playing.copy(positionMs = 150_000)
+        wren.camp.changed()
+        advanceTimeBy(3_000)
+        runCurrent()
+        val place = campPlace(net.states("kit").last(), SERVER + currentTime)!!.positionMs
+        assertTrue("the seek's place, not the one before it: $place", place >= 150_000)
+    }
+
+    @Test
+    fun `letting a member control and changing the rules while the host's player waits for its song's data go with the timeline, never the stalled place`() = runTest {
+        // Grok's review of hb1: they went as a change of the host's player (changed()), as cm1's members' list did.
+        val net = camped(listOf("kit"), v43 = setOf("wren", "kit"))
+        val wren = net["wren"]
+        wren.player.now = playing
+        wren.camp.changed()
+        advanceTimeBy(1_000)
+        runCurrent()
+        val timeline = net.states("kit").last()
+        wren.player.buffering = true
+        advanceTimeBy(3_000)
+        runCurrent()
+        assertTrue(wren.camp.letControl("f-kit", true))
+        advanceTimeBy(500)
+        runCurrent()
+        val let = net.states("kit").last()
+        assertTrue(let.members.single { it.name == "kit" }.controls)
+        assertEquals("the timeline, not the stalled place", campPlace(timeline, SERVER + currentTime), campPlace(let, SERVER + currentTime))
+        wren.camp.changeRules(CampSettings(CampControl.EVERYONE))
+        advanceTimeBy(500)
+        runCurrent()
+        val rules = net.states("kit").last()
+        assertEquals(CampControl.EVERYONE, rules.control)
+        assertEquals("the timeline, not the stalled place", campPlace(timeline, SERVER + currentTime), campPlace(rules, SERVER + currentTime))
+    }
+
     // The sync audit (camp-sync-audit.md), on phones
 
     @Test
