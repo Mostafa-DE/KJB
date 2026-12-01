@@ -63,7 +63,6 @@ import app.lyrify.books.readsChaptersFor
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LyricsStatus
 import app.lyrify.huddle.CampPhase
-import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.campAddsMany
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -405,12 +404,13 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
             Text(title, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (AddTarget.Camp in targets) {
-            val limit = campAddLimit(songs.size, campAddsMany(view, huddle ?: HuddleState()))?.let { campAddLimitWords(it, view.hostName.orEmpty()) }
+            // Huddle not read yet: Camp.add itself refuses several toward a host on 4.2.
+            val limit = campAddLimit(songs.size, huddle?.let { campAddsMany(view, it) } ?: true)?.let { campAddLimitWords(it, view.hostName.orEmpty()) }
             val toasts = LocalToasts.current
             val scope = rememberCoroutineScope()
             NavRow(
                 title = stringResource(R.string.camp_add),
-                sub = limit ?: stringResource(R.string.camp_add_text),
+                sub = limit ?: stringResource(R.string.camp_add_to_text),
                 modifier = Modifier.padding(top = 12.dp),
                 lead = { Tile(R.drawable.ic_local_fire_department, brand.highlightContainer, brand.highlight) },
                 trailing = null,

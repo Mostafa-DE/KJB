@@ -507,6 +507,7 @@
         <item quantity="one">%1$d song is in the Camp queue</item>
         <item quantity="other">%1$d songs are in the Camp queue</item>
     </plurals>
+    <string name="camp_add_to_text">Plays for everyone in the Camp</string>
     <string name="camp_add_max">Up to %1$d songs at a time</string>
     <string name="camp_add_one">%1$s\'s KJB takes one song at a time</string>
     <!-- Two copies of a Camp song. -->

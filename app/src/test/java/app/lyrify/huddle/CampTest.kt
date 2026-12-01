@@ -1211,6 +1211,43 @@ class CampTest {
     }
 
     @Test
+    fun `the same song added again while it is on its way still holds back the songs after it, and two members' songs keep the order they came in (ma1, Grok review)`() = runTest {
+        val net = camped(members = listOf("kit", "juniper"), settings = CampSettings(membersAdd = true), v43 = setOf("wren", "kit", "juniper"))
+        val host = net["wren"]
+        val kit = net["kit"]
+        val gale = SongRef("/storage/emulated/0/Music/Gale.mp3")
+        val moss = SongRef("/storage/emulated/0/Music/Moss Hollow.mp3")
+        val reed = SongRef("/storage/emulated/0/Music/Reed Song.mp3")
+        val tide = SongRef("/storage/emulated/0/Music/Tide Glass.mp3")
+        kit.player.songs = mapOf(gale.path to CampSong(bell, "h-gale"), moss.path to CampSong(ferry, "h-moss"), reed.path to CampSong(lantern, "h-reed"))
+        net["juniper"].player.songs = mapOf(tide.path to CampSong(ferry, "h-tide"))
+        val hostMoss = SongRef("/storage/emulated/0/Music/Mine/Moss Hollow.mp3")
+        host.player.mine = host.player.mine + ("h-moss" to hostMoss)
+        assertTrue(kit.camp.add(listOf(gale, moss)))
+        runCurrent()
+        // Gale again, still on its way: Moss Hollow still waits for the first.
+        assertTrue(kit.camp.add(listOf(gale)))
+        runCurrent()
+        advanceTimeBy(2_000)
+        assertTrue(host.player.nexts.isEmpty())
+        val hostGale = SongRef("/storage/emulated/0/Music/Camp/Gale.mp3")
+        host.files.here["h-gale"] = hostGale
+        advanceTimeBy(2_000)
+        assertEquals(listOf(listOf(hostGale, hostMoss, hostGale)), host.player.nexts)
+        // Kit's Reed Song, then Juniper's Tide Glass, both on their way, come in together: in the order they were added.
+        assertTrue(kit.camp.add(listOf(reed)))
+        runCurrent()
+        assertTrue(net["juniper"].camp.add(listOf(tide)))
+        runCurrent()
+        val hostReed = SongRef("/storage/emulated/0/Music/Camp/Reed Song.mp3")
+        val hostTide = SongRef("/storage/emulated/0/Music/Camp/Tide Glass.mp3")
+        host.files.here["h-reed"] = hostReed
+        host.files.here["h-tide"] = hostTide
+        advanceTimeBy(2_000)
+        assertEquals(listOf(listOf(hostReed), listOf(hostTide)), host.player.nexts.drop(1))
+    }
+
+    @Test
     fun `toward a host on 4_2 a member adds one song at a time, as before (ma1)`() = runTest {
         val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
         val kit = net["kit"]
