@@ -672,7 +672,7 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
                                         contentDescription = label
                                         role = Role.Button
                                     },
-                            ) { Text(emoji, fontSize = 24.sp) }
+                            ) { Text(emoji, fontSize = 24.sp, color = BrandLilac) }
                         }
                     }
                 }
@@ -711,7 +711,8 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
                         .background(HuddleCardGround.copy(alpha = 0.85f), CircleShape)
                         .padding(start = 8.dp, end = if (face == null) 8.dp else 4.dp, top = 4.dp, bottom = 4.dp),
                 ) {
-                    Text(reaction.emoji, fontSize = 26.sp)
+                    // An emoji draws its own colours: the ink is the Camp card's, as on its ground.
+                    Text(reaction.emoji, fontSize = 26.sp, color = BrandLilac)
                     face?.let { FriendFace(it.name, if (it.you) OwnFaceColor else friendColor(it.key), 22.dp, Modifier.padding(start = 4.dp), gap = Color.Transparent) }
                 }
             }
