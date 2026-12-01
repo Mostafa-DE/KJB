@@ -807,8 +807,8 @@ class CampPlayerLayoutTest {
         val long = CardSong("Harbour Bells", "The Made-up Saltmarsh Choir and Orchestra of Very Long Names", null, 233_000)
         val rows = listOf(
             CampQueueRow(lantern, null, now = true, local = null, you = true, favourite = true),
-            CampQueueRow(long, "Aya", now = false, local = null, favourite = true),
-            CampQueueRow(CardSong("Copper Sky", "Kestrel", null, 187_000), "Omar", now = false, local = null),
+            CampQueueRow(long, "Juniper", now = false, local = null, favourite = true),
+            CampQueueRow(CardSong("Copper Sky", "Kestrel", null, 187_000), "Bramwick", now = false, local = null),
             CampQueueRow(CardSong("Tide Bell", "Rook Ellery", null, 190_000), null, now = false, local = null),
         )
         compose.setContent {
@@ -818,15 +818,15 @@ class CampPlayerLayoutTest {
         }
         compose.onNodeWithText("· " + compose.activity.getString(R.string.camp_added_by_you), useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_in_your_favourites), useUnmergedTree = true).assertExists()
-        compose.onNodeWithText("· " + compose.activity.getString(R.string.camp_added_by, "Omar"), useUnmergedTree = true).assertExists()
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_in_favourites, "Omar"), useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("· " + compose.activity.getString(R.string.camp_added_by, "Bramwick"), useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_in_favourites, "Bramwick"), useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("Rook Ellery", useUnmergedTree = true).assertExists()
         // A long artist is cut on its one line, never who added it, and the heart after them stays in sight (360 dp, font 1.5).
         fun layout(words: String) = mutableListOf<TextLayoutResult>().also { compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
         assertEquals(1, layout(long.artist!!).lineCount)
         assertTrue(layout(long.artist!!).isLineEllipsized(0))
-        assertFalse(layout("· " + compose.activity.getString(R.string.camp_added_by, "Aya")).isLineEllipsized(0))
-        val heart = compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_in_favourites, "Aya"), useUnmergedTree = true).getBoundsInRoot()
+        assertFalse(layout("· " + compose.activity.getString(R.string.camp_added_by, "Juniper")).isLineEllipsized(0))
+        val heart = compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_in_favourites, "Juniper"), useUnmergedTree = true).getBoundsInRoot()
         assertTrue("the heart is ${heart.right - heart.left} wide, to ${heart.right}", heart.right - heart.left > 0.dp && heart.right <= 360.dp)
     }
 

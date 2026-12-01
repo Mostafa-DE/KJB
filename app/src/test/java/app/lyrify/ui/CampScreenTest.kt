@@ -146,12 +146,13 @@ class CampScreenTest {
 
     @Test
     fun `a Camp queue's row says who added its song, you, a friend by the name you call them, else the host's name, a heart only beside one known (4_3)`() {
-        val members = listOf(CampMember("Aya", CampMemberState.LISTENING, "s-aya"), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"))
+        val members = listOf(CampMember("Quill", CampMemberState.LISTENING, "s-quill"), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"))
         val view = member(state = state(members = members))
-        fun row(by: String?, favourite: Boolean = true) = campQueueRow(CampSong(bell, "h-bell", by, favourite), view, me, now = false, local = null)
+        val you = me.copy(friends = me.friends + friend("quill", rename = "Quillon"))
+        fun row(by: String?, favourite: Boolean = true) = campQueueRow(CampSong(bell, "h-bell", by, favourite), view, you, now = false, local = null)
         assertEquals(CampQueueRow(bell, null, now = false, local = null, you = true, favourite = true), row("s-wren"))
         assertEquals("the host, your friend", CampQueueRow(bell, "kit", now = false, local = null, favourite = true), row("s-kit"))
-        assertEquals("a friend you renamed", "Aya B", row("s-aya").by)
+        assertEquals("a friend you renamed", "Quillon", row("s-quill").by)
         assertEquals("a member who is not your friend, by the host's name", "moss", row("s-moss").by)
         assertEquals("one who left and is not your friend", CampQueueRow(bell, null, now = false, local = null), row("s-gone"))
         assertEquals("a 4.2 host's state", CampQueueRow(bell, null, now = false, local = null), row(null))

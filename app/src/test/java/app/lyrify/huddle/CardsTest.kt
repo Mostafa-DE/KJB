@@ -650,8 +650,8 @@ class CardsTest {
     @Test
     fun `a Camp queue's songs tell who added each and whether one of their favourites, and a member's add tells theirs (4_3)`() {
         val kit = "AAECAwQFBgcICQoLDA0ODw"
-        val aya = "EBESExQVFhcYGRobHB0eHw"
-        val state = camp.copy(by = kit, favourite = true, next = listOf(CampSong(bell, "h2", by = aya), CampSong(lantern, "h3", by = kit, favourite = true), CampSong(bell, "h4")))
+        val juniper = "EBESExQVFhcYGRobHB0eHw"
+        val state = camp.copy(by = kit, favourite = true, next = listOf(CampSong(bell, "h2", by = juniper), CampSong(lantern, "h3", by = kit, favourite = true), CampSong(bell, "h4")))
         assertEquals(state, Messages.decode(Messages.encode(state)))
         val add = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.ADD, song = bell, hash = "h4", favourite = true)
         assertEquals(add, Messages.decode(Messages.encode(add)))
