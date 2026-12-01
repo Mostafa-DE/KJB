@@ -104,6 +104,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -441,6 +442,7 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
                     .align(Alignment.CenterHorizontally)
                     .padding(vertical = 9.dp)
                     .size(36.dp, 4.dp)
+                    .testTag(SHEET_HANDLE_TAG)
                     .background(colors.outline.copy(alpha = 0.5f), CircleShape),
             )
             content()
@@ -1070,6 +1072,9 @@ private val EMPTY_RISE = 8.dp
 
 /** A sheet's distance from the screen's sides and bottom. */
 private val SHEET_GAP = 8.dp
+
+/** A sheet's handle, the sign it can be dragged away. */
+const val SHEET_HANDLE_TAG: String = "sheet handle"
 
 /** Above this text scale, a dialog's buttons stack. */
 private const val STACK_FONT_SCALE = 1.3f
