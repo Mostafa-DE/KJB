@@ -1094,13 +1094,13 @@ class Huddle(
             // A friend's now shows live, in memory only; one who left (a goodbye in this read, or removed meanwhile) goes.
             // Only a song's first now brings its cover: the next ones keep the one held for the same song.
             val here = now().friends.mapTo(HashSet()) { it.id }
-            // A friend whose now plays began playing when their KJB says (4.3); else now, unless the one held played still (a
-            // new song, a heartbeat). The server keeps only their newest now, so one each. Before [live], so nobody shows
-            // playing without it.
+            // A friend whose now plays began playing when their KJB says (4.3), as told: a clock ahead cut to this phone's
+            // would move them at each now; else now, unless the one held played still (a new song, a heartbeat). The server
+            // keeps only their newest now, so one each. Before [live], so nobody shows playing without it.
             since.update { held ->
                 val began = read.mapNotNull { (id, message) ->
                     val told = (message as? Message.Now)?.takeIf { playsAt(it, now) } ?: return@mapNotNull null
-                    told.playingSince?.let { id to minOf(it, now) } ?: (id to now).takeIf { live.value[id]?.let { old -> playsAt(old, now) } != true }
+                    told.playingSince?.let { id to it } ?: (id to now).takeIf { live.value[id]?.let { old -> playsAt(old, now) } != true }
                 }
                 (held + began).filterKeys { it in here }
             }
@@ -1154,9 +1154,10 @@ class Huddle(
             // A friend's clock may be ahead: nothing is kept as from later than now.
             val at = minOf(message.at, now)
             // A now is live only ([live]), kept only as when they last played ([Friend.lastPlayed], ho1): as their KJB says
-            // (4.3), else when it plays, as the server got it.
+            // (4.3; as told, never cut to now, so the same one read again moves nobody), else when it plays, as the server
+            // got it.
             if (message is Message.Now) {
-                val last = message.lastPlayed?.let { minOf(it, now) } ?: at.takeIf { message.state == NowState.PLAYING }
+                val last = message.lastPlayed ?: at.takeIf { message.state == NowState.PLAYING }
                 if (last != null) state = state.copy(friends = state.friends.map { if (it.id == friendId) it.copy(lastPlayed = last) else it })
                 continue
             }
