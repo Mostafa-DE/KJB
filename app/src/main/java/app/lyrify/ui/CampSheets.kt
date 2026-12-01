@@ -84,6 +84,7 @@ import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
+import app.lyrify.huddle.campAddsMany
 import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.campQueueTaps
 import app.lyrify.huddle.rebased
@@ -827,11 +828,12 @@ internal fun AskAnswerSheet(title: String, line: String, no: String, yes: String
 }
 
 /**
- * A song tapped in a Camp (flow 6): Add to the Camp, Play it now in the Camp (the host on its own queue) or Play just for
- * me ([picks], [campPicks]), with why a member cannot add when only [host] lets them; or Cancel.
+ * A song tapped in a Camp (flow 6), or a selection's songs played (ma1): Add to the Camp, Play it now in the Camp (the
+ * host on its own queue) or Play just for me ([picks], [campPicks]), with why a member cannot add when only [host] lets
+ * them, or why these songs cannot go at once ([limit], [campAddLimit]); or Cancel.
  */
 @Composable
-internal fun CampPickSheet(title: String, line: String?, picks: List<CampPick>, host: String, onPick: (CampPick) -> Unit, onDismiss: () -> Unit) {
+internal fun CampPickSheet(title: String, line: String?, picks: List<CampPick>, host: String, limit: String? = null, onPick: (CampPick) -> Unit, onDismiss: () -> Unit) {
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp).semantics { heading() })
         line?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) }
@@ -842,7 +844,7 @@ internal fun CampPickSheet(title: String, line: String?, picks: List<CampPick>, 
                 CampPick.JUST_ME -> ActionRow(R.drawable.ic_headphones, stringResource(R.string.camp_just_me), supporting = stringResource(R.string.camp_just_me_text)) { onPick(pick) }
             }
         }
-        if (CampPick.ADD !in picks) Text(stringResource(R.string.camp_no_adding, host), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+        if (CampPick.ADD !in picks) Text(limit ?: stringResource(R.string.camp_no_adding, host), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
         LyrifyButton(stringResource(R.string.remove_cancel), onClick = onDismiss, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.GHOST)
     }
 }
@@ -941,21 +943,25 @@ internal fun CampAnswerSheets(view: CampView) {
             LaunchedEffect(waiting) { connection.picked(play = true) }
             return@let
         }
-        val ref = waiting.songs.getOrNull(waiting.start) ?: return@let
+        // A selection's Play brings all its songs (ma1), a list's tap its one.
+        val refs = campPickSongs(waiting)
+        val ref = refs.firstOrNull() ?: return@let
         val library = rememberLibraryUi()?.library
         val song = library?.song(ref.path)
+        val title = song?.title ?: ref.path.substringAfterLast('/')
+        val huddle = rememberHuddleState()
+        val picks = campPicks(view, huddle?.self)
+        val limit = campAddLimit(refs.size, huddle?.let { campAddsMany(view, it) } ?: true).takeIf { CampPick.ADD in picks }
         CampPickSheet(
-            song?.title ?: ref.path.substringAfterLast('/'),
-            song?.artist,
-            campPicks(view, rememberHuddleState()?.self),
+            if (refs.size == 1) title else pluralStringResource(R.plurals.lib_songs, refs.size, refs.size),
+            song?.artist?.takeIf { refs.size == 1 },
+            if (limit == null) picks else picks - CampPick.ADD,
             host,
+            limit?.let { campAddLimitWords(it, host) },
             onPick = { chosen ->
                 if (chosen == CampPick.ADD) {
                     connection.picked(play = false)
-                    scope.launch {
-                        val words = if (camp.add(ref)) resources.getString(R.string.camp_added, song?.title ?: ref.path.substringAfterLast('/')) else resources.getString(R.string.camp_not_added)
-                        toasts.show(Toast(words, R.drawable.ic_playlist_add))
-                    }
+                    scope.launch { toasts.show(Toast(campAddedWords(camp.add(refs), refs.size, title, resources), R.drawable.ic_playlist_add)) }
                 } else if (chosen == CampPick.JUST_ME) {
                     // Out of the Camp first: the Play after a Pause of one's own would rejoin it.
                     scope.launch {
