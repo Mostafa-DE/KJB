@@ -355,7 +355,7 @@ private val LARGE_STEP_ASIDE = listOf(
 )
 
 /** What a widget button asks of the session, sent through a MediaController (never a broadcast). */
-enum class WidgetCommand {
+enum class WidgetCommand(val offered: Int = Player.COMMAND_PLAY_PAUSE) {
     PLAY,
     PAUSE,
     NEXT,
@@ -480,4 +480,4 @@ fun coverToRead(state: WidgetState, readFor: String?, noArtAt: Long?, now: Long)
  * What the widgets draw: [state] while the player's session lives in this process, else the empty state. A process
  * that was killed and started again (for a widget update) has no player, whatever the widgets showed before.
  */
-fun onScreen(state: WidgetState, playerAlive: Boolean): WidgetState = if (playerAlive) state else WidgetState.Empty
+fun onScreen(state: WidgetState, playerAlive: Boolean, saved: WidgetState? = null): WidgetState = if (playerAlive) state else WidgetState.Empty

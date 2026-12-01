@@ -207,7 +207,7 @@ internal object Widgets {
         val look = Lyrify.settings(context).settings.first().widget
         lock.withLock {
             val before = current.value
-            current.value = reconciled(before, { playerAlive }, SystemClock.elapsedRealtime(), tinted(look)) { thumbnails(context, it, before.state, tinted(look)) }.copy(look = look)
+            current.value = reconciled(before, null, { playerAlive }, SystemClock.elapsedRealtime(), tinted(look)) { thumbnails(context, it, before.state, tinted(look)) }.copy(look = look)
             // The service stopped as it was set ([stopped] sets the empty state outside the lock): the empty state stays.
             if (!playerAlive) current.value = Shown(WidgetState.Empty, look = look)
         }
@@ -292,7 +292,7 @@ internal object Widgets {
      * ([alive]), else the song with its cover ([withCover], at [now], its background the tint with [tint]). The service
      * may stop while the cover is [read]: then the empty state, never the song it had.
      */
-    internal suspend fun reconciled(before: Shown, alive: () -> Boolean, now: Long, tint: Boolean, read: suspend (String) -> CoverRead?): Shown {
+    internal suspend fun reconciled(before: Shown, saved: WidgetState?, alive: () -> Boolean, now: Long, tint: Boolean, read: suspend (String) -> CoverRead?): Shown {
         val state = onScreen(before.state, alive())
         if (state == WidgetState.Empty) return Shown(state)
         val shown = withCover(state, before, now, tint, read)
