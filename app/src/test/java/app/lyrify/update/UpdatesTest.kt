@@ -673,6 +673,68 @@ class UpdatesTest {
     }
 
     @Test
+    fun `Try later during a check under way stays put off, whatever the check gets back`() = runTest {
+        // Grok's review of fu1: the check under way read no Try later yet, opened the sheet again and kept it open.
+        for (answer in listOf(Fetched.Answer(newer), Fetched.NoAnswer)) {
+            val port = FakePort(Fetched.Answer(newer)).apply { failed = FailedInstalls("3.0.1", 2) }
+            val checker = checker(port)
+            checker.checkWhileInFront()
+            runCurrent()
+            port.answer = answer
+            port.answers = CompletableDeferred()
+            advanceTimeBy(HOUR)
+            runCurrent()
+            assertEquals(2, port.fetches)
+
+            checker.tryLater()
+            runCurrent()
+            port.answers!!.complete(Unit)
+            runCurrent()
+            assertEquals(answer.toString(), forced.copy(ask = false, failures = 2), checker.state.value)
+            advanceTimeBy(HOUR)
+            runCurrent()
+            assertEquals(answer.toString(), forced.copy(ask = false, failures = 2), checker.state.value)
+        }
+    }
+
+    @Test
+    fun `after Try later and a Check for updates without an answer, the next day the sheet is back without a network`() = runTest {
+        val port = FakePort(Fetched.Answer(newer)).apply { failed = FailedInstalls("3.0.1", 2) }
+        val checker = checker(port)
+        checker.checkWhileInFront()
+        runCurrent()
+        checker.tryLater()
+        runCurrent()
+        port.answer = Fetched.NoAnswer
+        assertEquals(UpdateState.Failed, checker.checkNow())
+
+        // 03:00 local now: 01:00 the next day.
+        advanceTimeBy(22 * HOUR)
+        runCurrent()
+        assertEquals(forced, checker.state.value)
+    }
+
+    @Test
+    fun `KJB left in front shows the sheet put off with Try later at local midnight, not at the next hourly check`() = runTest {
+        now += 30 * MINUTE
+        val port = FakePort(Fetched.Answer(newer)).apply { failed = FailedInstalls("3.0.1", 2) }
+        val checker = checker(port)
+        checker.checkWhileInFront()
+        runCurrent()
+        checker.tryLater()
+        runCurrent()
+
+        // 03:30 local now; the hourly checks come at half past, midnight is 20 hours 30 minutes on.
+        advanceTimeBy(20 * HOUR + 30 * MINUTE - 1)
+        runCurrent()
+        assertEquals(forced.copy(ask = false, failures = 2), checker.state.value)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(forced, checker.state.value)
+        assertEquals("midnight asks GitHub nothing", 21, port.fetches)
+    }
+
+    @Test
     fun `a start shows the newer KJB the last check found at once, before the next check is due and without a network`() = runTest {
         val port = FakePort(Fetched.Answer(newer))
         cameToFront(checker(port))

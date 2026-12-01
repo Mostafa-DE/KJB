@@ -305,6 +305,25 @@ class AddonInstallTest {
         assertEquals(1, failures)
     }
 
+    @Test
+    fun `Cancel after going to the install switch forgets the trip`() = runTest {
+        // Grok's review of fu1: a trip that never left KJB (no settings screen) then Cancel still counted later.
+        val installer = installer()
+        installer.start()
+        runCurrent()
+        installer.toSwitch()
+        installer.cancel()
+        runCurrent()
+
+        installer.start()
+        runCurrent()
+        installer.resume()
+        runCurrent()
+
+        assertEquals(InstallState.NeedsPermission, installer.state.value)
+        assertEquals(0, failures)
+    }
+
     // What Android's installer reports
 
     private val ours = 41
