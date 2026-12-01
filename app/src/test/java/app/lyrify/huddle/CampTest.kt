@@ -1248,6 +1248,59 @@ class CampTest {
     }
 
     @Test
+    fun `songs a member added still waiting on the host as it hands over go to the new host, in the order picked, and none placed goes twice (cf2)`() = runTest {
+        val net = camped(settings = CampSettings(membersAdd = true), v43 = setOf("wren", "kit", "auk"))
+        val auk = net["auk"]
+        val gale = SongRef("/storage/emulated/0/Music/Gale.mp3")
+        val moss = SongRef("/storage/emulated/0/Music/Moss Hollow.mp3")
+        auk.player.songs = mapOf(gale.path to CampSong(bell, "h-gale"), moss.path to CampSong(lantern, "h-moss"))
+        net["wren"].player.mine = net["wren"].player.mine + ("h-moss" to SongRef("/storage/emulated/0/Music/Mine/Moss Hollow.mp3"))
+        // Gale's file is on its way to Wren, Moss Hollow waits behind it, as Wren hands the Camp to Kit.
+        assertTrue(auk.camp.add(listOf(gale, moss)))
+        advanceTimeBy(1_000)
+        assertTrue(net["wren"].player.nexts.isEmpty())
+        assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
+        advanceTimeBy(2_000)
+        val kit = net["kit"]
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        assertEquals(listOf(listOf("h-gale", "h-moss")), net.signals(CampSignalType.ADD, to = "kit").map { (it.message as Message.CampSignal).songs.map { song -> song.hash } })
+        // Kit has neither: it asks Auk for both, and they go in as picked once both are here.
+        assertEquals(listOf("h-gale", "h-moss"), net.signals(CampSignalType.NEED, to = "auk").filter { it.from == "kit" }.map { (it.message as Message.CampSignal).hash })
+        kit.files.here["h-moss"] = SongRef("/storage/emulated/0/Music/Camp/Moss Hollow.mp3")
+        advanceTimeBy(2_000)
+        assertEquals(listOf("h-bell", "h-ferry"), net.states("auk").last().next.map { it.hash })
+        kit.files.here["h-gale"] = SongRef("/storage/emulated/0/Music/Camp/Gale.mp3")
+        advanceTimeBy(2_000)
+        val next = net.states("auk").last().next
+        assertEquals(listOf("h-gale", "h-moss", "h-bell", "h-ferry"), next.map { it.hash })
+        assertEquals(listOf("s-auk", "s-auk"), next.take(2).map { it.by })
+        assertTrue(CampSaid.Added("auk", bell, more = 1) in kit.said)
+        // Placed: Auk, hosting next, puts none of them in again.
+        assertTrue(kit.camp.leave(handTo = "f-auk"))
+        advanceTimeBy(2_000)
+        assertEquals(CampPhase.HOSTING, auk.view.phase)
+        assertEquals(listOf("h-gale", "h-moss", "h-bell", "h-ferry"), auk.view.state!!.next.map { it.hash })
+    }
+
+    @Test
+    fun `songs a member added still waiting as the Camp is handed to that member go on its own timeline, in the order picked (cf2)`() = runTest {
+        val net = camped(settings = CampSettings(membersAdd = true), v43 = setOf("wren", "kit", "auk"))
+        val kit = net["kit"]
+        val gale = SongRef("/storage/emulated/0/Music/Gale.mp3")
+        val moss = SongRef("/storage/emulated/0/Music/Moss Hollow.mp3")
+        kit.player.songs = mapOf(gale.path to CampSong(bell, "h-gale"), moss.path to CampSong(lantern, "h-moss"))
+        net["wren"].player.mine = net["wren"].player.mine + ("h-moss" to SongRef("/storage/emulated/0/Music/Mine/Moss Hollow.mp3"))
+        assertTrue(kit.camp.add(listOf(gale, moss)))
+        advanceTimeBy(1_000)
+        assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
+        advanceTimeBy(2_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        val next = net.states("auk").last().next
+        assertEquals(listOf("h-gale", "h-moss", "h-bell", "h-ferry"), next.map { it.hash })
+        assertEquals(listOf("s-kit", "s-kit"), next.take(2).map { it.by })
+    }
+
+    @Test
     fun `a host on a handed-over timeline puts members' songs in while its player is gone (ma1, Grok review 2)`() = runTest {
         val net = camped(settings = CampSettings(membersAdd = true), v43 = setOf("wren", "kit", "auk"))
         net["wren"].camp.leave(handTo = "f-kit")
