@@ -668,6 +668,26 @@ class CardsTest {
         assertNull("a here without its Camp", Messages.decode(boxed(head + """{"y":"here"}}""")))
     }
 
+    @Test
+    fun `who can join goes in the Camp's state and its invites, a Not now to an ask opens, and a KJB 4_2 reads them as before (cm1)`() {
+        for (join in CampJoin.entries) {
+            assertEquals(join, (Messages.decode(Messages.encode(camp.copy(join = join))) as Message.CampState).join)
+            val invite = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.INVITE, song = lantern, startedAt = 5, join = join)
+            assertEquals(invite, Messages.decode(Messages.encode(invite)))
+        }
+        // Invite only, as every Camp before 4.3: nothing more on the wire.
+        assertFalse(""""j"""" in Messages.encode(camp).toString(Charsets.UTF_8))
+        val notIn = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.NOT_IN)
+        assertEquals(notIn, Messages.decode(Messages.encode(notIn)))
+        // KJB 4.2.0 reads an INVITE's song and start, and a state's keys it knows, and passes over "j" (git v4.2.0,
+        // Cards.kt:340-379): an open Camp's invite is an invite to it, its state the state it was.
+        val head = """{"v":1,"i":"m1","t":1,"k":"signal","q":"""
+        val open = Messages.decode(boxed(head + """{"y":"invite","c":"Y2FtcC1vbmUtMTIzNDU2Nw","s":{"t":"Paper Lantern","a":"Juniper Vale","d":214000},"r":5,"j":"free"}}""")) as Message.CampSignal
+        assertEquals(CampJoin.FREE, open.join)
+        val unknown = Messages.decode(boxed(head + """{"y":"invite","c":"Y2FtcC1vbmUtMTIzNDU2Nw","s":{"t":"Paper Lantern","a":"Juniper Vale","d":214000},"r":5,"j":"later"}}""")) as Message.CampSignal
+        assertEquals("a mode of a newer KJB is an invite", CampJoin.INVITE, unknown.join)
+    }
+
     // A song file's synced lyrics (4.3). Made-up lines only.
 
     private val lrc = "[00:10.00]Paper boats at dawn\n[00:20.5]Harbour lights below\n[00:31.25]Rowing home again\n"

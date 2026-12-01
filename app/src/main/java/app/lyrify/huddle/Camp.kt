@@ -408,7 +408,10 @@ enum class CampPhase { NONE, INVITED, JOINING, LISTENING, STEPPED_OUT, HOSTING, 
 enum class StepOut { PAUSED, OWN }
 
 /** A friend's invite to their Camp [campId] ([CampSignalType.INVITE]): the host [hostId] as you call them, its song, and when it started (server ms). */
-data class CampInvite(val campId: String, val hostId: String, val hostName: String, val song: CardSong, val startedAt: Long)
+data class CampInvite(val campId: String, val hostId: String, val hostName: String, val song: CardSong, val startedAt: Long, val join: CampJoin = CampJoin.INVITE)
+
+/** A friend [friendId] ([name]) asks to join the host's Ask to join Camp (cm1): Let in or Not now. */
+data class CampKnock(val friendId: String, val name: String)
 
 /** A member [friendId] ([name]) asks the host to skip the song of state [seq], the [song] playing then: Skip or Keep, for [Camp.ASK_MS]. */
 data class CampAsk(val friendId: String, val name: String, val seq: Long, val song: CampSong? = null)
@@ -423,6 +426,12 @@ sealed interface CampSaid {
 
     /** The host: "<name> asks to skip". */
     data class AsksToSkip(val name: String) : CampSaid
+
+    /** The host: "<name> asks to join" (cm1). */
+    data class AsksToJoin(val name: String) : CampSaid
+
+    /** "<host> didn't let you in this time" (cm1). */
+    data class NotLetIn(val name: String) : CampSaid
 
     /** "<name> added <song>". */
     data class Added(val name: String, val song: CardSong) : CampSaid
@@ -464,6 +473,7 @@ data class CampView(
     val filling: Boolean = false,
     val addedBy: Map<String, String> = emptyMap(),
     val keep: Boolean? = null,
+    val knocks: List<CampKnock> = emptyList(),
 ) {
     /** This phone's player follows the Camp's shared timeline ([CampFollower]): a member listening, or a host on a handed-over timeline it is not away from. */
     val follows: Boolean get() = phase == CampPhase.LISTENING || phase == CampPhase.HOSTING && !ownQueue && away == null
@@ -781,6 +791,9 @@ class Camp(
         }
         return link.post(invite.hostId) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.JOIN) } != null
     }
+
+    /** The host lets [friendId] in ([yes]) or not. */
+    suspend fun letIn(friendId: String, yes: Boolean) = Unit
 
     /** The invite to [campId] is put away (Not now). */
     fun notNow(campId: String) {

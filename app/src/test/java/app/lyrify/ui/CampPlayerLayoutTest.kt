@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performScrollTo
 import app.lyrify.huddle.FileSeal
 import app.lyrify.huddle.FileStage
@@ -62,6 +63,8 @@ import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.CampMember
+import app.lyrify.huddle.CampJoin
+import app.lyrify.huddle.CampKnock
 import app.lyrify.huddle.CampMemberState
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
@@ -584,6 +587,41 @@ class CampPlayerLayoutTest {
         rules = CampSettings(autoSend = false)
         compose.waitForIdle()
         compose.onNodeWithText(keep).assertDoesNotExist()
+    }
+
+    @Test
+    fun theHostPicksWhoCanJoinAndAnOpenCampStartsWithNoOnePicked() {
+        val kit = friend.copy(id = "f-kit", name = "Kit", self = "s-kit")
+        var started: Pair<Set<String>, CampSettings>? = null
+        compose.setContent { Shell(1f) { StartCampSheet(listOf(kit), emptyList(), "Paper Lantern", CampSettings(), null, onDismiss = {}) { ids, rules -> started = ids to rules } } }
+        val activity = compose.activity
+        val free = activity.getString(R.string.camp_join_free)
+        val start = hasText(activity.getString(R.string.camp_start)) and hasClickAction()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(free)).fetchSemanticsNodes().isNotEmpty() }
+        // Invite only, the host's last choice: Kit is picked; with no one picked nothing starts.
+        compose.onNodeWithText(activity.getString(R.string.camp_join_invite_text)).assertExists()
+        compose.onNodeWithText("Kit").performClick()
+        compose.onNode(start).assertIsNotEnabled()
+        // Free to join: no one to pick, every friend on KJB 4.2 or newer can join.
+        compose.onNodeWithText(free).performClick()
+        compose.onNodeWithText(activity.getString(R.string.camp_join_free_text)).assertExists()
+        compose.onNodeWithText("Kit").assertDoesNotExist()
+        compose.onNode(start).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(emptySet<String>() to CampSettings(join = CampJoin.FREE), started) }
+        compose.onNodeWithText(activity.getString(R.string.camp_join_ask)).performScrollTo().performClick()
+        compose.onNodeWithText(activity.getString(R.string.camp_join_ask_text)).assertExists()
+    }
+
+    @Test
+    fun aFriendAskingToJoinAsksTheHostToLetThemInOrNotNow() {
+        camp(CampView(CampPhase.HOSTING, "Y2FtcC1vbmUtMTIzNDU2Nw", knocks = listOf(CampKnock("f-kit", "Kit"))))
+        compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
+        val activity = compose.activity
+        val title = activity.getString(R.string.camp_asks_join, "Kit")
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText(activity.getString(R.string.camp_let_in)) and hasClickAction()).assertExists()
+        compose.onNode(hasText(activity.getString(R.string.camp_not_now)) and hasClickAction()).assertExists()
+        camp(CampView())
     }
 
     @Test

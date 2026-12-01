@@ -2013,6 +2013,113 @@ class CampTest {
         assertEquals(CampMemberState.LISTENING, net.listed("kit").state)
     }
 
+    // Who can join (cm1, item 2)
+
+    @Test
+    fun `a Free to join Camp invites every friend whose KJB can join, each with a wake-up and the mode, and one joins without a pick (cm1)`() = runTest {
+        val net = Net(this, listOf("wren", "kit", "juniper", "rook"), old = setOf("rook"), v43 = setOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.FREE)))
+        runCurrent()
+        val invites = net.signals(CampSignalType.INVITE)
+        // Rook's KJB (before 4.2) cannot join; Juniper's (4.2.0) gets the same invite, its notification as today.
+        assertEquals(setOf("kit", "juniper"), invites.map { it.to }.toSet())
+        assertTrue(invites.all { it.wake && (it.message as Message.CampSignal).join == CampJoin.FREE })
+        assertEquals(CampJoin.FREE, host.view.state!!.join)
+        assertEquals(CampJoin.FREE, net["juniper"].view.invites.single().join)
+        assertTrue(net["juniper"].camp.join(camp(net)))
+        wait(2_000)
+        assertEquals(CampPhase.LISTENING, net["juniper"].view.phase)
+        assertEquals(listOf("juniper"), host.view.state!!.members.map { it.name })
+        // An Invite only Camp still needs a friend picked.
+        val picked = Net(this, listOf("wren", "kit"))
+        picked["wren"].player.now = playing
+        assertFalse(picked["wren"].camp.start(emptyList(), CampSettings()))
+    }
+
+    @Test
+    fun `an Ask to join Camp lets in whom the host lets in, a 4_3 friend hears the host's Not now, a 4_2_0 one waits it out (cm1)`() = runTest {
+        val net = Net(this, listOf("wren", "kit", "juniper", "moss"), v43 = setOf("wren", "kit", "moss"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
+        runCurrent()
+        // Kit asks: not in until let in, and still asking past the 15 s a join waits on an invite.
+        assertTrue(net["kit"].camp.join(camp(net)))
+        runCurrent()
+        assertEquals(listOf("kit"), host.view.knocks.map { it.name })
+        assertTrue(CampSaid.AsksToJoin("kit") in host.said)
+        assertTrue(host.view.state!!.members.isEmpty())
+        wait(30_000)
+        assertEquals(CampPhase.JOINING, net["kit"].view.phase)
+        host.camp.letIn("f-kit", true)
+        wait(2_000)
+        assertEquals(CampPhase.LISTENING, net["kit"].view.phase)
+        assertTrue(host.view.knocks.isEmpty())
+        assertEquals(listOf("kit"), host.view.state!!.members.map { it.name })
+        // Moss (4.3) hears Not now at once and is back at the invite; Juniper (4.2.0) could not open it and gets none.
+        assertTrue(net["moss"].camp.join(camp(net)))
+        assertTrue(net["juniper"].camp.join(camp(net)))
+        runCurrent()
+        host.camp.letIn("f-moss", false)
+        host.camp.letIn("f-juniper", false)
+        runCurrent()
+        assertEquals(listOf("moss"), net.signals(CampSignalType.NOT_IN).map { it.to })
+        assertEquals(CampPhase.INVITED, net["moss"].view.phase)
+        assertTrue(CampSaid.NotLetIn("wren") in net["moss"].said)
+        assertEquals(listOf("kit"), host.view.state!!.members.map { it.name })
+        // An ask no one answers goes after a minute, on both phones; asked again, it shows again.
+        assertTrue(net["moss"].camp.join(camp(net)))
+        runCurrent()
+        assertEquals(listOf("moss"), host.view.knocks.map { it.name })
+        wait(61_000)
+        assertTrue(host.view.knocks.isEmpty())
+        assertEquals(CampPhase.INVITED, net["moss"].view.phase)
+        assertEquals(listOf("kit"), host.view.state!!.members.map { it.name })
+    }
+
+    @Test
+    fun `a Camp turned Invite only takes its open invites back and lets none of them in, opened again invites them again, and its End reaches all (cm1)`() = runTest {
+        val net = Net(this, listOf("wren", "kit", "juniper", "moss"), v43 = setOf("wren", "kit", "juniper", "moss"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.FREE)))
+        runCurrent()
+        assertTrue(net["kit"].camp.join(camp(net)))
+        wait(2_000)
+        // Moss's phone is away as the invites are taken back: its invite stays, and its join later is not let in.
+        net["moss"].link.online = false
+        host.camp.changeRules(CampSettings(join = CampJoin.INVITE))
+        wait(2_000)
+        assertEquals(setOf("juniper", "moss"), net.signals(CampSignalType.END).map { it.to }.toSet())
+        assertTrue(net["juniper"].view.invites.isEmpty())
+        assertEquals(CampPhase.LISTENING, net["kit"].view.phase)
+        assertEquals(CampJoin.INVITE, net.states("kit").last().join)
+        net["moss"].link.online = true
+        assertTrue(net["moss"].camp.join(camp(net)))
+        wait(16_000)
+        assertEquals(listOf("kit"), host.view.state!!.members.map { it.name })
+        assertTrue(host.view.knocks.isEmpty())
+        // Free again: the friends not in it are invited again; the End takes every invite away.
+        host.camp.changeRules(CampSettings(join = CampJoin.FREE))
+        runCurrent()
+        assertEquals(CampJoin.FREE, net["juniper"].view.invites.single().join)
+        val before = net.signals(CampSignalType.END).size
+        host.camp.end()
+        runCurrent()
+        assertEquals(setOf("kit", "juniper", "moss"), net.signals(CampSignalType.END).drop(before).map { it.to }.toSet())
+    }
+
+    @Test
+    fun `a Camp handed over keeps who can join (cm1)`() = runTest {
+        val net = camped(listOf("kit", "juniper"), settings = CampSettings(join = CampJoin.FREE))
+        assertTrue(net["wren"].camp.leave("f-kit"))
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
+        assertEquals(CampJoin.FREE, net.states("juniper").last().join)
+    }
+
     private companion object {
         /** The server's clock at the test's start. */
         const val SERVER: Long = 1_764_000_000_000

@@ -3,6 +3,7 @@ package app.lyrify.ui
 import app.lyrify.R
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampInvite
+import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampMember
 import app.lyrify.huddle.CampMemberState
 import app.lyrify.huddle.CampPhase
@@ -486,5 +487,13 @@ class CampScreenTest {
         // answers a song still arriving, or one a full disk only streams, by its kjbfile:// address.
         val answers = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().substringAfter("internal fun CampAnswerSheets(")
         assertTrue(answers.contains("camp.files.playable(it)?.path?.startsWith(\"\${SongFiles.SCHEME}://\") == false"))
+    }
+
+    @Test
+    fun `joining an Ask to join Camp says it asks its host, any other join says joining (cm1)`() {
+        val invite = CampInvite("camp-1", "f-kit", "Kit", lantern, 1, join = CampJoin.ASK)
+        val view = CampView(CampPhase.JOINING, "camp-1", "f-kit", "Kit", invites = listOf(invite))
+        assertEquals(CampSync.Asking, campSync(view, HuddleState(), missing = false))
+        assertEquals(CampSync.Joining, campSync(view.copy(invites = listOf(invite.copy(join = CampJoin.FREE))), HuddleState(), missing = false))
     }
 }

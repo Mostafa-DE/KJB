@@ -84,6 +84,12 @@ data class CardLyrics(val lrc: String, val status: LyricsStatus)
 /** Who controls a Camp's player (spec 2.2): only its host, or every member. */
 enum class CampControl { HOST, EVERYONE }
 
+/**
+ * Who joins a Camp (4.3, cm1): only the friends its host invites ([INVITE], every Camp before 4.3), any friend whose KJB
+ * can join once the host lets them in ([ASK]), or any of them at once ([FREE]).
+ */
+enum class CampJoin { INVITE, ASK, FREE }
+
 /** Where a Camp's member is, as its host tells the others (spec 2.1): listening along, or stepped out for a while. */
 enum class CampMemberState { LISTENING, STEPPED_OUT }
 
@@ -106,7 +112,7 @@ data class CampSong(val song: CardSong, val hash: String)
  * song it is getting, if any; only to a host at [Messages.LYRICS_LEVEL], as a KJB before 4.3 cannot open it and would
  * hold back what comes after it.
  */
-enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE, NOT_NOW, HERE }
+enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE, NOT_NOW, HERE, NOT_IN }
 
 /** What a member's control asks the host's player to do, while everyone controls ([CampSignalType.CONTROL]). */
 enum class CampAction { PLAY, PAUSE, SEEK, NEXT, PREVIOUS }
@@ -182,6 +188,7 @@ sealed interface Message {
         val membersKeep: Boolean = true,
         val members: List<CampMember> = emptyList(),
         val ended: Boolean = false,
+        val join: CampJoin = CampJoin.INVITE,
     ) : Message
 
     /**
@@ -203,6 +210,7 @@ sealed interface Message {
         val action: CampAction? = null,
         val positionMs: Long? = null,
         val fileId: String? = null,
+        val join: CampJoin = CampJoin.INVITE,
     ) : Message
 }
 
@@ -425,7 +433,7 @@ object Messages {
                 // Only the extras its type takes, each one it takes there.
                 when (type) {
                     CampSignalType.INVITE -> Message.CampSignal(id, at, campId, type, song = song ?: return null, startedAt = signal.long(STARTED_KEY) ?: return null)
-                    CampSignalType.JOIN, CampSignalType.LEAVE, CampSignalType.STEP_OUT, CampSignalType.REJOIN, CampSignalType.END, CampSignalType.HAND_OVER ->
+                    CampSignalType.JOIN, CampSignalType.LEAVE, CampSignalType.STEP_OUT, CampSignalType.REJOIN, CampSignalType.END, CampSignalType.HAND_OVER, CampSignalType.NOT_IN ->
                         Message.CampSignal(id, at, campId, type)
                     CampSignalType.ASK_SKIP -> Message.CampSignal(id, at, campId, type, seq = signal.long(SEQ_KEY)?.takeIf { it >= 0 } ?: return null)
                     CampSignalType.ADD -> Message.CampSignal(id, at, campId, type, song = song ?: return null, hash = hash ?: return null)

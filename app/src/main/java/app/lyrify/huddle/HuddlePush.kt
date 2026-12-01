@@ -119,6 +119,7 @@ class HuddlePush(
     private val scope: CoroutineScope,
     private val log: (String) -> Unit = {},
     private val asks: () -> List<ResendAsk> = { emptyList() },
+    private val openCamps: suspend () -> Boolean = { false },
 ) : HuddleFeatures {
     /** How many holds of [inFront] are open. */
     private val fronts = AtomicInteger(0)

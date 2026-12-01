@@ -119,6 +119,9 @@ sealed interface CampSync {
 
     data object Joining : CampSync
 
+    /** Joining a Camp whose host lets friends in (cm1): "Asking <host> to let you in". */
+    data object Asking : CampSync
+
     /** This phone's own Pause: the Camp plays on. */
     data object PausedHere : CampSync
 
@@ -524,6 +527,7 @@ internal fun SyncPill(sync: CampSync, hostName: String) {
         is CampSync.Live -> sync.with?.let { stringResource(R.string.camp_sync_with, it) } ?: stringResource(R.string.camp_sync_live, sync.count)
         CampSync.InSync -> stringResource(R.string.camp_sync_in)
         CampSync.Joining -> stringResource(R.string.camp_sync_joining)
+        CampSync.Asking -> stringResource(R.string.camp_sync_joining)
         CampSync.PausedHere -> stringResource(R.string.camp_sync_paused_here)
         CampSync.PausedForEveryone -> stringResource(R.string.camp_sync_paused_all)
         CampSync.Waiting -> stringResource(R.string.camp_sync_waiting, hostName)
@@ -535,7 +539,7 @@ internal fun SyncPill(sync: CampSync, hostName: String) {
     }
     val ink = when (sync) {
         is CampSync.Live, CampSync.InSync -> SyncGreen
-        CampSync.Joining, CampSync.Getting, CampSync.Filling, CampSync.Weak, CampSync.Streaming, CampSync.Temporary -> SyncAmber
+        CampSync.Joining, CampSync.Asking, CampSync.Getting, CampSync.Filling, CampSync.Weak, CampSync.Streaming, CampSync.Temporary -> SyncAmber
         CampSync.PausedHere, CampSync.PausedForEveryone, CampSync.Waiting -> BrandLilac.copy(alpha = 0.8f)
     }
     Row(
@@ -832,6 +836,8 @@ internal fun CampHost() {
                 CampSaid.EndedEmpty -> resources.getString(R.string.camp_ended_empty)
                 // The host's answer sheet shows it.
                 is CampSaid.AsksToSkip -> null
+                is CampSaid.AsksToJoin -> null
+                is CampSaid.NotLetIn -> null
             }
             words?.let { launch { toasts.show(Toast(it, R.drawable.ic_local_fire_department)) } }
         }

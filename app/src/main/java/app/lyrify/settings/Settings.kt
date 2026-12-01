@@ -2,6 +2,7 @@ package app.lyrify.settings
 
 import app.lyrify.audio.OutputKey
 import app.lyrify.huddle.CampControl
+import app.lyrify.huddle.CampJoin
 import app.lyrify.library.SongRef
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -422,6 +423,7 @@ data class CampSettings(
     val membersKeep: Boolean = true,
     val lateMs: Map<String, Int> = emptyMap(),
     val keep: Boolean = true,
+    val join: CampJoin = CampJoin.INVITE,
 ) {
     companion object {
         /** "My speaker is late": 0 to 500 ms in 10 ms steps. */
@@ -447,6 +449,7 @@ data class HuddleSettings(
     val askFirst: Boolean = true,
     /** "Download songs friends send me": on, so a song's file comes at once; off, it waits on the server for Download (fx13). */
     val autoDownload: Boolean = true,
+    val openCamps: Boolean = false,
 )
 
 /** A song held out of suggestions: [song] by its path with its id hint, and [at] (since when, or until when). */
