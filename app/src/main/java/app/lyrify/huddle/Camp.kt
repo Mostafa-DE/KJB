@@ -480,10 +480,12 @@ data class CampView(
 }
 
 /**
- * Whether a member of [state]'s Camp may play, pause, skip and seek it for everyone (its CONTROL): today while everyone
- * controls. The one place that says so, for the Camp and its screen.
+ * Whether the member [self] of [state]'s Camp may play, pause, skip, seek and add songs for everyone (its CONTROL and
+ * ADD): while everyone controls, or once the host let them ([CampMember.controls], cm1). The one place that says so, for
+ * the host, the member and its screen.
  */
-fun campControls(state: Message.CampState?, self: String?): Boolean = state?.control == CampControl.EVERYONE
+fun campControls(state: Message.CampState?, self: String?): Boolean =
+    state?.control == CampControl.EVERYONE || self != null && state?.members.orEmpty().any { it.self == self && it.controls }
 
 /**
  * What a host's player plays now, as its Camp's state tells it: the song and its hash, its place, and the next songs;
@@ -698,9 +700,10 @@ class Camp(
 
     /**
      * A host's member: [state] as they told it; [heardAt] when (ms) the host last heard from them, once a HERE came (null:
-     * none yet, so never away for being quiet); and the song they are [getting], by hash, as their last HERE said.
+     * none yet, so never away for being quiet); the song they are [getting], by hash, as their last HERE said; and whether
+     * the host lets them [control][campControls] (cm1).
      */
-    private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState, val heardAt: Long? = null, val getting: String? = null)
+    private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState, val heardAt: Long? = null, val getting: String? = null, val controls: Boolean = false)
 
     /** The Camp as this phone sees it set to [view], as its own changes set it: for tests. */
     internal fun putView(view: CampView) {
@@ -857,8 +860,22 @@ class Camp(
         }
     }
 
-    /** The host lets the member [friendId] control ([on]) or takes it back. */
-    suspend fun letControl(friendId: String, on: Boolean): Boolean = false
+    /**
+     * The host lets the member [friendId] control ([on]: skip, pause, seek and add songs for everyone, [campControls]) or
+     * takes it back, from Who's in the Camp (cm1): its own state says so at once, so the next CONTROL is weighed by it, and
+     * the members with the next state. A KJB before 4.3 sends no control: false for one, as for one not in the Camp.
+     */
+    suspend fun letControl(friendId: String, on: Boolean): Boolean {
+        val friend = link.huddle().friends.firstOrNull { it.id == friendId } ?: return false
+        if (on && friend.level < Messages.LYRICS_LEVEL) return false
+        lock.withLock {
+            if (_view.value.phase != CampPhase.HOSTING || joined.none { it.friendId == friendId }) return false
+            joined = joined.map { if (it.friendId == friendId) it.copy(controls = on) else it }
+            _view.update { it.copy(state = it.state?.let { state -> state.copy(members = listed(state.hash, nowMs())) }) }
+        }
+        changed()
+        return true
+    }
 
     /** The invite to [campId] is put away (Not now). */
     fun notNow(campId: String) {
@@ -1000,7 +1017,7 @@ class Camp(
         }
         val state = v.state ?: return false
         if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return false
-        if (!state.membersAdd && state.control != CampControl.EVERYONE) return false
+        if (!state.membersAdd && !campControls(state, link.huddle().self)) return false
         val added = player.campSong(song) ?: return false
         lock.withLock { mine[added.hash] = song }
         return link.post(v.hostId ?: return false) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.ADD, song = added.song, hash = added.hash) } != null
@@ -1081,7 +1098,8 @@ class Camp(
         val same = moved && state.playing == guess.playing && said?.hash == guessed?.hash && apart(said, guessed) <= GUESS_NEAR_MS
         if (!same && state.serverMs < guessedAt + GUESS_ANSWER_MS) {
             real = state
-            return guess.copy(seq = state.seq)
+            // The guess is of the timeline only: who is in the Camp and who controls it are the state's (cm1).
+            return guess.copy(seq = state.seq, control = state.control, membersAdd = state.membersAdd, autoSend = state.autoSend, membersKeep = state.membersKeep, members = state.members, join = state.join)
         }
         rollBack()
         return state
@@ -1299,9 +1317,9 @@ class Camp(
                 _view.update { it.copy(asking = CampAsk(friend.id, member!!.name, signal.seq ?: return, song)) }
                 _said.tryEmit(CampSaid.AsksToSkip(member!!.name))
             }
-            CampSignalType.ADD -> if (rules.membersAdd || rules.control == CampControl.EVERYONE) added(friend, CampSong(signal.song ?: return, signal.hash ?: return), member!!.name)
+            CampSignalType.ADD -> if (rules.membersAdd || campControls(_view.value.state, friend.self)) added(friend, CampSong(signal.song ?: return, signal.hash ?: return), member!!.name)
             CampSignalType.NEED -> if (rules.autoSend) sendFile(friend.id, signal.hash ?: return)
-            CampSignalType.CONTROL -> if (rules.control == CampControl.EVERYONE) apply(signal.action ?: return, signal.positionMs)
+            CampSignalType.CONTROL -> if (campControls(_view.value.state, friend.self)) apply(signal.action ?: return, signal.positionMs)
             else -> Unit
         }
     }
@@ -1430,7 +1448,7 @@ class Camp(
             val base = v.state ?: return
             if (v.phase !in MEMBER) return
             joined = base.members.filter { it.self != huddle.self }.mapNotNull { member ->
-                huddle.friends.firstOrNull { it.self != null && it.self == member.self }?.let { Joined(it.id, member.name, member.self, member.state) }
+                huddle.friends.firstOrNull { it.self != null && it.self == member.self }?.let { Joined(it.id, member.name, member.self, member.state, controls = member.controls) }
             }
             invited = joined.mapTo(HashSet()) { it.friendId } + listOfNotNull(v.hostId)
             rules = CampSettings(base.control, base.membersAdd, base.autoSend, base.membersKeep, join = base.join)
@@ -1504,7 +1522,7 @@ class Camp(
      */
     private fun listed(hash: String?, now: Long): List<CampMember> = joined.map { member ->
         val quiet = member.heardAt?.let { now - it >= QUIET_HERES * maxOf(HERE_MS, joined.size * HERE_EACH_MS) } == true
-        CampMember(member.name, if (quiet) CampMemberState.STEPPED_OUT else member.state, member.self, getting = !quiet && hash != null && member.getting == hash)
+        CampMember(member.name, if (quiet) CampMemberState.STEPPED_OUT else member.state, member.self, getting = !quiet && hash != null && member.getting == hash, controls = member.controls)
     }
 
     /** One clock sample; once the clock is [CampClock.settled] with a state here, a join is a listener. */

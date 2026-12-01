@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.icu.text.ListFormatter
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -270,11 +271,14 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             }
             // Each row acts on its own song, found by its uid in the queue as it is.
             val place = { item: QueueItem -> queue?.items?.indexOfFirst { it.uid == item.uid }?.takeIf { it >= 0 } }
+            // Who controls it beside the host: the members it lets ("you" on their own phone, cm1), unless everyone does.
+            val also = campFaces(view, huddle).filter { it.controls && view.state?.control != CampControl.EVERYONE }.map { if (it.you) stringResource(R.string.camp_you_in_list) else it.name }
             CampQueueSheet(
                 rows = rows,
                 text = when {
+                    view.phase != CampPhase.HOSTING && view.state?.control == CampControl.EVERYONE -> stringResource(R.string.camp_queue_all)
+                    also.isNotEmpty() -> stringResource(R.string.camp_queue_with, ListFormatter.getInstance().format(listOf(if (view.phase == CampPhase.HOSTING) stringResource(R.string.camp_you) else host) + also))
                     view.phase == CampPhase.HOSTING -> stringResource(R.string.camp_queue_you)
-                    view.state?.control == CampControl.EVERYONE -> stringResource(R.string.camp_queue_all)
                     else -> stringResource(R.string.camp_queue_host, host)
                 },
                 onAdd = if (view.phase == CampPhase.HOSTING || CampPick.ADD in campPicks(view, huddle.self)) {
@@ -354,7 +358,12 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
         CampSheet.Members -> {
             val now by rememberNow()
             val playing = view.state?.let { state -> campPlace(state, camp.serverNow() ?: now)?.hash }
-            CampMembersSheet(campFaces(view, huddle), getting = campMissing(view, playing, camp.files), onDismiss = close)
+            CampMembersSheet(
+                campFaces(view, huddle),
+                getting = campMissing(view, playing, camp.files),
+                onControl = if (view.phase == CampPhase.HOSTING) { face, on -> scope.launch { camp.letControl(face.key, on) } } else null,
+                onDismiss = close,
+            )
         }
     }
 }
@@ -712,7 +721,8 @@ internal fun LeaveCampSheet(heirs: List<Friend>, onHand: (Friend) -> Unit, onEnd
  * Who's in the Camp (cm1, the owner's 4.3 ask), from the header's faces: everyone in it ([faces], [campFaces]), the host
  * first, then the members the longest present first, each with their face and, in plain words, where they are: away
  * (their own Pause or music, or not heard from for a while), getting the song (yours as this phone knows it, [getting];
- * a member's as the host lists them), or listening. Names wrap, never cut; TalkBack reads each row as one.
+ * a member's as the host lists them), or listening, and whether they can control (cm1). On the host's phone ([onControl])
+ * a member on KJB 4.3 has Let them control, or Take back. Names wrap, never cut; TalkBack reads each row as one.
  */
 @Composable
 internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl: ((CampFace, Boolean) -> Unit)? = null, onDismiss: () -> Unit) {
@@ -738,10 +748,15 @@ internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl
                                     else -> R.string.camp_listening
                                 },
                             ),
+                            stringResource(R.string.camp_member_controls).takeIf { face.controls },
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                // The host's: Let them control, or Take back, for a member on KJB 4.3 (cm1).
+                if (onControl != null && face.canControl) {
+                    LyrifyButton(stringResource(if (face.controls) R.string.camp_take_control else R.string.camp_let_control), onClick = { onControl(face, !face.controls) }, kind = ButtonKind.SECONDARY, compact = true)
                 }
             }
         }

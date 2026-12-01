@@ -634,7 +634,8 @@ class CampPlayerLayoutTest {
             CampFace("Rook", "f-rook", you = false, host = false, away = false),
         )
         val asked = mutableListOf<Pair<String, Boolean>>()
-        compose.setContent { Shell(1f) { CampMembersSheet(people, getting = false, onControl = { face, on -> asked += face.key to on }, onDismiss = {}) } }
+        var hosting by mutableStateOf(true)
+        compose.setContent { Shell(1f) { CampMembersSheet(people, getting = false, onControl = if (hosting) { face, on -> asked += face.key to on } else null, onDismiss = {}) } }
         val activity = compose.activity
         val let = activity.getString(R.string.camp_let_control)
         val back = activity.getString(R.string.camp_take_control)
@@ -647,8 +648,7 @@ class CampPlayerLayoutTest {
         compose.onNode(hasText(back) and hasClickAction()).performClick()
         compose.runOnIdle { assertEquals(listOf("f-moss" to true, "f-kit" to false), asked) }
         // A member's phone lists who controls, with nothing to tap.
-        asked.clear()
-        compose.setContent { Shell(1f) { CampMembersSheet(people, getting = false, onControl = null, onDismiss = {}) } }
+        hosting = false
         compose.waitForIdle()
         compose.onNode(hasText(let) and hasClickAction()).assertDoesNotExist()
     }

@@ -205,7 +205,8 @@ fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<St
 /**
  * A face in the Camp's row: [name] as this phone calls them ("You" for [you]), [key] for their colour (a friend's id, else
  * who they are), the [host], [away] (their own Pause or music, quiet for a while, or a host not heard from: greyed), and
- * a member [getting] the song as the host lists them (cm1).
+ * a member [getting] the song as the host lists them, one the host lets [controls], and one on KJB 4.3 the host
+ * [canControl] (on the host's phone; cm1).
  */
 data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean, val getting: Boolean = false, val controls: Boolean = false, val canControl: Boolean = false)
 
@@ -223,7 +224,7 @@ fun campFaces(view: CampView, huddle: HuddleState): List<CampFace> {
     return listOf(host) + view.state?.members.orEmpty().map { member ->
         val you = member.self != null && member.self == huddle.self
         val friend = huddle.friends.firstOrNull { it.self != null && it.self == member.self }
-        CampFace(friend?.shownName ?: member.name, friend?.id ?: member.self ?: member.name, you, host = false, away = if (you) view.away != null else member.state == CampMemberState.STEPPED_OUT, getting = !you && member.getting)
+        CampFace(friend?.shownName ?: member.name, friend?.id ?: member.self ?: member.name, you, host = false, away = if (you) view.away != null else member.state == CampMemberState.STEPPED_OUT, getting = !you && member.getting, controls = member.controls, canControl = hosting && (friend?.level ?: 0) >= Messages.LYRICS_LEVEL)
     }
 }
 
@@ -275,13 +276,13 @@ enum class CampPick { ADD, NOW, JUST_ME }
 
 /**
  * The host on its own queue adds the song or plays it now (the Camp follows); a handed-over host adds it or steps out
- * with it; a member adds it when the host lets members add (or everyone controls), and can always play it just for
+ * with it; a member adds it when the host lets members add or lets them control ([campControls]), and can always play it just for
  * themselves.
  */
 fun campPicks(view: CampView, self: String?): List<CampPick> = when {
     view.phase == CampPhase.HOSTING && view.ownQueue -> listOf(CampPick.ADD, CampPick.NOW)
     view.phase == CampPhase.HOSTING -> listOf(CampPick.ADD, CampPick.JUST_ME)
-    view.state?.let { it.membersAdd || it.control == CampControl.EVERYONE } == true -> listOf(CampPick.ADD, CampPick.JUST_ME)
+    view.state?.let { it.membersAdd || campControls(it, self) } == true -> listOf(CampPick.ADD, CampPick.JUST_ME)
     else -> listOf(CampPick.JUST_ME)
 }
 

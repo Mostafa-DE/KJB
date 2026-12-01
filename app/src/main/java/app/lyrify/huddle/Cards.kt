@@ -96,8 +96,9 @@ enum class CampMemberState { LISTENING, STEPPED_OUT }
 /**
  * A Camp's member as its state lists them, the longest present first: the [name] the host knows them by, where they are,
  * and who they are ([self], their [HuddleState.self]), so each phone finds itself and its friends among them when the
- * Camp is handed over (spec Amendment 1); and whether they are [getting] the song playing, as their HERE told the host
- * (4.3, cm1; a KJB before passes over it and reads the member as it was).
+ * Camp is handed over (spec Amendment 1); whether they are [getting] the song playing, as their HERE told the host, and
+ * whether the host lets them control ([controls], [campControls]) (4.3, cm1; a KJB before passes over both and reads the
+ * member as it was).
  */
 data class CampMember(val name: String, val state: CampMemberState, val self: String? = null, val getting: Boolean = false, val controls: Boolean = false)
 
@@ -419,7 +420,7 @@ object Messages {
                     members = (camp[MEMBERS_KEY] as? JsonArray)?.mapNotNull { element ->
                         val member = element as? JsonObject ?: return@mapNotNull null
                         val state = CampMemberState.entries.firstOrNull { it.name.lowercase() == member.text(STATE_KEY) } ?: return@mapNotNull null
-                        member.text(NAME_KEY)?.let(Invites::cleanName)?.let { CampMember(it, state, member.text(SELF_KEY)?.takeIf(Invites.SELF::matches), getting = member.flag(GETTING_KEY) == true) }
+                        member.text(NAME_KEY)?.let(Invites::cleanName)?.let { CampMember(it, state, member.text(SELF_KEY)?.takeIf(Invites.SELF::matches), getting = member.flag(GETTING_KEY) == true, controls = member.flag(CONTROLS_KEY) == true) }
                     }?.take(CAMP_MEMBERS_MAX).orEmpty(),
                     ended = camp.flag(ENDED_KEY) == true,
                     // Who can join as a newer KJB tells it: those its host invites, as far as this one knows.
@@ -578,7 +579,7 @@ object Messages {
                                         MEMBERS_KEY,
                                         JsonArray(
                                             message.members.take(CAMP_MEMBERS_MAX).map { member ->
-                                                JsonObject(listOfNotNull(NAME_KEY to JsonPrimitive(member.name), STATE_KEY to JsonPrimitive(member.state.name.lowercase()), member.self?.let { SELF_KEY to JsonPrimitive(it) }, (GETTING_KEY to JsonPrimitive(true)).takeIf { member.getting }).toMap())
+                                                JsonObject(listOfNotNull(NAME_KEY to JsonPrimitive(member.name), STATE_KEY to JsonPrimitive(member.state.name.lowercase()), member.self?.let { SELF_KEY to JsonPrimitive(it) }, (GETTING_KEY to JsonPrimitive(true)).takeIf { member.getting }, (CONTROLS_KEY to JsonPrimitive(true)).takeIf { member.controls }).toMap())
                                             },
                                         ),
                                     )
@@ -716,6 +717,7 @@ object Messages {
     private const val MEMBERS_KEEP_KEY = "k"
     private const val MEMBERS_KEY = "m"
     private const val GETTING_KEY = "o"
+    private const val CONTROLS_KEY = "c"
     private const val ENDED_KEY = "z"
     private const val JOIN_KEY = "j"
     private const val ACTION_KEY = "a"

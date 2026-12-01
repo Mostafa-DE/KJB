@@ -690,7 +690,7 @@ class CardsTest {
 
     @Test
     fun `a member who controls says so in the Camp's state, which a KJB 4_2 reads as the member it was (cm1)`() {
-        val members = listOf(CampMember("Juniper", CampMemberState.LISTENING, "s-juniper", controls = true), CampMember("Rook", CampMemberState.LISTENING))
+        val members = listOf(CampMember("Juniper", CampMemberState.LISTENING, controls = true), CampMember("Rook", CampMemberState.LISTENING))
         assertEquals(members, (Messages.decode(Messages.encode(camp.copy(members = members))) as Message.CampState).members)
         // Only when it does: nothing more on the wire for the others.
         assertFalse(""""c":true""" in Messages.encode(camp.copy(members = members.drop(1))).toString(Charsets.UTF_8))
