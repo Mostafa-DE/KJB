@@ -222,8 +222,8 @@ sealed interface Message {
      * it (4.3); a NEED's [hash]; a CONTROL's [action] and [positionMs];
      * a RESEND's [fileId], [song] and [hash]; a WANT's, a NOT_HERE's and a NOT_NOW's [song]; a HERE's [hash], the song
      * the member is getting, if any; an INVITE's [join], who can join its Camp (4.3, cm1: one of [CampJoin.ASK] or
-     * [CampJoin.FREE] is to every friend, not by name; a KJB before passes over it); a PICK's [hash] and [nth], which of
-     * the next songs of that hash it is, 0 the first (4.3, pk1: the same song may come twice). One without the extras its
+     * [CampJoin.FREE] is to every friend, not by name; a KJB before passes over it); a PICK's [hash] and [nth], how many
+     * of the next songs after it are of that hash too (4.3, pk1: the same song may come twice). One without the extras its
      * type takes does not open.
      */
     data class CampSignal(
@@ -271,7 +271,7 @@ class NowCover(val jpeg: ByteArray) {
  * song, "h" its audio's hash, "g" its file, "w" who added it and "f" a favourite of theirs (4.3), "n" the next songs ("s",
  * "h", "w", "f"), "y" who controls or the signal's type, "d" members add, "u" the host sends songs, "k" members keep them
  * (fx14), "m" members ("n" name, "e" state, "w" who, "o" getting the song, 4.3), "z" ended, "a" a control's action, "f" an
- * add's favourite (4.3), "n" which of the next songs of its hash a pick is (4.3, pk1), "x" a state's or a member's reactions ("i" id, "e" emoji, "r" time, "w" who; 4.3, kind "react"
+ * add's favourite (4.3), "n" how many of a pick's song come after it (4.3, pk1), "x" a state's or a member's reactions ("i" id, "e" emoji, "r" time, "w" who; 4.3, kind "react"
  * for a member's). A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e"
  * expiry, "k" key, "w" token, "c" the Camp; its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the
  * AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not

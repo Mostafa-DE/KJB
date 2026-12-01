@@ -296,8 +296,8 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 },
                 onPlay = when {
                     queue != null -> { at: Int -> rows[at].item?.let(place)?.let { connection.jump(queue.id, it) } }
-                    // A tap on the timeline's song (pk1): which of the next songs of its hash it is, as the same song may come twice.
-                    campQueueTaps(view, huddle) -> { at: Int -> timeline[at].let { song -> lifecycle.launch { camp.pick(song.hash, timeline.subList(1, at).count { it.hash == song.hash }) } } }
+                    // A tap on the timeline's song (pk1): how many of it come after it, as the same song may come twice.
+                    campQueueTaps(view, huddle) -> { at: Int -> timeline[at].let { song -> lifecycle.launch { camp.pick(song.hash, timeline.drop(at + 1).count { it.hash == song.hash }) } } }
                     else -> null
                 },
                 onOut = queue?.let { { item -> connection.remove(queue.id, item.uid) } },

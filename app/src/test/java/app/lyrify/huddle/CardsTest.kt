@@ -837,7 +837,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a member's pick goes with the song's hash and which of its copies it is, and one missing either, or out of the queue's reach, does not open (pk1)`() {
+    fun `a member's pick goes with the song's hash and how many of it come after it, and one missing either, or out of the queue's reach, does not open (pk1)`() {
         val hash = "audio-mp3:" + "a1".repeat(32)
         for (nth in listOf(0, 1, Messages.CAMP_NEXT_MAX - 1)) {
             val pick = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.PICK, hash = hash, nth = nth)

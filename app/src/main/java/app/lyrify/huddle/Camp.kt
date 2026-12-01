@@ -510,8 +510,11 @@ fun campQueueTaps(view: CampView, huddle: HuddleState): Boolean = when (view.pha
 private fun Message.CampState.playingNext(at: Int): Message.CampState? =
     next.getOrNull(at)?.let { copy(song = it.song, hash = it.hash, by = it.by, favourite = it.favourite, fileId = null, positionMs = 0, next = next.drop(at + 1)) }
 
-/** Where the [nth] (0 the first) of these songs of [hash] is among them; null for none. */
-private fun List<CampSong>.nth(hash: String, nth: Int): Int? = withIndex().filter { it.value.hash == hash }.getOrNull(nth)?.index
+/**
+ * Where the one of these songs of [hash] with [nth] more of it after it is among them (0 the last; counted from the end, as
+ * the songs before go as they play); null for none.
+ */
+private fun List<CampSong>.nth(hash: String, nth: Int): Int? = withIndex().filter { it.value.hash == hash }.asReversed().getOrNull(nth)?.index
 
 /**
  * What a host's player plays now, as its Camp's state tells it: the song and its hash, its place, and the next songs;
@@ -560,7 +563,7 @@ interface CampPlayer {
     /** The host's player moves [ahead] songs on in its queue, to [positionMs]: back with its Camp after its own Pause. */
     fun jump(ahead: Int, positionMs: Long)
 
-    /** The host's queue plays now the [nth] (0 the first) of its next songs of [hash], as a tap on its row does (pk1). */
+    /** The host's queue plays now its next song of [hash] with [nth] more of it after it, as a tap on its row does (pk1). */
     fun pick(hash: String, nth: Int)
 }
 
@@ -1117,17 +1120,19 @@ class Camp(
     }
 
     /**
-     * A tap on a song of the Camp queue (pk1, [campQueueTaps]): the [nth] (0 the first) of its next songs of [hash] plays
-     * now, for everyone. The host's plays at once ([picked]); a member's goes to the host and shows (and plays) at once as
-     * the host will make it ([guess]). False when it cannot, was not sent, or within [PICK_GAP_MS] of the last: a double
-     * tap's second would find another copy of a song queued twice, its first now playing.
+     * A tap on a song of the Camp queue (pk1, [campQueueTaps]): its next song of [hash] with [nth] more of it after it (the
+     * same song may come twice) plays now, for everyone. The host's plays at once ([picked]); a member's goes to the host
+     * and shows (and plays) at once as the host will make it ([guess]). False when it cannot, was not sent, or within
+     * [PICK_GAP_MS] of the last one that went: a double tap's second would find another copy of a song queued twice.
      */
     suspend fun pick(hash: String, nth: Int): Boolean {
         val v = _view.value
         if (!campQueueTaps(v, link.huddle())) return false
-        if (!lock.withLock { (nowMs() - pickedAt >= PICK_GAP_MS).also { if (it) pickedAt = nowMs() } }) return false
-        if (v.phase == CampPhase.HOSTING) return picked(hash, nth)
-        return ask(v, { now -> now.next.nth(hash, nth)?.let { now.playingNext(it) } }) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.PICK, hash = hash, nth = nth) }
+        val last = lock.withLock { pickedAt.takeIf { nowMs() - it >= PICK_GAP_MS }?.also { pickedAt = nowMs() } } ?: return false
+        val done = if (v.phase == CampPhase.HOSTING) picked(hash, nth) else ask(v, { now -> now.next.nth(hash, nth)?.let { now.playingNext(it) } }) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.PICK, hash = hash, nth = nth) }
+        // None went: a tap again goes at once.
+        if (!done) lock.withLock { pickedAt = last }
+        return done
     }
 
     /**
@@ -1557,7 +1562,7 @@ class Camp(
     }
 
     /**
-     * The host plays now the [nth] (0 the first) of its Camp's next songs of [hash] (a member's PICK, or its own tap on a
+     * The host plays now its Camp's next song of [hash] with [nth] more of it after it (a member's PICK, or its own tap on a
      * handed-over timeline): its own queue's player plays it, as a tap on its row does, else the timeline moves to it. False
      * when the Camp has no such song next (a member's queue out of date): nothing changes.
      */
