@@ -311,14 +311,14 @@ class CampScreenTest {
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("if (inCamp) CampReactions("))
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
-        for (words in listOf(">React<", ">Close reactions<", ">Love<", ">Fire<", ">Laugh<", ">Wow<", ">Clap<", ">Rock on<", ">Pig face<", ">Pig<", ">Angry<", ">Guitar<", ">Dance<", ">Cry<", ">Tear<", ">Music notes<", ">More reactions<", ">Fewer reactions<")) {
+        for (words in listOf(">React<", ">Close reactions<", ">Love<", ">Fire<", ">Laugh<", ">Wow<", ">Clap<", ">Rock on<", ">Pig face<", ">Pig<", ">Angry<", ">Guitar<", ">Dance<", ">Cry<", ">Tear<", ">Music notes<", ">Mind blown<", ">Heart hands<", ">Sleepy<", ">Cool<", ">More reactions<", ">Fewer reactions<")) {
             assertTrue(words, words in strings)
         }
     }
 
     @Test
-    fun `each of the fourteen reactions has its words and its own Noto art, 128 px, animated but the pig face, all under 1_6 MB`() {
-        assertEquals(14, Messages.CAMP_REACTIONS.size)
+    fun `each of the eighteen reactions has its words and its own Noto art, 128 px, animated but the pig face, all under 2_1 MB`() {
+        assertEquals(18, Messages.CAMP_REACTIONS.size)
         assertEquals(Messages.CAMP_REACTIONS.size, REACTION_WORDS.size)
         assertEquals(Messages.CAMP_REACTIONS.size, REACTION_WORDS.distinct().size)
         assertEquals(Messages.CAMP_REACTIONS.size, REACTION_ART.distinct().size)
@@ -328,7 +328,7 @@ class CampScreenTest {
         assertEquals(listOf(0x89, 0x50, 0x4E, 0x47), png.take(4).map { it.toInt() and 0xFF })
         assertEquals(128, java.nio.ByteBuffer.wrap(png, 16, 4).int)
         assertEquals(128, java.nio.ByteBuffer.wrap(png, 20, 4).int)
-        // res/raw holds the thirteen others and nothing else; each a WebP with an animation (VP8X with its animation flag,
+        // res/raw holds the seventeen others and nothing else; each a WebP with an animation (VP8X with its animation flag,
         // ANIM and its frames), on a canvas of 128 px: sharp at 32 dp on the densest screens.
         val art = File("src/main/res/raw").listFiles().orEmpty().sortedBy { it.name }
         assertEquals(Messages.CAMP_REACTIONS.size - 1, art.size)
@@ -344,18 +344,18 @@ class CampScreenTest {
             assertEquals(file.name, "ANIM", bytes.decodeToString(30, 34))
             assertTrue(file.name, "ANMF" in String(bytes, Charsets.ISO_8859_1))
         }
-        assertTrue("${art.sumOf { it.length() } + pigFace.length()} bytes", art.sumOf { it.length() } + pigFace.length() < 1_600_000)
+        assertTrue("${art.sumOf { it.length() } + pigFace.length()} bytes", art.sumOf { it.length() } + pigFace.length() < 2_100_000)
     }
 
     @Test
     fun `the picker's first row is this phone's six most sent, ties and a new phone in the list's order, the others after in the list's order`() {
-        // A new phone: 4.3's six, then the new eight.
-        assertEquals(listOf(Messages.CAMP_REACTIONS.take(6), Messages.CAMP_REACTIONS.drop(6)), campReactionRows(emptyMap()))
+        // A new phone: 4.3's six, then the new twelve, six to a row.
+        assertEquals(Messages.CAMP_REACTIONS.chunked(6), campReactionRows(emptyMap()))
         // The most sent first; the fire and the pig face tie at 3, so the fire, first in the list, goes first; the unsent
         // fill the row in the list's order. A count of an emoji KJB does not have changes nothing.
         val rows = campReactionRows(mapOf("🎶" to 5, "🐷" to 3, "🔥" to 3, "🎸" to 1, "🦄" to 50))
         assertEquals(listOf("🎶", "🔥", "🐷", "🎸", "❤️", "😂"), rows[0])
-        assertEquals(listOf("😮", "👏", "🤘", "🐖", "😡", "💃", "😭", "😢"), rows[1])
+        assertEquals(listOf(listOf("😮", "👏", "🤘", "🐖", "😡", "💃"), listOf("😭", "😢", "🤯", "🫶", "😴", "😎")), rows.drop(1))
     }
 
     @Test

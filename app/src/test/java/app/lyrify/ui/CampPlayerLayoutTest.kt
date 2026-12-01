@@ -820,7 +820,7 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun reactionsFloatTheNewest12OverTheCoverNeverOverAButtonStillWithAnimationsRemovedThePickerIsSixAndMoreThenEightAndTapsReachTheCover() {
+    fun reactionsFloatTheNewest12OverTheCoverNeverOverAButtonStillWithAnimationsRemovedThePickerIsSixAndMoreThenTwoRowsOfSixAndTapsReachTheCover() {
         // Grok's review of rx1: the 13th at once was dropped, not the oldest; the six were 44 dp, narrower at 360 dp. The lead
         // on its render: bubbles rose through the open six and hid one; none may cover a button.
         var reduced by mutableStateOf(false)
@@ -881,33 +881,36 @@ class CampPlayerLayoutTest {
         assertEquals(1, first.map { it.top }.distinct().size)
         assertTrue("left to right in order, More last", first.zipWithNext().all { (left, right) -> right.left >= left.right })
         REACTION_WORDS.drop(6).forEach { compose.onNodeWithContentDescription(compose.activity.getString(it)).assertDoesNotExist() }
-        // More: the other eight in a row under the first, in the list's order (4.4, rx2: the owner's 14th, a tear, makes it
-        // eight, so they no longer stand in the first row's seven columns); the first row keeps its emoji, order and places
-        // across; More becomes Fewer in its place.
+        // More: the other twelve in two rows of six under the first, in the list's order and in its columns, each as wide as
+        // the first row's (the owner's three rows of 6, 4.4, rx2); the first row keeps its emoji, order and places across;
+        // More becomes Fewer in its place.
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react_more)).performClick()
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react_more)).assertDoesNotExist()
         val opened = (REACTION_WORDS.take(6) + R.string.camp_react_fewer).map(::bounds)
         assertEquals(first.map { it.left }, opened.map { it.left })
         assertEquals(1, opened.map { it.top }.distinct().size)
-        val second = REACTION_WORDS.drop(6).map(::bounds)
-        assertEquals(8, second.size)
-        assertEquals(1, second.map { it.top }.distinct().size)
-        assertTrue("left to right in the list's order", second.zipWithNext().all { (left, right) -> right.left >= left.right })
-        assertTrue("the second row under the first", second[0].top >= opened[0].bottom)
-        second.forEach { button -> assertTrue("$button", button.bottom - button.top >= 48.dp) }
+        val more = REACTION_WORDS.drop(6).map(::bounds).chunked(6)
+        assertEquals(2, more.size)
+        more.forEachIndexed { n, row ->
+            assertEquals(opened.take(6).map { it.left }, row.map { it.left })
+            assertEquals(opened.take(6).map { it.right - it.left }, row.map { it.right - it.left })
+            assertEquals(1, row.map { it.top }.distinct().size)
+            assertTrue("row ${n + 2} under the one before", row[0].top >= (if (n == 0) opened else more[n - 1])[0].bottom)
+            row.forEach { button -> assertTrue("$button", button.bottom - button.top >= 48.dp) }
+        }
         reduced = false
         compose.mainClock.advanceTimeByFrame()
         repeat(12) { react(14 + it) }
         clear(2_500, listOf(R.string.camp_react_close, R.string.camp_react_fewer) + REACTION_WORDS)
-        // Above the picker, whose two rows now reach past the cover's middle.
+        // Above the picker, whose three rows now reach past the cover's middle.
         compose.onNodeWithTag(CAMP).performTouchInput { click(Offset(centerX, height / 4f)) }
         compose.mainClock.advanceTimeByFrame()
         assertEquals(1, flips)
     }
 
     @Test
-    fun theFourteenReactionsAndFewerFitACoverOnTheNarrowestPhoneAtTwiceTheFontEachWholeAndNoneOverAnother() {
+    fun theEighteenReactionsAndFewerFitACoverOnTheNarrowestPhoneAtTwiceTheFontEachEmojiWholeAndNoneOverAnother() {
         // rx2 (4.4): a 320 dp phone's cover, the player's 24 dp each side, at the largest font Android offers.
         compose.setContent {
             Shell(2f) {
@@ -920,13 +923,16 @@ class CampPlayerLayoutTest {
         val emoji = (REACTION_WORDS + R.string.camp_react_fewer).map { words -> compose.onNodeWithContentDescription(compose.activity.getString(words)).assertHasClickAction().getBoundsInRoot() }
         emoji.forEachIndexed { n, button ->
             assertTrue("${n + 1} at $button, in the cover $cover", button.left >= cover.left && button.right <= cover.right && button.top >= cover.top && button.bottom <= cover.bottom)
-            // Each at least as wide as its 32 dp emoji, so none is cut or made smaller, and 48 dp high.
+            // Seven columns across 252 dp: 36 dp each, so every cell holds its whole 32 dp emoji, never made smaller; 48 dp high.
             assertTrue("${n + 1}: ${button.right - button.left} wide", button.right - button.left >= 32.dp && button.bottom - button.top >= 48.dp)
         }
         emoji.forEachIndexed { n, button ->
             emoji.drop(n + 1).forEach { other -> assertFalse("$button over $other", button.left < other.right && other.left < button.right && button.top < other.bottom && other.top < button.bottom) }
         }
-        assertEquals(2, emoji.map { it.top }.distinct().size)
+        // Three rows of six, the first with Fewer, in the same columns.
+        assertEquals(3, emoji.map { it.top }.distinct().size)
+        val rows = REACTION_WORDS.indices.map { emoji[it] }.chunked(6)
+        rows.drop(1).forEach { row -> assertEquals(rows[0].map { it.left }, row.map { it.left }) }
     }
 
     @Test
@@ -952,7 +958,8 @@ class CampPlayerLayoutTest {
             compose.waitForIdle()
             inOneRow(listOf("🎶", "🔥", "🐷", "🎸", "❤️", "😂"))
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_more)).performClick()
-            inOneRow(listOf("😮", "👏", "🤘", "🐖", "😡", "💃", "😭", "😢"))
+            inOneRow(listOf("😮", "👏", "🤘", "🐖", "😡", "💃"))
+            inOneRow(listOf("😭", "😢", "🤯", "🫶", "😴", "😎"))
             // Closed and opened again: the new order, and the others hidden until More.
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_close)).performClick()
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()

@@ -717,7 +717,7 @@ class CardsTest {
         assertEquals("an id that is not one reads as none", listOf(CampMember("Rook", CampMemberState.LISTENING)), odd.members)
     }
 
-    // A Camp's reactions (4.3, rx1; fourteen in 4.4, rx2)
+    // A Camp's reactions (4.3, rx1; eighteen in 4.4, rx2)
 
     /** The emoji of [Messages.CAMP_REACTIONS] that takes the most bytes in a message. */
     private val longestReaction = Messages.CAMP_REACTIONS.maxBy { it.encodeToByteArray().size }
@@ -729,9 +729,10 @@ class CardsTest {
 
     @Test
     fun `a Camp's state carries the last moments' reactions with who sent each, and a member's own go to its host in 1 KiB`() {
-        // 4.3's six first, in their order, then 4.4's eight (rx2): pig face, pig, angry, guitar, dancing, loudly crying, a
-        // tear and music notes. A message still carries the newest 12 at most (CAMP_REACTIONS_MAX), whatever the list's length.
-        assertEquals(listOf("❤️", "🔥", "😂", "😮", "👏", "🤘", "🐷", "🐖", "😡", "🎸", "💃", "😭", "😢", "🎶"), Messages.CAMP_REACTIONS)
+        // 4.3's six first, in their order, then 4.4's twelve (rx2): pig face, pig, angry, guitar, dancing, loudly crying, a
+        // tear, music notes, mind blown, heart hands, sleepy and cool. A message still carries the newest 12 at most
+        // (CAMP_REACTIONS_MAX), whatever the list's length.
+        assertEquals(listOf("❤️", "🔥", "😂", "😮", "👏", "🤘", "🐷", "🐖", "😡", "🎸", "💃", "😭", "😢", "🎶", "🤯", "🫶", "😴", "😎"), Messages.CAMP_REACTIONS)
         assertEquals(12, Messages.CAMP_REACTIONS_MAX)
         val state = camp.copy(reactions = reacted)
         assertEquals(8_000, Messages.encode(state).size)
@@ -742,7 +743,7 @@ class CardsTest {
         assertEquals(react, Messages.decode(box))
         // A kind of its own, which a 4.2 phone does not open (Camp.kt sends one to a host at level 3 only).
         assertTrue(box.decodeToString().contains(""""k":"react""""))
-        // Its most, 12 of the longest emoji, still 1 KiB. The new eight are one code point of 4 bytes each, and a message
+        // Its most, 12 of the longest emoji, still 1 KiB. The new twelve are one code point of 4 bytes each, and a message
         // carries them as they are, never escaped, so the heart's 6 bytes stay the longest.
         assertEquals("❤️", longestReaction)
         assertEquals(6, longestReaction.encodeToByteArray().size)
@@ -783,24 +784,24 @@ class CardsTest {
     }
 
     @Test
-    fun `a phone on 4_3_0 keeps the six it knows from a state with the new eight and leaves those out alone, never the state`() {
+    fun `a phone on 4_3_0 keeps the six it knows from a state with the new twelve and leaves those out alone, never the state`() {
         // KJB 4.3.0's list (git show v4.3.0:app/src/main/java/app/lyrify/huddle/Cards.kt, line 345): 4.4 keeps it first, in
-        // its order, and none of the new eight is in it.
+        // its order, and none of the new twelve is in it.
         val v430 = listOf("\u2764\uFE0F", "\uD83D\uDD25", "\uD83D\uDE02", "\uD83D\uDE2E", "\uD83D\uDC4F", "\uD83E\uDD18")
         assertEquals(v430, Messages.CAMP_REACTIONS.take(6))
-        assertEquals(8, Messages.CAMP_REACTIONS.drop(6).size)
+        assertEquals(12, Messages.CAMP_REACTIONS.drop(6).size)
         assertTrue(Messages.CAMP_REACTIONS.drop(6).none { it in v430 })
         // 4.3.0 reads a reaction with the same reactionsOf as today (its line 792: the emoji kept only if in its list). So a
-        // 4.4 message with the new eight reads on 4.3.0 as it reads here with them swapped for emoji this phone does not
+        // 4.4 message with the new twelve reads on 4.3.0 as it reads here with them swapped for emoji this phone does not
         // know: the old ones kept in order, the others left out one by one, the rest of the state whole.
-        val unknown = listOf("🐸", "🦄", "🐗", "🪕", "🕺", "😿", "🥲", "🎵")
+        val unknown = listOf("🐸", "🦄", "🐗", "🪕", "🕺", "😿", "🥲", "🎵", "🫠", "🤲", "🥱", "🤓")
         assertTrue(unknown.none { it in Messages.CAMP_REACTIONS })
         val all = Messages.CAMP_REACTIONS.mapIndexed { n, emoji -> CampReaction("cmVhY3Qtb25lLTEyMzQ1N${"%c".format('A' + n)}", emoji, 900L + n, self = "AAECAwQFBgcICQoLDA0ODw") }
-        // The message's JSON, before its end mark and padding, with each of the new eight swapped for one of [unknown].
+        // The message's JSON, before its end mark and padding, with each of the new twelve swapped for one of [unknown].
         fun unknownToThisPhone(message: Message) = Messages.encode(message).let { bytes -> bytes.decodeToString(0, bytes.indexOfLast { it != 0.toByte() }) }
             .let { json -> Messages.CAMP_REACTIONS.drop(6).zip(unknown).fold(json) { swapped, (new, other) -> swapped.replace(""""e":"$new"""", """"e":"$other"""") } }
             .let(::boxed)
-        // A message carries 12 at most: the first 12 of the fourteen, then the last 12, so each of the fourteen goes once.
+        // A message carries 12 at most: the first 12 of the eighteen, then the last 12, so each of the eighteen goes at least once.
         for (riding in listOf(all.take(Messages.CAMP_REACTIONS_MAX), all.takeLast(Messages.CAMP_REACTIONS_MAX))) {
             val old = riding.filter { it.emoji in v430 }
             val sent = camp.copy(reactions = riding)
