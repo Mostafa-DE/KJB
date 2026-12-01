@@ -112,6 +112,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.sp
 import app.lyrify.huddle.CampReaction
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import android.content.Context
 import kotlin.math.sin
 
 // The Camp on screen (KJB 4.2, lane A4; the approved mockup handoff/camp/preview-camp-v1.html with header A "Campfire"
@@ -1181,6 +1183,8 @@ internal fun campReactionRows(sent: Map<String, Int>): List<List<String>> {
     val first = Messages.CAMP_REACTIONS.sortedByDescending { sent[it] ?: 0 }.take(6)
     return listOf(first, Messages.CAMP_REACTIONS - first.toSet())
 }
+
+internal fun reactionArtRequest(context: Context, art: Int): ImageRequest = ImageRequest.Builder(context).data(art).build()
 
 /** What TalkBack says for each of [Messages.CAMP_REACTIONS]. */
 internal val REACTION_WORDS: List<Int> = listOf(

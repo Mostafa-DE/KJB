@@ -3,7 +3,13 @@ package app.lyrify.ui
 import android.icu.text.ListFormatter
 import androidx.activity.ComponentActivity
 import android.os.Looper
+import android.graphics.drawable.Animatable
 import androidx.compose.ui.geometry.Offset
+import coil3.BitmapImage
+import coil3.DrawableImage
+import coil3.gif.AnimatedImageDecoder
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
@@ -977,6 +983,20 @@ class CampPlayerLayoutTest {
         } finally {
             sent(emptyMap())
         }
+    }
+
+    @Test
+    fun onlyAReactionsArtPlaysTheAppsImageLoaderDecodesAnyOtherAnimatedImageStill() {
+        // The lead on rx2: coil-gif's service loader put AnimatedImageDecoder on the app's one loader, so a GIF or WebP
+        // cover preview in Covers and tags would have played. Only a reaction's own request asks for it.
+        val activity = compose.activity
+        val loader = songImageLoader(activity)
+        assertTrue(loader.components.decoderFactories.none { it is AnimatedImageDecoder.Factory })
+        // The same animated WebP: still as any other image, playing as a reaction.
+        val still = runBlocking { loader.execute(ImageRequest.Builder(activity).data(R.raw.reaction_love).build()) }
+        assertTrue("$still", (still as SuccessResult).image is BitmapImage)
+        val playing = runBlocking { loader.execute(reactionArtRequest(activity, R.raw.reaction_love)) }
+        assertTrue("$playing", ((playing as SuccessResult).image as? DrawableImage)?.drawable is Animatable)
     }
 
     @Test
