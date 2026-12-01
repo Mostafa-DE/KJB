@@ -116,6 +116,28 @@ class CardsTest {
     }
 
     @Test
+    fun `a now tells when this playing began and when playing last stopped, and a KJB 4_2_0 reads it as it did, passing over both (ho1)`() {
+        val playing = Message.Now("m1", 1_700_000_000_000, lantern, NowState.PLAYING, 72_000, playingSince = 1_699_999_000_000)
+        val paused = Message.Now("m2", 1_700_000_000_001, bell, NowState.PAUSED, 0, lastPlayed = 1_700_000_000_001)
+        fun sent(message: Message): JsonObject = Messages.encode(message).let { box -> Json.parseToJsonElement(box.copyOfRange(0, box.indexOf(0x80.toByte())).decodeToString()) as JsonObject }
+        for (now in listOf(playing, paused)) {
+            assertEquals("still a kilobyte", 1024, Messages.encode(now).size)
+            assertEquals(now, Messages.decode(Messages.encode(now)))
+        }
+        // KJB 4.2.0 reads a now's own keys only (v4.2.0 Cards.kt:327-335, from any JSON object, BackupSections.kt:426-427)
+        // and passes over any other (its own CardsTest:623). The two times are new keys beside those, "ps" and "pl"; without
+        // them the now is the one a 4.2 phone sends, read the same.
+        assertEquals(setOf("ps"), sent(playing).keys - setOf("v", "i", "t", "k", "s", "e", "p", "f", "j"))
+        assertEquals(setOf("pl"), sent(paused).keys - setOf("v", "i", "t", "k", "s", "e", "p", "f", "j"))
+        assertEquals(playing.copy(playingSince = null), Messages.decode(boxed(JsonObject(sent(playing) - "ps").toString())))
+        assertEquals(paused.copy(lastPlayed = null), Messages.decode(boxed(JsonObject(sent(paused) - "pl").toString())))
+        // A time that is not one reads as none.
+        val odd = Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"now","s":{"t":"Paper Lantern","d":1},"e":"paused","p":0,"ps":"soon","pl":-5}""")) as Message.Now
+        assertNull(odd.playingSince)
+        assertNull(odd.lastPlayed)
+    }
+
+    @Test
     fun `a now with a cover brings it back, every cover in one size that seals within the server's 12 KiB, and a friend's too large reads as none`() {
         val largest = Random(7).nextBytes(Messages.COVER_MAX_BYTES)
         val long = "ن".repeat(Messages.TEXT_MAX)

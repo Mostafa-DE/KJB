@@ -16,7 +16,6 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Friend
-import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
@@ -37,7 +36,8 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Friends stay in their places (hv2, the owner's 4.3 report: faces kept sliding left and right). The Library friends row
  * (ho1, the owner's order): those playing first, whoever began playing first first (their stretch, not their song), then
- * everyone else A to Z by the name you see; a face moves only when someone starts or stops playing. The Huddle page's
+ * everyone else, whoever stopped last first, then those never seen playing; ties A to Z by the name you see. A face moves
+ * only when someone starts or stops playing. The Huddle page's
  * Listening now cards go A to Z, whoever's now comes first and wherever they are in their song. Made-up names.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -57,7 +57,10 @@ class HuddleOrderTest {
     private val juniper = friend("f3", "Juniper")
     private val rook = friend("f4", "Rook")
     private val kestrel = friend("f5", "Kestrel")
-    private val names = listOf(wren, avocet, juniper, rook, kestrel).map { it.shownName }
+    private val alder = friend("f6", "Alder")
+    private val quill = friend("f7", "Quill")
+    private val moss = friend("f8", "Moss")
+    private val names = listOf(wren, avocet, juniper, rook, kestrel, alder, quill, moss).map { it.shownName }
 
     /** A now told [ago] ms before [now], [positionMs] into [song]. */
     private fun told(song: CardSong, now: Long, ago: Long, positionMs: Long, state: NowState = NowState.PLAYING) = Message.Now("n-$ago-$positionMs", now - ago, song, state, positionMs)
@@ -72,17 +75,18 @@ class HuddleOrderTest {
     }
 
     @Test
-    fun theFriendsRowPutsThoseWhoBeganPlayingFirstFirstThenEveryoneElseAToZAndOnlyAStartOrAStopMovesAFace() {
+    @Config(qualifiers = "w1200dp-h800dp-xxhdpi")
+    fun theFriendsRowPutsThoseWhoBeganPlayingFirstFirstThenWhoeverStoppedLastThenThoseNeverSeenAToZAndOnlyAStartOrAStopMovesAFace() {
         val now = System.currentTimeMillis()
-        val plays = listOf(FriendPlay(avocet.id, now - 3_600_000, bell))
-        // Juniper and Kestrel were playing when the app opened (the same moment), Wren began after; Rook paused, Avocet
-        // only played an hour ago. Their songs began in another order: Kestrel's first, Juniper's last.
+        // Juniper and Kestrel were playing when the app opened (the same moment), Wren began after; their songs began in
+        // another order (Kestrel's first, Juniper's last). Rook paused 2 s ago; Avocet and Moss last played an hour ago;
+        // Alder and Quill were never seen playing.
         val opened = now - 60_000
+        val hourAgo = now - 3_600_000
         var state by mutableStateOf(
             HuddleState(
                 name = "Me",
-                friends = listOf(wren, avocet, juniper, rook, kestrel),
-                plays = plays,
+                friends = listOf(wren, avocet.copy(lastPlayed = hourAgo), juniper, rook.copy(lastPlayed = now - 2_000), kestrel, alder, quill, moss.copy(lastPlayed = hourAgo)),
                 live = mapOf(
                     wren.id to told(lantern, now, ago = 1_000, positionMs = 5_000),
                     juniper.id to told(bell, now, ago = 1_000, positionMs = 1_000),
@@ -96,24 +100,33 @@ class HuddleOrderTest {
         compose.setContent { Shell { FriendsRow(state, at, Modifier.fillMaxWidth(), onFriend = {}, onInvite = {}, onPrivately = {}) } }
         // A face says the name alone, or the name and what they play or played.
         val faces = { order { name, said -> said == name || said.startsWith("$name,") } }
-        assertEquals(listOf("Juniper", "Kestrel", "Wren", "Avocet", "Rook"), faces())
-        // Wren's and Juniper's next songs, the other way round in their songs: nobody moves.
+        assertEquals(listOf("Juniper", "Kestrel", "Wren", "Rook", "Avocet", "Moss", "Alder", "Quill"), faces())
+        // Wren's and Juniper's next songs, the other way round in their songs, and Rook's stop after the pause: nobody moves.
         at = now + 60_000
-        state = state.copy(live = state.live + mapOf(wren.id to told(bell, at, ago = 0, positionMs = 0), juniper.id to told(lantern, at, ago = 2_000, positionMs = 140_000)))
-        assertEquals(listOf("Juniper", "Kestrel", "Wren", "Avocet", "Rook"), faces())
+        state = state.copy(
+            live = state.live + mapOf(
+                wren.id to told(bell, at, ago = 0, positionMs = 0),
+                juniper.id to told(lantern, at, ago = 2_000, positionMs = 140_000),
+                rook.id to told(lantern, at, ago = 0, positionMs = 50_000, NowState.STOPPED),
+            ),
+        )
+        assertEquals(listOf("Juniper", "Kestrel", "Wren", "Rook", "Avocet", "Moss", "Alder", "Quill"), faces())
         // The 30 s tick, nothing new told.
         at += 30_000
-        assertEquals(listOf("Juniper", "Kestrel", "Wren", "Avocet", "Rook"), faces())
-        // Juniper pauses: among the others, A to Z.
-        state = state.copy(live = state.live + (juniper.id to told(lantern, at, ago = 0, positionMs = 141_000, NowState.PAUSED)))
-        assertEquals(listOf("Kestrel", "Wren", "Avocet", "Juniper", "Rook"), faces())
-        // Juniper plays again, then Rook starts: each behind those already playing.
+        assertEquals(listOf("Juniper", "Kestrel", "Wren", "Rook", "Avocet", "Moss", "Alder", "Quill"), faces())
+        // Juniper pauses, then Kestrel: the one who stopped last first among those not playing.
+        state = state.copy(live = state.live + (juniper.id to told(lantern, at, ago = 0, positionMs = 141_000, NowState.PAUSED)), friends = state.friends.map { if (it.id == juniper.id) it.copy(lastPlayed = at) else it })
+        assertEquals(listOf("Kestrel", "Wren", "Juniper", "Rook", "Avocet", "Moss", "Alder", "Quill"), faces())
+        at += 5_000
+        state = state.copy(live = state.live + (kestrel.id to told(bell, at, ago = 0, positionMs = 290_000, NowState.PAUSED)), friends = state.friends.map { if (it.id == kestrel.id) it.copy(lastPlayed = at) else it })
+        assertEquals(listOf("Wren", "Kestrel", "Juniper", "Rook", "Avocet", "Moss", "Alder", "Quill"), faces())
+        // Juniper plays again, then Alder starts: each behind those already playing.
         at += 5_000
         state = state.copy(live = state.live + (juniper.id to told(lantern, at, ago = 0, positionMs = 141_000)), playingSince = state.playingSince + (juniper.id to at))
-        assertEquals(listOf("Kestrel", "Wren", "Juniper", "Avocet", "Rook"), faces())
+        assertEquals(listOf("Wren", "Juniper", "Kestrel", "Rook", "Avocet", "Moss", "Alder", "Quill"), faces())
         at += 5_000
-        state = state.copy(live = state.live + (rook.id to told(bell, at, ago = 0, positionMs = 0)), playingSince = state.playingSince + (rook.id to at))
-        assertEquals(listOf("Kestrel", "Wren", "Juniper", "Rook", "Avocet"), faces())
+        state = state.copy(live = state.live + (alder.id to told(bell, at, ago = 0, positionMs = 0)), playingSince = state.playingSince + (alder.id to at))
+        assertEquals(listOf("Wren", "Juniper", "Alder", "Kestrel", "Rook", "Avocet", "Moss", "Quill"), faces())
     }
 
     @Test

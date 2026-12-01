@@ -91,6 +91,12 @@ data class Friend(
     val push: String? = null,
     /** What their KJB speaks ([Messages.LEVEL]), from their invite, join or profile: 1 for a KJB before 4.2. */
     val level: Int = 1,
+    /**
+     * When they last played (ho1, the friends row's order of those not playing): when their KJB says playing last stopped
+     * or paused ([Message.Now.lastPlayed], 4.3), else when this phone last saw them play (a now that plays, as the server
+     * got it). Null until either.
+     */
+    val lastPlayed: Long? = null,
 ) {
     val shownName: String get() = rename ?: taken ?: name
 }

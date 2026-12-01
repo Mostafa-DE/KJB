@@ -168,9 +168,21 @@ sealed interface Message {
      * seek and stop, and every [SharedPlays.HEARTBEAT_MS] while it plays. The server keeps only the newest one waiting,
      * and the phone only in memory. [cover]: the song's, once it kept playing [Huddle.COVER_AFTER_MS], with a now of its
      * own (or, read late, the song's next now that plays); the others carry none, and the friend's KJB keeps the one it
-     * has for the same song.
+     * has for the same song. From 4.3 (ho1; a KJB before reads past them): when this stretch of playing began
+     * ([playingSince], a now that plays) and when playing last stopped or paused ([lastPlayed], one that does not), on the
+     * friend's clock; neither while they listen privately, nor from a KJB before.
      */
-    data class Now(override val id: String, override val at: Long, val song: CardSong, val state: NowState, val positionMs: Long, val favourite: Boolean = false, val cover: NowCover? = null) : Message
+    data class Now(
+        override val id: String,
+        override val at: Long,
+        val song: CardSong,
+        val state: NowState,
+        val positionMs: Long,
+        val favourite: Boolean = false,
+        val cover: NowCover? = null,
+        val playingSince: Long? = null,
+        val lastPlayed: Long? = null,
+    ) : Message
 
     /**
      * A Camp's state, from its host to each member (spec 2.3, server kind `camp`, newest only, never acknowledged): the
