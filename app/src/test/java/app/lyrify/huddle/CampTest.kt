@@ -2102,6 +2102,50 @@ class CampTest {
         assertTrue("the seek's place, not the one before it: $place", place >= 150_000)
     }
 
+    @Test
+    fun `a seek while the heartbeat's state reads the player still goes as the host's change, never the place before it`() = runTest {
+        // rx1's round 2 left it (hb1): the heartbeat's state took the seek's change as its own and sent the place before
+        // it; the seek's state then sent that place on as the timeline, while the player buffered.
+        val net = camped(listOf("kit"))
+        val wren = net["wren"]
+        wren.player.now = playing
+        wren.camp.changed()
+        advanceTimeBy(1_000)
+        runCurrent()
+        wren.player.hashMs = 300
+        val reads = wren.player.reads
+        // The state went at COALESCE_MS; its heartbeat reads the player HEARTBEAT_MS after it, for 300 ms.
+        advanceTimeBy(Camp.COALESCE_MS + Camp.HEARTBEAT_MS - 1_000 + 100)
+        runCurrent()
+        assertEquals("the heartbeat reads the player", reads + 1, wren.player.reads)
+        wren.player.now = playing.copy(positionMs = 150_000)
+        wren.player.buffering = true
+        wren.camp.changed()
+        advanceTimeBy(2_000)
+        runCurrent()
+        val place = campPlace(net.states("kit").last(), SERVER + currentTime)!!.positionMs
+        assertTrue("the seek's place, not the one before it: $place", place >= 150_000)
+    }
+
+    @Test
+    fun `a seek while a change's state reads the player goes in a state right after it, not at the heartbeat`() = runTest {
+        // hb1: the change's state cleared the seek's change with its own and sent the place before it; nothing else went
+        // till the heartbeat, 15 s on.
+        val net = camped(listOf("kit"))
+        val wren = net["wren"]
+        wren.player.now = playing
+        wren.player.hashMs = 300
+        wren.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 100)
+        runCurrent()
+        wren.player.now = playing.copy(positionMs = 150_000)
+        wren.camp.changed()
+        advanceTimeBy(2_000)
+        runCurrent()
+        val place = campPlace(net.states("kit").last(), SERVER + currentTime)!!.positionMs
+        assertTrue("the seek's place, not the one before it: $place", place >= 150_000)
+    }
+
     // The sync audit (camp-sync-audit.md), on phones
 
     @Test
@@ -2381,6 +2425,21 @@ class CampTest {
         val before = net.states("kit").size
         wait(8_000)
         assertTrue("${net.states("kit").size - before} states in 8 s", net.states("kit").size - before <= 1)
+    }
+
+    @Test
+    fun `the members' list gone out of date while the host's player waits for its song's data goes with the timeline, never the stalled place`() = runTest {
+        // hb1: cm1's list went as a change of the host's (changed()), so a member getting the song moved everyone back by the stall.
+        val net = camped(listOf("kit"), v43 = setOf("wren", "kit"))
+        wait(2_000)
+        assertTrue(net.listed("kit").getting)
+        val timeline = net.states("kit").last()
+        net["wren"].player.buffering = true
+        net["kit"].files.here["h-lantern"] = lanternCopy
+        wait(12_000)
+        val listed = net.states("kit").last()
+        assertFalse(listed.members.single { it.name == "kit" }.getting)
+        assertEquals("the timeline, not the stalled place", campPlace(timeline, SERVER + currentTime), campPlace(listed, SERVER + currentTime))
     }
 
     @Test
