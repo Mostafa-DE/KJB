@@ -117,6 +117,43 @@ class HuddleScreenTest {
     }
 
     @Test
+    fun `the friends row and Listening now put friends in one order, playing by when they began, then who stopped last, never seen last, ties A to Z then by id (ho1)`() {
+        val now = 10_000_000L
+        val state = HuddleState(
+            friends = listOf(
+                friend("f1", "Wren"),
+                friend("f2", "Juniper"),
+                friend("f3", "Kestrel"),
+                friend("f4", "Rook").copy(lastPlayed = now - 5_000),
+                friend("f5", "Moss").copy(lastPlayed = now - 3_600_000),
+                friend("f6", "Avocet").copy(lastPlayed = now - 3_600_000),
+                friend("f8", "Alder"),
+                friend("f7", "Alder"),
+            ),
+            // Their songs began in another order than their playing: Wren's first.
+            live = mapOf(
+                "f1" to told(lantern, NowState.PLAYING, now - 1_000, positionMs = 300_000),
+                "f2" to told(bell, NowState.PLAYING, now - 1_000, positionMs = 1_000),
+                "f3" to told(bell, NowState.PLAYING, now - 1_000, positionMs = 2_000),
+                "f4" to told(lantern, NowState.PAUSED, now - 5_000, positionMs = 50_000),
+            ),
+            // Juniper and Kestrel at the same moment (KJB opened while both played), Wren after.
+            playingSince = mapOf("f1" to now - 10_000, "f2" to now - 60_000, "f3" to now - 60_000),
+        )
+        assertEquals(listOf("f2", "f3", "f1", "f4", "f6", "f5", "f7", "f8"), faceOrder(state, friendsNow(state, now)).map { it.friend.id })
+    }
+
+    @Test
+    fun `the friends row and Listening now both put friends in that one order, neither its own (ho1)`() {
+        val row = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText().substringAfter("internal fun FriendsRow(").substringBefore("\n}\n")
+        val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().substringAfter("fun HuddlePage(").substringBefore("\n}\n")
+        assertTrue(row.contains("items(faceOrder(state, friendsNow(state, now)), key = { it.friend.id }) { friend ->"))
+        assertTrue(page.contains("val listening = faceOrder(shown, friends.filter { it.playing || it.paused })"))
+        assertFalse(row.contains("sortedWith"))
+        assertFalse(page.contains("Collator"))
+    }
+
+    @Test
     fun `Send to a friend lists the one you sent to last first, then the rest by the name you see`() {
         val rook = friend("f1", "rook")
         val juniper = friend("f2", "Juniper", lastSentAt = 10)
@@ -409,8 +446,8 @@ class HuddleScreenTest {
         val everywhere = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText()
         val row = everywhere.substringAfter("internal fun FriendsRow(").substringBefore("\n}\n")
         // The cover only from what friendsNow says of each friend (their newest now), never read again from the state.
-        // Changed on purpose (hv2, then ho1): those playing by when they began, then the others by who stopped last (HuddleOrderTest).
-        assertTrue(row.contains("items(friendsNow(state, now).sortedWith(compareByDescending<FriendNow> { it.playing }.thenBy { if (it.playing) state.playingSince[it.friend.id] ?: Long.MAX_VALUE else 0L }.thenByDescending { if (it.playing) 0L else it.friend.lastPlayed ?: Long.MIN_VALUE }.thenBy(Collator.getInstance()) { it.friend.shownName }.thenBy { it.friend.id }), key = { it.friend.id }) { friend ->"))
+        // Changed on purpose (hv2, then ho1): in the one order the row and Listening now share (faceOrder).
+        assertTrue(row.contains("items(faceOrder(state, friendsNow(state, now)), key = { it.friend.id }) { friend ->"))
         assertTrue(row.contains("cover = friend.cover?.takeIf { friend.playing }?.picture"))
         assertFalse(row.contains("state.live"))
         val parts = File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText()

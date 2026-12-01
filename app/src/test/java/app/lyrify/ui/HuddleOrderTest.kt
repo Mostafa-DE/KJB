@@ -37,8 +37,7 @@ import org.robolectric.annotation.GraphicsMode
  * Friends stay in their places (hv2, the owner's 4.3 report: faces kept sliding left and right). The Library friends row
  * (ho1, the owner's order): those playing first, whoever began playing first first (their stretch, not their song), then
  * everyone else, whoever stopped last first, then those never seen playing; ties A to Z by the name you see. A face moves
- * only when someone starts or stops playing. The Huddle page's
- * Listening now cards go A to Z, whoever's now comes first and wherever they are in their song. Made-up names.
+ * only when someone starts or stops playing. The Huddle page's Listening now cards go in the same order. Made-up names.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -131,32 +130,44 @@ class HuddleOrderTest {
 
     @Test
     @Config(qualifiers = "w800dp-h2400dp-xxhdpi")
-    fun theListeningNowCardsKeepAToZWhicheverNowComesFirstAPausedOneToo() {
+    fun theListeningNowCardsGoInTheFriendsRowsOrderAndOnlyAStartOrAStopMovesACard() {
         val activity = compose.activity
         val now = System.currentTimeMillis()
         // A card says the name, then Playing now or Paused; the not-playing list's rows (Rook's, on this tall screen) do not.
         val cards = { order { name, said -> said.startsWith("$name, Playing now,") || said.startsWith("$name, Paused,") } }
         var live: MutableStateFlow<Map<String, Message.Now>>? = null
+        var began: MutableStateFlow<Map<String, Long>>? = null
         try {
-            runBlocking { HuddleFiles.of(activity).change { HuddleState(name = "Me", friends = listOf(wren, avocet, juniper, rook)) } }
-            // Friends' nows live in memory only (Huddle.live): put there as the socket would.
+            runBlocking { HuddleFiles.of(activity).change { HuddleState(name = "Me", friends = listOf(wren, avocet.copy(lastPlayed = now - 60_000), juniper, rook)) } }
+            // Friends' nows and when they began playing live in memory only (Huddle.live, Huddle.since): put there as a read would.
+            val huddle = HuddleGraph.huddle(activity)
             @Suppress("UNCHECKED_CAST")
-            val nows = Huddle::class.java.getDeclaredField("live").apply { isAccessible = true }.get(HuddleGraph.huddle(activity)) as MutableStateFlow<Map<String, Message.Now>>
+            val nows = Huddle::class.java.getDeclaredField("live").apply { isAccessible = true }.get(huddle) as MutableStateFlow<Map<String, Message.Now>>
+            @Suppress("UNCHECKED_CAST")
+            val since = Huddle::class.java.getDeclaredField("since").apply { isAccessible = true }.get(huddle) as MutableStateFlow<Map<String, Long>>
             live = nows
-            // Wren began first, then Juniper; Avocet paused a while ago.
+            began = since
+            // Wren began playing before Juniper, though Juniper's song began first; Avocet paused a minute ago.
+            since.value = mapOf(wren.id to now - 120_000, juniper.id to now - 30_000)
             nows.value = mapOf(
-                wren.id to told(lantern, now, ago = 10_000, positionMs = 200_000),
-                juniper.id to told(bell, now, ago = 5_000, positionMs = 20_000),
+                wren.id to told(lantern, now, ago = 1_000, positionMs = 5_000),
+                juniper.id to told(bell, now, ago = 5_000, positionMs = 200_000),
                 avocet.id to told(bell, now, ago = 60_000, positionMs = 100_000, NowState.PAUSED),
             )
             compose.setContent { Shell { HuddlePage(onBack = {}) } }
             compose.waitUntil(10_000) { cards().size == 3 }
-            assertEquals(listOf("Avocet", "Juniper", "Wren"), cards())
-            // Their next nows the other way round: now Juniper began first. Nobody moves.
-            nows.value = nows.value + mapOf(wren.id to told(lantern, now, ago = 0, positionMs = 30_000), juniper.id to told(bell, now, ago = 2_000, positionMs = 140_000))
-            assertEquals(listOf("Avocet", "Juniper", "Wren"), cards())
+            assertEquals(listOf("Wren", "Juniper", "Avocet"), cards())
+            // Their next songs: nobody moves.
+            nows.value = nows.value + mapOf(wren.id to told(bell, now, ago = 0, positionMs = 0), juniper.id to told(lantern, now, ago = 0, positionMs = 0))
+            assertEquals(listOf("Wren", "Juniper", "Avocet"), cards())
+            // Wren pauses: behind Juniper, before Avocet, who paused earlier.
+            runBlocking { HuddleFiles.of(activity).change { state -> state.copy(friends = state.friends.map { if (it.id == wren.id) it.copy(lastPlayed = now) else it }) } }
+            nows.value = nows.value + (wren.id to told(bell, now, ago = 0, positionMs = 1_000, NowState.PAUSED))
+            compose.waitUntil(10_000) { cards().first() == "Juniper" }
+            assertEquals(listOf("Juniper", "Wren", "Avocet"), cards())
         } finally {
             live?.value = emptyMap()
+            began?.value = emptyMap()
             runBlocking { HuddleFiles.of(activity).change { HuddleState() } }
         }
     }

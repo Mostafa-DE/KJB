@@ -184,6 +184,9 @@ fun friendsNow(state: HuddleState, now: Long): List<FriendNow> {
     )
 }
 
+/** Stub (ho1 red step). */
+fun faceOrder(state: HuddleState, friends: List<FriendNow>): List<FriendNow> = friends
+
 /** A friend playing now what you play: the same song, or another of the same artist ([sameSong] false). */
 data class FriendOn(val friend: FriendNow, val sameSong: Boolean)
 
