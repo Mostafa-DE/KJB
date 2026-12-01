@@ -692,4 +692,18 @@ class CampScreenTest {
         assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), campPicks(view, "s-kit"))
         assertEquals(listOf(CampPick.JUST_ME), campPicks(view, "s-moss"))
     }
+
+    @Test
+    fun `the header and Camp settings say who can change songs, a member the host lets control among them (cf2)`() {
+        val kit = CampMember("kit", CampMemberState.LISTENING, "s-kit", controls = true)
+        val moss = CampMember("moss", CampMemberState.LISTENING, "s-moss")
+        assertEquals(R.string.camp_control_you, campControlWords(host(state(members = listOf(moss))), "s-wren"))
+        assertEquals(R.string.camp_control_you_others, campControlWords(host(state(members = listOf(kit, moss))), "s-wren"))
+        val led = CampView(CampPhase.LISTENING, "camp-1", "f-wren", "Wren", state(members = listOf(kit, moss)))
+        assertEquals("Kit, let control, changes songs with the host", R.string.camp_control_you_others, campControlWords(led, "s-kit"))
+        assertEquals("Moss asks, and Kit changes songs too", R.string.camp_control_host_others, campControlWords(led, "s-moss"))
+        assertEquals(R.string.camp_control_host, campControlWords(led.copy(state = state(members = listOf(moss))), "s-moss"))
+        assertEquals(R.string.camp_control_all, campControlWords(led.copy(state = state(members = listOf(kit, moss), control = CampControl.EVERYONE)), "s-moss"))
+        assertEquals(R.string.camp_control_all, campControlWords(host(state(control = CampControl.EVERYONE)), "s-wren"))
+    }
 }

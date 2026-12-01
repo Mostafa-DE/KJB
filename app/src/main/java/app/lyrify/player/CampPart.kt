@@ -290,9 +290,7 @@ class CampPart : ServicePart, CampPlayer {
         scope?.launch {
             val lib = ready() ?: return@launch
             val queue = core.book.value.current ?: return@launch
-            // Its next songs as the Camp's state names them ([playing]): the music after the song playing, the first ones.
-            val next = queue.items.drop(queue.index + 1).mapNotNull { item -> lib.song(item.song.path)?.takeIf(::music)?.let { item to it } }.take(Messages.CAMP_NEXT_MAX)
-            val uid = next.filter { (_, song) -> hashOf(song) == hash }.asReversed().getOrNull(nth)?.first?.uid ?: return@launch
+            val uid = picked(queue, lib::song, ::hashOf, hash, nth) ?: return@launch
             // Found by its uid in the queue as it is once the hashes are read, as the host's own tap on its row finds it.
             val at = core.book.value.current?.takeIf { it.id == queue.id }?.items?.indexOfFirst { it.uid == uid }?.takeIf { it >= 0 } ?: return@launch
             PlayerGraph.connection(service).jump(queue.id, at)
@@ -319,9 +317,18 @@ class CampPart : ServicePart, CampPlayer {
             ?.also { synchronized(hashes) { hashes[key] = it } }
     }
 
-    private fun music(song: Song): Boolean = !song.isAudiobook && !song.isPodcast
-
     companion object {
+        private fun music(song: Song): Boolean = !song.isAudiobook && !song.isPodcast
+
+        /**
+         * The uid of [queue]'s next song of [hash] with [nth] more of it after it (pk1), among its next songs as the Camp's
+         * state names them ([playing]): of [song]'s, by path, the music after the song playing, the first
+         * [Messages.CAMP_NEXT_MAX]; null for none. Apart from the player, for tests.
+         */
+        internal suspend fun picked(queue: Queue, song: (String) -> Song?, hashOf: suspend (Song) -> String?, hash: String, nth: Int): Long? =
+            queue.items.drop(queue.index + 1).mapNotNull { item -> song(item.song.path)?.takeIf(::music)?.let { item to it } }.take(Messages.CAMP_NEXT_MAX)
+                .filter { (_, next) -> hashOf(next) == hash }.asReversed().getOrNull(nth)?.first?.uid
+
         private val LIVE = setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT, CampPhase.HOSTING)
 
         /** A dip looks this often whether the player plays again after its seek. */

@@ -470,6 +470,9 @@
     <string name="camp_control_you">Only you can change songs</string>
     <string name="camp_control_host">Only the host can change songs</string>
     <string name="camp_control_all">Everyone can change songs</string>
+    <!-- The host lets some members control (cf2): you among them (the host, or a member let control), or not. -->
+    <string name="camp_control_you_others">You and others can change songs</string>
+    <string name="camp_control_host_others">The host and others can change songs</string>
     <string name="camp_sync_with">Live · with %1$s</string>
     <string name="camp_on_count" tools:ignore="PluralsCandidate">Your Camp is on · %1$d in Camp</string>
     <!-- Camp settings. -->

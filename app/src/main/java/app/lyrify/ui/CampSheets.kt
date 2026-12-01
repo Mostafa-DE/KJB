@@ -224,6 +224,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             CampSettingsSheet(
                 hosting = view.phase == CampPhase.HOSTING,
                 controls = campTap(view, huddle.self) != CampTap.ASK,
+                who = stringResource(campControlWords(view, huddle.self)),
                 playing = state?.playing != false,
                 rules = CampSettings(state?.control ?: read.camp.control, state?.membersAdd ?: read.camp.membersAdd, state?.autoSend ?: read.camp.autoSend, state?.membersKeep ?: read.camp.membersKeep, join = state?.join ?: read.camp.join),
                 lateMs = read.camp.lateMs[output.id] ?: 0,
@@ -546,6 +547,7 @@ private fun CampInviteTile(friend: Friend, on: Boolean, line: String?, modifier:
 internal fun CampSettingsSheet(
     hosting: Boolean,
     controls: Boolean,
+    who: String,
     playing: Boolean,
     rules: CampSettings,
     lateMs: Int,
@@ -565,7 +567,7 @@ internal fun CampSettingsSheet(
     LyrifySheet(onDismiss = onDismiss, spacing = 12.dp) {
         Text(stringResource(R.string.camp_settings), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         // Who can change songs, as the header says (fx5, item 11).
-        Text(stringResource(campControlWords(rules.control, hosting)), style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
+        Text(who, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
         Text(stringResource(if (hosting) R.string.camp_settings_host else R.string.camp_settings_member), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         if (controls) {
             LyrifyButton(
