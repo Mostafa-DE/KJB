@@ -742,6 +742,23 @@ class WidgetTest {
     }
 
     @Test
+    fun `the service stopping shows the saved queue's song paused, keeping the cover it has and reading none`() = runTest {
+        val look = WidgetSettings(cover = false)
+        val before = Shown(loaded(1, playing = true), coverOf = "42", noArtAt = 900, tint = true, look = look)
+        // The same song: paused, with its cover and in its look.
+        assertEquals(before.copy(state = loaded(1, playing = false)), Widgets.afterStop(before, saved = loaded(1, playing = false), now = 1_000))
+        // The saved queue not read in time: the song shown, paused.
+        assertEquals(before.copy(state = loaded(1, playing = false)), Widgets.afterStop(before, saved = null, now = 1_000))
+        // The queue was cleared: the empty state.
+        assertEquals(Shown(WidgetState.Empty, tint = true, look = look), Widgets.afterStop(before, saved = WidgetState.Empty, now = 1_000))
+        // Another song: KJB's default cover until the next draw reads its own.
+        val other = Widgets.afterStop(before, saved = loaded(2, playing = false), now = 1_000)
+        assertEquals(loaded(2, playing = false), other.state)
+        assertNull(other.coverOf)
+        assertEquals(look, other.look)
+    }
+
+    @Test
     fun `a widget drawn without a player shows the song the saved queue holds, paused, with its cover`() = runTest {
         // A process started for the widget (KJB was killed, the phone restarted): the saved queue's song, its cover read here.
         val reads = mutableListOf<String>()

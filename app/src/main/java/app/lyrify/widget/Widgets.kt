@@ -350,6 +350,8 @@ internal object Widgets {
         return shown.copy(state = onScreen(shown.state, alive(), saved))
     }
 
+    internal suspend fun afterStop(before: Shown, saved: WidgetState?, now: Long): Shown = before
+
     /** Long enough for Glance to take the update, short enough for the service's onDestroy on the main thread. */
     private const val STOP_WAIT_MS: Long = 1_000
 }
