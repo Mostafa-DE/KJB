@@ -592,11 +592,11 @@ class CampTest {
             jumps += ahead to positionMs
         }
 
-        /** The [nth] of its next songs of [hash] plays from its start, as a tap on its row does; the songs before it passed. */
+        /** Its next song of [hash] with [nth] more of it after it plays from its start, as a tap on its row does; the songs before it passed. */
         override fun pick(hash: String, nth: Int) {
             picks += hash to nth
             val now = at() ?: return
-            val at = now.next.withIndex().filter { it.value.hash == hash }.getOrNull(nth)?.index ?: return
+            val at = now.next.withIndex().filter { it.value.hash == hash }.asReversed().getOrNull(nth)?.index ?: return
             this.now = now.copy(song = now.next[at].song, hash = hash, positionMs = 0, next = now.next.drop(at + 1))
         }
     }
@@ -2848,7 +2848,8 @@ class CampTest {
         val kit = net["kit"]
         val seq = kit.view.state!!.seq
         assertTrue(campQueueTaps(kit.view, kit.state))
-        assertTrue(kit.camp.pick("h-bell", 1))
+        // The second Brass Bell: none of it after it.
+        assertTrue(kit.camp.pick("h-bell", 0))
         // Before the host heard it: the second Brass Bell from its start, nothing after it, and the host's seq kept.
         assertEquals(CampPlace(0, bell, "h-bell", 0, SERVER + currentTime), campPlace(kit.view.state!!, kit.camp.serverNow()!!))
         assertEquals(emptyList<CampSong>(), kit.view.state!!.next)
@@ -2856,8 +2857,8 @@ class CampTest {
         runCurrent()
         val pick = net.signals(CampSignalType.PICK).single()
         assertEquals("wren", pick.to)
-        assertEquals("h-bell" to 1, (pick.message as Message.CampSignal).let { it.hash to it.nth })
-        assertEquals(listOf("h-bell" to 1), net["wren"].player.picks)
+        assertEquals("h-bell" to 0, (pick.message as Message.CampSignal).let { it.hash to it.nth })
+        assertEquals(listOf("h-bell" to 0), net["wren"].player.picks)
         advanceTimeBy(Camp.COALESCE_MS + 50)
         runCurrent()
         assertEquals(net.states("kit").last(), kit.view.state)
@@ -2912,6 +2913,28 @@ class CampTest {
     }
 
     @Test
+    fun `a pick of the second of a song queued twice still plays that one once the first started playing before the host heard it (pk1, Grok review)`() = runTest {
+        val net = picking()
+        val host = net["wren"]
+        val kit = net["kit"]
+        // The first Brass Bell came to play on the host as Kit tapped the second; the state saying so had not reached Kit.
+        host.player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry"), CampSong(bell, "h-bell")))
+        kit.link.online = false
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 50)
+        assertEquals(listOf("h-ferry", "h-bell"), host.view.state!!.next.map { it.hash })
+        assertEquals(listOf("h-bell", "h-ferry", "h-bell"), kit.view.state!!.next.map { it.hash })
+        kit.link.online = true
+        // The second Brass Bell as Kit's queue shows it: none of it after it.
+        assertTrue(kit.camp.pick("h-bell", 0))
+        assertEquals(emptyList<CampSong>(), kit.view.state!!.next)
+        wait(1_000)
+        assertEquals(listOf("h-bell" to 0), host.player.picks)
+        assertEquals(emptyList<CampSong>(), host.player.now!!.next)
+        assertEquals(emptyList<CampSong>(), kit.view.state!!.next)
+    }
+
+    @Test
     fun `a member's pick no state confirms rolls back after 2_5 s, and one whose post is not answered at once (pk1)`() = runTest {
         val net = picking()
         val kit = net["kit"]
@@ -2928,20 +2951,24 @@ class CampTest {
         kit.link.online = false
         assertFalse(kit.camp.pick("h-ferry", 0))
         assertEquals(before, kit.view.state)
+        // Not sent, so no double tap's first: a tap again goes at once (Grok review).
+        kit.link.online = true
+        assertTrue(kit.camp.pick("h-ferry", 0))
     }
 
     @Test
     fun `a double tap on a queued song sends one pick, and a tap a second on sends again (pk1)`() = runTest {
         val net = picking()
         val kit = net["kit"]
-        assertTrue(kit.camp.pick("h-bell", 0))
+        // The first Brass Bell (one more after it); the second tap would find the other one.
+        assertTrue(kit.camp.pick("h-bell", 1))
         assertFalse("the second tap of a double tap", kit.camp.pick("h-bell", 0))
         runCurrent()
-        assertEquals(listOf("h-bell" to 0), net["wren"].player.picks)
+        assertEquals(listOf("h-bell" to 1), net["wren"].player.picks)
         wait(1_000)
         assertTrue(kit.camp.pick("h-bell", 0))
         runCurrent()
-        assertEquals(listOf("h-bell" to 0, "h-bell" to 0), net["wren"].player.picks)
+        assertEquals(listOf("h-bell" to 1, "h-bell" to 0), net["wren"].player.picks)
         assertEquals(2, net.signals(CampSignalType.PICK).size)
     }
 
@@ -2954,7 +2981,7 @@ class CampTest {
         assertEquals(CampPhase.HOSTING, kit.view.phase)
         assertFalse(kit.view.ownQueue)
         assertTrue(campQueueTaps(kit.view, kit.state))
-        assertTrue(kit.camp.pick("h-bell", 1))
+        assertTrue(kit.camp.pick("h-bell", 0))
         wait(1_000)
         val state = net.states("moss").last().rebased(kit.camp.serverNow()!!)
         assertEquals("h-bell", state.hash)
