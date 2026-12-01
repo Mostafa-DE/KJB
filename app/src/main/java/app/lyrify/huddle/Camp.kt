@@ -653,7 +653,7 @@ class Camp(
     /** Fresh clock samples under way ([resample]). */
     private var resampling: Job? = null
 
-    /** A state waiting its [COALESCE_MS] or on its way, and a change since the last one was made ([changed]). */
+    /** A state waiting its [COALESCE_MS] or on its way, and a change since the last one read the player ([changed]). */
     private var pending: Job? = null
     private var again = false
 
@@ -1209,7 +1209,7 @@ class Camp(
 
     /**
      * The host's player moved (another song, a seek, the queue changed): its state goes within [COALESCE_MS]; a change
-     * while one is on its way goes in another right after it.
+     * while one is on its way (its player still read) goes in another right after it.
      */
     suspend fun changed() {
         lock.withLock {
@@ -1219,7 +1219,8 @@ class Camp(
             pending = scope.launch {
                 do {
                     delay(COALESCE_MS)
-                    sendState()
+                    lock.withLock { again = false }
+                    sendState(change = true)
                 } while (lock.withLock { again || run { pending = null; false } })
             }
         }
@@ -1340,7 +1341,7 @@ class Camp(
                         if (v.phase == CampPhase.HOSTING) null else Triple(v.hostId!!, v.campId!!, riding.map { it.copy(self = null) })
                     }
                     if (toHost == null) {
-                        sendState(reaction = true)
+                        sendState()
                     } else {
                         val (host, campId, reactions) = toHost
                         link.post(host) { id, at -> Message.CampReact(id, at, campId, reactions) }
@@ -1616,9 +1617,10 @@ class Camp(
 
     /**
      * The host's state now to each member: from its own queue's player while it follows it, else its timeline moved on;
-     * paused for everyone, it stands. A member no longer a friend leaves the Camp.
+     * paused for everyone, it stands. A member no longer a friend leaves the Camp. Only [changed] sends a [change] of the
+     * host's; any other state (a heartbeat, a reaction's) leaves a change waiting its [COALESCE_MS] to go as itself.
      */
-    private suspend fun sendState(ended: Boolean = false, reaction: Boolean = false) {
+    private suspend fun sendState(ended: Boolean = false, change: Boolean = false) {
         // Without the player (its service stopped) the host's Camp plays on from its timeline, as while it is away.
         val player = player
         val own = player != null && _view.value.let { it.ownQueue && it.away == null }
@@ -1626,10 +1628,6 @@ class Camp(
         val self = if (own) link.huddle().self else null
         val levels = link.huddle().friends.associate { it.id to it.level }
         val (state, to, reactions) = lock.withLock {
-            // A change of the host's (not a heartbeat) asked for this state; a reaction's leaves one waiting its COALESCE_MS
-            // to go as itself.
-            val change = again && !reaction
-            if (!reaction) again = false
             val v = _view.value
             // End's state is the last: one on its way (a reaction's, a change's) never goes after it.
             if (v.phase != CampPhase.HOSTING || v.state?.ended == true) return
@@ -1785,9 +1783,9 @@ class Camp(
             }
         }
         listOfNotNull(here, rejoin).forEach { signal -> link.post(hostId!!) { id, at -> signal.copy(id = id, at = at) } }
-        // The End sends the last state; a heartbeat lists the members as they are now.
-        if (beat && !empty) sendState()
-        if (members && !beat && !empty) changed()
+        // The End sends the last state; a heartbeat, or the members' list gone out of date (no change of the host's, so a
+        // player waiting for its song's data sends the timeline), lists the members as they are now.
+        if ((beat || members) && !empty) sendState()
         if (take) takeOver()
         if (_view.value.phase == CampPhase.HOSTING) {
             lock.withLock { adds.entries.toList() }.forEach { (hash, waiting) ->
