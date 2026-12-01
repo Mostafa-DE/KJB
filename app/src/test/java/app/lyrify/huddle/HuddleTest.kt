@@ -2398,6 +2398,26 @@ class HuddleTest {
     }
 
     @Test
+    fun `a member's Camp reactions go as a Camp message, handed on as read, never kept, acknowledged or counted as seen`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val handed = ArrayList<Message>()
+        wren.plug { _, message -> handed += message }
+        val react = { id: String, at: Long -> Message.CampReact(id, at, campId, listOf(CampReaction("cmVhY3Qtb25lLTEyMzQ1Ng", "🔥", at))) }
+        assertEquals(PostAnswer.POSTED, juniper.post(wrenOnJuniper.id, make = react))
+        assertEquals(Kind.CAMP, server.kinds.values.last())
+        val acks = server.requests.count { it == "ack" }
+        val seen = wrenState.now.friends.single().seen
+        assertTrue(wren.sync())
+        assertEquals(listOf("🔥"), handed.filterIsInstance<Message.CampReact>().single().reactions.map { it.emoji })
+        assertEquals("nothing to acknowledge", acks, server.requests.count { it == "ack" })
+        assertEquals("no id kept, so a burst never pushes a card's out", seen, wrenState.now.friends.single().seen)
+        assertTrue(wren.cards().isEmpty())
+        assertEquals(0, wrenState.now.friends.single { it.id == juniperOnWren.id }.notOpenedReads)
+    }
+
+    @Test
     fun `a Camp signal is handed on once and acknowledged, and a copy the server sends again is dropped`() = runTest {
         val (wren, _) = phone("Wren")
         val (juniper, _) = phone("Juniper")
@@ -2505,9 +2525,68 @@ class HuddleTest {
         assertEquals(Messages.LEVEL, wrenState.now.level)
         juniper.sync()
         assertEquals(Messages.LEVEL, juniperState.now.friends.single().level)
+        // Juniper's answer, and Wren's to it: Wren knew of no level of Juniper's either.
+        wren.sync()
+        juniper.sync()
         val sends = server.requests.count { it == "send" }
         wren.sync()
+        juniper.sync()
         assertEquals("told once", sends, server.requests.count { it == "send" })
+    }
+
+    @Test
+    fun `a friend whose older KJB let your level go learns it once they update, and the answers stop`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, juniperState) = phone("Juniper")
+        val (juniperOnWren, _) = friends(wren, juniper)
+        // As a 4.1 phone left them: neither told its level.
+        listOf(wrenState, juniperState).forEach { phone -> phone.change { state -> state.copy(level = 1, friends = state.friends.map { it.copy(level = 1) }) } }
+        // Wren updates first and tells Juniper, whose KJB 4.1 reads the profile without the level and acknowledges it.
+        wren.sync()
+        val told = server.waiting(juniperOnWren.outBox)
+        assertEquals(1, told.size)
+        assertTrue(server.ack(mapOf(juniperOnWren.outBox to told.single().seq)))
+        // Juniper updates: their level goes to Wren, and Wren's answer tells them Wren's, as Wren knew of none newer.
+        juniper.sync()
+        wren.sync()
+        assertEquals(Messages.LEVEL, wrenState.now.friends.single().level)
+        juniper.sync()
+        assertEquals(Messages.LEVEL, juniperState.now.friends.single().level)
+        // Juniper answers that once too (Wren was at 1 on their phone); Wren knew Juniper's level by then, so nobody answers again.
+        wren.sync()
+        val sends = server.requests.count { it == "send" }
+        juniper.sync()
+        wren.sync()
+        juniper.sync()
+        assertEquals("no answer to an answer", sends, server.requests.count { it == "send" })
+    }
+
+    @Test
+    fun `a friend's profile is answered with yours when it tells a newer level than you knew, never the same or an older one`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, juniperState) = phone("Juniper")
+        friends(wren, juniper)
+        // Juniper's phone lost Wren's level (their older KJB let it go).
+        juniperState.change { it.copy(friends = it.friends.map { friend -> friend.copy(level = 1) }) }
+        assertTrue(wren.setPush(push()))
+        var sends = server.requests.count { it == "send" }
+        juniper.sync()
+        assertEquals(Messages.LEVEL, juniperState.now.friends.single().level)
+        assertEquals("a newer level is answered", sends + 1, server.requests.count { it == "send" })
+        assertEquals(Kind.PROFILE, server.kinds.values.last())
+
+        assertTrue(wren.setPush(push(2)))
+        sends = server.requests.count { it == "send" }
+        juniper.sync()
+        assertEquals("the same level is not", sends, server.requests.count { it == "send" })
+
+        // A newer KJB of Wren's that went back to this one: the newest profile wins, and it is not answered.
+        juniperState.change { it.copy(friends = it.friends.map { friend -> friend.copy(level = Messages.LEVEL + 1) }) }
+        assertTrue(wren.setPush(push(3)))
+        sends = server.requests.count { it == "send" }
+        juniper.sync()
+        assertEquals(Messages.LEVEL, juniperState.now.friends.single().level)
+        assertEquals("an older level is not", sends, server.requests.count { it == "send" })
     }
 
     @Test
@@ -2538,8 +2617,13 @@ class HuddleTest {
         wren.sync()
         juniper.sync()
         assertEquals(Messages.LYRICS_LEVEL, juniperState.now.friends.single().level)
+        // Juniper's answer, and Wren's to it: Wren had Juniper at 4.2 too.
+        wren.sync()
+        assertEquals(Messages.LYRICS_LEVEL, wrenState.now.friends.single().level)
+        juniper.sync()
         val sends = server.requests.count { it == "send" }
         wren.sync()
+        juniper.sync()
         assertEquals("told once", sends, server.requests.count { it == "send" })
     }
 

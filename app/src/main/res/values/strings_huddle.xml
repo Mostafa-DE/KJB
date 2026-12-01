@@ -470,7 +470,12 @@
     <!-- cm1: the host and the members it lets control: "Wren and Kit", "You and Kit", "Wren, Kit and you". -->
     <string name="camp_queue_with">Shared by everyone in the Camp. %1$s control it.</string>
     <string name="camp_you_in_list">you</string>
-    <string name="camp_added_by">Added by %1$s</string>
+    <!-- After a song's artist in the Camp queue: who added it, by the name Huddle shows them. -->
+    <string name="camp_added_by">added by %1$s</string>
+    <string name="camp_added_by_you">added by you</string>
+    <!-- The heart after who added a song: it is one of their favourites (TalkBack). -->
+    <string name="camp_in_favourites">In %1$s\'s Favourites</string>
+    <string name="camp_in_your_favourites">In your Favourites</string>
     <string name="camp_play_row">Play %1$s now</string>
     <string name="camp_take_out">Take %1$s out</string>
     <!-- A member's Next while only the host controls. -->
@@ -525,6 +530,15 @@
     <string name="camp_no_reach">Couldn\'t reach %1$s\'s Camp</string>
     <string name="camp_added_said">%1$s added %2$s</string>
     <string name="camp_not_sending">%1$s isn\'t sending songs</string>
+    <!-- Camp reactions (4.3, rx1): the react button over the cover in a Camp, and what TalkBack says for each of the six. -->
+    <string name="camp_react">React</string>
+    <string name="camp_react_close">Close reactions</string>
+    <string name="camp_react_love">Love</string>
+    <string name="camp_react_fire">Fire</string>
+    <string name="camp_react_laugh">Laugh</string>
+    <string name="camp_react_wow">Wow</string>
+    <string name="camp_react_clap">Clap</string>
+    <string name="camp_react_rock">Rock on</string>
     <!-- Notifications (lane A5, KJB 4.2): what friends send while KJB is not in front; huddle/HuddlePush.kt. -->
     <string name="huddle_camp_channel">Camp invites</string>
     <string name="huddle_songs_channel">Songs from friends</string>

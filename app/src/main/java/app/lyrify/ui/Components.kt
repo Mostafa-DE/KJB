@@ -61,6 +61,8 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -69,6 +71,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +104,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -343,8 +347,9 @@ fun HelpSheet(title: String, vararg text: String, action: String? = null, onActi
 /**
  * KJB's sheet: a floating card 8 dp from the edges, 32 dp corners all round, its own handle, the scrolling [content],
  * the toast slot, and a pinned [footer] (the action row stays in view). Drag, scrim, back and the window stay
- * ModalBottomSheet's. [padding] is the content's side margin; [scroll] where the content starts (the run log: its end).
- * Inside a [SheetFlow] it is only that flow's current step, in the flow's own window.
+ * ModalBottomSheet's; not [dismissible], none of them puts it away (a newer KJB's update sheet), only its buttons do.
+ * [padding] is the content's side margin; [scroll] where the content starts (the run log: its end). Inside a [SheetFlow]
+ * it is only that flow's current step, in the flow's own window.
  */
 @Composable
 fun LyrifySheet(
@@ -353,12 +358,13 @@ fun LyrifySheet(
     spacing: Dp = 16.dp,
     padding: Dp = 20.dp,
     scroll: ScrollState = rememberScrollState(),
+    dismissible: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (LocalSheetFlow.current) {
         Column { SheetBody(footer, spacing, padding, scroll, content) }
     } else {
-        SheetWindow(onDismiss) { SheetBody(footer, spacing, padding, scroll, content) }
+        SheetWindow(onDismiss, dismissible) { SheetBody(footer, spacing, padding, scroll, content) }
     }
 }
 
@@ -390,17 +396,21 @@ fun <K : Any> SheetFlow(step: K?, onDismiss: () -> Unit, content: @Composable (K
 /** Whether a LyrifySheet is a step of a [SheetFlow], drawn in the flow's window. */
 private val LocalSheetFlow = staticCompositionLocalOf { false }
 
-/** A sheet's window and card: the scrim, the card floating 8 dp from the edges with its handle, short of the status bar. */
+/**
+ * A sheet's window and card: the scrim, the card floating 8 dp from the edges with its handle, short of the status bar.
+ * Not [dismissible]: no handle, a drag lets it go back up, and back and the scrim do nothing.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SheetWindow(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     val chrome = LocalChromeColors.current
     val colors = MaterialTheme.colorScheme
     // A tall sheet stops short of the status bar.
     val top = WindowInsets.statusBars.getTop(LocalDensity.current)
+    val canHide by rememberUpdatedState(dismissible)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { canHide || it != SheetValue.Hidden }),
         shape = RectangleShape,
         containerColor = Color.Transparent,
         contentColor = colors.onSurface,
@@ -408,6 +418,7 @@ private fun SheetWindow(onDismiss: () -> Unit, content: @Composable ColumnScope.
         scrimColor = chrome.scrim,
         dragHandle = null,
         contentWindowInsets = { WindowInsets(0) },
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissible, shouldDismissOnClickOutside = dismissible),
     ) {
         SheetWindowExit()
         Column(
@@ -426,12 +437,13 @@ private fun SheetWindow(onDismiss: () -> Unit, content: @Composable ColumnScope.
                 .shadow(16.dp, SheetShape, ambientColor = chrome.shadow, spotColor = chrome.shadow)
                 .background(chrome.sheet, SheetShape),
         ) {
+            // The handle says the sheet drags away; one that can't keeps its room, empty.
             Box(
                 Modifier
                     .align(Alignment.CenterHorizontally)
                     .padding(vertical = 9.dp)
                     .size(36.dp, 4.dp)
-                    .background(colors.outline.copy(alpha = 0.5f), CircleShape),
+                    .then(if (dismissible) Modifier.testTag(SHEET_HANDLE_TAG).background(colors.outline.copy(alpha = 0.5f), CircleShape) else Modifier),
             )
             content()
         }
@@ -1060,6 +1072,9 @@ private val EMPTY_RISE = 8.dp
 
 /** A sheet's distance from the screen's sides and bottom. */
 private val SHEET_GAP = 8.dp
+
+/** A sheet's handle, the sign it can be dragged away. */
+const val SHEET_HANDLE_TAG: String = "sheet handle"
 
 /** Above this text scale, a dialog's buttons stack. */
 private const val STACK_FONT_SCALE = 1.3f

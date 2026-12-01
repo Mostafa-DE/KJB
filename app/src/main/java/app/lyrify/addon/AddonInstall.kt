@@ -329,11 +329,12 @@ internal fun PackageManager.archiveSigning(file: File): ApkSigning? {
 
 /**
  * Get AI or Get Downloads, Update, Try again: download, check, install, one at a time, in [scope]; [pinned]: this build
- * pins the add-on.
+ * pins the add-on. [onFailed] hears each try that ends failed (not the user's own no or Cancel), and each trip to the
+ * install switch that came back without it.
  * The APK is checked twice before Android sees it: the download against the pinned size and SHA-256, then the file's
  * package and signing certificate. What fails a check is deleted; a download that stops keeps its part.
  */
-class AddonInstaller(private val port: InstallPort, private val pinned: Boolean, private val scope: CoroutineScope) {
+class AddonInstaller(private val port: InstallPort, private val pinned: Boolean, private val scope: CoroutineScope, private val onFailed: () -> Unit = {}) {
     private val _state = MutableStateFlow<InstallState>(InstallState.Idle)
     val state: StateFlow<InstallState> = _state.asStateFlow()
 
@@ -354,14 +355,27 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
         work = scope.launch { run() }
     }
 
+    /** The user is on the way to the phone's install switch from this install ([toSwitch]), and not back yet. */
+    @Volatile
+    private var atSwitch = false
+
+    /** Off to the phone's install switch: coming back without it on ([resume]) is a failed try ([onFailed]). */
+    fun toSwitch() {
+        atSwitch = true
+    }
+
     /** Back from the phone's settings: goes on to the install once KJB may install apps. */
     fun resume() {
-        if (state.value == InstallState.NeedsPermission && port.canInstall()) start()
+        val back = atSwitch
+        atSwitch = false
+        if (state.value != InstallState.NeedsPermission) return
+        if (port.canInstall()) start() else if (back) onFailed()
     }
 
     /** Cancel: stops the download (what it got stays) or abandons the install; back to the start. */
     @Synchronized
     fun cancel() {
+        atSwitch = false
         work?.cancel()
         work = null
         _state.value = InstallState.Idle
@@ -369,7 +383,7 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
 
     private suspend fun run() {
         try {
-            _state.value = next()
+            _state.value = next().also { if (it is InstallState.Failed) onFailed() }
         } catch (e: CancellationException) {
             _state.value = InstallState.Idle
             throw e

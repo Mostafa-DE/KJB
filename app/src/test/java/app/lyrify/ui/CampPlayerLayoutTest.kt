@@ -63,6 +63,10 @@ import androidx.compose.ui.unit.dp
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.test.assertHasClickAction
+import app.lyrify.huddle.CampReaction
 import app.lyrify.huddle.CampMember
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampJoin
@@ -72,6 +76,7 @@ import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Message
+import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.SongRef
@@ -769,6 +774,74 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun reactionsFloatTheNewest12OverTheCoverNeverOverAButtonStillWithAnimationsRemovedTheSixAre48DpAndTapsReachTheCover() {
+        // Grok's review of rx1: the 13th at once was dropped, not the oldest; the six were 44 dp, narrower at 360 dp. The lead
+        // on its render: bubbles rose through the open six and hid one; none may cover a button.
+        var reduced by mutableStateOf(false)
+        var flips = 0
+        val camp = HuddleGraph.camp(compose.activity)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Shell(1f) {
+                CompositionLocalProvider(LocalReducedMotion provides reduced) {
+                    // The cover on a 360 dp phone: the player's 24 dp each side.
+                    Box(Modifier.size(312.dp).testTag(CAMP)) {
+                        Box(Modifier.fillMaxSize().clickable { flips++ })
+                        CampReactions(hosting, Modifier.matchParentSize())
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        fun react(n: Int) {
+            camp.putReaction(CampReaction("cmVhY3Qtb25lLTEyMzQ1N${'A' + n}", Messages.CAMP_REACTIONS[n % 6], 0))
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeByFrame()
+        }
+        fun bubbles() = compose.onAllNodesWithTag(CAMP_REACTION_TAG, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+        fun button(words: Int) = compose.onNodeWithContentDescription(compose.activity.getString(words)).fetchSemanticsNode().boundsInRoot
+        // Every tenth of a second for [ms], no bubble over one of [buttons].
+        fun clear(ms: Int, buttons: List<Int>) = repeat(ms / 100) {
+            compose.mainClock.advanceTimeBy(100)
+            val over = bubbles().filter { bubble -> buttons.any { button(it).overlaps(bubble) } }
+            assertTrue("bubbles $over over the buttons at ${it * 100} ms", over.isEmpty())
+        }
+        repeat(12) { react(it) }
+        clear(1_000, listOf(R.string.camp_react))
+        assertEquals(12, bubbles().size)
+        react(12)
+        assertEquals(12, bubbles().size)
+        val low = bubbles().maxOf { it.bottom }
+        val react = button(R.string.camp_react)
+        assertTrue("the newest, just set off above React: its bottom at $low, React's top at ${react.top}", low > react.top - with(compose.density) { 24.dp.toPx() })
+        compose.mainClock.advanceTimeBy(3_000)
+        assertTrue(bubbles().isEmpty())
+        // With animations removed: one shows a moment where it starts, without moving.
+        reduced = true
+        compose.mainClock.advanceTimeByFrame()
+        react(13)
+        val start = bubbles().single()
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals(start.topLeft, bubbles().single().topLeft)
+        compose.mainClock.advanceTimeBy(1_000)
+        assertTrue(bubbles().isEmpty())
+        // React opens the six, each 48 dp to touch across the cover, and a tap beside them reaches the cover.
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react)).performClick()
+        compose.mainClock.advanceTimeByFrame()
+        for (words in listOf(R.string.camp_react_love, R.string.camp_react_fire, R.string.camp_react_laugh, R.string.camp_react_wow, R.string.camp_react_clap, R.string.camp_react_rock)) {
+            val button = compose.onNodeWithContentDescription(compose.activity.getString(words)).assertHasClickAction().getBoundsInRoot()
+            assertTrue("$words: ${button.right - button.left} by ${button.bottom - button.top}", button.right - button.left >= 48.dp && button.bottom - button.top >= 48.dp)
+        }
+        reduced = false
+        compose.mainClock.advanceTimeByFrame()
+        repeat(12) { react(14 + it) }
+        clear(2_500, listOf(R.string.camp_react_close, R.string.camp_react_love, R.string.camp_react_fire, R.string.camp_react_laugh, R.string.camp_react_wow, R.string.camp_react_clap, R.string.camp_react_rock))
+        compose.onNodeWithTag(CAMP).performTouchInput { click(center) }
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(1, flips)
+    }
+
+    @Test
     fun theCampRowIsIconsOnlyEachAsLargeAndAsHighAsThePlayersSecondRow() {
         // A song no other test makes a favourite: the app's favourites outlive a test.
         val ui = ui("/storage/emulated/0/Music/Made up/Juniper Glass.mp3")
@@ -963,6 +1036,35 @@ class CampPlayerLayoutTest {
         camp(CampView())
         streaming(emptyMap())
         book(emptyList())
+    }
+
+    @Test
+    fun theCampQueueSaysWhoAddedEachSongAfterItsArtistOnOneLineWithAHeartForTheirFavourites() {
+        // v4.3 qi1, the owner on 4.2: "add info about the song from whom and is in favourite for this person".
+        val long = CardSong("Harbour Bells", "The Made-up Saltmarsh Choir and Orchestra of Very Long Names", null, 233_000)
+        val rows = listOf(
+            CampQueueRow(lantern, null, now = true, local = null, you = true, favourite = true),
+            CampQueueRow(long, "Juniper", now = false, local = null, favourite = true),
+            CampQueueRow(CardSong("Copper Sky", "Kestrel", null, 187_000), "Bramwick", now = false, local = null),
+            CampQueueRow(CardSong("Tide Bell", "Rook Ellery", null, 190_000), null, now = false, local = null),
+        )
+        compose.setContent {
+            Shell(1.5f) {
+                CampQueueSheet(rows, "", onAdd = null, onPlay = null, onOut = null, onMove = null, reorder = null, handle = { _, _, _ -> }, onDismiss = {})
+            }
+        }
+        compose.onNodeWithText("· " + compose.activity.getString(R.string.camp_added_by_you), useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_in_your_favourites), useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("· " + compose.activity.getString(R.string.camp_added_by, "Bramwick"), useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_in_favourites, "Bramwick"), useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("Rook Ellery", useUnmergedTree = true).assertExists()
+        // A long artist is cut on its one line, never who added it, and the heart after them stays in sight (360 dp, font 1.5).
+        fun layout(words: String) = mutableListOf<TextLayoutResult>().also { compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
+        assertEquals(1, layout(long.artist!!).lineCount)
+        assertTrue(layout(long.artist!!).isLineEllipsized(0))
+        assertFalse(layout("· " + compose.activity.getString(R.string.camp_added_by, "Juniper")).isLineEllipsized(0))
+        val heart = compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_in_favourites, "Juniper"), useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("the heart is ${heart.right - heart.left} wide, to ${heart.right}", heart.right - heart.left > 0.dp && heart.right <= 360.dp)
     }
 
     private fun queuePane() = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, compose.activity.getString(R.string.queue_title)))
