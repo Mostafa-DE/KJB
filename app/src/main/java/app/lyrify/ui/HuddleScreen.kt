@@ -191,13 +191,16 @@ fun friendsNow(state: HuddleState, now: Long): List<FriendNow> {
  * those never seen playing; ties A to Z by the name you see, then by id. A face or card moves only when someone starts or
  * stops playing (hv2: none moves as nows come).
  */
-fun faceOrder(state: HuddleState, friends: List<FriendNow>): List<FriendNow> = friends.sortedWith(
-    compareByDescending<FriendNow> { it.playing }
-        .thenBy { if (it.playing) state.playingSince[it.friend.id] ?: Long.MAX_VALUE else 0L }
-        .thenByDescending { friend -> if (friend.playing) 0L else friend.friend.lastPlayed ?: state.plays.firstOrNull { it.friend == friend.friend.id }?.at ?: Long.MIN_VALUE }
-        .thenBy(Collator.getInstance()) { it.friend.shownName }
-        .thenBy { it.friend.id },
-)
+fun faceOrder(state: HuddleState, friends: List<FriendNow>): List<FriendNow> {
+    val latestPlay = state.plays.groupBy { it.friend }.mapValues { (_, plays) -> plays.maxOf { it.at } }
+    return friends.sortedWith(
+        compareByDescending<FriendNow> { it.playing }
+            .thenBy { if (it.playing) state.playingSince[it.friend.id] ?: Long.MAX_VALUE else 0L }
+            .thenByDescending { if (it.playing) 0L else it.friend.lastPlayed ?: latestPlay[it.friend.id] ?: Long.MIN_VALUE }
+            .thenBy(Collator.getInstance()) { it.friend.shownName }
+            .thenBy { it.friend.id },
+    )
+}
 
 /** A friend playing now what you play: the same song, or another of the same artist ([sameSong] false). */
 data class FriendOn(val friend: FriendNow, val sameSong: Boolean)

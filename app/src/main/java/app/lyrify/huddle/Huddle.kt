@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -1094,9 +1095,12 @@ class Huddle(
             // Friends who went as one you had already (twinless): neither a friend nor a past friend.
             var twins = emptyList<Friend>()
             // When each friend last played, with this read's nows: as their KJB says (4.3, as told), else when one plays, as
-            // the server got it. Kept in memory ([played]) and written once they stop: a stop, a pause, or a now let go.
-            val lastPlayed = played.value + read.mapNotNull { (id, message) ->
-                (message as? Message.Now)?.let { told -> (told.lastPlayed ?: minOf(told.at, now).takeIf { told.state == NowState.PLAYING })?.let { id to it } }
+            // the server got it. Kept in memory ([played]) at once, before any write, so a cancel never leaves memory older
+            // than huddle.json (Grok review 4); written once they stop: a stop, a pause, or a now let go.
+            val lastPlayed = played.updateAndGet { held ->
+                held + read.mapNotNull { (id, message) ->
+                    (message as? Message.Now)?.let { told -> (told.lastPlayed ?: minOf(told.at, now).takeIf { told.state == NowState.PLAYING })?.let { id to it } }
+                }
             }
             val newest = live.value + read.mapNotNull { (id, message) -> (message as? Message.Now)?.let { id to it } }
             val written = storage.change { state ->
@@ -1117,7 +1121,7 @@ class Huddle(
             // A friend's now shows live, in memory only; one who left (a goodbye in this read, or removed meanwhile) goes.
             // Only a song's first now brings its cover: the next ones keep the one held for the same song.
             val here = now().friends.mapTo(HashSet()) { it.id }
-            played.value = lastPlayed.filterKeys { it in here }
+            played.update { held -> held.filterKeys { it in here } }
             // A friend whose now plays began playing when their KJB says (4.3), as told: a clock ahead cut to this phone's
             // would move them at each now; else now, unless the one held played still (a new song, a heartbeat). The server
             // keeps only their newest now, so one each. Before [live], so nobody shows playing without it.
