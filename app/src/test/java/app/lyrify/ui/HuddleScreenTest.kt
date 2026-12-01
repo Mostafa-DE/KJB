@@ -817,4 +817,19 @@ class HuddleScreenTest {
         // The cards look again once an answer is kept. Changed on purpose (fx8): with Huddle's saved song files too.
         assertTrue(File("src/main/java/app/lyrify/huddle/Cards.kt").readText().contains("build(songs, links.first, links.second, saved)"))
     }
+
+    @Test
+    fun `What leaves your phone and the server's own list name what 4_3 adds, as the release notes do`() {
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        val privacy = Regex("""<string name="huddle_privacy">(.*?)</string>""", RegexOption.DOT_MATCHES_ALL).find(strings)!!.groupValues[1]
+        for (said in listOf("In a Camp", "reactions", "still there", "An open Camp", "synced lyrics", "fingerprint")) {
+            assertTrue(said, privacy.contains(said))
+        }
+        val api = File("../huddle-server/API.md").readText()
+        val sees = api.substring(api.indexOf("## What the server can see"))
+        for (said in listOf("reactions", "`HERE`", "picks", "join answers", "lyrics", "open Camp")) {
+            assertTrue(said, sees.contains(said))
+        }
+        assertTrue((privacy + sees).none { it == '\u2014' })
+    }
 }
