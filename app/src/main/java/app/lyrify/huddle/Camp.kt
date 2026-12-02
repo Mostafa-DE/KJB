@@ -562,7 +562,8 @@ class CampFollower(private val ticks: () -> Long) {
                     return CampStep(next = next, done = done)
                 }
                 sought(CampSeek.IN_SONG)
-                return CampStep(seekTo = aim + leadMs(CampSeek.IN_SONG) + leadMs(CampSeek.START), next = next, done = done)
+                // Never before the song's start, as the dip above (council round 5, Grok P3).
+                return CampStep(seekTo = (aim + leadMs(CampSeek.IN_SONG) + leadMs(CampSeek.START)).coerceAtLeast(0), next = next, done = done)
             }
         }
         // A song's end (cs1 item 1): no song starts by itself. The player at its song's end with the timeline still in it
@@ -631,7 +632,8 @@ class CampFollower(private val ticks: () -> Long) {
             putOnAt = now
             val over = fillingFor != null && (at.playing || at.buffering)
             fillingFor = null
-            return CampStep(play = copy, seekTo = aim + leadMs(kind), next = next, done = done, crossfade = over)
+            // Never before the song's start: a start too near to hold for leaves the aim before it (council round 5, Grok P3).
+            return CampStep(play = copy, seekTo = (aim + leadMs(kind)).coerceAtLeast(0), next = next, done = done, crossfade = over)
         }
         fillingFor = null
         // Held by the phone (a call, a navigation prompt): its place stands, and no seek helps; the call is no seek's time.
@@ -686,7 +688,7 @@ class CampFollower(private val ticks: () -> Long) {
         // A dip ([campDip]): the seek goes once the music faded out, that much further on.
         sought(kind, dip = true)
         checking = true
-        return CampStep(seekTo = drift.seekTo + DIP_OUT_MS, speed = drift.speed, next = next, done = done, dip = true)
+        return CampStep(seekTo = (drift.seekTo + DIP_OUT_MS).coerceAtLeast(0), speed = drift.speed, next = next, done = done, dip = true)
     }
 
     /**
