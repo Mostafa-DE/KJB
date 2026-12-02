@@ -497,24 +497,39 @@ class CampSimTest {
                 engine.setPlayWhenReady(true)
             }
 
-            fun userPause() = engine.setPlayWhenReady(false)
+            // The user's intents (design-v10 5.3, tl0): every scenario drives a phone, its host above all, only through these,
+            // never through its player. Today each is what the session or the queue screen does with the player; the Timeline
+            // lanes turn them into the Camp's commands here, and the scenarios stay as they are.
 
-            fun userPlay() = engine.setPlayWhenReady(true)
+            /** The user's Pause (the player's button, the notification's, a headset's). */
+            fun pause() = engine.setPlayWhenReady(false)
+
+            /** The user's Play. */
+            fun play() = engine.setPlayWhenReady(true)
 
             /** The user's Next: the session's seek to the next song from its start. */
-            fun userNext() = engine.seek(engine.index + 1, 0)
+            fun tapNext() = engine.seek(engine.index + 1, 0)
 
-            /** The user's tap on the song at [index] of the queue playing: the session's seek to it, from its start. */
-            fun userPick(index: Int) = engine.seek(index, 0)
+            /** The user's tap on the row at [index] of the queue playing: the session's seek to its song, from its start. */
+            fun pick(index: Int) = engine.seek(index, 0)
+
+            /** The user plays the podcast's episode in the queue playing (no song of the Camp's): a tap on its row. */
+            fun playPodcast() = pick(core.book.value.current!!.items.indexOfFirst { it.song == talkTune.ref })
+
+            /** The user's Shuffle: the queue playing shuffled after the song playing, as the session's shuffle mode does. */
+            fun shuffle() = core.change { it.toggleShuffle(random) }
+
+            /** The user's Play next of [songs] on the queue playing. */
+            fun playNext(songs: List<SongRef>) = core.edit { book -> book.playNext(songs, OWN, now)?.let { it.book to Unit } }
 
             /** The user takes the song at [index] out of the queue playing. */
-            fun takeOut(index: Int) {
+            fun remove(index: Int) {
                 val queue = core.book.value.current ?: return
                 core.change { it.removeUids(queue.id, setOf(queue.items[index].uid)) }
             }
 
             /** The user drags the song at [from] of the queue playing to [to] (the song playing stays current). */
-            fun userMove(from: Int, to: Int) {
+            fun move(from: Int, to: Int) {
                 val queue = core.book.value.current ?: return
                 core.change { it.move(queue.id, from, to) }
             }
@@ -592,10 +607,10 @@ class CampSimTest {
                     when (action) {
                         CampAction.PLAY -> {
                             turns?.let { campResume(engine, it, camp.view.value) { ++moveCount } }
-                            userPlay()
+                            play()
                         }
-                        CampAction.PAUSE -> userPause()
-                        CampAction.NEXT -> userNext()
+                        CampAction.PAUSE -> pause()
+                        CampAction.NEXT -> tapNext()
                         CampAction.PREVIOUS -> engine.seek(engine.index, 0)
                         CampAction.SEEK -> positionMs?.let { engine.seek(engine.index, it) }
                     }
@@ -604,12 +619,12 @@ class CampSimTest {
 
             override fun playNext(songs: List<SongRef>, play: Boolean) {
                 scope.backgroundScope.launch {
-                    core.edit { book -> book.playNext(songs, OWN, now)?.let { it.book to Unit } }
+                    playNext(songs)
                     if (!play || engine.playWhenReady) return@launch
                     val first = songs.firstOrNull { tuneAt(it.path) != null } ?: return@launch
                     core.switch { book -> book.current?.let { queue -> queue.items.indexOfFirst { it.song.path == first.path }.takeIf { it >= 0 }?.let { book.jump(queue.id, it, now) } } }
                     turns?.let { campResume(engine, it, camp.view.value) { ++moveCount } }
-                    userPlay()
+                    play()
                 }
             }
 
@@ -629,7 +644,7 @@ class CampSimTest {
                     val queue = core.book.value.current ?: return@launch
                     val uid = CampPart.picked(queue, { path -> tuneAt(path)?.song }, { song -> tuneAt(song.path)?.hash }, hash, nth) ?: return@launch
                     core.switch { book -> book.jump(queue.id, queue.items.indexOfFirst { it.uid == uid }, now) }
-                    userPlay()
+                    play()
                 }
             }
         }
@@ -961,7 +976,7 @@ class CampSimTest {
         sim.run(5_000)
         assertEquals(StepOut.PAUSED, kit.camp.view.value.away)
         val back = sim.now
-        kit.userPlay()
+        kit.play()
         sim.run(15_000)
         assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
         assertTrue(offMs(kit, wren, back + 5_000, back + 15_000) <= IN_STEP_MS)
@@ -982,7 +997,7 @@ class CampSimTest {
         sim.run(60_000)
         val next = sim.now
         beforeNext(sim)
-        sim["wren"].userNext()
+        sim["wren"].tapNext()
         sim.run(30_000)
         sim.story(next - 500, next + 4_000, "slow network, host's Next")
         return Triple(sim, from, next)
@@ -1056,7 +1071,7 @@ class CampSimTest {
         sim.run(5_000)
         val next = sim.now
         sim["wren"].failStates["kit"] = 1
-        sim["wren"].userNext()
+        sim["wren"].tapNext()
         sim.run(20_000)
         sim.story(next - 500, next + 4_000, "host's Next, its state to kit got no answer")
         assertTrue("kit on the old song after the Next: ${staleMs(sim["kit"], sim["wren"], next, next + 20_000)} ms", staleMs(sim["kit"], sim["wren"], next, next + 20_000) <= SLOW_NEXT_MS)
@@ -1095,7 +1110,7 @@ class CampSimTest {
         sim.run(5_000)
         val next = sim.now
         before(sim)
-        sim["wren"].userNext()
+        sim["wren"].tapNext()
         sim.run(10_000)
         sim.story(next - 500, next + 4_000, "host's Next, delayed on the host")
         return sim to sim.phones.values.associate { phone -> phone.name to phone.span(next, next + 10_000).first { it.hash == "h-bell" } }
@@ -1147,7 +1162,7 @@ class CampSimTest {
         sim.run(6_000)
         assertEquals(CampPhase.LISTENING, sim["auk"].camp.view.value.phase)
         val next = sim.now
-        sim["wren"].userNext()
+        sim["wren"].tapNext()
         sim.run(10_000)
         sim.story(next - 500, next + 4_000, "auk joined 6 s before the host's Next")
         val starts = sim.phones.values.associate { phone -> phone.name to phone.span(next, next + 10_000).first { it.hash == "h-bell" } }
@@ -1179,7 +1194,7 @@ class CampSimTest {
         val kit = sim["kit"]
         sim.run(5_000)
         val tap = sim.now
-        sim["wren"].userNext()
+        sim["wren"].tapNext()
         while (kit.steps.lastOrNull()?.second?.hold != true && sim.now < tap + 3_000) sim.run(TICK_MS)
         val start = kit.sentHere.last { it.state.startMs != null }.state.startMs!! - SERVER
         // Held for its start: its main thread then busy till 300 ms past it.
@@ -1264,7 +1279,7 @@ class CampSimTest {
         val wren = sim["wren"]
         sim.run(3_000)
         val tap = sim.now
-        wren.userNext()
+        wren.playPodcast()
         sim.run(5_000)
         sim.story(tap - 500, tap + 3_000, "the host taps a podcast")
         val first = wren.span(tap, tap + 5_000).firstOrNull { it.hash == "h-talk" }
@@ -1281,7 +1296,7 @@ class CampSimTest {
         wren.unreadable += "h-bell"
         sim.run(3_000)
         val tap = sim.now
-        wren.userNext()
+        wren.tapNext()
         sim.run(5_000)
         sim.story(tap - 500, tap + 3_000, "the host taps a song it cannot read")
         val first = wren.span(tap, tap + 5_000).firstOrNull { it.hash == "h-bell" }
@@ -1302,7 +1317,7 @@ class CampSimTest {
             assertTrue("$name in step with the host's speaker: ${offMs(sim[name], wren, sim.now - 3_000, sim.now)} ms", offMs(sim[name], wren, sim.now - 3_000, sim.now) <= IN_STEP_MS)
         }
         val next = sim.now
-        wren.userNext()
+        wren.tapNext()
         sim.run(10_000)
         sim.story(next - 500, next + 3_000, "a late speaker's host taps Next")
         val starts = sim.phones.values.associate { phone -> phone.name to phone.span(next, next + 10_000).first { it.hash == "h-bell" } }
@@ -1321,12 +1336,12 @@ class CampSimTest {
         val wren = sim["wren"]
         val kit = sim["kit"]
         sim.run(3_000)
-        wren.userPause()
+        wren.pause()
         sim.run(10_000)
         assertEquals(StepOut.PAUSED, wren.camp.view.value.away)
         val back = sim.now
         val before = kit.at(back - TICK_MS)!!
-        wren.userPlay()
+        wren.play()
         sim.run(10_000)
         sim.story(back - 500, back + 3_000, "the host's Play after its own Pause")
         val after = kit.at(sim.now - TICK_MS)!!
@@ -1345,13 +1360,13 @@ class CampSimTest {
         val sim = camp(listOf(ferryTune, bellTune, tinTune), startMs = 30_000)
         val wren = sim["wren"]
         sim.run(3_000)
-        wren.userPause()
+        wren.pause()
         sim.run(5_000)
         assertEquals(StepOut.PAUSED, wren.camp.view.value.away)
-        wren.userPick(2)
+        wren.pick(2)
         sim.run(2_000)
         val back = sim.now
-        wren.userPlay()
+        wren.play()
         sim.run(10_000)
         sim.story(back - 500, back + 4_000, "the host taps another song while paused, then plays")
         val firsts = sim.firsts("h-tin", back)
@@ -1373,13 +1388,13 @@ class CampSimTest {
         val wren = sim["wren"]
         val kit = sim["kit"]
         sim.run(2_000)
-        wren.userPause()
+        wren.pause()
         sim.run(15_000)
         assertEquals(StepOut.PAUSED, wren.camp.view.value.away)
         assertEquals("the Camp moved on", "h-bell", kit.at(sim.now - TICK_MS)?.hash)
         val back = sim.now
         val before = kit.at(back - TICK_MS)!!
-        wren.userPlay()
+        wren.play()
         sim.run(10_000)
         sim.story(back - 500, back + 4_000, "the host's Play after the Camp moved on a song")
         // Today's values, pre-existing (Opus round 5 P3 F4, not needed for a 9; lead ruling, fx7): the ferry's place at the
@@ -1405,7 +1420,7 @@ class CampSimTest {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000, loads = SLOW_HOST)
         sim.run(3_000)
         val tap = sim.now
-        sim["wren"].userNext()
+        sim["wren"].tapNext()
         sim.run(10_000)
         sim.story(tap - 500, tap + 3_000, "a host slow to load taps Next")
         sim.assertTogether("h-bell", tap, first = true)
@@ -1425,7 +1440,7 @@ class CampSimTest {
             sim.run(5_000)
         }
         val tap = sim.now
-        wren.userNext()
+        wren.tapNext()
         sim.run(10_000)
         sim.story(tap - 500, tap + 3_000, "a host slow to load taps Next after two Resumes for everyone")
         sim.assertTogether("h-bell", tap)
@@ -1442,12 +1457,12 @@ class CampSimTest {
         val wren = sim["wren"]
         sim.run(3_000)
         repeat(2) {
-            wren.userNext()
+            wren.tapNext()
             sim.run(8_000)
         }
         wren.loadMs = 400
         val tap = sim.now
-        wren.userNext()
+        wren.tapNext()
         sim.run(10_000)
         sim.story(tap - 500, tap + 3_000, "a host whose load is slower than the two before taps Next")
         sim.assertHostLoadsLate("h-tin", tap)
@@ -1460,16 +1475,16 @@ class CampSimTest {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune, tinTune), startMs = 30_000, loads = SLOW_HOST)
         val wren = sim["wren"]
         sim.run(3_000)
-        wren.userNext()
+        wren.tapNext()
         sim.run(8_000)
         wren.loadMs = 150
         repeat(3) {
-            if (it < 2) wren.userNext() else wren.userPick(0)
+            if (it < 2) wren.tapNext() else wren.pick(0)
             sim.run(8_000)
         }
         wren.loadMs = SLOW_HOST.getValue("wren")
         val tap = sim.now
-        wren.userPick(1)
+        wren.pick(1)
         sim.run(10_000)
         sim.story(tap - 500, tap + 3_000, "a host whose quick loads lowered its time to be ready makes a cold load")
         sim.assertHostLoadsLate("h-bell", tap)
@@ -1483,10 +1498,10 @@ class CampSimTest {
         val wren = sim["wren"]
         wren.warmNextMs = 20
         sim.run(3_000)
-        wren.userNext()
+        wren.tapNext()
         sim.run(8_000)
         val tap = sim.now
-        wren.userPick(3)
+        wren.pick(3)
         sim.run(10_000)
         sim.story(tap - 500, tap + 3_000, "a host's cold tap after a warm Next")
         sim.assertTogether("h-tin", tap)
@@ -1523,15 +1538,15 @@ class CampSimTest {
         val sim = camp(listOf(ferryTune, bellTune, tinTune), startMs = 215_000)
         val wren = sim["wren"]
         sim.run(2_000)
-        wren.userPause()
+        wren.pause()
         sim.run(15_000)
         assertEquals(StepOut.PAUSED, wren.camp.view.value.away)
         assertEquals("the Camp moved on", "h-bell", sim["kit"].at(sim.now - TICK_MS)?.hash)
-        wren.playNext(listOf(lanternTune.ref), play = false)
+        wren.playNext(listOf(lanternTune.ref))
         sim.run(1_000)
         val back = sim.now
         val before = sim["kit"].at(back - TICK_MS)!!
-        wren.userPlay()
+        wren.play()
         sim.run(10_000)
         sim.story(back - 500, back + 4_000, "the host puts a song next while paused, then plays")
         sim.assertBackLive("h-bell", back, before, UNTIMED_PUT_ON_MS)
@@ -1548,15 +1563,15 @@ class CampSimTest {
         val sim = camp(listOf(ferryTune, bellTune, tinTune), startMs = 215_000)
         val wren = sim["wren"]
         sim.run(2_000)
-        wren.userPause()
+        wren.pause()
         sim.run(15_000)
         assertEquals(StepOut.PAUSED, wren.camp.view.value.away)
         assertEquals("the Camp moved on", "h-bell", sim["kit"].at(sim.now - TICK_MS)?.hash)
-        wren.userMove(1, 0)
+        wren.move(1, 0)
         sim.run(1_000)
         val back = sim.now
         val before = sim["kit"].at(back - TICK_MS)!!
-        wren.userPlay()
+        wren.play()
         sim.run(10_000)
         sim.story(back - 500, back + 4_000, "the host drags the Camp's song above the paused one, then plays")
         sim.assertBackLive("h-bell", back, before, UNTIMED_PUT_ON_MS)
@@ -1570,13 +1585,13 @@ class CampSimTest {
         val sim = camp(listOf(ferryTune, bellTune, tinTune), startMs = 220_000)
         val wren = sim["wren"]
         while (wren.heard.last().hash != "h-bell") sim.run(TICK_MS)
-        wren.userPause()
+        wren.pause()
         sim.run(10_000)
         assertEquals(StepOut.PAUSED, wren.camp.view.value.away)
         val back = sim.now
         val before = sim["kit"].at(back - TICK_MS)!!
         assertEquals("the Camp on the bell", "h-bell", before.hash)
-        wren.userPlay()
+        wren.play()
         sim.run(10_000)
         sim.story(back - 500, back + 4_000, "the host's player went on to the bell just before its Pause, then plays")
         sim.assertBackLive("h-bell", back, before, IN_STEP_MS)
@@ -1645,7 +1660,7 @@ class CampSimTest {
     private fun Sim.assertSecondStart(hash: String): Map<String, Heard?> {
         run(5_000)
         val tap = now
-        this["wren"].userPick(0)
+        this["wren"].pick(0)
         run(10_000)
         story(tap - 500, tap + 3_000, "the host's second start")
         val names = phones.filterValues { it.camp.view.value.phase in setOf(CampPhase.LISTENING, CampPhase.HOSTING) }.keys
@@ -1684,7 +1699,7 @@ class CampSimTest {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
         sim.run(3_000)
         val tap = sim.now
-        sim["wren"].userNext()
+        sim["wren"].tapNext()
         sim.run(10_000)
         sim.assertTogether("h-bell", tap, first = true)
         assertTrue("scheduled, never at once: ${sim.firsts("h-bell", tap)}", sim.firsts("h-bell", tap).getValue("wren")!!.atMs - tap >= 500)
@@ -1699,11 +1714,11 @@ class CampSimTest {
         val sim = camp(listOf(lanternTune, talkTune, bellTune), startMs = 30_000)
         val wren = sim["wren"]
         sim.run(3_000)
-        wren.userNext()
+        wren.playPodcast()
         sim.run(5_000)
         assertEquals("the podcast plays on the host", "h-talk", wren.at(sim.now - TICK_MS)?.hash)
         val tap = sim.now
-        wren.userNext()
+        wren.tapNext()
         sim.run(10_000)
         sim.story(tap - 500, tap + 3_000, "the host back to its music after a podcast")
         sim.assertTogether("h-bell", tap, first = true)
@@ -1727,9 +1742,9 @@ class CampSimTest {
         wren.hashMs = 1_000
         sim.run(3_000)
         val tap = sim.now
-        wren.userNext()
+        wren.tapNext()
         sim.run(400)
-        wren.userPick(2)
+        wren.pick(2)
         sim.run(10_000)
         sim.story(tap - 500, tap + 4_000, "a second tap while the first one is read")
         assertTrue("no phone plays the first tap's song", !sim.anyPlayed("h-bell", tap, tap + 10_000))
@@ -1744,9 +1759,9 @@ class CampSimTest {
         wren.hashMs = 1_000
         sim.run(3_000)
         val tap = sim.now
-        wren.userPick(2)
+        wren.pick(2)
         sim.run(400)
-        wren.takeOut(2)
+        wren.remove(2)
         sim.run(10_000)
         sim.story(tap - 500, tap + 4_000, "the tapped song removed while it is read")
         assertTrue("no phone plays the song removed", !sim.anyPlayed("h-ferry", tap, tap + 10_000))
@@ -1777,7 +1792,7 @@ class CampSimTest {
         assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
         assertTrue("kit in the new Camp: ${wren.camp.view.value.state?.members}", wren.camp.view.value.state!!.members.any { it.name == "kit" })
         val tap = sim.now
-        wren.userNext()
+        wren.tapNext()
         sim.run(10_000)
         val firsts = sim.firsts("h-bell", tap)
         assertWithHost(mapOf("wren" to firsts.getValue("wren")!!, "kit" to firsts.getValue("kit")!!), first = true)
@@ -1790,7 +1805,7 @@ class CampSimTest {
         val wren = sim["wren"]
         sim.run(3_000)
         val tap = sim.now
-        wren.userNext()
+        wren.tapNext()
         sim.run(200)
         // The host's Play (a member's under Everyone controls, or the notification's) while the Next waits.
         backgroundScope.launch { wren.camp.control(CampAction.PLAY) }
@@ -1807,7 +1822,7 @@ class CampSimTest {
         backgroundScope.launch { wren.camp.changed(player = false) }
         sim.run(1_000)
         val tap = sim.now
-        wren.userNext()
+        wren.tapNext()
         sim.run(10_000)
         sim.assertTogether("h-bell", tap, first = true)
         sim.assertSecondStart("h-lantern")
@@ -1827,7 +1842,7 @@ class CampSimTest {
         // Kit's next HERE tells its lead.
         sim.run(32_000)
         val tap = sim.now
-        wren.userNext()
+        wren.tapNext()
         sim.run(10_000)
         sim.assertTogether("h-bell", tap, first = true)
         val first = sim.firsts("h-bell", tap).getValue("wren")!!.atMs
@@ -1841,9 +1856,9 @@ class CampSimTest {
         val wren = sim["wren"]
         sim.run(3_000)
         val tap = sim.now
-        wren.userPick(2)
+        wren.pick(2)
         sim.run(300)
-        wren.takeOut(2)
+        wren.remove(2)
         sim.run(10_000)
         sim.story(tap - 500, tap + 4_000, "the tapped song removed during the wait")
         assertTrue("no phone plays the song after the one playing", !sim.anyPlayed("h-bell", tap, tap + 10_000))
@@ -1859,9 +1874,9 @@ class CampSimTest {
         val wren = sim["wren"]
         sim.run(3_000)
         val tap = sim.now
-        wren.userPick(2)
+        wren.pick(2)
         sim.run(300)
-        wren.takeOut(2)
+        wren.remove(2)
         sim.run(10_000)
         sim.story(tap - 500, tap + 4_000, "the tapped song removed during the wait, the song after it together")
         sim.assertTogether("h-tin", tap, first = true)
@@ -1873,9 +1888,9 @@ class CampSimTest {
         val wren = sim["wren"]
         sim.run(3_000)
         val tap = sim.now
-        wren.userPick(2)
+        wren.pick(2)
         sim.run(300)
-        wren.takeOut(2)
+        wren.remove(2)
         sim.run(8_000)
         sim.story(tap - 500, tap + 4_000, "the tapped last song removed during the wait")
         assertTrue("no phone plays another song", !sim.anyPlayed("h-bell", tap, tap + 8_000) && !sim.anyPlayed("h-ferry", tap, tap + 8_000))
@@ -1894,9 +1909,9 @@ class CampSimTest {
         wren.bridgeLagMs = 1_000
         sim.run(3_000)
         val tap = sim.now
-        wren.userNext()
+        wren.tapNext()
         sim.run(300)
-        wren.takeOut(1)
+        wren.remove(1)
         sim.run(10_000)
         sim.story(tap - 500, tap + 4_000, "the Next's song removed before the player hears of it")
         assertTrue("no phone plays the song removed", !sim.anyPlayed("h-bell", tap, tap + 10_000))
@@ -1961,16 +1976,39 @@ class CampSimTest {
         for (name in listOf("kit", "auk")) assertTrue("${gapMs(sim[name], sim["wren"], change - 3_000, change + 2_000)} ms", gapMs(sim[name], sim["wren"], change - 3_000, change + 2_000) <= GAP_NOW_MS)
     }
 
+    // A host's Shuffle mid-song (tl0's intent harness; design-v10 section 12: Shuffle keeps the current song)
+
+    @Test
+    fun `a host's Shuffle plays its song on on every phone, and at its end every phone goes on to the song it put next, together`() = runTest(timeout = 60.seconds) {
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune, tinTune), startMs = 180_000)
+        val wren = sim["wren"]
+        val tap = sim.now
+        wren.shuffle()
+        // The lantern ends 21 s after Wren's start at 180 s, as in the natural song change.
+        val change = 21_000L
+        sim.run(change + 10_000 - sim.now)
+        sim.story(change - 2_000, change + 3_000, "the host's Shuffle, then the song's end")
+        val next = wren.span(change - 1_000, change + 10_000).first { it.hash != null && it.hash != "h-lantern" }.hash
+        assertTrue("the Shuffle put another song next: $next", next != "h-bell")
+        for (name in listOf("kit", "auk")) {
+            val member = sim[name]
+            assertEquals("$name: the song playing plays on through the Shuffle", emptyList<Long>(), jumps(member, tap, change - 1_000))
+            assertEquals("$name heard no song the Camp was not playing", 0L, otherSongMs(member, wren, tap, change + 10_000))
+            assertEquals("$name goes on to the song put next", next, member.span(change - 1_000, change + 10_000).first { it.hash != null && it.hash != "h-lantern" }.hash)
+            assertTrue("$name in step on it: ${offMs(member, wren, change + 3_000, change + 10_000)} ms", offMs(member, wren, change + 3_000, change + 10_000) <= IN_STEP_MS)
+        }
+    }
+
     // 9. A member pauses, then plays once the Camp moved on 15 s
 
     private fun TestScope.pausedAway(): Pair<Sim, Long> {
         val sim = camp(listOf(lanternTune, bellTune), startMs = 30_000)
         val kit = sim["kit"]
-        kit.userPause()
+        kit.pause()
         sim.run(15_000)
         assertEquals(StepOut.PAUSED, kit.camp.view.value.away)
         val back = sim.now
-        kit.userPlay()
+        kit.play()
         sim.run(15_000)
         sim.story(back - 500, back + 4_000, "kit's Play after 15 s paused")
         return sim to back
