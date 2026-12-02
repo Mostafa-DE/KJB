@@ -109,7 +109,7 @@ class MainActivity : ComponentActivity() {
         val display = Lyrify.settings(this).settings.map { it.display }.distinctUntilChanged()
         // The window before the first frame: the last theme drawn (Pure black too), as the phone's dark setting is now,
         // from the small copy kept for it, read at once; settings.json takes over as soon as it is read.
-        val drawnBefore = ThemeCopy.read(this)
+        val drawnBefore = StartCopy.read(this)
         paintWindow(window, themeVariant(drawnBefore, resources.configuration.isNightModeActive))
         setContent {
             // Nothing is drawn until the stored theme is read (the app waits for the settings anyway): KJB's first frame
@@ -232,7 +232,7 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         onPauseOrDispose { }
     }
 
-    // Setup and the shell's last tab both come from the settings: wait for their first read.
+    // Setup comes from the settings: wait for their first read.
     val settings = store.settings.collectAsStateWithLifecycle(initialValue = null).value ?: return
     // Null until decided on opening; then the setup screen stays until Continue, and comes back without All files access.
     var setup by rememberSaveable { mutableStateOf<Boolean?>(null) }
@@ -341,8 +341,8 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         TourHost {
             AppShell(
                 settings = settings,
-                // Started at once and not cancelled with the screen: the last tab is written as KJB leaves it (AppShell's
-                // LastTabAtStop), and a Back press ends the activity and its scope right after.
+                // Started at once and not cancelled with the screen: a Back press right after a change ends the activity
+                // and its scope.
                 onSettings = { change -> scope.launch(start = CoroutineStart.UNDISPATCHED) { withContext(NonCancellable) { if (!store.update(change)) toasts.say(resources, R.string.settings_not_saved) } } },
                 ledger = state,
                 track = track,
@@ -463,14 +463,14 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
 /**
  * The window under KJB's pages in [variant]'s page colour, and the system bars' icons in its ink, whatever the phone's
  * own theme: the bars stay readable with Light on a dark phone, and the window matches the page around a page moving.
- * The [chosen] theme is kept for the next start's window ([ThemeCopy]).
+ * The [chosen] theme is kept for the next start's window ([StartCopy]).
  */
 @Composable
 private fun ThemeWindow(variant: ThemeVariant, chosen: DisplaySettings) {
     val window = LocalActivity.current?.window ?: return
     val context = LocalContext.current
     SideEffect { paintWindow(window, variant) }
-    LaunchedEffect(chosen) { ThemeCopy.write(context, chosen) }
+    LaunchedEffect(chosen) { StartCopy.write(context, chosen) }
 }
 
 /** [window] in [variant]'s page colour, its system bars' icons in its ink. */
@@ -501,13 +501,16 @@ private fun NightMode(theme: ThemeChoice, before: ThemeChoice) {
 }
 
 /**
- * The theme last drawn, copied into a small preferences file beside settings.json: read before anything is drawn, it
- * paints the window of the next start, which settings.json (a DataStore, read off the main thread) cannot in time.
+ * What the next start opens on, copied into a small preferences file beside settings.json. The theme last drawn: read
+ * before anything is drawn, it paints the window of the next start, which settings.json (a DataStore, read off the main
+ * thread) cannot in time. The dock tab KJB was left on, kept only here: in settings.json, the tab written as KJB leaves
+ * the screen sent every screen new settings as it came back (area council u1, 2026-12-02).
  */
-private object ThemeCopy {
+internal object StartCopy {
     private const val FILE: String = "theme-copy"
     private const val THEME: String = "theme"
     private const val PURE_BLACK: String = "pureBlack"
+    private const val TAB: String = "lastTab"
 
     fun read(context: Context): DisplaySettings {
         // One small file, read once before the first frame, so the window is right from the start.
@@ -522,6 +525,16 @@ private object ThemeCopy {
 
     fun write(context: Context, display: DisplaySettings) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit { putString(THEME, display.theme.name).putBoolean(PURE_BLACK, display.pureBlack) }
+    }
+
+    /** The dock tab KJB was left on (a name this version does not know: Library), from the file [read] already loaded. */
+    fun tab(context: Context): DockTab {
+        val name = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(TAB, null)
+        return DockTab.entries.firstOrNull { it.name == name } ?: DockTab.LIBRARY
+    }
+
+    fun write(context: Context, tab: DockTab) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit { putString(TAB, tab.name) }
     }
 }
 

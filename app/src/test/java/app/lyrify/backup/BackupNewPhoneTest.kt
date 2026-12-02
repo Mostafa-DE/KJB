@@ -190,7 +190,7 @@ class BackupNewPhoneTest {
         playerUi = PlayerUiSettings(showLyrics = true, flipHintShown = true, recentQueueHintShown = true),
         backup = BackupSettings(automatic = true, folderUri = "content://com.android.externalstorage.documents/tree/primary%3AOld"),
         advanced = AdvancedSettings(gaplessPlayback = false, audioOffload = true, notificationButtons = NotificationButtons.SHUFFLE_REPEAT, levellingBoostDb = 3, keepAlbumsGapless = false),
-        nav = NavSettings(DockTab.TOOLS, FavouritesTab.ALBUMS, setupDone = true),
+        nav = NavSettings(favouritesTab = FavouritesTab.ALBUMS, setupDone = true),
     )
 
     private val ringtone = SavedTone(501, "Low Water (KJB)", ToneKind.RINGTONE, water.path, 30_000, 30_000, 500, 1_000, T0, "Low Water (KJB).m4a", 480_000)

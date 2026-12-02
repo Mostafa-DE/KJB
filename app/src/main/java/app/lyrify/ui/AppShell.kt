@@ -165,10 +165,10 @@ fun AppShell(
     // Downloads and Books stay on until the phone says it can't offer them; Search and Tools are always in reach.
     val items = remember(display.dock, offers) { dockItems(display.dock, offers::offers) }
     val reachable = remember(items) { items.toSet() + DockTab.SEARCH + DockTab.TOOLS }
-    val lastTab = dockStart(settings.nav.lastTab, items)
+    val context = LocalContext.current
+    val lastTab = dockStart(remember(context) { StartCopy.tab(context) }, items)
     val nav = rememberSaveable(saver = NavState.saver(lastTab)) { Navigator(NavState.start(lastTab)) }
     val state = nav.state
-    val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current
     val density = LocalDensity.current
@@ -248,7 +248,7 @@ fun AppShell(
     LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
 
     // The tab KJB opens on next time: written as KJB leaves the screen, not at each dock switch (area council u1).
-    LastTabAtStop(nav, onSettings)
+    LastTabAtStop(nav)
     // A notification's tap (the AI's: Tools > AI lyrics), also on a cold start.
     LaunchedEffect(destination) {
         destination?.let {
@@ -595,18 +595,15 @@ internal fun PagesBack(nav: Navigator, pages: SeekableTransitionState<PageLayer>
 }
 
 /**
- * Writes the tab [nav] shows into settings.json ([Settings.nav]) each time KJB leaves the screen: a dock switch writes
- * nothing, so settings do not change and redraw the shell under the switch's move. A turn of the phone keeps the tab
- * anyway (the navigator is saved), and Android ends KJB's process only after it has left the screen.
+ * Keeps the tab [nav] shows for the next start ([StartCopy]) each time KJB leaves the screen: a dock switch writes
+ * nothing. A turn of the phone keeps the tab anyway (the navigator is saved), and Android ends KJB's process only after
+ * it has left the screen.
  */
 @Composable
-internal fun LastTabAtStop(nav: Navigator, onSettings: ((Settings) -> Settings) -> Unit) {
-    val write by rememberUpdatedState(onSettings)
-    LifecycleStartEffect(nav) {
-        onStopOrDispose {
-            val tab = nav.state.tab
-            write { if (it.nav.lastTab == tab) it else it.copy(nav = it.nav.copy(lastTab = tab)) }
-        }
+internal fun LastTabAtStop(nav: Navigator) {
+    val context = LocalContext.current
+    LifecycleStartEffect(nav, context) {
+        onStopOrDispose { StartCopy.write(context, nav.state.tab) }
     }
 }
 

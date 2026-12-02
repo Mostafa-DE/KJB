@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -73,31 +74,27 @@ class AppShellTest {
     }
 
     @Test
-    fun aDockSwitchWritesNothingAndLeavingTheScreenWritesTheTabShown() {
+    fun aDockSwitchWritesNothingAndLeavingTheScreenKeepsTheTabShownOutsideTheSettings() {
+        val context = compose.activity
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
-        var stored = Settings()
-        var writes = 0
-        compose.setContent {
-            LastTabAtStop(nav) { change ->
-                writes++
-                stored = change(stored)
-            }
-        }
+        compose.setContent { LastTabAtStop(nav) }
         compose.waitForIdle()
         listOf(DockTab.SEARCH, DockTab.TOOLS, DockTab.PLAYLISTS).forEach { tab ->
             compose.runOnUiThread { nav.select(tab) }
             compose.waitForIdle()
         }
-        assertEquals(0, writes)
+        assertEquals(DockTab.LIBRARY, StartCopy.tab(context))
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
-        assertEquals(1, writes)
-        assertEquals(DockTab.PLAYLISTS, stored.nav.lastTab)
+        // The next start opens on it; settings.json does not hold it, so coming back sends the screens no new settings.
+        assertEquals(DockTab.PLAYLISTS, StartCopy.tab(context))
+        assertFalse("lastTab" in SettingsJson.encode(Settings()))
+        assertTrue("remember(context) { StartCopy.tab(context) }" in File("src/main/java/app/lyrify/ui/AppShell.kt").readText())
     }
 
     @Test
     fun aSettingsWriteAskedForAsKjbLeavesTheScreenIsNotDroppedWithTheActivity() {
-        // The last tab is written at onStop, and a Back press ends the activity right after: its composition's scope is
-        // cancelled before a dispatched launch would run, and DataStore runs the change in the caller's job (u1fix review).
+        // A Back press ends the activity right after a change: its composition's scope is cancelled before a dispatched
+        // launch would run, and DataStore runs the change in the caller's job (u1fix review).
         val app = File("src/main/java/app/lyrify/ui/MainActivity.kt").readText()
         val write = "onSettings = { change -> scope.launch(start = CoroutineStart.UNDISPATCHED) { withContext(NonCancellable) {"
         assertTrue(write, write in app)

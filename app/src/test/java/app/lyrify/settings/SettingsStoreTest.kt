@@ -94,7 +94,6 @@ class SettingsStoreTest {
             keepAlbumsGapless = false,
         ),
         nav = NavSettings(
-            lastTab = DockTab.PLAYLISTS,
             favouritesTab = FavouritesTab.ARTISTS,
             settingsSections = mapOf(SettingsSection.LYRICS to true, SettingsSection.PLAYBACK to false),
             recapSeen = YearMonth.of(2026, 10),
@@ -163,7 +162,7 @@ class SettingsStoreTest {
         assertEquals(PlayerUiSettings(showLyrics = false, flipHintShown = false, recentQueueHintShown = false), s.playerUi)
         assertEquals(BackupSettings(automatic = false, folderUri = null), s.backup)
         assertEquals(AdvancedSettings(true, false, NotificationButtons.FAVOURITE, levellingBoostDb = 0, keepAlbumsGapless = true), s.advanced)
-        assertEquals(NavSettings(DockTab.LIBRARY, FavouritesTab.SONGS, setupDone = false), s.nav)
+        assertEquals(NavSettings(favouritesTab = FavouritesTab.SONGS, setupDone = false), s.nav)
         // Theme as the phone is, Pure black off (features 2026-11-15, item 3).
         assertEquals(DisplaySettings(ThemeChoice.SYSTEM, pureBlack = false), s.display)
         // The bottom bar as before it could change: Library, Playlists, Search and Tools, Standard, never hiding (3.1).
@@ -383,14 +382,15 @@ class SettingsStoreTest {
     }
 
     @Test
-    fun `the last dock tab reads back, Playlists too, and the old Library tab is not kept`() {
+    fun `an older file's last dock tab and Library tab are not kept in the settings, its Favourites tab is`() {
+        // The dock tab KJB reopens on is kept beside settings.json since 4.4 (StartCopy, area council u1): an older file's
+        // is read no more, so the first start after the update opens on Library.
         fun nav(json: String) = SettingsJson.decode("""{"version":1,"nav":$json}""")?.nav
 
-        assertEquals(NavSettings(DockTab.PLAYLISTS, FavouritesTab.FOLDERS), nav("""{"lastTab":"PLAYLISTS","libraryTab":"PLAYLISTS","favouritesTab":"FOLDERS"}"""))
-        assertEquals(DockTab.SEARCH, nav("""{"lastTab":"SEARCH","libraryTab":"ALBUMS"}""")?.lastTab)
-        assertEquals(DockTab.TOOLS, nav("""{"lastTab":"TOOLS"}""")?.lastTab)
+        assertEquals(NavSettings(favouritesTab = FavouritesTab.FOLDERS), nav("""{"lastTab":"PLAYLISTS","libraryTab":"PLAYLISTS","favouritesTab":"FOLDERS"}"""))
         assertEquals(NavSettings(), nav("""{"lastTab":"NOW","favouritesTab":"GENRES"}"""))
         assertFalse("libraryTab" in SettingsJson.encode(changed))
+        assertFalse("lastTab" in SettingsJson.encode(changed))
     }
 
     @Test
@@ -445,7 +445,7 @@ class SettingsStoreTest {
             """"skipShortClips":false,"countPlayAfterPercent":70,"skipBackSeconds":15,"skipForwardSeconds":5},"nav":{"lastTab":"TOOLS"}}"""
         val dropped = """{"version":1,"playback":{"rememberPlace":"ALL_SONGS","headsetButtons":false,""" +
             """"skipShortClips":false,"countPlayAfterPercent":70,"skipBackSeconds":15,"skipForwardSeconds":5},"nav":{"lastTab":"TOOLS"}}"""
-        val expected = Settings(playback = changed.playback.copy(connectDevices = emptyList()), nav = NavSettings(lastTab = DockTab.TOOLS))
+        val expected = Settings(playback = changed.playback.copy(connectDevices = emptyList()))
 
         assertEquals(expected, SettingsJson.decode(switched))
         assertEquals(expected, SettingsJson.decode(dropped))
@@ -680,10 +680,7 @@ class SettingsStoreTest {
         val read = SettingsJson.decode(before)
 
         assertEquals(DisplaySettings(ThemeChoice.DARK, pureBlack = true), read?.display)
-        assertEquals(DockTab.SEARCH, read?.nav?.lastTab)
         assertNull(read?.library?.opensOn)
-        // A last tab only the new bar has reads back.
-        assertEquals(DockTab.FAVOURITES, SettingsJson.decode("""{"nav":{"lastTab":"FAVOURITES"}}""")?.nav?.lastTab)
     }
 
     @Test
