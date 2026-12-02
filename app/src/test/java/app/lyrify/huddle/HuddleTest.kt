@@ -3051,6 +3051,29 @@ class HuddleTest {
     }
 
     @Test
+    fun `a mailbox drop the server refuses is not asked again, and one without an answer is asked once a sync`() = runTest {
+        // Council c2 round 2 (Claude): a drop refused for good was asked again at every sync, at its start and its end.
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (rook, _) = phone("Rook")
+        val (juniperOnWren, _) = friends(wren, juniper)
+        friends(rook, wren)
+        val drops = { server.requests.count { it == "dropBoxes" } }
+        server.silent = setOf("dropBoxes")
+        assertTrue(wren.remove(juniperOnWren.id))
+        var before = drops()
+        wren.sync()
+        assertEquals("no answer: asked once a sync", before + 1, drops())
+        server.silent = emptySet()
+        server.refusing = setOf("dropBoxes")
+        wren.sync()
+        assertTrue("the server's no ends it", wrenState.now.dropping.isEmpty())
+        before = drops()
+        wren.sync()
+        assertEquals(before, drops())
+    }
+
+    @Test
     fun `a card goes to the parts plugged in once, also one the server sends again long after, and one whose read could not be written`() = runTest {
         // Council c2 (Claude): past the newest 200 messages seen, a card sent again notified again.
         val (wren, wrenState) = phone("Wren")

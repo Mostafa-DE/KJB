@@ -58,9 +58,9 @@ sealed interface InviteStatus {
 enum class JoinAnswer { JOINED, TAKEN, USED, GONE, NO_ANSWER }
 
 /**
- * How a send went: [REFUSED] is the server's no (the friend's mailbox is full, or the message too big), not a missing
- * answer. [WAKE_GONE]: posted, but the wake-up address sent with it is no phone's any more (Firebase's UNREGISTERED,
- * spec 4): KJB forgets it until the friend's next profile.
+ * How a send (or a mailbox drop, [HuddleServer.dropBoxes]) went: [REFUSED] is the server's no (the friend's mailbox is
+ * full, or the message too big), not a missing answer. [WAKE_GONE]: posted, but the wake-up address sent with it is no
+ * phone's any more (Firebase's UNREGISTERED, spec 4): KJB forgets it until the friend's next profile.
  */
 enum class PostAnswer { POSTED, REFUSED, NO_ANSWER, WAKE_GONE }
 
@@ -108,8 +108,8 @@ interface HuddleServer {
     /** Deletes each box's messages up to its seq. */
     suspend fun ack(upTo: Map<String, Long>): Boolean
 
-    /** Deletes [boxes] and what waits in them. */
-    suspend fun dropBoxes(boxes: List<String>): Boolean
+    /** Deletes [boxes] and what waits in them: POSTED, or REFUSED when the server will never take the request. */
+    suspend fun dropBoxes(boxes: List<String>): PostAnswer
 
     /** One reading of the server's clock (`clock`), for a Camp's clock samples; null without an answer. */
     suspend fun serverClock(): ClockSample?
@@ -1054,12 +1054,16 @@ class Huddle(
     }
 
     /**
-     * The mailboxes of friends who went ([HuddleState.dropping]) dropped from the server, each forgotten once it said so, so
-     * none stays there for a drop without an answer (council c2). Under [one].
+     * The mailboxes of friends who went ([HuddleState.dropping]) dropped from the server, each forgotten once it answered, so
+     * none stays there for a drop without an answer (council c2), and one it refused is not asked again and again (council
+     * c2 round 2). Once a sync ([sync]). Under [one].
      */
     private suspend fun dropBoxes() {
         val boxes = now().dropping
-        if (boxes.isNotEmpty() && server.dropBoxes(boxes)) storage.change { state -> state.copy(dropping = state.dropping - boxes.toSet()) }
+        if (boxes.isEmpty()) return
+        val answer = server.dropBoxes(boxes)
+        if (answer == PostAnswer.REFUSED) log("huddle: mailboxes not dropped (refused), let go")
+        if (answer != PostAnswer.NO_ANSWER) storage.change { state -> state.copy(dropping = state.dropping - boxes.toSet()) }
     }
 
     /** [invites] forgotten on this phone; false when that could not be written. */
@@ -1292,7 +1296,6 @@ class Huddle(
             // What was let go is gone: the next one that does not open gets its reads again.
             if (acknowledged && dropped > 0) storage.change { state -> state.copy(friends = state.friends.map { if (it.notOpenedReads > NOT_OPENED_RETRIES) it.copy(notOpenedReads = 0) else it }) }
             twins.forEach { twin -> if (!forgetHistory(twin.id)) log("huddle: a second friend's history not let go (not_written)") }
-            dropBoxes()
             if (answers) flushNow()
             acknowledged
         }
