@@ -1437,7 +1437,7 @@ class CampSimTest {
     fun `a host whose third load is slower than its first two is held till it is loaded and comes in at the live place, never pulling its members back (council round 6, Fable F1)`() = runTest(timeout = 60.seconds) {
         // Council round 6 (Fable F1): the host's move, made its learnt time to be ready before its time to play, was let go
         // then while it still loaded, and sounded late from its start; its next state pulled every member back to it.
-        // Its quick loads slower than a seek's lead (120 ms untimed), so each one is timed as a load (Grok round 6).
+        // Its quick loads cold, so each one is timed as a load (Grok round 6: a warm one is not).
         val sim = camp(listOf(lanternTune, bellTune, ferryTune, tinTune), startMs = 30_000, loads = LOADS + ("wren" to 150L))
         val wren = sim["wren"]
         sim.run(3_000)
