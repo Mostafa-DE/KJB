@@ -46,8 +46,11 @@ object AudioChain {
 /** Whether audio offload may run: Advanced "Audio offload" is on, and nothing in the chain processes the sound. */
 fun offloadAllowed(advanced: AdvancedSettings, processing: Boolean): Boolean = advanced.audioOffload && !processing
 
-/** Whether offload may run now: [offloadAllowed], once the equalizer's profiles are read ([eq] is null until then). */
-fun offloadWanted(settings: Settings, eq: EqSound?, camp: Boolean): Boolean = eq != null && offloadAllowed(settings.advanced, AudioChain.processing(settings, eq))
+/**
+ * Whether offload may run now: [offloadAllowed], once the equalizer's profiles are read ([eq] is null until then); never
+ * while a [camp] is live, its player's speed and place kept to the Camp's (council round 6, Fable F3).
+ */
+fun offloadWanted(settings: Settings, eq: EqSound?, camp: Boolean): Boolean = !camp && eq != null && offloadAllowed(settings.advanced, AudioChain.processing(settings, eq))
 
 /**
  * Audio offload as the engine applies it ([apply]), so the chain never drops out mid-song: off at once whenever some
