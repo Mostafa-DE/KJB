@@ -858,11 +858,23 @@ class CampTest {
         val clockReads: Int get() = reads
         private var reads = 0
 
+        /** The next Camp states to each friend (by id) that get no answer: the send never reached the server (rt1). */
+        val failStates = HashMap<String, Int>()
+
+        /** Each Camp state that got no answer, to whom. */
+        val failed = mutableListOf<Pair<String, Message.CampState>>()
+
         override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? {
             if (me().friends.none { it.id == friendId }) return null
             if (!online) return PostAnswer.NO_ANSWER
             delay(slowMs)
-            deliver(friendId, wake, make("m${ids++}", 0))
+            val message = make("m${ids++}", 0)
+            if (message is Message.CampState && (failStates[friendId] ?: 0) > 0) {
+                failStates[friendId] = failStates.getValue(friendId) - 1
+                failed += friendId to message
+                return PostAnswer.NO_ANSWER
+            }
+            deliver(friendId, wake, message)
             return PostAnswer.POSTED
         }
 
@@ -1126,6 +1138,165 @@ class CampTest {
         assertEquals(CampPhase.INVITED, kit.view.phase)
         assertEquals(listOf<CampSaid>(CampSaid.CouldNotReach("wren")), kit.said)
         assertTrue(kit.link.holds.single().isCancelled)
+    }
+
+    @Test
+    fun `a state that got no answer goes again to that member alone, the same state half a second on, and once it goes no more (rt1)`() = runTest {
+        // F1 (sim1): a state whose send never reached the server waited for the heartbeat, 15 s, so that member played the
+        // old song, or a join answered by it gave up.
+        val net = camped()
+        val host = net["wren"]
+        wait(1_000)
+        val (kitBefore, aukBefore) = net.states("kit").size to net.states("auk").size
+        host.link.failStates["f-kit"] = 1
+        host.player.now = playing.copy(song = bell, hash = "h-bell", positionMs = 0, next = listOf(CampSong(ferry, "h-ferry")))
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 100)
+        val sent = host.view.state!!
+        assertEquals("h-bell", sent.hash)
+        assertEquals(listOf(sent.seq), host.link.failed.map { it.second.seq })
+        assertEquals("not yet again", kitBefore, net.states("kit").size)
+        assertEquals("auk had it at once", aukBefore + 1, net.states("auk").size)
+        wait(500)
+        val again = net.states("kit").drop(kitBefore)
+        assertEquals(1, again.size)
+        assertEquals("the same state, its timeline's anchor and all", sent.copy(id = "", at = 0), again.single().copy(id = "", at = 0))
+        assertEquals("h-bell", net["kit"].view.state!!.hash)
+        wait(5_000)
+        assertEquals("nothing more till the heartbeat", kitBefore + 1, net.states("kit").size)
+        assertEquals(aukBefore + 1, net.states("auk").size)
+        assertEquals(1, host.link.failed.size)
+    }
+
+    @Test
+    fun `a state that keeps getting no answer goes again after 0_5, 1 and 2 s, then waits for the next, and a newer state takes its place (rt1)`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val host = net["wren"]
+        wait(1_000)
+        host.link.failStates["f-kit"] = 100
+        host.player.now = playing.copy(positionMs = 100_000)
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 10)
+        val first = host.view.state!!.seq
+        val tries = mutableListOf<Int>()
+        repeat(8) {
+            wait(500)
+            tries += host.link.failed.size
+        }
+        assertEquals("tried at once, then after 0.5, 1 and 2 s", listOf(2, 2, 3, 3, 3, 3, 4, 4), tries)
+        assertTrue("the same state each time", host.link.failed.all { it.second.seq == first })
+        wait(8_000)
+        assertEquals("none till the next state", 4, host.link.failed.size)
+        // A newer state's send replaces a state waiting to go again: only the newest goes again, and once it goes, none.
+        host.link.failed.clear()
+        host.link.failStates["f-kit"] = 2
+        host.player.now = playing.copy(positionMs = 120_000)
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 10)
+        val older = host.view.state!!.seq
+        wait(200)
+        host.player.now = playing.copy(positionMs = 140_000)
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 10)
+        val newer = host.view.state!!.seq
+        val heard = net.states("kit").size
+        wait(3_000)
+        assertEquals(listOf(older, newer), host.link.failed.map { it.second.seq })
+        assertEquals("the newer one, once", listOf(newer), net.states("kit").drop(heard).map { it.seq })
+        assertEquals(newer, net["kit"].view.state!!.seq)
+    }
+
+    @Test
+    fun `a state waiting to go again goes to no member who left, nor after the Camp ended (rt1)`() = runTest {
+        val net = camped()
+        val host = net["wren"]
+        wait(1_000)
+        host.link.failStates["f-kit"] = 100
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 10)
+        assertEquals(1, host.link.failed.size)
+        net["kit"].camp.leave()
+        wait(5_000)
+        assertEquals("kit left: no state again", 1, host.link.failed.size)
+        host.link.failStates["f-auk"] = 100
+        host.camp.end()
+        runCurrent()
+        val ended = host.link.failed.filter { it.first == "f-auk" }
+        assertTrue(ended.single().second.ended)
+        wait(5_000)
+        assertEquals("ended: no state again", ended, host.link.failed.filter { it.first == "f-auk" })
+    }
+
+    @Test
+    fun `the states sent again to one member stay well under the server's 1,200 Camp states an hour into its mailbox (rt1)`() = runTest {
+        // Every state to kit for an hour gets no answer (a phone whose sends never get there): heartbeats every 15 s, each
+        // sent again at most 3 times, the ones sent again held to about 2 a minute.
+        val net = camped(members = listOf("kit"))
+        val host = net["wren"]
+        net["kit"].link.online = false
+        host.link.failStates["f-kit"] = Int.MAX_VALUE
+        host.link.failed.clear()
+        wait(3_600_000)
+        val tried = host.link.failed.filter { it.first == "f-kit" }
+        val states = tried.map { it.second.seq }.distinct().size
+        assertTrue("heartbeats: $states", states in 235..245)
+        assertTrue("sent again: ${tried.size - states}", tried.size - states in 100..130)
+        assertTrue("into kit's mailbox: ${tried.size}", tried.size <= 400)
+    }
+
+    @Test
+    fun `a join that heard no state asks again at 5 and 10 s, so a host back by then lets it in once, and still gives up at 15 s (rt1)`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = playing
+        host.camp.start(listOf("f-kit"), CampSettings())
+        runCurrent()
+        val kit = net["kit"]
+        // The host's phone is away as the JOIN goes: it never gets it.
+        host.link.online = false
+        kit.camp.join(camp(net))
+        wait(4_000)
+        assertEquals(1, net.signals(CampSignalType.JOIN, to = "wren").size)
+        wait(2_000)
+        assertEquals("asked again at 5 s", 2, net.signals(CampSignalType.JOIN, to = "wren").size)
+        assertEquals(CampPhase.JOINING, kit.view.phase)
+        host.link.online = true
+        wait(5_000)
+        assertEquals("asked again at 10 s", 3, net.signals(CampSignalType.JOIN, to = "wren").size)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertEquals(listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit")), host.view.state!!.members)
+        wait(10_000)
+        assertEquals("no more once in", 3, net.signals(CampSignalType.JOIN, to = "wren").size)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertTrue(kit.said.isEmpty())
+
+        // A host never back: three JOINs, and the same 15 s wait as before.
+        val away = Net(this, listOf("wren", "kit"))
+        away["wren"].player.now = playing
+        away["wren"].camp.start(listOf("f-kit"), CampSettings())
+        runCurrent()
+        away["wren"].link.online = false
+        away["kit"].camp.join(camp(away))
+        wait(14_000)
+        assertEquals(CampPhase.JOINING, away["kit"].view.phase)
+        wait(2_000)
+        assertEquals(CampPhase.INVITED, away["kit"].view.phase)
+        assertEquals(listOf<CampSaid>(CampSaid.CouldNotReach("wren")), away["kit"].said)
+        assertEquals(3, away.signals(CampSignalType.JOIN, to = "wren").size)
+    }
+
+    @Test
+    fun `asking to join an Ask to join Camp, the join asks once and waits for the host's Let in (rt1)`() = runTest {
+        // Asked again, the host's ask would run on past the joining phone's minute (its knock lasts from each JOIN).
+        val net = Net(this, listOf("wren", "kit"), v43 = setOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
+        runCurrent()
+        assertTrue(net["kit"].camp.join(camp(net)))
+        wait(30_000)
+        assertEquals(CampPhase.JOINING, net["kit"].view.phase)
+        assertEquals(1, net.signals(CampSignalType.JOIN, to = "wren").size)
     }
 
     @Test
