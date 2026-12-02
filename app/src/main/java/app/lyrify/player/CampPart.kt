@@ -32,6 +32,7 @@ import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Messages
+import app.lyrify.huddle.SPEED_FROM_MS
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.campCrossfadeMs
@@ -154,13 +155,17 @@ data class HostMove(val number: Long, val uid: Long, val positionMs: Long, val m
  * ([startLeadMs], [CampSeek.START]) before the start; then, silent, the move is made ([CampStep.seekTo]), held for its start
  * ([CampStep.held]); a start's lead before the start it plays (the step plays, nothing else). Its song at its [ended]
  * first: made at once, held. Without the Camp's clock, or as the Camp no longer [goes] (paused for everyone, the host's
- * own Pause, the host away): made now as it is, not held. [CampStep.wakeMs], its next look at the latest.
+ * own Pause, the host away): made now as it is, not held. [CampStep.wakeMs], its next look at the latest. Looked at over
+ * [SPEED_FROM_MS] past a start's lead before its start (a long task on the main thread over it): made where the Camp is by
+ * the time it sounds after a seek ([inSongLeadMs], [CampSeek.IN_SONG]) and played, so the host never plays behind its members,
+ * its next state pulling them back (fx3 item 5, GPT P2).
  */
 fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolean, ended: Boolean, startLeadMs: Long, prepareLeadMs: Long, inSongLeadMs: Long): CampStep {
     if (startsAt == null || serverNow == null || !goes) return CampStep(seekTo = move.positionMs)
     val go = startsAt - startLeadMs - serverNow
     val ready = go - prepareLeadMs
     return when {
+        go < -SPEED_FROM_MS -> CampStep(seekTo = move.positionMs + serverNow - startsAt + inSongLeadMs)
         !move.made && ready > 0 && !ended -> CampStep(fadeOutMs = ready, wakeMs = ready)
         !move.made -> CampStep(seekTo = move.positionMs, playing = false, held = true, wakeMs = go.coerceAtLeast(0))
         go > 0 -> CampStep(playing = false, held = true, wakeMs = go)
@@ -438,9 +443,9 @@ class CampTurns(
                 val step = campHostStep(move, hostStartMs, serverNow, goes, now.ended, follower.leadMs(CampSeek.START), follower.leadMs(CampSeek.PREPARE), follower.leadMs(CampSeek.IN_SONG))
                 when {
                     step.fadeOutMs != null -> fadeOutMs = step.fadeOutMs
-                    // Made now: silent and held for its start, its time to be ready measured; or as it is.
+                    // Made now: silent and held for its start, its time to be ready measured; or as it is, or at the live place.
                     step.seekTo != null -> {
-                        make = move
+                        make = move.copy(positionMs = step.seekTo)
                         hold = step.held
                         hostMove = move.copy(made = true).takeIf { step.held }
                     }
@@ -613,7 +618,9 @@ internal class CampHands(
             fade?.cancel()
         }
         moves.gain?.let { engine.campGain = it }
-        moves.hold?.let(engine::campHold)
+        // Held before the host's own move is made (a plain move, no fade by hand), let go after it: a move let go late is
+        // first heard at its place (fx3 item 5).
+        if (moves.hold == true) engine.campHold(true)
         // The host's own move made now, silent and held for its start or as it is, its time to be ready measured.
         moves.make?.let { move ->
             make(move)
@@ -622,6 +629,7 @@ internal class CampHands(
                 preparing = scope.campPrepare(engine, follower) { engine.loaded.getOrNull(engine.index) == move.uid }
             }
         }
+        if (moves.hold == false) engine.campHold(false)
         val step = moves.step
         val source = moves.source
         if (step != null && source != null) {

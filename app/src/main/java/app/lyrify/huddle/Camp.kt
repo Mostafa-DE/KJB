@@ -2885,7 +2885,7 @@ class Camp(
 
 /** Over this, a member seeks; from [SPEED_FROM_MS] it changes speed, by [FAST_STEP] from [FASTER_FROM_MS]; a change settles within [SETTLED_MS]. */
 private const val SEEK_OVER_MS: Long = 400
-private const val SPEED_FROM_MS: Long = 50
+internal const val SPEED_FROM_MS: Long = 50
 private const val FASTER_FROM_MS: Long = 150
 private const val SETTLED_MS: Long = 20
 private const val SLOW_STEP: Float = 0.02f
