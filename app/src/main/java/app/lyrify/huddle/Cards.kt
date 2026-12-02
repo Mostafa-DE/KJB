@@ -344,19 +344,19 @@ object Messages {
     /**
      * A Camp's reactions, the only ones sent, and shown with [CAMP_REACTIONS_RETIRED] (4.3, rx1): a heart, fire, laughing,
      * wow, clapping and rock on; then (4.4, rx2) a pig face, a pig, angry, a guitar, dancing, loudly crying, a tear, a
-     * saxophone (rp1, the owner: brighter than the music notes first in its place), mind blown, heart hands, sleepy and
-     * cool. 4.3's six stay first: a 4.3 phone reads only those and leaves the others out (reactionsOf), so a friend on 4.3
-     * just never sees the new ones.
+     * drum (rp1, the owner: brighter than the music notes first in its place), mind blown, heart hands, sleepy and cool.
+     * 4.3's six stay first: a 4.3 phone reads only those and leaves the others out (reactionsOf), so a friend on 4.3 just
+     * never sees the new ones.
      */
     val CAMP_REACTIONS: List<String> = listOf(
         "\u2764\uFE0F", "\uD83D\uDD25", "\uD83D\uDE02", "\uD83D\uDE2E", "\uD83D\uDC4F", "\uD83E\uDD18",
-        "\uD83D\uDC37", "\uD83D\uDC16", "\uD83D\uDE21", "\uD83C\uDFB8", "\uD83D\uDC83", "\uD83D\uDE2D", "\uD83D\uDE22", "\uD83C\uDFB7",
+        "\uD83D\uDC37", "\uD83D\uDC16", "\uD83D\uDE21", "\uD83C\uDFB8", "\uD83D\uDC83", "\uD83D\uDE2D", "\uD83D\uDE22", "\uD83E\uDD41",
         "\uD83E\uDD2F", "\uD83E\uDEF6", "\uD83D\uDE34", "\uD83D\uDE0E",
     )
 
     /**
      * Reactions no phone offers any more that still read and show (rp1): music notes, which 4.4 test builds sent before
-     * the owner swapped them for the saxophone. A friend's still floats up, as its plain emoji (ReactionEmoji in
+     * the owner swapped them for the drum. A friend's still floats up, as its plain emoji (ReactionEmoji in
      * CampScreen.kt has no art for it).
      */
     val CAMP_REACTIONS_RETIRED: List<String> = listOf("\uD83C\uDFB6")
