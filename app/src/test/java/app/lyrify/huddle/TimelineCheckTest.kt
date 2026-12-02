@@ -30,10 +30,11 @@ import kotlin.random.Random
  * every song read and every start passed, every phone in the room names the same start at the same place (P6 at tl1, C5).
  * A counterexample prints as a short script.
  *
- * Search: every trace of up to [GATE_DEPTH] events of each [Profile] within the bounds [SEARCH_TAPS] and [SEARCH_MAX]
- * (bounded exhaustive, reduced by sleep sets and a room memo, see [search]), then [GATE_TRACES] seeded random traces of
- * [TRACE_EVENTS] events over every event at once, up to 3 taps a phone. TIMELINE_DEPTH and TIMELINE_TRACES (environment)
- * raise both for the full run (17.4: 10 and 10^6).
+ * Search: every trace of up to [GATE_DEPTH] events of each [Profile] within its bounds, by default [SEARCH_TAPS] and
+ * [SEARCH_MAX] (bounded exhaustive, reduced by sleep sets and a room memo, see [search]); "three taps" takes 3 taps and
+ * short steps two events shallower. Then [GATE_TRACES] seeded random traces of [TRACE_EVENTS] events over every event at
+ * once, short steps included, up to [TAPS_MAX] taps a phone. TIMELINE_DEPTH and TIMELINE_TRACES (environment) raise both
+ * for the full run (17.4: 10 and 10^6).
  */
 class TimelineCheckTest {
     /** What a phone taps; a member's SKIP is its ask to skip, no tap, that its host answers with a Skip of its own (18.11). */
@@ -102,8 +103,24 @@ class TimelineCheckTest {
         val controls: Set<String> = emptySet(),
     )
 
-    /** One search: songs [cold] at the start (unhashed), the phones that tap ([tappers]) and what they tap ([kinds]), and what else may happen ([doings]). */
-    private data class Profile(val name: String, val cold: Set<Long>, val tappers: Set<String>, val kinds: Set<Kind>, val doings: Set<Doing>, val network: Boolean = true, val resends: Boolean = false, val losses: Boolean = false)
+    /**
+     * One search: songs [cold] at the start (unhashed), the phones that tap ([tappers]) and what they tap ([kinds]), and what
+     * else may happen ([doings]); per trace up to [taps] taps in all and each doing up to [max] times, [shallower] events
+     * short of the search's depth.
+     */
+    private data class Profile(
+        val name: String,
+        val cold: Set<Long>,
+        val tappers: Set<String>,
+        val kinds: Set<Kind>,
+        val doings: Set<Doing>,
+        val network: Boolean = true,
+        val resends: Boolean = false,
+        val losses: Boolean = false,
+        val taps: Int = SEARCH_TAPS,
+        val max: Map<Doing, Int> = SEARCH_MAX,
+        val shallower: Int = 0,
+    )
 
     private class Broken(message: String) : Exception(message)
 
@@ -541,7 +558,7 @@ class TimelineCheckTest {
         fun onward(world: World, trace: List<Event>, sleep: Set<Event>) {
             val walked = sleep.toMutableList()
             for (event in world.enabled(profile)) {
-                if (event in sleep || event is Event.Tap && world.phones.values.sumOf { it.count } >= SEARCH_TAPS || event is Event.Host && (world.used[event.doing] ?: 0) >= (SEARCH_MAX[event.doing] ?: Int.MAX_VALUE)) continue
+                if (event in sleep || event is Event.Tap && world.phones.values.sumOf { it.count } >= profile.taps || event is Event.Host && (world.used[event.doing] ?: 0) >= (profile.max[event.doing] ?: Int.MAX_VALUE)) continue
                 val next = try {
                     world.step(event)
                 } catch (broken: Broken) {
@@ -649,7 +666,7 @@ class TimelineCheckTest {
     private fun broken(promise: String, what: String): Nothing = throw Broken("$promise: $what")
 
     private fun exhaustive(profile: Profile) {
-        val depth = System.getenv("TIMELINE_DEPTH")?.toIntOrNull() ?: GATE_DEPTH
+        val depth = (System.getenv("TIMELINE_DEPTH")?.toIntOrNull() ?: GATE_DEPTH) - profile.shallower
         val began = System.nanoTime()
         val found = search(profile, depth)
         println("${profile.name}: ${(System.nanoTime() - began) / 1_000_000} ms")
@@ -675,6 +692,14 @@ class TimelineCheckTest {
     fun `the host's gate turned off and on, and asks to skip, racing taps break no promise`() = exhaustive(Profile("gate", setOf(2L), setOf(WREN, KIT), setOf(Kind.NEXT, Kind.PICK, Kind.SKIP), setOf(Doing.SEND, Doing.HOST_ONLY, Doing.LET_WREN, Doing.HASH_READY, Doing.BOUNDARY)))
 
     @Test
+    fun `three taps with short steps, a chained pair and another phone's tap, a resend, a revoke, break no promise`() = exhaustive(
+        Profile(
+            "three taps", setOf(2L), setOf(WREN, KIT), setOf(Kind.NEXT, Kind.PREVIOUS), setOf(Doing.SEND, Doing.SHORT, Doing.LONG, Doing.HASH_READY, Doing.HOST_ONLY),
+            resends = true, taps = 3, max = SEARCH_MAX + (Doing.SHORT to 2), shallower = 2,
+        ),
+    )
+
+    @Test
     fun `a hand-over and lost states break no promise`() = exhaustive(Profile("hand-over", emptySet(), setOf(WREN, KIT), setOf(Kind.NEXT, Kind.PREVIOUS), setOf(Doing.SEND, Doing.HAND_OVER, Doing.LONG, Doing.BOUNDARY), losses = true))
 
     @Test
@@ -682,6 +707,9 @@ class TimelineCheckTest {
         val traces = System.getenv("TIMELINE_TRACES")?.toIntOrNull() ?: GATE_TRACES
         val began = System.nanoTime()
         val found = mutableListOf<String>()
+        var three = 0
+        var four = 0
+        var short = 0
         for (seed in 0 until traces) {
             val random = Random(seed)
             val profile = EVERYTHING.copy(cold = (1L..SONGS.size).filter { it > 1 && random.nextInt(3) == 0 }.toSet())
@@ -696,12 +724,16 @@ class TimelineCheckTest {
                     world = world.step(event)
                 }
                 world.settledRoom()
+                val taps = trace.count { it is Event.Tap }
+                if (taps >= 3) three++
+                if (taps >= 4) four++
+                if (Event.Host(Doing.SHORT) in trace) short++
             } catch (broken: Broken) {
                 found += "seed $seed: " + script(profile, trace, broken, settled = trace.size == TRACE_EVENTS || world.enabled(profile).isEmpty())
                 if (found.size >= FOUND_MAX) break
             }
         }
-        println("random: $traces traces of $TRACE_EVENTS events in ${(System.nanoTime() - began) / 1_000_000} ms")
+        println("random: $traces traces of $TRACE_EVENTS events in ${(System.nanoTime() - began) / 1_000_000} ms, $three with 3 taps or more, $four with 4 or more, $short with a short step")
         assertEquals("", found.joinToString("\n\n"))
     }
 
@@ -732,9 +764,10 @@ class TimelineCheckTest {
         const val MEMO_BITS = 25
 
         /**
-         * The search's bounds besides its depth, per trace: taps in all, and how often time moves, the host sends, fails a
-         * read, pauses or resumes, or flips its gate. A short step changes no position class (18.10: 0, under 3 s, past 3 s, past the end), so
-         * only the random run takes it; that run keeps only [TAPS_MAX] and [DOINGS_MAX].
+         * The search's default bounds besides its depth, per trace: taps in all, and how often time moves, the host sends,
+         * fails a read, pauses or resumes, or flips its gate. A short step changes no position class (18.10: 0, under 3 s,
+         * past 3 s, past the end), so only "three taps" and the random run take it; the random run keeps only [TAPS_MAX]
+         * and [DOINGS_MAX].
          */
         const val SEARCH_TAPS = 2
         val SEARCH_MAX = mapOf(Doing.SEND to 2, Doing.SHORT to 0, Doing.LONG to 2, Doing.NEAR_END to 1, Doing.BOUNDARY to 1, Doing.HASH_FAILS to 1, Doing.PAUSE_ALL to 1, Doing.RESUME_ALL to 1, Doing.HOST_ONLY to 1, Doing.LET_WREN to 1)
