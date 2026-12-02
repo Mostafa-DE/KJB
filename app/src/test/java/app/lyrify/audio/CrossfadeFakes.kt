@@ -400,13 +400,20 @@ class FakeSlot(
         listeners += listener
     }
 
-    /** The song cannot be read: the player stops with an error, as ExoPlayer does. */
+    /**
+     * The song cannot be read: the player stops with an error, as ExoPlayer does, telling the song after it as its next
+     * (GaplessEngine's nextMediaItemIndex): round to the first with Repeat all, Repeat one moving on as off does.
+     */
     fun fail() = changing {
         anchor(heardMs)
         playbackState = Player.STATE_IDLE
         val failed = LoadError()
         error = failed
-        val next = if (index < loaded.lastIndex) index + 1 else C.INDEX_UNSET
+        val next = when {
+            index < loaded.lastIndex -> index + 1
+            repeat == Repeat.ALL -> 0
+            else -> C.INDEX_UNSET
+        }
         emit { it.onError(failed, next) }
     }
 
