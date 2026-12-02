@@ -3049,4 +3049,29 @@ class HuddleTest {
         assertFalse(rookOnWren.inBox in server.boxes)
         assertFalse(rookOnWren.outBox in server.boxes)
     }
+
+    @Test
+    fun `a card goes to the parts plugged in once, also one the server sends again long after, and one whose read could not be written`() = runTest {
+        // Council c2 (Claude): past the newest 200 messages seen, a card sent again notified again.
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val handed = ArrayList<String>()
+        wren.plug { _, message -> if (message is Message.Share) handed += message.id }
+        val first = checkNotNull(juniper.send(wrenOnJuniper.id, song))
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        val data = server.waiting(juniperOnWren.inBox).single().data
+        wrenState.writable = false
+        assertFalse(wren.sync())
+        wrenState.writable = true
+        assertTrue(wren.sync())
+        assertEquals(listOf(first), handed)
+        repeat(200) { juniper.send(wrenOnJuniper.id, Card(CardKind.SONG, listOf(bell), note = "song $it")) }
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        assertTrue(wren.sync())
+        assertEquals(201, handed.size)
+        server.replay(juniperOnWren.inBox, data)
+        assertTrue(wren.sync())
+        assertEquals("sent again long after: no part hears it twice", 1, handed.count { it == first })
+    }
 }

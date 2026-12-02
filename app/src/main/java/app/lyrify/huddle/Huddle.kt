@@ -1143,8 +1143,8 @@ class Huddle(
             val notOpened = HashMap<String, Int>()
             var kept = 0
             var dropped = 0
-            // Seen before this read: a Camp signal or a card the server sends again goes to no part twice, a profile's photo
-            // is written once.
+            // Seen before this read: a Camp signal the server sends again goes to no part twice, a profile's photo is written
+            // once.
             val seen = now().friends.associate { it.id to it.seen.toSet() }
             for (friend in stillHere) {
                 // A mailbox with nothing in it is read too: it found none that does not open.
@@ -1191,6 +1191,9 @@ class Huddle(
             // The cards and plays go to the history first, each once: a huddle.json write that fails after it reads them again.
             val cards = read.mapNotNull { (friendId, message) -> (message as? Message.Share)?.let { Received(it.id, friendId, minOf(it.at, now), it.card) } }
             val plays = read.mapNotNull { (friendId, message) -> (message as? Message.Play)?.let { FriendPlay(friendId, minOf(it.at, now), it.song, it.favourite) } }
+            // The cards not in the history before this read go to the parts, each once: one the server sends again long after
+            // the newest seen, or one read again after huddle.json could not be written, is there already (council c2).
+            val fresh = cards.filter { moved().card(it.id) == null }.mapTo(HashSet()) { it.id }
             if (!keep(cards, plays)) {
                 log("huddle: inbox not kept (not_written)")
                 return false
@@ -1222,7 +1225,9 @@ class Huddle(
             }
             if (!written) {
                 log("huddle: inbox not kept (not_written)")
-                return false
+                // Its cards are in the history: they go to the parts now, as the next read finds them there.
+                read.forEach { (friendId, message) -> if (message is Message.Share && fresh.remove(message.id)) stillHere.firstOrNull { it.id == friendId }?.let { handOn += it to message } }
+                return@withLock false
             }
             // A friend's now shows live, in memory only; one who left (a goodbye in this read, or removed meanwhile) goes.
             // Only a song's first now brings its cover: the next ones keep the one held for the same song.
@@ -1247,8 +1252,8 @@ class Huddle(
             if (byes.isNotEmpty() || twins.isNotEmpty()) photos.keep(here)
             for ((friendId, message) in read) {
                 val friend = friendsAfter[friendId] ?: continue
-                val once = message is Message.CampSignal || message is Message.Share
-                if (message is Message.CampState || message is Message.CampReact || (once && message.id !in seen[friendId].orEmpty() && handOn.none { it.second.id == message.id })) handOn += friend to message
+                val once = message is Message.CampSignal && message.id !in seen[friendId].orEmpty() && handOn.none { it.second.id == message.id }
+                if (message is Message.CampState || message is Message.CampReact || once || (message is Message.Share && fresh.remove(message.id))) handOn += friend to message
             }
             val acknowledged = upTo.isEmpty() || (socket?.ack(upTo) ?: server.ack(upTo))
             if (!acknowledged) log("huddle: inbox not acknowledged (no_answer)")
