@@ -372,8 +372,10 @@ class CampFollower(private val ticks: () -> Long) {
         wasHeld = at.suppressed
         // The timeline moved: a dip on its way, and its time to play, are for an old place. A jump in the song places the
         // player at once; another song is placed by its own start (a put-on, or played on in step).
-        moved = lastHash != null && (place.hash != lastHash || state.playing && startedAt?.let { abs(place.startedAt - it) > SEEK_OVER_MS } == true)
-        startedAt = place.startedAt.takeIf { state.playing }
+        // A start ahead (ss1): the place stands till then, so the song starts at the start less the place; the wait is no move.
+        val songStart = place.startedAt + ((state.startMs ?: serverNow) - serverNow).coerceAtLeast(0)
+        moved = lastHash != null && (place.hash != lastHash || state.playing && startedAt?.let { abs(songStart - it) > SEEK_OVER_MS } == true)
+        startedAt = songStart.takeIf { state.playing }
         if (moved) {
             if (place.hash == lastHash) placeNow = true
             checking = false

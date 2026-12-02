@@ -371,6 +371,32 @@ class CampTest {
     }
 
     @Test
+    fun `the wait for a start is no move of the timeline, so a dip on its way is kept and nothing is placed again (in2, cs1 item 18 with ss1)`() {
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        // A seek in the lantern to 60 s, starting 1.4 s ahead on the Camp's clock; the player plays the lantern at 30 s.
+        val seek = state(positionMs = 60_000, startMs = SERVER + 1_400)
+        fun step(at: CampAt, state: Message.CampState = seek) = follower.step(state, SERVER + now, 0, at, copies::get) { _, _ -> null }
+        step(at(lanternCopy.path, 30_000), state(positionMs = 30_000))
+        // The seek arrives: the timeline moved.
+        step(at(lanternCopy.path, 30_000))
+        assertTrue(follower.moved)
+        // Steps over the wait, 600 ms apart: before its start the place stands, and the song's start time is the start's.
+        now = 600
+        step(at(lanternCopy.path, 30_600))
+        assertFalse("the wait is no move", follower.moved)
+        now = 1_200
+        step(at(lanternCopy.path, 60_000, playing = false))
+        assertFalse(follower.moved)
+        // After the start, played on: still none.
+        now = 2_000
+        step(at(lanternCopy.path, 60_600))
+        assertFalse(follower.moved)
+        assertFalse("in step, nothing to place", follower.placing)
+    }
+
+    @Test
     fun `a held move's time to be ready moves its lead, a slow one counted as at most 1_5 s (ss1)`() {
         val follower = CampFollower { 0 }
         val first = follower.leadMs(CampSeek.PREPARE)
