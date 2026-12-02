@@ -1003,6 +1003,28 @@ class CampPartTest {
     }
 
     @Test
+    fun `a host's own move whose song leaves its queue during the wait goes to the song now in its place at the same start, never back to the old song (fx3 item 8, Opus P3-5)`() = runTest {
+        // Council round 3: the move was made nowhere, held the old song silent, and let it play again at the start.
+        val loop = Loop(this)
+        val host = loop.hosting()
+        val tap = loop.clock()
+        val start = tap + 1_500
+        loop.startOf = { Loop.SERVER + start }
+        loop.engine.seek(loop.engine.index + 1, 0)
+        loop.follow(host, 300)
+        val queue = loop.core.book.value.current!!
+        loop.core.change { it.removeUids(queue.id, setOf(queue.items[1].uid)) }
+        runCurrent()
+        loop.heard.clear()
+        loop.follow(host, 3_000)
+        assertEquals("the song now after the old one", 2, loop.song)
+        val first = loop.heard.firstOrNull { it.second == 2 }?.first
+        assertNotNull("song 2 heard", first)
+        assertTrue("song 2 first heard at the start: $first vs $start", first!! in start - 150..start + 100)
+        assertTrue("the old song, fading out over the wait, not heard once song 2 starts", loop.heard.none { (at, song) -> song == 0 && at >= start })
+    }
+
+    @Test
     fun `a song queued twice plays the one the tap counted from the end, the songs before it passed over`() = runTest {
         val songs = listOf(song("Paper Lantern"), song("Gale"), song("Brass Bell"), song("Gale copy"), song("Night Ferry"))
         val hashes = mapOf("Paper Lantern" to "h-lantern", "Gale" to "h-gale", "Brass Bell" to "h-bell", "Gale copy" to "h-gale", "Night Ferry" to "h-ferry")

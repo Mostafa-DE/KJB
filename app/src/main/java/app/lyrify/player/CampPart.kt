@@ -453,6 +453,11 @@ class CampTurns(
             var fadeOutMs: Long? = null
             var make: HostMove? = null
             var hold: Boolean? = null
+            // Its song taken out of the queue meanwhile (Opus P3-5): the song now after the one playing goes in its place, from
+            // its start at the same start, as a Next would; none after it, the move is let go.
+            hostMove?.takeIf { move -> now.queue?.items?.none { it.uid == move.uid } == true }?.let { move ->
+                hostMove = now.nextUid?.takeIf { next -> now.queue?.items?.any { it.uid == next } == true }?.let { next -> HostMove(move.number, next, 0) }
+            }
             hostMove?.let { move ->
                 val goes = view.phase == CampPhase.HOSTING && view.ownQueue && view.away == null && view.state?.playing == true && (wants || now.ended)
                 val step = campHostStep(move, hostStartMs, serverNow, goes, now.ended, follower.leadMs(CampSeek.START), follower.leadMs(CampSeek.PREPARE), follower.leadMs(CampSeek.IN_SONG))
