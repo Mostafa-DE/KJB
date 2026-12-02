@@ -1449,10 +1449,16 @@ class CampTest {
         val nexts = mutableListOf<List<SongRef>>()
         val playedNow = mutableListOf<List<SongRef>>()
 
+        /** What its player does with songs asked to play now (CampPart's jump and hold): nothing by default. */
+        var playNow: (List<SongRef>) -> Unit = {}
+
         override fun playNext(songs: List<SongRef>, play: Boolean) {
             playedNext += songs
             nexts.add(songs)
-            if (play) playedNow.add(songs)
+            if (play) {
+                playedNow.add(songs)
+                playNow(songs)
+            }
         }
 
         override fun jump(ahead: Int, positionMs: Long) {
@@ -2173,15 +2179,14 @@ class CampTest {
         assertEquals(listOf(SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3")), wren.player.playedNow.last())
     }
 
-    @Test
-    fun `songs added once a host's own queue ran out start the Camp again a start's lead ahead, as Resume for everyone does, a member's song placed then too (fx4, fx2-F2)`() = runTest {
-        // fx2-F2: the host's player played the song at once and each member put it on after its delivery and load, about
-        // 320 ms behind the host.
+    /**
+     * Wren hosts Kit (members add) on its own queue, which played to its end: the timeline ran out, its player parked. Asked
+     * to play songs now, its player holds the first for the Camp's start, a move of its own, as CampPart.playNext does it
+     * (campResume).
+     */
+    private suspend fun TestScope.ranOutOwnQueue(): Net {
         val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
         val wren = net["wren"]
-        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
-        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
-        wren.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
         wren.player.now = playing.copy(positionMs = 199_000, next = emptyList())
         wren.camp.changed()
         wait(3_000)
@@ -2189,24 +2194,57 @@ class CampTest {
         wren.camp.changed()
         wait(1_000)
         assertNull("the timeline ran out", campPlace(wren.view.state!!, wren.camp.serverNow()!!))
+        wren.player.playNow = { songs -> wren.player.now = CampNow(bell, wren.player.songs.getValue(songs.first().path).hash, 0, playing = true, emptyList(), move = 1) }
+        return net
+    }
+
+    @Test
+    fun `songs the host adds once its own queue ran out start the Camp again a start's lead ahead, as Resume for everyone does (fx4, fx2-F2)`() = runTest {
+        // fx2-F2: the host's player played the song at once and each member put it on after its delivery and load, about
+        // 320 ms behind the host.
+        val net = ranOutOwnQueue()
+        val wren = net["wren"]
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        wren.player.songs = mapOf(tinRoof.path to CampSong(bell, "h-tin"))
         val tap = wren.camp.serverNow()!!
         assertTrue(wren.camp.add(listOf(tinRoof)))
         assertEquals(listOf(listOf(tinRoof)), wren.player.playedNow)
         // As its player is asked to play it: the Camp's start stamped, which its own player holds for (campResume).
-        val startMs = wren.view.state!!.startMs
-        assertNotNull("a start ahead", startMs)
-        assertTrue("at least the coalescing ahead of the add: ${startMs!! - tap}", startMs - tap >= Camp.COALESCE_MS)
-        assertTrue(wren.view.state!!.playing)
-        wait(5_000)
-        // A member's song placed on it once it ran out again: the same.
+        assertNotNull("a start ahead", wren.view.state!!.startMs)
+        advanceTimeBy(Camp.COALESCE_MS + 50)
+        runCurrent()
+        val sent = net.states("kit").last()
+        assertEquals(listOf("h-tin", 0L, true), listOf(sent.hash, sent.positionMs, sent.playing))
+        assertTrue("its start at least the coalescing ahead of the add: ${sent.startMs?.minus(tap)}", sent.startMs!! - tap >= Camp.COALESCE_MS)
+        assertTrue("sent before its start", sent.serverMs < sent.startMs!!)
+    }
+
+    @Test
+    fun `a member's song placed in the host's own queue once it ran out starts the Camp again a start's lead ahead (fx4, fx2-F2)`() = runTest {
+        val net = ranOutOwnQueue()
+        val wren = net["wren"]
         val kit = net["kit"]
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        val mine = SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3")
         kit.player.songs = mapOf(copper.path to CampSong(bell, "h-copper"))
-        wren.player.mine = mapOf("h-copper" to SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3"))
-        val placed = wren.camp.serverNow()!!
+        wren.player.mine = mapOf("h-copper" to mine)
+        wren.player.songs = mapOf(mine.path to CampSong(bell, "h-copper"))
+        // Its player asked to play it with the Camp's start stamped, which it holds for (campResume).
+        var stamped: Long? = null
+        val holds = wren.player.playNow
+        wren.player.playNow = { songs ->
+            stamped = wren.view.state?.startMs
+            holds(songs)
+        }
+        val tap = wren.camp.serverNow()!!
         assertTrue(kit.camp.add(listOf(copper)))
         wait(1_000)
-        assertEquals(2, wren.player.playedNow.size)
-        assertTrue("its start ahead, sent to its members", net.states("kit").filter { it.serverMs >= placed }.any { state -> state.startMs?.let { it - placed >= Camp.COALESCE_MS } == true })
+        assertEquals(listOf(listOf(mine)), wren.player.playedNow)
+        assertNotNull("a start ahead as its player is asked to play it", stamped)
+        val sent = net.states("kit").first { it.serverMs >= tap && it.hash == "h-copper" }
+        assertEquals(0L, sent.positionMs)
+        assertTrue("its start at least the coalescing ahead of the placing: ${sent.startMs?.minus(tap)}", sent.startMs!! - tap >= Camp.COALESCE_MS)
+        assertTrue("sent before its start", sent.serverMs < sent.startMs!!)
     }
 
     @Test
