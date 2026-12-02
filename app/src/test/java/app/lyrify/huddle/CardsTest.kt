@@ -730,9 +730,9 @@ class CardsTest {
     @Test
     fun `a Camp's state carries the last moments' reactions with who sent each, and a member's own go to its host in 1 KiB`() {
         // 4.3's six first, in their order, then 4.4's twelve (rx2): pig face, pig, angry, guitar, dancing, loudly crying, a
-        // tear, music notes, mind blown, heart hands, sleepy and cool. A message still carries the newest 12 at most
-        // (CAMP_REACTIONS_MAX), whatever the list's length.
-        assertEquals(listOf("❤️", "🔥", "😂", "😮", "👏", "🤘", "🐷", "🐖", "😡", "🎸", "💃", "😭", "😢", "🎶", "🤯", "🫶", "😴", "😎"), Messages.CAMP_REACTIONS)
+        // tear, a drum (rp1, the owner: brighter than the music notes it replaced), mind blown, heart hands, sleepy and
+        // cool. A message still carries the newest 12 at most (CAMP_REACTIONS_MAX), whatever the list's length.
+        assertEquals(listOf("❤️", "🔥", "😂", "😮", "👏", "🤘", "🐷", "🐖", "😡", "🎸", "💃", "😭", "😢", "🥁", "🤯", "🫶", "😴", "😎"), Messages.CAMP_REACTIONS)
         assertEquals(12, Messages.CAMP_REACTIONS_MAX)
         val state = camp.copy(reactions = reacted)
         assertEquals(8_000, Messages.encode(state).size)
@@ -781,6 +781,21 @@ class CardsTest {
         assertEquals(Message.CampReact("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", emptyList()), Messages.decode(boxed(react + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","x":[{"e":"💩"}]}}""")))
         assertEquals(Message.CampReact("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", emptyList()), Messages.decode(boxed(react + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw"}}""")))
         assertNull("reactions of no Camp", Messages.decode(boxed(react + """{"x":[]}}""")))
+    }
+
+    @Test
+    fun `music notes from a 4_4 test build before the drum still show, though no phone offers them now`() {
+        // rp1: the owner swapped 🎶 for 🥁 after 4.4 test builds that send 🎶 were on phones. A state or a member's reactions
+        // with one still reads it, among the others; an emoji KJB never had is still left out.
+        assertFalse("🎶" in Messages.CAMP_REACTIONS)
+        assertEquals(listOf("🎶"), Messages.CAMP_REACTIONS_RETIRED)
+        val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","o":3,"r":1000,"p":0,"b":true,"x":"""
+        val read = Messages.decode(
+            boxed(head + """[{"i":"cmVhY3Qtb25lLTEyMzQ1Ng","e":"🎶","r":900,"w":"AAECAwQFBgcICQoLDA0ODw"},{"i":"cmVhY3QtdHdvLTEyMzQ1Ng","e":"💩","r":900},{"i":"cmVhY3QtZm91ci0xMjM0NQ","e":"🥁","r":900}]}}"""),
+        ) as Message.CampState
+        assertEquals(listOf(CampReaction("cmVhY3Qtb25lLTEyMzQ1Ng", "🎶", 900, "AAECAwQFBgcICQoLDA0ODw"), CampReaction("cmVhY3QtZm91ci0xMjM0NQ", "🥁", 900)), read.reactions)
+        val react = Message.CampReact("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", listOf(CampReaction("cmVhY3Qtb25lLTEyMzQ1Ng", "🎶", 900)))
+        assertEquals(react, Messages.decode(Messages.encode(react)))
     }
 
     @Test

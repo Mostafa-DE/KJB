@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
@@ -52,6 +55,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.semantics.testTag
@@ -737,34 +741,29 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
 
 /**
  * A Camp's reactions over the cover (4.3, rx1; the owner's "emojis flowing from the song details from who"): each rises
- * from the song's details (above the react button, and the picker while open, so none covers a button) with a little
- * sideways drift and fades out in [REACTION_MS], the face of who sent it on it; at
- * most [Messages.CAMP_REACTIONS_MAX] at once, so a burst never floods the cover. With animations removed each shows a
- * moment where it starts, without moving; past the most, the newest takes the oldest's place. The react button
- * ([campReacts]) sits at the corner away from the lyrics chip and opens the picker above it across the cover (4.4, rx2,
- * the owner's layout B): this phone's six most sent ([campReactionRows], as they were when it opened) and More, which
- * shows the other twelve in two rows of six under them, in its columns; each a tap to send, until it closes them. Each
- * emoji plays its Noto art ([ReactionEmoji]). Reactions that come while no Camp screen is open are never shown. Decorative to TalkBack, but the
- * buttons, which it reads by name.
+ * from the song's details (above the react button, so none covers a button) with a little sideways drift and fades out in
+ * [REACTION_MS], the face of who sent it on it; at most [Messages.CAMP_REACTIONS_MAX] at once, so a burst never floods
+ * the cover. With animations removed each shows a moment where it starts, without moving; past the most, the newest takes
+ * the oldest's place. The react button ([campReacts]) sits at the corner away from the lyrics chip and opens or closes the
+ * picker ([open], [onOpen]), which the player draws under the cover ([CampReactionPicker]). Reactions that come while no
+ * Camp screen is open are never shown. Decorative to TalkBack, but the button, which it reads by name.
  */
 @Composable
-internal fun CampReactions(view: CampView, modifier: Modifier) {
+internal fun CampReactions(view: CampView, open: Boolean, onOpen: (Boolean) -> Unit, modifier: Modifier) {
     val camp = rememberCamp()
-    val huddle = rememberHuddleState() ?: HuddleState()
+    val loaded = rememberHuddleState()
+    val huddle = loaded ?: HuddleState()
     val reduced = LocalReducedMotion.current
-    val scope = rememberCoroutineScope()
     val floating = remember { mutableStateListOf<CampReaction>() }
-    var open by rememberSaveable { mutableStateOf(false) }
-    // The picker opens with the other twelve hidden, and its rows as this phone's counts were when it opened, once they are
-    // read: a picker open again after the screen is rebuilt never keeps the defaults shown while they are read.
-    var more by remember(open) { mutableStateOf(false) }
-    val store = rememberSettingsStore()
-    val settings by store.settings.collectAsStateWithLifecycle(initialValue = null)
-    val rows = remember(open, settings != null) { campReactionRows(settings?.camp?.reactionsSent.orEmpty()) }
     val density = LocalDensity.current
-    // How high the react button stands, with the picker while open: the bubbles set off above it, never over a button.
+    // How high the react button stands: the bubbles set off above it, never over it.
     var controls by remember { mutableStateOf(0.dp) }
     val reacts = campReacts(view, huddle)
+    // A Camp that stops taking reactions with the picker open (a member's host leaves their friends, or goes back to a KJB
+    // that sends none on) closes it with its button: it never shows open again by itself, and TalkBack has the details
+    // under it back. Not before the Huddle is read, so a screen rebuilt with it open keeps it open.
+    val stops = loaded != null && !reacts
+    LaunchedEffect(stops) { if (stops) onOpen(false) }
     LaunchedEffect(camp) {
         camp.reactions.collect {
             if (floating.size >= Messages.CAMP_REACTIONS_MAX) floating.removeAt(0)
@@ -773,57 +772,12 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
     }
     BoxWithConstraints(modifier) {
         if (reacts) {
-            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().onSizeChanged { controls = with(density) { it.height.toDp() } }.padding(10.dp)) {
-                if (open) {
-                    // Rows of seven cells, 44 by 48 dp (the owner's mockup), in the same columns: the first row's six and More,
-                    // the other twelve six to a row under them, More's place left empty. Narrower only on a cover too narrow
-                    // for seven, so each row always fits: 36 dp on the narrowest, still wider than the 32 dp emoji.
-                    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp).background(HuddleCardGround.copy(alpha = 0.9f), RoundedCornerShape(28.dp)).padding(vertical = 2.dp)) {
-                        (if (more) rows else rows.take(1)).forEachIndexed { n, row ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                row.forEach { emoji ->
-                                    val label = stringResource(REACTION_WORDS[Messages.CAMP_REACTIONS.indexOf(emoji)])
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .weight(1f, fill = false)
-                                            .size(44.dp, 48.dp)
-                                            .clip(CircleShape)
-                                            .clickable(role = Role.Button) {
-                                                scope.launch {
-                                                    // Each one sent counts on this phone alone, for the first row the next time it opens.
-                                                    if (camp.react(emoji)) store.update { it.copy(camp = it.camp.copy(reactionsSent = it.camp.reactionsSent + (emoji to (it.camp.reactionsSent[emoji] ?: 0) + 1))) }
-                                                }
-                                            }
-                                            .clearAndSetSemantics {
-                                                contentDescription = label
-                                                role = Role.Button
-                                            },
-                                    ) { ReactionEmoji(emoji) }
-                                }
-                                if (n == 0) {
-                                    val label = stringResource(if (more) R.string.camp_react_fewer else R.string.camp_react_more)
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .weight(1f, fill = false)
-                                            .size(44.dp, 48.dp)
-                                            .clip(CircleShape)
-                                            .clickable(role = Role.Button) { more = !more }
-                                            .clearAndSetSemantics {
-                                                contentDescription = label
-                                                role = Role.Button
-                                            },
-                                    ) { Icon(painterResource(if (more) R.drawable.ic_expand_less else R.drawable.ic_expand_more), contentDescription = null, tint = BrandLilac, modifier = Modifier.size(22.dp)) }
-                                } else {
-                                    Spacer(Modifier.weight(1f, fill = false).size(44.dp, 48.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-                ChromeIconButton(if (open) R.drawable.ic_close else R.drawable.ic_add_reaction, stringResource(if (open) R.string.camp_react_close else R.string.camp_react), { open = !open })
-            }
+            ChromeIconButton(
+                if (open) R.drawable.ic_close else R.drawable.ic_add_reaction,
+                stringResource(if (open) R.string.camp_react_close else R.string.camp_react),
+                { onOpen(!open) },
+                Modifier.align(Alignment.BottomStart).onSizeChanged { controls = with(density) { it.height.toDp() } }.padding(10.dp),
+            )
         }
         val start = if (reacts) controls else 8.dp
         val rise = (maxHeight - start) * 0.7f
@@ -867,9 +821,124 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
 }
 
 /**
+ * The song's details under the cover: [details] (the title and its links, the chips), then the [seek] bar (with the
+ * part's A and B handles over it, their stems reaching into it) and its times, one under the other. In a Camp ([view]; 4.4, rp1: on the cover the picker sat right above Lyrics and the react button)
+ * the reaction picker opens over them while [open] ([CampReactionPicker]): 16 dp down, so a finger for it never lands on
+ * Lyrics or the react button, as wide as they are, growing down, never past their foot, which is Play's row. While it is
+ * open, every line it covers, even in part, is left out (the owner: a line cut in half at its foot), and with its three
+ * rows all of [seek] too, wherever it is (the bar's ends stuck out at its sides): not drawn, not tapped, not in TalkBack,
+ * their room kept so nothing moves. Lines clear of it stay. Back to one row, the seek bar comes back unless that row
+ * covers it; as it closes, all come back.
+ */
+@Composable
+internal fun CampDetails(view: CampView?, open: Boolean, details: @Composable () -> Unit, seek: @Composable () -> Unit) {
+    // It opens with the other twelve hidden.
+    var more by remember(open) { mutableStateOf(false) }
+    Layout(
+        contents = listOf(details, seek, { if (view != null) CampReactionPicker(view, open, more, { more = it }, Modifier) }),
+        modifier = Modifier.fillMaxWidth(),
+    ) { (lines, bar, picker), constraints ->
+        val width = constraints.maxWidth
+        var y = 0
+        val column = (lines + bar).map { line ->
+            val room = if (constraints.hasBoundedHeight) (constraints.maxHeight - y).coerceAtLeast(0) else Constraints.Infinity
+            val placeable = line.measure(Constraints(maxWidth = width, maxHeight = room))
+            (placeable to y).also { y += placeable.height }
+        }
+        val height = y.coerceIn(constraints.minHeight, constraints.maxHeight)
+        val top = 16.dp.roundToPx()
+        val over = picker.singleOrNull()?.measure(Constraints(minWidth = width, maxWidth = width, maxHeight = (height - top).coerceAtLeast(0)))
+        layout(width, height) {
+            column.forEachIndexed { n, (line, at) ->
+                val covered = over != null && ((at < top + over.height && top < at + line.height) || (more && n >= lines.size))
+                if (!covered) line.place(0, at)
+            }
+            over?.place(0, top)
+        }
+    }
+}
+
+/**
+ * The reaction picker the react button opens ([CampReactions]; 4.4, rx2, the owner's layout B): this phone's six most sent
+ * ([campReactionRows], as they were when it opened) and, with [more], the other twelve in two rows of six under them, in
+ * its columns ([onMore] for More or Fewer); each a tap to send. The player lays it over the song's details ([CampDetails]),
+ * 10 dp in at each side, as on the cover. A touch anywhere on it is its own, between its round emoji too, never what is
+ * under it. Each emoji plays its Noto art ([ReactionEmoji]); TalkBack reads each button by name. Composed for the whole
+ * Camp and shown while [open], so the settings and the Huddle are read before it opens: it opens on this phone's own
+ * order. Nothing for a Camp that does not react ([campReacts]).
+ */
+@Composable
+internal fun CampReactionPicker(view: CampView, open: Boolean, more: Boolean, onMore: (Boolean) -> Unit, modifier: Modifier) {
+    val camp = rememberCamp()
+    val huddle = rememberHuddleState() ?: HuddleState()
+    val scope = rememberCoroutineScope()
+    // Its rows as this phone's counts were when it opened, once they are read: a picker open again after the screen is
+    // rebuilt never keeps the defaults shown while they are read.
+    val store = rememberSettingsStore()
+    val settings by store.settings.collectAsStateWithLifecycle(initialValue = null)
+    val rows = remember(open, settings != null) { campReactionRows(settings?.camp?.reactionsSent.orEmpty()) }
+    if (!open || !campReacts(view, huddle)) return
+    // Rows of seven cells, 44 by 48 dp (the owner's mockup), in the same columns: the first row's six and More, the other
+    // twelve six to a row under them, More's place left empty. Narrower only where the cover is too narrow for seven, so
+    // each row always fits: 36 dp on the narrowest, still wider than the 32 dp emoji.
+    Column(
+        modifier
+            .padding(horizontal = 10.dp)
+            .testTag(CAMP_PICKER_TAG)
+            // Solid: over the title and links, words under it would show through.
+            .background(HuddleCardGround, RoundedCornerShape(28.dp))
+            .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false) } }
+            .padding(vertical = 2.dp),
+    ) {
+        (if (more) rows else rows.take(1)).forEachIndexed { n, row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                row.forEach { emoji ->
+                    val label = stringResource(REACTION_WORDS[Messages.CAMP_REACTIONS.indexOf(emoji)])
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .size(44.dp, 48.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button) {
+                                scope.launch {
+                                    // Each one sent counts on this phone alone, for the first row the next time it opens.
+                                    if (camp.react(emoji)) store.update { it.copy(camp = it.camp.copy(reactionsSent = it.camp.reactionsSent + (emoji to (it.camp.reactionsSent[emoji] ?: 0) + 1))) }
+                                }
+                            }
+                            .clearAndSetSemantics {
+                                contentDescription = label
+                                role = Role.Button
+                            },
+                    ) { ReactionEmoji(emoji) }
+                }
+                if (n == 0) {
+                    val label = stringResource(if (more) R.string.camp_react_fewer else R.string.camp_react_more)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .size(44.dp, 48.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button) { onMore(!more) }
+                            .clearAndSetSemantics {
+                                contentDescription = label
+                                role = Role.Button
+                            },
+                    ) { Icon(painterResource(if (more) R.drawable.ic_expand_less else R.drawable.ic_expand_more), contentDescription = null, tint = BrandLilac, modifier = Modifier.size(22.dp)) }
+                } else {
+                    Spacer(Modifier.weight(1f, fill = false).size(44.dp, 48.dp))
+                }
+            }
+        }
+    }
+}
+
+/**
  * A reaction's [emoji] as Google's Noto Animated Emoji plays it (4.4, rx2; [REACTION_ART]), looping while it shows; the
  * pig face, which Noto does not animate, is its still Noto image bouncing (the owner's mockup). With animations removed,
- * or should its animation not load, the plain emoji, still. All keep their size at every font, like an icon, so none is
+ * should its animation not load, or for a reaction no phone offers any more ([Messages.CAMP_REACTIONS_RETIRED]), the plain
+ * emoji, still. All keep their size at every font, like an icon, so none is
  * cut by its cell. Decorative: its button or bubble says it.
  */
 @Composable
@@ -1176,6 +1245,9 @@ const val CAMP_FACES_TAG: String = "camp faces"
 /** A reaction's tag as it floats, for the tests (CampPlayerLayoutTest); TalkBack passes over it. */
 const val CAMP_REACTION_TAG: String = "camp reaction"
 
+/** The reaction picker's tag, for the tests (CampPlayerLayoutTest). */
+const val CAMP_PICKER_TAG: String = "camp reaction picker"
+
 /** A reaction rises and fades in [REACTION_MS], swaying [REACTION_SWAY] each way; with animations removed it shows [REACTION_STILL_MS]. */
 private const val REACTION_MS = 2_300
 private const val REACTION_STILL_MS = 1_200
@@ -1204,19 +1276,19 @@ internal fun reactionArtRequest(context: Context, art: Int): ImageRequest =
 /** What TalkBack says for each of [Messages.CAMP_REACTIONS]. */
 internal val REACTION_WORDS: List<Int> = listOf(
     R.string.camp_react_love, R.string.camp_react_fire, R.string.camp_react_laugh, R.string.camp_react_wow, R.string.camp_react_clap, R.string.camp_react_rock,
-    R.string.camp_react_pig_face, R.string.camp_react_pig, R.string.camp_react_angry, R.string.camp_react_guitar, R.string.camp_react_dance, R.string.camp_react_cry, R.string.camp_react_tear, R.string.camp_react_notes,
+    R.string.camp_react_pig_face, R.string.camp_react_pig, R.string.camp_react_angry, R.string.camp_react_guitar, R.string.camp_react_dance, R.string.camp_react_cry, R.string.camp_react_tear, R.string.camp_react_drum,
     R.string.camp_react_mind_blown, R.string.camp_react_heart_hands, R.string.camp_react_sleepy, R.string.camp_react_cool,
 )
 
 /**
  * Each of [Messages.CAMP_REACTIONS] as Google's Noto Animated Emoji (CC BY 4.0, credited in NOTICE): its animated WebP
  * from googlefonts.github.io/noto-emoji-animation, cut to 128 px (sharp at 32 dp on the densest screens) and 15 frames a
- * second, so all together stay under 2.1 MB. Noto animates no pig face: it is Noto Emoji's still image (Apache 2.0, a
+ * second, so all together stay under 2.2 MB. Noto animates no pig face: it is Noto Emoji's still image (Apache 2.0, a
  * 128 px PNG), which [ReactionEmoji] bounces.
  */
 internal val REACTION_ART: List<Int> = listOf(
     R.raw.reaction_love, R.raw.reaction_fire, R.raw.reaction_laugh, R.raw.reaction_wow, R.raw.reaction_clap, R.raw.reaction_rock,
-    R.drawable.reaction_pig_face, R.raw.reaction_pig, R.raw.reaction_angry, R.raw.reaction_guitar, R.raw.reaction_dance, R.raw.reaction_cry, R.raw.reaction_tear, R.raw.reaction_notes,
+    R.drawable.reaction_pig_face, R.raw.reaction_pig, R.raw.reaction_angry, R.raw.reaction_guitar, R.raw.reaction_dance, R.raw.reaction_cry, R.raw.reaction_tear, R.raw.reaction_drum,
     R.raw.reaction_mindblown, R.raw.reaction_hearthands, R.raw.reaction_sleepy, R.raw.reaction_cool,
 )
 

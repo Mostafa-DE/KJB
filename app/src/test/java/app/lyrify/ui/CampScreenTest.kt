@@ -311,13 +311,22 @@ class CampScreenTest {
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("if (inCamp) CampReactions("))
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
-        for (words in listOf(">React<", ">Close reactions<", ">Love<", ">Fire<", ">Laugh<", ">Wow<", ">Clap<", ">Rock on<", ">Pig face<", ">Pig<", ">Angry<", ">Guitar<", ">Dance<", ">Cry<", ">Tear<", ">Music notes<", ">Mind blown<", ">Heart hands<", ">Sleepy<", ">Cool<", ">More reactions<", ">Fewer reactions<")) {
+        for (words in listOf(">React<", ">Close reactions<", ">Love<", ">Fire<", ">Laugh<", ">Wow<", ">Clap<", ">Rock on<", ">Pig face<", ">Pig<", ">Angry<", ">Guitar<", ">Dance<", ">Cry<", ">Tear<", ">Drum<", ">Mind blown<", ">Heart hands<", ">Sleepy<", ">Cool<", ">More reactions<", ">Fewer reactions<")) {
             assertTrue(words, words in strings)
         }
     }
 
     @Test
-    fun `each of the eighteen reactions has its words and its own Noto art, 128 px, animated but the pig face, all under 2_1 MB`() {
+    fun `the part's A and B handles go with the seek bar their stems reach into, so three rows of reactions hide them too`() {
+        // Grok's review of rp1, round 3: the handles were a line of the details over the bar, so with three rows open and
+        // them clear of the picker their stems stood in the bar's empty place.
+        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
+        assertTrue(Regex("""seek = \{\s*PartHandles\(ui, extras\)\s*ProgressBar\(""").containsMatchIn(player))
+        assertEquals(1, Regex("""PartHandles\(ui, extras\)""").findAll(player).count())
+    }
+
+    @Test
+    fun `each of the eighteen reactions has its words and its own Noto art, 128 px, animated but the pig face, all under 2_2 MB`() {
         assertEquals(18, Messages.CAMP_REACTIONS.size)
         assertEquals(Messages.CAMP_REACTIONS.size, REACTION_WORDS.size)
         assertEquals(Messages.CAMP_REACTIONS.size, REACTION_WORDS.distinct().size)
@@ -344,7 +353,7 @@ class CampScreenTest {
             assertEquals(file.name, "ANIM", bytes.decodeToString(30, 34))
             assertTrue(file.name, "ANMF" in String(bytes, Charsets.ISO_8859_1))
         }
-        assertTrue("${art.sumOf { it.length() } + pigFace.length()} bytes", art.sumOf { it.length() } + pigFace.length() < 2_100_000)
+        assertTrue("${art.sumOf { it.length() } + pigFace.length()} bytes", art.sumOf { it.length() } + pigFace.length() < 2_200_000)
     }
 
     @Test
@@ -353,8 +362,8 @@ class CampScreenTest {
         assertEquals(Messages.CAMP_REACTIONS.chunked(6), campReactionRows(emptyMap()))
         // The most sent first; the fire and the pig face tie at 3, so the fire, first in the list, goes first; the unsent
         // fill the row in the list's order. A count of an emoji KJB does not have changes nothing.
-        val rows = campReactionRows(mapOf("🎶" to 5, "🐷" to 3, "🔥" to 3, "🎸" to 1, "🦄" to 50))
-        assertEquals(listOf("🎶", "🔥", "🐷", "🎸", "❤️", "😂"), rows[0])
+        val rows = campReactionRows(mapOf("🥁" to 5, "🐷" to 3, "🔥" to 3, "🎸" to 1, "🦄" to 50))
+        assertEquals(listOf("🥁", "🔥", "🐷", "🎸", "❤️", "😂"), rows[0])
         assertEquals(listOf(listOf("😮", "👏", "🤘", "🐖", "😡", "💃"), listOf("😭", "😢", "🤯", "🫶", "😴", "😎")), rows.drop(1))
     }
 
