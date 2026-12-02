@@ -1156,12 +1156,16 @@ class Huddle(
         val boxes = friends.map { it.inBox }
         // Held outside the lock: a card, a play or a now of yours goes meanwhile, and Undo answers at once. By HTTP, with what
         // the live link took that is not kept yet ([HuddleSocket.waiting]): a play the server let go as it pushed it.
+        var heard = true
         val posted = socket?.inbox(boxes, readTo, waitMs) ?: server.inbox(boxes, readTo, waitMs)?.let { read ->
             val took = socket?.waiting(boxes, readTo).orEmpty()
             (read.keys + took.keys).associateWith { box -> (read[box].orEmpty() + took[box].orEmpty()).distinctBy { it.seq } }
         } ?: run {
             log("huddle: inbox not read (no_answer)")
-            return false
+            // What the live link took is kept all the same, the server's no answer told: it is only in memory (council c2
+            // round 2 review, Grok).
+            heard = false
+            socket?.waiting(boxes, readTo)?.takeIf { it.isNotEmpty() } ?: return false
         }
         // What goes to the parts plugged in once the lock is let go, by friend.
         val handOn = ArrayList<Pair<Friend, Message>>()
@@ -1328,7 +1332,7 @@ class Huddle(
                 }
             }
         }
-        return answered
+        return answered && heard
     }
 
     /**

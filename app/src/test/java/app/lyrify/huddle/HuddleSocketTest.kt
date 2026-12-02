@@ -633,6 +633,36 @@ class HuddleSocketTest {
     }
 
     @Test
+    fun `a play pushed while the socket lingers is kept from what the socket took when the HTTP read gets no answer`() = runBlocking {
+        // Council c2 round 2 review (Grok): the read that keeps it went by HTTP only, and one without an answer kept nothing.
+        val http = FakeServer()
+        val peer = peer()
+        val (wren, wrenState) = huddle(http, "Wren", socket(clock = System::currentTimeMillis))
+        val history = histories.last()
+        val (juniper, _) = huddle(http, "Juniper", null)
+        val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
+        assertTrue(wren.sync())
+        val juniperOnWren = wrenState.now.friends.single()
+        val front = wren.syncWhileInFront()
+        peer.next()
+        peer.say(ready)
+        peer.say("""{"t":"synced"}""")
+        front.cancel()
+        delay(100)
+        peer.say(sealed(juniperOnWren.inBox, 5, joined.friend, Message.Now("n1", now, bell, NowState.PLAYING, 0)))
+        withTimeout(5_000) {
+            while (wren.state.first().live.isEmpty()) delay(20)
+        }
+        http.online = false
+        peer.say(sealed(juniperOnWren.inBox, 6, joined.friend, Message.Play("p1", System.currentTimeMillis(), lantern)))
+        withTimeoutOrNull(3_000) {
+            while (history.plays(juniperOnWren.id, 0, 10).isNullOrEmpty()) delay(20)
+        }
+        val (restarted, _) = huddle(http, "Wren", null, wrenState, history)
+        assertEquals(listOf(lantern), restarted.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
+    }
+
+    @Test
     fun `a play the socket handed that the history could not keep is handed again, never lost`() = runBlocking {
         // Council c2 (Grok): the socket counted it handed, and read the box again from the server, which let it go.
         val http = FakeServer()
