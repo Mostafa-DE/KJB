@@ -482,6 +482,21 @@ class CampTest {
     }
 
     @Test
+    fun `a song put on held for a start that still loads past a stalled put-on's time is held no more, but sought to the live place (fx7, Grok review)`() {
+        // Grok review (fx7): a held put-on that never left buffering stayed held for good under a face that reads
+        // playing, the loop woken every frame for it. After a stalled put-on's time (1.5 s) it goes as before the fix.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        fun step(at: CampAt) = follower.step(state(positionMs = 0, startMs = SERVER + 300), SERVER + now, 0, at, copies::get) { _, _ -> null }
+        step(at(ferryCopy.path, 30_000))
+        now = 1_400
+        assertEquals("loading within a put-on's time: held", CampStep(playing = false, next = bellCopy, wakeMs = 10, held = true), step(at(lanternCopy.path, 0, playing = false, buffering = true)))
+        now = 1_600
+        assertEquals("loading past it: sought to the live place", CampStep(seekTo = 1_300 + follower.leadMs(CampSeek.IN_SONG) + follower.leadMs(CampSeek.START), next = bellCopy), step(at(lanternCopy.path, 0, playing = false, buffering = true)))
+    }
+
+    @Test
     fun `a song put on too near its start for a hold is never sought before the song's start, whatever its leads (council round 5, Grok P3)`() {
         // Grok round 5 (P3): a start too near to hold for falls through to a put-on at the timeline as it is now, the time to
         // the start off its place; with a start's lead timed slower than a put-on's, that seek went before 0.
