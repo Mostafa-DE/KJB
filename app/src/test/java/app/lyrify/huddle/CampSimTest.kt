@@ -8,6 +8,7 @@ import app.lyrify.audio.FadeRules
 import app.lyrify.audio.FakeFocus
 import app.lyrify.audio.FakeSlot
 import app.lyrify.audio.MainFront
+import app.lyrify.audio.SHORT_FADE_MS
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.player.CampHands
@@ -114,11 +115,12 @@ class CampSimTest {
     /**
      * Phones that are each other's friends on 4.3 (HERE, many adds), stepped every [TICK_MS] of virtual time. Each phone's
      * clock since boot and monotonic clock are its own ([bootOffsets]), and its player loads a song in its own time
-     * ([loads]); the server's clock is [SERVER] plus the virtual time.
+     * ([loads]) and sounds in its own time once it plays ([resumes], its audio output starting); the server's clock is
+     * [SERVER] plus the virtual time.
      */
-    private inner class Sim(val scope: TestScope, val lines: Map<String, Line>, bootOffsets: Map<String, Long>, loads: Map<String, Long>) {
+    private inner class Sim(val scope: TestScope, val lines: Map<String, Line>, bootOffsets: Map<String, Long>, loads: Map<String, Long>, resumes: Map<String, Long>) {
         private val random = Random(41)
-        val phones: Map<String, Phone> = lines.keys.associateWith { name -> Phone(name, lines.getValue(name), bootOffsets.getValue(name), loads.getValue(name)) }
+        val phones: Map<String, Phone> = lines.keys.associateWith { name -> Phone(name, lines.getValue(name), bootOffsets.getValue(name), loads.getValue(name), resumes.getValue(name)) }
 
         operator fun get(name: String): Phone = phones.getValue(name)
 
@@ -149,7 +151,7 @@ class CampSimTest {
         }
 
         /** One phone: its Camp, its player as the service has it, and CampPart's loop and [CampPlayer] over them. */
-        inner class Phone(val name: String, var line: Line, private val bootOffset: Long, private val loadMs: Long) : CampPlayer {
+        inner class Phone(val name: String, var line: Line, private val bootOffset: Long, private val loadMs: Long, private val resumeMs: Long) : CampPlayer {
             private val friends = lines.keys.filter { it != name }.map { friendOf(it) }
             private val me = HuddleState(name = name, self = "s-$name", friends = friends)
             private var posts = 0
@@ -244,7 +246,7 @@ class CampSimTest {
             private fun tuneOf(uid: Long): Tune = core.book.value.queues.flatMap { it.items }.first { it.uid == uid }.song.let { ref -> tunes.first { it.ref == ref } }
 
             private val engine = CrossfadeEngine(
-                newSlot = { FakeSlot(slots.size, { now }, { uid -> tuneOf(uid).card.durationMs }, bufferMs = loadMs, seekMs = SEEK_MS, resumeMs = RESUME_MS).also { slots += it } },
+                newSlot = { FakeSlot(slots.size, { now }, { uid -> tuneOf(uid).card.durationMs }, bufferMs = loadMs, seekMs = SEEK_MS, resumeMs = resumeMs).also { slots += it } },
                 itemOf = { item -> MediaItem.Builder().setMediaId("${item.uid}").build() },
                 rules = object : FadeRules {
                     override fun mayFade(from: Long, to: Long): Boolean = false
@@ -259,8 +261,11 @@ class CampSimTest {
                 later = { task -> scope.backgroundScope.launch { task() } },
             )
 
-            /** The player playing (Crossfade off in a live Camp: the one). */
-            private val slot: FakeSlot get() = slots.single { !it.released }
+            /**
+             * The player playing: the newest one not let go (Crossfade off in a live Camp; a change by hand fades the song
+             * going out on the one before for its short fade).
+             */
+            private val slot: FakeSlot get() = slots.last { !it.released }
 
             /** CampPart's `following`: the follower drives the player, so the queue's end does not park it ([parkAtEnd]). */
             private var following = false
@@ -319,10 +324,11 @@ class CampSimTest {
                 if (engine.playbackParameters != to) engine.setPlaybackParameters(to)
             }
 
+            /** What the phone sounds: the loudest of its players playing, at half its volume or more (council round 4, fx6 item 5). */
             fun tick() {
                 slots.toList().forEach { it.advance() }
-                val sounds = engine.isPlaying && !slot.stalling && engine.campGain >= 0.5f
-                heard += Heard(now, engine.loaded.getOrNull(engine.index)?.takeIf { sounds }?.let { tuneOf(it).hash }, slot.heardMs)
+                val loudest = slots.filter { !it.released && it.isPlaying && !it.stalling && it.volume >= 0.5f }.maxByOrNull { it.volume }
+                heard += Heard(now, loudest?.uid?.let { tuneOf(it).hash }, loudest?.heardMs ?: slot.heardMs)
             }
 
             /** player/CampPart.kt's start, as it is but for the dispatcher (the test's) and the main thread's work before each turn. */
@@ -385,6 +391,8 @@ class CampSimTest {
                 // a turn woken by the player's event run inside it.
                 scope.backgroundScope.launch(MainFront(StandardTestDispatcher(scope.testScheduler))) {
                     camp.view.map { it.phase in LIVE }.distinctUntilChanged().collectLatest { on ->
+                        // PlaybackService's: a live Camp's change by hand to another song fades over the short fade.
+                        engine.handFadeMs = if (on) SHORT_FADE_MS else 0
                         if (!on) {
                             campSpeed(null)
                             following = false
@@ -473,7 +481,6 @@ class CampSimTest {
             private fun tuneAt(path: String): Tune? = tunes.firstOrNull { it.path == path }
 
             override suspend fun playing(): CampNow? {
-                delay(hashMs)
                 val queue = core.book.value.current ?: return null
                 // The host's own move waiting for its start (ss1): its song and its place then, as the Camp starts it.
                 val waiting = turns?.hostMove
@@ -487,11 +494,14 @@ class CampSimTest {
                 }
                 val tune = tuneAt(item.song.path) ?: return null
                 val next = queue.items.drop(at + 1).mapNotNull { tuneAt(it.song.path) }.take(Messages.CAMP_NEXT_MAX).map { CampSong(it.card, it.hash) }
-                return CampNow(
+                val now = CampNow(
                     campCard(tune.song, if (onIt) engine.durationMs else 0), tune.hash, positionMs, engine.playWhenReady, next, readMs = boot(),
                     buffering = engine.playbackState == Player.STATE_BUFFERING, move = waiting?.takeIf { it.uid == item.uid }?.number,
                     held = engine.suppression != Player.PLAYBACK_SUPPRESSION_REASON_NONE,
                 )
+                // As CampPart: the place read on the main thread first, then the songs' audio hashed off it (council round 4, fx6 item 5).
+                delay(hashMs)
+                return now
             }
 
             override suspend fun copy(song: CardSong, hash: String): CampCopy = CampCopy(same = tunes.firstOrNull { it.hash == hash }?.ref)
@@ -551,22 +561,27 @@ class CampSimTest {
     /**
      * Wren hosts for Kit and Auk, playing [queue] from [startMs] into its first song; Kit's and Auk's networks a little
      * uneven each way (the clock's own error: (up - down) / 2), their clocks far from Wren's and the server's. Joined,
-     * the clock sampled, and [settleMs] run so every phone follows.
+     * the clock sampled, and [settleMs] run so every phone follows. Only [members] join then (the others later, [joins]).
      */
-    private fun TestScope.camp(queue: List<Tune>, startMs: Long, lines: Map<String, Line> = LINES, settleMs: Long = 12_000, joined: (Sim) -> Unit = {}): Sim {
-        val sim = Sim(this, lines, mapOf("wren" to 3_600_000L, "kit" to 91_234_567L, "auk" to 7_654_321L), mapOf("wren" to 180L, "kit" to 220L, "auk" to 260L))
+    private fun TestScope.camp(queue: List<Tune>, startMs: Long, lines: Map<String, Line> = LINES, settleMs: Long = 12_000, members: List<String> = listOf("kit", "auk"), joined: (Sim) -> Unit = {}): Sim {
+        val sim = Sim(this, lines, mapOf("wren" to 3_600_000L, "kit" to 91_234_567L, "auk" to 7_654_321L), LOADS, RESUMES)
         val host = sim["wren"]
         host.plays(queue, startMs)
         sim.run(1_000)
         // Not a suspend call of the test's own: the Camp starts as the host's tap starts it.
         backgroundScope.launch { assertTrue(host.camp.start(listOf("f-kit", "f-auk"), CampSettings())) }
         sim.run(2_000)
-        val campId = host.camp.view.value.campId!!
         joined(sim)
-        listOf("kit", "auk").forEach { name -> backgroundScope.launch { assertTrue(sim[name].camp.join(campId)) } }
+        members.forEach { name -> joins(sim, name) }
         sim.run(settleMs)
-        listOf("kit", "auk").forEach { assertEquals("$it listens", CampPhase.LISTENING, sim[it].camp.view.value.phase) }
+        members.forEach { assertEquals("$it listens", CampPhase.LISTENING, sim[it].camp.view.value.phase) }
         return sim
+    }
+
+    /** [name] joins Wren's Camp now. */
+    private fun TestScope.joins(sim: Sim, name: String) {
+        val campId = sim["wren"].camp.view.value.campId!!
+        backgroundScope.launch { assertTrue(sim[name].camp.join(campId)) }
     }
 
     // What a listener notices, from what each phone played.
@@ -1049,6 +1064,27 @@ class CampSimTest {
         assertTrue("auk in step: ${offMs(sim["auk"], wren, auk.atMs + 6_000, auk.atMs + 8_000)} ms", offMs(sim["auk"], wren, auk.atMs + 6_000, auk.atMs + 8_000) <= IN_STEP_MS)
     }
 
+    @Test
+    fun `a member who joined a moment ago starts the host's Next with the others (target)`() = runTest(timeout = 60.seconds) {
+        // Council round 4 (fx6 item 5): Auk joins once Kit and Wren play on, plays the Camp's place a few seconds, and the
+        // host taps Next before Auk's first HERE told its own time to play: every phone still starts the bell together.
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000, members = listOf("kit"))
+        joins(sim, "auk")
+        sim.run(6_000)
+        assertEquals(CampPhase.LISTENING, sim["auk"].camp.view.value.phase)
+        val next = sim.now
+        sim["wren"].userNext()
+        sim.run(10_000)
+        sim.story(next - 500, next + 4_000, "auk joined 6 s before the host's Next")
+        val starts = sim.phones.values.associate { phone -> phone.name to phone.span(next, next + 10_000).first { it.hash == "h-bell" } }
+        val host = starts.getValue("wren")
+        for ((name, start) in starts) {
+            assertTrue("$name starts the bell within $IN_STEP_MS ms of the host: $starts", abs(start.atMs - host.atMs) <= IN_STEP_MS)
+            assertTrue("$name hears the bell's start: ${start.positionMs} ms", start.positionMs <= CampFollower.STEP_MS)
+            assertEquals("$name: the bell's place heard once", emptyList<Long>(), replays(sim[name], next, next + 10_000))
+        }
+    }
+
     // 6. The host hands over mid-song
 
     @Test
@@ -1208,8 +1244,6 @@ class CampSimTest {
         /** A seek inside the song playing takes this long to play (a load takes each phone's own time). */
         const val SEEK_MS: Long = 60
 
-        /** A player's audio starts this long after it begins to play (an AudioTrack starting; council round 3, fx2 7b). */
-        const val RESUME_MS: Long = 40
 
         /** Phones' clocks are read from the server on their own lines; a song's change on two phones may be this far apart and count as one. */
         const val BOUNDARY_SKEW_MS: Long = 200
@@ -1248,6 +1282,13 @@ class CampSimTest {
 
         /** One UI task of an app switch on the main thread. */
         const val UI_TASK_MS: Long = 40
+
+        /**
+         * Each phone's time to load a song, and how long after it begins to play its audio starts (an AudioTrack starting;
+         * council round 3, fx2 7b): phones unlike each other (council round 4, fx6 item 5).
+         */
+        val LOADS = mapOf("wren" to 180L, "kit" to 420L, "auk" to 260L)
+        val RESUMES = mapOf("wren" to 40L, "kit" to 110L, "auk" to 25L)
 
         val LINES = mapOf("wren" to Line(30, 30, jitterMs = 10), "kit" to Line(50, 70, jitterMs = 20), "auk" to Line(90, 60, jitterMs = 20))
 
