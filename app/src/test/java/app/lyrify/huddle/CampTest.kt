@@ -491,16 +491,22 @@ class CampTest {
     }
 
     @Test
-    fun `a phone held for a start it woke after plays on from where it is within 400 ms either way, else is sought to the live place, never put on again (ss1)`() {
+    fun `a phone held for a start it woke after plays on from where it is within 50 ms of the live place, else is sought there, never put on again (ss1, fx2 item 2)`() {
         val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
         val ahead = state(positionMs = 0, startMs = SERVER + 1_000)
         // [held] a phone held at the lantern's start for the start ahead (silent when the state came).
         fun held(clock: () -> Long): CampFollower = CampFollower(clock).also { it.step(ahead, SERVER, 0, at(null, 0, playing = false), copies::get) { _, _ -> null } }
         var now = 0L
-        // Woken 300 ms after the start (a late step, a phone dozing): 300 ms behind, it plays from there and speed takes the rest.
+        // Woken 30 ms after the start (a step a moment late): it plays from there, speed takes the rest.
+        val moment = held { now * 1_000_000 }
+        now = 1_030
+        assertEquals(CampStep(next = bellCopy), moment.step(ahead, SERVER + 1_030, 0, at(lanternCopy.path, 0, playing = false), copies::get) { _, _ -> null })
+        // Council round 3 (Opus P2-3): woken 300 ms after it (a late step, a phone dozing) it played from there, 300 ms behind
+        // every other phone for seconds. Silent as it is held, it is sought to the live place.
+        now = 0
         val late = held { now * 1_000_000 }
         now = 1_300
-        assertEquals(CampStep(next = bellCopy), late.step(ahead, SERVER + 1_300, 0, at(lanternCopy.path, 0, playing = false), copies::get) { _, _ -> null })
+        assertEquals(CampStep(seekTo = 300 + late.leadMs(CampSeek.IN_SONG), next = bellCopy), late.step(ahead, SERVER + 1_300, 0, at(lanternCopy.path, 0, playing = false), copies::get) { _, _ -> null })
         // Opus review (ss1): a held follower woken after the start put its song on again from its start.
         now = 0
         val later = held { now * 1_000_000 }
@@ -898,10 +904,15 @@ class CampTest {
         // There: it only plays on, nothing put on, nothing sought, as the place crosses or (late speaker) a moment before.
         assertEquals(CampStep(next = bellCopy), step(300))
         assertEquals(CampStep(next = bellCopy), step(180, lateMs = 120))
-        assertEquals(CampStep(next = bellCopy), step(500))
+        assertEquals(CampStep(next = bellCopy), step(340))
+        assertEquals(CampStep(next = bellCopy), step(220, lateMs = 120))
+        // Council round 3 (Opus P2-3): woken 200 ms past the bell's start it played on from the start, 200 ms behind; over 50
+        // ms it is put on at the live place, silent as it waits there anyway.
+        val behind = CampFollower { 0 }
+        assertEquals(CampStep(play = bellCopy, seekTo = 200 + behind.leadMs(CampSeek.PUT_ON)), step(500, follower = behind))
         // Gone on that way while the place is still in the lantern (late speaker): the bell plays on, the ferry queued after it.
         assertEquals(CampStep(next = null), step(200, at(bellCopy.path, 80, durationMs = 187_500), lateMs = 120))
-        // Woken late, over 400 ms past the bell's start: put on at the live place.
+        // Woken late, 600 ms past the bell's start: put on at the live place.
         val late = CampFollower { 0 }
         assertEquals(CampStep(play = bellCopy, seekTo = 600 + late.leadMs(CampSeek.PUT_ON)), step(900, follower = late))
         // Its queue's next not the Camp's: put on, as before.

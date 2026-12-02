@@ -487,13 +487,14 @@ class CampFollower(private val ticks: () -> Long) {
             }
             aim -= ahead
         }
-        // Held for a start this phone woke after (ss1: a step late, a phone dozing): near the live place it plays on from
-        // where it is, else it is sought there, never put on again; its put-on still on its way, it waits for it, held.
+        // Held for a start this phone woke after (ss1: a step late, a phone dozing): within [SPEED_FROM_MS] of the live place
+        // it plays on from where it is, else it is sought there, silent as it is held (council round 3, fx2 item 2), never
+        // put on again; its put-on still on its way, it waits for it, held.
         if (heldFor == place.hash && !at.playing && !at.suppressed && !at.ended) {
             if (!onIt && putting) return CampStep(playing = false, next = next, done = done, held = true)
             if (onIt) {
                 heldFor = null
-                if (abs(at.positionMs - aim) <= SEEK_OVER_MS) {
+                if (abs(at.positionMs - aim) <= SPEED_FROM_MS) {
                     sought(CampSeek.START)
                     return CampStep(next = next, done = done)
                 }
@@ -510,14 +511,15 @@ class CampFollower(private val ticks: () -> Long) {
         val nextPath = state.next.getOrNull(place.index)?.hash?.let(arrivingAs::get)
         // A natural song change in step (cs1 item 16): at its song's end by itself, the player goes on to the Camp's next
         // song when it plays ([CampAt.nextPath]). It waits there till the aim is at that song's start, then only plays on:
-        // gapless, no load, no seek, no fade. Woken over [SEEK_OVER_MS] past that start, it is put on as below.
+        // gapless, no load, no seek, no fade. Woken over [SPEED_FROM_MS] past that start, it is put on as below, silent as it
+        // waits there anyway, never behind for the seconds speed takes (council round 3, fx2 item 2).
         if (at.ended && at.nextPath != null && place.song.durationMs > 0) {
             if (onIt && next != null && at.nextPath == next.path && aim + BOUNDARY_MS >= at.positionMs) {
                 val past = aim - place.song.durationMs
                 if (past < 0) return CampStep(playing = false, next = next, done = done, wakeMs = -past)
-                if (past <= SEEK_OVER_MS) return CampStep(next = next, done = done)
+                if (past <= SPEED_FROM_MS) return CampStep(next = next, done = done)
             }
-            if (!onIt && at.nextPath == copy.path && aim <= SEEK_OVER_MS) return CampStep(next = copy, done = done)
+            if (!onIt && at.nextPath == copy.path && aim <= SPEED_FROM_MS) return CampStep(next = copy, done = done)
         }
         // Gone on that way with the aim past the song's end while the place is still in it ("My speaker is late"): the next
         // song plays on, the one after it queued.
