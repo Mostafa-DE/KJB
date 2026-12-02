@@ -742,11 +742,13 @@ fun PlayerView(settings: Settings) {
     // "Tap the cover for lyrics", once, when the player first opens on the cover: once it has finished growing out of the
     // Now bar, so neither the write coming back nor the toast lands in the middle of the transform (u2fix).
     val container = LocalContainer.current
+    // Whether it is a book's part as known once it has grown: a cold open reads the library meanwhile (round 2).
+    val bookOnceGrown by rememberUpdatedState(book)
     LaunchedEffect(Unit) {
         if (container != null) snapshotFlow { container.visibility.transition.run { currentState == targetState } }.first { it }
         val first = store.settings.first().playerUi
         // Already turned to the lyrics by a tap while it grew: the write may not be back yet, and the hint is not needed.
-        if (!lyricsSide && flipHintOnOpen(first, book != false)) {
+        if (!lyricsSide && flipHintOnOpen(first, bookOnceGrown != false)) {
             store.update { it.copy(playerUi = it.playerUi.copy(flipHintShown = true)) }
             toasts.show(Toast(resources.getString(R.string.player_flip_hint), R.drawable.ic_lyrics))
         }
