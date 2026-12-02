@@ -595,6 +595,29 @@ class CampTest {
 
     @Test
     fun `paused for everyone, a member waits at the Camp's place`() {
+    @Test
+    fun `a move held for its start, replaced by another near it in the same song, is sought to the new place and never starts at the old one (fx6 item 2)`() {
+        // Council round 4 (GPT P2): a held move was known by its song alone, so a second seek ahead within 400 ms of the
+        // first was taken for the first's hold and started at the first's place.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        fun step(state: Message.CampState, at: CampAt) = follower.step(state, SERVER + now, 0, at, copies::get) { _, _ -> null }
+        val start = follower.leadMs(CampSeek.START)
+        // Silent on the lantern at 1:03 (paused at its place): the host's seek to 1:30 a second ahead is sought and held.
+        val first = state(positionMs = 90_000, seq = 2, startMs = SERVER + 1_000)
+        assertEquals(CampStep(seekTo = 90_000, playing = false, next = bellCopy, wakeMs = 1_000 - start, held = true), step(first, at(lanternCopy.path, 63_000, playing = false)))
+        // Held there, the host seeks again, to 1:30.3, its start 1.5 s ahead: sought there, held for the new start.
+        now = 100
+        val second = state(positionMs = 90_300, seq = 3, startMs = SERVER + 1_500)
+        assertEquals(CampStep(seekTo = 90_300, playing = false, next = bellCopy, wakeMs = 1_400 - start, held = true), step(second, at(lanternCopy.path, 90_000, playing = false)))
+        // There now: it waits for the new start, held, and plays from there.
+        now = 200
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = 1_300 - start, held = true), step(second, at(lanternCopy.path, 90_300, playing = false)))
+        now = 1_500 - start
+        assertEquals(CampStep(next = bellCopy), step(second, at(lanternCopy.path, 90_300, playing = false)))
+    }
+
         val follower = CampFollower { 0 }
         val copies = mapOf("h-lantern" to lanternCopy)
         assertEquals(CampStep(play = lanternCopy, seekTo = 60_000, playing = false), follower.step(state(positionMs = 60_000, playing = false), SERVER + 9_000, 0, at(null, 0), copies::get) { _, _ -> null })

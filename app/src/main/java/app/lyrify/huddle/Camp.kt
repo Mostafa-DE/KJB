@@ -299,11 +299,13 @@ class CampFollower(private val ticks: () -> Long) {
     private var fillingFor: String? = null
 
     /**
-     * A start ahead (ss1): the start ([Message.CampState.startMs]) whose wait the music faded out over, and the Camp's song
-     * (by hash) held for a start, till it plays ([ready]).
+     * A start ahead (ss1): the start ([Message.CampState.startMs]) whose wait the music faded out over, and the move of the
+     * Camp's song held for a start, by its start and its place then, till it plays ([ready]) or the song changes: another
+     * move to a place near it in the same song is sought there, never started at the old place (council round 4, GPT P2,
+     * fx6 item 2).
      */
     private var fadedFor: Long? = null
-    private var heldFor: String? = null
+    private var heldFor: Pair<Long?, Long>? = null
 
     /**
      * The Camp's song (by hash) put on and not playing yet, and when (cs1 item 3): it is not put on again till the player
@@ -465,8 +467,8 @@ class CampFollower(private val ticks: () -> Long) {
             when {
                 // Held at its place (a seek that did not land on the ms too): it waits, then plays once, measured as a start. One
                 // paused a little off it (its pause for everyone heard a moment late) is sought there first, once (fx3 item 3).
-                onIt && !at.playing && abs(at.positionMs - target) <= SEEK_OVER_MS && (abs(at.positionMs - target) <= SPEED_FROM_MS || heldFor == place.hash) -> {
-                    heldFor = place.hash
+                onIt && !at.playing && abs(at.positionMs - target) <= SEEK_OVER_MS && (abs(at.positionMs - target) <= SPEED_FROM_MS || heldFor == start to target) -> {
+                    heldFor = start to target
                     if (goMs > 0) return CampStep(playing = false, next = next, done = done, wakeMs = goMs, held = true)
                     if (measuring != CampSeek.START) {
                         sought(CampSeek.START)
@@ -477,7 +479,7 @@ class CampFollower(private val ticks: () -> Long) {
                 }
                 // What plays fades out first, a put-on of the song on its way from before the start too (Grok review: it was
                 // silenced at once); not once this phone put it on held for the start itself.
-                prepareMs > 0 && (at.playing || at.buffering) && heldFor != place.hash -> {
+                prepareMs > 0 && (at.playing || at.buffering) && heldFor == null -> {
                     fadedFor = start
                     return CampStep(next = next, done = done, wakeMs = prepareMs, fadeOutMs = prepareMs)
                 }
@@ -487,7 +489,7 @@ class CampFollower(private val ticks: () -> Long) {
                 // to fade for whose dip would land before the song's start (a move to near it): held there, cut, for its start
                 // (council round 3, fx2 item 3).
                 goMs > 0 && (!onIt || !at.playing || fadedFor == start || aim - ahead + leadMs(CampSeek.IN_SONG) + DIP_OUT_MS < 0) -> {
-                    heldFor = place.hash
+                    heldFor = start to target
                     measuring = null
                     if (!onIt) {
                         putOn = place.hash
@@ -511,7 +513,7 @@ class CampFollower(private val ticks: () -> Long) {
         // it plays on from where it is, else it is sought there, silent as it is held (council round 3, fx2 item 2), as far
         // on as the seek takes to be ready and then to sound from its hold (council round 4, Grok, fx6 item 6), never put on
         // again; its put-on still on its way, it waits for it, held.
-        if (heldFor == place.hash && !at.playing && !at.suppressed && !at.ended) {
+        if (heldFor != null && !at.playing && !at.suppressed && !at.ended) {
             if (!onIt && putting) return CampStep(playing = false, next = next, done = done, held = true)
             if (onIt) {
                 heldFor = null
