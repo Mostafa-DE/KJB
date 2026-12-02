@@ -10,11 +10,14 @@ import kotlin.random.Random
  * Camp reads its own player, Camp.kt:1016), and tl1 builds it, with the checker that proves its tap rule
  * (TimelineCheckTest), before any wire or player uses it.
  *
- * [entries] in play order, the ones played kept for Previous; [current] the place playing (paused for everyone, the
- * paused place; ran out, the last song's end; none while a start waits with nothing playing); [pending] a stamped start;
- * [held] the one held-move slot, a move whose song is not hashed yet. [rev] rises with every change to the place, the
+ * [entries] in play order, the ones played kept for Previous; [current] the place playing (ran out, the last song's end;
+ * none while a start waits with nothing playing); [pending] a stamped start; [held] the one held-move slot (section 4, 13.1),
+ * a move whose song is not hashed yet, waiting for its hash. [rev] rises with every change to the place, the
  * order or the mode; [seq] with every send. [starts] is the last start number given (18.1). [taps] is the log of every tap
  * folded (17.3, 18.2), from [logFrom] on, the seq the log is whole from. [host] is the hosting phone's id.
+ *
+ * There is no pause for everyone (18.14): the Camp always runs on by the clock. A Pause on any phone, the host's too, only
+ * silences that phone, and its Play rejoins at the live place ([at]); no pause is ever a command here.
  */
 data class Timeline(
     val host: String,
@@ -22,8 +25,7 @@ data class Timeline(
     val mode: Mode = Mode.RAN_OUT,
     val current: Place? = null,
     val pending: Place? = null,
-    val held: Held? = null,
-    val resumes: Boolean = false,
+    val held: Place? = null,
     val rev: Long = 0,
     val seq: Long = 0,
     val starts: Long = 0,
@@ -32,7 +34,7 @@ data class Timeline(
     val logFrom: Long = 0,
     val unshuffled: List<Long>? = null,
 ) {
-    enum class Mode { PLAYING, PAUSED_ALL, RAN_OUT, ENDED }
+    enum class Mode { PLAYING, RAN_OUT, ENDED }
 
     /**
      * One song of the Camp: its [id] for the Camp's life (never reused), its [card] (its length included), its audio's
@@ -55,18 +57,12 @@ data class Timeline(
 
     /**
      * A place on the timeline: entry [entryId] in its start [n], at [positionMs] at the server's time [atMs] and running from
-     * then (paused for everyone, standing; a pending start, from then on). [from] is the start it was reached from by a
+     * then (a pending start, from then on). [from] is the start it was reached from by a
      * natural walk, null for a stamped one.
      */
     data class Place(val entryId: Long, val n: Long, val positionMs: Long, val atMs: Long, val from: Start? = null) {
         val start: Start get() = Start(entryId, n)
     }
-
-    /**
-     * The move in the one held-move slot (section 4, 13.1): its [place] waits for its song's hash. [cut] for a removed
-     * song's move on to the song after it, a system move pauseAll keeps; a tap's move else, which pauseAll drops.
-     */
-    data class Held(val place: Place, val cut: Boolean = false)
 
     /** A tap of [phone]'s, its [t]th (18.2). */
     data class Tapped(val phone: String, val t: Long)
@@ -75,17 +71,16 @@ data class Timeline(
     enum class Outcome {
         HELD, APPLIED,
         DUPLICATE, NOT_NAMED, ALREADY_THERE, GONE, STALE, NOT_ALLOWED, LAST,
-        PAUSE_ALL, READ_FAILED, REPLACED, HAND_OVER, CHAIN;
+        READ_FAILED, REPLACED, HAND_OVER, CHAIN;
 
         val noOp: Boolean get() = this in DUPLICATE..LAST
-        val dropped: Boolean get() = this >= PAUSE_ALL
+        val dropped: Boolean get() = this >= READ_FAILED
     }
 
     /**
      * A folded tap in the log ([taps]): its [outcome], the [base] it was judged from (at [baseMs]), and the [target] it moved
      * the room to (at [targetMs]; a duplicate's, the winner's). [move] while it is a user move another phone's tap on the
-     * same base duplicates (17.3); [cut] for a remove of the song playing, whose move on pauseAll keeps (13.1), wherever it
-     * waits; [shownAt] the seq of the first send that showed it.
+     * same base duplicates (17.3); [shownAt] the seq of the first send that showed it.
      */
     data class Record(
         val by: Tapped,
@@ -95,7 +90,6 @@ data class Timeline(
         val target: Start? = null,
         val targetMs: Long = 0,
         val move: Boolean = false,
-        val cut: Boolean = false,
         val foldedAt: Long = 0,
         val shownAt: Long? = null,
     )
@@ -142,11 +136,7 @@ data class Timeline(
 
         data object Unshuffle : Command
 
-        data object PauseAll : Command
-
-        data object ResumeAll : Command
-
-    /** The host's Play, or a member's CONTROL PLAY. */
+        /** The host's Play, or a member's CONTROL PLAY: run out, the last song again (section 3); else nothing, a phone's Play only rejoins (18.14). */
         data object Play : Command
 
         data object End : Command
@@ -175,14 +165,11 @@ data class Timeline(
             is Command.Move -> now.reordered(command.id, command.beforeId)
             is Command.Shuffle -> now.shuffled(command.seed)
             Command.Unshuffle -> now.restored()
-            Command.PauseAll -> now.paused(serverNow)
-            Command.ResumeAll -> if (now.mode == Mode.PAUSED_ALL) now.resumed(stamp) else now
             Command.Play -> when (now.mode) {
-                Mode.PAUSED_ALL -> now.resumed(stamp)
                 Mode.RAN_OUT -> now.entries.lastOrNull { !it.gone }?.let { now.movedTo(it, 0, serverNow, stamp) } ?: now
                 else -> now
             }
-            Command.End -> now.copy(mode = Mode.ENDED, pending = null, held = null, resumes = false)
+            Command.End -> now.copy(mode = Mode.ENDED, pending = null, held = null)
             is Command.Length -> now.lengthened(command.id, command.ms, serverNow)
             is Command.Hashed -> now.hashed(command.id, command.hash)
             is Command.Unreadable -> now.unreadable(command.id, serverNow, stamp)
@@ -193,10 +180,10 @@ data class Timeline(
     }
 
     /**
-     * What a send at [serverNow] says (section 6), the rest of [template] as it is: with a start waiting (a resume's too), its
+     * What a send at [serverNow] says (section 6), the rest of [template] as it is, always playing (18.14): with a start waiting, its
      * target at its place and its start time, as today's wire has it (Camp.kt:62-69); else the current song at its place now. After it, the
      * contiguous run of hashed songs, never past one not hashed yet (section 4). A song that ended with none to walk into
-     * (a boundary wait, the last one, a removed song paused, 15.3) goes pinned at its end with none after it, so every phone
+     * (a boundary wait, the last one, a removed song no move runs behind, 15.3) goes pinned at its end with none after it, so every phone
      * waits silent past it.
      */
     fun at(serverNow: Long, template: Message.CampState): Sent {
@@ -204,7 +191,7 @@ data class Timeline(
         val place = now.pending ?: now.current
         val entry = place?.let { now.entry(it.entryId) }
         val k = taps.groupBy { it.by.phone }.mapValues { (_, records) -> records.last().let { Answer(it.by.t, it.outcome) } }
-        val stopped = template.copy(seq = seq, serverMs = serverNow, startMs = null, positionMs = 0, playing = now.mode != Mode.PAUSED_ALL, ended = now.mode == Mode.ENDED)
+        val stopped = template.copy(seq = seq, serverMs = serverNow, startMs = null, positionMs = 0, playing = true, ended = now.mode == Mode.ENDED)
         if (place == null || entry == null) return Sent(stopped.copy(song = null, hash = null, fileId = null, next = emptyList()), null, 0, emptyList(), rev, k)
         val positionMs = now.msOf(place, serverNow)
         // A removed song sounds on only while it runs behind a move held (14.3); else it stands at its end like a boundary wait.
@@ -253,7 +240,7 @@ data class Timeline(
     }
 
     /** The place this timeline names (17.3): the held target, else the pending start, else the current place. Read it rebased. */
-    val named: Place? get() = held?.place ?: pending ?: current
+    val named: Place? get() = held ?: pending ?: current
 
     /** Where the [named] place is at [serverNow]: running only for the current place while playing. */
     fun namedMs(serverNow: Long): Long = named?.let { msOf(it, serverNow) } ?: 0
@@ -279,8 +266,8 @@ data class Timeline(
     private fun tapped(command: Command.Tapping, serverNow: Long, stamp: Long): Timeline {
         val named = named
         val namedAt = namedMs(serverNow)
-        fun Timeline.logged(outcome: Outcome, base: Start? = named?.start, baseMs: Long = namedAt, target: Start? = null, targetMs: Long = 0, move: Boolean = false, cut: Boolean = false) =
-            copy(taps = taps + Record(command.by, outcome, base, baseMs, target, targetMs, move, cut, serverNow))
+        fun Timeline.logged(outcome: Outcome, base: Start? = named?.start, baseMs: Long = namedAt, target: Start? = null, targetMs: Long = 0, move: Boolean = false) =
+            copy(taps = taps + Record(command.by, outcome, base, baseMs, target, targetMs, move, serverNow))
         return when (command) {
             // A pick, a playNow and a remove are based on the start the room names at the fold, never duplicates (18.5).
             is Command.Pick -> {
@@ -292,20 +279,19 @@ data class Timeline(
                 val (added, first) = added(command.songs, next = true, serverNow, stamp)
                 // One that adds nothing (no songs, the queue full) changes nothing, and says so (18.13).
                 val entry = first?.let { added.entry(it) } ?: return logged(Outcome.ALREADY_THERE)
-                val picked = added.movedTo(entry, 0, serverNow, stamp)
-                (if (picked.mode == Mode.PAUSED_ALL) picked.resumed(stamp) else picked).logged(entry.outcome, target = Start(entry.id, added.starts + 1), move = true)
+                added.movedTo(entry, 0, serverNow, stamp).logged(entry.outcome, target = Start(entry.id, added.starts + 1), move = true)
             }
             is Command.Remove -> {
                 val entry = live(command.id) ?: return logged(Outcome.GONE)
-                val waited = held?.place?.takeIf { it.entryId == entry.id } ?: pending?.takeIf { it.entryId == entry.id }
+                val waited = held?.takeIf { it.entryId == entry.id } ?: pending?.takeIf { it.entryId == entry.id }
                 if (waited != null) return retargeted(waited, Outcome.LAST, serverNow, stamp).without(entry.id).logged(Outcome.APPLIED)
                 val current = current
                 if (current?.entryId != entry.id || pending != null || held != null || mode == Mode.RAN_OUT) return without(entry.id).logged(Outcome.APPLIED)
                 // The song playing removed: the room moves on to the song after it, a move from the start named (section 3, 17.3).
-                val next = after(entry.id) ?: return without(entry.id).copy(mode = Mode.RAN_OUT, current = current.copy(positionMs = entry.card.durationMs, atMs = serverNow)).logged(Outcome.APPLIED, move = true, cut = true)
+                val next = after(entry.id) ?: return without(entry.id).copy(mode = Mode.RAN_OUT, current = current.copy(positionMs = entry.card.durationMs, atMs = serverNow)).logged(Outcome.APPLIED, move = true)
                 val start = Place(next.id, starts + 1, 0, serverNow)
                 val cut = without(entry.id).copy(starts = start.n)
-                (if (next.hash == null) cut.copy(held = Held(start, cut = true)) else cut.began(start, serverNow, stamp)).logged(next.outcome, target = start.start, move = true, cut = true)
+                (if (next.hash == null) cut.copy(held = start) else cut.began(start, stamp)).logged(next.outcome, target = start.start, move = true)
             }
             // Ask to skip is no tap; the host's Skip is its own Next from the start playing when asked, while that one plays (18.11).
             is Command.Skip -> {
@@ -359,55 +345,30 @@ data class Timeline(
         }
     }
 
-    /** The named place at [positionMs], its start kept (18.1): a held one still held, a running or waiting one stamped, a paused one paused there. */
+    /** The named place at [positionMs], its start kept (18.1): a held one still held, a running or waiting one stamped. */
     private fun seeked(positionMs: Long, serverNow: Long, stamp: Long): Timeline {
         val held = held
         val pending = pending
         return when {
-            held != null -> copy(held = held.copy(place = held.place.copy(positionMs = positionMs)))
+            held != null -> copy(held = held.copy(positionMs = positionMs))
             pending != null -> copy(pending = pending.copy(positionMs = positionMs, atMs = stamp))
-            mode == Mode.PAUSED_ALL -> copy(current = current?.copy(positionMs = positionMs, atMs = serverNow))
             else -> copy(pending = current?.copy(positionMs = positionMs, atMs = stamp))
         }
     }
 
     /**
      * A user move to [entry] at [positionMs] (section 3, 4): its start numbered now (18.1), the move held before it replaced
-     * (18.3); a hashed song a stamped start (the paused place while paused), one not hashed yet the held move while the song
-     * playing plays on (a stamped move to another song called off; a stamped seek or resume of the song playing kept).
+     * (18.3); a hashed song a stamped start, one not hashed yet the held move while the song playing plays on (a stamped
+     * move to another song called off; a stamped seek of the song playing kept).
      */
     private fun movedTo(entry: Entry, positionMs: Long, serverNow: Long, stamp: Long): Timeline {
         val place = Place(entry.id, starts + 1, positionMs, serverNow)
-        val numbered = (held?.let { answered(it.place.start, Outcome.REPLACED) } ?: this).copy(starts = place.n, held = null)
-        return if (entry.hash != null) numbered.began(place, serverNow, stamp) else numbered.copy(held = Held(place), pending = pending?.takeIf { it.start == current?.start })
+        val numbered = (held?.let { answered(it.start, Outcome.REPLACED) } ?: this).copy(starts = place.n, held = null)
+        return if (entry.hash != null) numbered.began(place, stamp) else numbered.copy(held = place, pending = pending?.takeIf { it.start == current?.start })
     }
 
-    /** [place] begun: a start stamped for [stamp] (a resume waiting on it too, the paused song standing till then), or the paused place while paused for everyone. */
-    private fun began(place: Place, serverNow: Long, stamp: Long): Timeline =
-        if (mode == Mode.PAUSED_ALL && !resumes) {
-            copy(current = place.copy(atMs = serverNow), pending = null)
-        } else {
-            copy(mode = Mode.PLAYING, current = if (mode == Mode.PAUSED_ALL) current?.copy(atMs = stamp) else current, pending = place.copy(atMs = stamp), resumes = false)
-        }
-
-    /** resumeAll (section 3, 4): the paused place stamped; with a move held, it waits for that move, so one start plays it. */
-    private fun resumed(stamp: Long): Timeline = if (held != null) copy(resumes = true) else copy(mode = Mode.PLAYING, current = current?.copy(atMs = stamp), resumes = false)
-
-    /**
-     * pauseAll (section 3, 4, 13.1, 15.3): paused for everyone at the live place (a song past its end at its end), or on a
-     * stamped start's target; a tap's held move dropped, a removed song's move on kept. Paused already, a resume waiting
-     * is called off.
-     */
-    private fun paused(serverNow: Long): Timeline {
-        if (mode != Mode.PLAYING) return copy(resumes = false)
-        val held = held
-        val kept = if (held == null || held.cut) this else copy(held = null).answered(held.place.start, Outcome.PAUSE_ALL)
-        val place = pending ?: current?.let { place ->
-            val lengthMs = entry(place.entryId)?.card?.durationMs ?: 0
-            place.copy(positionMs = msOf(place, serverNow).let { if (lengthMs > 0) minOf(it, lengthMs) else it })
-        }
-        return kept.copy(mode = Mode.PAUSED_ALL, current = place?.copy(atMs = serverNow), pending = null)
-    }
+    /** [place] begun: a start stamped for [stamp]. */
+    private fun began(place: Place, stamp: Long): Timeline = copy(mode = Mode.PLAYING, pending = place.copy(atMs = stamp))
 
     /**
      * A length for [id] (section 7, 14.8), kept on its card. For the song playing with no start stamped: at or below its live
@@ -437,36 +398,36 @@ data class Timeline(
         val read = copy(entries = entries.map { if (it.id == id) it.copy(hash = hash) else it })
         val twins = read.entries.dropWhile { it.id != current?.entryId }.drop(1).filter { !it.gone && it.hash == hash }
         val later = twins.getOrNull(1)?.takeIf { twins.any { it.id == id } && it.by != null && it.by != host } ?: return read
-        val drop = if (later.id == held?.place?.entryId || later.id == pending?.entryId) twins[0].id else later.id
+        val drop = if (later.id == held?.entryId || later.id == pending?.entryId) twins[0].id else later.id
         return read.copy(entries = read.entries.filterNot { it.id == drop })
     }
 
     /** [id] cannot be read (section 4, 18.9): the held move on it moves on to the song after it; the song playing ends now; any other leaves. */
     private fun unreadable(id: Long, serverNow: Long, stamp: Long): Timeline {
         live(id) ?: return this
-        val place = held?.place?.takeIf { it.entryId == id } ?: return without(id)
+        val place = held?.takeIf { it.entryId == id } ?: return without(id)
         return retargeted(place, Outcome.READ_FAILED, serverNow, stamp).without(id)
     }
 
     /**
      * The move waiting on [place] (held, or a stamped start) once its song is removed or cannot be read (section 3, 4, 13.1,
      * 18.9): on to the song after it from 0, a stamped start keeping its time, the move's record going with it; with none
-     * after it the move ends, its record [why]. A start no tap made (a seek or resume of the song playing, a move on after
+     * after it the move ends, its record [why]. A start no tap made (a seek of the song playing, a move on after
      * one ended) only goes on to a song already read; else it is called off and [settled] finds the wait.
      */
     private fun retargeted(place: Place, why: Outcome, serverNow: Long, stamp: Long): Timeline {
         val next = after(place.entryId)
         val moving = place.start != current?.start
-        val slot = held?.takeIf { it.place === place }
+        val slot = held?.takeIf { it === place }
         val cleared = copy(held = held?.takeUnless { it === slot }, pending = pending?.takeUnless { it === place })
         val tapped = slot != null || moving && taps.any { it.move && it.target == place.start }
         if (next == null || next.hash == null && !tapped) return if (moving) cleared.answered(place.start, why) else cleared
         val to = Place(next.id, starts + 1, 0, if (place === pending) place.atMs else serverNow)
         val numbered = cleared.copy(starts = to.n).let { if (moving) it.answered(place.start, next.outcome, to.start) else it }
         return when {
-            next.hash == null -> numbered.copy(held = Held(to, slot?.cut ?: taps.any { it.cut && it.target == place.start }))
+            next.hash == null -> numbered.copy(held = to)
             place === pending -> numbered.copy(pending = to)
-            else -> numbered.began(to, serverNow, stamp)
+            else -> numbered.began(to, stamp)
         }
     }
 
@@ -552,14 +513,13 @@ data class Timeline(
     /**
      * After a command (section 4, 13.1, 14.3): a held move whose song is read now begins. With no start stamped, a removed
      * song (no tap's move held behind it) or one that ended now (a short length; a song read, or edited in, past its
-     * boundary) moves on to the song after it: a stamped start (the paused place while paused), silent till that song is
-     * read, or run out when a removed one has none after it. A change to the song after the one playing inside the last
-     * max([lead] + COALESCE_MS, READS_AHEAD_MS) before its boundary makes that boundary a stamped start, never a walk the
-     * players may already have read past. A resume waiting on a move that was dropped resumes.
+     * boundary) moves on to the song after it: a stamped start, silent till that song is read, or run out when a removed one
+     * has none after it. A change to the song after the one playing inside the last max([lead] + COALESCE_MS, READS_AHEAD_MS)
+     * before its boundary makes that boundary a stamped start, never a walk the players may already have read past.
      */
     private fun settled(before: Timeline, serverNow: Long, stamp: Long, lead: Long): Timeline {
-        held?.takeIf { entry(it.place.entryId)?.hash != null }?.let { read ->
-            return copy(held = null).answered(read.place.start, Outcome.APPLIED).began(read.place, serverNow, stamp).settled(before, serverNow, stamp, lead)
+        held?.takeIf { entry(it.entryId)?.hash != null }?.let { read ->
+            return copy(held = null).answered(read.start, Outcome.APPLIED).began(read, stamp).settled(before, serverNow, stamp, lead)
         }
         val place = current
         val entry = place?.let { entry(it.entryId) }
@@ -570,15 +530,13 @@ data class Timeline(
             if (next?.hash != null) {
                 // A natural walk, read late or onto a removed song's successor: it names where it walked from (18.4).
                 val start = Place(next.id, starts + 1, 0, serverNow, from = place.start)
-                val moved = if (mode == Mode.PAUSED_ALL) copy(current = start) else copy(pending = start.copy(atMs = stamp))
-                return moved.copy(starts = start.n).settled(before, serverNow, stamp, lead)
+                return copy(pending = start.copy(atMs = stamp), starts = start.n).settled(before, serverNow, stamp, lead)
             }
-            if (next == null && entry.gone) return copy(mode = Mode.RAN_OUT, current = place.copy(positionMs = lengthMs, atMs = serverNow), resumes = false)
+            if (next == null && entry.gone) return copy(mode = Mode.RAN_OUT, current = place.copy(positionMs = lengthMs, atMs = serverNow))
         }
-        if (resumes && held == null) return resumed(stamp)
         val boundary = place.atMs + lengthMs - place.positionMs
         val was = before.after(entry.id)
-        val late = mode == Mode.PLAYING && !entry.gone && lengthMs > 0 && before.current?.entryId == entry.id && serverNow < boundary &&
+        val late = !entry.gone && lengthMs > 0 && before.current?.entryId == entry.id && serverNow < boundary &&
             serverNow >= boundary - maxOf(lead + Camp.COALESCE_MS, READS_AHEAD_MS)
         if (late && next?.hash != null && (was?.id != next.id || was.hash == null)) {
             return copy(pending = Place(next.id, starts + 1, 0, maxOf(stamp, boundary), from = place.start), starts = starts + 1)
@@ -612,7 +570,7 @@ data class Timeline(
          * A new host's timeline from the [last] send it took (5.2): its songs and their ids, start numbers going on from
          * its `cn`, new ids above the highest; [rev] and [seq] as the new host goes on from them, the log empty and whole
          * from its first own seq. A start still waiting stays as the wire had it, with nothing running; a song that ended
-         * with nothing after it ran out, or stays paused on it when paused for everyone (16.4).
+         * with nothing after it ran out (16.4). Playing either way: there is no pause for everyone (18.14).
          */
         fun rebuilt(host: String, last: Sent, seq: Long, rev: Long, serverNow: Long): Timeline {
             val state = last.state
@@ -628,11 +586,11 @@ data class Timeline(
             val place = campPlace(state, serverNow)
             if (place == null) {
                 val end = entries.last()
-                return rebuilt.copy(mode = if (state.playing) Mode.RAN_OUT else Mode.PAUSED_ALL, current = Place(end.id, last.cn + entries.lastIndex, end.card.durationMs, serverNow), starts = last.cn + entries.lastIndex)
+                return rebuilt.copy(mode = Mode.RAN_OUT, current = Place(end.id, last.cn + entries.lastIndex, end.card.durationMs, serverNow), starts = last.cn + entries.lastIndex)
             }
             val n = last.cn + place.index
             val from = entries.getOrNull(place.index - 1)?.let { Start(it.id, n - 1) }
-            return rebuilt.copy(mode = if (state.playing) Mode.PLAYING else Mode.PAUSED_ALL, current = Place(entries[place.index].id, n, place.positionMs, serverNow, from), starts = n)
+            return rebuilt.copy(mode = Mode.PLAYING, current = Place(entries[place.index].id, n, place.positionMs, serverNow, from), starts = n)
         }
     }
 }
