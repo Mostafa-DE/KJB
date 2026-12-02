@@ -8,6 +8,7 @@ import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import androidx.test.uiautomator.boundsInScreen
@@ -84,7 +85,7 @@ fun MacrobenchmarkScope.startToLibrary() {
     allowAllFiles()
     pressHome()
     startActivityAndWait()
-    find(timeoutMs = 15_000) { label(LIBRARY) || FIRST_RUN.any { label(it) } } ?: return skipped("neither Library nor the first run showed")
+    find(timeoutMs = 15_000) { label(LIBRARY) || FIRST_RUN.any { label(it) } } ?: return skipped("neither Library nor the first run showed; in front: ${device.currentPackageName}")
     passFirstRun()
     goTo(LIBRARY)
 }
@@ -294,8 +295,8 @@ private fun MacrobenchmarkScope.passFirstRun() {
 private fun MacrobenchmarkScope.goTo(dockItem: String) {
     hideKeyboard()
     val isItem: AccessibilityNodeInfo.() -> Boolean = { contentDescription?.toString().let { it == dockItem || it?.startsWith("$dockItem, ") == true } }
-    val item = onAppElements(timeoutMs = 5_000, block = isItem).maxByOrNull { it.visibleBounds.top } ?: return skipped("no $dockItem in the dock")
-    item.click()
+    val tapped = unlessStale { onAppElements(timeoutMs = 5_000, block = isItem).maxByOrNull { it.visibleBounds.top }?.click() }
+    if (tapped == null) return skipped("no $dockItem in the dock")
     device.waitForIdle()
 }
 
@@ -304,19 +305,35 @@ private fun MacrobenchmarkScope.goTo(dockItem: String) {
  * the nearest parent of a tab's name that holds another tab's name too, so never the dock (Playlists may be on it), and
  * found whether or not it scrolls (all tabs fit on a wide screen).
  */
-private fun MacrobenchmarkScope.showTab(tab: String): Boolean {
+private fun MacrobenchmarkScope.showTab(tab: String): Boolean = unlessStale {
     val isTab: AccessibilityNodeInfo.() -> Boolean = { label(tab) }
     val isAnyTab: AccessibilityNodeInfo.() -> Boolean = { LIBRARY_TABS.any { label(it) } }
     val row = onAppElements(timeoutMs = 3_000, block = isAnyTab)
         .firstNotNullOfOrNull { name -> generateSequence(name.parent) { it.parent }.firstOrNull { it.onElements(timeoutMs = 0, block = isAnyTab).size > 1 } }
-        ?: return false.also { skipped("no Library tabs") }
+        ?: return@unlessStale false.also { skipped("no Library tabs") }
     val button = row.onElementOrNull(timeoutMs = 0, block = isTab)
         ?: row.scrollToElementOrNull(Direction.RIGHT, timeoutMs = 2_000, block = isTab)
         ?: row.scrollToElementOrNull(Direction.LEFT, timeoutMs = 2_000, block = isTab)
-        ?: return false.also { skipped("no $tab tab") }
+        ?: return@unlessStale false.also { skipped("no $tab tab") }
     button.click()
     device.waitForIdle()
-    return true
+    true
+}
+
+/**
+ * [block], again up to twice more while a node it holds goes stale: the page it read was still sliding in or out (a
+ * Library tab's row read while Library came back from Search, phone run 2026-12-02, StaleObjectException).
+ */
+private fun <T> MacrobenchmarkScope.unlessStale(block: () -> T): T {
+    repeat(2) {
+        try {
+            return block()
+        } catch (e: StaleObjectException) {
+            Log.i(TAG, "screen moved, again: ${e.message}")
+            device.waitForIdle()
+        }
+    }
+    return block()
 }
 
 /** Puts [words] in the Search field; false when the screen has none. */
