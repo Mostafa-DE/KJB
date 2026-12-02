@@ -71,10 +71,11 @@ class CampPartTest {
     fun `a live Camp's step wakes off the main thread and runs ahead of the UI work queued there, on time`() {
         // mt1 (ss1-spec 4): the follower's loop ran on Dispatchers.Main.immediate, so its wake and its seek waited behind
         // whatever an app switch or a recomposition had queued on the main thread.
-        // Whatever the test's setup left queued on the main thread goes first: each runOneTask below is the test's own (in2:
-        // run after another test of this class, a task left there took the third UI task's turn now and then).
-        shadowOf(Looper.getMainLooper()).idle()
+        // The wake thread's waits end only as the test says (in2: run after other tests of this class, the real thread ended
+        // the second wait while the UI tasks moved the clock past it now and then, and a task of theirs left on the main
+        // thread took a UI task's turn).
         val wake = HandlerThread("camp-wake-test").apply { start() }
+        shadowOf(wake.looper).pause()
         val scope = CoroutineScope(SupervisorJob() + CampFront(Handler.createAsync(Looper.getMainLooper()), Handler(wake.looper)))
         val start = SystemClock.uptimeMillis()
         val steps = mutableListOf<Long>()
@@ -94,10 +95,9 @@ class CampPartTest {
         assertEquals("the step ran first, at its time", listOf(CampFollower.STEP_MS), steps)
         assertEquals(0, uiRan)
         // The next step comes at the first moment the main thread is free again.
-        shadowOf(Looper.getMainLooper()).runOneTask()
-        shadowOf(Looper.getMainLooper()).runOneTask()
-        shadowOf(Looper.getMainLooper()).runOneTask()
+        repeat(10) { if (uiRan < 3) shadowOf(Looper.getMainLooper()).runOneTask() }
         assertEquals(3, uiRan)
+        assertEquals(listOf(CampFollower.STEP_MS), steps)
         shadowOf(wake.looper).idle()
         shadowOf(Looper.getMainLooper()).runOneTask()
         assertEquals(listOf(CampFollower.STEP_MS, CampFollower.STEP_MS + 900), steps)
