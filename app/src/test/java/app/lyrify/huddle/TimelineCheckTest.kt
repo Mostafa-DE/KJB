@@ -18,14 +18,17 @@ import kotlin.random.Random
  * holding the last state it took, its face (that state run forward, 17.1) and its last tap still unanswered (18.2). The
  * host's states reach each member in order with any delay, and may be lost; a member's taps reach its host in order, and
  * may come twice (a resend, rt1/fx1). Time moves in classes, never milliseconds (C4): a short step inside COALESCE_MS, a
- * long one past the 3 s rule and any start, into a song's boundary window, and over a natural boundary.
+ * long one past the 3 s rule and any start, into a song's boundary window, and over a natural boundary. The host may turn
+ * Wren's control on and off and switch between Everyone and Host only (18.11); a member may ask to skip, which its host
+ * answers with a Skip when the ask arrives.
  *
  * Every tap the host folds is judged from the trace itself (C1): what its phone showed and had seen when it tapped, which of
  * its taps was still unanswered, which moves of other phones it could not have seen yet, whether its song is still there,
- * what the room names. That gives the outcome the promises call for, reason included, and a phone alone's result for the
- * rest (P2's solo model, C2); the timeline's own answer must be the same (P1-P5, P7). Every start must be of a song still
- * there (P5); once every message is in, every song read and every start passed, every phone in the room names the same
- * start at the same place (P6 at tl1, C5). A counterexample prints as a short script.
+ * what the room names, whether the host's gate lets it in. That gives the outcome the promises call for, reason included,
+ * and a phone alone's result for the rest (P2's solo model, C2); the timeline's own answer must be the same (P1-P5, P7). A
+ * no-op or a drop changes no send at any time. Every start must be of a song still there (P5); once every message is in,
+ * every song read and every start passed, every phone in the room names the same start at the same place (P6 at tl1, C5).
+ * A counterexample prints as a short script.
  *
  * Search: every trace of up to [GATE_DEPTH] events of each [Profile] within the bounds [SEARCH_TAPS] and [SEARCH_MAX]
  * (bounded exhaustive, reduced by sleep sets and a room memo, see [search]), then [GATE_TRACES] seeded random traces of
@@ -33,10 +36,11 @@ import kotlin.random.Random
  * raise both for the full run (17.4: 10 and 10^6).
  */
 class TimelineCheckTest {
-    private enum class Kind { NEXT, PREVIOUS, SEEK, PICK, REMOVE, PLAY_NOW }
+    /** What a phone taps; a member's SKIP is its ask to skip, no tap, that its host answers with a Skip of its own (18.11). */
+    private enum class Kind { NEXT, PREVIOUS, SEEK, PICK, REMOVE, PLAY_NOW, SKIP }
 
-    /** What a host does, or what happens to the room, apart from a member's tap and the network. */
-    private enum class Doing { PLAY_NOW, PLAY_NEXT, MOVE_NEXT, REMOVE_HELD, END_NOW, HASH_READY, HASH_FAILS, PAUSE_ALL, RESUME_ALL, SEND, HAND_OVER, SHORT, LONG, NEAR_END, BOUNDARY }
+    /** What a host does, or what happens to the room, apart from a member's tap and the network; HOST_ONLY and LET_WREN flip the host's gate (18.11). */
+    private enum class Doing { PLAY_NOW, PLAY_NEXT, MOVE_NEXT, REMOVE_HELD, END_NOW, HASH_READY, HASH_FAILS, PAUSE_ALL, RESUME_ALL, HOST_ONLY, LET_WREN, SEND, HAND_OVER, SHORT, LONG, NEAR_END, BOUNDARY }
 
     private sealed interface Event {
         data class Tap(val phone: String, val kind: Kind) : Event
@@ -82,7 +86,7 @@ class TimelineCheckTest {
         val epoch: String? = null,
     )
 
-    /** The room: its server time [now], its [host] and that host's [timeline], each phone, what is on its way, and every tap's truth. */
+    /** The room: its server time [now], its [host] and that host's [timeline], each phone, what is on its way, every tap's truth, and the host's gate ([control], the members it lets control). */
     private data class World(
         val now: Long,
         val host: String,
@@ -94,6 +98,8 @@ class TimelineCheckTest {
         val logFrom: Long = 0,
         val folds: Int = 0,
         val used: Map<Doing, Int> = emptyMap(),
+        val control: CampControl = CampControl.EVERYONE,
+        val controls: Set<String> = emptySet(),
     )
 
     /** One search: songs [cold] at the start (unhashed), the phones that tap ([tappers]) and what they tap ([kinds]), and what else may happen ([doings]). */
@@ -120,6 +126,8 @@ class TimelineCheckTest {
         Doing.HASH_FAILS -> changed(Command.Unreadable(unhashed()!!))
         Doing.PAUSE_ALL -> changed(Command.PauseAll)
         Doing.RESUME_ALL -> changed(Command.ResumeAll)
+        Doing.HOST_ONLY -> copy(control = if (control == CampControl.EVERYONE) CampControl.HOST else CampControl.EVERYONE)
+        Doing.LET_WREN -> copy(controls = if (WREN in controls) controls - WREN else controls + WREN)
         Doing.SEND -> sent()
         Doing.HAND_OVER -> handedOver()
         Doing.SHORT -> copy(now = now + 100)
@@ -128,16 +136,18 @@ class TimelineCheckTest {
         Doing.BOUNDARY -> copy(now = endsAt()!! + 100)
     }
 
-    /** A tap by [name] ([kind], on entry [id] for a PICK or REMOVE): the host folds its own at once, a member's goes to its host. */
-    private fun World.tapped(name: String, kind: Kind, id: Long?): World {
+    /**
+     * A tap by [name] ([kind], on entry [id] for a PICK or REMOVE) showing [face]: the host folds its own at once, a member's
+     * goes to its host. A member's ask to skip goes the same way but is no tap: nothing waits on it (18.11).
+     */
+    private fun World.tapped(name: String, kind: Kind, id: Long?, face: Face? = phones.getValue(name).face(now)): World {
         val phone = phones.getValue(name)
-        val face = phone.face(now)
         val t = phone.count + 1
         val by = Tapped(name, t)
         val seen = phone.got?.state?.seq ?: 0
         val x = when (kind) {
             Kind.SEEK -> if ((face?.positionMs ?: 0) > 3_000) 1_000L else 5_000L
-            Kind.NEXT, Kind.PREVIOUS -> 0L
+            Kind.NEXT, Kind.PREVIOUS, Kind.SKIP -> 0L
             else -> id!!
         }
         val command = when (kind) {
@@ -147,8 +157,10 @@ class TimelineCheckTest {
             Kind.PICK -> Command.Pick(by, phone.waiting, x)
             Kind.REMOVE -> Command.Remove(by, phone.waiting, x)
             Kind.PLAY_NOW -> Command.PlayNow(by, phone.waiting, listOf(Entry(0, FERN)))
+            Kind.SKIP -> Command.Skip(by, null, face!!.start)
         }
-        val made = copy(phones = phones + (name to phone.copy(count = t, waiting = t)), truths = truths + (by to Truth(kind, face, seen, phone.waiting, x)))
+        val asks = kind == Kind.SKIP && name != host
+        val made = copy(phones = phones + (name to phone.copy(count = t, waiting = if (asks) phone.waiting else t)), truths = truths + (by to Truth(kind, face, seen, phone.waiting.takeUnless { kind == Kind.SKIP }, x)))
         return if (name == host) made.folded(command, by) else made.copy(up = up + (name to up[name].orEmpty() + Post(phone.host, command, by)))
     }
 
@@ -158,13 +170,23 @@ class TimelineCheckTest {
         val post = queue.first()
         val rest = if (again && !post.again) listOf(post.copy(again = true)) + queue.drop(1) else queue.drop(1)
         val world = copy(up = up + (name to rest))
-        return if (post.to != host) world else world.folded(post.command, post.by)
+        return when {
+            post.to != host -> world
+            // The host answers an ask to skip with a Skip of its own from the start the member showed (18.11).
+            post.command is Command.Skip -> world.tapped(host, Kind.SKIP, null, truths.getValue(post.by).face)
+            else -> world.folded(post.command, post.by)
+        }
     }
 
-    /** The host folds tap [by]: the timeline's answer must be the one the trace calls for (C1). */
+    /** The host folds tap [by], a control or pick judged by its gate now (18.11): the timeline's answer must be the one the trace calls for (C1). */
     private fun World.folded(command: Command, by: Tapped): World {
         val truth = truths.getValue(by)
-        val tl = timeline.apply(command, now, LEAD)
+        val gated = when (command) {
+            is Command.Tap -> command.copy(allowed = lets(by.phone))
+            is Command.Pick -> command.copy(allowed = lets(by.phone))
+            else -> command
+        }
+        val tl = timeline.apply(gated, now, LEAD)
         if (truth.epoch == host && truth.outcome != null) {
             // A resend of a tap already folded: answered as before, never applied twice (18.2).
             if (tl.rev != timeline.rev || tl.taps.count { it.by == by } != 1) broken("P1", "${say(by)} came again and was applied twice")
@@ -174,9 +196,11 @@ class TimelineCheckTest {
         val record = tl.taps.lastOrNull { it.by == by } ?: broken("P7", "${say(by)} left no answer: a tap silently lost")
         if (record.outcome != expected.outcome) broken(promiseOf(expected.outcome!!), "${say(by)} was ${record.outcome}, the trace says ${expected.outcome}")
         val moved = expected.outcome == Outcome.HELD || expected.outcome == Outcome.APPLIED
-        // A no-op or a drop changes nothing in the room: no place moves, nothing pauses (P7).
-        if (!moved && timeline.rebased(now).let { listOf(it.mode, it.current, it.pending, it.held) } != tl.rebased(now).let { listOf(it.mode, it.current, it.pending, it.held) }) {
-            broken(promiseOf(expected.outcome!!), "${say(by)} was ${record.outcome} yet moved the room")
+        // A no-op or a drop changes nothing in the room: no place moves, nothing pauses, no send at any time says otherwise (P7, 18.11).
+        if (!moved && (timeline.rebased(now).let { listOf(it.mode, it.current, it.pending, it.held) } != tl.rebased(now).let { listOf(it.mode, it.current, it.pending, it.held) } ||
+                listOf(now, now + 450, now + 20_000, now + 60_000).any { timeline.at(it, TEMPLATE).copy(k = emptyMap()) != tl.at(it, TEMPLATE).copy(k = emptyMap()) })
+        ) {
+            broken(promiseOf(expected.outcome), "${say(by)} was ${record.outcome} yet moved the room")
         }
         if (moved && expected.move && record.target?.entryId != expected.target?.entryId) {
             broken("P2", "${say(by)} moved the room to ${title(record.target?.entryId)}, a phone alone goes to ${title(expected.target?.entryId)}")
@@ -194,6 +218,15 @@ class TimelineCheckTest {
     private fun World.expect(truth: Truth, by: Tapped): Truth {
         val tl = timeline.rebased(now)
         val named = tl.named
+        // A control or pick the host's gate does not let in now changes nothing, whatever its phone showed (18.11).
+        if (truth.kind != Kind.REMOVE && truth.kind != Kind.PLAY_NOW && !lets(by.phone)) return truth.copy(outcome = Outcome.NOT_ALLOWED)
+        if (truth.kind == Kind.SKIP) {
+            // The host's Skip: STALE once the start asked about no longer plays, else the host's own Next from it, at its own seq (18.11).
+            val playing = tl.current
+            if (playing == null || playing.start != truth.face?.start) return truth.copy(outcome = Outcome.STALE, base = truth.face?.start)
+            val ms = if (tl.mode == Timeline.Mode.PLAYING) playing.positionMs + (now - playing.atMs).coerceAtLeast(0) else playing.positionMs
+            return expect(truth.copy(kind = Kind.NEXT, face = Face(playing.start, ms), seen = timeline.seq), by).copy(kind = Kind.SKIP)
+        }
         if (truth.kind == Kind.PICK || truth.kind == Kind.REMOVE || truth.kind == Kind.PLAY_NOW) {
             // Based on the start the room names at the fold (18.5); never a duplicate.
             val base = truth.copy(base = named?.start, baseMs = tl.namedMs(now))
@@ -207,9 +240,11 @@ class TimelineCheckTest {
             val hashed = truth.kind == Kind.PICK && tl.entries.first { it.id == truth.x }.hash != null
             return base.copy(outcome = if (hashed) Outcome.APPLIED else Outcome.HELD, target = Start(truth.x, 0), move = true)
         }
-        val chained = truth.a?.let { truths[Tapped(by.phone, it)] }
+        val record = truth.a?.let { truths[Tapped(by.phone, it)] }
         // Chained on a tap the host has no answer for (lost, or folded by a host before a hand-over), or one dropped (18.2).
-        if (truth.a != null && (chained?.outcome == null || chained.epoch != host || chained.outcome.dropped)) return truth.copy(outcome = Outcome.CHAIN)
+        if (truth.a != null && (record?.outcome == null || record.epoch != host || record.outcome.dropped)) return truth.copy(outcome = Outcome.CHAIN)
+        // Chained on a tap not let in, it goes on from its own face (18.11).
+        val chained = record?.takeUnless { it.outcome == Outcome.NOT_ALLOWED }
         val (base, baseMs) = when {
             chained == null -> truth.face?.let { it.start to if (truth.kind == Kind.SEEK) truth.x else it.positionMs } ?: (null to 0L)
             chained.outcome == Outcome.HELD || chained.outcome == Outcome.APPLIED || chained.outcome == Outcome.DUPLICATE -> if (chained.target != null) chained.target to chained.targetMs else chained.base to chained.baseMs
@@ -236,6 +271,10 @@ class TimelineCheckTest {
         if (to.id == named?.entryId && named.from == base) return no(Outcome.ALREADY_THERE)
         return truth.copy(outcome = if (to.hash == null) Outcome.HELD else Outcome.APPLIED, base = base, baseMs = baseMs, target = Start(to.id, 0), move = true)
     }
+
+    /** Whether the host's gate lets [name]'s control or pick in now: always its own, else today's [campControls] (18.11). */
+    private fun World.lets(name: String): Boolean =
+        name == host || campControls(TEMPLATE.copy(control = control, members = controls.map { CampMember(it, CampMemberState.LISTENING, self = it, controls = true) }), name)
 
     /** A phone alone (P2): Next goes to the song after [entry] (an ended one's waiting song skipped), Previous restarts it past 3 s, else the song before. */
     private fun solo(entries: List<Entry>, kind: Kind, entry: Entry, positionMs: Long): Entry? {
@@ -382,6 +421,7 @@ class TimelineCheckTest {
                 Doing.END_NOW -> tl.mode == Timeline.Mode.PLAYING && tl.current != null && tl.pending == null
                 Doing.HASH_READY, Doing.HASH_FAILS -> unhashed() != null
                 Doing.HAND_OVER -> host == ROOK && phones.getValue(WREN).got != null
+                Doing.LET_WREN -> host != WREN
                 Doing.SHORT, Doing.LONG -> now < TIME_MAX
                 Doing.NEAR_END -> endsAt()?.let { it - 500 > now && it < TIME_MAX } == true
                 Doing.BOUNDARY -> endsAt()?.let { it + 100 > now && it + 100 < TIME_MAX } == true
@@ -392,12 +432,13 @@ class TimelineCheckTest {
         return events
     }
 
-    /** The entry a PICK or REMOVE of [name]'s names: a member picks the last song its state shows next, the host the Camp's last; a REMOVE is of the song its face shows. */
+    /** The entry a PICK, REMOVE or ask to skip of [name]'s names: a member picks the last song its state shows next, the host the Camp's last; a REMOVE and a member's ask are of the song its face shows. */
     private fun World.target(name: String, kind: Kind): Long? {
         val phone = phones.getValue(name)
         return when (kind) {
             Kind.PICK -> if (name == host) timeline.entries.lastOrNull { !it.gone }?.id else phone.got?.ids?.lastOrNull()
             Kind.REMOVE -> phone.face(now)?.start?.entryId
+            Kind.SKIP -> phone.face(now)?.start?.entryId?.takeIf { name != host }
             else -> null
         }
     }
@@ -451,6 +492,7 @@ class TimelineCheckTest {
             Doing.SHORT, Doing.LONG -> setOf("now") to setOf("now")
             Doing.NEAR_END, Doing.BOUNDARY -> setOf("now", "host") to setOf("now")
             Doing.HAND_OVER -> setOf("all") to setOf("all")
+            Doing.HOST_ONLY, Doing.LET_WREN -> setOf("host") to setOf("host")
             else -> setOf("now", "host", "phone $host") to setOf("host", "phone $host")
         }
     }
@@ -560,6 +602,7 @@ class TimelineCheckTest {
             val what = when (event.kind) {
                 Kind.PICK, Kind.REMOVE -> "${event.kind.name.lowercase()}s ${title(target(event.phone, event.kind))}"
                 Kind.PLAY_NOW -> "plays Fern now for everyone"
+                Kind.SKIP -> "asks to skip"
                 else -> "taps ${event.kind.name.lowercase()}"
             }
             "${event.phone.cap()} $what, showing $face (state ${phone.got?.state?.seq}${phone.waiting?.let { ", tap $it unanswered" } ?: ""})"
@@ -568,7 +611,7 @@ class TimelineCheckTest {
             val said = "state ${sent.state.seq} (${title(sent.c)}#${sent.cn} at ${sent.state.positionMs} ms${if (sent.state.startMs != null) ", starts at ${sent.state.startMs}" else ""}${if (!sent.state.playing) ", paused" else ""}, k ${sent.k[event.to]})"
             if (event.lost) "$said to ${event.to.cap()} is lost" else "${event.to.cap()} gets $said from ${event.from.cap()}"
         }
-        is Event.Post -> up.getValue(event.phone).first().let { "${it.to.cap()} gets ${event.phone.cap()}'s tap ${it.by.t}${if (event.again) ", and its resend comes again later" else ""}" }
+        is Event.Post -> up.getValue(event.phone).first().let { "${it.to.cap()} gets ${event.phone.cap()}'s ${if (it.command is Command.Skip) "ask to skip, and answers Skip" else "tap ${it.by.t}"}${if (event.again) ", and its resend comes again later" else ""}" }
         is Event.Host -> when (event.doing) {
             Doing.SEND -> "${host.cap()} sends state ${timeline.seq + 1}"
             Doing.SHORT -> "100 ms pass"
@@ -582,6 +625,8 @@ class TimelineCheckTest {
             Doing.REMOVE_HELD -> "${host.cap()} removes ${title(timeline.rebased(now).held?.place?.entryId)}, the held target"
             Doing.END_NOW -> "a length report ends ${title(timeline.rebased(now).current?.entryId)} now"
             Doing.HAND_OVER -> "${host.cap()} hands the Camp over to Wren"
+            Doing.HOST_ONLY -> "${host.cap()} switches control to ${if (control == CampControl.EVERYONE) "Host only" else "Everyone"}"
+            Doing.LET_WREN -> "${host.cap()} turns Wren's control ${if (WREN in controls) "off" else "on"}"
             else -> "${host.cap()} ${event.doing.name.lowercase().replace('_', ' ')}"
         }
     }
@@ -625,6 +670,9 @@ class TimelineCheckTest {
 
     @Test
     fun `the host's edits racing taps break no promise`() = exhaustive(Profile("edits", setOf(3L), setOf(WREN, KIT), setOf(Kind.NEXT), setOf(Doing.SEND, Doing.PLAY_NEXT, Doing.MOVE_NEXT, Doing.END_NOW, Doing.HASH_READY, Doing.BOUNDARY)))
+
+    @Test
+    fun `the host's gate turned off and on, and asks to skip, racing taps break no promise`() = exhaustive(Profile("gate", setOf(2L), setOf(WREN, KIT), setOf(Kind.NEXT, Kind.PICK, Kind.SKIP), setOf(Doing.SEND, Doing.HOST_ONLY, Doing.LET_WREN, Doing.HASH_READY, Doing.BOUNDARY)))
 
     @Test
     fun `a hand-over and lost states break no promise`() = exhaustive(Profile("hand-over", emptySet(), setOf(WREN, KIT), setOf(Kind.NEXT, Kind.PREVIOUS), setOf(Doing.SEND, Doing.HAND_OVER, Doing.LONG, Doing.BOUNDARY), losses = true))
@@ -685,15 +733,15 @@ class TimelineCheckTest {
 
         /**
          * The search's bounds besides its depth, per trace: taps in all, and how often time moves, the host sends, fails a
-         * read, pauses or resumes. A short step changes no position class (18.10: 0, under 3 s, past 3 s, past the end), so
+         * read, pauses or resumes, or flips its gate. A short step changes no position class (18.10: 0, under 3 s, past 3 s, past the end), so
          * only the random run takes it; that run keeps only [TAPS_MAX] and [DOINGS_MAX].
          */
         const val SEARCH_TAPS = 2
-        val SEARCH_MAX = mapOf(Doing.SEND to 2, Doing.SHORT to 0, Doing.LONG to 2, Doing.NEAR_END to 1, Doing.BOUNDARY to 1, Doing.HASH_FAILS to 1, Doing.PAUSE_ALL to 1, Doing.RESUME_ALL to 1)
+        val SEARCH_MAX = mapOf(Doing.SEND to 2, Doing.SHORT to 0, Doing.LONG to 2, Doing.NEAR_END to 1, Doing.BOUNDARY to 1, Doing.HASH_FAILS to 1, Doing.PAUSE_ALL to 1, Doing.RESUME_ALL to 1, Doing.HOST_ONLY to 1, Doing.LET_WREN to 1)
 
         val DOINGS_MAX = mapOf(
             Doing.PLAY_NOW to 1, Doing.PLAY_NEXT to 1, Doing.MOVE_NEXT to 1, Doing.REMOVE_HELD to 1, Doing.END_NOW to 1, Doing.HASH_FAILS to 2,
-            Doing.PAUSE_ALL to 2, Doing.RESUME_ALL to 2, Doing.HAND_OVER to 1,
+            Doing.PAUSE_ALL to 2, Doing.RESUME_ALL to 2, Doing.HOST_ONLY to 2, Doing.LET_WREN to 2, Doing.HAND_OVER to 1,
         )
 
         val SONGS = listOf("Alder", "Birch", "Cedar", "Driftwood", "Ember").map { CardSong(it, "Juniper Vale", "Low Tide", 20_000) }

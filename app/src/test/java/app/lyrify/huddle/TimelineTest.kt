@@ -778,11 +778,13 @@ class TimelineTest {
     // Who may tap (18.11)
 
     @Test
-    fun `a member's tap the host's gate does not let in at the fold is NOT_ALLOWED and changes the wire at no time, one it lets in applies (18_11)`() {
+    fun `a member's tap the host's gate does not let in at the fold is NOT_ALLOWED, answered, and changes the wire at no time, one it lets in applies (18_11)`() {
         val next = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0, allowed = false)
         val pick = camp().does(Command.Pick(Tapped(WREN, 1), null, 4, allowed = false), 5_000)
         assertEquals(listOf(Outcome.NOT_ALLOWED), next.outcomes)
         assertEquals(listOf(Outcome.NOT_ALLOWED), pick.outcomes)
+        // Its answer goes out, so the tapper's guess snaps back to the room (P5).
+        assertEquals(Timeline.Answer(1, Outcome.NOT_ALLOWED), next.wire(5_000).k[WREN])
         for (t in listOf(5_000L, 5_450L, 25_000L)) {
             assertEquals(camp().wire(t), next.wire(t).copy(k = emptyMap()))
             assertEquals(camp().wire(t), pick.wire(t).copy(k = emptyMap()))
