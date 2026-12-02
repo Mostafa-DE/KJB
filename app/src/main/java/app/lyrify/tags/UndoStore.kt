@@ -247,17 +247,18 @@ class UndoStore(
 
     /**
      * Drops the snapshots older than [keepMs] at [now], then the oldest entries' snapshots (all of an entry's together)
-     * until the rest fit [budgetBytes]; entry [keep]'s stay. The entries stay too, for the field-level undo. Covers no
-     * entry needs any more are deleted. Nothing is pruned while the stored file can't be read whole.
+     * until the rest fit [budgetBytes]; entry [keep]'s stay, and so does every snapshot whose file is in [held] (an open
+     * write's source or backup, which its start-up recovery may write back). The entries stay too, for the field-level
+     * undo. Covers no entry needs any more are deleted. Nothing is pruned while the stored file can't be read whole.
      */
     @Synchronized
     fun prune(now: Long, keep: Long? = null, held: Set<String> = emptySet()) {
         val memory = wholeOrNull() ?: return
-        val fresh = memory.snapshots.filter { now - it.at <= keepMs || it.entryId == keep }.toMutableList()
+        val fresh = memory.snapshots.filter { now - it.at <= keepMs || it.entryId == keep || it.file in held }.toMutableList()
         val byAge = fresh.map { it.entryId }.distinct().filter { it != keep }.sorted().toMutableList()
         while (fresh.sumOf { it.length } > budgetBytes && byAge.isNotEmpty()) {
             val oldest = byAge.removeAt(0)
-            fresh.removeAll { it.entryId == oldest }
+            fresh.removeAll { it.entryId == oldest && it.file !in held }
         }
         val dropped = memory.snapshots - fresh.toSet()
         if (dropped.isEmpty()) return

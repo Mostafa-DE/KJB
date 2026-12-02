@@ -391,7 +391,7 @@ class SafeWriter(
             if (refused(edit, kind)) return@run couldNot(Why.UNSAFE, "refused, it would take something away")
             change(song, SharedWrite.TAG_WRITE, Make.Tags(expected = null) { edit }) { done -> record(entry, song, done) }
         }
-        undo.prune(clock(), keep = entry.id)
+        prune(keep = entry.id)
         val written = outcomes.count { it.outcome == SongOutcome.WRITTEN }
         BatchResult.Done(outcomes, entry.id.takeIf { written > 0 })
     }
@@ -436,6 +436,20 @@ class SafeWriter(
         }
     }
 
+    /**
+     * [UndoStore.prune] at [clock], entry [keep]'s snapshots kept, and never a full copy an open write still names as its
+     * source or backup: its start-up recovery may write it back. Nothing is pruned while the journal can't be read.
+     */
+    private fun prune(keep: Long? = null) {
+        val held = try {
+            journal.pending().flatMap { listOfNotNull(it.backup, it.source?.let { source -> File(source).name }) }.toSet()
+        } catch (e: IOException) {
+            log("tags: the journal could not be read (${e.javaClass.simpleName}), nothing pruned")
+            return
+        }
+        undo.prune(clock(), keep, held)
+    }
+
     /** The checks every batch starts with, then [body] on [io], one batch at a time. */
     private suspend fun batch(songs: List<SongTarget>, body: suspend () -> BatchResult): BatchResult {
         ready()
@@ -454,7 +468,7 @@ class SafeWriter(
                     log("tags: History could not be read (${e.javaClass.simpleName}), nothing written")
                     return@withContext BatchResult.HistoryUnreadable
                 }
-                undo.prune(clock())
+                prune()
                 val sizes = try {
                     // A song that is not there needs no room.
                     songs.map { attributesOf(File(it.path))?.size() ?: 0L }
