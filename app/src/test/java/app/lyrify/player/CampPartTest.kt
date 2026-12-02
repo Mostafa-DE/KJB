@@ -220,14 +220,15 @@ class CampPartTest {
         assertEquals("woken a moment late for it: made, held, playing at once", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 0), step(now = 9_920))
         // Woken past its start, not made yet: made held first, silent (Grok review), then let go at the live place below.
         assertEquals("woken late for it: made, held, at once", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 0), step(now = 10_050))
-        // Made and woken past its start (fx3 item 5, GPT P2): where the Camp is by the time it sounds, a seek's lead on, and plays.
-        assertEquals(CampStep(seekTo = 30_170), step(move.copy(made = true), now = 10_050))
+        // Made and woken past its start (fx3 item 5, GPT P2): where the Camp is by the time it sounds, a seek's lead and a
+        // start's on (the seek made ready, then sounding from its hold; council round 4, Grok, fx6 item 6), and plays.
+        assertEquals(CampStep(seekTo = 30_270), step(move.copy(made = true), now = 10_050))
         // Its song at its end before then (it pauses there, never going on into its next song): made at once.
         assertEquals(CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 1_900), step(now = 8_000, ended = true))
         val made = move.copy(made = true)
         assertEquals(CampStep(playing = false, held = true, wakeMs = 100), step(made, now = 9_800))
         assertEquals("a start's lead before its start: it plays", CampStep(), step(made, now = 9_900))
-        assertEquals("let go late (a long task on the main thread): at the live place first", CampStep(seekTo = 30_520), step(made, now = 10_400))
+        assertEquals("let go late (a long task on the main thread): at the live place first", CampStep(seekTo = 30_620), step(made, now = 10_400))
         assertEquals("a moment late plays on from where it is", CampStep(), step(made, now = 9_940))
         // Paused for everyone, the host's own Pause or away, before or after it was made: made now, as it is.
         assertEquals(CampStep(seekTo = 30_000), step(now = 8_000, goes = false))
@@ -239,7 +240,7 @@ class CampPartTest {
         assertEquals(CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 200), step(now = 9_650, lateMs = 50))
         assertEquals(CampStep(playing = false, held = true, wakeMs = 50), step(made, now = 9_800, lateMs = 50))
         assertEquals(CampStep(), step(made, now = 9_850, lateMs = 50))
-        assertEquals(CampStep(seekTo = 30_570), step(made, now = 10_400, lateMs = 50))
+        assertEquals(CampStep(seekTo = 30_670), step(made, now = 10_400, lateMs = 50))
     }
 
     @Test
@@ -315,6 +316,176 @@ class CampPartTest {
             assertEquals(PausedBy.USER, pausedBy(engine.pausedFor))
         } finally {
             engine.release()
+        }
+    }
+
+    /**
+     * KJB's engine with Crossfade off over real ExoPlayers ([GaplessEngine], as the service has them) in Robolectric, each
+     * song a WAV file of [seconds] of a tone (Media3 plays its PCM without a decoder), its coroutines on the main thread
+     * at once as CampFront runs them. Robolectric's AudioTrack counts each byte written as played, and a paused player
+     * writes a short file whole: its place moves only on the player's own thread's turns. [step] moves virtual time.
+     */
+    private class RealPlayer(seconds: Int = 3) {
+        private val wav = java.io.File.createTempFile("camp-tone", ".wav").apply {
+            deleteOnExit()
+            val frames = 44_100 * seconds
+            val bytes = java.nio.ByteBuffer.allocate(44 + frames * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            bytes.put("RIFF".toByteArray()).putInt(36 + frames * 4).put("WAVE".toByteArray())
+            bytes.put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(2).putInt(44_100).putInt(44_100 * 4).putShort(4).putShort(16)
+            bytes.put("data".toByteArray()).putInt(frames * 4)
+            repeat(frames) { i -> (kotlin.math.sin(2 * Math.PI * 440 * i / 44_100) * 8_000).toInt().toShort().let { bytes.putShort(it).putShort(it) } }
+            writeBytes(bytes.array())
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val slots = mutableListOf<GaplessEngine>()
+        val engine = CrossfadeEngine(
+            newSlot = {
+                GaplessEngine(org.robolectric.RuntimeEnvironment.getApplication(), { app.lyrify.settings.Settings() }, object : SongLevels {
+                    override fun albumInOrder(mediaId: String): Boolean = false
+                }) { item -> MediaItem.Builder().setMediaId("${item.uid}").setUri(android.net.Uri.fromFile(wav)).build() }.also { slots += it }
+            },
+            itemOf = { item -> MediaItem.Builder().setMediaId("${item.uid}").build() },
+            rules = object : FadeRules {
+                override fun mayFade(from: Long, to: Long): Boolean = false
+
+                override fun parametersOf(uid: Long): PlaybackParameters? = null
+
+                override fun placeOf(uid: Long, durationMs: Long): Long? = null
+            },
+            focusOf = { control -> FakeFocus().also { it.control = control } },
+            scope = scope,
+            clock = SystemClock::uptimeMillis,
+            later = { task -> scope.launch { task() } },
+        )
+
+        /** Each player's ExoPlayer, and its own thread. */
+        val exos get() = slots.map { slot -> GaplessEngine::class.java.getDeclaredField("player").apply { isAccessible = true }.get(slot) as androidx.media3.exoplayer.ExoPlayer }
+        private val loopers get() = exos.map { shadowOf(it.playbackLooper) }
+
+        /** [ms] of virtual time, 10 ms at a time: each player's thread, then the main thread. */
+        fun step(ms: Long) = repeat((ms / 10).toInt()) {
+            ShadowSystemClock.advanceBy(Duration.ofMillis(10))
+            loopers.forEach { it.idle() }
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+
+        /**
+         * Till the player playing is ready: Media3's loader reads the file in real time, and the player's own thread looks
+         * again every 10 ms of virtual time while it buffers, so both move.
+         */
+        fun ready() {
+            repeat(3_000) {
+                if (engine.playbackState == Player.STATE_READY) return
+                ShadowSystemClock.advanceBy(Duration.ofMillis(10))
+                loopers.forEach { it.idle() }
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            error("never ready: state ${engine.playbackState}, ${engine.error}")
+        }
+
+        fun release() {
+            scope.cancel()
+            engine.release()
+        }
+    }
+
+    @Test
+    fun `a held start's lead is its time from its release to its first sound, though a real ExoPlayer reads as playing inside the release (fx6 item 1)`() {
+        // Council round 4 (Opus + Fable): START was the time from the release to onPlayingChanged(true), which Media3 tells
+        // inside the Play on a ready player: 0, the lead shrinking toward 0 while the phone's audio starts later. Now it is
+        // the time to the first move of the player's place, which follows the audio played out (the audio sink's place).
+        val real = RealPlayer()
+        try {
+            val follower = CampFollower { SystemClock.elapsedRealtimeNanos() }
+            var inRelease = false
+            val told = mutableListOf<Boolean>()
+            real.engine.addListener(object : EngineListener {
+                override fun onPlayingChanged(playing: Boolean) {
+                    if (playing) {
+                        told += inRelease
+                        follower.ready()
+                    }
+                }
+            })
+            val core = PlayerCore(Unstored, real.scope, wall = SystemClock::uptimeMillis)
+            val hands = CampHands(real.engine, core, object : CampSide {
+                override suspend fun played() {}
+                override suspend fun paused() {}
+                override suspend fun stopped() {}
+                override suspend fun stepOut(why: StepOut): Boolean = true
+                override fun filling(on: Boolean) {}
+                override val files: CampFiles get() = error("no files")
+                override suspend fun decoded(hash: String, durationMs: Long) {}
+                override fun prepares(ms: Long) {}
+            }, follower, real.scope, { 0 }, {}, {}, {}) {}
+            // The host's move made, held silent for its start, and ready.
+            real.engine.load(listOf(Projected(1, tones(1).single())), 0, 0)
+            real.engine.campHold(true)
+            real.ready()
+            real.step(50)
+            assertTrue(real.engine.campHolding)
+            val at = real.engine.positionMs
+            val lead = follower.leadMs(CampSeek.START)
+            // Its start, as the host's turn lets it go (campHostStep's start: measured as a start, the hold let go).
+            follower.started()
+            inRelease = true
+            hands.apply(CampMoves(hold = false))
+            inRelease = false
+            assertEquals("Media3 told it playing inside the release itself", listOf(true), told)
+            assertEquals("its place had not moved then", at, real.engine.positionMs)
+            var heardAfter = 0L
+            while (real.engine.positionMs == at && heardAfter < 1_000) {
+                real.step(10)
+                heardAfter += 10
+            }
+            assertTrue("its place moved later: $heardAfter ms", heardAfter in 10..990)
+            real.step(50)
+            // A slower start is taken at once, a quicker one moves the lead a part of the way (council round 3); the loop's
+            // look at the place may come a look (10 ms) after Media3's news of it reached the main thread.
+            fun moved(ms: Long) = if (ms > lead) ms else app.lyrify.huddle.seekLead(lead, ms)
+            assertTrue("the start's lead moved by its time to its first sound, $heardAfter ms: ${follower.leadMs(CampSeek.START)}", follower.leadMs(CampSeek.START) in moved(heardAfter)..moved(heardAfter + 10))
+            assertTrue("moved at all (Grok review): ${follower.leadMs(CampSeek.START)}", follower.leadMs(CampSeek.START) != lead)
+        } finally {
+            real.release()
+        }
+    }
+
+    @Test
+    fun `a pause at a song's end let go once a real ExoPlayer read that song to its end makes the change no gapless one, let go before it is (fx6 item 4, P3-8)`() {
+        // Council round 4 (Fable P3-8): the run-on into the Camp's next song lets the pause at the end go. ExoPlayer reads a
+        // song's last samples ahead of playing them; with the pause on it marks the song's stream final then
+        // (ExoPlayerImplInternal.maybeUpdateReadingPeriod), and a stream final cannot be followed by the next song's: the
+        // audio renderer plays out, is disabled and enabled again (RendererHolder.replaceStreamsOrDisableRendererForTransition),
+        // a gap. Robolectric's AudioTrack takes a short song whole, so here the song's end is read as soon as it is ready.
+        for (lateRelease in listOf(true, false)) {
+            val real = RealPlayer()
+            try {
+                real.engine.setPauseAtEndOfItems(true)
+                if (!lateRelease) real.engine.setPauseAtEndOfItems(false)
+                real.engine.load(listOf(Projected(1, tones(2)[0]), Projected(2, tones(2)[1])), 0, 0)
+                var disabled = 0
+                real.exos.single().addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+                    override fun onAudioDisabled(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderCounters: androidx.media3.exoplayer.DecoderCounters) {
+                        disabled++
+                    }
+                })
+                val started = mutableListOf<Pair<Long, Boolean>>()
+                real.engine.addListener(object : EngineListener {
+                    override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
+                        started += uid to natural
+                    }
+                })
+                real.ready()
+                real.engine.setPlayWhenReady(true)
+                real.step(500)
+                if (lateRelease) real.engine.setPauseAtEndOfItems(false)
+                real.step(4_000)
+                assertEquals("late $lateRelease: the next song went on by itself", listOf(2L to true), started)
+                assertEquals("late $lateRelease: the audio renderer went off and on again between the songs", if (lateRelease) 1 else 0, disabled)
+            } finally {
+                real.release()
+            }
         }
     }
 
@@ -578,6 +749,9 @@ class CampPartTest {
         /** Each tick of [follow] the player was heard under full gain (a fade, a dip, a ramp): when (virtual ms) and the gain. */
         val quiet = mutableListOf<Pair<Long, Float>>()
 
+        /** Each tick of [follow] the player was heard: when (virtual ms) and its player's own volume (fx6 item 3). */
+        val volumes = mutableListOf<Pair<Long, Float>>()
+
         /**
          * The loop for [ms] as the service turns it: at each turn's wake, or at once when the player moved; each tick the
          * player is heard off its [view]'s timeline counts in [heardOffMs].
@@ -591,6 +765,7 @@ class CampPartTest {
                     run(TICK_MS)
                     val heard = engine.isPlaying && engine.campGain > 0f && song >= 0
                     if (heard) this.heard += clock() to song
+                    if (heard) volumes += clock() to slots.last { !it.released }.volume
                     if (heard && engine.campGain < 1f) quiet += clock() to engine.campGain
                     if (heard && view.state?.let { abs(positionMs - lateMs - timelineIn(song, it)) > SEEK_OVER_MS } == true) heardOffMs += TICK_MS
                 }
@@ -843,6 +1018,119 @@ class CampPartTest {
     }
 
     @Test
+    fun `a member running on into its next song pauses at its end again once a start ahead fades it out (fx6 item 4, P3-1)`() = runTest {
+        // Council round 4 (Fable P3-1): the run-on kept through a fade for the host's Next, so the player went on by itself
+        // into the song after it mid-fade, unheld, instead of waiting for the start.
+        val loop = Loop(this)
+        val state = loop.state(positionMs = 10_000, atMs = loop.clock())
+        loop.follow(loop.view(state), 48_800)
+        assertFalse("running on into its next song", loop.slot.pauseAtEnd)
+        val next = loop.state(song = 2, positionMs = 0, atMs = loop.clock(), seq = 2).copy(startMs = Loop.SERVER + loop.clock() + 1_500)
+        loop.turn(loop.view(next))
+        assertTrue("its fade out: no song starts by itself", loop.slot.pauseAtEnd)
+    }
+
+    @Test
+    fun `the user's Pause while a start holds the player at its song's end is the user's own, never the Camp's (fx6 item 4, P3-3)`() = runTest {
+        // Council round 4 (Fable P3-3): held from a song's end, the player is already paused there by itself, so the user's
+        // Pause makes no change of its own. Already so: the hold's own pause is told again as a request (Media3 tells a
+        // change of the reason alone, ExoPlayerImpl.updatePlaybackInfo), so the end's reason is gone before the Pause.
+        val loop = Loop(this, decoded = mapOf(0 to 57_000))
+        val view = loop.view(loop.state(positionMs = 10_000))
+        loop.follow(view, 47_500)
+        assertFalse("waiting at the song's end", loop.engine.isPlaying)
+        val next = loop.view(loop.state(song = 2, positionMs = 0, atMs = loop.clock(), seq = 2).copy(startMs = Loop.SERVER + loop.clock() + 1_000))
+        loop.follow(next, 300)
+        assertTrue("held for the start", loop.engine.campHolding)
+        assertEquals(PausedBy.USER, pausedBy(loop.engine.pausedFor))
+        loop.engine.setPlayWhenReady(false)
+        loop.follow(next, 200)
+        assertEquals(listOf("paused"), loop.asked)
+    }
+
+    @Test
+    fun `headphones out or another app's music while a start holds the player end the hold as a pause, never playing at the start (fx6 item 4, Opus P3)`() = runTest {
+        // Council round 4 (Opus P3): the player held paused hears its pause for the phone with no change of play, so the hold
+        // stood and played at the start, out of the speaker or over the other app.
+        for (unplug in listOf(true, false)) {
+            val loop = Loop(this)
+            val view = loop.view(loop.state(positionMs = 10_000))
+            loop.follow(view, 3_000)
+            val next = loop.view(loop.state(song = 2, positionMs = 0, atMs = loop.clock(), seq = 2).copy(startMs = Loop.SERVER + loop.clock() + 1_000))
+            loop.follow(next, 800)
+            assertTrue("held for the start", loop.engine.campHolding)
+            if (unplug) loop.slot.unplugged() else loop.slot.focusLost()
+            loop.follow(next, 100)
+            assertFalse(loop.engine.campHolding)
+            // Headphones out is the user's own Pause (cs1 item 2), the member stepped out by it; another app's music holds
+            // the player in the Camp.
+            assertEquals("unplugged $unplug", if (unplug) listOf("paused") else emptyList(), loop.asked)
+            loop.follow(if (unplug) loop.view(next.state!!, away = StepOut.PAUSED) else next, 2_000)
+            assertFalse("unplugged $unplug: silent after the start", loop.engine.isPlaying)
+        }
+    }
+
+    @Test
+    fun `a hold made inside one of the player's callbacks stands, though the player's last pause, long played on since, was for headphones out (fx6, Grok review)`() = runTest {
+        // Grok review (fx6 item 4, Opus P3): the player keeps the reason of its last pause through a Play, and a hold made in
+        // one of its callbacks is told after that callback's own change, which read that old reason as a new pause.
+        val loop = Loop(this)
+        loop.follow(loop.view(loop.state(positionMs = 10_000)), 2_000)
+        loop.slot.unplugged()
+        runCurrent()
+        loop.engine.setPlayWhenReady(true)
+        loop.run(200)
+        assertTrue(loop.engine.isPlaying)
+        loop.engine.addListener(object : EngineListener {
+            override fun onPlayingChanged(playing: Boolean) {
+                if (!playing && !loop.engine.campHolding) loop.engine.campHold(true)
+            }
+        })
+        loop.slot.hold(true)
+        runCurrent()
+        assertTrue("the hold stands", loop.engine.campHolding)
+        // Headphones out now, while it holds: that ends it.
+        loop.slot.unplugged()
+        runCurrent()
+        assertFalse(loop.engine.campHolding)
+    }
+
+    @Test
+    fun `a start let go before its player is ready and sought meanwhile is timed from its readiness to its first sound, never to the seek (fx6, Grok review)`() = runTest {
+        // Grok review (fx6 item 1): the first sound was the place moving from where it was at the release, so a seek while
+        // the player got ready read as its sound at once.
+        val loop = Loop(this)
+        loop.core.switch { it.play(listOf(loop.songs[1].ref), 0, ALBUM, loop.clock()) }
+        loop.engine.campHold(true)
+        runCurrent()
+        val lead = loop.follower.leadMs(CampSeek.START)
+        loop.follower.started()
+        loop.engine.campHold(false)
+        backgroundScope.campSound(loop.engine, loop.follower)
+        runCurrent()
+        loop.engine.seek(loop.engine.index, 30_000)
+        repeat(40) {
+            ShadowSystemClock.advanceBy(Duration.ofMillis(10))
+            loop.run(10)
+        }
+        assertTrue("timed to its sound, its audio ${Loop.RESUME_MS} ms after it plays: ${loop.follower.leadMs(CampSeek.START)}", loop.follower.leadMs(CampSeek.START) >= app.lyrify.huddle.seekLead(lead, Loop.RESUME_MS))
+    }
+
+    @Test
+    fun `the phone stays awake while a member waits at its song's end for the timeline (fx6 item 4, P3-7)`() = runTest {
+        // Council round 4 (Fable P3-7): paused at its end, the player lets its wake lock go, and a phone asleep then starts
+        // the next song late.
+        val loop = Loop(this, decoded = mapOf(0 to 57_000))
+        val view = loop.view(loop.state(positionMs = 10_000))
+        loop.follow(view, 47_500)
+        assertFalse(loop.engine.isPlaying)
+        assertEquals("awake while it waits", true, loop.awake.lastOrNull())
+        loop.follow(view, 4_000)
+        assertTrue(loop.engine.isPlaying)
+        assertEquals("let sleep once it plays", false, loop.awake.lastOrNull())
+    }
+
+    @Test
     fun `a Play while the member waits at a song's end for the timeline never starts the next song before it (cs1 item 19)`() = runTest {
         // Council round 2: the player paused at its song's end shows as paused, and a Play there went on to the next song
         // from its start at once, seconds before the Camp.
@@ -1038,6 +1326,23 @@ class CampPartTest {
         assertFalse(loop.engine.campHolding)
         assertEquals(1f, loop.engine.campGain)
         assertTrue("from its start: ${loop.positionMs} vs ${loop.clock() - start}", abs(loop.positionMs - (loop.clock() - start)) <= SEEK_OVER_MS)
+    }
+
+    @Test
+    fun `a song of another queue tapped on the host plays at full volume from its start, as on its members, no fade in left from the tap (fx6 item 3)`() = runTest {
+        // Council round 4 (GPT P2, Fable): the tap's change by hand fades the song tapped in on its own player; held, that
+        // fade stood still, so it ran at the start and the host came in over 300 ms while its members started at full gain.
+        val loop = Loop(this)
+        loop.engine.handFadeMs = 300
+        val host = loop.hosting()
+        val start = loop.clock() + 1_200
+        loop.startOf = { Loop.SERVER + start }
+        loop.core.switch { it.play(listOf(loop.songs[2].ref, loop.songs[3].ref), 0, ALBUM, loop.clock()) }
+        runCurrent()
+        loop.volumes.clear()
+        loop.follow(host, 3_000)
+        val first = loop.volumes.filter { it.first >= start - 150 }.take(5)
+        assertTrue("song 2 at full volume from its first notes: $first", first.isNotEmpty() && first.all { it.second == 1f })
     }
 
     @Test

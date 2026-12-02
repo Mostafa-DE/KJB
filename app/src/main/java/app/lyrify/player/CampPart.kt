@@ -144,6 +144,30 @@ fun CoroutineScope.campPrepare(engine: CrossfadeEngine, follower: CampFollower, 
 }
 
 /**
+ * A start's time from its hold let go ([CrossfadeEngine.campHold]) to its first sound, for its [CampSeek.START] lead
+ * ([CampFollower.sounded]): Media3 reads a ready player as playing inside the Play itself, its listeners told there, but
+ * its place moves only as its audio plays out (the audio sink's place), so till the first move of [engine]'s place,
+ * looked at every [DIP_LOOK_MS], at most [CampFollower.PREPARE_LOOK_MS]. A player not ready yet counts from when it is:
+ * the time before is its readiness, [CampSeek.PREPARE]'s (council round 4, fx6 item 1), and its place from then (a seek
+ * meanwhile is no sound; Grok review). None once it went to another song, paused or was held by the phone meanwhile.
+ */
+fun CoroutineScope.campSound(engine: CrossfadeEngine, follower: CampFollower): Job = launch {
+    val uid = engine.loaded.getOrNull(engine.index)
+    val stays = { engine.playWhenReady && engine.suppression == Player.PLAYBACK_SUPPRESSION_REASON_NONE && engine.loaded.getOrNull(engine.index) == uid }
+    var from = SystemClock.elapsedRealtime()
+    val heard = withTimeoutOrNull(CampFollower.PREPARE_LOOK_MS) {
+        while (stays() && engine.playbackState != Player.STATE_READY) {
+            delay(DIP_LOOK_MS)
+            from = SystemClock.elapsedRealtime()
+        }
+        val at = engine.positionMs
+        while (stays() && engine.positionMs == at) delay(DIP_LOOK_MS)
+        stays()
+    }
+    if (heard == true) follower.sounded(SystemClock.elapsedRealtime() - from)
+}
+
+/**
  * The host's own move waiting for its start (ss1): its [number] ([CampNow.move]), the song ([uid]) and place it goes to,
  * and whether its player went there yet ([made]: held, silent, till its start).
  */
@@ -158,7 +182,8 @@ data class HostMove(val number: Long, val uid: Long, val positionMs: Long, val m
  * first: made at once, held. Without the Camp's clock, or as the Camp no longer [goes] (paused for everyone, the host's
  * own Pause, the host away): made now as it is, not held. [CampStep.wakeMs], its next look at the latest. Made and looked
  * at over [SPEED_FROM_MS] past a start's lead before its start (a long task on the main thread over it): sought, still held,
- * where the Camp is by the time it sounds after a seek ([inSongLeadMs], [CampSeek.IN_SONG]) and played, so the host never
+ * where the Camp is by the time it sounds, the seek made ready ([inSongLeadMs], [CampSeek.IN_SONG]) and then heard from its
+ * hold ([startLeadMs]; council round 4, Grok, fx6 item 6), and played, so the host never
  * plays behind its members, its next state pulling them back (fx3 item 5, GPT P2); not made yet, it is made held first, so
  * the old song never comes back up (Grok review). Its output's "My speaker is late" ([lateMs]): each time that much
  * earlier, a seek let go late that much further on, so the host's speaker sounds its start with its members' (council
@@ -169,7 +194,7 @@ fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolea
     val go = startsAt - startLeadMs - lateMs - serverNow
     val ready = go - prepareLeadMs
     return when {
-        go < -SPEED_FROM_MS && move.made -> CampStep(seekTo = move.positionMs + serverNow - startsAt + inSongLeadMs + lateMs)
+        go < -SPEED_FROM_MS && move.made -> CampStep(seekTo = move.positionMs + serverNow - startsAt + inSongLeadMs + startLeadMs + lateMs)
         !move.made && ready > 0 && !ended -> CampStep(fadeOutMs = ready, wakeMs = ready)
         !move.made -> CampStep(seekTo = move.positionMs, playing = false, held = true, wakeMs = go.coerceAtLeast(0))
         go > 0 -> CampStep(playing = false, held = true, wakeMs = go)
@@ -569,7 +594,9 @@ class CampTurns(
         // Held for a start the player still reads as playing: no pause of the Camp's to tell apart from the user's.
         held = !step.playing && !step.held
         wasOnCamp = step.play != null || onCamp
-        runsOnFrom = if (step.play != null || step.seekTo != null || !step.playing) null else if (step.runsOn) now.uid else runsOnFrom
+        // A start ahead's fade out ends it too: no song goes on by itself while the Camp moves (council round 4, Fable P3-1,
+        // fx6 item 4).
+        runsOnFrom = if (step.play != null || step.seekTo != null || !step.playing || step.fadeOutMs != null) null else if (step.runsOn) now.uid else runsOnFrom
         return CampMoves(
             wakeMs = step.wakeMs?.let { minOf(CampFollower.STEP_MS, it) } ?: CampFollower.STEP_MS,
             calls = calls,
@@ -611,7 +638,8 @@ class CampTurns(
  * turn's moves [apply]d in their order, what they ask of the Camp going to [camp], each in [scope]; [crossfadeMs], how long
  * the Camp's song comes in over music that played on for it; the Camp's [speed] and whether the follower drives the
  * player ([following]) set; [end] once the Camp ends or the player stops. The phone kept [awake] while a start holds the
- * player: held, the player lets its own wake lock go, and a phone asleep would start late (fx3 item 7, Opus P3-4).
+ * player, or while it waits at a song's end for the timeline: paused, the player lets its own wake lock go, and a phone
+ * asleep would start late (fx3 item 7, Opus P3-4; council round 4, Fable P3-7, fx6 item 4).
  */
 internal class CampHands(
     private val engine: CrossfadeEngine,
@@ -628,9 +656,13 @@ internal class CampHands(
     /** A catch-up seek's dip, or the gain coming back up, under way ([campDip]). */
     private var dip: Job? = null
 
-    /** The fade out over a start's wait (ss1), and a held move's time to be ready being measured ([campPrepare]). */
+    /**
+     * The fade out over a start's wait (ss1), a held move's time to be ready being measured ([campPrepare]), and a start's
+     * time to its first sound ([campSound]).
+     */
     private var fade: Job? = null
     private var preparing: Job? = null
+    private var sounding: Job? = null
 
     /** The player now, as a turn reads it (a Pause noted while it waited at a song's end is taken). */
     fun now(): CampPlayerNow = CampPlayerNow(
@@ -654,6 +686,9 @@ internal class CampHands(
 
     /** A turn's [moves] done ([CampMoves], in its order): the player's playWhenReady after them. */
     fun apply(moves: CampMoves): Boolean {
+        val holding = engine.campHolding
+        // A start's first sound is no more to be timed once the player moves again.
+        if (moves.hold == true || moves.make != null || moves.step?.let { it.play != null || it.seekTo != null } == true) sounding?.cancel()
         moves.calls.forEach { call ->
             scope.launch {
                 when (call) {
@@ -734,10 +769,16 @@ internal class CampHands(
             }
         }
         engine.campWaits = moves.waits
+        // A start let go to play: its time to its first sound (council round 4, fx6 item 1).
+        if (holding && !engine.campHolding && engine.playWhenReady) {
+            sounding?.cancel()
+            sounding = scope.campSound(engine, follower)
+        }
         camp.filling(step?.filling == true)
         step?.done?.let(camp.files::played)
         following(moves.following)
-        awake(engine.campHolding)
+        // Awake too while it waits at a song's end for the timeline (council round 4, Fable P3-7, fx6 item 4).
+        awake(engine.campHolding || engine.campWaits)
         return engine.playWhenReady
     }
 
@@ -749,6 +790,7 @@ internal class CampHands(
         dip?.cancel()
         fade?.cancel()
         preparing?.cancel()
+        sounding?.cancel()
         engine.campWaits = false
         engine.campGain = 1f
         engine.setPauseAtEndOfItems(false)
