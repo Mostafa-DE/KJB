@@ -933,7 +933,7 @@ class CoversTags(
         return when (val result = write(jobs, changed, EditKind.COVERS_TAGS, match.release.title, progress)) {
             BatchResult.SessionsUnknown -> Applied.NoAccess
             BatchResult.NotEnoughSpace -> Applied.NotEnoughSpace
-            // An Undo's answer only: a write never gives it.
+            // Undo's list can't be read: nothing was written.
             BatchResult.HistoryUnreadable -> Applied.CoverFailed
             is BatchResult.Done -> settled(waiting, match.release, changes, parts, result, unknown.map { SongProblem(it.song.path, SongOutcome.COULD_NOT_CHANGE) })
         }

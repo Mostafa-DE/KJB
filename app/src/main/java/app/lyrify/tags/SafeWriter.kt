@@ -302,7 +302,7 @@ sealed interface BatchResult {
     /** Not enough free space for the backups, a second copy and a margin: nothing was written. */
     data object NotEnoughSpace : BatchResult
 
-    /** An Undo's answer: History and Undo's list can't be read now, so nothing was changed. Try again. */
+    /** History and Undo's list can't be read now, so nothing was changed (no song opened, no backup made). Try again. */
     data object HistoryUnreadable : BatchResult
 }
 
@@ -445,6 +445,14 @@ class SafeWriter(
                 if (busy.check(songs.first().path) == Busy.UNKNOWN) {
                     log("tags: media sessions can't be listed, nothing written")
                     return@withContext BatchResult.SessionsUnknown
+                }
+                // Undo's list read whole first, or nothing is written: each write's record goes into it, and a backup is
+                // let go only once the list tells it is no snapshot.
+                try {
+                    undo.whole()
+                } catch (e: IOException) {
+                    log("tags: History could not be read (${e.javaClass.simpleName}), nothing written")
+                    return@withContext BatchResult.HistoryUnreadable
                 }
                 undo.prune(clock())
                 val sizes = try {
