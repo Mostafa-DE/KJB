@@ -148,8 +148,11 @@ class PlayerViewTest {
                 compose.onNodeWithContentDescription(side).performClick()
                 compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
             }
+            // Each change seen by the player before the next: written from the test's thread with no wait, the two were
+            // taken in one recomposition, the first never seen, and the test passed on the old code (round 2, item 9).
             for (written in listOf(true, false)) {
                 settings = settings.copy(playerUi = settings.playerUi.copy(showLyrics = written))
+                compose.waitForIdle()
                 compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
             }
             compose.onNodeWithContentDescription(lyrics).assertExists()
