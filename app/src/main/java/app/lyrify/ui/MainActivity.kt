@@ -75,6 +75,9 @@ import app.lyrify.widget.Widgets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -302,11 +305,12 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
     // The AI add-on and its models, bound while KJB shows (on a phone the AI runs on only).
     val addon by remember(context) { if (NpuChips.supported() != null) Addon.views(context) else flowOf(null) }.collectAsStateWithLifecycle(initialValue = null)
     val install by remember(context) { AddonInstalls.installer(context).state }.collectAsStateWithLifecycle()
-    // KJB runs the add-on's download: whether it waits for Wi-Fi, or failed, is KJB's to say.
-    val downloadPhase by remember(context) { AddonDownloads.phase(context) }.collectAsStateWithLifecycle(initialValue = null)
+    // KJB runs the add-on's download: whether it waits for Wi-Fi, or failed, is KJB's to say. WorkManager starts on its
+    // first use (PW1), so it is first asked off the main thread, here and for the handover.
+    val downloadPhase by remember(context) { flow { emitAll(AddonDownloads.phase(context)) }.flowOn(Dispatchers.IO) }.collectAsStateWithLifecycle(initialValue = null)
     // A download the phone froze, which goes on at its next run (AD9's freeze watch).
     val downloadPaused by AddonDownloads.paused.collectAsStateWithLifecycle()
-    val handover by remember(context) { ModelHandover.state(context) }.collectAsStateWithLifecycle(initialValue = HandoverState.None)
+    val handover by remember(context) { flow { emitAll(ModelHandover.state(context)) }.flowOn(Dispatchers.IO) }.collectAsStateWithLifecycle(initialValue = HandoverState.None)
     val aiEnabled by remember(context) { AiLyrics.enabled(context) }.collectAsStateWithLifecycle()
     // The AI add-on left out of the phone's battery optimisation (AD9): offered with the asks, its row and hint on the AI tab.
     val exemptions = remember(context) { AddonExemptions.store(context) }
