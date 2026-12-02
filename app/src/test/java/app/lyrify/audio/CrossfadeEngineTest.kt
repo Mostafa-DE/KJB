@@ -111,6 +111,59 @@ class CrossfadeEngineTest {
     }
 
     @Test
+    fun `a live Camp's held start pauses the player silent yet reads as playing, a Play keeps it, a Pause ends it, and it plays when let go (ss1)`() = runTest {
+        // The owner (ss1): no "Paused" in the notification for the second a move waits for its start.
+        val rig = FadeRig(this, crossfadeSeconds = 0)
+        rig.engine.handFadeMs = SHORT_FADE_MS
+        rig.run(10_000)
+        val player = rig.made(0)
+        rig.engine.campHold(true)
+        rig.run(10)
+        assertFalse(player.playWhenReady)
+        assertFalse(rig.engine.isPlaying)
+        assertTrue("it reads as playing", rig.engine.playWhenReady)
+        // Its move made meanwhile: a plain move, no fade by hand, so the song going out never comes back at the start.
+        rig.engine.seek(1, 0)
+        assertEquals(listOf(player), rig.live)
+        assertEquals(1, rig.engine.index)
+        rig.engine.setPlayWhenReady(true)
+        rig.run(FakeSlot.BUFFER_MS + 50)
+        assertFalse("a Play while it holds plays nothing yet", player.playWhenReady)
+        rig.engine.campHold(false)
+        rig.run(FakeSlot.BUFFER_MS + 50)
+        assertTrue(rig.engine.isPlaying)
+        assertFalse(rig.engine.campHolding)
+        // A Pause while it holds is a real one: the hold ends, and letting it go plays nothing.
+        rig.engine.campHold(true)
+        rig.engine.setPlayWhenReady(false)
+        assertFalse(rig.engine.playWhenReady)
+        assertFalse(rig.engine.campHolding)
+        rig.engine.campHold(false)
+        rig.run(100)
+        assertFalse(player.playWhenReady)
+    }
+
+    @Test
+    fun `a live Camp's host takes each move of its own player before the engine moves, and the engine moves only when it does not (ss1)`() = runTest {
+        val rig = FadeRig(this, crossfadeSeconds = 0)
+        rig.engine.handFadeMs = SHORT_FADE_MS
+        rig.run(10_000)
+        val asked = mutableListOf<Pair<Long, Long>>()
+        var takes = true
+        rig.engine.campMoves = { uid, positionMs -> takes.also { asked += uid to positionMs } }
+        rig.engine.seek(2, 0)
+        rig.engine.seek(0, 42_000)
+        assertEquals(listOf(rig.uids[2] to 0L, rig.uids[0] to 42_000L), asked)
+        assertEquals("taken: the engine stays", 0, rig.engine.index)
+        assertEquals(listOf(rig.made(0)), rig.live)
+        assertTrue(rig.engine.positionMs < 42_000)
+        takes = false
+        rig.engine.seek(1, 0)
+        assertEquals(1, rig.engine.index)
+        rig.engine.campMoves = null
+    }
+
+    @Test
     fun `in a live Camp a Next by hand fades over 300 ms with Crossfade off, the song coming in taking the queue and the focus`() = runTest {
         val rig = FadeRig(this, crossfadeSeconds = 0)
         rig.engine.handFadeMs = SHORT_FADE_MS

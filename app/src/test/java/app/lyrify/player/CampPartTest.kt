@@ -29,12 +29,24 @@ import org.junit.Test
  */
 class CampPartTest {
     @Test
-    fun `the host's own move held plays a start's lead before the start its state names, and with no state after 2_5 s as it is (ss1)`() {
-        assertEquals("its state not come yet: it waits", null, campHeldWait(null, 1_000, 40, heldMs = 300))
-        assertEquals(560L, campHeldWait(1_600, 1_000, 40, heldMs = 300))
-        assertEquals("a start's lead before: now", 0L, campHeldWait(1_600, 1_560, 40, heldMs = 900))
-        assertEquals("the start gone by: now", 0L, campHeldWait(1_600, 1_700, 40, heldMs = 900))
-        assertEquals("no state in 2.5 s: as before 4.4", 0L, campHeldWait(null, 1_000, 40, heldMs = 2_500))
+    fun `the host's own move fades out what plays till its time to be ready, is made then, held, and plays a start's lead before its start (ss1)`() {
+        // The owner's option C (ss1): the host's player never moves at the tap, so the old song's tail never comes back.
+        val move = HostMove(1, uid = 7, positionMs = 30_000)
+        // Its start at 10 s on the Camp's clock; a start takes 100 ms to sound, a move 200 ms to be ready.
+        fun step(at: HostMove = move, now: Long, goes: Boolean = true, ended: Boolean = false) = campHostStep(at, 10_000, now, goes, ended, 100, 200)
+        assertEquals(CampStep(fadeOutMs = 1_700, wakeMs = 1_700), step(now = 8_000))
+        assertEquals("ready: made, silent and held", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 200), step(now = 9_700))
+        assertEquals("woken late for it: made, held, playing at once", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 0), step(now = 10_050))
+        // Its song at its end before then (it pauses there, never going on into its next song): made at once.
+        assertEquals(CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 1_900), step(now = 8_000, ended = true))
+        val made = move.copy(made = true)
+        assertEquals(CampStep(playing = false, held = true, wakeMs = 100), step(made, now = 9_800))
+        assertEquals("a start's lead before its start: it plays", CampStep(), step(made, now = 9_900))
+        assertEquals(CampStep(), step(made, now = 10_400))
+        // Paused for everyone, the host's own Pause or away, before or after it was made: made now, as it is.
+        assertEquals(CampStep(seekTo = 30_000), step(now = 8_000, goes = false))
+        assertEquals(CampStep(seekTo = 30_000), step(made, now = 9_800, goes = false))
+        assertEquals("no clock: at once, as before 4.4", CampStep(seekTo = 30_000), campHostStep(move, null, 8_000, true, false, 100, 200))
     }
 
     @Test

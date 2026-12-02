@@ -200,7 +200,9 @@ sealed interface Message {
      * new host has the queue (spec Amendments 1 and 2). Who controls, whether members add songs ([membersAdd]), the host
      * sends songs members lack ([autoSend]) and lets them keep those songs ([membersKeep]; else temporary copies, fx14), its
      * [members], and [ended] once it is over. To a member at [Messages.LYRICS_LEVEL], the [reactions] of the last moments
-     * (4.3), everyone's; to any other, none. Who can [join] (4.3, cm1; a KJB before passes over it).
+     * (4.3), everyone's; to any other, none. Who can [join] (4.3, cm1; a KJB before passes over it). A move of the host's
+     * (another song, a seek) starts on every phone at [startMs] on the server's clock (4.4, ss1): its [positionMs] is the
+     * place then, and [serverMs] is still when the state went; null for a state whose place is at [serverMs].
      */
     data class CampState(
         override val id: String,
@@ -224,6 +226,7 @@ sealed interface Message {
         val ended: Boolean = false,
         val join: CampJoin = CampJoin.INVITE,
         val reactions: List<CampReaction> = emptyList(),
+        val startMs: Long? = null,
     ) : Message
 
     /**
@@ -298,7 +301,7 @@ class NowCover(val jpeg: ByteArray) {
  * "h", "w", "f"), "y" who controls or the signal's type, "d" members add, "u" the host sends songs, "k" members keep them
  * (fx14), "m" members ("n" name, "e" state, "w" who, "o" getting the song, 4.3), "z" ended, "a" a control's action, "f" an
  * add's favourite (4.3), "n" how many of a pick's song come after it (4.3, pk1), "x" a state's or a member's reactions ("i" id, "e" emoji, "r" time, "w" who; 4.3, kind "react"
- * for a member's), "l" a HERE's lead (4.4, ss1); a 4.4 host's state whose "r" is ahead of now starts its move then (ss1).
+ * for a member's), "l" a HERE's lead (4.4, ss1), "st" when a state's move starts on every phone (4.4, ss1; "r" stays when it went).
  * A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e" expiry, "k" key, "w"
  * token, "c" the Camp; its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not
  * know is passed over.
@@ -328,7 +331,7 @@ object Messages {
 
     /**
      * A Camp's phones are all at this level (KJB 4.4, ss1): each song change and seek its host makes starts on every one of
-     * them at one time on the Camp's clock ([Message.CampState.serverMs] ahead of now). A host at it invites, lets in and
+     * them at one time on the Camp's clock ([Message.CampState.startMs]). A host at it invites, lets in and
      * keeps only friends at it; a phone at it joins only a host at it ([campJoins]). Below it a friend reads "Needs KJB 4.4".
      */
     const val CAMP_LEVEL: Int = 4
@@ -526,6 +529,7 @@ object Messages {
                     // Who can join as a newer KJB tells it: those its host invites, as far as this one knows.
                     join = CampJoin.entries.firstOrNull { it.name.lowercase() == camp.text(JOIN_KEY) } ?: CampJoin.INVITE,
                     reactions = reactionsOf(camp[REACTIONS_KEY]),
+                    startMs = camp.long(START_KEY),
                 )
             }
             // A member's reactions to its host (4.3): a kind 4.2 does not know, never sent to it.
@@ -712,6 +716,7 @@ object Messages {
                                 if (message.ended) put(ENDED_KEY, JsonPrimitive(true))
                                 if (message.join != CampJoin.INVITE) put(JOIN_KEY, JsonPrimitive(message.join.name.lowercase()))
                                 if (message.reactions.isNotEmpty()) put(REACTIONS_KEY, reactionsJson(message.reactions))
+                                message.startMs?.let { put(START_KEY, JsonPrimitive(it)) }
                             },
                         ),
                     )
@@ -884,6 +889,9 @@ object Messages {
     private const val CAMP_ID_KEY = "c"
     private const val SEQ_KEY = "o"
     private const val SERVER_MS_KEY = "r"
+
+    /** A Camp state's start (4.4, ss1): two letters, as every one letter is another key's somewhere. */
+    private const val START_KEY = "st"
     private const val STARTED_KEY = "r"
     private const val PLAYING_KEY = "b"
     private const val HASH_KEY = "h"

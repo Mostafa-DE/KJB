@@ -878,6 +878,18 @@ class CardsTest {
     }
 
     @Test
+    fun `a state's start goes as "st", "r" stays when it went, and a state without one reads as before (ss1)`() {
+        // Lead ruling (ss1): the start has its own key; "r" stays the send time, for a member's delivery and guess checks.
+        val moving = camp.copy(startMs = 1_700_000_001_400)
+        assertEquals(moving, Messages.decode(Messages.encode(moving)))
+        val json = Messages.encode(moving).decodeToString()
+        assertTrue(json.contains("\"st\":1700000001400"))
+        assertTrue(json.contains("\"r\":1700000000250"))
+        assertFalse("none for a state with no start", Messages.encode(camp).decodeToString().contains("\"st\""))
+        assertNull((Messages.decode(Messages.encode(camp)) as Message.CampState).startMs)
+    }
+
+    @Test
     fun `a member's here tells its lead as "l", a 4_4 host reads it, and a here without one reads as before (ss1)`() {
         val here = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.HERE, hash = "audio-mp3:" + "a1".repeat(32), leadMs = 420)
         assertEquals(here, Messages.decode(Messages.encode(here)))

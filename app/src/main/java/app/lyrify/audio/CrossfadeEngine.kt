@@ -420,7 +420,7 @@ class CrossfadeEngine(
     override val index: Int get() = held?.let { queue -> active.loaded.getOrNull(active.index)?.let(queue::placeOf) ?: -1 } ?: active.index
     override val positionMs: Long get() = active.positionMs
     override val items: List<MediaItem> get() = held?.items ?: active.items
-    override val playWhenReady: Boolean get() = if (on) wantPlay else active.playWhenReady
+    override val playWhenReady: Boolean get() = if (on) wantPlay else active.playWhenReady || campHolding
     override val playbackState: Int get() = active.playbackState
     override val isPlaying: Boolean get() = active.isPlaying
     override val isLoading: Boolean get() = active.isLoading
@@ -463,6 +463,28 @@ class CrossfadeEngine(
         pauseAtEnd = pause
         active.setPauseAtEndOfItems(pause)
     }
+
+    /**
+     * A live Camp's start held (ss1, player/CampPart.kt): the player waits for it paused, silent, as its move is put on, yet
+     * reads as playing to the session, so no "Paused" flashes for the second it waits. A Pause ends the hold (a real one
+     * then); a Play while it holds changes nothing: it plays at its start, as [campHold] false says. Crossfade is off in a
+     * live Camp: with it on, nothing is held.
+     */
+    var campHolding: Boolean = false
+        private set
+
+    fun campHold(hold: Boolean) {
+        if (on || hold == campHolding) return
+        campHolding = hold
+        active.setPlayWhenReady(!hold)
+    }
+
+    /**
+     * A live Camp's host takes each move of its own player to another song or place (ss1, player/CampPart.kt): asked with
+     * the song's uid and the place before the engine moves, true when it takes the move, which it makes itself at its
+     * start; false, the engine moves now.
+     */
+    var campMoves: ((uid: Long, positionMs: Long) -> Boolean)? = null
 
     /** A live Camp's own gain over both players (its dips, player/CampPart.kt), apart from the sleep timer's [volume]. */
     var campGain: Float = 1f
@@ -605,6 +627,7 @@ class CrossfadeEngine(
     }
 
     override fun seek(index: Int, positionMs: Long) {
+        if (index in loaded.indices && campMoves?.invoke(loaded[index], positionMs) == true) return
         if (!on && !fading) {
             // A live Camp, Crossfade off: a Next, a Previous or a song picked while the music plays fades as with it on.
             if (index != this.index && index in loaded.indices && active.isPlaying && !settling && fadesByHand) return swap(index, positionMs, handFade())
@@ -634,6 +657,10 @@ class CrossfadeEngine(
 
     override fun setPlayWhenReady(play: Boolean) {
         if (!on) {
+            if (campHolding) {
+                if (play) return
+                campHolding = false
+            }
             active.setPlayWhenReady(play)
             // Only right after crossfade was turned off in a fade: the song going out pauses too.
             tail?.setPlayWhenReady(play)
@@ -655,6 +682,7 @@ class CrossfadeEngine(
     }
 
     override fun stop() {
+        campHolding = false
         if (!on && !fading) return active.stop()
         letTailGo()
         dropStandby()
