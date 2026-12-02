@@ -71,6 +71,9 @@ class CampPartTest {
     fun `a live Camp's step wakes off the main thread and runs ahead of the UI work queued there, on time`() {
         // mt1 (ss1-spec 4): the follower's loop ran on Dispatchers.Main.immediate, so its wake and its seek waited behind
         // whatever an app switch or a recomposition had queued on the main thread.
+        // Whatever the test's setup left queued on the main thread goes first: each runOneTask below is the test's own (in2:
+        // run after another test of this class, a task left there took the third UI task's turn now and then).
+        shadowOf(Looper.getMainLooper()).idle()
         val wake = HandlerThread("camp-wake-test").apply { start() }
         val scope = CoroutineScope(SupervisorJob() + CampFront(Handler.createAsync(Looper.getMainLooper()), Handler(wake.looper)))
         val start = SystemClock.uptimeMillis()
@@ -313,6 +316,12 @@ class CampPartTest {
         private val hands: CampHands
         private val turns: CampTurns
 
+        /** The host's own move being made ([CampPart]'s `moving`): no move of the gate's. */
+        private var moving = false
+
+        /** The start (server ms) of the host's own move of each number ([gate]; Camp.startOf in the app). */
+        var startOf: (Long) -> Long? = { null }
+
         init {
             fun songOf(uid: Long): Song = core.book.value.queues.flatMap { it.items }.first { it.uid == uid }.song.let { ref -> songs.first { it.ref == ref } }
             engine = CrossfadeEngine(
@@ -393,7 +402,15 @@ class CampPartTest {
                 override fun prepares(ms: Long) {}
             }
             // The host's own move made as CampPart makes it (ss1).
-            val make = { move: HostMove -> engine.loaded.indexOf(move.uid).takeIf { it >= 0 }?.let { engine.seek(it, move.positionMs) } ?: Unit }
+            val make = { move: HostMove ->
+                moving = true
+                try {
+                    engine.loaded.indexOf(move.uid).takeIf { it >= 0 }?.let { engine.seek(it, move.positionMs) }
+                } finally {
+                    moving = false
+                }
+                Unit
+            }
             hands = CampHands(engine, core, side, follower, test.backgroundScope, { 0 }, make, {}, {})
             turns = CampTurns(follower, side.files, { _, _, _, _ -> null }, engine.playWhenReady)
             test.runCurrent()
@@ -419,9 +436,15 @@ class CampPartTest {
             copies = songs.associate { it.path to it.ref }, lookedUp = songs.mapTo(HashSet()) { it.path },
         )
 
+        /** The host's own moves taken for their start while its Camp plays [view] (ss1), as CampPart's gate takes them. */
+        fun gate(view: CampView) {
+            var number = 0L
+            engine.campMoves = { uid, positionMs -> !moving && turns.takes(view, uid, positionMs, engine.playWhenReady) { ++number } }
+        }
+
         /** One turn now, at "My speaker is late" [lateMs]; the next turn's wake (ms). */
         fun turn(view: CampView, lateMs: Long = 0): Long {
-            val moves = turns.turn(view, SERVER + clock(), lateMs, hands.now())
+            val moves = turns.turn(view, SERVER + clock(), lateMs, hands.now(), turns.hostMove?.let { startOf(it.number) })
             turns.applied(hands.apply(moves))
             test.runCurrent()
             return moves.wakeMs
@@ -437,6 +460,9 @@ class CampPartTest {
         var heardOffMs = 0L
             private set
 
+        /** Each tick of [follow] the player was heard (playing, the Camp's gain up): when (virtual ms) and the song. */
+        val heard = mutableListOf<Pair<Long, Int>>()
+
         /**
          * The loop for [ms] as the service turns it: at each turn's wake, or at once when the player moved; each tick the
          * player is heard off its [view]'s timeline counts in [heardOffMs].
@@ -449,6 +475,7 @@ class CampPartTest {
                 while (clock() < minOf(wake, until) && stirred == was) {
                     run(TICK_MS)
                     val heard = engine.isPlaying && engine.campGain > 0f && song >= 0
+                    if (heard) this.heard += clock() to song
                     if (heard && view.state?.let { abs(positionMs - lateMs - timelineIn(song, it)) > SEEK_OVER_MS } == true) heardOffMs += TICK_MS
                 }
             }
@@ -462,7 +489,12 @@ class CampPartTest {
         val slot: FakeSlot get() = slots.single { !it.released }
 
         /** Where the Camp's timeline is in song [n] now: [state]'s place played on, less the songs before. */
-        fun timelineIn(n: Int, state: Message.CampState): Long = state.positionMs + (clock() - (state.serverMs - SERVER)) - songs.subList(songs.indexOfFirst { it.path == state.hash }, n).sumOf { it.durationMs }
+        fun timelineIn(n: Int, state: Message.CampState): Long {
+            val at = songs.indexOfFirst { it.path == state.hash }
+            val place = state.positionMs + (clock() - (state.serverMs - SERVER))
+            // A song before the state's: the timeline is that far past it.
+            return if (n >= at) place - songs.subList(at, n).sumOf { it.durationMs } else place + songs.subList(n, at).sumOf { it.durationMs }
+        }
 
         companion object {
             const val SERVER: Long = 1_000_000
@@ -749,6 +781,55 @@ class CampPartTest {
 
     private suspend fun picked(songs: List<Song>, hashes: Map<String, String?>, hash: String, nth: Int, index: Int = 0, library: List<Song> = songs): Long? =
         CampPart.picked(queue(songs, index), { path -> library.firstOrNull { it.path == path } }, { hashes[it.title] }, hash, nth)
+
+    @Test
+    fun `a member's player fades out for a move's start, holds the new song silent, and starts it at the start, never heard before (in2, ss1 through the turn)`() = runTest {
+        // ss1's member side, merged into cs1's turn: the fade, the hold and the start are CampMoves the engine carries out.
+        val loop = Loop(this)
+        val state = loop.state(positionMs = 10_000)
+        loop.follow(loop.view(state), 5_000)
+        loop.assertInStep(0, state)
+        // The host's Next: song 1 from its start, 1.2 s ahead on the Camp's clock.
+        val tap = loop.clock()
+        val start = tap + 1_200
+        val next = loop.state(song = 1, positionMs = 0, atMs = tap, seq = 2).copy(startMs = Loop.SERVER + start)
+        loop.heard.clear()
+        loop.follow(loop.view(next), 3_000)
+        val first = loop.heard.firstOrNull { it.second == 1 }?.first
+        assertNotNull("song 1 heard", first)
+        assertTrue("song 1 first heard at its start: $first vs $start", first!! in start - 150..start + 100)
+        assertTrue("song 0 not heard once song 1 starts", loop.heard.none { (at, song) -> song == 0 && at >= start })
+        assertEquals(1, loop.song)
+        assertFalse(loop.engine.campHolding)
+        assertEquals(1f, loop.engine.campGain)
+        assertTrue("in step: ${loop.positionMs} vs ${loop.clock() - start}", abs(loop.positionMs - (loop.clock() - start)) <= SEEK_OVER_MS)
+    }
+
+    @Test
+    fun `a host's own Next waits for its start, the old song fades out, the new one is held silent and starts at the start (in2, ss1 through the turn)`() = runTest {
+        // ss1's host side, merged into cs1's turn: the gate takes the move, CampTurns decides it, CampHands makes it.
+        val loop = Loop(this)
+        loop.core.switch { it.play(loop.songs.map { song -> song.ref }, 0, PLAYLIST, loop.clock()) }
+        loop.engine.setPlayWhenReady(true)
+        val host = loop.host()
+        loop.gate(host)
+        loop.follow(host, 5_000)
+        val tap = loop.clock()
+        val start = tap + 1_200
+        loop.startOf = { Loop.SERVER + start }
+        loop.engine.seek(loop.engine.index + 1, 0)
+        assertEquals("the player stays at the tap", 0, loop.song)
+        loop.heard.clear()
+        loop.follow(host, 3_000)
+        val first = loop.heard.firstOrNull { it.second == 1 }?.first
+        assertNotNull("song 1 heard", first)
+        assertTrue("song 1 first heard at its start: $first vs $start", first!! in start - 150..start + 100)
+        assertTrue("song 0 not heard once song 1 starts", loop.heard.none { (at, song) -> song == 0 && at >= start })
+        assertEquals(1, loop.song)
+        assertFalse(loop.engine.campHolding)
+        assertEquals(1f, loop.engine.campGain)
+        assertTrue("from its start: ${loop.positionMs} vs ${loop.clock() - start}", abs(loop.positionMs - (loop.clock() - start)) <= SEEK_OVER_MS)
+    }
 
     @Test
     fun `a song queued twice plays the one the tap counted from the end, the songs before it passed over`() = runTest {
