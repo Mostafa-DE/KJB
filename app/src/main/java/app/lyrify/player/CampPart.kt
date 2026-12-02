@@ -286,7 +286,8 @@ enum class CampCall { PLAYED, PAUSED, STOPPED, STEP_OUT_OWN, STEP_OUT_HELD }
  * ([pausedFor]); a Pause that came while it waited at a song's end ([waitPause], cs1 item 19); held by the phone
  * ([suppressed]); playing, [buffering], its place, speed and decoded length, at its song's end by itself ([ended],
  * [campEnded]); the queue playing ([queue]), the uid of the song it is on ([uid]) and of the one it goes on to ([nextUid]);
- * the Camp's gain ([gain]) and whether a dip or a ramp of it is under way ([dipping]).
+ * the Camp's gain ([gain]) and whether a dip or a ramp of it is under way ([dipping]); held for a start ([holding],
+ * [CrossfadeEngine.campHolding]).
  */
 data class CampPlayerNow(
     val playWhenReady: Boolean,
@@ -304,6 +305,7 @@ data class CampPlayerNow(
     val nextUid: Long?,
     val gain: Float,
     val dipping: Boolean,
+    val holding: Boolean,
 )
 
 /**
@@ -361,6 +363,13 @@ class CampTurns(
 
     /** The Camp's queue played at the last turn: another one now is the user's own. */
     private var wasOnCamp = false
+
+    /**
+     * The song (uid) the player runs on from into the Camp's next, in step near its end ([CampStep.runsOn]): no pause at its
+     * end from then till it moved or went on, so a step as the timeline crosses, a moment either side, never sets the pause
+     * again while ExoPlayer reads the next song (a flush: a gap). Council round 3, fx2 item 4.
+     */
+    private var runsOnFrom: Long? = null
 
     /**
      * The follower drove the player at the last turn; and [hushed], the player waits paused where its Play brings it back
@@ -448,6 +457,7 @@ class CampTurns(
             // while its Rejoin is on its way.
             hushed = onCamp && if (wants) hushed && view.away == StepOut.PAUSED else ownPause || heldByPhone || view.away == StepOut.PAUSED
             held = false
+            runsOnFrom = null
             wasOnCamp = onCamp
             // A host's own song plays into its next by itself, but not past a move waiting for its start (ss1).
             val pauseAtEnd = hostMove != null
@@ -528,20 +538,23 @@ class CampTurns(
         val cancelDip = step.play != null || step.seekTo != null || !step.playing || follower.moved || at.suppressed
         // Held for a start (ss1): silent till it plays, the player paused under a face that still reads playing.
         val gain = if (at.suppressed || step.held) 0f else if (!step.playing) 1f else now.gain
-        // Placed and playing, the gain comes back up (after a hush, a start's fade out cut short, or a dip cut short by a song
-        // put on: as it comes in over its fade, never at once on the song going out), unless a dip brings it up itself or the
-        // music fades out for a start.
+        // Placed and playing, the gain comes back up (after a hush, a start's fade out cut short before its hold, or a dip cut
+        // short by a song put on: as it comes in over its fade, never at once on the song going out), unless a dip brings it
+        // up itself or the music fades out for a start. A start let go from its hold plays at full gain from its first note,
+        // as the host's does (council round 3, fx2 item 1).
         val dipping = now.dipping && !cancelDip || step.play == null && step.seekTo != null && step.dip
-        val rampUp = step.playing && step.fadeOutMs == null && !at.suppressed && !follower.placing && gain < 1f && !dipping
+        val rampUp = step.playing && step.fadeOutMs == null && !at.suppressed && !follower.placing && gain < 1f && !dipping && !now.holding
         // Held for a start the player still reads as playing: no pause of the Camp's to tell apart from the user's.
         held = !step.playing && !step.held
         wasOnCamp = step.play != null || onCamp
+        runsOnFrom = if (step.play != null || step.seekTo != null || !step.playing) null else if (step.runsOn) now.uid else runsOnFrom
         return CampMoves(
             wakeMs = step.wakeMs?.let { minOf(CampFollower.STEP_MS, it) } ?: CampFollower.STEP_MS,
             calls = calls,
-            // No song of the Camp's queue starts by itself while the Camp drives the player: the follower puts each one on.
-            // The member's own music playing on for a Camp song not here goes on as ever.
-            pauseAtEnd = onCamp,
+            // No song of the Camp's queue starts by itself while the Camp drives the player: the follower puts each one on,
+            // but for the Camp's next song in step, which it runs on into (council round 3, fx2 item 4). The member's own
+            // music playing on for a Camp song not here goes on as ever.
+            pauseAtEnd = onCamp && (runsOnFrom == null || runsOnFrom != now.uid),
             // The Camp's speed before any move: a song started inside the queue's change is the Camp's, never resumed at a
             // place of its own ([ExtrasDriver]), back from a step-out too.
             speed = Speed(step.speed),
@@ -614,6 +627,7 @@ internal class CampHands(
         nextUid = engine.loaded.getOrNull(engine.index + 1),
         gain = engine.campGain,
         dipping = dip?.isActive == true,
+        holding = engine.campHolding,
     )
 
     /** A turn's [moves] done ([CampMoves], in its order): the player's playWhenReady after them. */
@@ -640,6 +654,8 @@ internal class CampHands(
         } else if (moves.cancelFade) {
             fade?.cancel()
         }
+        // A pause goes before the gain comes back from a fade or a dip, never a moment heard at full gain (fx2 item 6).
+        if (moves.source != null && moves.step?.let { !it.held && campPlay(it, engine.playWhenReady, onQueueSong = false) == false } == true) engine.setPlayWhenReady(false)
         moves.gain?.let { engine.campGain = it }
         // Held before the host's own move is made (a plain move, no fade by hand), let go after it: a move let go late is
         // first heard at its place (fx3 item 5).
@@ -686,8 +702,9 @@ internal class CampHands(
             val onQueueSong = core.book.value.current?.current?.uid == engine.loaded.getOrNull(engine.index)
             when {
                 step.held -> Unit
-                // A start (ss1): at full gain, as the player plays.
+                // A start (ss1): at full gain, as the player plays, no ramp left running (fx2 item 1).
                 engine.campHolding && step.playing -> if (onQueueSong) {
+                    dip?.cancel()
                     engine.campGain = 1f
                     engine.campHold(false)
                 }

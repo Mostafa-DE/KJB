@@ -14,6 +14,7 @@ import app.lyrify.audio.FadeRig
 import app.lyrify.audio.FadeRules
 import app.lyrify.audio.FakeFocus
 import app.lyrify.audio.FakeSlot
+import app.lyrify.audio.MainFront
 import app.lyrify.audio.PLAYLIST
 import app.lyrify.audio.tones
 import app.lyrify.huddle.CampFetch
@@ -44,7 +45,9 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -369,7 +372,7 @@ class CampPartTest {
         init {
             fun songOf(uid: Long): Song = core.book.value.queues.flatMap { it.items }.first { it.uid == uid }.song.let { ref -> songs.first { it.ref == ref } }
             engine = CrossfadeEngine(
-                newSlot = { FakeSlot(slots.size, clock, { uid -> songOf(uid).let { song -> decoded[songs.indexOf(song)] ?: song.durationMs } }).also { slots += it } },
+                newSlot = { FakeSlot(slots.size, clock, { uid -> songOf(uid).let { song -> decoded[songs.indexOf(song)] ?: song.durationMs } }, resumeMs = RESUME_MS).also { slots += it } },
                 itemOf = { item -> MediaItem.Builder().setMediaId("${item.uid}").build() },
                 rules = object : FadeRules {
                     override fun mayFade(from: Long, to: Long): Boolean = false
@@ -455,7 +458,8 @@ class CampPartTest {
                 }
                 Unit
             }
-            hands = CampHands(engine, core, side, follower, test.backgroundScope, { 0 }, make, { awake += it }, {}, {})
+            // On the main thread as CampFront runs it (council round 3, fx2 7c): a ramp's first step as the turn asks for it.
+            hands = CampHands(engine, core, side, follower, test.backgroundScope + MainFront(StandardTestDispatcher(test.testScheduler)), { 0 }, make, { awake += it }, {}, {})
             turns = CampTurns(follower, side.files, { _, _, _, _ -> null }, engine.playWhenReady)
             test.runCurrent()
         }
@@ -510,6 +514,9 @@ class CampPartTest {
         /** Each tick of [follow] the player was heard (playing, the Camp's gain up): when (virtual ms) and the song. */
         val heard = mutableListOf<Pair<Long, Int>>()
 
+        /** Each tick of [follow] the player was heard under full gain (a fade, a dip, a ramp): when (virtual ms) and the gain. */
+        val quiet = mutableListOf<Pair<Long, Float>>()
+
         /**
          * The loop for [ms] as the service turns it: at each turn's wake, or at once when the player moved; each tick the
          * player is heard off its [view]'s timeline counts in [heardOffMs].
@@ -523,6 +530,7 @@ class CampPartTest {
                     run(TICK_MS)
                     val heard = engine.isPlaying && engine.campGain > 0f && song >= 0
                     if (heard) this.heard += clock() to song
+                    if (heard && engine.campGain < 1f) quiet += clock() to engine.campGain
                     if (heard && view.state?.let { abs(positionMs - lateMs - timelineIn(song, it)) > SEEK_OVER_MS } == true) heardOffMs += TICK_MS
                 }
             }
@@ -546,6 +554,9 @@ class CampPartTest {
         companion object {
             const val SERVER: Long = 1_000_000
             const val TICK_MS: Long = 10
+
+            /** A player's audio starts this long after it begins to play (an AudioTrack starting; council round 3, fx2 7b). */
+            const val RESUME_MS: Long = 40
             val CAMP = "c".repeat(22)
         }
     }
@@ -592,7 +603,7 @@ class CampPartTest {
             override fun ended() {}
         }
         val turns = CampTurns(CampFollower { 0 }, files, { _, _, _, _ -> null }, wanted = true)
-        val playing = CampPlayerNow(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST, false, false, true, false, 30_000, 1f, 60_000, false, queue, queue.items[0].uid, queue.items[1].uid, 1f, false)
+        val playing = CampPlayerNow(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST, false, false, true, false, 30_000, 1f, 60_000, false, queue, queue.items[0].uid, queue.items[1].uid, 1f, false, false)
         // Each turn also tells the Camp this phone's time from a move to its sound, and lets a start's fade go (ss1).
         val prepares = CampFollower { 0 }.let { it.leadMs(CampSeek.PREPARE) + it.leadMs(CampSeek.START) }
         val inStep = turns.turn(view, Loop.SERVER, 0, playing)
@@ -747,7 +758,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a member in step goes on to the Camp's next song gapless at its end, only played on, no load, no seek and no fade (cs1 item 16)`() = runTest {
+    fun `a member in step runs on into the Camp's next song gapless at its end, no pause there, no Play, no load, no seek and no fade (cs1 item 16, fx2 item 4)`() = runTest {
         for (lateMs in listOf(0L, 250L)) {
             val loop = Loop(this)
             val state = loop.state(positionMs = 10_000, atMs = loop.clock())
@@ -762,7 +773,8 @@ class CampPartTest {
             }
             loop.assertInStep(1, state, lateMs)
             val calls = loop.slot.calls.drop(before).filterNot { it.startsWith("apply") || it.startsWith("pauseAtEnd") }
-            assertEquals("late $lateMs: only played on", listOf("play true"), calls)
+            // Council round 3 (Opus P2-7): it paused at the end and was played again, the player's start a gap each time.
+            assertEquals("late $lateMs: it only runs on", emptyList<String>(), calls)
             assertFalse("no fade", faded)
             assertEquals(0L, loop.heardOffMs)
             assertEquals(emptyList<String>(), loop.asked)
@@ -850,6 +862,37 @@ class CampPartTest {
         assertFalse(loop.engine.campHolding)
         assertEquals(1f, loop.engine.campGain)
         assertTrue("in step: ${loop.positionMs} vs ${loop.clock() - start}", abs(loop.positionMs - (loop.clock() - start)) <= SEEK_OVER_MS)
+    }
+
+    @Test
+    fun `a member's start plays its first notes at full gain, as the host's do, no ramp up from the hold (council round 3, fx2 item 1)`() = runTest {
+        // Grok P1, Opus P3-3: the turn that let the hold go ramped the gain up from 0 over 250 ms, while the host started at 1.
+        val loop = Loop(this)
+        val state = loop.state(positionMs = 10_000)
+        loop.follow(loop.view(state), 5_000)
+        val tap = loop.clock()
+        val start = tap + 1_200
+        val next = loop.state(song = 1, positionMs = 0, atMs = tap, seq = 2).copy(startMs = Loop.SERVER + start)
+        loop.follow(loop.view(next), 3_000)
+        assertEquals(1, loop.song)
+        assertEquals("heard under full gain from its start", emptyList<Pair<Long, Float>>(), loop.quiet.filter { (at, _) -> at >= start - 150 })
+    }
+
+    @Test
+    fun `a Pause for everyone while a start's fade is down pauses the player first, then sets the gain back, never a moment at full gain (fx2 item 6)`() = runTest {
+        // Council round 3 (Grok P3): the turn set the gain back to 1 before the pause, a blip of the music at full gain.
+        val loop = Loop(this)
+        val state = loop.state(positionMs = 10_000)
+        loop.follow(loop.view(state), 5_000)
+        val tap = loop.clock()
+        val seek = loop.state(positionMs = 30_000, atMs = tap, seq = 2).copy(startMs = Loop.SERVER + tap + 2_000)
+        loop.follow(loop.view(seek), 600)
+        assertTrue("fading: ${loop.engine.campGain}", loop.engine.campGain < 0.9f)
+        loop.slot.calls.clear()
+        loop.turn(loop.view(loop.state(positionMs = 30_000, atMs = loop.clock(), playing = false, seq = 3)))
+        val calls = loop.slot.calls.filter { it == "play false" || it.startsWith("volume") }
+        assertEquals(listOf("play false", "volume 1.0"), calls)
+        assertFalse(loop.engine.playWhenReady)
     }
 
     @Test
