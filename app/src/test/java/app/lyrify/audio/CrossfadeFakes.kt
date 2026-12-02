@@ -309,10 +309,15 @@ class FakeSlot(
         playbackParameters = parameters
     }
 
+    /** As GaplessEngine: a pause still untold when the queue's end parks the player stays the queue's end once told (fx3 item 1). */
     override fun pauseAtQueueEnd() {
         if (playWhenReady) setPlayWhenReady(false)
+        parking = heardPlay
         pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
     }
+
+    private var heardPlay = false
+    private var parking = false
 
     override fun setPlayWhenReady(play: Boolean) = changing {
         calls += "play $play"
@@ -468,7 +473,9 @@ class FakeSlot(
         val why = reason
         if (play to why != was) {
             told {
-                if (!play) pausedFor = why
+                heardPlay = play
+                if (!play) pausedFor = if (parking) Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM else why
+                parking = false
                 atItemEnd = !play && why == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
             }
         }

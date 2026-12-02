@@ -2104,12 +2104,23 @@ class Camp(
         }
     }
 
-    /** An invite: listed for the Library card; this phone's own Camp handed on and back to it as a member's. */
+    /**
+     * An invite: listed for the Library card; this phone's own Camp handed on and back to it as a member's. Not by a member
+     * that took it over while this host played on, its states newer than the one the invite names ([Message.CampSignal.seq],
+     * fx3 item 9): this host keeps it, its next state, newer than that member's, sent at once, so the member listens again
+     * ([heard]) and one host stays.
+     */
     private suspend fun invited(friend: Friend, signal: Message.CampSignal) {
         val invite = CampInvite(signal.campId ?: return, friend.id, friend.shownName, signal.song ?: return, signal.startedAt ?: return, signal.join)
-        lock.withLock {
+        val keeps = lock.withLock {
             val v = _view.value
-            val demoted = v.phase == CampPhase.HOSTING && v.campId == invite.campId
+            val own = v.phase == CampPhase.HOSTING && v.campId == invite.campId
+            val behind = signal.seq?.takeIf { own && it <= (v.state?.seq ?: -1) }
+            if (behind != null) {
+                seq = maxOf(seq, behind)
+                return@withLock true
+            }
+            val demoted = own
             if (demoted) stop()
             _view.update {
                 it.copy(
@@ -2117,7 +2128,9 @@ class Camp(
                     phase = if (demoted || it.phase in IDLE) CampPhase.INVITED else it.phase,
                 )
             }
+            false
         }
+        if (keeps) changed(player = false)
     }
 
     private suspend fun ended(campId: String?) {
@@ -2511,7 +2524,8 @@ class Camp(
         val v = _view.value
         val state = v.state ?: return
         val song = state.song ?: told ?: return
-        oldHost?.let { host -> link.post(host, wake = true) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.INVITE, song = song, startedAt = startedAt) } }
+        // Its seq: a host that played on, its own newer, keeps its Camp (fx3 item 9).
+        oldHost?.let { host -> link.post(host, wake = true) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.INVITE, song = song, startedAt = startedAt, seq = state.seq) } }
         opening.forEach { friend -> link.post(friend, wake = true) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.INVITE, song = song, startedAt = startedAt, join = state.join) } }
     }
 

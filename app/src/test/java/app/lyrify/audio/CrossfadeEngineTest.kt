@@ -244,8 +244,8 @@ class CrossfadeEngineTest {
     fun `a pause made as a listener hears of a change reads paused at once, and the listeners hear of it only after that change, its reason last, as Media3 tells them`() = runTest {
         // Council round 3 (fx2 7a): Media3's ListenerSet holds a change made inside a listener's callback till every listener
         // heard the event, so a later listener still hears the seek before the pause, and the pause's own reason (the
-        // user's, as setPlayWhenReady gives it) is noted after the queue's end: it overwrites a reason set right after the
-        // call, as PlaybackService's park at the queue's end does (Opus P2-1).
+        // user's, as setPlayWhenReady gives it) is noted after the queue's end: it overwrote a reason set right after the
+        // call, as PlaybackService's park at the queue's end does (Opus P2-1); the engine keeps it the queue's end (fx3 item 1).
         val rig = FadeRig(this, crossfadeSeconds = 0)
         val read = mutableListOf<String>()
         rig.engine.addListener(object : EngineListener {
@@ -271,7 +271,7 @@ class CrossfadeEngineTest {
         rig.engine.setPlayWhenReady(true)
         rig.run(11_000)
         assertEquals("paused true", read.last())
-        assertEquals(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST, rig.engine.pausedFor)
+        assertEquals(Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM, rig.engine.pausedFor)
         // Not inside a callback, the reason set after the call stands.
         rig.engine.setPlayWhenReady(true)
         rig.engine.pauseAtQueueEnd()
