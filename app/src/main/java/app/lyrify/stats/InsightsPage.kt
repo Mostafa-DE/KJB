@@ -341,14 +341,15 @@ data class SentKept(val friend: String, val name: String, val song: Song, val pl
 
 /**
  * Camp (KJB 4.4, ci1; the Camp log, on this phone): the Camps you [hosted] and [joined] that started in the period, each
- * counted whole there, the time a friend was in them with you ([togetherMs]), the [friends] you camped with most (each row's plays the Camps
- * together, its time the time together), the reactions you [sent] and the [emojis] you sent most, the reactions you
- * [received], and the [songs] Camps played most with you in them.
+ * counted whole there, the time a friend was in them with you ([togetherMs]), how many friends were ([withFriends]), the
+ * [friends] you camped with most (each row's plays the Camps together, its time the time together), the reactions you
+ * [sent] and the [emojis] you sent most, the reactions you [received], and the [songs] Camps played most with you in them.
  */
 data class CampCard(
     val hosted: Int,
     val joined: Int,
     val togetherMs: Long,
+    val withFriends: Int,
     val friends: List<Top<FriendName>>,
     val sent: Int,
     val emojis: List<WordCount>,
@@ -356,8 +357,12 @@ data class CampCard(
     val songs: List<CampPlayed>,
 )
 
-/** A song Camps played [plays] times with you in them, as the Camp told it ([song]), and this library's copy of it when it has one ([inLibrary]: its cover). */
-data class CampPlayed(val song: CardSong, val plays: Int, val inLibrary: Song?)
+/**
+ * A song Camps played [plays] times with you in them, as the Camp told it ([song]), for [heardMs] in all (each play until
+ * the next song of its Camp or the Camp's end, never more than the song's length), and this library's copy of it when it
+ * has one ([inLibrary]: its cover).
+ */
+data class CampPlayed(val song: CardSong, val plays: Int, val heardMs: Long, val inLibrary: Song?)
 
 /**
  * Read along: the times you turned to lyrics in the period ([opened]), the song you read most ([most], [mostTimes]), and

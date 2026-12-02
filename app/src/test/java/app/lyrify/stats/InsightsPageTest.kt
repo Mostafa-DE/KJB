@@ -964,7 +964,7 @@ class InsightsPageTest {
             reactions("\uD83D\uDE02", 2, nov(9), from = "f-kit") + reactions("\u2764\uFE0F", 1, nov(9, "13:00"), from = null).map { it.copy(sent = false) },
         songs = listOf(inCamp(harbour, oct(20), "c0"), inCamp(harbour, oct(20, "13:00"), "c0")) + List(3) { inCamp(north, nov(1, "00:30") + it * MINUTE, "c0") } +
             List(3) { inCamp(harbour, nov(3) + it * MINUTE) } + List(2) { inCamp(copper, nov(10) + it * MINUTE, "c2") } +
-            List(2) { KeptCampSong("c2", nov(10, "14:00") + it, "h-night", nightSwim) } + inCamp(north, nov(12), "c3"),
+            List(2) { KeptCampSong("c2", nov(10, "13:00") + it * MINUTE, "h-night", nightSwim) } + inCamp(north, nov(12), "c3"),
     )
 
     @Test
@@ -975,6 +975,8 @@ class InsightsPageTest {
 
         assertEquals(2 to 2, card.hosted to card.joined)
         assertEquals(3 * HOUR + 30 * MINUTE, card.togetherMs)
+        // Every listed friend camped with, past ones too, past the three shown: Kit, Wren, Rook and Ouzel.
+        assertEquals(4, card.withFriends)
         // By the time together, three at most: Ouzel's 20 minutes are fourth, and the friend no longer listed is left out.
         assertEquals(listOf(Top(kit, 1, 2 * HOUR, null), Top(wren, 2, 90 * MINUTE, null), Top(rook, 1, 30 * MINUTE, null)), card.friends)
         // Ties in the picker's order: love before fire, laugh before wow before clap.
@@ -983,8 +985,12 @@ class InsightsPageTest {
             card.emojis,
         )
         assertEquals(12 to 3, card.sent to card.received)
-        // A song not in the library is named as the Camp told it, without a cover.
-        assertEquals(listOf(CampPlayed(inCamp(harbour, 0).song, 3, harbour), CampPlayed(inCamp(copper, 0).song, 2, copper), CampPlayed(nightSwim, 2, null)), card.songs)
+        // A song not in the library is named as the Camp told it, without a cover. Each play's time is until the next song
+        // of its Camp or the Camp's end, never more than the song's length (3:20 here): Paper Harbour's 1 + 1 min and 3:20.
+        assertEquals(
+            listOf(CampPlayed(inCamp(harbour, 0).song, 3, 320_000, harbour), CampPlayed(inCamp(copper, 0).song, 2, 260_000, copper), CampPlayed(nightSwim, 2, 260_000, null)),
+            card.songs,
+        )
     }
 
     @Test

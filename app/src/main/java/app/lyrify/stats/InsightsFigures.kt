@@ -316,37 +316,46 @@ internal class PageWork(
 
     /**
      * Camp (KJB 4.4, ci1), from the Camps started in the period, each counted whole in the period it started (its time,
-     * reactions and songs after the period's end too): the Camps hosted and joined, the time a friend was in them with you, the [CAMP_FRIENDS_SHOWN] friends you camped with most by that time (past friends too; one no longer listed
-     * left out), the reactions you sent with the [CAMP_EMOJIS_SHOWN] emojis sent most (ties in the picker's order, one no
-     * phone offers any more after them), those
-     * you got, and the [CAMP_SONGS_SHOWN] songs Camps played most (by title and artist), each with the library's copy as
-     * Suggestions find a friend's song ([friendSong]); one left out of Insights is never named.
+     * reactions and songs after the period's end too): the Camps hosted and joined, the time a friend was in them with
+     * you and how many friends were, the [CAMP_FRIENDS_SHOWN] friends you camped with most by that time (past friends too;
+     * one no longer listed left out), the reactions you sent with the [CAMP_EMOJIS_SHOWN] emojis sent most (ties in the
+     * picker's order, one no phone offers any more after them), those you got, and the [CAMP_SONGS_SHOWN] songs Camps
+     * played most (by title and artist) with their time, each with the library's copy as Suggestions find a friend's song
+     * ([friendSong]); one left out of Insights is never named.
      */
     private fun campOf(library: Library): CampCard? {
         val visits = sources.camps.visits.filter { period.bounds == null || it.startedAt in period.bounds }
         if (visits.isEmpty()) return null
         val names = sources.friends.associateBy { it.id }
-        val started = visits.mapTo(HashSet()) { it.campId }
-        val reactions = sources.camps.reactions.filter { it.campId in started }
+        // Each Camp's end here (its last look while it goes on): its reactions and songs go with it.
+        val ends = visits.associate { it.campId to (it.endedAt ?: it.lastSeen) }
+        val reactions = sources.camps.reactions.filter { it.campId in ends }
         val sent = reactions.filter { it.sent }
+        val together = visits.flatMap { it.friends.entries }.groupBy({ it.key }, { it.value })
+            .mapNotNull { (friend, times) -> names[friend]?.let { Top(it, times.size, times.sum(), null) } }
         val byName = library.songs.filter { !it.isPodcast }.groupBy { nameKey(it.title, it.artist) }
-        val played = sources.camps.songs.filter { it.campId in started }
-            .map { kept -> CampPlayed(kept.song, 1, friendSong(byName, kept.song.title, kept.song.artist, kept.song.durationMs.takeIf { it > 0 })) }
+        // A play lasts until the next song of its Camp or the Camp's end, never more than the song.
+        val played = sources.camps.songs.filter { it.campId in ends }.groupBy { it.campId }.flatMap { (camp, songs) ->
+            val inOrder = songs.sortedBy { it.at }
+            inOrder.mapIndexed { i, kept ->
+                val until = inOrder.getOrNull(i + 1)?.at ?: ends.getValue(camp)
+                val length = kept.song.durationMs.takeIf { it > 0 }
+                CampPlayed(kept.song, 1, (until - kept.at).coerceIn(0, length ?: Long.MAX_VALUE), friendSong(byName, kept.song.title, kept.song.artist, length))
+            }
+        }
         return CampCard(
             hosted = visits.count { it.hosted },
             joined = visits.count { !it.hosted },
             togetherMs = visits.sumOf { it.togetherMs },
-            friends = visits.flatMap { it.friends.entries }.groupBy({ it.key }, { it.value })
-                .mapNotNull { (friend, times) -> names[friend]?.let { Top(it, times.size, times.sum(), null) } }
-                .sortedWith(compareByDescending<Top<FriendName>> { it.heardMs }.thenBy { it.item.name })
-                .take(CAMP_FRIENDS_SHOWN),
+            withFriends = together.size,
+            friends = together.sortedWith(compareByDescending<Top<FriendName>> { it.heardMs }.thenBy { it.item.name }).take(CAMP_FRIENDS_SHOWN),
             sent = sent.size,
             emojis = sent.groupingBy { it.emoji }.eachCount().map { (emoji, times) -> WordCount(emoji, times) }
                 .sortedWith(compareByDescending<WordCount> { it.times }.thenBy { Messages.CAMP_REACTIONS.indexOf(it.word).takeIf { at -> at >= 0 } ?: Int.MAX_VALUE })
                 .take(CAMP_EMOJIS_SHOWN),
             received = reactions.size - sent.size,
             songs = leftIn(played, data.leftOut, library) { it.inLibrary?.ref }.groupBy { nameKey(it.song.title, it.song.artist) }.values
-                .map { plays -> plays.first().copy(plays = plays.size) }
+                .map { plays -> plays.first().copy(plays = plays.size, heardMs = plays.sumOf { it.heardMs }) }
                 .sortedWith(compareByDescending<CampPlayed> { it.plays }.thenBy { it.song.title })
                 .take(CAMP_SONGS_SHOWN),
         )
