@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +56,7 @@ import coil3.compose.AsyncImagePreviewHandler
 import coil3.compose.LocalAsyncImagePreviewHandler
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
+import java.time.Duration
 import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -244,6 +246,43 @@ class PlayerViewTest {
         bar.performTouchInput { click(Offset(width * 0.25f, middle.toFloat())) }
         compose.waitForIdle()
         assertEquals(25_000.0, sought.toDouble(), 100.0)
+    }
+
+    @Test
+    fun whileItPlaysTheProgressKnobGlidesBetweenTheHalfSecondsAndPausedItStaysStill() {
+        // Council u2, round 2 (P3-1): the fill and the knob moved on a half-second clock, a jump of several dp each time
+        // on a short clip. Here a 2 s clip, 100 ms on: a twentieth of the bar, short of the half-second tick.
+        load()
+        val clip = PlayerGraph.connection(compose.activity).ui.value!!.copy(positionMs = 0, at = SystemClock.elapsedRealtime(), durationMs = 2_000, playing = true)
+        var ui by mutableStateOf(clip)
+        var highlight = Color.Unspecified
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Shell {
+                highlight = LocalBrandColors.current.highlight
+                Column(Modifier.fillMaxWidth().testTag(BAR)) { ProgressBar(ui, onSeek = {}) }
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        // Where the bar's highlight ends, in px: the knob's right edge.
+        fun knob(): Int {
+            val shot = compose.onNodeWithTag(BAR).captureToImage().asAndroidBitmap()
+            val middle = with(compose.density) { (TOUCH / 2).roundToPx() }
+            return (0 until shot.width).last { x -> Color(shot.getPixel(x, middle)).let { abs(it.red - highlight.red) + abs(it.green - highlight.green) + abs(it.blue - highlight.blue) < 0.05f } }
+        }
+        fun later() {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+            repeat(6) { compose.mainClock.advanceTimeByFrame() }
+        }
+        val first = knob()
+        later()
+        val moved = knob()
+        assertTrue("from $first to $moved", moved - first > 20)
+        ui = ui.copy(playing = false, positionMs = ui.positionAt(SystemClock.elapsedRealtime()), at = SystemClock.elapsedRealtime())
+        compose.mainClock.advanceTimeByFrame()
+        val paused = knob()
+        later()
+        assertEquals(paused, knob())
     }
 
     @Test

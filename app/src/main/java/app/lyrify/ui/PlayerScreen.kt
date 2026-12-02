@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.ui.graphics.TransformOrigin
@@ -648,16 +649,20 @@ internal fun rememberClock(running: Boolean, everyMs: Long = 250): Long = rememb
 
 /**
  * [rememberClock] as a state, for a reader that draws or derives: read in a draw lambda, a tick redraws without
- * recomposing; read in a derivedStateOf, only a change of what it derives recomposes.
+ * recomposing; read in a derivedStateOf, only a change of what it derives recomposes. [EVERY_FRAME] ticks on each frame,
+ * for a reader that draws something moving smoothly.
  */
 @Composable
-internal fun rememberClockState(running: Boolean, everyMs: Long = 250): State<Long> = produceState(SystemClock.elapsedRealtime(), running) {
+internal fun rememberClockState(running: Boolean, everyMs: Long = 250): State<Long> = produceState(SystemClock.elapsedRealtime(), running, everyMs) {
     value = SystemClock.elapsedRealtime()
     while (running) {
-        delay(everyMs)
+        if (everyMs == EVERY_FRAME) withFrameMillis {} else delay(everyMs)
         value = SystemClock.elapsedRealtime()
     }
 }
+
+/** [rememberClockState]'s tick on every frame the screen draws. */
+internal const val EVERY_FRAME = 0L
 
 // The player
 

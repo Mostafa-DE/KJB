@@ -88,11 +88,14 @@ import kotlinx.coroutines.launch
 /**
  * The progress bar: a 6 dp track in a 48 dp touch area, a tap or a sideways drag seeks (on release), and the times under
  * it. A mostly vertical drag on it is the player's ([detectSidewaysDrag]). The fill and the knob read the clock as they
- * are drawn and placed; only the second shown (the time, and what TalkBack hears) recomposes it, once a second (u2fix).
+ * are drawn and placed, every frame while it plays; only the second shown (the time, and what TalkBack hears) recomposes
+ * it, once a second (u2fix).
  */
 @Composable
 internal fun ProgressBar(ui: PlayerUi, onSeek: (Long) -> Unit, marks: @Composable () -> Unit = {}) {
-    val now = rememberClockState(ui.playing, everyMs = 500)
+    // On every frame the fill and the knob glide (they read it as they are drawn and placed; nothing recomposes for it),
+    // with reduced motion they step twice a second; paused, the clock stops and so do they (council u2, round 2).
+    val now = rememberClockState(ui.playing, everyMs = if (LocalReducedMotion.current) 500 else EVERY_FRAME)
     val position by remember(ui) { derivedStateOf { ui.positionAt(now.value) / 1_000 * 1_000 } }
     val duration = ui.durationMs
     var dragging by remember { mutableStateOf<Float?>(null) }
