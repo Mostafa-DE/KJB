@@ -184,14 +184,16 @@ internal class CampTurns(
      */
     fun turn(view: CampView, serverNow: Long?, lateMs: Long): Long {
         val wants = engine.playWhenReady
+        // A Pause while the player waited at a song's end, paused already (a headset's): the user's own (cs1 item 19).
+        val waitPause = engine.takeWaitPause()
         // The user's own Pause, or another queue chosen while following the Camp (Play just for me): the Camp hears it, and
         // this turn leaves the player as the user left it. A pause the player made itself at a song's end is the Camp's;
         // one for another app's sound holds the player till Play.
-        val by = if (wants != wanted && !wants && !held) pausedBy(engine.pausedFor) else null
+        val by = if (waitPause) PausedBy.USER else if (wants != wanted && !wants && !held) pausedBy(engine.pausedFor) else null
         // Another app's sound pausing a player off the timeline (a host's own queue) is its Pause too: away, the Camp plays
         // on, and its Play brings it back at the Camp's place, never at the old one (cs1 item 15).
         val ownPause = by == PausedBy.USER || by == PausedBy.PHONE && !view.follows
-        if (wants != wanted) {
+        if (wants != wanted || waitPause) {
             // A queue played to its end off the Camp's timeline (a host's own): stopped, no Pause (cs1 item 12).
             if (wants) scope.launch { camp.played() } else if (ownPause) scope.launch { camp.paused() } else if (by == PausedBy.CAMP && !view.follows) scope.launch { camp.stopped() }
             wanted = wants
@@ -272,7 +274,11 @@ internal class CampTurns(
             if (step.play == null) {
                 core.book.value.let { book -> book.current?.takeIf { it.from(source) && book.campNext(it.id, step.next) != null } }?.let { ours -> core.change { book -> book.campNext(ours.id, step.next) ?: book } }
             }
+            // Waiting at a song's end for the timeline, the player takes no Play but this loop's: one now would start the next
+            // song before the timeline (cs1 item 19).
+            engine.campWaits = false
             campPlay(step, engine.playWhenReady, onQueueSong = core.book.value.current?.current?.uid == engine.loaded.getOrNull(engine.index))?.let(engine::setPlayWhenReady)
+            engine.campWaits = !step.playing && step.wakeMs != null
             // Paused, a dip cut short is back to full, silent.
             if (!step.playing && !at.suppressed) engine.campGain = 1f
             wanted = engine.playWhenReady
@@ -283,6 +289,7 @@ internal class CampTurns(
             following(true)
         } else {
             followed = false
+            engine.campWaits = false
             engine.setPauseAtEndOfItems(false)
             dip?.cancel()
             // Paused where its Play brings it back into the Camp's timeline: silent from now, and still after that Play
@@ -302,6 +309,7 @@ internal class CampTurns(
     /** The Camp over, or the player stopping (mid-dip, too): the player as it plays outside a Camp. */
     fun end() {
         dip?.cancel()
+        engine.campWaits = false
         engine.campGain = 1f
         engine.setPauseAtEndOfItems(false)
     }

@@ -473,6 +473,17 @@ class CrossfadeEngine(
         active.setPauseAtEndOfItems(pause)
     }
 
+    /**
+     * A live Camp's follower waits at a song's end for the timeline (player/CampPart.kt; cs1 item 19): a Play now would
+     * start the next song before the timeline gets there, so it waits too; a Pause now is the user's own ([takeWaitPause]).
+     */
+    var campWaits: Boolean = false
+
+    /** A Pause came while [campWaits] held the player (the user's own): true once, then false till another. */
+    fun takeWaitPause(): Boolean = waitPaused.also { waitPaused = false }
+
+    private var waitPaused = false
+
     /** A live Camp's own gain over both players (its dips, player/CampPart.kt), apart from the sleep timer's [volume]. */
     var campGain: Float = 1f
         set(value) {
@@ -647,6 +658,10 @@ class CrossfadeEngine(
     }
 
     override fun setPlayWhenReady(play: Boolean) {
+        if (campWaits) {
+            if (!play) waitPaused = true
+            return
+        }
         if (!on) {
             active.setPlayWhenReady(play)
             // Only right after crossfade was turned off in a fade: the song going out pauses too.
