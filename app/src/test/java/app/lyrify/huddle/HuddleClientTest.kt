@@ -301,7 +301,7 @@ class HuddleClientTest {
 
     @Test
     fun `acks, deletes and drops send what the API asks`() = runTest {
-        val huddle = client(Answer(200, """{"deleted":2}"""), Answer(200, """{"deleted":1}"""), Answer(200, """{"deleted":4}"""), Answer(500))
+        val huddle = client(Answer(200, """{"deleted":2}"""), Answer(200, """{"deleted":1}"""), Answer(200, """{"deleted":4}"""), Answer(500), Answer(400))
         assertTrue(huddle.ack(mapOf(box to 17L)))
         val ack = (opened[0].json()["acks"] as JsonArray).single() as JsonObject
         assertEquals(box, ack.string("mailbox"))
@@ -309,10 +309,12 @@ class HuddleClientTest {
         assertEquals("https://$host/api/v1/messages/ack", opened[0].url.toString())
         assertTrue(huddle.deleteInvite("o".repeat(43)))
         assertEquals("https://$host/api/v1/invites/delete", opened[1].url.toString())
-        assertTrue(huddle.dropBoxes(listOf(box, other)))
+        assertEquals(PostAnswer.POSTED, huddle.dropBoxes(listOf(box, other)))
         assertEquals(listOf(box, other), (opened[2].json()["mailboxes"] as JsonArray).map { (it as JsonPrimitive).content })
         assertEquals("https://$host/api/v1/mailboxes/delete", opened[2].url.toString())
-        assertFalse(huddle.dropBoxes(listOf(box)))
+        assertEquals(PostAnswer.NO_ANSWER, huddle.dropBoxes(listOf(box)))
+        // Council c2 round 2 (Claude): a drop the server will never take was asked again at every sync.
+        assertEquals("the server's no, for good", PostAnswer.REFUSED, huddle.dropBoxes(listOf(box)))
     }
 
     @Test
@@ -320,7 +322,7 @@ class HuddleClientTest {
         val huddle = client()
         assertEquals(emptyMap<String, List<Posted>>(), huddle.inbox(emptyList()))
         assertTrue(huddle.ack(emptyMap()))
-        assertTrue(huddle.dropBoxes(emptyList()))
+        assertEquals(PostAnswer.POSTED, huddle.dropBoxes(emptyList()))
         assertTrue(opened.isEmpty())
     }
 
