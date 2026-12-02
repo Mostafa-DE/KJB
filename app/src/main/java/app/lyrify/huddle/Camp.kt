@@ -753,10 +753,11 @@ interface CampFiles {
  *   An open Camp (cm1, [CampJoin]) invites every friend at level 2 with a wake-up instead: Free to join lets any of them
  *   in, Ask to join lists each one asking ([CampView.knocks]) for the host's Let in ([letIn]) while their KJB waits.
  *   Its state goes to each member at every change ([changed], coalesced [COALESCE_MS]) and every [HEARTBEAT_MS]: the
- *   host's own queue while it follows it, else the timeline moved on ([rebased]).
+ *   host's own queue while it follows it, else the timeline moved on ([rebased]). The newest one that got no answer goes to
+ *   that member again soon ([RESEND_MS], rt1).
  * - A member joins ([join]): a JOIN, 16 clock samples [SAMPLE_GAP_MS] apart (then rounds of 3, further apart as the
- *   clock holds steady, [sampleClock]), and [CampPhase.LISTENING] once a state and the clock are here; nothing in
- *   [JOIN_WAIT_MS] goes back to the invite.
+ *   clock holds steady, [sampleClock]), and [CampPhase.LISTENING] once a state and the clock are here; the JOIN goes again
+ *   while no state came (rt1), and nothing in [JOIN_WAIT_MS] goes back to the invite.
  * - Every Pause is personal ([paused]): the member steps out, the host is away; Play rejoins live ([played]). "Pause for
  *   everyone" ([pauseForEveryone]) stops the timeline at its place and "Resume for everyone" starts it there.
  * - A member hearing no state for [WAITING_MS] shows "Waiting"; after [HAND_OVER_MS] the longest present member hosts
@@ -852,7 +853,17 @@ class Camp(
 
     /** How long this join waits for its state: longer for an Ask to join Camp's host to let it in (cm1), as its invite was. */
     private var joinWait = JOIN_WAIT_MS
+
+    /** How many times this join asked its host again, having heard no state (rt1). */
+    private var joinsAgain = 0
     private var lastSent = 0L
+
+    /**
+     * A host's newest state on its way again to each member it got no answer to ([sendState], rt1), and each member's room
+     * for those: [RESENDS], one more each [RESEND_ROOM_MS].
+     */
+    private val resends = HashMap<String, Job>()
+    private val resendRoom = HashMap<String, Tokens>()
     private var startedAt = 0L
 
     /**
@@ -1111,6 +1122,7 @@ class Camp(
             clock.clear()
             joinedAt = nowMs()
             joinWait = if (invite.join == CampJoin.ASK) ASK_JOIN_MS else JOIN_WAIT_MS
+            joinsAgain = 0
             lastHeard = joinedAt
             startedAt = invite.startedAt
             _view.update { it.copy(phase = CampPhase.JOINING, campId = campId, hostId = invite.hostId, hostName = invite.hostName, state = null, away = null, waiting = false, asking = null, copies = emptyMap(), duplicates = emptyMap(), lookedUp = emptySet(), ownQueue = false, keep = null) }
@@ -2114,13 +2126,37 @@ class Camp(
                 Triple(state, joined.map { it.friendId }, riding)
             }
         }
-        // Reactions only to a member at level 3: a 4.2 phone gets the same state without them.
-        val gone = coroutineScope {
-            to.map { friend ->
-                async { friend.takeIf { link.post(friend) { id, at -> state.copy(id = id, at = at, reactions = reactions.takeIf { (levels[friend] ?: 0) >= Messages.LYRICS_LEVEL }.orEmpty()) } == null } }
-            }.mapNotNull { it.await() }
+        // Reactions only to a member at level 3: a 4.2 phone gets the same state without them. Each member's is made once,
+        // so one that got no answer goes again as it was, its timeline's anchor and all (rt1).
+        val made = to.associateWith { friend -> { id: String, at: Long -> state.copy(id = id, at = at, reactions = reactions.takeIf { (levels[friend] ?: 0) >= Messages.LYRICS_LEVEL }.orEmpty()) } }
+        val answers = coroutineScope { made.map { (friend, make) -> async { friend to link.post(friend, make = make) } }.map { it.await() } }
+        lock.withLock {
+            joined = joined.filterNot { member -> answers.any { (friend, answer) -> friend == member.friendId && answer == null } }
+            // A state that got no answer may never have reached the server (one that did is kept there for the member till a
+            // newer one): it goes again [RESEND_MS] on while it is the newest. A newer one takes its place; the member's leave
+            // or the Camp's end ([stop]) stops it. Never one refused: it would be again.
+            if (_view.value.state?.seq == state.seq) answers.forEach { (friend, answer) ->
+                resends.remove(friend)?.cancel()
+                if (answer == PostAnswer.NO_ANSWER) resends[friend] = scope.launch {
+                    for (wait in RESEND_MS) {
+                        delay(wait)
+                        val go = lock.withLock {
+                            _view.value.let { it.phase == CampPhase.HOSTING && it.state?.seq == state.seq } && joined.any { it.friendId == friend } &&
+                                resendRoom.getOrPut(friend) { Tokens(RESENDS, RESEND_ROOM_MS) }.take(nowMs())
+                        }
+                        if (!go) return@launch
+                        when (link.post(friend, make = made.getValue(friend))) {
+                            null -> {
+                                lock.withLock { joined = joined.filterNot { it.friendId == friend } }
+                                return@launch
+                            }
+                            PostAnswer.NO_ANSWER -> Unit
+                            else -> return@launch
+                        }
+                    }
+                }
+            }
         }
-        if (gone.isNotEmpty()) lock.withLock { joined = joined.filterNot { it.friendId in gone } }
     }
 
     /** Where the host's song is now: its place when read ([CampNow.readMs]), played on since, as its songs' hashes took a while. */
@@ -2166,6 +2202,7 @@ class Camp(
         var members = false
         var here: Message.CampSignal? = null
         var rejoin: Message.CampSignal? = null
+        var joinAgain: Message.CampSignal? = null
         var hostId: String? = null
         // The song this member gets now (the Camp's, not here yet), read before the lock: its files are looked through.
         val seen = _view.value
@@ -2188,11 +2225,21 @@ class Camp(
                     // As the last state went: its song's members getting it, the quiet ones away.
                     members = v.state?.let { state -> listed(state.hash, now) != state.members } == true
                 }
-                CampPhase.JOINING -> if (now - joinedAt >= joinWait) {
-                    stop()
-                    _view.update { it.copy(phase = if (it.invites.any { invite -> invite.campId == it.campId }) CampPhase.INVITED else CampPhase.NONE) }
-                    _said.tryEmit(CampSaid.CouldNotReach(v.hostName.orEmpty()))
-                    log("camp: join heard nothing")
+                CampPhase.JOINING -> when {
+                    now - joinedAt >= joinWait -> {
+                        stop()
+                        _view.update { it.copy(phase = if (it.invites.any { invite -> invite.campId == it.campId }) CampPhase.INVITED else CampPhase.NONE) }
+                        _said.tryEmit(CampSaid.CouldNotReach(v.hostName.orEmpty()))
+                        log("camp: join heard nothing")
+                    }
+                    // No state yet (the JOIN, or the state answering it, got lost): the JOIN goes again each [JOIN_AGAIN_MS]
+                    // inside the same wait (rt1). An Ask to join waits for the host's Let in, its ask timed from the first.
+                    v.state == null && joinWait == JOIN_WAIT_MS && now - joinedAt >= (joinsAgain + 1) * JOIN_AGAIN_MS -> {
+                        joinsAgain++
+                        hostId = v.hostId
+                        joinAgain = Message.CampSignal("", 0, v.campId, CampSignalType.JOIN)
+                        log("camp: join asked again")
+                    }
                 }
                 CampPhase.LISTENING, CampPhase.STEPPED_OUT -> {
                     // Only to a host on 4.3: a KJB before cannot open a HERE and would hold back what this phone sends after it.
@@ -2235,7 +2282,7 @@ class Camp(
                 _said.tryEmit(CampSaid.EndedEmpty)
             }
         }
-        listOfNotNull(here, rejoin).forEach { signal -> link.post(hostId!!) { id, at -> signal.copy(id = id, at = at) } }
+        listOfNotNull(here, rejoin, joinAgain).forEach { signal -> link.post(hostId!!) { id, at -> signal.copy(id = id, at = at) } }
         // The End sends the last state; a heartbeat, or the members' list gone out of date (no change of the host's, so a
         // player waiting for its song's data sends the timeline), lists the members as they are now.
         if ((beat || members) && !empty) sendState()
@@ -2316,6 +2363,8 @@ class Camp(
         live = null
         reacting?.cancel()
         reacting = null
+        resends.values.forEach { it.cancel() }
+        resends.clear()
     }
 
     /** A new Camp's start. Under [lock]. */
@@ -2343,6 +2392,7 @@ class Camp(
         riding = emptyList()
         senders.clear()
         reactionIds.clear()
+        resendRoom.clear()
     }
 
     private fun nowMs(): Long = ticks() / 1_000_000
@@ -2373,8 +2423,19 @@ class Camp(
         /** A member asking to skip shows the host this long. */
         const val ASK_MS: Long = 10_000
 
-        /** A join without a state in this time goes back to its invite. */
+        /** A join without a state in this time goes back to its invite; it asks again this often meanwhile (rt1). */
         const val JOIN_WAIT_MS: Long = 15_000
+        private const val JOIN_AGAIN_MS: Long = 5_000
+
+        /**
+         * A host's state that got no answer goes to that member again after each of these waits (rt1). Those to one member
+         * have a room of [RESENDS], one more each [RESEND_ROOM_MS]: 126 an hour at most, with the heartbeats (240) and the
+         * reactions' states (500 at most) 866, leaving the changes room under the server's 1,200 Camp states an hour into a
+         * member's mailbox.
+         */
+        private val RESEND_MS = longArrayOf(500, 1_000, 2_000)
+        private const val RESENDS = 6
+        private const val RESEND_ROOM_MS: Long = 30_000
 
         /** A join asking an Ask to join Camp's host waits this long for Let in (cm1); the host's ask goes this much before. */
         const val ASK_JOIN_MS: Long = 60_000
