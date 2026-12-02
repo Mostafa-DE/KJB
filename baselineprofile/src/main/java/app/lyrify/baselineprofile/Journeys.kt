@@ -1,6 +1,5 @@
 package app.lyrify.baselineprofile
 
-import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
@@ -16,6 +15,7 @@ import androidx.test.uiautomator.onElementOrNull
 import androidx.test.uiautomator.onElements
 import androidx.test.uiautomator.scrollToElementOrNull
 import androidx.test.uiautomator.textAsString
+import dalvik.system.PathClassLoader
 
 /*
  * KJB's main journeys, shared by the Baseline Profile generator and the benchmarks. They find their way by the words on
@@ -254,12 +254,13 @@ private fun MacrobenchmarkScope.allowAllFiles() {
 /**
  * Whether the installed app under test lists and changes only Music/KJB test/: its own BuildConfig.TEST_FOLDER_ONLY
  * (data/SharedWrites.kt), read from its APK (benchmarkRelease keeps it through R8, app/benchmark-rules.pro). False when
- * it cannot be read.
+ * it cannot be read. The APK is read through a class loader of its own, never createPackageContext's: that makes this
+ * process depend on the app, so Android kills it with the app at Macrobenchmark's next force-stop (phone run 2026-12-02,
+ * "Killing app.lyrify.baselineprofile: stop app.lyrify.bench").
  */
 private fun MacrobenchmarkScope.fenced(): Boolean = try {
-    val app = InstrumentationRegistry.getInstrumentation().context
-        .createPackageContext(packageName, Context.CONTEXT_INCLUDE_CODE or Context.CONTEXT_IGNORE_SECURITY)
-    app.classLoader.loadClass(APP_BUILD_CONFIG).getField("TEST_FOLDER_ONLY").getBoolean(null)
+    val apk = InstrumentationRegistry.getInstrumentation().context.packageManager.getApplicationInfo(packageName, 0).sourceDir
+    PathClassLoader(apk, ClassLoader.getSystemClassLoader()).loadClass(APP_BUILD_CONFIG).getField("TEST_FOLDER_ONLY").getBoolean(null)
 } catch (e: PackageManager.NameNotFoundException) {
     false.also { Log.w(TAG, "write fence unknown: ${e.javaClass.simpleName}") }
 } catch (e: ReflectiveOperationException) {
@@ -272,7 +273,12 @@ private fun MacrobenchmarkScope.fenced(): Boolean = try {
 private fun MacrobenchmarkScope.passFirstRun() {
     repeat(FIRST_RUN.size) {
         if (find(timeoutMs = 0) { label(LIBRARY) } != null) return
-        find(timeoutMs = 10_000) { FIRST_RUN.any { label(it) } }?.click() ?: return skipped("no way on from a first-run screen")
+        val way = find(timeoutMs = 10_000) { FIRST_RUN.any { label(it) } } ?: return skipped("no way on from a first-run screen")
+        val words = FIRST_RUN.first { it == way.text || it == way.contentDescription }
+        way.click()
+        // The screen slides out after the tap with its words still on it: tapped again then, they are gone before the
+        // tap lands (StaleObjectException, phone run 2026-12-02). The next screen's way on is looked for once they go.
+        device.wait(Until.gone(By.text(words)), 5_000)
         device.waitForIdle()
     }
     find(timeoutMs = 10_000) { label(LIBRARY) }
