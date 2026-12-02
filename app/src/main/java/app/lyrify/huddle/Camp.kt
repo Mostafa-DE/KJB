@@ -946,6 +946,12 @@ interface CampPlayer {
      */
     fun playNext(songs: List<SongRef>, play: Boolean)
 
+    /**
+     * The number of the host's own move waiting for its start now ([CampNow.move]; null for none): a read of [playing] made
+     * before another move was taken is out of date (council round 4, GPT P1).
+     */
+    fun waitingMove(): Long?
+
     /** The host's player moves [ahead] songs on in its queue, to [positionMs]: back with its Camp after its own Pause. */
     fun jump(ahead: Int, positionMs: Long)
 

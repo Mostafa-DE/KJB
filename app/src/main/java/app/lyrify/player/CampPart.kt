@@ -162,7 +162,7 @@ data class HostMove(val number: Long, val uid: Long, val positionMs: Long, val m
  * plays behind its members, its next state pulling them back (fx3 item 5, GPT P2); not made yet, it is made held first, so
  * the old song never comes back up (Grok review).
  */
-fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolean, ended: Boolean, startLeadMs: Long, prepareLeadMs: Long, inSongLeadMs: Long): CampStep {
+fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolean, ended: Boolean, startLeadMs: Long, prepareLeadMs: Long, inSongLeadMs: Long, lateMs: Long): CampStep {
     if (startsAt == null || serverNow == null || !goes) return CampStep(seekTo = move.positionMs)
     val go = startsAt - startLeadMs - serverNow
     val ready = go - prepareLeadMs
@@ -185,6 +185,11 @@ fun campResume(engine: CrossfadeEngine, turns: CampTurns, view: CampView, number
     val uid = engine.loaded.getOrNull(engine.index)?.takeIf { view.state?.startMs != null } ?: return
     if (turns.takes(view, uid, engine.positionMs, playWhenReady = true, left = false, number)) engine.campHold(true)
 }
+
+/**
+ * Where the host's own queue goes back with its Camp after its own Pause ([CampPart.jump]): the Camp's place [positionMs].
+ */
+fun campRejoinMs(follower: CampFollower, ahead: Int, positionMs: Long, lateMs: Long): Long = positionMs
 
 /** A dip looks this often whether the player plays again after its seek. */
 private const val DIP_LOOK_MS: Long = 10
@@ -472,7 +477,7 @@ class CampTurns(
             }
             hostMove?.let { move ->
                 val goes = view.phase == CampPhase.HOSTING && view.ownQueue && view.away == null && view.state?.playing == true && (wants || now.ended)
-                val step = campHostStep(move, hostStartMs, serverNow, goes, now.ended, follower.leadMs(CampSeek.START), follower.leadMs(CampSeek.PREPARE), follower.leadMs(CampSeek.IN_SONG))
+                val step = campHostStep(move, hostStartMs, serverNow, goes, now.ended, follower.leadMs(CampSeek.START), follower.leadMs(CampSeek.PREPARE), follower.leadMs(CampSeek.IN_SONG), lateMs)
                 when {
                     step.fadeOutMs != null -> fadeOutMs = step.fadeOutMs
                     // Made now: silent and held for its start, its time to be ready measured; or as it is, or at the live place.
@@ -942,7 +947,7 @@ class CampPart : ServicePart, CampPlayer {
             val waiting = turns?.hostMove
             val at = waiting?.let { pending -> queue.items.indexOfFirst { it.uid == pending.uid }.takeIf { it >= 0 } } ?: queue.index
             val item = queue.items.getOrNull(at) ?: return@withContext null
-            if (playsAsBook(queue, lib, item.uid)) return@withContext null
+            val song = campMusic(queue, lib, item.uid) ?: return@withContext null
             val engine = service.playbackEngine
             val positionMs = when {
                 waiting?.uid == item.uid -> waiting.positionMs
@@ -955,13 +960,15 @@ class CampPart : ServicePart, CampPlayer {
             held = engine.suppression != Player.PLAYBACK_SUPPRESSION_REASON_NONE
             if (engine.loaded.getOrNull(engine.index) == item.uid) decodedMs = engine.durationMs
             val next = queue.items.drop(at + 1).mapNotNull { lib.song(it.song.path) }.filter(::music).take(Messages.CAMP_NEXT_MAX)
-            Triple(lib.song(item.song.path)?.takeIf(::music) ?: return@withContext null, next, positionMs to engine.playWhenReady)
+            Triple(song, next, positionMs to engine.playWhenReady)
         } ?: return null
         val hash = hashOf(song) ?: return null
         // This phone's favourites among them: the hearts in the Camp queue.
         val favourites = LibraryGraph.favourites(service).songs.first().mapTo(HashSet()) { it.path }
         return CampNow(campCard(song, decodedMs), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it, favourite = s.path in favourites) } }, readMs, buffering, song.path in favourites, move, held)
     }
+
+    override fun waitingMove(): Long? = _waiting.value?.number
 
     override suspend fun copy(song: CardSong, hash: String): CampCopy? {
         val lib = ready() ?: return null
@@ -1050,6 +1057,14 @@ class CampPart : ServicePart, CampPlayer {
 
     companion object {
         private fun music(song: Song): Boolean = !song.isAudiobook && !song.isPodcast
+
+        /**
+         * The library's song of [queue]'s item [uid] when it is the Camp's: music in [lib], not a book's part
+         * ([playsAsBook]); null for anything else (a podcast, an audiobook, an opened file, a song gone). What a host's state
+         * names ([playing]), and the only move of the host's own its Camp takes (council round 4, P1).
+         */
+        internal fun campMusic(queue: Queue, lib: Library, uid: Long): Song? =
+            queue.items.firstOrNull { it.uid == uid }?.takeUnless { playsAsBook(queue, lib, uid) }?.let { lib.song(it.song.path) }?.takeIf(::music)
 
         /**
          * The uid of [queue]'s next song of [hash] with [nth] more of it after it (pk1), among its next songs as the Camp's
