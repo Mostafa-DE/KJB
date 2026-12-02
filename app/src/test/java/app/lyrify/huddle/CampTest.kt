@@ -352,6 +352,8 @@ class CampTest {
         val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
         // The host's Next: the lantern from its start, a second ahead on the Camp's clock; this phone still plays the ferry.
         fun step(at: CampAt) = follower.step(state(positionMs = 0, startMs = SERVER + 1_000), SERVER + now, 0, at, copies::get) { _, _ -> null }
+        // A phone that timed its loads: 120 ms to be ready (untimed, it gives one 600; council round 5, Opus F1).
+        follower.prepared(120)
         val start = follower.leadMs(CampSeek.START)
         val prepare = follower.leadMs(CampSeek.PREPARE)
         val fade = 1_000 - start - prepare
