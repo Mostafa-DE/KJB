@@ -519,6 +519,7 @@ class CampSimTest {
                     if (!play || engine.playWhenReady) return@launch
                     val first = songs.firstOrNull { tuneAt(it.path) != null } ?: return@launch
                     core.switch { book -> book.current?.let { queue -> queue.items.indexOfFirst { it.song.path == first.path }.takeIf { it >= 0 }?.let { book.jump(queue.id, it, now) } } }
+                    turns?.let { campResume(engine, it, camp.view.value) { ++moveCount } }
                     userPlay()
                 }
             }
