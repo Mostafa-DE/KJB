@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -42,6 +43,7 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
@@ -348,6 +350,30 @@ class PlayerViewTest {
         compose.setContent { Shell { ProgressBar(clip, onTop = true, onSeek = {}) } }
         compose.waitForIdle()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_position)).assertExists()
+    }
+
+    @Test
+    fun theHalfSecondClocksStopWakingTheAppOnceItIsStoppedAndGoOnWhenItComesBack() {
+        // Council u2, round 3 (P3-2): the 250 ms and 500 ms clocks waited on `delay`, which the frame clock's pause when
+        // the app stops does not reach, so with the screen off and a song playing they still woke the app 2 to 4 times a
+        // second.
+        var clock: State<Long>? = null
+        compose.mainClock.autoAdvance = false
+        compose.setContent { clock = rememberClockState(true) }
+        compose.mainClock.advanceTimeByFrame()
+        fun later(ms: Long) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+            compose.mainClock.advanceTimeBy(ms)
+            compose.mainClock.advanceTimeByFrame()
+        }
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        later(300)
+        val stopped = clock!!.value
+        later(1_000)
+        assertEquals(stopped, clock!!.value)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        later(300)
+        assertTrue("${clock!!.value - stopped} ms on", clock!!.value > stopped)
     }
 
     @Test

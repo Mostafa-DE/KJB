@@ -140,8 +140,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.huddle.CampAction
@@ -654,12 +657,20 @@ internal fun rememberClock(running: Boolean, everyMs: Long = 250): Long = rememb
  * for a reader that draws something moving smoothly.
  */
 @Composable
-internal fun rememberClockState(running: Boolean, everyMs: Long = 250): State<Long> = produceState(SystemClock.elapsedRealtime(), running, everyMs) {
-    value = SystemClock.elapsedRealtime()
-    while (running) {
-        // A frame wait that never ends while it plays: a Compose or Espresso test lets it go, so the screen can settle.
-        if (everyMs == EVERY_FRAME) withInfiniteAnimationFrameMillis {} else delay(everyMs)
-        value = SystemClock.elapsedRealtime()
+internal fun rememberClockState(running: Boolean, everyMs: Long = 250): State<Long> {
+    // Only while the app is started: with the screen off or the app in the background it never wakes the app, and it
+    // catches up as the app comes back (council u2, round 3).
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return produceState(SystemClock.elapsedRealtime(), running, everyMs, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            value = SystemClock.elapsedRealtime()
+            while (running) {
+                // A frame wait that never ends while it plays: a Compose or Espresso test lets it go, so the screen can
+                // settle.
+                if (everyMs == EVERY_FRAME) withInfiniteAnimationFrameMillis {} else delay(everyMs)
+                value = SystemClock.elapsedRealtime()
+            }
+        }
     }
 }
 
