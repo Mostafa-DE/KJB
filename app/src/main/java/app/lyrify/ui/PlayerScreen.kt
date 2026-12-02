@@ -1516,18 +1516,19 @@ private fun FlipArea(
     val fade = remember { Animatable(if (showLyrics) 1f else 0f) }
     LaunchedEffect(showLyrics, reduced) { fade.animateTo(if (showLyrics) 1f else 0f, tween(if (reduced) FADE_MS else 0)) }
     val density = LocalDensity.current.density
+    // Which faces are composed changes only at the turn's middle (and as the fade starts and ends): the angle and the fade
+    // themselves are read where they are drawn, so the turn recomposes nothing on its other frames (u2fix).
+    val lyricsShown by remember(reduced) { derivedStateOf { if (reduced) fade.value > 0.5f else turn.value > 90f } }
+    val backComposed by remember(reduced) { derivedStateOf { lyricsShown || reduced && fade.value > 0f } }
     BoxWithConstraints(modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
         val side = minOf(maxWidth - 8.dp, maxHeight - 8.dp, COVER_MAX).coerceAtLeast(72.dp)
         val area = maxWidth
-        val lyricsShown = if (reduced) fade.value > 0.5f else turn.value > 90f
-        val frontAlpha = if (reduced) 1f - fade.value else 1f
-        val backAlpha = if (reduced) fade.value else 1f
         if (!lyricsShown || reduced) {
             Box(
                 Modifier.size(side).graphicsLayer {
                     rotationY = if (reduced) 0f else turn.value
                     cameraDistance = CAMERA * density
-                    alpha = frontAlpha
+                    alpha = if (reduced) 1f - fade.value else 1f
                 },
             ) {
                 CoverFace(ui, side, area, enabled = !lyricsShown, onFlip = if (flips) { { onFlip(true) } } else null, onNext, onPrevious, book, onFlipBack = { onFlip(false) })
@@ -1535,12 +1536,12 @@ private fun FlipArea(
                 ui.song?.takeIf { book == null }?.let { CoverFriends(it.title, it.artist, Modifier.align(Alignment.BottomStart).offset((-12).dp, 12.dp)) }
             }
         }
-        if (lyricsShown || (reduced && fade.value > 0f)) {
+        if (backComposed) {
             Box(
                 Modifier.fillMaxSize().tourTarget(TourStop.LYRICS).graphicsLayer {
                     rotationY = if (reduced) 0f else turn.value - 180f
                     cameraDistance = CAMERA * density
-                    alpha = backAlpha
+                    alpha = if (reduced) fade.value else 1f
                 },
             ) { LyricsPanel(ui, enabled = lyricsShown, onFlipBack = { onFlip(false) }, onSeek = onSeek, onPlay = onPlay, onRoute = onRoute) }
         }
