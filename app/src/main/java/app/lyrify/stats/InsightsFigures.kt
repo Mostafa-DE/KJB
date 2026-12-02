@@ -1,6 +1,7 @@
 package app.lyrify.stats
 
 import app.lyrify.audio.OutputKind
+import app.lyrify.huddle.Messages
 import app.lyrify.library.Album
 import app.lyrify.library.Library
 import app.lyrify.library.Playlist
@@ -85,6 +86,11 @@ private const val KEPT_PLAYS = 2
 private const val IN_SYNC_MS: Long = 3_600_000
 private const val BOTH_SHOWN = 3
 
+/** Camp: the friends camped with most, the emojis sent most and the songs played most that it shows. */
+private const val CAMP_FRIENDS_SHOWN = 3
+private const val CAMP_EMOJIS_SHOWN = 5
+private const val CAMP_SONGS_SHOWN = 3
+
 /** Milestones: the next one's month is given up to this many days ahead. */
 private const val MAX_AROUND_DAYS = 3_650.0
 private const val DAY_MS: Long = 86_400_000
@@ -143,6 +149,7 @@ internal class PageWork(
             comebacks = comebacksOf(),
             forgotten = if (period.going) forgottenOf(data, now, library, kinds) else emptyList(),
             friends = friendsOf(library),
+            camp = campOf(library),
             lyrics = lyricsOf(),
             favourites = favouritesOf(library),
             searches = searchesOf(),
@@ -305,6 +312,42 @@ internal class PageWork(
             },
             favourite = favourite?.let { (shared, song, plays) -> checkNotNull(names[shared.friend]).let { SentKept(it.id, it.name, song, plays) } },
         ).takeIf { it.matches.isNotEmpty() || it.sent + it.got > 0 }
+    }
+
+    /**
+     * Camp (KJB 4.4, ci1), from one Camp started in the period: the Camps hosted and joined, the time a friend was in them
+     * with you, the [CAMP_FRIENDS_SHOWN] friends you camped with most by that time (past friends too; one no longer listed
+     * left out), the reactions you sent with the [CAMP_EMOJIS_SHOWN] emojis sent most (ties in the picker's order), those
+     * you got, and the [CAMP_SONGS_SHOWN] songs Camps played most (by title and artist), each with the library's copy as
+     * Suggestions find a friend's song ([friendSong]); one left out of Insights is never named.
+     */
+    private fun campOf(library: Library): CampCard? {
+        val visits = sources.camps.visits.filter { period.bounds == null || it.startedAt in period.bounds }
+        if (visits.isEmpty()) return null
+        val names = sources.friends.associateBy { it.id }
+        val reactions = sources.camps.reactions.filter { period.bounds == null || it.at in period.bounds }
+        val sent = reactions.filter { it.sent }
+        val byName = library.songs.filter { !it.isPodcast }.groupBy { nameKey(it.title, it.artist) }
+        val played = sources.camps.songs.filter { period.bounds == null || it.at in period.bounds }
+            .map { kept -> CampPlayed(kept.song, 1, friendSong(byName, kept.song.title, kept.song.artist, kept.song.durationMs.takeIf { it > 0 })) }
+        return CampCard(
+            hosted = visits.count { it.hosted },
+            joined = visits.count { !it.hosted },
+            togetherMs = visits.sumOf { it.togetherMs },
+            friends = visits.flatMap { it.friends.entries }.groupBy({ it.key }, { it.value })
+                .mapNotNull { (friend, times) -> names[friend]?.let { Top(it, times.size, times.sum(), null) } }
+                .sortedWith(compareByDescending<Top<FriendName>> { it.heardMs }.thenBy { it.item.name })
+                .take(CAMP_FRIENDS_SHOWN),
+            sent = sent.size,
+            emojis = sent.groupingBy { it.emoji }.eachCount().map { (emoji, times) -> WordCount(emoji, times) }
+                .sortedWith(compareByDescending<WordCount> { it.times }.thenBy { Messages.CAMP_REACTIONS.indexOf(it.word) })
+                .take(CAMP_EMOJIS_SHOWN),
+            received = reactions.size - sent.size,
+            songs = leftIn(played, data.leftOut, library) { it.inLibrary?.ref }.groupBy { nameKey(it.song.title, it.song.artist) }.values
+                .map { plays -> plays.first().copy(plays = plays.size) }
+                .sortedWith(compareByDescending<CampPlayed> { it.plays }.thenBy { it.song.title })
+                .take(CAMP_SONGS_SHOWN),
+        )
     }
 
     /**

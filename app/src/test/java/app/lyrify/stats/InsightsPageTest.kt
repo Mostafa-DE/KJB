@@ -1,6 +1,11 @@
 package app.lyrify.stats
 
 import app.lyrify.audio.OutputKind
+import app.lyrify.huddle.CampHistory
+import app.lyrify.huddle.CampVisit
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.KeptCampSong
+import app.lyrify.huddle.KeptReaction
 import app.lyrify.library.Library
 import app.lyrify.library.Playlist
 import app.lyrify.library.Song
@@ -921,6 +926,82 @@ class InsightsPageTest {
 
         assertEquals(Triple(1, 0, 0), Triple(card.sent, card.got, card.kept))
         assertNull(card.favourite)
+    }
+
+    // Camp
+
+    private val wren = FriendName("f-wren", "Wren", past = false)
+    private val ouzel = FriendName("f-ouzel", "Ouzel", past = true)
+    private val kit = FriendName("f-kit", "Kit", past = false)
+    private val rook = FriendName("f-rook", "Rook", past = false)
+
+    private fun visit(id: String, at: Long, hosted: Boolean, togetherMs: Long = 0, friends: Map<String, Long> = emptyMap()) =
+        CampVisit(id, at, hosted, endedAt = at + togetherMs, lastSeen = at + togetherMs, togetherMs = togetherMs, friends = friends)
+
+    /** [count] reactions of [emoji] from [at], sent by you, else by the friend [from]. */
+    private fun reactions(emoji: String, count: Int, at: Long, from: String? = null) =
+        List(count) { KeptReaction("r-$emoji-$at-$it", "c1", at + it, emoji, sent = from == null, friend = from, hash = null) }
+
+    private fun inCamp(song: Song, at: Long) = KeptCampSong("c1", at, "h-${song.title}", CardSong(song.title, song.artist, song.album, song.durationMs))
+
+    private val nightSwim = CardSong("Night Swim", "Made-up Stranger", null, 200_000)
+
+    private val camps = CampHistory(
+        visits = listOf(
+            // Before the period: not this month's.
+            visit("c0", oct(20), hosted = true, 3 * HOUR, mapOf("f-wren" to 3 * HOUR)),
+            visit("c1", nov(3), hosted = true, HOUR, mapOf("f-wren" to HOUR, "f-ouzel" to 20 * MINUTE)),
+            // A friend no longer listed is left out.
+            visit("c2", nov(10), hosted = false, 2 * HOUR, mapOf("f-wren" to 30 * MINUTE, "f-kit" to 2 * HOUR, "f-gone" to 5 * HOUR)),
+            visit("c3", nov(12), hosted = false, 30 * MINUTE, mapOf("f-rook" to 30 * MINUTE)),
+            // Alone the whole time.
+            visit("c4", nov(20), hosted = true),
+        ),
+        reactions = reactions("\uD83D\uDD25", 3, oct(20)) + reactions("\uD83D\uDD25", 3, nov(3)) + reactions("\u2764\uFE0F", 3, nov(4)) + reactions("\uD83E\uDD18", 2, nov(5)) +
+            reactions("\uD83D\uDC4F", 1, nov(6)) + reactions("\uD83D\uDE2E", 1, nov(7)) + reactions("\uD83D\uDE02", 1, nov(8)) +
+            reactions("\uD83D\uDE02", 2, nov(9), from = "f-kit") + reactions("\u2764\uFE0F", 1, nov(9, "13:00"), from = null).map { it.copy(sent = false) },
+        songs = listOf(inCamp(harbour, oct(20)), inCamp(harbour, oct(20, "13:00"))) + List(3) { inCamp(harbour, nov(3) + it * MINUTE) } +
+            List(2) { inCamp(copper, nov(10) + it * MINUTE) } + List(2) { KeptCampSong("c2", nov(10, "14:00") + it, "h-night", nightSwim) } + inCamp(north, nov(12)),
+    )
+
+    @Test
+    fun `camp counts the Camps hosted and joined in the period, the time together, the friends camped with most, the reactions and the songs played most`() {
+        val sources = PageSources(friends = listOf(wren, ouzel, kit, rook), camps = camps)
+
+        val card = shown(page(emptyList(), sources = sources).cards.camp)
+
+        assertEquals(2 to 2, card.hosted to card.joined)
+        assertEquals(3 * HOUR + 30 * MINUTE, card.togetherMs)
+        // By the time together, three at most: Ouzel's 20 minutes are fourth, and the friend no longer listed is left out.
+        assertEquals(listOf(Top(kit, 1, 2 * HOUR, null), Top(wren, 2, 90 * MINUTE, null), Top(rook, 1, 30 * MINUTE, null)), card.friends)
+        // Ties in the picker's order: love before fire, laugh before wow before clap.
+        assertEquals(
+            listOf(WordCount("\u2764\uFE0F", 3), WordCount("\uD83D\uDD25", 3), WordCount("\uD83E\uDD18", 2), WordCount("\uD83D\uDE02", 1), WordCount("\uD83D\uDE2E", 1)),
+            card.emojis,
+        )
+        assertEquals(11 to 3, card.sent to card.received)
+        // A song not in the library is named as the Camp told it, without a cover.
+        assertEquals(listOf(CampPlayed(inCamp(harbour, 0).song, 3, harbour), CampPlayed(inCamp(copper, 0).song, 2, copper), CampPlayed(nightSwim, 2, null)), card.songs)
+    }
+
+    @Test
+    fun `all time counts every Camp, and a song left out of Insights is never named in Camp`() {
+        val sources = PageSources(friends = listOf(wren, ouzel, kit, rook), camps = camps)
+
+        val all = shown(page(emptyList(), period = ListeningPeriod.ALL_TIME, sources = sources).cards.camp)
+        assertEquals(3 to 2, all.hosted to all.joined)
+        assertEquals(Top(wren, 3, 4 * HOUR + 30 * MINUTE, null), all.friends.first())
+
+        val left = runBlocking { stats(emptyList(), emptyList(), library, sources = sources, leftOut = listOf(harbour.ref)).page(ListeningPeriod.MONTH, now, ammanCalendar) }
+        assertEquals(listOf(copper.title, "Night Swim", north.title), shown(left.cards.camp).songs.map { it.song.title })
+    }
+
+    @Test
+    fun `camp does not show without a Camp in the period`() {
+        val sources = PageSources(friends = listOf(wren), camps = camps.copy(visits = camps.visits.take(1)))
+
+        assertNull(page(plays(kite, 12, nov(5)), sources = sources).cards.camp)
+        assertNull(page(plays(kite, 12, nov(5))).cards.camp)
     }
 
     // Nothing to show

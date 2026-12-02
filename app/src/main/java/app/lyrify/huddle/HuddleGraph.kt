@@ -136,6 +136,7 @@ object HuddleGraph {
     private var push: HuddlePush? = null
     private var matcher: StateFlow<CardMatcher?>? = null
     private var photos: HuddlePhotos? = null
+    private var campLog: CampLog? = null
 
     /** The hosts KJB reads invite links of: Huddle's Railway address (AndroidManifest.xml) and the user's own domain (plan Q3.2), pasted only until 4.1. */
     val hosts: List<String> = listOf(BuildConfig.HUDDLE_HOST, BuildConfig.HUDDLE_DOMAIN)
@@ -156,7 +157,7 @@ object HuddleGraph {
                 override fun onAvailable(network: Network) = socket.networkChanged()
             },
         )
-        val history = SqlHuddleLog(StatsGraph.db(context), log = log)
+        val history = SqlHuddleLog(StatsGraph.db(context), log = log).also { campLog = it }
         Huddle(HuddleFiles.of(context), server, BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, history, log, socket, openCamp = { camp?.openCampId() }, photos = photos(context)).also { made ->
             // Song files hear friends' cards from Huddle's first sync on, and go on with what was under way.
             val link = object : FileFriends {
@@ -233,6 +234,13 @@ object HuddleGraph {
     fun files(context: Context): SongFiles {
         huddle(context)
         return files!!
+    }
+
+    /** The Camp log (huddle/CampLog.kt), in Huddle's history, made with Huddle: Insights read it. */
+    @Synchronized
+    fun campLog(context: Context): CampLog {
+        huddle(context)
+        return campLog!!
     }
 
     /** Wake-ups and notifications (huddle/HuddlePush.kt), plugged into Huddle as it is made. */
