@@ -159,8 +159,10 @@ class CampPartTest {
         assertEquals(CampStep(fadeOutMs = 1_700, wakeMs = 1_700), step(now = 8_000))
         assertEquals("ready: made, silent and held", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 200), step(now = 9_700))
         assertEquals("woken a moment late for it: made, held, playing at once", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 0), step(now = 9_920))
-        // Woken past its start (fx3 item 5, GPT P2): made where the Camp is by the time it sounds, a seek's lead on, and plays.
-        assertEquals("woken late for it: made at the live place", CampStep(seekTo = 30_170), step(now = 10_050))
+        // Woken past its start, not made yet: made held first, silent (Grok review), then let go at the live place below.
+        assertEquals("woken late for it: made, held, at once", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 0), step(now = 10_050))
+        // Made and woken past its start (fx3 item 5, GPT P2): where the Camp is by the time it sounds, a seek's lead on, and plays.
+        assertEquals(CampStep(seekTo = 30_170), step(move.copy(made = true), now = 10_050))
         // Its song at its end before then (it pauses there, never going on into its next song): made at once.
         assertEquals(CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 1_900), step(now = 8_000, ended = true))
         val made = move.copy(made = true)
@@ -950,6 +952,42 @@ class CampPartTest {
         assertEquals(1, loop.song)
         assertFalse(loop.engine.campHolding)
         assertTrue("at the live place: ${loop.positionMs} vs ${loop.clock() - start}", abs(loop.positionMs - (loop.clock() - start)) <= 200)
+    }
+
+    @Test
+    fun `a host whose loop wakes past its own move's start before the move was made is never heard on the old song, and plays at the live place (fx3 item 5, Grok review)`() = runTest {
+        val loop = Loop(this)
+        // As PlaybackService sets it in a live Camp: a move by hand while the music plays fades.
+        loop.engine.handFadeMs = 300
+        val host = loop.hosting()
+        val tap = loop.clock()
+        val start = tap + 1_200
+        loop.startOf = { Loop.SERVER + start }
+        loop.engine.seek(loop.engine.index + 1, 0)
+        loop.turn(host)
+        // No turn from the tap till 700 ms past the start: the move was never made.
+        loop.run(start + 700 - loop.clock())
+        loop.follow(host, 2_000)
+        assertEquals(1, loop.song)
+        assertEquals("no second player for a fade by hand: the old song never came back up", 1, loop.slots.size)
+        assertTrue("at the live place: ${loop.positionMs} vs ${loop.clock() - start}", abs(loop.positionMs - (loop.clock() - start)) <= 200)
+    }
+
+    @Test
+    fun `only Resume for everyone, its start stamped, holds the host's paused player for it, never the Camp's first Play (fx3 item 3, Grok review)`() = runTest {
+        val loop = Loop(this)
+        loop.hosting()
+        loop.engine.setPlayWhenReady(false)
+        runCurrent()
+        val paused = loop.host()
+        val view = paused.copy(state = paused.state!!.copy(playing = true))
+        var number = 0L
+        campResume(loop.engine, loop.turns, view) { ++number }
+        assertFalse("the Camp's first Play: no start to hold for", loop.engine.campHolding)
+        assertNull(loop.turns.hostMove)
+        campResume(loop.engine, loop.turns, view.copy(state = view.state!!.copy(startMs = Loop.SERVER + loop.clock() + 1_000))) { ++number }
+        assertTrue("Resume for everyone: held for its start", loop.engine.campHolding)
+        assertNotNull(loop.turns.hostMove)
     }
 
     @Test

@@ -2824,6 +2824,29 @@ class CampTest {
     }
 
     @Test
+    fun `a member that took the Camp over while away on a Pause of its own steps back stepped out, and Play brings it in (fx3 item 6, Grok review)`() = runTest {
+        val net = camped()
+        net["wren"].link.online = false
+        advanceTimeBy(Camp.HAND_OVER_MS + 2_000)
+        runCurrent()
+        val kit = net["kit"]
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        kit.camp.paused()
+        runCurrent()
+        assertEquals(StepOut.PAUSED, kit.view.away)
+        net["wren"].link.online = true
+        net["wren"].camp.changed(player = false)
+        advanceTimeBy(Camp.COALESCE_MS + 100)
+        runCurrent()
+        assertEquals(CampPhase.STEPPED_OUT, kit.view.phase)
+        assertEquals(StepOut.PAUSED, kit.view.away)
+        kit.camp.played()
+        runCurrent()
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertNull(kit.view.away)
+    }
+
+    @Test
     fun `Resume for everyone on a handed-over timeline starts at one time on every phone, a start's lead ahead, from where it paused (fx3 item 3)`() = runTest {
         // Council round 3 (Opus P2-6): the Camp went on at once, so each member came in late by its own delivery.
         val net = camped()
