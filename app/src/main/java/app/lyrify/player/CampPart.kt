@@ -117,7 +117,7 @@ private const val DIP_LOOK_MS: Long = 10
 enum class PausedBy { CAMP, PHONE, USER }
 
 /**
- * What a turn of a live Camp's loop in the player ([CampTurns]) asks of the Camp ([app.lyrify.huddle.Camp]; a fake in
+ * The Camp as CampPart's loop does what a turn asks of it ([CampHands], [CampCall]; [app.lyrify.huddle.Camp], a fake in
  * tests): the player's Play, the user's own Pause, a queue that ran out, a step out, other music filling in for the Camp's
  * song, and the Camp's song files.
  */
@@ -135,37 +135,76 @@ interface CampSide {
     val files: CampFiles
 }
 
+/** What a turn of a live Camp's loop asks of the Camp ([CampMoves.calls]): Play, the user's own Pause, a queue run out, a step out to their own music. */
+enum class CampCall { PLAYED, PAUSED, STOPPED, STEP_OUT_OWN }
+
 /**
- * A live Camp's loop in the player ([CampPart]), one [turn] at a time: who paused [engine]'s player, whether it follows the
- * Camp's timeline, and [follower]'s step applied to it and to the queues of [core]; [end] once the Camp ends or the player
- * stops. What it asks of the Camp goes to [camp], each in [scope]; [crossfadeMs], how long the Camp's song comes in over
- * music that played on for it; [filler], a filler for a Camp song not here. The Camp's [speed] is set before any move, and
- * [following] says whether the follower drives the player. Apart from the service, for tests with a fake engine.
+ * A following phone's player as one turn of a live Camp's loop reads it ([CampTurns.turn]; [CampHands.now] in the app, a
+ * fake in tests and the Camp simulation): asked to play or not ([playWhenReady]) and Media3's reason for its last pause
+ * ([pausedFor]); a Pause that came while it waited at a song's end ([waitPause], cs1 item 19); held by the phone
+ * ([suppressed]); playing, [buffering], its place, speed and decoded length, at its song's end by itself ([ended],
+ * [campEnded]); the queue playing ([queue]), the uid of the song it is on ([uid]) and of the one it goes on to ([nextUid]);
+ * the Camp's gain ([gain]) and whether a dip or a ramp of it is under way ([dipping]).
  */
-internal class CampTurns(
-    private val engine: CrossfadeEngine,
-    private val core: PlayerCore,
-    private val camp: CampSide,
+data class CampPlayerNow(
+    val playWhenReady: Boolean,
+    val pausedFor: Int,
+    val waitPause: Boolean,
+    val suppressed: Boolean,
+    val playing: Boolean,
+    val buffering: Boolean,
+    val positionMs: Long,
+    val speed: Float,
+    val durationMs: Long,
+    val ended: Boolean,
+    val queue: Queue?,
+    val uid: Long?,
+    val nextUid: Long?,
+    val gain: Float,
+    val dipping: Boolean,
+)
+
+/**
+ * What one turn of a live Camp's loop asks ([CampTurns.turn]), done in this order ([CampHands.apply]): the Camp's [calls],
+ * each on its own; each song pausing at its end or not ([pauseAtEnd]); the Camp's [speed] (before any move); a dip under
+ * way let go ([cancelDip]); the Camp's [gain] set; the follower's [step], null off the timeline: its song put on in the
+ * Camp's queue ([source]), its seek (a dip when [CampStep.dip]), the gain ramped back up ([rampUp]), its next song queued,
+ * and Play or Pause ([campPlay]); then whether the player takes no Play but the loop's ([waits], cs1 item 19), other music
+ * [CampStep.filling] in, the song left ([CampStep.done]) and [following]. The next turn [wakeMs] on at the latest.
+ */
+data class CampMoves(
+    val wakeMs: Long = CampFollower.STEP_MS,
+    val calls: List<CampCall> = emptyList(),
+    val pauseAtEnd: Boolean = false,
+    val speed: Speed? = null,
+    val cancelDip: Boolean = false,
+    val gain: Float? = null,
+    val step: CampStep? = null,
+    val source: QueueSource? = null,
+    val rampUp: Boolean = false,
+    val waits: Boolean = false,
+    val following: Boolean = false,
+)
+
+/**
+ * A live Camp's loop in the player, one [turn] at a time: who paused the player, whether it follows the Camp's timeline,
+ * and [follower]'s step, from a snapshot of the player in and its moves out ([CampMoves]), the loop's state kept here from
+ * one turn to the next. A Camp song's copy is the view's or one of [files]; [filler], a filler for a Camp song not here.
+ * [wanted] is the player's playWhenReady as the loop starts. CampPart applies the moves to its engine ([CampHands]); tests
+ * and the Camp simulation to their fakes.
+ */
+class CampTurns(
     private val follower: CampFollower,
-    private val scope: CoroutineScope,
-    private val crossfadeMs: () -> Long,
+    private val files: CampFiles,
     private val filler: (CardSong, Long, CampView, String?) -> SongRef?,
-    private val speed: (Speed?) -> Unit,
-    private val following: (Boolean) -> Unit,
+    private var wanted: Boolean,
 ) {
-    /**
-     * What the player was last asked to do, by the user or the Camp, and whether the Camp paused it, or another app's sound
-     * did ([PausedBy.PHONE]: it waits for Play, still in the Camp).
-     */
-    private var wanted = engine.playWhenReady
+    /** Whether the Camp paused the player at the last turn, or another app's sound did ([PausedBy.PHONE]: it waits for Play, still in the Camp). */
     private var held = false
     private var heldByPhone = false
 
     /** The Camp's queue played at the last turn: another one now is the user's own. */
     private var wasOnCamp = false
-
-    /** A catch-up seek's dip under way ([campDip]). */
-    private var dip: Job? = null
 
     /**
      * The follower drove the player at the last turn; and [hushed], the player waits paused where its Play brings it back
@@ -180,76 +219,162 @@ internal class CampTurns(
 
     /**
      * One turn for the Camp's [view] at [serverNow] (null while the clock is not settled), the output's "My speaker is late"
-     * [lateMs]: the next turn this soon at the latest (ms).
+     * [lateMs], the player as it is [now]: what to do ([CampMoves]). Once done, [applied] with the player's playWhenReady.
      */
-    fun turn(view: CampView, serverNow: Long?, lateMs: Long): Long {
-        val wants = engine.playWhenReady
-        // A Pause while the player waited at a song's end, paused already (a headset's): the user's own (cs1 item 19).
-        val waitPause = engine.takeWaitPause()
+    fun turn(view: CampView, serverNow: Long?, lateMs: Long, now: CampPlayerNow): CampMoves {
+        val wants = now.playWhenReady
         // The user's own Pause, or another queue chosen while following the Camp (Play just for me): the Camp hears it, and
         // this turn leaves the player as the user left it. A pause the player made itself at a song's end is the Camp's;
-        // one for another app's sound holds the player till Play.
-        val by = if (waitPause) PausedBy.USER else if (wants != wanted && !wants && !held) pausedBy(engine.pausedFor) else null
+        // one for another app's sound holds the player till Play. A Pause while the player waited at a song's end, paused
+        // already (a headset's), is the user's own (cs1 item 19).
+        val by = if (now.waitPause) PausedBy.USER else if (wants != wanted && !wants && !held) pausedBy(now.pausedFor) else null
         // Another app's sound pausing a player off the timeline (a host's own queue) is its Pause too: away, the Camp plays
         // on, and its Play brings it back at the Camp's place, never at the old one (cs1 item 15).
         val ownPause = by == PausedBy.USER || by == PausedBy.PHONE && !view.follows
-        if (wants != wanted || waitPause) {
+        val calls = mutableListOf<CampCall>()
+        if (wants != wanted || now.waitPause) {
             // A queue played to its end off the Camp's timeline (a host's own): stopped, no Pause (cs1 item 12).
-            if (wants) scope.launch { camp.played() } else if (ownPause) scope.launch { camp.paused() } else if (by == PausedBy.CAMP && !view.follows) scope.launch { camp.stopped() }
+            if (wants) calls += CampCall.PLAYED else if (ownPause) calls += CampCall.PAUSED else if (by == PausedBy.CAMP && !view.follows) calls += CampCall.STOPPED
             wanted = wants
         }
         heldByPhone = !wants && (heldByPhone || by == PausedBy.PHONE && !ownPause)
         // A host's own queue held by the phone (a call), still asked to play: away while held, as for its Pause, and back at
         // the Camp's place once the call lets it go, never playing on from where the call held it (cs1 item 15).
-        val hostHeldNow = wants && view.phase == CampPhase.HOSTING && view.ownQueue && engine.suppression != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+        val hostHeldNow = wants && view.phase == CampPhase.HOSTING && view.ownQueue && now.suppressed
         if (hostHeldNow != hostHeld) {
-            if (hostHeldNow) scope.launch { camp.paused() } else if (wants) scope.launch { camp.played() }
+            if (hostHeldNow) calls += CampCall.PAUSED else if (wants) calls += CampCall.PLAYED
             hostHeld = hostHeldNow
         }
         val source = view.campId?.let { QueueSource(SourceKind.CAMP, it, view.hostName.orEmpty()) }
-        val queue = core.book.value.current
-        val onCamp = source != null && queue?.from(source) == true
+        val onCamp = source != null && now.queue?.from(source) == true
         val ownQueue = view.follows && wasOnCamp && !onCamp
-        if (ownQueue) scope.launch { camp.stepOut(StepOut.OWN) }
+        if (ownQueue) calls += CampCall.STEP_OUT_OWN
         val state = view.state
-        // The next turn at the latest: the timeline at its next song while the player waits at a song's end.
-        var wakeMs = CampFollower.STEP_MS
-        if (view.follows && !ownPause && !heldByPhone && !ownQueue && state != null && source != null && serverNow != null) {
-            // Back in the timeline: the follower's next step places the player at once.
-            if (!followed) follower.back()
-            followed = true
-            hushed = false
+        if (!view.follows || ownPause || heldByPhone || ownQueue || state == null || source == null || serverNow == null) {
+            followed = false
+            // Paused where its Play brings it back into the Camp's timeline: silent from now, and still after that Play
+            // while its Rejoin is on its way.
+            hushed = onCamp && if (wants) hushed && view.away == StepOut.PAUSED else ownPause || heldByPhone || view.away == StepOut.PAUSED
+            held = false
+            wasOnCamp = onCamp
+            // The host plays its own queue at 1; one away plays at their own speeds.
+            return CampMoves(calls = calls, speed = if (view.away != null) null else Speed(), cancelDip = true, gain = if (hushed) 0f else 1f)
+        }
+        // Back in the timeline: the follower's next step places the player at once.
+        if (!followed) follower.back()
+        followed = true
+        hushed = false
+        val items = now.queue?.takeIf { onCamp }?.items
+        val at = CampAt(
+            items?.firstOrNull { it.uid == now.uid }?.song?.path,
+            now.positionMs,
+            now.playing,
+            now.buffering,
+            now.speed,
+            now.suppressed,
+            now.durationMs,
+            now.ended,
+            // The song it goes on to when it plays (cs1 item 16).
+            items?.firstOrNull { it.uid == now.nextUid }?.song?.path,
+        )
+        val step = follower.step(state, serverNow, lateMs, at, { hash -> view.copies[hash] ?: files.playable(hash) }, files::ready, { hash -> hash !in view.lookedUp }) { song, left ->
+            // Another filler than the one that just ended.
+            filler(song, left, view, at.path)
+        }
+        // A dip under way ends with the next move, a pause or a step out (cs1 item 5), the timeline moving (cs1 item 18), or
+        // a hold by the phone (a call), which keeps the music silent till it is placed again (cs1 item 14). Paused, a dip cut
+        // short is back to full, silent.
+        val cancelDip = step.play != null || step.seekTo != null || !step.playing || follower.moved || at.suppressed
+        val gain = if (at.suppressed) 0f else if (!step.playing) 1f else now.gain
+        // Placed and playing, the gain comes back up (after a hush, or a dip cut short by a song put on: as it comes in over
+        // its fade, never at once on the song going out), unless a dip brings it up itself.
+        val dipping = now.dipping && !cancelDip || step.play == null && step.seekTo != null && step.dip
+        val rampUp = step.playing && !at.suppressed && !follower.placing && gain < 1f && !dipping
+        held = !step.playing
+        wasOnCamp = step.play != null || onCamp
+        return CampMoves(
+            wakeMs = step.wakeMs?.let { minOf(CampFollower.STEP_MS, it) } ?: CampFollower.STEP_MS,
+            calls = calls,
             // No song of the Camp's queue starts by itself while the Camp drives the player: the follower puts each one on.
             // The member's own music playing on for a Camp song not here goes on as ever.
-            engine.setPauseAtEndOfItems(onCamp)
-            val uid = engine.loaded.getOrNull(engine.index)
-            val items = queue?.takeIf { onCamp }?.items
-            val at = CampAt(
-                items?.firstOrNull { it.uid == uid }?.song?.path,
-                engine.positionMs,
-                engine.isPlaying,
-                engine.playbackState == Player.STATE_BUFFERING,
-                engine.playbackParameters.speed,
-                engine.suppression != Player.PLAYBACK_SUPPRESSION_REASON_NONE,
-                engine.durationMs.coerceAtLeast(0),
-                campEnded(engine.playbackState, engine.atItemEnd, engine.playWhenReady, engine.pausedFor, engine.positionMs, engine.durationMs),
-                // The song it goes on to when it plays (cs1 item 16).
-                engine.loaded.getOrNull(engine.index + 1)?.let { next -> items?.firstOrNull { it.uid == next }?.song?.path },
-            )
-            val step = follower.step(state, serverNow, lateMs, at, { hash -> view.copies[hash] ?: camp.files.playable(hash) }, camp.files::ready, { hash -> hash !in view.lookedUp }) { song, left ->
-                // Another filler than the one that just ended.
-                filler(song, left, view, at.path)
-            }
+            pauseAtEnd = onCamp,
             // The Camp's speed before any move: a song started inside the queue's change is the Camp's, never resumed at a
             // place of its own ([ExtrasDriver]), back from a step-out too.
-            speed(Speed(step.speed))
-            // A dip under way ends with the next move, a pause or a step out (cs1 item 5), or the timeline moving (cs1 item 18).
-            if (step.play != null || step.seekTo != null || !step.playing || follower.moved) dip?.cancel()
-            // Held by the phone (a call): silent from now, so its music comes back only once placed (cs1 item 14).
-            if (at.suppressed) {
-                dip?.cancel()
-                engine.campGain = 0f
+            speed = Speed(step.speed),
+            cancelDip = cancelDip,
+            gain = gain.takeIf { it != now.gain },
+            step = step,
+            source = source,
+            rampUp = rampUp,
+            // Waiting at a song's end for the timeline, the player takes no Play but this loop's: one now would start the
+            // next song before the timeline (cs1 item 19).
+            waits = !step.playing && step.wakeMs != null,
+            following = true,
+        )
+    }
+
+    /** The moves of the last turn done: the player's [playWhenReady] now, as asked by the user or the Camp. */
+    fun applied(playWhenReady: Boolean) {
+        wanted = playWhenReady
+    }
+}
+
+/**
+ * CampPart's hands on its [engine] and the queues of [core] for a live Camp's loop ([CampTurns]): the player [now], and a
+ * turn's moves [apply]d in their order, what they ask of the Camp going to [camp], each in [scope]; [crossfadeMs], how long
+ * the Camp's song comes in over music that played on for it; the Camp's [speed] and whether the follower drives the
+ * player ([following]) set; [end] once the Camp ends or the player stops.
+ */
+internal class CampHands(
+    private val engine: CrossfadeEngine,
+    private val core: PlayerCore,
+    private val camp: CampSide,
+    private val scope: CoroutineScope,
+    private val crossfadeMs: () -> Long,
+    private val speed: (Speed?) -> Unit,
+    private val following: (Boolean) -> Unit,
+) {
+    /** A catch-up seek's dip, or the gain coming back up, under way ([campDip]). */
+    private var dip: Job? = null
+
+    /** The player now, as a turn reads it (a Pause noted while it waited at a song's end is taken). */
+    fun now(): CampPlayerNow = CampPlayerNow(
+        playWhenReady = engine.playWhenReady,
+        pausedFor = engine.pausedFor,
+        waitPause = engine.takeWaitPause(),
+        suppressed = engine.suppression != Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+        playing = engine.isPlaying,
+        buffering = engine.playbackState == Player.STATE_BUFFERING,
+        positionMs = engine.positionMs,
+        speed = engine.playbackParameters.speed,
+        durationMs = engine.durationMs.coerceAtLeast(0),
+        ended = campEnded(engine.playbackState, engine.atItemEnd, engine.playWhenReady, engine.pausedFor, engine.positionMs, engine.durationMs),
+        queue = core.book.value.current,
+        uid = engine.loaded.getOrNull(engine.index),
+        nextUid = engine.loaded.getOrNull(engine.index + 1),
+        gain = engine.campGain,
+        dipping = dip?.isActive == true,
+    )
+
+    /** A turn's [moves] done ([CampMoves], in its order): the player's playWhenReady after them. */
+    fun apply(moves: CampMoves): Boolean {
+        moves.calls.forEach { call ->
+            scope.launch {
+                when (call) {
+                    CampCall.PLAYED -> camp.played()
+                    CampCall.PAUSED -> camp.paused()
+                    CampCall.STOPPED -> camp.stopped()
+                    CampCall.STEP_OUT_OWN -> camp.stepOut(StepOut.OWN)
+                }
             }
+        }
+        engine.setPauseAtEndOfItems(moves.pauseAtEnd)
+        speed(moves.speed)
+        if (moves.cancelDip) dip?.cancel()
+        moves.gain?.let { engine.campGain = it }
+        val step = moves.step
+        val source = moves.source
+        if (step != null && source != null) {
             when {
                 step.play != null -> {
                     // The Camp's song in over the music that played on for it (C), else over the short fade.
@@ -262,48 +387,21 @@ internal class CampTurns(
                     val index = engine.index
                     dip = scope.launch { campDipSeek(engine, index, step.seekTo) }
                 }
-                step.seekTo != null -> {
-                    engine.campGain = 1f
-                    engine.seek(engine.index, step.seekTo)
-                }
+                step.seekTo != null -> engine.seek(engine.index, step.seekTo)
             }
-            // Placed and playing, the gain comes back up (after a hush, or a dip cut short by a song put on: as it comes in
-            // over its fade, never at once on the song going out), unless a dip brings it up itself.
-            if (step.playing && !at.suppressed && !follower.placing && engine.campGain < 1f && dip?.isActive != true) dip = scope.launch { campRamp({ engine.campGain = it }, up = true, CampFollower.DIP_IN_MS, engine.campGain) }
+            if (moves.rampUp) dip = scope.launch { campRamp({ engine.campGain = it }, up = true, CampFollower.DIP_IN_MS, engine.campGain) }
             // The Camp's next song right after the song playing, and no other ([QueueBook.campNext]).
             if (step.play == null) {
                 core.book.value.let { book -> book.current?.takeIf { it.from(source) && book.campNext(it.id, step.next) != null } }?.let { ours -> core.change { book -> book.campNext(ours.id, step.next) ?: book } }
             }
-            // Waiting at a song's end for the timeline, the player takes no Play but this loop's: one now would start the next
-            // song before the timeline (cs1 item 19).
             engine.campWaits = false
             campPlay(step, engine.playWhenReady, onQueueSong = core.book.value.current?.current?.uid == engine.loaded.getOrNull(engine.index))?.let(engine::setPlayWhenReady)
-            engine.campWaits = !step.playing && step.wakeMs != null
-            // Paused, a dip cut short is back to full, silent.
-            if (!step.playing && !at.suppressed) engine.campGain = 1f
-            wanted = engine.playWhenReady
-            held = !step.playing
-            step.wakeMs?.let { wakeMs = minOf(wakeMs, it) }
-            camp.filling(step.filling)
-            step.done?.let(camp.files::played)
-            following(true)
-        } else {
-            followed = false
-            engine.campWaits = false
-            engine.setPauseAtEndOfItems(false)
-            dip?.cancel()
-            // Paused where its Play brings it back into the Camp's timeline: silent from now, and still after that Play
-            // while its Rejoin is on its way.
-            hushed = onCamp && if (wants) hushed && view.away == StepOut.PAUSED else ownPause || heldByPhone || view.away == StepOut.PAUSED
-            engine.campGain = if (hushed) 0f else 1f
-            held = false
-            camp.filling(false)
-            // The host plays its own queue at 1; one away plays at their own speeds.
-            speed(if (view.away != null) null else Speed())
-            following(false)
         }
-        wasOnCamp = source != null && core.book.value.current?.from(source) == true
-        return wakeMs
+        engine.campWaits = moves.waits
+        camp.filling(step?.filling == true)
+        step?.done?.let(camp.files::played)
+        following(moves.following)
+        return engine.playWhenReady
     }
 
     /** The Camp over, or the player stopping (mid-dip, too): the player as it plays outside a Camp. */
@@ -409,18 +507,20 @@ class CampPart : ServicePart, CampPlayer {
                     _following.value = false
                     return@collectLatest
                 }
-                val turns = CampTurns(engine, core, side, follower, this@launch, { campCrossfadeMs(settings.value.audio.crossfadeSeconds) }, ::fillerFor, { _speed.value = it }) { _following.value = it }
+                val hands = CampHands(engine, core, side, this@launch, { campCrossfadeMs(settings.value.audio.crossfadeSeconds) }, { _speed.value = it }) { _following.value = it }
+                val turns = CampTurns(follower, camp.files, ::fillerFor, engine.playWhenReady)
                 try {
                     while (true) {
                         val view = camp.view.value
-                        val wakeMs = turns.turn(view, camp.serverNow(), settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0)
+                        val moves = turns.turn(view, camp.serverNow(), settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0, hands.now())
+                        turns.applied(hands.apply(moves))
                         // The next turn, or at once when the Camp's state changes (a host's state, a member's own control),
                         // a Camp song is found here, or the player moved.
-                        withTimeoutOrNull(wakeMs) { merge(camp.view.filter { campWakes(view, it) }, stirred.drop(1)).first() }
+                        withTimeoutOrNull(moves.wakeMs) { merge(camp.view.filter { campWakes(view, it) }, stirred.drop(1)).first() }
                     }
                 } finally {
                     // The Camp over, or the player stopping, mid-dip.
-                    turns.end()
+                    hands.end()
                 }
             }
         }

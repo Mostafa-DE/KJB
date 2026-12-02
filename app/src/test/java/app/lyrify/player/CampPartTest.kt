@@ -163,7 +163,7 @@ class CampPartTest {
         assertTrue(rig.engine.positionMs >= 40_000)
     }
 
-    // A live Camp's loop, turn by turn ([CampTurns]), on fake players
+    // A live Camp's loop, turn by turn ([CampTurns], [CampHands]), on fake players
 
     /** Queues kept nowhere: the loop's queues live for the test. */
     private object Unstored : QueueStorage {
@@ -193,6 +193,7 @@ class CampPartTest {
 
         /** The player moved (a song started, it played or stopped, it ended): the loop turns at once, as CampPart's does. */
         private var stirred = 0
+        private val hands: CampHands
         private val turns: CampTurns
 
         init {
@@ -270,7 +271,8 @@ class CampPartTest {
                     override fun ended() {}
                 }
             }
-            turns = CampTurns(engine, core, side, follower, test.backgroundScope, { 0 }, { _, _, _, _ -> null }, {}, {})
+            hands = CampHands(engine, core, side, test.backgroundScope, { 0 }, {}, {})
+            turns = CampTurns(follower, side.files, { _, _, _, _ -> null }, engine.playWhenReady)
             test.runCurrent()
         }
 
@@ -295,7 +297,12 @@ class CampPartTest {
         )
 
         /** One turn now, at "My speaker is late" [lateMs]; the next turn's wake (ms). */
-        fun turn(view: CampView, lateMs: Long = 0): Long = turns.turn(view, SERVER + clock(), lateMs).also { test.runCurrent() }
+        fun turn(view: CampView, lateMs: Long = 0): Long {
+            val moves = turns.turn(view, SERVER + clock(), lateMs, hands.now())
+            turns.applied(hands.apply(moves))
+            test.runCurrent()
+            return moves.wakeMs
+        }
 
         /** Virtual time on [ms], the players with it. */
         fun run(ms: Long) {
@@ -357,6 +364,38 @@ class CampPartTest {
         assertTrue(loop.engine.isPlaying)
         assertTrue("in step: ${loop.positionMs} vs ${loop.timelineIn(1, state)}", abs(loop.positionMs - loop.timelineIn(1, state)) <= 400)
         assertEquals(emptyList<String>(), loop.asked.filter { it != "played" })
+    }
+
+    @Test
+    fun `a turn takes the player as a plain snapshot and gives plain moves, so a member's own Pause is told to the Camp and keeps the music down`() {
+        // The Camp simulation drives the loop this way, on its own fake player (lead, 2026-12-02).
+        val songs = tones(2)
+        val queue = QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.CAMP, Loop.CAMP, "Wren"), 1).book.current!!
+        val card = songs[0].let { CardSong(it.title, it.artist, it.album, it.durationMs) }
+        val state = Message.CampState("s1", 0, Loop.CAMP, 1, Loop.SERVER, 30_000, true, card, songs[0].path)
+        val view = CampView(phase = CampPhase.LISTENING, campId = Loop.CAMP, hostId = "f-wren", hostName = "Wren", state = state, copies = mapOf(songs[0].path to songs[0].ref), lookedUp = setOf(songs[0].path))
+        val files = object : CampFiles {
+            override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
+
+            override fun room(size: Long): Boolean = true
+
+            override fun fetch(file: SongFile, how: CampFetch) {}
+
+            override fun playable(hash: String): SongRef? = null
+
+            override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = true
+
+            override fun played(hash: String) {}
+
+            override fun ended() {}
+        }
+        val turns = CampTurns(CampFollower { 0 }, files, { _, _, _, _ -> null }, wanted = true)
+        val playing = CampPlayerNow(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST, false, false, true, false, 30_000, 1f, 60_000, false, queue, queue.items[0].uid, queue.items[1].uid, 1f, false)
+        val inStep = turns.turn(view, Loop.SERVER, 0, playing)
+        assertEquals(CampMoves(pauseAtEnd = true, speed = Speed(), step = CampStep(), source = QueueSource(SourceKind.CAMP, Loop.CAMP, "Wren"), following = true), inStep)
+        turns.applied(true)
+        val paused = turns.turn(view, Loop.SERVER + 500, 0, playing.copy(playWhenReady = false, playing = false, positionMs = 30_500))
+        assertEquals(CampMoves(calls = listOf(CampCall.PAUSED), speed = Speed(), cancelDip = true, gain = 0f), paused)
     }
 
     /** The member is in step in song [n] of [state]'s timeline, [lateMs] ahead of it ("My speaker is late"), its music heard. */
