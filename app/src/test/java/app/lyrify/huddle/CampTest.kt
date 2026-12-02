@@ -432,7 +432,7 @@ class CampTest {
         // moves.
         var now = 0L
         val follower = CampFollower { now * 1_000_000 }
-        val first = follower.leadMs(CampSeek.PREPARE)
+        val first = follower.leadMs(CampSeek.START)
         follower.prepared(400)
         assertEquals(400L, follower.leadMs(CampSeek.PREPARE))
         follower.prepared(200)
@@ -460,6 +460,24 @@ class CampTest {
         follower.sounded(CampSeek.START, 0, 100)
         assertEquals(600L, follower.leadMs(CampSeek.START))
         assertEquals("the other leads as they were", first, follower.leadMs(CampSeek.PUT_ON))
+    }
+
+    @Test
+    fun `a phone that never timed a load gives a held move 600 ms to be ready, till a put-on's load or its own first one stands for it (council round 5, Opus F1)`() {
+        // Council round 5 (Opus F1): a host never puts a song on, so its time to be ready stayed the default 120 ms, and a
+        // host slower to load than that sounded late at each start.
+        val host = CampFollower { 0 }
+        assertEquals(600L, host.leadMs(CampSeek.PREPARE))
+        assertEquals("the others as before", listOf(120L, 120L, 120L), listOf(host.leadMs(CampSeek.PUT_ON), host.leadMs(CampSeek.IN_SONG), host.leadMs(CampSeek.START)))
+        host.prepared(180)
+        assertEquals("its own first, at once: the 600 was no measure", 180L, host.leadMs(CampSeek.PREPARE))
+        host.prepared(100)
+        assertEquals(seekLead(180, 100, 1_500), host.leadMs(CampSeek.PREPARE))
+        // A member's first put-on stands in, as before (fx6-F1).
+        val member = CampFollower { 0 }
+        member.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)::get) { _, _ -> null }
+        member.sounded(CampSeek.PUT_ON, 420, 110)
+        assertEquals(420L, member.leadMs(CampSeek.PREPARE))
     }
 
     @Test
@@ -1549,7 +1567,7 @@ class CampTest {
         var songs = mapOf<String, CampSong>()
         val controls = mutableListOf<Pair<CampAction, Long?>>()
         val playedNext = mutableListOf<SongRef>()
-        val jumps = mutableListOf<Pair<Int, Long>>()
+        val jumps = mutableListOf<Triple<Int, Long, String>>()
         val picks = mutableListOf<Pair<String, Int>>()
         var hashMs = 0L
         var buffering = false
@@ -1615,8 +1633,8 @@ class CampTest {
             }
         }
 
-        override fun jump(ahead: Int, positionMs: Long) {
-            jumps += ahead to positionMs
+        override fun jump(ahead: Int, positionMs: Long, hash: String) {
+            jumps += Triple(ahead, positionMs, hash)
         }
 
         /** Its next song of [hash] with [nth] more of it after it plays from its start, as a tap on its row does; the songs before it passed. */
@@ -2543,9 +2561,10 @@ class CampTest {
         host.camp.played()
         runCurrent()
         assertNull(host.view.away)
-        val (ahead, positionMs) = host.player.jumps.single()
+        val (ahead, positionMs, hash) = host.player.jumps.single()
         assertEquals(1, ahead)
         assertTrue(positionMs in 19_000..20_000)
+        assertEquals("only onto the Camp's song (council round 5, Fable P1)", "h-bell", hash)
     }
 
     @Test

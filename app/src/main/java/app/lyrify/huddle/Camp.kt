@@ -1019,8 +1019,11 @@ interface CampPlayer {
      */
     fun waitingMove(): Pair<Long, Long?>?
 
-    /** The host's player moves [ahead] songs on in its queue, to [positionMs]: back with its Camp after its own Pause. */
-    fun jump(ahead: Int, positionMs: Long)
+    /**
+     * The host's player moves [ahead] songs on in its queue, to [positionMs]: back with its Camp after its own Pause, only
+     * onto the Camp's song ([hash]; [app.lyrify.player.campRejoinAt]).
+     */
+    fun jump(ahead: Int, positionMs: Long, hash: String)
 
     /** The host's queue plays now its next song of [hash] with [nth] more of it after it, as a tap on its row does (pk1). */
     fun pick(hash: String, nth: Int)
@@ -1670,10 +1673,10 @@ class Camp(
             if (ahead == -1) _view.update { it.copy(ownQueue = false) }
             // The Camp plays this phone's player from now on: an old Pause of its own is over.
             if (_view.value.follows) playerPaused = false
-            Triple(v.campId!!, if (hosting) joined.map { it.friendId } else listOf(v.hostId!!), now?.let { place -> ahead?.takeIf { it >= 0 }?.let { it to place.positionMs } })
+            Triple(v.campId!!, if (hosting) joined.map { it.friendId } else listOf(v.hostId!!), now?.let { place -> ahead?.takeIf { it >= 0 }?.let { it to place } })
         }
-        place?.let { (ahead, positionMs) ->
-            player?.jump(ahead, positionMs)
+        place?.let { (ahead, now) ->
+            player?.jump(ahead, now.positionMs, now.hash)
             if (pausedAll) player?.control(CampAction.PAUSE, null)
         }
         told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.REJOIN) } }

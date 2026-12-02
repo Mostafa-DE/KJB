@@ -227,6 +227,15 @@ fun campResume(engine: CrossfadeEngine, turns: CampTurns, view: CampView, number
 fun campRejoinMs(follower: CampFollower, ahead: Int, positionMs: Long, lateMs: Long): Long =
     positionMs + follower.leadMs(if (ahead == 0) CampSeek.IN_SONG else CampSeek.PUT_ON) + lateMs
 
+/**
+ * The index of [queue] the host's own queue goes back to with its Camp after its own Pause ([CampPart.jump]): [ahead] songs
+ * on from the song it is on now, only when that one's audio ([hashOf], null when not read) is the Camp's song's [hash]. Null
+ * for any other: a song the host chose while paused (a tap, Next, Play next, another queue) plays as chosen, and its state
+ * names it to the Camp (council round 5, Fable P1).
+ */
+fun campRejoinAt(queue: Queue, ahead: Int, hash: String, hashOf: (QueueItem) -> String?): Int? =
+    (queue.index + ahead).takeIf { it in queue.items.indices }
+
 /** A dip looks this often whether the player plays again after its seek. */
 private const val DIP_LOOK_MS: Long = 10
 
@@ -1108,13 +1117,15 @@ class CampPart : ServicePart, CampPlayer {
         }
     }
 
-    override fun jump(ahead: Int, positionMs: Long) {
+    override fun jump(ahead: Int, positionMs: Long, hash: String) {
         scope?.launch {
+            val lib = ready() ?: return@launch
             core.switch { book ->
-                book.current?.takeIf { it.index + ahead in it.items.indices }?.let { queue ->
+                // Only onto the Camp's song, by its hash as the host's states read it (each song's read once, [hashOf]).
+                book.current?.let { queue -> campRejoinAt(queue, ahead, hash) { item -> lib.song(item.song.path)?.let { song -> synchronized(hashes) { hashes[Triple(song.path, song.sizeBytes, song.modifiedAt)] } } }?.let { queue to it } }?.let { (queue, at) ->
                     // The Camp's own move back to its place: never one of the host's that waits for a start (ss1).
-                    campJump = queue.items[queue.index + ahead].uid
-                    book.jump(queue.id, queue.index + ahead, core.now()).let { it.copy(book = it.book.place(queue.index + ahead, campRejoinMs(follower, ahead, positionMs, lateMs()))) }
+                    campJump = queue.items[at].uid
+                    book.jump(queue.id, at, core.now()).let { it.copy(book = it.book.place(at, campRejoinMs(follower, ahead, positionMs, lateMs()))) }
                 }
             }
         }
