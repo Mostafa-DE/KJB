@@ -1036,6 +1036,35 @@ class CampPartTest {
     }
 
     @Test
+    fun `a song added once the host's queue ran out waits silent at its start for the Camp's start, then plays from there (fx4, fx2-F2)`() = runTest {
+        val loop = Loop(this)
+        loop.hosting()
+        // The queue played out: parked, paused by KJB.
+        loop.engine.setPlayWhenReady(false)
+        runCurrent()
+        val tap = loop.clock()
+        val start = tap + 1_000
+        // The timeline ran out, stamped with its start again by the add (Camp.add), as CampPart.playNext then jumps and plays.
+        val ranOut = loop.host(loop.state(atMs = tap).copy(song = null, hash = null, next = emptyList(), startMs = Loop.SERVER + start))
+        loop.gate(ranOut)
+        loop.startOf = { Loop.SERVER + start }
+        loop.core.switch { book -> book.current?.let { book.jump(it.id, 2, loop.clock()) } }
+        campResume(loop.engine, loop.turns, ranOut) { 1 }
+        loop.engine.setPlayWhenReady(true)
+        assertEquals(2, loop.song)
+        assertTrue("held for the start", loop.engine.campHolding)
+        loop.heard.clear()
+        // Its next state names the song from its start then.
+        loop.follow(loop.host(loop.state(song = 2, positionMs = 0, atMs = tap, seq = 2).copy(startMs = Loop.SERVER + start)), 2_500)
+        val first = loop.heard.firstOrNull()
+        assertNotNull("heard", first)
+        assertEquals("the added song", 2, first!!.second)
+        assertTrue("first heard at the Camp's start: ${first.first} vs $start", first.first in start - 150..start + 100)
+        assertTrue("from its start: ${loop.positionMs} vs ${loop.clock() - start}", abs(loop.positionMs - (loop.clock() - start)) <= 150)
+        assertFalse(loop.engine.campHolding)
+    }
+
+    @Test
     fun `the phone stays awake while a start holds its player, and may sleep once it plays (fx3 item 7)`() = runTest {
         // Council round 3 (Opus P3-4): held, the player is paused and lets its wake lock go, so with the screen off the
         // phone could sleep through the start.
