@@ -277,6 +277,13 @@ class CampFollower(private val ticks: () -> Long) {
      */
     private var misses = 0
     private var checking = false
+
+    /**
+     * A song here put on whose landing is still to be looked at ([sought] lets it go): its first look after the settle dips
+     * it over [SPEED_FROM_MS] off at once, never the seconds speed takes off a put-on lead not learnt yet (a join, a rejoin;
+     * fx6 item 7). Not a song still arriving: its seeks back off as they miss ([misses]).
+     */
+    private var landing = false
     private var calmSince: Long? = null
 
     /**
@@ -571,6 +578,7 @@ class CampFollower(private val ticks: () -> Long) {
                 // song put on now at its place, never a silent wait till the place gets there (Grok review, fx2).
                 val kind = if (next.path.startsWith(ARRIVING)) CampSeek.ARRIVING else CampSeek.PUT_ON
                 sought(kind)
+                landing = kind == CampSeek.PUT_ON
                 putOn = state.next[place.index].hash
                 putOnAt = now
                 return CampStep(play = next, seekTo = past + leadMs(kind), next = state.next.getOrNull(place.index + 1)?.let { copyOf(it.hash) }, done = done)
@@ -611,6 +619,7 @@ class CampFollower(private val ticks: () -> Long) {
         if (!onIt || !at.playing && !at.buffering && !at.suppressed) {
             val kind = if (arriving) CampSeek.ARRIVING else CampSeek.PUT_ON
             sought(kind)
+            landing = kind == CampSeek.PUT_ON
             putOn = place.hash
             putOnAt = now
             val over = fillingFor != null && (at.playing || at.buffering)
@@ -653,7 +662,10 @@ class CampFollower(private val ticks: () -> Long) {
             calm == null -> calmSince = now
             now - calm >= CALM_MS -> misses = 0
         }
-        val drift = drift(d, at.speed, aim, leadMs(kind))
+        // A put-on's landing over [SPEED_FROM_MS] off: one dip now ([landing]).
+        val landed = landing && abs(d) > SPEED_FROM_MS
+        landing = false
+        val drift = if (landed) Drift(1f, aim + leadMs(kind)) else drift(d, at.speed, aim, leadMs(kind))
         // Seeks that keep missing (a song arriving about as fast as it plays): the member catches up by speed instead.
         if (drift.seekTo != null && misses >= MISSES_MAX) return CampStep(speed = if (d > 0) 1f - FAST_STEP else 1f + FAST_STEP, next = next, done = done)
         if (drift.seekTo == null) {
@@ -663,7 +675,7 @@ class CampFollower(private val ticks: () -> Long) {
         // Over [SEEK_OVER_MS] off: a seek only once a step [STEP_MS] on, from a fresh read, still finds it so; a passing slip
         // (another app opening, an underrun) is gone by then, and meanwhile the player catches up by speed.
         val since = slipAt ?: now.also { slipAt = it }
-        if (now - since < STEP_MS) return CampStep(speed = if (d > 0) 1f - FAST_STEP else 1f + FAST_STEP, next = next, done = done)
+        if (!landed && now - since < STEP_MS) return CampStep(speed = if (d > 0) 1f - FAST_STEP else 1f + FAST_STEP, next = next, done = done)
         // A dip ([campDip]): the seek goes once the music faded out, that much further on.
         sought(kind, dip = true)
         checking = true
@@ -719,6 +731,7 @@ class CampFollower(private val ticks: () -> Long) {
     /** A move of [kind] goes now, or after a [dip]'s fade out: its time to play is measured from then. It places the player. */
     private fun sought(kind: CampSeek, dip: Boolean = false) {
         seekAt = nowMs() + if (dip) DIP_OUT_MS else 0
+        landing = false
         measuring = kind
         slipAt = null
         placeNow = false

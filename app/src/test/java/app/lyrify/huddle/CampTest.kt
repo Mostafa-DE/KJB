@@ -291,17 +291,23 @@ class CampTest {
         assertEquals(CampStep(next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 1_500, 0, at(lanternCopy.path, 60_900), copies::get) { _, _ -> null })
         now = 1_100
         assertEquals(CampStep(next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 2_100, 0, at(lanternCopy.path, 61_000, buffering = true), copies::get) { _, _ -> null })
-        // It plays; a second on, 100 ms ahead: a little slower; 500 ms behind: faster at once, and a seek once a step half a
-        // second on still finds it so (cs1 item 5), with the in-song lead (the start's 1.1 s is a put-on's lead).
+        // It plays (its put-on timed to its first sound, never to this callback: fx6-F2); a second on, 100 ms ahead: the
+        // put-on's landing over 50 ms off is dipped to the aim at once, never left to speed (fx6 item 7).
         follower.ready()
-        now = 2_100
-        assertEquals(CampStep(speed = 0.98f, next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 2_100, 0, at(lanternCopy.path, 62_200), copies::get) { _, _ -> null })
-        assertEquals("the start took 1.1 s", seekLead(120, 1_100), follower.leadMs(CampSeek.PUT_ON))
+        assertEquals(120L, follower.leadMs(CampSeek.PUT_ON))
         val lead = follower.leadMs(CampSeek.IN_SONG)
-        now = 3_100
-        assertEquals(CampStep(speed = 1.04f, next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 3_100, 0, at(lanternCopy.path, 62_600, speed = 0.98f), copies::get) { _, _ -> null })
-        now = 3_600
-        assertEquals(CampStep(seekTo = 63_600 + lead + CampFollower.DIP_OUT_MS, next = bellCopy, dip = true), follower.step(state(positionMs = 60_000), SERVER + 3_600, 0, at(lanternCopy.path, 63_120, speed = 1.04f), copies::get) { _, _ -> null })
+        now = 2_100
+        assertEquals(CampStep(seekTo = 62_100 + lead + CampFollower.DIP_OUT_MS, next = bellCopy, dip = true), follower.step(state(positionMs = 60_000), SERVER + 2_100, 0, at(lanternCopy.path, 62_200), copies::get) { _, _ -> null })
+        // Played after it; a second on, 100 ms ahead: a little slower; 500 ms behind: faster at once, and a seek once a step
+        // half a second on still finds it so (cs1 item 5), with the in-song lead.
+        now = 2_300
+        follower.ready()
+        now = 3_300
+        assertEquals(CampStep(speed = 0.98f, next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 3_300, 0, at(lanternCopy.path, 63_400), copies::get) { _, _ -> null })
+        now = 4_300
+        assertEquals(CampStep(speed = 1.04f, next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 4_300, 0, at(lanternCopy.path, 63_800, speed = 0.98f), copies::get) { _, _ -> null })
+        now = 4_800
+        assertEquals(CampStep(seekTo = 64_800 + follower.leadMs(CampSeek.IN_SONG) + CampFollower.DIP_OUT_MS, next = bellCopy, dip = true), follower.step(state(positionMs = 60_000), SERVER + 4_800, 0, at(lanternCopy.path, 64_320, speed = 1.04f), copies::get) { _, _ -> null })
     }
 
     @Test
@@ -808,6 +814,9 @@ class CampTest {
         assertNotNull(follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }.play)
         now = 100
         follower.ready()
+        // In step at the put-on's first look, its landing looked at (fx6 item 7).
+        now = 1_100
+        follower.step(state(positionMs = 60_000), SERVER + 1_100, 0, at(lanternCopy.path, 61_100), copies::get) { _, _ -> null }
         now = 1_200
         assertNull("1.2 s behind: faster first", step(1_200, 60_000).seekTo)
         now = 1_700
@@ -859,8 +868,12 @@ class CampTest {
         assertEquals(CampStep(play = lanternCopy, seekTo = 60_000 + 120), follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null })
         now = 500
         follower.ready()
-        assertEquals(seekLead(120, 500), follower.leadMs(CampSeek.PUT_ON))
+        // A put-on is timed to its first sound (campSound), never to the playing callback (fx6-F2).
+        assertEquals(120L, follower.leadMs(CampSeek.PUT_ON))
         assertEquals(120L, follower.leadMs(CampSeek.IN_SONG))
+        // In step at the put-on's first look, its landing looked at (fx6 item 7).
+        now = 1_500
+        follower.step(state(positionMs = 60_000), SERVER + 1_500, 0, at(lanternCopy.path, 61_500), copies::get) { _, _ -> null }
         now = 2_000
         assertNull("a step half a second on first (cs1 item 5)", follower.step(state(positionMs = 60_000), SERVER + 2_000, 0, at(lanternCopy.path, 61_000), copies::get) { _, _ -> null }.seekTo)
         now = 2_500
@@ -954,6 +967,9 @@ class CampTest {
         follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
         now = 100
         follower.ready()
+        // In step at the put-on's first look, its landing looked at (fx6 item 7).
+        now = 1_100
+        follower.step(state(positionMs = 60_000), SERVER + 1_100, 0, at(lanternCopy.path, 61_100), copies::get) { _, _ -> null }
         now = 2_000
         assertNull(step(state(positionMs = 60_000), 2_000, 61_000).seekTo)
         now = 2_500
@@ -1234,6 +1250,9 @@ class CampTest {
         follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
         now = 100
         follower.ready()
+        // In step at the put-on's first look, its landing looked at (fx6 item 7).
+        now = 1_100
+        follower.step(state(positionMs = 60_000), SERVER + 1_100, 0, at(lanternCopy.path, 61_100), copies::get) { _, _ -> null }
         now = 1_200
         follower.step(state(positionMs = 60_000), SERVER + 1_200, 0, at(lanternCopy.path, 60_000), copies::get) { _, _ -> null }
         now = 1_700
@@ -1302,6 +1321,9 @@ class CampTest {
         follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
         now = 100
         follower.ready()
+        // In step at the put-on's first look, its landing looked at (fx6 item 7).
+        now = 1_100
+        follower.step(state(positionMs = 60_000), SERVER + 1_100, 0, at(lanternCopy.path, 61_100), copies::get) { _, _ -> null }
         now = 2_000
         assertEquals("a slip: faster for now, no seek", CampStep(speed = 1.04f), step(2_000, 61_500))
         now = 2_500
@@ -1326,6 +1348,9 @@ class CampTest {
         follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
         now = 100
         follower.ready()
+        // In step at the put-on's first look, its landing looked at (fx6 item 7).
+        now = 1_100
+        follower.step(state(positionMs = 60_000), SERVER + 1_100, 0, at(lanternCopy.path, 61_100), copies::get) { _, _ -> null }
         now = 2_000
         assertEquals(CampStep(speed = 1.04f), step(2_000, 61_500))
         now = 2_500
@@ -1338,6 +1363,9 @@ class CampTest {
         paused.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
         now = 100
         paused.ready()
+        // In step at the put-on's first look, its landing looked at (fx6 item 7).
+        now = 1_100
+        paused.step(state(positionMs = 60_000), SERVER + 1_100, 0, at(lanternCopy.path, 61_100), copies::get) { _, _ -> null }
         now = 2_000
         assertEquals(CampStep(speed = 1.04f), paused.step(state(positionMs = 60_000), SERVER + 2_000, 0, at(lanternCopy.path, 61_500), copies::get) { _, _ -> null })
         now = 2_500
@@ -1357,6 +1385,9 @@ class CampTest {
         follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
         now = 100
         follower.ready()
+        // In step at the put-on's first look, its landing looked at (fx6 item 7).
+        now = 1_100
+        follower.step(state(positionMs = 60_000), SERVER + 1_100, 0, at(lanternCopy.path, 61_100), copies::get) { _, _ -> null }
         now = 2_000
         assertEquals("off before the move: a first read", CampStep(speed = 1.04f), step(2_000, 61_500))
         follower.rerouted()

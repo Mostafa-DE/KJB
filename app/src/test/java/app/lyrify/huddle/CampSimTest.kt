@@ -1142,6 +1142,39 @@ class CampSimTest {
         }
     }
 
+    @Test
+    fun `a member joining is in step with the host 2 s after its first sound, its put-on's landing dipped at once, never left to speed (fx6 item 7)`() = runTest(timeout = 60.seconds) {
+        // fx4's measure (fx6 item 7): a member's first put-on, its put-on lead not learnt yet, landed 400 ms behind, just
+        // under a seek, and took 13 s of speed to come in step.
+        val sim = camp(listOf(lanternTune, bellTune), startMs = 30_000, settleMs = 9_000)
+        sim.story(3_000, 10_000, "join and settle")
+        for (name in listOf("kit", "auk")) {
+            val first = sim[name].span(3_000, 12_000).first { it.hash != null }
+            assertTrue("$name in step 2 s after its first sound at ${first.atMs}: ${offMs(sim[name], sim["wren"], first.atMs + 2_000, first.atMs + 6_000)} ms", offMs(sim[name], sim["wren"], first.atMs + 2_000, first.atMs + 6_000) <= IN_STEP_MS)
+        }
+    }
+
+    @Test
+    fun `a member whose main thread is busy across the host's start is sought under its hold and comes in in step with the host (fx6 item 6)`() = runTest(timeout = 60.seconds) {
+        // Grok round 4: woken after the start, a held member was sought to the live place a seek's lead on, but under its hold it
+        // sounds a start's time after its seek is ready too: it came in that much behind and drew the others up.
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
+        val kit = sim["kit"]
+        sim.run(5_000)
+        val tap = sim.now
+        sim["wren"].userNext()
+        while (kit.steps.lastOrNull()?.second?.hold != true && sim.now < tap + 3_000) sim.run(TICK_MS)
+        val start = kit.sentHere.last { it.state.startMs != null }.state.startMs!! - SERVER
+        // Held for its start: its main thread then busy till 300 ms past it.
+        kit.mainBusyUntil = start + 300
+        sim.run(10_000)
+        sim.story(tap - 500, tap + 4_000, "kit's main thread busy across the start")
+        val first = kit.span(start, start + 3_000).first { it.hash == "h-bell" }
+        val host = sim["wren"].at(first.atMs)!!
+        assertTrue("kit comes in at the host's place: ${first.positionMs} ms, the host ${host.positionMs} ms", host.hash == "h-bell" && abs(first.positionMs - host.positionMs) <= IN_STEP_MS)
+        assertTrue("kit in step: ${offMs(kit, sim["wren"], first.atMs, first.atMs + 5_000)} ms", offMs(kit, sim["wren"], first.atMs, first.atMs + 5_000) <= IN_STEP_MS)
+    }
+
     // 6. The host hands over mid-song
 
     @Test
