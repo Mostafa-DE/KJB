@@ -159,12 +159,19 @@ class CampSimTest {
             /** The next Camp states this phone sends to each friend (by name) that are lost on that friend's live link, as [Line.lossPct]'s are. */
             val loseStates = HashMap<String, Int>()
 
+            /**
+             * How much longer each post of this phone's to a friend (by name) takes while set: its answer hangs (a socket
+             * slow to time out); and how long its player takes to read what plays ([playing]): a song's full audio hashed.
+             */
+            val slowTo = HashMap<String, Long>()
+            var hashMs = 0L
+
             /** Each Camp state sent to this phone, as [Sent]. */
             val sentHere = mutableListOf<Sent>()
             val link = object : CampLink {
                 override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? {
                     if (friends.none { it.id == friendId }) return null
-                    delay(line.upMs + jitter(line.jitterMs))
+                    delay(line.upMs + jitter(line.jitterMs) + (slowTo[friendId.removePrefix("f-")] ?: 0))
                     val message = make("m-$name-${posts++}", 0)
                     val to = phones.getValue(friendId.removePrefix("f-"))
                     if (message is Message.CampState && (failStates[to.name] ?: 0) > 0) {
@@ -457,6 +464,7 @@ class CampSimTest {
             private fun tuneAt(path: String): Tune? = tunes.firstOrNull { it.path == path }
 
             override suspend fun playing(): CampNow? {
+                delay(hashMs)
                 val queue = core.book.value.current ?: return null
                 // The host's own move waiting for its start (ss1): its song and its place then, as the Camp starts it.
                 val waiting = turns?.hostMove
@@ -978,6 +986,56 @@ class CampSimTest {
         assertEquals(listOf(CampPhase.JOINING, CampPhase.LISTENING), sim["kit"].phases.map { it.second }.dropWhile { it != CampPhase.JOINING })
         assertEquals(1, sim["wren"].camp.view.value.state!!.members.count { it.self == "s-kit" })
         assertEquals("kit's songs", listOf("h-lantern"), sim["kit"].span(joinedAt, joinedAt + 20_000).mapNotNull { it.hash }.distinct())
+    }
+
+    // Council round 3 (fx1): delays on the host before its state is stamped, a song's audio hashed or a post in flight
+
+    /** Every phone in step, the host's Next [before] ([Sim] set up) and 10 s on: when each phone starts the bell. */
+    private fun TestScope.nextAfter(before: (Sim) -> Unit): Pair<Sim, Map<String, Heard>> {
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
+        sim.run(5_000)
+        val next = sim.now
+        before(sim)
+        sim["wren"].userNext()
+        sim.run(10_000)
+        sim.story(next - 500, next + 4_000, "host's Next, delayed on the host")
+        return sim to sim.phones.values.associate { phone -> phone.name to phone.span(next, next + 10_000).first { it.hash == "h-bell" } }
+    }
+
+    @Test
+    fun `a host whose player takes a second to read its song still starts its Next on every phone together`() = runTest(timeout = 60.seconds) {
+        // Council round 3: the start was fixed at the host's first turn and its state stamped after the song's audio was
+        // hashed, so the members got it that much late.
+        val (_, starts) = nextAfter { it["wren"].hashMs = 1_200 }
+        val host = starts.getValue("wren")
+        for ((name, start) in starts) {
+            assertTrue("$name starts the bell within $IN_STEP_MS ms of the host: $starts", abs(start.atMs - host.atMs) <= IN_STEP_MS)
+            assertTrue("$name hears the bell's start: ${start.positionMs} ms", start.positionMs <= CampFollower.STEP_MS)
+        }
+    }
+
+    @Test
+    fun `a host's post to one member hanging as it taps Next keeps the others' start, and that member joins at the live place`() = runTest(timeout = 60.seconds) {
+        // Council round 3: the host's states waited for every member's post, so one in flight held the Next back for all.
+        lateinit var wren: Sim.Phone
+        val (sim, starts) = nextAfter { set ->
+            wren = set["wren"]
+            // A heartbeat's post to auk hangs 2 s; the Next's goes after it, as quick as ever.
+            wren.slowTo["auk"] = 2_000
+            backgroundScope.launch { wren.camp.changed(player = false) }
+            set.run(200)
+            wren.slowTo.clear()
+        }
+        val host = starts.getValue("wren")
+        val kit = starts.getValue("kit")
+        val auk = starts.getValue("auk")
+        assertTrue("kit starts the bell within $IN_STEP_MS ms of the host: $starts", abs(kit.atMs - host.atMs) <= IN_STEP_MS)
+        assertTrue("kit hears the bell's start: ${kit.positionMs} ms", kit.positionMs <= CampFollower.STEP_MS)
+        // Auk's states wait for the post in flight, the newest only then: it joins at the live place within the resend
+        // window, a put-on's landing off it, and is in step a few seconds on.
+        assertTrue("auk joins the bell within $RESEND_WINDOW_MS ms of the host: $starts", auk.atMs - host.atMs in 0..RESEND_WINDOW_MS)
+        assertTrue("auk joins at the live place: ${auk.positionMs} ms, the host ${wren.at(auk.atMs)!!.positionMs} ms", abs(auk.positionMs - wren.at(auk.atMs)!!.positionMs) <= CampFollower.STEP_MS)
+        assertTrue("auk in step: ${offMs(sim["auk"], wren, auk.atMs + 6_000, auk.atMs + 8_000)} ms", offMs(sim["auk"], wren, auk.atMs + 6_000, auk.atMs + 8_000) <= IN_STEP_MS)
     }
 
     // 6. The host hands over mid-song

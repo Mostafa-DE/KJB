@@ -2206,14 +2206,16 @@ class Camp(
     }
 
     /**
-     * When the host's own player's move number [move] starts on every phone, this one's too (ss1, player/CampPart.kt): at
-     * its tap, ahead by its state's [COALESCE_MS] and the [startLead]; asked again, the same start. Null without the
-     * server's clock: it moves at once, as before 4.4.
+     * When the host's own player's move number [move] starts on every phone, this one's too (ss1, player/CampPart.kt): a
+     * [startLead] after the state that names it was stamped, fixed then ([sendState]), so nothing on the host before the
+     * stamp (its coalescing, its song's audio hashed) takes from the members' time (council round 3). Till then it is
+     * as far ahead as it would be stamped now, always ahead, so the host's player is never let go before. Null without
+     * the server's clock: it moves at once, as before 4.4.
      */
-    suspend fun startOf(move: Long): Long? = lock.withLock { serverNow()?.let { startOf(move, it + COALESCE_MS) } }
+    suspend fun startOf(move: Long): Long? = lock.withLock { serverNow()?.let { now -> startFor?.takeIf { it.first == move }?.second ?: (now + COALESCE_MS + startLead()) } }
 
-    /** The start of the host's own move [move] ([startOf]): the one it has, or a [startLead] ahead of [from]. Under [lock]. */
-    private fun startOf(move: Long, from: Long): Long = startFor?.takeIf { it.first == move }?.second ?: (from + startLead()).also { startFor = move to it }
+    /** The start of the host's own move [move] ([startOf]): the one it has, or a [startLead] after [stamp], fixed. Under [lock]. */
+    private fun startOf(move: Long, stamp: Long): Long = startFor?.takeIf { it.first == move }?.second ?: (stamp + startLead()).also { startFor = move to it }
 
     /**
      * How far ahead a move starts (ss1): as long as its listening member slowest to get and play it says it takes (its
