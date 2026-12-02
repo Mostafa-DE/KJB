@@ -34,6 +34,9 @@ class FakeServer : HuddleServer {
 
     /** How long an accept's answer takes (virtual time): two joins of one link can run at once. */
     var acceptDelay: Long = 0
+
+    /** By box, how long a send into it takes (virtual time) before it lands: one friend's slow network. */
+    var sendDelays: Map<String, Long> = emptyMap()
     var slowMs: Long = 0
     var clock: () -> Long = { 0 }
     /** Invite id to its owner id and the accept's data, null while waiting. */
@@ -91,6 +94,7 @@ class FakeServer : HuddleServer {
 
     override suspend fun send(box: String, kind: Kind, data: String, wake: String?): PostAnswer {
         requests += "send"
+        sendDelays[box]?.let { delay(it) }
         if (!online || "send" in silent) return PostAnswer.NO_ANSWER
         val next = ++seq
         val posted = boxes.getOrPut(box) { ArrayList() }

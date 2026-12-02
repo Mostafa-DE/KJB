@@ -3094,4 +3094,28 @@ class HuddleTest {
         wren.sync()
         assertEquals(1, handed.size)
     }
+
+    @Test
+    fun `one friend's slow network holds back no other friend's newer now, and never lands an older now after a newer one`() = runTest {
+        // Council c2 round 2 (Claude): the sends to every friend waited together, so a pause waited on one friend's slow send.
+        val (wren, _) = phone("Wren")
+        val (rook, _) = phone("Rook")
+        val (juniper, _) = phone("Juniper")
+        val (_, wrenOnJuniper) = friends(wren, juniper)
+        val (_, rookOnJuniper) = friends(rook, juniper)
+        server.sendDelays = mapOf(rookOnJuniper.outBox to 10_000L)
+        juniper.listening(NowState.PLAYING, 0, now + testScheduler.currentTime) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS)
+        runCurrent()
+        juniper.listening(NowState.PAUSED, 1_000, now + testScheduler.currentTime) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS)
+        runCurrent()
+        wren.sync()
+        assertEquals("not held back by Rook's slow send", listOf(NowState.PAUSED), wren.state.first().live.values.map { it.state })
+        assertTrue(server.waiting(wrenOnJuniper.outBox).isNotEmpty())
+        advanceTimeBy(30_000)
+        runCurrent()
+        rook.sync()
+        assertEquals("the pause landed after the play it replaces", listOf(NowState.PAUSED), rook.state.first().live.values.map { it.state })
+    }
 }

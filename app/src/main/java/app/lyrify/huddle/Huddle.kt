@@ -251,8 +251,14 @@ class Huddle(
     /** Your nows told so far ([listening]): one goes only while it is the newest. */
     private val nows = AtomicLong(0)
 
-    /** One now at a time, so a friend's server keeps the newest. */
+    /** One now made at a time, in the order told ([shown], [songCover]); each friend's sends wait on [nowSends] only. */
     private val nowLock = Mutex()
+
+    /**
+     * By friend id: one now at a time to each friend, so their server keeps the newest, and one friend's slow send holds
+     * back only that friend's next now (council c2 round 2).
+     */
+    private val nowSends = ConcurrentHashMap<String, Mutex>()
 
     /** The newest now told ([listening]): a stop takes it back when there is none of yours to share. Under [nowLock]. */
     private var shown: Message.Now? = null
@@ -578,18 +584,26 @@ class Huddle(
             val reached = HashSet<String>()
             for (wait in listOf(0L) + NOW_RETRY_MS) {
                 delay(wait)
-                val missed = nowLock.withLock {
-                    // A newer one replaces it.
-                    if (nows.get() != told) return@launch
-                    val unreached = now().friends.filter { it.sharePlays && it.id !in reached }
-                    val answers = coroutineScope { unreached.map { friend -> async { outgoing(friend, message, Kind.NOW, notBefore = clock())?.let { sendTo(it.box, Kind.NOW, it.data, wake = null) } } }.awaitAll() }
-                    unreached.zip(answers).forEach { (friend, answer) -> if (answer != PostAnswer.NO_ANSWER) reached += friend.id }
-                    answers.count { it == PostAnswer.NO_ANSWER }.also {
-                        // A cover every friend got: the song's next nows carry none. Until then they carry it.
-                        if (it == 0 && message.cover != null) songCover = message.song to CompletableDeferred<CoverFound<ByteArray>?>(CoverFound.NoArt)
-                    }
+                // A newer one replaces it.
+                if (nows.get() != told) return@launch
+                val unreached = now().friends.filter { it.sharePlays && it.id !in reached }
+                val answers = coroutineScope {
+                    unreached.map { friend ->
+                        async {
+                            // Checked again once this friend's last send is through: they never get an older now after a newer one.
+                            nowSends.computeIfAbsent(friend.id) { Mutex() }.withLock {
+                                if (nows.get() == told) outgoing(friend, message, Kind.NOW, notBefore = clock())?.let { sendTo(it.box, Kind.NOW, it.data, wake = null) } else null
+                            }
+                        }
+                    }.awaitAll()
                 }
-                if (missed == 0) return@launch
+                unreached.zip(answers).forEach { (friend, answer) -> if (answer != PostAnswer.NO_ANSWER) reached += friend.id }
+                val missed = answers.count { it == PostAnswer.NO_ANSWER }
+                if (missed == 0) {
+                    // A cover every friend got: the song's next nows carry none. Until then they carry it.
+                    if (message.cover != null) nowLock.withLock { if (nows.get() == told) songCover = message.song to CompletableDeferred<CoverFound<ByteArray>?>(CoverFound.NoArt) }
+                    return@launch
+                }
                 log("huddle: now not sent to $missed (no_answer)")
             }
         }
