@@ -26,6 +26,7 @@ import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Speed
 import app.lyrify.player.campCard
+import app.lyrify.player.campResume
 import app.lyrify.player.campWakes
 import app.lyrify.player.parkAtEnd
 import app.lyrify.settings.CampSettings
@@ -362,12 +363,12 @@ class CampSimTest {
                             following = false
                             return@collectLatest
                         }
-                        val hands = CampHands(engine, core, side, follower, this@launch, { 0 }, make, ::campSpeed) { following = it }
+                        val hands = CampHands(engine, core, side, follower, this@launch, { 0 }, make, {}, ::campSpeed) { following = it }
                         val turns = CampTurns(follower, camp.files, { _, _, _, _ -> null }, engine.playWhenReady).also { this@Phone.turns = it }
                         engine.campMoves = { uid, positionMs ->
                             val jumped = uid == campJump
                             campJump = null
-                            (!jumped && !moving && turns.takes(camp.view.value, uid, positionMs, engine.playWhenReady) { ++moveCount }).also { takes ->
+                            (!jumped && !moving && turns.takes(camp.view.value, uid, positionMs, engine.playWhenReady, left = false) { ++moveCount }).also { takes ->
                                 if (takes) {
                                     hostMoved()
                                     stirred.value++
@@ -472,7 +473,10 @@ class CampSimTest {
             override fun control(action: CampAction, positionMs: Long?) {
                 scope.backgroundScope.launch {
                     when (action) {
-                        CampAction.PLAY -> userPlay()
+                        CampAction.PLAY -> {
+                            turns?.let { campResume(engine, it, camp.view.value) { ++moveCount } }
+                            userPlay()
+                        }
                         CampAction.PAUSE -> userPause()
                         CampAction.NEXT -> userNext()
                         CampAction.PREVIOUS -> engine.seek(engine.index, 0)
@@ -990,6 +994,32 @@ class CampSimTest {
         assertTrue("the host never stepped out", !sim["wren"].camp.view.value.let { it.away != null })
         assertTrue("the host hears its song", sim["wren"].span(added + 3_000, added + 15_000).all { it.hash == "h-tin" })
         assertTrue(offMs(sim["kit"], sim["wren"], added + 5_000, added + 15_000) <= IN_STEP_MS)
+    }
+
+    // Pause and Resume for everyone
+
+    @Test
+    fun `Resume for everyone starts the Camp's song on every phone at one time, the host's too, from where it paused (target)`() = runTest(timeout = 60.seconds) {
+        // Council round 3 (Opus P2-6, fx3 item 3): the host played at once and each member came in after its delivery.
+        val sim = camp(listOf(lanternTune, bellTune), startMs = 30_000)
+        val wren = sim["wren"]
+        sim.run(3_000)
+        backgroundScope.launch { wren.camp.pauseForEveryone() }
+        sim.run(10_000)
+        assertTrue("all silent", sim.phones.values.all { it.at(sim.now - TICK_MS)?.hash == null })
+        val tap = sim.now
+        backgroundScope.launch { wren.camp.resumeForEveryone() }
+        sim.run(10_000)
+        sim.story(tap - 500, tap + 3_000, "Resume for everyone")
+        val starts = sim.phones.values.associate { phone -> phone.name to phone.span(tap, tap + 10_000).first { it.hash != null } }
+        val first = starts.values.minOf { it.atMs }
+        val last = starts.values.maxOf { it.atMs }
+        assertTrue("every phone starts within 100 ms of the others: $starts", last - first <= 100)
+        assertTrue("each from the same place: $starts", starts.values.maxOf { it.positionMs } - starts.values.minOf { it.positionMs } <= 100)
+        for (name in listOf("kit", "auk")) {
+            assertTrue("$name in step: ${offMs(sim[name], wren, tap + 3_000, tap + 10_000)} ms", offMs(sim[name], wren, tap + 3_000, tap + 10_000) <= IN_STEP_MS)
+            assertTrue(!sim[name].steppedOut(0))
+        }
     }
 
     // 8. The same song queued twice in a row

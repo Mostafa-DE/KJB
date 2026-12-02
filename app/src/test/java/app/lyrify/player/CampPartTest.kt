@@ -8,6 +8,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import app.lyrify.audio.ALBUM
 import app.lyrify.audio.CrossfadeEngine
 import app.lyrify.audio.FadeRig
 import app.lyrify.audio.FadeRules
@@ -154,20 +155,23 @@ class CampPartTest {
         // The owner's option C (ss1): the host's player never moves at the tap, so the old song's tail never comes back.
         val move = HostMove(1, uid = 7, positionMs = 30_000)
         // Its start at 10 s on the Camp's clock; a start takes 100 ms to sound, a move 200 ms to be ready.
-        fun step(at: HostMove = move, now: Long, goes: Boolean = true, ended: Boolean = false) = campHostStep(at, 10_000, now, goes, ended, 100, 200)
+        fun step(at: HostMove = move, now: Long, goes: Boolean = true, ended: Boolean = false) = campHostStep(at, 10_000, now, goes, ended, 100, 200, 120)
         assertEquals(CampStep(fadeOutMs = 1_700, wakeMs = 1_700), step(now = 8_000))
         assertEquals("ready: made, silent and held", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 200), step(now = 9_700))
-        assertEquals("woken late for it: made, held, playing at once", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 0), step(now = 10_050))
+        assertEquals("woken a moment late for it: made, held, playing at once", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 0), step(now = 9_920))
+        // Woken past its start (fx3 item 5, GPT P2): made where the Camp is by the time it sounds, a seek's lead on, and plays.
+        assertEquals("woken late for it: made at the live place", CampStep(seekTo = 30_170), step(now = 10_050))
         // Its song at its end before then (it pauses there, never going on into its next song): made at once.
         assertEquals(CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 1_900), step(now = 8_000, ended = true))
         val made = move.copy(made = true)
         assertEquals(CampStep(playing = false, held = true, wakeMs = 100), step(made, now = 9_800))
         assertEquals("a start's lead before its start: it plays", CampStep(), step(made, now = 9_900))
-        assertEquals(CampStep(), step(made, now = 10_400))
+        assertEquals("let go late (a long task on the main thread): at the live place first", CampStep(seekTo = 30_520), step(made, now = 10_400))
+        assertEquals("a moment late plays on from where it is", CampStep(), step(made, now = 9_940))
         // Paused for everyone, the host's own Pause or away, before or after it was made: made now, as it is.
         assertEquals(CampStep(seekTo = 30_000), step(now = 8_000, goes = false))
         assertEquals(CampStep(seekTo = 30_000), step(made, now = 9_800, goes = false))
-        assertEquals("no clock: at once, as before 4.4", CampStep(seekTo = 30_000), campHostStep(move, null, 8_000, true, false, 100, 200))
+        assertEquals("no clock: at once, as before 4.4", CampStep(seekTo = 30_000), campHostStep(move, null, 8_000, true, false, 100, 200, 120))
     }
 
     @Test
@@ -347,7 +351,10 @@ class CampPartTest {
         /** The player moved (a song started, it played or stopped, it ended): the loop turns at once, as CampPart's does. */
         private var stirred = 0
         private val hands: CampHands
-        private val turns: CampTurns
+        val turns: CampTurns
+
+        /** Each time the loop asked the phone to stay awake (true) or let it sleep (false), as CampPart's wake lock does. */
+        val awake = mutableListOf<Boolean>()
 
         /** The host's own move being made ([CampPart]'s `moving`): no move of the gate's. */
         private var moving = false
@@ -444,7 +451,7 @@ class CampPartTest {
                 }
                 Unit
             }
-            hands = CampHands(engine, core, side, follower, test.backgroundScope, { 0 }, make, {}, {})
+            hands = CampHands(engine, core, side, follower, test.backgroundScope, { 0 }, make, { awake += it }, {}, {})
             turns = CampTurns(follower, side.files, { _, _, _, _ -> null }, engine.playWhenReady)
             test.runCurrent()
         }
@@ -472,7 +479,10 @@ class CampPartTest {
         /** The host's own moves taken for their start while its Camp plays [view] (ss1), as CampPart's gate takes them. */
         fun gate(view: CampView) {
             var number = 0L
-            engine.campMoves = { uid, positionMs -> !moving && turns.takes(view, uid, positionMs, engine.playWhenReady) { ++number } }
+            engine.campMoves = { uid, positionMs ->
+                val left = uid in engine.loaded && core.book.value.current?.items?.none { it.uid == engine.loaded.getOrNull(engine.index) } == true
+                !moving && turns.takes(view, uid, positionMs, engine.playWhenReady, left) { ++number }
+            }
         }
 
         /** One turn now, at "My speaker is late" [lateMs]; the next turn's wake (ms). */
@@ -862,6 +872,134 @@ class CampPartTest {
         assertFalse(loop.engine.campHolding)
         assertEquals(1f, loop.engine.campGain)
         assertTrue("from its start: ${loop.positionMs} vs ${loop.clock() - start}", abs(loop.positionMs - (loop.clock() - start)) <= SEEK_OVER_MS)
+    }
+
+    /** The host playing its own queue of the Loop's songs from song 0 at [positionMs], its Camp's gate on, 5 s on. */
+    private fun Loop.hosting(positionMs: Long = 0): CampView {
+        core.switch { it.play(songs.map { song -> song.ref }, 0, PLAYLIST, clock()).let { played -> played.copy(book = played.book.place(0, positionMs)) } }
+        engine.setPlayWhenReady(true)
+        return host().also { host ->
+            gate(host)
+            follow(host, 5_000)
+        }
+    }
+
+    @Test
+    fun `a second Next while the host's own move waits goes on from the song to come, and the session shows that song (fx3 item 2)`() = runTest {
+        // Council round 3 (Fable P2-1, Opus P2-2): the session counted Next from the song still playing, so a double Next
+        // moved one song, and the notification showed the old song through the wait.
+        val loop = Loop(this)
+        loop.hosting()
+        val tap = loop.clock()
+        loop.startOf = { Loop.SERVER + tap + 1_200 }
+        val player = LyrifyPlayer(Looper.getMainLooper(), loop.engine, loop.core, { SkipAmounts(10_000, 10_000) }, {}, campWaiting = { loop.turns.hostMove })
+        player.seekToNext()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("the session shows the song to come", 1, player.currentMediaItemIndex)
+        assertEquals("from its start", 0L, player.currentPosition)
+        player.seekToNext()
+        shadowOf(Looper.getMainLooper()).idle()
+        val uids = loop.core.book.value.current!!.items.map { it.uid }
+        assertEquals("two Nexts, two songs on", uids[2], loop.turns.hostMove?.uid)
+        assertEquals(2, player.currentMediaItemIndex)
+        assertEquals("the player stays at the tap", 0, loop.song)
+        player.seekToPrevious()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Previous from the song to come", uids[1], loop.turns.hostMove?.uid)
+        player.release()
+    }
+
+    @Test
+    fun `a song of another queue tapped on the host waits for its start like a move, held silent, and is first heard at the start (fx3 item 4)`() = runTest {
+        // Council round 3 (GPT P2): a queue loaded went at once, unscheduled, so the host heard it first and the members
+        // joined it part way through.
+        val loop = Loop(this)
+        val host = loop.hosting()
+        val tap = loop.clock()
+        val start = tap + 1_200
+        loop.startOf = { Loop.SERVER + start }
+        loop.core.switch { it.play(listOf(loop.songs[2].ref, loop.songs[3].ref), 0, ALBUM, loop.clock()) }
+        runCurrent()
+        assertEquals("the song tapped waits for its start", loop.core.book.value.current!!.items[0].uid, loop.turns.hostMove?.uid)
+        loop.heard.clear()
+        loop.follow(host, 3_000)
+        val first = loop.heard.firstOrNull { it.second == 2 }?.first
+        assertNotNull("song 2 heard", first)
+        assertTrue("song 2 first heard at its start: $first vs $start", first!! in start - 150..start + 100)
+        assertEquals(2, loop.song)
+        assertFalse(loop.engine.campHolding)
+        assertEquals(1f, loop.engine.campGain)
+        assertTrue("from its start: ${loop.positionMs} vs ${loop.clock() - start}", abs(loop.positionMs - (loop.clock() - start)) <= SEEK_OVER_MS)
+    }
+
+    @Test
+    fun `a host whose loop wakes past its own move's start is put at the live place first, never behind its members (fx3 item 5)`() = runTest {
+        // Council round 3 (GPT P2): let go late (a long task on the main thread over the start), the host played the move
+        // from its place then, behind the members, and its next state pulled them back.
+        val loop = Loop(this)
+        val host = loop.hosting()
+        val tap = loop.clock()
+        val start = tap + 1_200
+        loop.startOf = { Loop.SERVER + start }
+        loop.engine.seek(loop.engine.index + 1, 0)
+        loop.follow(host, 1_050)
+        assertTrue("made and held", loop.engine.campHolding)
+        // No turn till 700 ms past the start.
+        loop.run(start + 700 - loop.clock())
+        loop.follow(host, 2_000)
+        assertEquals(1, loop.song)
+        assertFalse(loop.engine.campHolding)
+        assertTrue("at the live place: ${loop.positionMs} vs ${loop.clock() - start}", abs(loop.positionMs - (loop.clock() - start)) <= 200)
+    }
+
+    @Test
+    fun `the phone stays awake while a start holds its player, and may sleep once it plays (fx3 item 7)`() = runTest {
+        // Council round 3 (Opus P3-4): held, the player is paused and lets its wake lock go, so with the screen off the
+        // phone could sleep through the start.
+        val loop = Loop(this)
+        val host = loop.hosting()
+        val tap = loop.clock()
+        loop.startOf = { Loop.SERVER + tap + 1_200 }
+        loop.engine.seek(loop.engine.index + 1, 0)
+        loop.follow(host, 1_050)
+        assertTrue(loop.engine.campHolding)
+        assertEquals("awake while held", true, loop.awake.lastOrNull())
+        loop.follow(host, 1_000)
+        assertFalse(loop.engine.campHolding)
+        assertEquals("let sleep once it plays", false, loop.awake.lastOrNull())
+    }
+
+    @Test
+    fun `the host's song ending while its own move waits is no stop of its Camp (fx3 item 8, Fable P3-4)`() = runTest {
+        // Council round 3: the song's end during the wait was told as the queue's end, and the empty Camp's 15 minutes
+        // counted the host as stopped from then on.
+        val loop = Loop(this)
+        val host = loop.hosting(positionMs = 53_800)
+        val tap = loop.clock()
+        loop.startOf = { Loop.SERVER + tap + 1_500 }
+        loop.engine.seek(loop.engine.index + 1, 0)
+        loop.follow(host, 3_000)
+        assertEquals(1, loop.song)
+        assertTrue(loop.engine.isPlaying)
+        assertFalse("no stop: ${loop.asked}", "stopped" in loop.asked)
+    }
+
+    @Test
+    fun `the song playing taken out of the host's queue moves its player on at once, no move of the host's to wait for (fx3 item 8, Fable P3-3)`() = runTest {
+        // Council round 3: the bridge's move off the song leaving was taken as the host's own move, so the next song
+        // played at once and started again at the move's start.
+        val loop = Loop(this)
+        val host = loop.hosting()
+        loop.startOf = { Loop.SERVER + loop.clock() + 1_200 }
+        val queue = loop.core.book.value.current!!
+        loop.core.change { it.removeUids(queue.id, setOf(queue.items[0].uid)) }
+        runCurrent()
+        assertNull("no move waits", loop.turns.hostMove)
+        loop.starts.clear()
+        loop.follow(host, 2_000)
+        assertEquals(1, loop.song)
+        assertTrue(loop.engine.isPlaying)
+        assertTrue("never started again: ${loop.starts}", loop.starts.isEmpty())
     }
 
     @Test

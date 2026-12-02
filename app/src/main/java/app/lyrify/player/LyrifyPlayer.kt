@@ -171,6 +171,8 @@ class LyrifyPlayer(
     private val sync: () -> Unit,
     /** Before a controller moves the player (Next, Previous, a seek): the play counter hears where it was. */
     private val beforeSeek: () -> Unit = {},
+    /** The host's own move waiting for its start in a live Camp (fx3 item 2). */
+    private val campWaiting: () -> HostMove? = { null },
 ) : SimpleBasePlayer(looper) {
     /**
      * A jump the engine made that the session's own state cannot see, told to the controllers with the next state: the

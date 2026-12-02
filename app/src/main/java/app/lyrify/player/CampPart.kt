@@ -156,7 +156,7 @@ data class HostMove(val number: Long, val uid: Long, val positionMs: Long, val m
  * first: made at once, held. Without the Camp's clock, or as the Camp no longer [goes] (paused for everyone, the host's
  * own Pause, the host away): made now as it is, not held. [CampStep.wakeMs], its next look at the latest.
  */
-fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolean, ended: Boolean, startLeadMs: Long, prepareLeadMs: Long): CampStep {
+fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolean, ended: Boolean, startLeadMs: Long, prepareLeadMs: Long, inSongLeadMs: Long): CampStep {
     if (startsAt == null || serverNow == null || !goes) return CampStep(seekTo = move.positionMs)
     val go = startsAt - startLeadMs - serverNow
     val ready = go - prepareLeadMs
@@ -167,6 +167,9 @@ fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolea
         else -> CampStep()
     }
 }
+
+/** Resume for everyone on the host's own queue (fx3 item 3). */
+fun campResume(engine: CrossfadeEngine, turns: CampTurns, view: CampView, number: () -> Long) = Unit
 
 /** A dip looks this often whether the player plays again after its seek. */
 private const val DIP_LOOK_MS: Long = 10
@@ -368,7 +371,7 @@ class CampTurns(
      * ([playWhenReady]): true when the Camp takes it ([hostMove], numbered by [number]), which it makes itself at its start
      * (ss1), the music fading out meanwhile; false, the player moves now.
      */
-    fun takes(view: CampView, uid: Long, positionMs: Long, playWhenReady: Boolean, number: () -> Long): Boolean =
+    fun takes(view: CampView, uid: Long, positionMs: Long, playWhenReady: Boolean, left: Boolean, number: () -> Long): Boolean =
         (view.phase == CampPhase.HOSTING && view.ownQueue && view.away == null && view.state?.playing == true && playWhenReady).also { takes ->
             if (takes) hostMove = HostMove(number(), uid, positionMs)
         }
@@ -430,7 +433,7 @@ class CampTurns(
             var hold: Boolean? = null
             hostMove?.let { move ->
                 val goes = view.phase == CampPhase.HOSTING && view.ownQueue && view.away == null && view.state?.playing == true && (wants || now.ended)
-                val step = campHostStep(move, hostStartMs, serverNow, goes, now.ended, follower.leadMs(CampSeek.START), follower.leadMs(CampSeek.PREPARE))
+                val step = campHostStep(move, hostStartMs, serverNow, goes, now.ended, follower.leadMs(CampSeek.START), follower.leadMs(CampSeek.PREPARE), follower.leadMs(CampSeek.IN_SONG))
                 when {
                     step.fadeOutMs != null -> fadeOutMs = step.fadeOutMs
                     // Made now: silent and held for its start, its time to be ready measured; or as it is.
@@ -553,6 +556,7 @@ internal class CampHands(
     private val scope: CoroutineScope,
     private val crossfadeMs: () -> Long,
     private val make: (HostMove) -> Unit,
+    private val awake: (Boolean) -> Unit,
     private val speed: (Speed?) -> Unit,
     private val following: (Boolean) -> Unit,
 ) {
@@ -815,14 +819,14 @@ class CampPart : ServicePart, CampPlayer {
                     _following.value = false
                     return@collectLatest
                 }
-                val hands = CampHands(engine, core, side, follower, this@launch, { campCrossfadeMs(settings.value.audio.crossfadeSeconds) }, make, { _speed.value = it }) { _following.value = it }
+                val hands = CampHands(engine, core, side, follower, this@launch, { campCrossfadeMs(settings.value.audio.crossfadeSeconds) }, make, {}, { _speed.value = it }) { _following.value = it }
                 val turns = CampTurns(follower, camp.files, ::fillerFor, engine.playWhenReady).also { this@CampPart.turns = it }
                 // A move of the host's own player while its Camp plays (ss1): it waits for its start ([HostMove]), the music
                 // fading out meanwhile, never a sound of it before then. Not the Camp's own jump back, nor this part's own move.
                 engine.campMoves = { uid, positionMs ->
                     val jumped = uid == campJump
                     campJump = null
-                    (!jumped && !moving && turns.takes(camp.view.value, uid, positionMs, engine.playWhenReady) { ++moveCount }).also { takes ->
+                    (!jumped && !moving && turns.takes(camp.view.value, uid, positionMs, engine.playWhenReady, left = false) { ++moveCount }).also { takes ->
                         if (takes) {
                             hostMoved()
                             stirred.value++
@@ -920,7 +924,10 @@ class CampPart : ServicePart, CampPlayer {
         scope?.launch {
             val player = session.player
             when (action) {
-                CampAction.PLAY -> player.play()
+                CampAction.PLAY -> {
+                    turns?.let { campResume(service.playbackEngine, it, HuddleGraph.camp(service).view.value) { ++moveCount } }
+                    player.play()
+                }
                 CampAction.PAUSE -> player.pause()
                 CampAction.NEXT -> player.seekToNext()
                 CampAction.PREVIOUS -> player.seekToPrevious()
