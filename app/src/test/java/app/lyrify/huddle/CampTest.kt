@@ -560,6 +560,42 @@ class CampTest {
         follower.step(ahead, SERVER, 0, at(null, 0, playing = false), copies::get) { _, _ -> null }
         now = 1_300
         assertEquals(CampStep(seekTo = 201_000, next = bellCopy), follower.step(ahead, SERVER + 1_300, 0, at(lanternCopy.path, 200_500, playing = false), copies::get) { _, _ -> null })
+        // Grok review of tl0: its player read the file 200.9 s long, shorter than the card: no further than that.
+        now = 0
+        val short = CampFollower { now * 1_000_000 }
+        short.step(ahead, SERVER, 0, at(null, 0, playing = false), copies::get) { _, _ -> null }
+        now = 1_300
+        assertEquals(CampStep(seekTo = 200_900, next = bellCopy), short.step(ahead, SERVER + 1_300, 0, at(lanternCopy.path, 200_500, playing = false, durationMs = 200_900), copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `a phone still held for a start when the timeline is on another song with no start ahead puts that song on to play, never held (Grok review of tl0)`() {
+        // Grok review of tl0: the hold kept across a song change (round 7) stood for any later song too, so a song put on
+        // at the live place (the start long gone, the phone back from away) was held while it loaded.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy, "h-ferry" to ferryCopy)
+        follower.step(state(positionMs = 0, startMs = SERVER + 1_000), SERVER, 0, at(null, 0, playing = false), copies::get) { _, _ -> null }
+        now = 20_000
+        val onBell = state(positionMs = 5_000, serverMs = SERVER + 20_000, seq = 2, song = bell, next = listOf(CampSong(ferry, "h-ferry"))).copy(hash = "h-bell")
+        val put = follower.step(onBell, SERVER + 20_000, 0, at(lanternCopy.path, 0, playing = false), copies::get) { _, _ -> null }
+        assertEquals(bellCopy, put.play)
+        now = 20_100
+        assertFalse("its load is no hold", follower.step(onBell, SERVER + 20_100, 0, at(bellCopy.path, put.seekTo!!, playing = false, buffering = true), copies::get) { _, _ -> null }.held)
+    }
+
+    @Test
+    fun `a new hold for a start judges its late wake by where it sounds, whatever start was measured before it (Grok review of tl0)`() {
+        // Grok review of tl0: a start let go that never sounded (paused first) left a start measuring, so a later hold at
+        // its place, woken 30 ms after its own start, was taken for one already on its way and played 150 ms late.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        follower.started()
+        val ahead = state(positionMs = 40_000, startMs = SERVER + 1_000)
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = 1_000 - follower.leadMs(CampSeek.START), held = true), follower.step(ahead, SERVER, 0, at(lanternCopy.path, 40_000, playing = false), copies::get) { _, _ -> null })
+        now = 1_030
+        assertEquals(CampStep(seekTo = 40_030 + follower.leadMs(CampSeek.IN_SONG) + follower.leadMs(CampSeek.START), next = bellCopy), follower.step(ahead, SERVER + 1_030, 0, at(lanternCopy.path, 40_000, playing = false), copies::get) { _, _ -> null })
     }
 
     @Test
