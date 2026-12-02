@@ -244,6 +244,22 @@ class UndoTest {
     }
 
     @Test
+    fun `an edit saved again under the song's new MediaStore id replaces the one under its old id, its full copy too`() {
+        // The journal's recovery saves a finished write's record under the id the song has now (Grok on w1fix): one that
+        // was saved before the rescan must not stay beside it, as a second song of the entry and a second snapshot.
+        val store = UndoStore(rig.dirs)
+        val payload = Payload(AudioFormat.MP3, "p")
+        val entry = EntryInfo(1, EditKind.SONG, "a", 1)
+        val snapshot = Snapshot(41, "/storage/emulated/0/Music/KJB test/a.mp3", "1-41.mp3", 10, "s1", payload, 1, 1)
+        val edit = SongEdit(41, snapshot.path, payload, "s1", "s2", emptyList())
+        store.record(entry, edit, snapshot)
+        store.record(entry, edit.copy(mediaStoreId = 77), snapshot.copy(mediaStoreId = 77))
+
+        assertEquals(listOf(edit.copy(mediaStoreId = 77)), store.memory().entries.single().songs)
+        assertEquals(listOf(snapshot.copy(mediaStoreId = 77)), store.memory().snapshots)
+    }
+
+    @Test
     fun `entry ids grow even when the clock does not`() {
         val store = UndoStore(rig.dirs)
         val payload = Payload(AudioFormat.MP3, "p")
