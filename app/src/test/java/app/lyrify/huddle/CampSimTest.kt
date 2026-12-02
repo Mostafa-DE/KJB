@@ -368,7 +368,8 @@ class CampSimTest {
                         engine.campMoves = { uid, positionMs ->
                             val jumped = uid == campJump
                             campJump = null
-                            (!jumped && !moving && turns.takes(camp.view.value, uid, positionMs, engine.playWhenReady, left = false) { ++moveCount }).also { takes ->
+                            val left = uid in engine.loaded && core.book.value.current?.items?.none { it.uid == engine.loaded.getOrNull(engine.index) } == true
+                            (!jumped && !moving && turns.takes(camp.view.value, uid, positionMs, engine.playWhenReady, left) { ++moveCount }).also { takes ->
                                 if (takes) {
                                     hostMoved()
                                     stirred.value++

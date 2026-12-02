@@ -369,10 +369,11 @@ class CampTurns(
     /**
      * A move of the host's own player to the song [uid] at [positionMs] while its Camp plays ([view]) and the player plays
      * ([playWhenReady]): true when the Camp takes it ([hostMove], numbered by [number]), which it makes itself at its start
-     * (ss1), the music fading out meanwhile; false, the player moves now.
+     * (ss1), the music fading out meanwhile; false, the player moves now. Never the move off a song that [left] the host's
+     * queue (the queue's own move, as without a Camp; Fable P3-3).
      */
     fun takes(view: CampView, uid: Long, positionMs: Long, playWhenReady: Boolean, left: Boolean, number: () -> Long): Boolean =
-        (view.phase == CampPhase.HOSTING && view.ownQueue && view.away == null && view.state?.playing == true && playWhenReady).also { takes ->
+        (view.phase == CampPhase.HOSTING && view.ownQueue && view.away == null && view.state?.playing == true && playWhenReady && !left).also { takes ->
             if (takes) hostMove = HostMove(number(), uid, positionMs)
         }
 
@@ -398,8 +399,9 @@ class CampTurns(
         val ownPause = by == PausedBy.USER || by == PausedBy.PHONE && !view.follows
         val calls = mutableListOf<CampCall>()
         if (wants != wanted || now.waitPause) {
-            // A queue played to its end off the Camp's timeline (a host's own): stopped, no Pause (cs1 item 12).
-            if (wants) calls += CampCall.PLAYED else if (ownPause) calls += CampCall.PAUSED else if (by == PausedBy.CAMP && !view.follows) calls += CampCall.STOPPED
+            // A queue played to its end off the Camp's timeline (a host's own): stopped, no Pause (cs1 item 12). Not its song's
+            // end while a move of its own waits: the move goes on from there (Fable P3-4).
+            if (wants) calls += CampCall.PLAYED else if (ownPause) calls += CampCall.PAUSED else if (by == PausedBy.CAMP && !view.follows && hostMove == null) calls += CampCall.STOPPED
             wanted = wants
         }
         heldByPhone = !wants && (heldByPhone || by == PausedBy.PHONE && !ownPause)
@@ -826,7 +828,9 @@ class CampPart : ServicePart, CampPlayer {
                 engine.campMoves = { uid, positionMs ->
                     val jumped = uid == campJump
                     campJump = null
-                    (!jumped && !moving && turns.takes(camp.view.value, uid, positionMs, engine.playWhenReady, left = false) { ++moveCount }).also { takes ->
+                    // The song playing taken out of the queue: the queue's move off it to one of its songs.
+                    val left = uid in engine.loaded && core.book.value.current?.items?.none { it.uid == engine.loaded.getOrNull(engine.index) } == true
+                    (!jumped && !moving && turns.takes(camp.view.value, uid, positionMs, engine.playWhenReady, left) { ++moveCount }).also { takes ->
                         if (takes) {
                             hostMoved()
                             stirred.value++
