@@ -515,16 +515,21 @@ class CampFollower(private val ticks: () -> Long) {
                 // Its song put on still loading at its time to play (its start came with less time than its load,
                 // in2-2 11a), it is not let go: held, looked at again a frame on, then played on or put at the live place
                 // past the start (below), never heard from its held place late (council round 5, the member's twin of
-                // Opus F1). Only while the put-on is on its way ([putting]): one stalled goes as before (Grok review).
+                // Opus F1). Only while the put-on is on its way ([putting]): one stalled goes as before (Grok review). So
+                // too its seek in the song (a scrub, Resume for everyone) slower than its time to be ready, as the host's
+                // own move ([app.lyrify.player.campHostStep]): till [PREPARE_LOOK_MS] past its time to play (Grok round 7).
+                // Ready over [SPEED_FROM_MS] late, it is sought to the live place below, never let go from here late.
                 onIt && !at.playing && abs(at.positionMs - target) <= SEEK_OVER_MS && (abs(at.positionMs - target) <= SPEED_FROM_MS || heldFor == start to target) -> {
                     heldFor = start to target
-                    if (goMs > 0 || at.buffering && putting) return CampStep(playing = false, next = next, done = done, wakeMs = if (goMs > 0) goMs else DIP_FRAME_MS, held = true)
-                    if (measuring != CampSeek.START) {
-                        sought(CampSeek.START)
-                        putOn = place.hash
-                        putOnAt = now
+                    if (goMs > 0 || at.buffering && (putting || goMs > -PREPARE_LOOK_MS)) return CampStep(playing = false, next = next, done = done, wakeMs = if (goMs > 0) goMs else DIP_FRAME_MS, held = true)
+                    if (goMs >= -SPEED_FROM_MS) {
+                        if (measuring != CampSeek.START) {
+                            sought(CampSeek.START)
+                            putOn = place.hash
+                            putOnAt = now
+                        }
+                        return CampStep(next = next, done = done)
                     }
-                    return CampStep(next = next, done = done)
                 }
                 // What plays fades out first, a put-on of the song on its way from before the start too (Grok review: it was
                 // silenced at once); not once this phone put it on held for the start itself.
@@ -566,19 +571,22 @@ class CampFollower(private val ticks: () -> Long) {
         if (heldFor != null && !at.playing && !at.suppressed && !at.ended) {
             if (!onIt && putting) return CampStep(playing = false, next = next, done = done, held = true)
             // Its put-on still loading, on its way: held, looked at again a frame on, so a load ready a moment late plays
-            // on and a later one is sought to the live place, never heard from its held place late (council round 5).
-            if (onIt && at.buffering && putting) return CampStep(playing = false, next = next, done = done, wakeMs = DIP_FRAME_MS, held = true)
+            // on and a later one is sought to the live place, never heard from its held place late (council round 5). So
+            // too its seek in the song, till [PREPARE_LOOK_MS] past its time to play, as above (Grok round 7).
+            if (onIt && at.buffering && (putting || heldFor?.first?.let { serverNow - it + leadMs(CampSeek.START) + lateMs < PREPARE_LOOK_MS } == true)) return CampStep(playing = false, next = next, done = done, wakeMs = DIP_FRAME_MS, held = true)
             if (onIt) {
                 heldFor = null
-                if (abs(at.positionMs - aim) <= SPEED_FROM_MS) {
-                    // Its start already on its way (played before the start, still starting): no new one, its time from
-                    // the first (council round 3).
+                // Still held, it sounds a start's lead after it is let go: within [SPEED_FROM_MS] of the live place then, as
+                // above (Grok round 7). Its start already on its way (let go before the start, still starting): of the live
+                // place now.
+                if (abs(at.positionMs - aim - if (measuring == CampSeek.START) 0 else leadMs(CampSeek.START)) <= SPEED_FROM_MS) {
+                    // Its start already on its way: no new one, its time from the first (council round 3).
                     if (measuring != CampSeek.START) sought(CampSeek.START)
                     return CampStep(next = next, done = done)
                 }
                 sought(CampSeek.IN_SONG)
-                // Never before the song's start, as the dip above (council round 5, Grok P3).
-                return CampStep(seekTo = (aim + leadMs(CampSeek.IN_SONG) + leadMs(CampSeek.START)).coerceAtLeast(0), next = next, done = done)
+                // Never before the song's start, as the dip above (council round 5, Grok P3), nor past its end (Grok round 7).
+                return CampStep(seekTo = (aim + leadMs(CampSeek.IN_SONG) + leadMs(CampSeek.START)).coerceAtMost(place.song.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE).coerceAtLeast(0), next = next, done = done)
             }
         }
         // A song's end (cs1 item 1): no song starts by itself. The player at its song's end with the timeline still in it

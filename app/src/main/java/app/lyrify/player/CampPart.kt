@@ -197,15 +197,16 @@ data class HostMove(val number: Long, val uid: Long, val positionMs: Long, val m
  * plays on and a later one goes to the live place as above, never heard late from its held place (council round 6, Opus
  * F2, Fable F1); at most [CampFollower.PREPARE_LOOK_MS] past it, then as before, never held for good. Its output's "My
  * speaker is late" ([lateMs]): each time that much earlier, a seek let go late that much further on, so the host's speaker
- * sounds its start with its members' (council round 4, Opus P2).
+ * sounds its start with its members' (council round 4, Opus P2). A seek let go late never goes past the end of its song,
+ * [durationMs] long as its player read it (0: not known; Grok round 7).
  */
-fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolean, ended: Boolean, loading: Boolean, startLeadMs: Long, prepareLeadMs: Long, inSongLeadMs: Long, lateMs: Long): CampStep {
+fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolean, ended: Boolean, loading: Boolean, startLeadMs: Long, prepareLeadMs: Long, inSongLeadMs: Long, lateMs: Long, durationMs: Long): CampStep {
     if (startsAt == null || serverNow == null || !goes) return CampStep(seekTo = move.positionMs)
     val go = startsAt - startLeadMs - lateMs - serverNow
     val ready = go - prepareLeadMs
     return when {
         move.made && loading && go > -CampFollower.PREPARE_LOOK_MS -> CampStep(playing = false, held = true, wakeMs = if (go > 0) go else DIP_LOOK_MS)
-        go < -SPEED_FROM_MS && move.made -> CampStep(seekTo = move.positionMs + serverNow - startsAt + inSongLeadMs + startLeadMs + lateMs)
+        go < -SPEED_FROM_MS && move.made -> CampStep(seekTo = (move.positionMs + serverNow - startsAt + inSongLeadMs + startLeadMs + lateMs).coerceAtMost(durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE))
         !move.made && ready > 0 && !ended -> CampStep(fadeOutMs = ready, wakeMs = ready)
         !move.made -> CampStep(seekTo = move.positionMs, playing = false, held = true, wakeMs = go.coerceAtLeast(0))
         go > 0 -> CampStep(playing = false, held = true, wakeMs = go)
@@ -560,7 +561,7 @@ class CampTurns(
                 val goes = view.phase == CampPhase.HOSTING && view.ownQueue && view.away == null && view.state?.playing == true && (wants || now.ended)
                 // Its time to be ready: a seek's in the song playing (Resume for everyone, a scrub), else a load's (council
                 // round 5, Opus F2).
-                val step = campHostStep(move, hostStartMs, serverNow, goes, now.ended, now.buffering && now.uid == move.uid, follower.leadMs(CampSeek.START), follower.leadMs(if (move.uid == now.uid) CampSeek.IN_SONG else CampSeek.PREPARE), follower.leadMs(CampSeek.IN_SONG), lateMs)
+                val step = campHostStep(move, hostStartMs, serverNow, goes, now.ended, now.buffering && now.uid == move.uid, follower.leadMs(CampSeek.START), follower.leadMs(if (move.uid == now.uid) CampSeek.IN_SONG else CampSeek.PREPARE), follower.leadMs(CampSeek.IN_SONG), lateMs, if (now.uid == move.uid) now.durationMs else 0)
                 when {
                     step.fadeOutMs != null -> fadeOutMs = step.fadeOutMs
                     // Made now: silent and held for its start, its time to be ready measured; or as it is, or at the live place.

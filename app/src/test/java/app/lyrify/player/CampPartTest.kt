@@ -214,7 +214,7 @@ class CampPartTest {
         // The owner's option C (ss1): the host's player never moves at the tap, so the old song's tail never comes back.
         val move = HostMove(1, uid = 7, positionMs = 30_000)
         // Its start at 10 s on the Camp's clock; a start takes 100 ms to sound, a move 200 ms to be ready.
-        fun step(at: HostMove = move, now: Long, goes: Boolean = true, ended: Boolean = false, lateMs: Long = 0) = campHostStep(at, 10_000, now, goes, ended, false, 100, 200, 120, lateMs)
+        fun step(at: HostMove = move, now: Long, goes: Boolean = true, ended: Boolean = false, lateMs: Long = 0) = campHostStep(at, 10_000, now, goes, ended, false, 100, 200, 120, lateMs, 200_000)
         assertEquals(CampStep(fadeOutMs = 1_700, wakeMs = 1_700), step(now = 8_000))
         assertEquals("ready: made, silent and held", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 200), step(now = 9_700))
         assertEquals("woken a moment late for it: made, held, playing at once", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 0), step(now = 9_920))
@@ -233,7 +233,7 @@ class CampPartTest {
         // Paused for everyone, the host's own Pause or away, before or after it was made: made now, as it is.
         assertEquals(CampStep(seekTo = 30_000), step(now = 8_000, goes = false))
         assertEquals(CampStep(seekTo = 30_000), step(made, now = 9_800, goes = false))
-        assertEquals("no clock: at once, as before 4.4", CampStep(seekTo = 30_000), campHostStep(move, null, 8_000, true, false, false, 100, 200, 120, 0))
+        assertEquals("no clock: at once, as before 4.4", CampStep(seekTo = 30_000), campHostStep(move, null, 8_000, true, false, false, 100, 200, 120, 0, 200_000))
         // The host's own "My speaker is late", 50 ms (council round 4, Opus P2): everything that much earlier, so it is heard at
         // its start; let go late, that much further on.
         assertEquals(CampStep(fadeOutMs = 1_650, wakeMs = 1_650), step(now = 8_000, lateMs = 50))
@@ -241,6 +241,8 @@ class CampPartTest {
         assertEquals(CampStep(playing = false, held = true, wakeMs = 50), step(made, now = 9_800, lateMs = 50))
         assertEquals(CampStep(), step(made, now = 9_850, lateMs = 50))
         assertEquals(CampStep(seekTo = 30_670), step(made, now = 10_400, lateMs = 50))
+        // Grok round 7: its song 30.5 s long as its player read it, the live place then past its end: at its end, no further.
+        assertEquals(CampStep(seekTo = 30_500), campHostStep(made, 10_000, 10_400, true, false, false, 100, 200, 120, 0, 30_500))
     }
 
     @Test
@@ -249,7 +251,7 @@ class CampPartTest {
         // loaded, and sounded late from its held place; the host's next state pulled every member back to it.
         val made = HostMove(1, uid = 7, positionMs = 30_000, made = true)
         // Its start at 10 s on the Camp's clock, its time to play 100 ms before it.
-        fun step(now: Long, loading: Boolean) = campHostStep(made, 10_000, now, true, false, loading, 100, 200, 120, 0)
+        fun step(now: Long, loading: Boolean) = campHostStep(made, 10_000, now, true, false, loading, 100, 200, 120, 0, 200_000)
         assertEquals("loading before its time to play: held till then", CampStep(playing = false, held = true, wakeMs = 100), step(9_800, loading = true))
         assertEquals("still loading at its time to play: held, a frame on", CampStep(playing = false, held = true, wakeMs = 10), step(9_900, loading = true))
         assertEquals(CampStep(playing = false, held = true, wakeMs = 10), step(10_200, loading = true))
