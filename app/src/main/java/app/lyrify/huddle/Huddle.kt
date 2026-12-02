@@ -352,9 +352,9 @@ class Huddle(
     /**
      * Joins [invite]: the inviter becomes your friend, and the song in it waits in your inbox. Needs the server's answer.
      * The join ([PendingJoin]) is kept before its accept goes, and sent again as it was when the answer was lost or the
-     * friend could not be written, so the server knows it and both phones keep the same keys. Sent again and gone from the
-     * server, it most likely reached the inviter, whose KJB deleted the slot once it read it (a 4.2 server; a 4.3 one keeps
-     * it used and answers the same join as joined): this phone joins too.
+     * friend could not be written, so the server knows it and both phones keep the same keys. Sent again and gone from the server: within [INVITE_KEPT_MS] of the join the server still
+     * answers an accept it kept as joined (huddle-server/API.md), so the first never landed and nobody is added; past
+     * that, it most likely reached the inviter and the server let the used invite go: this phone joins too.
      */
     suspend fun accept(invite: Invite): Accepted {
         val state = now()
@@ -368,7 +368,7 @@ class Huddle(
             // A parsed invite's key is a point of the curve (Invites.parse), so this joins; one that is not cannot be joined by anyone.
             val joining = Invites.join(invite, name, self, random) ?: return Accepted.Taken
             val keys = joining.keys
-            val made = PendingJoin(joinId, HuddleCrypto.encode(joining.publicKey + joining.hello), keys.outBox, keys.inBox, HuddleCrypto.encode(keys.outKey), HuddleCrypto.encode(keys.inKey), invite.name, invite.card, invite.self, invite.level)
+            val made = PendingJoin(joinId, HuddleCrypto.encode(joining.publicKey + joining.hello), keys.outBox, keys.inBox, HuddleCrypto.encode(keys.outKey), HuddleCrypto.encode(keys.inKey), invite.name, invite.card, invite.self, invite.level, clock())
             if (!storage.change { it.copy(joins = (it.joins + made).takeLast(JOINS_MAX)) }) return Accepted.NoAnswer
             made
         }
@@ -382,7 +382,7 @@ class Huddle(
                 endJoin(joinId)
                 return Accepted.Used
             }
-            JoinAnswer.GONE -> if (earlier == null) {
+            JoinAnswer.GONE -> if (clock() - join.madeAt <= INVITE_KEPT_MS) {
                 endJoin(joinId)
                 return Accepted.Expired
             }

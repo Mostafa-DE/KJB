@@ -2919,4 +2919,36 @@ class HuddleTest {
         advanceTimeBy(Huddle.HOUR_MS)
         assertEquals("the read still held answers, and none after it", before + 2, server.fetches)
     }
+
+    @Test
+    fun `a join sent again that the server no longer knows within the week adds nobody, as its first accept never landed`() = runTest {
+        // Council c2 (both reviewers): an accept the server kept answers the same join as joined for a week (API.md).
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, juniperState) = phone("Juniper")
+        val invite = juniper.parse(link(wren))!!
+        server.online = false
+        assertEquals(Accepted.NoAnswer, juniper.accept(invite))
+        assertEquals("kept to send again", 1, juniperState.now.joins.size)
+        server.online = true
+        // Juniper said it did not work: Wren took the invite back.
+        assertTrue(wren.cancel(wrenState.now.invites.single().token))
+        assertEquals(Accepted.Expired, juniper.accept(invite))
+        assertTrue(juniperState.now.friends.isEmpty())
+        assertTrue(juniperState.now.joins.isEmpty())
+        assertTrue("Wren's next invite joins", juniper.accept(juniper.parse(link(wren))!!) is Accepted.Joined)
+    }
+
+    @Test
+    fun `a join sent again past the week of an accept that landed still joins, as the server let the used invite go`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val invite = juniper.parse(link(wren))!!
+        server.lostAccepts = 1
+        assertEquals(Accepted.NoAnswer, juniper.accept(invite))
+        assertTrue(wren.sync())
+        advanceTimeBy(Huddle.INVITE_KEPT_MS + 1)
+        server.used.clear()
+        val joined = juniper.accept(invite) as Accepted.Joined
+        assertEquals(wrenState.now.friends.single().outBox, joined.friend.inBox)
+    }
 }

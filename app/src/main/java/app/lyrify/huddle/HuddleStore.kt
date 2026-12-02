@@ -128,8 +128,8 @@ data class PendingInvite(val publicKey: String, val privateKey: String, val toke
 /**
  * An invite this phone is joining: its join mailbox [joinId], the exact accept [data] posted there (sent again as it is
  * when the answer was lost, so the server knows it), the friendship's keys from this side, and the inviter's [name],
- * first [card], who they are ([self]) and what their KJB speaks ([level]). Kept before the accept goes, gone once it is
- * answered.
+ * first [card], who they are ([self]) and what their KJB speaks ([level]); [madeAt] when it was kept (0 for one kept
+ * before KJB 4.4, read as older than a week). Kept before the accept goes, gone once it is answered.
  */
 @Serializable
 data class PendingJoin(
@@ -143,6 +143,7 @@ data class PendingJoin(
     val card: Card? = null,
     val self: String? = null,
     val level: Int = 1,
+    val madeAt: Long = 0,
 )
 
 /**
