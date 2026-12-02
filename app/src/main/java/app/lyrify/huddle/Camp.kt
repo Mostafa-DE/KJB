@@ -344,15 +344,15 @@ class CampFollower(private val ticks: () -> Long) {
 
     /**
      * The player plays after a seek or a start: its time to play moves its kind's lead, a song still arriving's up to
-     * [ARRIVING_LEAD_MAX_MS]; a song here that took over [STALL_MS] stalled, which is no seek's time. Not a start's: Media3
-     * tells a ready player as playing inside the Play itself, before any of it is heard ([sounded]; council round 4, fx6
-     * item 1).
+     * [ARRIVING_LEAD_MAX_MS]; a song here that took over [STALL_MS] stalled, which is no seek's time. Not a start's nor a
+     * put-on's: Media3 tells a ready player as playing inside the Play itself, before any of it is heard ([sounded];
+     * council round 4, fx6 item 1 and finding fx6-F2).
      */
     fun ready() {
         playedAt = nowMs()
         putOn = null
         heldFor = null
-        val kind = measuring?.takeIf { it != CampSeek.START } ?: return
+        val kind = measuring?.takeIf { it != CampSeek.START && it != CampSeek.PUT_ON } ?: return
         measuring = null
         val took = playedAt - seekAt
         if (took < 0 || kind != CampSeek.ARRIVING && took > STALL_MS) return
@@ -360,16 +360,32 @@ class CampFollower(private val ticks: () -> Long) {
     }
 
     /**
-     * A start held (ss1) was heard [ms] after its hold was let go, or after it was ready if later ([app.lyrify.player.campSound]):
-     * its time moves [CampSeek.START]'s lead, at once when slower (council round 3: three tenths of the way a move, a slow
-     * phone started late for many moves), a quicker one a part of the way. Only a start still timed: none once the
-     * timeline or the output moved meanwhile ([moved], [rerouted]; Grok review, fx6).
+     * A start held (ss1), or a song put on, was ready [readyMs] after its hold was let go or it was put on, and heard
+     * [soundMs] after that ([app.lyrify.player.campSound]). A start's time to its sound moves [CampSeek.START]'s lead; a
+     * put-on's whole time moves [CampSeek.PUT_ON]'s (finding fx6-F2), and till this phone timed its own, its load is its
+     * [CampSeek.PREPARE] (a load is a load, finding fx6-F1) and its sound its [CampSeek.START] (finding fx6-F3), so its
+     * first start ahead after a join is on time. Each at once when slower (council round 3: three tenths of the way a move, a
+     * slow phone was late for many moves; fx6 item 7), a quicker one a part of the way. Only a move still timed: none once
+     * the timeline or the output moved meanwhile ([moved], [rerouted]; Grok review, fx6).
      */
-    fun sounded(ms: Long) {
-        if (measuring != CampSeek.START) return
+    fun sounded(readyMs: Long, soundMs: Long) {
+        val kind = measuring?.takeIf { it == CampSeek.START || it == CampSeek.PUT_ON } ?: return
         measuring = null
-        leads[CampSeek.START] = if (ms > leadMs(CampSeek.START)) minOf(ms, SEEK_LEAD_MAX_MS) else seekLead(leadMs(CampSeek.START), ms)
+        fun take(lead: CampSeek, ms: Long) {
+            leads[lead] = if (ms > leadMs(lead)) minOf(ms, SEEK_LEAD_MAX_MS) else seekLead(leadMs(lead), ms)
+        }
+        if (kind == CampSeek.START) {
+            startTimed = true
+            return take(CampSeek.START, soundMs)
+        }
+        take(CampSeek.PUT_ON, readyMs + soundMs)
+        if (!prepareTimed) leads[CampSeek.PREPARE] = readyMs.coerceAtMost(STALL_MS)
+        if (!startTimed) leads[CampSeek.START] = soundMs.coerceAtMost(SEEK_LEAD_MAX_MS)
     }
+
+    /** This phone timed a start ([sounded]) and a held move's readiness ([prepared]) of its own: a put-on no longer stands in. */
+    private var startTimed = false
+    private var prepareTimed = false
 
     /**
      * What the player does now for [state] at [serverNow], [lateMs] the output's "My speaker is late", the player [at]
@@ -677,6 +693,7 @@ class CampFollower(private val ticks: () -> Long) {
      * when slower (council round 3), one over [STALL_MS] counted as that.
      */
     fun prepared(ms: Long) {
+        if (ms >= 0) prepareTimed = true
         if (ms >= 0) leads[CampSeek.PREPARE] = ms.coerceAtMost(STALL_MS).let { if (it > leadMs(CampSeek.PREPARE)) it else seekLead(leadMs(CampSeek.PREPARE), it, STALL_MS) }
     }
 

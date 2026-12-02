@@ -144,27 +144,30 @@ fun CoroutineScope.campPrepare(engine: CrossfadeEngine, follower: CampFollower, 
 }
 
 /**
- * A start's time from its hold let go ([CrossfadeEngine.campHold]) to its first sound, for its [CampSeek.START] lead
- * ([CampFollower.sounded]): Media3 reads a ready player as playing inside the Play itself, its listeners told there, but
- * its place moves only as its audio plays out (the audio sink's place), so till the first move of [engine]'s place,
- * looked at every [DIP_LOOK_MS], at most [CampFollower.PREPARE_LOOK_MS]. A player not ready yet counts from when it is:
- * the time before is its readiness, [CampSeek.PREPARE]'s (council round 4, fx6 item 1), and its place from then (a seek
- * meanwhile is no sound; Grok review). None once it went to another song, paused or was held by the phone meanwhile.
+ * A start's or a put-on's time to its first sound, for its leads ([CampFollower.sounded]): from its hold let go
+ * ([CrossfadeEngine.campHold]) or its song put on, [engine] [there] (on the song put on) and ready; and from then, or from
+ * its Play if later (a turn waiting for that Play is no time of the player's), heard. Media3 reads a ready player as
+ * playing inside the Play itself, its listeners told there, but its place moves only as its audio plays out (the audio
+ * sink's place), so heard at the first move of [engine]'s place from where it was then (a seek meanwhile is no sound;
+ * Grok review). Looked at every [DIP_LOOK_MS] as [campPrepare] does, at most [CampFollower.PREPARE_LOOK_MS] (council round
+ * 4, fx6 item 1, findings fx6-F1 to F3). None once it went to another song, paused or was held by the phone meanwhile.
  */
-fun CoroutineScope.campSound(engine: CrossfadeEngine, follower: CampFollower): Job = launch {
-    val uid = engine.loaded.getOrNull(engine.index)
-    val stays = { engine.playWhenReady && engine.suppression == Player.PLAYBACK_SUPPRESSION_REASON_NONE && engine.loaded.getOrNull(engine.index) == uid }
-    var from = SystemClock.elapsedRealtime()
+fun CoroutineScope.campSound(engine: CrossfadeEngine, follower: CampFollower, there: () -> Boolean = { true }): Job = launch {
+    val from = SystemClock.elapsedRealtime()
     val heard = withTimeoutOrNull(CampFollower.PREPARE_LOOK_MS) {
-        while (stays() && engine.playbackState != Player.STATE_READY) {
-            delay(DIP_LOOK_MS)
-            from = SystemClock.elapsedRealtime()
-        }
+        while (!there()) delay(DIP_LOOK_MS)
+        val uid = engine.loaded.getOrNull(engine.index)
+        val stays = { engine.suppression == Player.PLAYBACK_SUPPRESSION_REASON_NONE && engine.loaded.getOrNull(engine.index) == uid }
+        while (stays() && engine.playbackState != Player.STATE_READY) delay(DIP_LOOK_MS)
+        val ready = SystemClock.elapsedRealtime()
+        // A put-on's Play goes once the queue's change reached the player.
+        while (stays() && !engine.playWhenReady) delay(DIP_LOOK_MS)
+        val played = SystemClock.elapsedRealtime()
         val at = engine.positionMs
-        while (stays() && engine.positionMs == at) delay(DIP_LOOK_MS)
-        stays()
+        while (stays() && engine.playWhenReady && engine.positionMs == at) delay(DIP_LOOK_MS)
+        (ready to played).takeIf { stays() && engine.playWhenReady }
     }
-    if (heard == true) follower.sounded(SystemClock.elapsedRealtime() - from)
+    heard?.let { (ready, played) -> follower.sounded(ready - from, SystemClock.elapsedRealtime() - played) }
 }
 
 /**
@@ -736,6 +739,8 @@ internal class CampHands(
                     // With the Camp's next song after it in the same change: a change of its own after the switch would
                     // take the player's place back to the song it is leaving.
                     core.switch { book -> book.playAlong(step.play, step.seekTo ?: 0, source, core.now()).let { it.copy(book = it.book.campNext(it.book.currentId!!, step.next) ?: it.book) } }
+                    // Its time to its first sound (findings fx6-F1 to F3).
+                    if (!step.held) sounding = scope.campSound(engine, follower) { core.book.value.current?.items?.firstOrNull { it.uid == engine.loaded.getOrNull(engine.index) }?.song?.path == step.play.path }
                 }
                 step.seekTo != null && step.dip -> {
                     val index = engine.index

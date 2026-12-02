@@ -60,7 +60,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -965,7 +964,6 @@ class CampSimTest {
         return Triple(sim, from, next)
     }
 
-    @Ignore("finding fx6-F2 (realistic sim, fx6 item 5): the PUT_ON lead is timed to the playing callback (no audio start, as START was before fx6 item 1) and moves 0.3 of the way, so kit's put-on at the live place lands about 300 ms behind and speed takes over 8 s: kit 137 ms off the host 8 to 30 s after the Next (bound 80)")
     @Test
     fun `on a slow jittery network that loses states the members stay in step, never step out, and follow the host's Next`() = runTest(timeout = 60.seconds) {
         val (sim, from, next) = slowNet()
@@ -986,7 +984,6 @@ class CampSimTest {
     // later or come with less time left than its player takes to play it (11a), cannot start with the others (nobody waits
     // for it), so it joins at the live place; the others start together.
 
-    @Ignore("finding fx6-F1 (realistic sim, fx6 item 5): PREPARE is learnt only from held starts, so kit (loads in 420 ms) is not ready for its first Next after its join: kit starts the bell 250 ms after the host")
     @Test
     fun `on a slow network that delivers every state the host's Next starts the new song on every phone together, after a short fade, never twice (target)`() = runTest(timeout = 60.seconds) {
         val (sim, _, next) = slowNet(slow.copy(lossPct = 0))
@@ -1002,7 +999,6 @@ class CampSimTest {
         }
     }
 
-    @Ignore("finding fx6-F2 (realistic sim, fx6 item 5): the PUT_ON lead is timed to the playing callback (no audio start, as START was before fx6 item 1) and moves 0.3 of the way, so kit's put-on at the live place lands about 300 ms behind and speed takes over 8 s: kit joins the bell 318 ms behind the host's place (bound 80)")
     @Test
     fun `on a slow network that loses states a member whose Next came late joins the new song at the live place within the resend window, the others together (target)`() = runTest(timeout = 60.seconds) {
         val (sim, _, next) = slowNet { it["wren"].loseStates["kit"] = 1 }
@@ -1036,7 +1032,6 @@ class CampSimTest {
         }
     }
 
-    @Ignore("finding fx6-F2 (realistic sim, fx6 item 5): the PUT_ON lead is timed to the playing callback (no audio start, as START was before fx6 item 1) and moves 0.3 of the way, so kit's put-on at the live place lands about 300 ms behind and speed takes over 8 s: kit 132 ms off the host 8 to 20 s after the Next (bound 80)")
     @Test
     fun `a host's Next whose state send to one member got no answer still reaches that member soon`() = runTest(timeout = 60.seconds) {
         // F1 (rt1): one failed send on the host's side (the network blinked as it sent): the same state goes to that member
@@ -1058,7 +1053,6 @@ class CampSimTest {
         assertEquals("kit heard the bell's place once", emptyList<Long>(), replays(sim["kit"], next, next + 20_000))
     }
 
-    @Ignore("finding fx6-F2 (realistic sim, fx6 item 5): the PUT_ON lead is timed to the playing callback (no audio start, as START was before fx6 item 1) and moves 0.3 of the way, so kit's put-on at the live place lands about 300 ms behind and speed takes over 8 s: kit over 80 ms off the host 5 s after it first plays")
     @Test
     fun `a member whose join's first Camp state got no answer at the host still joins and plays the Camp's place`() = runTest(timeout = 60.seconds) {
         // F1 (rt1): the join on a flaky network: the host's state answering it never reached the server; it goes again
@@ -1091,7 +1085,6 @@ class CampSimTest {
         return sim to sim.phones.values.associate { phone -> phone.name to phone.span(next, next + 10_000).first { it.hash == "h-bell" } }
     }
 
-    @Ignore("finding fx6-F1 (realistic sim, fx6 item 5): PREPARE is learnt only from held starts, so kit (loads in 420 ms) is not ready for its first Next after its join: kit starts the bell 320 ms after the host")
     @Test
     fun `a host whose player takes a second to read its song still starts its Next on every phone together`() = runTest(timeout = 60.seconds) {
         // Council round 3: the start was fixed at the host's first turn and its state stamped after the song's audio was
@@ -1104,7 +1097,6 @@ class CampSimTest {
         }
     }
 
-    @Ignore("finding fx6-F1 (realistic sim, fx6 item 5): PREPARE is learnt only from held starts, so kit (loads in 420 ms) is not ready for its first Next after its join: kit starts the bell 350 ms after the host, 375 ms in")
     @Test
     fun `a host's post to one member hanging as it taps Next keeps the others' start, and that member joins at the live place`() = runTest(timeout = 60.seconds) {
         // Council round 3: the host's states waited for every member's post, so one in flight held the Next back for all.
@@ -1527,7 +1519,6 @@ class CampSimTest {
 
     // Pause and Resume for everyone
 
-    @Ignore("finding fx6-F3 (realistic sim, fx6 item 5): no START sample before the first held start, so phones whose audio starts 25 to 110 ms after a Play start their first held start that far apart: auk 28.57 s, wren 28.60 s, kit 28.68 s (110 ms, bound 100)")
     @Test
     fun `Resume for everyone starts the Camp's song on every phone at one time, the host's too, from where it paused (target)`() = runTest(timeout = 60.seconds) {
         // Council round 3 (Opus P2-6, fx3 item 3): the host played at once and each member came in after its delivery.

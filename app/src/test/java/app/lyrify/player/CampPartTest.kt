@@ -637,9 +637,12 @@ class CampPartTest {
                     stirred++
                 }
             })
+            // The players play on, and the clock since boot the player part reads (SystemClock: a move's time to be ready and to
+            // its first sound) moves with them, as in the Camp simulation.
             test.backgroundScope.launch {
                 while (true) {
                     delay(FadeRig.STEP_MS)
+                    ShadowSystemClock.advanceBy(Duration.ofMillis(FadeRig.STEP_MS))
                     slots.toList().forEach { it.advance() }
                 }
             }
@@ -1057,7 +1060,8 @@ class CampPartTest {
             val view = loop.view(loop.state(positionMs = 10_000))
             loop.follow(view, 3_000)
             val next = loop.view(loop.state(song = 2, positionMs = 0, atMs = loop.clock(), seq = 2).copy(startMs = Loop.SERVER + loop.clock() + 1_000))
-            loop.follow(next, 800)
+            // Held from its time to be ready till a start's lead before its start (the Loop's leads as measured).
+            loop.follow(next, 1_000 - loop.follower.leadMs(CampSeek.START) - 20)
             assertTrue("held for the start", loop.engine.campHolding)
             if (unplug) loop.slot.unplugged() else loop.slot.focusLost()
             loop.follow(next, 100)
@@ -1224,7 +1228,8 @@ class CampPartTest {
         val next = loop.state(song = 1, positionMs = 0, atMs = tap, seq = 2).copy(startMs = Loop.SERVER + start)
         loop.follow(loop.view(next), 3_000)
         assertEquals(1, loop.song)
-        assertEquals("heard under full gain from its start", emptyList<Pair<Long, Float>>(), loop.quiet.filter { (at, _) -> at >= start - 150 })
+        // From its release, a start's lead before its start (the fade out before the hold ends just before it).
+        assertEquals("heard under full gain from its start", emptyList<Pair<Long, Float>>(), loop.quiet.filter { (at, _) -> at >= start - loop.follower.leadMs(CampSeek.START) })
     }
 
     @Test
