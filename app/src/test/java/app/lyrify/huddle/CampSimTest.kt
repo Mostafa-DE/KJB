@@ -504,7 +504,7 @@ class CampSimTest {
                 val onIt = engine.loaded.getOrNull(engine.index) == item.uid
                 val positionMs = when {
                     waiting?.uid == item.uid -> waiting.positionMs
-                    onIt -> engine.positionMs
+                    onIt -> (engine.positionMs - if (engine.isPlaying) lateMs else 0).coerceAtLeast(0)
                     else -> queue.positionMs
                 }
                 val next = queue.items.drop(at + 1).mapNotNull { next -> CampPart.campMusic(queue, library, next.uid)?.let { tuneAt(it.path) }?.takeIf { it.hash !in unreadable } }.take(Messages.CAMP_NEXT_MAX).map { CampSong(it.card, it.hash) }

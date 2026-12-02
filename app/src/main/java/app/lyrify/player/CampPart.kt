@@ -160,14 +160,16 @@ data class HostMove(val number: Long, val uid: Long, val positionMs: Long, val m
  * at over [SPEED_FROM_MS] past a start's lead before its start (a long task on the main thread over it): sought, still held,
  * where the Camp is by the time it sounds after a seek ([inSongLeadMs], [CampSeek.IN_SONG]) and played, so the host never
  * plays behind its members, its next state pulling them back (fx3 item 5, GPT P2); not made yet, it is made held first, so
- * the old song never comes back up (Grok review).
+ * the old song never comes back up (Grok review). Its output's "My speaker is late" ([lateMs]): each time that much
+ * earlier, a seek let go late that much further on, so the host's speaker sounds its start with its members' (council
+ * round 4, Opus P2).
  */
 fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolean, ended: Boolean, startLeadMs: Long, prepareLeadMs: Long, inSongLeadMs: Long, lateMs: Long): CampStep {
     if (startsAt == null || serverNow == null || !goes) return CampStep(seekTo = move.positionMs)
-    val go = startsAt - startLeadMs - serverNow
+    val go = startsAt - startLeadMs - lateMs - serverNow
     val ready = go - prepareLeadMs
     return when {
-        go < -SPEED_FROM_MS && move.made -> CampStep(seekTo = move.positionMs + serverNow - startsAt + inSongLeadMs)
+        go < -SPEED_FROM_MS && move.made -> CampStep(seekTo = move.positionMs + serverNow - startsAt + inSongLeadMs + lateMs)
         !move.made && ready > 0 && !ended -> CampStep(fadeOutMs = ready, wakeMs = ready)
         !move.made -> CampStep(seekTo = move.positionMs, playing = false, held = true, wakeMs = go.coerceAtLeast(0))
         go > 0 -> CampStep(playing = false, held = true, wakeMs = go)
@@ -423,8 +425,9 @@ class CampTurns(
      */
     fun turn(view: CampView, serverNow: Long?, lateMs: Long, now: CampPlayerNow, hostStartMs: Long? = null): CampMoves {
         val wants = now.playWhenReady
-        // This phone's time from a move to its sound, for how far ahead its host starts each move (ss1).
-        val prepares = follower.leadMs(CampSeek.PREPARE) + follower.leadMs(CampSeek.START) + if (view.follows) lateMs else 0
+        // This phone's time from a move to its sound, for how far ahead its host starts each move (ss1), its speaker's
+        // lateness too: a host's on its own queue is let go that much earlier (council round 4, Opus P2).
+        val prepares = follower.leadMs(CampSeek.PREPARE) + follower.leadMs(CampSeek.START) + lateMs
         // The user's own Pause, or another queue chosen while following the Camp (Play just for me): the Camp hears it, and
         // this turn leaves the player as the user left it. A pause the player made itself at a song's end is the Camp's;
         // one for another app's sound holds the player till Play. A Pause while the player waited at a song's end, paused
@@ -778,6 +781,9 @@ class CampPart : ServicePart, CampPlayer {
      */
     private var turns: CampTurns? = null
     private var moveCount = 0L
+
+    /** "My speaker is late" for the output now ([app.lyrify.settings.CampSettings.lateMs]), while the player runs. */
+    private var lateMs: () -> Long = { 0 }
     private var campJump: Long? = null
     private var moving = false
 
@@ -791,6 +797,7 @@ class CampPart : ServicePart, CampPlayer {
         val engine = service.playbackEngine
         val settings = Lyrify.settings(service).settings.stateIn(scope, SharingStarted.Eagerly, Settings())
         val output = LiveEq.of(service).output
+        lateMs = { settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0 }
         val follower = CampFollower(System::nanoTime)
         // Awake while a start holds the player (fx3 item 7): one lock, its time renewed each turn, let go once it plays.
         val holdAwake = service.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KJB:camp-start").apply { setReferenceCounted(false) }
@@ -901,7 +908,7 @@ class CampPart : ServicePart, CampPlayer {
                 try {
                     while (true) {
                         val view = camp.view.value
-                        val moves = turns.turn(view, camp.serverNow(), settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0, hands.now(), turns.hostMove?.let { camp.startOf(it.number) })
+                        val moves = turns.turn(view, camp.serverNow(), lateMs(), hands.now(), turns.hostMove?.let { camp.startOf(it.number) })
                         turns.applied(hands.apply(moves))
                         // The next turn, or at once when the Camp's state changes (a host's state, a member's own control),
                         // a Camp song is found here, or the player moved.
@@ -947,7 +954,8 @@ class CampPart : ServicePart, CampPlayer {
         var move: Long? = null
         val (song, next, place) = withContext(Dispatchers.Main.immediate) {
             val queue = core.book.value.current ?: return@withContext null
-            // The host's own move waiting for its start (ss1): its song and its place then, as the Camp starts it.
+            // The host's own move waiting for its start (ss1): its song and its place then, as the Camp starts it. Playing,
+            // the place its speaker sounds now, "My speaker is late" behind the player's (council round 4, Opus P2).
             val waiting = turns?.hostMove
             val at = waiting?.let { pending -> queue.items.indexOfFirst { it.uid == pending.uid }.takeIf { it >= 0 } } ?: queue.index
             val item = queue.items.getOrNull(at) ?: return@withContext null
@@ -955,7 +963,7 @@ class CampPart : ServicePart, CampPlayer {
             val engine = service.playbackEngine
             val positionMs = when {
                 waiting?.uid == item.uid -> waiting.positionMs
-                engine.loaded.getOrNull(engine.index) == item.uid -> engine.positionMs
+                engine.loaded.getOrNull(engine.index) == item.uid -> (engine.positionMs - if (engine.isPlaying) lateMs() else 0).coerceAtLeast(0)
                 else -> queue.positionMs
             }
             readMs = SystemClock.elapsedRealtime()
