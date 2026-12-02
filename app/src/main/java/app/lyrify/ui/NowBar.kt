@@ -14,7 +14,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +49,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -318,7 +324,8 @@ private fun BarFor(shows: NowBarShows, ledger: LedgerState, other: OtherPlayback
                 title = orb.title,
                 line = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        rememberAppIcon(player?.packageName, 14.dp)?.let { Image(it, contentDescription = null, modifier = Modifier.size(14.dp).clip(RoundedCornerShape(4.dp))) }
+                        // Its place is kept while the icon is drawn, so the line does not move when it comes.
+                        if (player != null) Box(Modifier.size(14.dp)) { rememberAppIcon(player.packageName, 14.dp)?.let { Image(it, contentDescription = null, modifier = Modifier.size(14.dp).clip(RoundedCornerShape(4.dp))) } }
                         BarLine(AnnotatedString(stringResource(R.string.nowbar_in_app, app)))
                     }
                 },
@@ -356,6 +363,7 @@ private fun BarRow(
     friend: (@Composable () -> Unit)? = null,
 ) {
     val swipe = with(LocalDensity.current) { SWIPE_UP.toPx() }
+    val fling = with(LocalDensity.current) { DRAG_FLING_DP.dp.toPx() }
     val ink = barInk(MaterialTheme.colorScheme)
     val container = LocalContainer.current
     Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
@@ -367,9 +375,26 @@ private fun BarRow(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .heightIn(min = 64.dp)
+                    // A swipe up opens the player past SWIPE_UP, or a quick flick up short of it, as the player's own drag
+                    // closes it on a fling (u2fix).
                     .pointerInput(onOpen) {
-                        var dragged = 0f
-                        detectVerticalDragGestures(onDragStart = { dragged = 0f }, onDragEnd = { if (dragged < -swipe) onOpen() }) { _, dy -> dragged += dy }
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            // Tracked from the finger's landing: a flick crosses the touch slop in one or two moves.
+                            val velocity = VelocityTracker().apply { addPointerInputChange(down) }
+                            var dragged = 0f
+                            val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, over ->
+                                change.consume()
+                                dragged = over
+                            } ?: return@awaitEachGesture
+                            velocity.addPointerInputChange(drag)
+                            val lifted = verticalDrag(drag.id) { change ->
+                                dragged += change.positionChange().y
+                                velocity.addPointerInputChange(change)
+                                change.consume()
+                            }
+                            if (lifted && (dragged < -swipe || velocity.calculateVelocity().y < -fling)) onOpen()
+                        }
                     }
                     .padding(end = 8.dp),
             ) {

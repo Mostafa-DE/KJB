@@ -341,6 +341,13 @@ data class NavState(
     val chrome: Boolean get() = views.isEmpty() && (tab != DockTab.TOOLS || pages.isEmpty())
 
     /**
+     * The songs waiting for the AI show: on Tools' root (its AI row), on the AI page, or on Companion Now's AI tile. Only
+     * then are they counted, so a ledger write during a sweep looks at no file while none shows (area council u1).
+     */
+    val aiWaitingShows: Boolean get() = views.lastOrNull() == FullScreen.CompanionNow ||
+        views.isEmpty() && tab == DockTab.TOOLS && pages.lastOrNull().let { it == null || it == Page.Ai }
+
+    /**
      * A dock tap: another tab (the one left joins the history), or the tab shown popped to its root, or at its root to
      * the top. Search always lands on its field, the pages opened there dropped (its words and results stay, in place),
      * and every tap on it counts ([searchOpens]): its field takes the focus with its words selected. Library's icon

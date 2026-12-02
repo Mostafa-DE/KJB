@@ -1,0 +1,139 @@
+package app.lyrify.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
+import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+/**
+ * The shell's kept roots and the tab it opens on next time (area council u1, 2026-12-02): a dock destination's root
+ * taken off the bar is let go of, the others stay kept; a dock switch writes nothing to settings.json, KJB leaving the
+ * screen writes the tab it shows. Made-up names only.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+class AppShellTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val built = mutableMapOf<DockTab, Int>()
+    private val disposed = mutableMapOf<DockTab, Int>()
+
+    @Test
+    fun aRootTakenOffTheBarIsLetGoOfAndTheOthersStayKept() {
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        var reachable by mutableStateOf(setOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.TOOLS))
+        compose.setContent { Roots(nav, reachable) }
+        compose.waitForIdle()
+        listOf(DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.LIBRARY).forEach { tab ->
+            compose.runOnUiThread { nav.select(tab) }
+            compose.waitForIdle()
+        }
+        assertEquals(emptyMap<DockTab, Int>(), disposed)
+        // Playlists off the bar (Settings > Display > Bottom bar), as the shell tells the navigator and the page layer.
+        compose.runOnUiThread {
+            reachable = setOf(DockTab.LIBRARY, DockTab.SEARCH, DockTab.TOOLS)
+            nav.dock(listOf(DockTab.LIBRARY), reachable)
+        }
+        compose.waitForIdle()
+        assertEquals(mapOf(DockTab.PLAYLISTS to 1), disposed)
+        assertEquals(mapOf(DockTab.LIBRARY to 1, DockTab.PLAYLISTS to 1, DockTab.SEARCH to 1), built)
+        // Back on the bar, it is built again only once it shows.
+        compose.runOnUiThread {
+            reachable = setOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.TOOLS)
+            nav.dock(listOf(DockTab.LIBRARY, DockTab.PLAYLISTS), reachable)
+        }
+        compose.waitForIdle()
+        assertEquals(1, built[DockTab.PLAYLISTS])
+        compose.runOnUiThread { nav.select(DockTab.PLAYLISTS) }
+        compose.waitForIdle()
+        assertEquals(2, built[DockTab.PLAYLISTS])
+    }
+
+    @Test
+    fun aDockSwitchWritesNothingAndLeavingTheScreenWritesTheTabShown() {
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        var stored = Settings()
+        var writes = 0
+        compose.setContent {
+            LastTabAtStop(nav) { change ->
+                writes++
+                stored = change(stored)
+            }
+        }
+        compose.waitForIdle()
+        listOf(DockTab.SEARCH, DockTab.TOOLS, DockTab.PLAYLISTS).forEach { tab ->
+            compose.runOnUiThread { nav.select(tab) }
+            compose.waitForIdle()
+        }
+        assertEquals(0, writes)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        assertEquals(1, writes)
+        assertEquals(DockTab.PLAYLISTS, stored.nav.lastTab)
+    }
+
+    @Test
+    fun aSettingsWriteAskedForAsKjbLeavesTheScreenIsNotDroppedWithTheActivity() {
+        // The last tab is written at onStop, and a Back press ends the activity right after: its composition's scope is
+        // cancelled before a dispatched launch would run, and DataStore runs the change in the caller's job (u1fix review).
+        val app = File("src/main/java/app/lyrify/ui/MainActivity.kt").readText()
+        val write = "onSettings = { change -> scope.launch(start = CoroutineStart.UNDISPATCHED) { withContext(NonCancellable) {"
+        assertTrue(write, write in app)
+    }
+
+    @Test
+    fun theAiCountsAreCountedOnceAtTheStartThenOnlyWhereTheyShow() {
+        // Counted once at the start as before (no "All done" the first time Tools or the AI page opens), then only where
+        // they show or the dock's dot needs them, never in MainActivity (area council u1, item 9).
+        val shell = File("src/main/java/app/lyrify/ui/AppShell.kt").readText()
+        listOf(
+            "val aiCounted = state.aiWaitingShows || ai.hold == AiHold.NOT_ALLOWED",
+            "produceState<Pair<Int, Int>?>(null, ledger, ai.enabled, aiCounted) {",
+            "if (ai.enabled && (aiCounted || value == null)) {",
+        ).forEach { assertTrue(it, it in shell) }
+        assertFalse("AiQueue.of" in File("src/main/java/app/lyrify/ui/MainActivity.kt").readText())
+    }
+
+    /** The shell's page layer and its Back, each root counting each time it is built and let go of. */
+    @Composable
+    private fun Roots(nav: Navigator, reachable: Set<DockTab>) {
+        val pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
+        val swipe = remember { BackSwipe() }
+        CompositionLocalProvider(LocalNavigator provides nav) {
+            PagesBack(nav, pages, swipe, reduced = false)
+            PageLayers(pages, swipe, rtl = false, reduced = false, reachable = reachable) { layer ->
+                Box(Modifier.fillMaxSize()) {
+                    if (layer.stack.isEmpty()) {
+                        DisposableEffect(layer.tab) {
+                            built.merge(layer.tab, 1, Int::plus)
+                            onDispose { disposed.merge(layer.tab, 1, Int::plus) }
+                        }
+                    }
+                    Text(layer.tab.name)
+                }
+            }
+        }
+    }
+}

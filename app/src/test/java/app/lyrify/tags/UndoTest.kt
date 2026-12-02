@@ -206,6 +206,32 @@ class UndoTest {
     }
 
     @Test
+    fun `a full copy an open write still names is kept, whatever its age or the budget`() {
+        val store = UndoStore(rig.dirs, budgetBytes = 1_500)
+        val day = 24 * 60 * 60 * 1000L
+        val payload = Payload(AudioFormat.MP3, "p")
+        rig.dirs.backups.mkdirs()
+        for (id in 1L..3L) {
+            File(rig.dirs.backups, "$id.mp3").writeBytes(ByteArray(1_000))
+            val snapshot = Snapshot(id, "/storage/emulated/0/Music/KJB test/$id.mp3", "$id.mp3", 1_000, "s$id", payload, id * day, id * day)
+            store.record(EntryInfo(id * day, EditKind.SONG, "Song $id", id * day), SongEdit(id, snapshot.path, payload, "s$id", "a$id", emptyList()), snapshot)
+        }
+
+        // Over budget, the oldest go, except the one an open write still names.
+        store.prune(now = 3 * day, keep = 3 * day, held = setOf("1.mp3"))
+        assertEquals(listOf(1L, 3L), store.memory().snapshots.map { it.mediaStoreId })
+        assertTrue(File(rig.dirs.backups, "1.mp3").isFile)
+        assertFalse(File(rig.dirs.backups, "2.mp3").exists())
+
+        // Past 30 days it stays while it is named, and goes once it is not.
+        store.prune(now = 3 * day + UndoStore.KEEP_MS + 1, held = setOf("1.mp3"))
+        assertEquals(listOf(1L), store.memory().snapshots.map { it.mediaStoreId })
+        store.prune(now = 3 * day + UndoStore.KEEP_MS + 1)
+        assertEquals(emptyList<Snapshot>(), store.memory().snapshots)
+        assertFalse(File(rig.dirs.backups, "1.mp3").exists())
+    }
+
+    @Test
     fun `one generation - a second snapshot of the same song is not taken`() {
         val store = UndoStore(rig.dirs)
         val payload = Payload(AudioFormat.MP3, "p")

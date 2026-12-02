@@ -445,6 +445,9 @@ class WriterRig(root: File, var writes: app.lyrify.data.SharedWrites = app.lyrif
     /** How the writer copies a song to its private files; a test makes it fail or die. */
     var copy: (File, File) -> Unit = { from, to -> durableCopy(from, to, folders::sync) }
 
+    /** What the writer waits for before a batch (the start-up recovery on the phone); a test holds it to act meanwhile. */
+    var ready: suspend () -> Unit = {}
+
     lateinit var journal: WriteJournal
     lateinit var undo: UndoStore
     lateinit var writer: SafeWriter
@@ -475,6 +478,7 @@ class WriterRig(root: File, var writes: app.lyrify.data.SharedWrites = app.lyrif
                 copy(from, to)
             },
             player = { player },
+            ready = { ready() },
         )
     }
 

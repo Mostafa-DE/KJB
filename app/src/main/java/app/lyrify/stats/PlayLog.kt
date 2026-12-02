@@ -269,6 +269,9 @@ object PlaysSchema {
      * suggestion that put its song in the queue ([PlayStart.suggested], by its code); the plays from before keep NULL
      * there. And `mood_offers`, the songs Keep this mood offered ([MoodOffer]), one row per session, time and song.
      * Version 9: the similarity each offer came from ([MoodOffer.sim], KJB 4.2 sa1); the offers from before keep NULL.
+     * Version 10: the Camp log (huddle/CampLog.kt, KJB 4.4 ci1): each Camp this phone was in, one row per Camp id ([CampVisit]),
+     * each friend's time in it, the reactions sent and received (one row per reaction id) and the songs it played. On the
+     * phone only: never in a backup, never sent.
      */
     val STEPS: List<List<String>> = listOf(
         listOf(
@@ -315,6 +318,19 @@ object PlaysSchema {
                 "chance REAL NOT NULL, explore INTEGER NOT NULL DEFAULT 0, reason TEXT, outcome TEXT, outcome_at INTEGER, PRIMARY KEY (session, at, path)) WITHOUT ROWID",
         ),
         listOf("ALTER TABLE mood_offers ADD COLUMN sim TEXT"),
+        listOf(
+            "CREATE TABLE IF NOT EXISTS camp_visits (camp_id TEXT NOT NULL PRIMARY KEY, started_at INTEGER NOT NULL, hosted INTEGER NOT NULL DEFAULT 0, " +
+                "ended_at INTEGER, last_seen INTEGER NOT NULL, together_ms INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID",
+            "CREATE INDEX IF NOT EXISTS camp_visits_by_start ON camp_visits (started_at)",
+            "CREATE TABLE IF NOT EXISTS camp_friends (camp_id TEXT NOT NULL, friend TEXT NOT NULL, together_ms INTEGER NOT NULL DEFAULT 0, " +
+                "PRIMARY KEY (camp_id, friend)) WITHOUT ROWID",
+            "CREATE TABLE IF NOT EXISTS camp_reactions (id TEXT NOT NULL PRIMARY KEY, camp_id TEXT NOT NULL, at INTEGER NOT NULL, emoji TEXT NOT NULL, " +
+                "sent INTEGER NOT NULL, friend TEXT, hash TEXT) WITHOUT ROWID",
+            "CREATE INDEX IF NOT EXISTS camp_reactions_by_time ON camp_reactions (at)",
+            "CREATE TABLE IF NOT EXISTS camp_songs (camp_id TEXT NOT NULL, at INTEGER NOT NULL, hash TEXT NOT NULL, title TEXT NOT NULL, artist TEXT, " +
+                "album TEXT, duration_ms INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (camp_id, at)) WITHOUT ROWID",
+            "CREATE INDEX IF NOT EXISTS camp_songs_by_time ON camp_songs (at)",
+        ),
     )
 
     val VERSION: Int = STEPS.size
@@ -490,6 +506,43 @@ object PlaysSchema {
 
     /** Every friend's plays from a start on (inclusive), the oldest first (Suggestions). */
     const val FRIEND_PLAYS_SINCE: String = "$FRIEND_PLAY_COLUMNS WHERE at >= CAST(? AS INTEGER) ORDER BY at, rowid"
+
+    /**
+     * A Camp this phone is in, written again as it goes ([CampLog.keepCamp]): one of the same Camp id is the same Camp (rejoined
+     * after Leave too), which keeps its first start and whether this phone started it, takes the end as last written (none
+     * while it goes on again) and the latest look, and adds the time together. Its values: [campVisitArgs].
+     */
+    const val CAMP_VISIT: String = "INSERT INTO camp_visits (camp_id, started_at, hosted, ended_at, last_seen, together_ms) VALUES (?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT (camp_id) DO UPDATE SET started_at = min(started_at, excluded.started_at), ended_at = excluded.ended_at, " +
+        "last_seen = max(last_seen, excluded.last_seen), together_ms = together_ms + excluded.together_ms"
+
+    /** A friend's time in a Camp (its Camp id, the friend id, the time), added to what that Camp kept of them. */
+    const val CAMP_FRIEND: String = "INSERT INTO camp_friends (camp_id, friend, together_ms) VALUES (?, ?, ?) " +
+        "ON CONFLICT (camp_id, friend) DO UPDATE SET together_ms = together_ms + excluded.together_ms"
+
+    /** A reaction, kept once by its id. Its values: [keptReactionArgs]. */
+    const val CAMP_REACTION: String = "INSERT OR IGNORE INTO camp_reactions (id, camp_id, at, emoji, sent, friend, hash) VALUES (?, ?, ?, ?, ?, ?, ?)"
+
+    /** A song a Camp played, kept once by its Camp and time. Its values: [keptCampSongArgs]. */
+    const val CAMP_SONG: String = "INSERT OR IGNORE INTO camp_songs (camp_id, at, hash, title, artist, album, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?)"
+
+    /** The Camps still going when the app last stopped (a crash, a kill): each ends at its last look. */
+    const val CLOSE_CAMPS: String = "UPDATE camp_visits SET ended_at = last_seen WHERE ended_at IS NULL"
+
+    /** The Camps started from a time on (inclusive), each row with one friend of it (none: NULL), the oldest first ([campVisitsOf]). */
+    const val CAMP_VISITS: String = "SELECT v.camp_id AS camp_id, v.started_at AS started_at, v.hosted AS hosted, v.ended_at AS ended_at, v.last_seen AS last_seen, " +
+        "v.together_ms AS together_ms, f.friend AS friend, f.together_ms AS friend_ms FROM camp_visits AS v LEFT JOIN camp_friends AS f ON f.camp_id = v.camp_id " +
+        "WHERE v.started_at >= CAST(? AS INTEGER) ORDER BY v.started_at, v.camp_id, f.friend"
+
+    /** The reactions from a time on (inclusive), the oldest first ([keptReactionOf]). */
+    const val CAMP_REACTIONS: String = "SELECT id, camp_id, at, emoji, sent, friend, hash FROM camp_reactions WHERE at >= CAST(? AS INTEGER) ORDER BY at, id"
+
+    /** The songs Camps played from a time on (inclusive), the oldest first ([keptCampSongOf]). */
+    const val CAMP_SONGS: String = "SELECT camp_id, at, hash, title, artist, album, duration_ms FROM camp_songs WHERE at >= CAST(? AS INTEGER) ORDER BY at, camp_id"
+
+    const val FORGET_FRIEND_CAMPS: String = "DELETE FROM camp_friends WHERE friend = ?"
+
+    const val FORGET_FRIEND_REACTIONS: String = "DELETE FROM camp_reactions WHERE friend = ?"
 
     /** Per play still going: path, start, id hint, time heard, counted, length, position, parts heard, real minutes ([storedPlayOf]). */
     const val OPEN_PLAYS: String = "SELECT o.path, o.started_at, p.media_id, p.heard_ms, p.counted, o.duration_ms, o.position_ms, o.spans, p.clock_ms AS clock_ms " +

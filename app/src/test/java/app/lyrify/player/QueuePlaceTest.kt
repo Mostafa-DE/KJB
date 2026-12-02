@@ -260,6 +260,30 @@ class QueuePlaceTest {
     }
 
     @Test
+    fun `while KJB plays, the place saved every 10 s changes nothing the screens show, and away from the player it is where they show`() {
+        // The area council on 4.4 (u2, P3-1): each save made a new PlayerUi, so the whole player recomposed every 10 s.
+        val book = QueueBook().play(songs, 2, songsTab, now = 1).book
+        val queue = book.current!!
+        val item = queue.current!!
+        val live = Transport(connected = true, playing = true, uid = item.uid, positionMs = 40_000, at = 5_000, durationMs = 300_000)
+        val saved = PlaybackPlace(queue.id, item.uid, 40_000, at = 100)
+        val tenLater = PlaybackPlace(queue.id, item.uid, 50_000, at = 200)
+        assertEquals(playerUi(book, Repeat.OFF, saved, live, null, now = 6_000), playerUi(book, Repeat.OFF, tenLater, live, null, now = 16_000))
+        // The position shown is still the player's.
+        assertEquals(40_000L, playerUi(book, Repeat.OFF, tenLater, live, null, now = 16_000)!!.positionMs)
+        // Not connected to the player, the place saved is where it is.
+        assertEquals(50_000L, playerUi(book, Repeat.OFF, tenLater, Transport(), null, now = 16_000)!!.positionMs)
+        // A place saved on the next song, before the book moved there: that song is the one shown, live or not.
+        val next = queue.items[3]
+        val moved = PlaybackPlace(queue.id, next.uid, 1_000, at = 300)
+        assertEquals(next, playerUi(book, Repeat.OFF, moved, live.copy(uid = next.uid), null, now = 16_000)!!.item)
+        assertEquals(next, playerUi(book, Repeat.OFF, moved, Transport(), null, now = 16_000)!!.item)
+        // The player still on the song before (its transport not moved on yet): the next song shows, paused, at the place saved.
+        val ahead = playerUi(book, Repeat.OFF, moved, live, null, now = 16_000)!!
+        assertEquals(listOf(next, false, 1_000L), listOf(ahead.item, ahead.playing, ahead.positionMs))
+    }
+
+    @Test
     fun `a saved queue left for a song tapped in any list keeps its song and position to the millisecond, and Resume goes on from there`() = runTest {
         val kjb = Kjb(this, Files())
         val trip = kjb.newQueue("Road trip", listOf(songs[1], songs[4], songs[6], songs[9]))

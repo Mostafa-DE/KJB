@@ -7,6 +7,7 @@ import app.lyrify.Lyrify
 import app.lyrify.books.BooksGraph
 import app.lyrify.data.LedgerRepository
 import app.lyrify.data.LyricsStatus
+import app.lyrify.huddle.CampHistory
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Sent
 import app.lyrify.library.LibraryGraph
@@ -147,8 +148,8 @@ object StatsGraph {
             books = bookLog(context),
             favourites = { playlists.state.first().favouriteSongs },
             sources = { from ->
-                // Huddle's history (past friends too), Favourites' dates, the lyrics written or found, bookmarks, books and
-                // the playlists, by which Top playlists names the plays' playlists.
+                // Huddle's history (past friends too) and its Camp log, Favourites' dates, the lyrics written or found,
+                // bookmarks, books and the playlists, by which Top playlists names the plays' playlists.
                 val huddle = HuddleGraph.huddle(app)
                 val friends = huddle.state.first()
                 val lists = playlists.state.first()
@@ -162,6 +163,7 @@ object StatsGraph {
                     shared = huddle.everyCard().filter { (it as? Sent)?.delivered != false }.flatMap { kept ->
                         kept.card.songs.map { song -> SharedSong(kept.id, kept.friend, kept.at, kept is Sent, song.title, song.artist, song.durationMs.takeIf { it > 0 }) }
                     },
+                    camps = HuddleGraph.campLog(app).campsSince(from ?: 0) ?: CampHistory(),
                     playlists = lists.playlists,
                 )
             },

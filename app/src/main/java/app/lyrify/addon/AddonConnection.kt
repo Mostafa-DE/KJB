@@ -16,7 +16,9 @@ import app.lyrify.ai.api.ImportReply
 import app.lyrify.ai.api.Wire
 import app.lyrify.overnight.AiLyrics
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import java.io.File
 
 /**
@@ -32,8 +34,13 @@ object Addon {
         client ?: AddonClient(AndroidAddonHost(context.applicationContext, KjbAddons.AI)).also { client = it }
     }
 
-    /** The add-on for the AI page while collected ([AddonClient.views]), looked at again when it is installed, updated or removed. */
-    fun views(context: Context): Flow<AddonView> = client(context).views(packageChanges(context.applicationContext, KjbAddons.AI.packageName))
+    /**
+     * The add-on for the AI page while collected ([AddonClient.views]), looked at again when it is installed, updated or
+     * removed. Its checks, bind and handshake run off the main thread: KJB binds it again each time it comes back to the
+     * screen (area council u1). Android still calls the connection and the package receiver on the main thread.
+     */
+    fun views(context: Context): Flow<AddonView> =
+        client(context).views(packageChanges(context.applicationContext, KjbAddons.AI.packageName)).flowOn(Dispatchers.IO)
 
     /**
      * [block] on the add-on, bound for the call and let go after it: null when it is not there or not ready (missing,

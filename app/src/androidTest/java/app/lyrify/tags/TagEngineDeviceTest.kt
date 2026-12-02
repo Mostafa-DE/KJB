@@ -488,7 +488,7 @@ class TagEngineDeviceTest {
             scanned = null
             val (unscannedWriter, recovery) = writer()
             val unscanned = runBlocking { unscannedWriter.write(listOf(WriteJob(song, edit)), EditKind.SONG, "Tin Roof") } as BatchResult.Done
-            assertEquals(name, SongOutcome.RECOVERY_PENDING, unscanned.songs.single().outcome)
+            assertEquals(name, SongOutcome.UNDO_NOT_SAVED, unscanned.songs.single().outcome)
             val written = file.readBytes()
             assertEquals(name, "Tin Roof 𝄞", tags.read(file)?.fields?.get("TITLE")?.single())
             scanned = 41

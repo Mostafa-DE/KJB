@@ -717,6 +717,26 @@ class CoversTagsTest {
     }
 
     @Test
+    fun `an apply while History can't be read changes nothing, lists every song as left, and the album still waits`() = runTest {
+        val songs = lanternsSongs()
+        library = songs
+        answers("Lanterns" to lanterns)
+        val flow = flow()
+        val waiting = checked(flow).waiting("Lanterns")
+        val before = songs.map { rig.bytes(it.target()) }
+        rig.dirs.undo.parentFile.mkdirs()
+        rig.dirs.undo.writeText("{ not json")
+        rig.restart()
+
+        val applied = flow.applyWhole(waiting)
+
+        // Not "Couldn't load cover": the songs are left as they were, each named.
+        assertEquals(Applied.Done(albums = 0, songs = 0, problems = songs.map { SongProblem(it.path, SongOutcome.COULD_NOT_CHANGE) }), applied)
+        songs.forEachIndexed { i, song -> assertArrayEquals(before[i], rig.bytes(song.target())) }
+        assertEquals(1, flow.state.value.waiting.size)
+    }
+
+    @Test
     fun `undo without notification access writes nothing`() = runTest {
         library = lanternsSongs()
         answers("Lanterns" to lanterns)

@@ -128,8 +128,8 @@ data class PendingInvite(val publicKey: String, val privateKey: String, val toke
 /**
  * An invite this phone is joining: its join mailbox [joinId], the exact accept [data] posted there (sent again as it is
  * when the answer was lost, so the server knows it), the friendship's keys from this side, and the inviter's [name],
- * first [card], who they are ([self]) and what their KJB speaks ([level]). Kept before the accept goes, gone once it is
- * answered.
+ * first [card], who they are ([self]) and what their KJB speaks ([level]); [madeAt] when it was kept (0 for one kept
+ * before KJB 4.4, read as older than a week). Kept before the accept goes, gone once it is answered.
  */
 @Serializable
 data class PendingJoin(
@@ -143,6 +143,7 @@ data class PendingJoin(
     val card: Card? = null,
     val self: String? = null,
     val level: Int = 1,
+    val madeAt: Long = 0,
 )
 
 /**
@@ -238,6 +239,8 @@ data class HuddleState(
      * changes, never in a backup.
      */
     val push: String? = null,
+    /** Mailboxes of friends who went, dropped from the server once it answers (Huddle.dropBoxes); never in a backup. */
+    val dropping: List<String> = emptyList(),
     /**
      * Each friend's newest now ([Message.Now], its time as received), by friend id: worth seconds, so kept in memory only
      * ([Huddle.state] adds it), never in huddle.json or a backup.
@@ -354,7 +357,7 @@ object HuddleBackup {
         val key = state.backupKey
         val packed = ByteArrayOutputStream()
         GZIPOutputStream(packed).bufferedWriter().use { out ->
-            out.appendLine(HuddleJson.encode(state.copy(inbox = emptyList(), outbox = emptyList(), backupKey = null, push = null)))
+            out.appendLine(HuddleJson.encode(state.copy(inbox = emptyList(), outbox = emptyList(), backupKey = null, push = null, dropping = emptyList())))
             // Your photo and those of the friends in it (4.3, av1), a line each: a KJB before passes over them.
             photos.filterKeys { id -> id == HuddlePhotos.OWN || state.friends.any { it.id == id } }.forEach { (id, photo) ->
                 out.appendLine(JsonObject(mapOf(PHOTO_LINE to JsonObject(mapOf(PHOTO_ID to JsonPrimitive(id), PHOTO_JPEG to JsonPrimitive(HuddleCrypto.encode(photo.jpeg)))))).toString())
@@ -753,7 +756,7 @@ interface HuddleLog {
     /** The card [id] a friend sent was played or looked at; [dismissed]: put away from the start screen too. */
     suspend fun opened(id: String, dismissed: Boolean): Boolean
 
-    /** Every card and play of [friend] let go: Delete history on a past friend's page, or a friend who could not be written. */
+    /** Every card and play of [friend], and their time in Camps and reactions, let go: Delete history on a past friend's page, or a friend who could not be written. */
     suspend fun forget(friend: String): Boolean
 
     companion object {
@@ -810,8 +813,11 @@ internal fun friendPlayOf(row: PlayRow): FriendPlay? {
     return FriendPlay(friend, at, song, favourite = (row.number("favourite") ?: 0) != 0L)
 }
 
-/** [HuddleLog] over `plays.db` ([db]: the play log's own helper, StatsGraph.db), on [io]. The log gets counts and exception names only. */
-class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDispatcher = Dispatchers.IO, private val log: (String) -> Unit = {}) : HuddleLog {
+/**
+ * [HuddleLog] and the Camp log ([CampLog]) over `plays.db` ([db]: the play log's own helper, StatsGraph.db), on [io]. The log
+ * gets counts and exception names only.
+ */
+class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDispatcher = Dispatchers.IO, private val log: (String) -> Unit = {}) : HuddleLog, CampLog {
     override suspend fun keep(cards: List<KeptCard>, plays: List<FriendPlay>, playsFrom: Long): Boolean = withContext(io) {
         try {
             db.writableDatabase.transaction {
@@ -850,7 +856,26 @@ class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDi
     override suspend fun forget(friend: String): Boolean = write("forget") {
         execSQL(PlaysSchema.FORGET_FRIEND_CARDS, arrayOf<Any?>(friend))
         execSQL(PlaysSchema.FORGET_FRIEND_PLAYS, arrayOf<Any?>(friend))
+        execSQL(PlaysSchema.FORGET_FRIEND_CAMPS, arrayOf<Any?>(friend))
+        execSQL(PlaysSchema.FORGET_FRIEND_REACTIONS, arrayOf<Any?>(friend))
     }
+
+    override suspend fun keepCamp(visit: CampVisit): Boolean = write("camp") {
+        execSQL(PlaysSchema.CAMP_VISIT, campVisitArgs(visit))
+        visit.friends.forEach { (friend, ms) -> execSQL(PlaysSchema.CAMP_FRIEND, arrayOf<Any?>(visit.campId, friend, ms)) }
+    }
+
+    override suspend fun keepReaction(reaction: KeptReaction): Boolean = write("reaction") { execSQL(PlaysSchema.CAMP_REACTION, keptReactionArgs(reaction)) }
+
+    override suspend fun keepCampSong(song: KeptCampSong): Boolean = write("camp song") { execSQL(PlaysSchema.CAMP_SONG, keptCampSongArgs(song)) }
+
+    override suspend fun closeCamps(): Boolean = write("camps closed") { execSQL(PlaysSchema.CLOSE_CAMPS) }
+
+    override suspend fun campsSince(from: Long): CampHistory? = CampHistory(
+        campVisitsOf(read("camps", PlaysSchema.CAMP_VISITS, from.toString(), row = ::campVisitOf) ?: return null),
+        read("reactions", PlaysSchema.CAMP_REACTIONS, from.toString(), row = ::keptReactionOf) ?: return null,
+        read("camp songs", PlaysSchema.CAMP_SONGS, from.toString(), row = ::keptCampSongOf) ?: return null,
+    )
 
     /** [sql]'s rows with [args] (text, as the platform binds a query's), each read by [row]; null when [what] could not be read. */
     private suspend fun <T> read(what: String, sql: String, vararg args: String, row: (PlayRow) -> T?): List<T>? = withContext(io) {

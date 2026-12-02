@@ -48,9 +48,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,6 +74,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
 import app.lyrify.data.LedgerState
@@ -80,7 +83,9 @@ import app.lyrify.huddle.HuddleGraph
 import app.lyrify.lyrics.Removal
 import app.lyrify.media.CurrentTrack
 import app.lyrify.media.NowPlaying
-import app.lyrify.media.SweepProgress
+import app.lyrify.overnight.AiHold
+import app.lyrify.overnight.AiQueue
+import app.lyrify.overnight.audioWithoutLyrics
 import app.lyrify.player.PlayerExtras
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
@@ -90,6 +95,7 @@ import app.lyrify.tones.ToneListStore
 import app.lyrify.tones.TonesState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloatAsState
@@ -138,12 +144,9 @@ fun AppShell(
     onSettings: ((Settings) -> Settings) -> Unit,
     ledger: LedgerState,
     track: CurrentTrack?,
-    sweep: SweepProgress?,
     connected: Boolean,
     ai: AiState,
     aiActions: AiActions,
-    aiWaiting: Int,
-    aiDoneToday: Int,
     grants: Grants,
     versionName: String,
     checkActions: CheckActions,
@@ -183,23 +186,40 @@ fun AppShell(
     val counts = remember(ledger) { ledger.counts() }
     val checks = remember(ledger) { checkList(ledger).size }
     val removal = rememberRemoval(ledger, track?.player, onRemove, toasts)
+    // The queue sweep's progress changes once per song it looks up: the shell reads only whether it retries (Companion
+    // Now reads the rest), so a step redraws nothing here (area council u1).
+    val sweep = NowPlaying.sweep.collectAsStateWithLifecycle()
+    val retrying by remember { derivedStateOf { sweep.value?.retrying == true } }
     val lyrics = LyricsUi(
         ledger = ledger,
         timing = timing,
         removal = removal,
         connected = connected,
-        retrying = sweep?.retrying == true,
+        retrying = retrying,
         onRetryFailed = onRetryFailed,
         notWatching = grants.access.notifications && !connected,
         onOpenNotificationAccess = grants.onOpenNotificationAccess,
     )
+    // Songs waiting for the AI need a look at their files: off the main thread, while the AI is on, and only where they
+    // show (Tools' AI row, the AI page, Companion Now's tile) or the dock's dot needs them (the AI held as not allowed).
+    // They are counted once at the start too, so the first look shows no "All done" before them. A ledger write during
+    // a sweep looks at no file meanwhile; the last counts stay until a new count as they show again (area council u1).
+    val aiCounted = state.aiWaitingShows || ai.hold == AiHold.NOT_ALLOWED
+    val aiCounts = produceState<Pair<Int, Int>?>(null, ledger, ai.enabled, aiCounted) {
+        if (ai.enabled && (aiCounted || value == null)) {
+            value = withContext(Dispatchers.IO) {
+                val at = System.currentTimeMillis()
+                AiQueue.of(ledger, at, ::audioWithoutLyrics).size to AiQueue.doneSince(ledger, at - DAY_MS)
+            }
+        }
+    }.value ?: (0 to 0)
     val dupes by rememberDuplicates().state.collectAsStateWithLifecycle()
     val tones by remember(context) { ToneListStore.of(context).state }.collectAsStateWithLifecycle(TonesState())
     // Bookmarks' count once they are read: a place kept as music plays changes no count, so it redraws nothing here.
     val bookmarks by remember(context) {
         PlayerExtras.of(context).state.combine(PlayerExtras.of(context).ready) { state, read -> state.bookmarks.values.sumOf { it.size }.takeIf { read } }
     }.collectAsStateWithLifecycle(null)
-    val rows = toolRows(checks, dupesView(dupes), dupes.badge, tones.tones.size, coversTagsRow(), ai, aiWaiting, downloadsRow(), rememberTrashSongs(), bookmarks, huddleRow())
+    val rows = toolRows(checks, dupesView(dupes), dupes.badge, tones.tones.size, coversTagsRow(), ai, aiCounts.first, downloadsRow(), rememberTrashSongs(), bookmarks, huddleRow())
     val own = rememberOwnNow()
     val followed by NowPlaying.followed.collectAsStateWithLifecycle()
     val other = rememberOtherSession(followed?.takeIf { grants.access.notifications })
@@ -210,7 +230,7 @@ fun AppShell(
     val slot = bottomSlot(nav.selectionBar != null, state.chrome, ime)
     val barOnScreen = slot == BottomSlot.BAR_AND_DOCK && bar != NowBarShows.Hidden
     val chromeStill = rememberChromeStill(slot != BottomSlot.NONE, state.views, barOnScreen, reduced)
-    val dot = toolsDot(checks, dupes.badge, aiAttention(ai, aiWaiting))
+    val dot = toolsDot(checks, dupes.badge, aiAttention(ai, aiCounts.first))
     // The bar's Huddle item pings while a friend plays now, and every header's Huddle shows it too (LocalDockBar); read
     // only where they show, so nothing else redraws.
     val huddleLive = rememberHuddleLive()
@@ -227,10 +247,8 @@ fun AppShell(
     // First: what opens below goes by the bar.
     LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
 
-    LaunchedEffect(state.tab) {
-        val tab = state.tab
-        onSettings { if (it.nav.lastTab == tab) it else it.copy(nav = it.nav.copy(lastTab = tab)) }
-    }
+    // The tab KJB opens on next time: written as KJB leaves the screen, not at each dock switch (area council u1).
+    LastTabAtStop(nav, onSettings)
     // A notification's tap (the AI's: Tools > AI lyrics), also on a cold start.
     LaunchedEffect(destination) {
         destination?.let {
@@ -285,7 +303,7 @@ fun AppShell(
                 CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom)) {
                     // Every page's scrolls pass here on their way up, for Hide while scrolling; nothing is taken from them.
                     Box(Modifier.fillMaxSize().nestedScroll(hide)) {
-                        PageLayers(pages, swipe, rtl, reduced, order = items) { shown ->
+                        PageLayers(pages, swipe, rtl, reduced, order = items, reachable = reachable) { shown ->
                             // Each page keeps its scroll and its fields while pages are pushed over it, and across a turn of the phone.
                             holder.SaveableStateProvider(shown.key) {
                                 when (val page = shown.stack.lastOrNull()) {
@@ -301,7 +319,7 @@ fun AppShell(
                                         DockTab.SEARCH -> SearchPage()
                                         DockTab.TOOLS -> ToolsScreen(rows, nav::open)
                                     }
-                                    else -> PageContent(page, settings, onSettings, grants, ai, aiActions, aiWaiting, aiDoneToday, counts, backup, versionName, checkActions, checkAnswers)
+                                    else -> PageContent(page, settings, onSettings, grants, ai, aiActions, aiCounts.first, aiCounts.second, counts, backup, versionName, checkActions, checkAnswers)
                                 }
                             }
                         }
@@ -355,7 +373,7 @@ fun AppShell(
             val preview = (swipe.taking as? BackTaking.Pages)?.views.orEmpty()
             ViewLayers(state.views, preview, barOnScreen, swipe, reduced, barTop) { view ->
                 when (view) {
-                    FullScreen.Player -> PlayerView()
+                    FullScreen.Player -> PlayerView(settings)
                     FullScreen.FullLyrics -> FullLyricsView()
                     is FullScreen.SyncEditor -> SyncEditorView(view)
                     is FullScreen.EditTags -> EditTagsView(view)
@@ -365,11 +383,10 @@ fun AppShell(
                     FullScreen.CompanionNow -> CompanionNowScreen(
                         ledger = ledger,
                         track = track,
-                        sweep = sweep,
                         connected = connected,
                         timing = timing,
                         checks = checks,
-                        aiTile = aiTile(ai, aiWaiting),
+                        aiTile = aiTile(ai, aiCounts.first),
                         removal = removal,
                         banner = { LyricsBanners(lyrics, Modifier) },
                         onRetryFailed = onRetryFailed,
@@ -578,10 +595,27 @@ internal fun PagesBack(nav: Navigator, pages: SeekableTransitionState<PageLayer>
 }
 
 /**
+ * Writes the tab [nav] shows into settings.json ([Settings.nav]) each time KJB leaves the screen: a dock switch writes
+ * nothing, so settings do not change and redraw the shell under the switch's move. A turn of the phone keeps the tab
+ * anyway (the navigator is saved), and Android ends KJB's process only after it has left the screen.
+ */
+@Composable
+internal fun LastTabAtStop(nav: Navigator, onSettings: ((Settings) -> Settings) -> Unit) {
+    val write by rememberUpdatedState(onSettings)
+    LifecycleStartEffect(nav) {
+        onStopOrDispose {
+            val tab = nav.state.tab
+            write { if (it.nav.lastTab == tab) it else it.copy(nav = it.nav.copy(lastTab = tab)) }
+        }
+    }
+}
+
+/**
  * The page layer: the shown tab's top page, moving as [pageChange] says (a push or a pop along the screen, another
  * dock destination or a stack emptied fading through). A back swipe ([BackTaking.Page]) seeks it toward the page it
  * goes back to, drawn under the one leaving, which shrinks; the page under it dims and lights up as the swipe goes on.
- * Each dock destination's root is drawn by [KeptRoots], under the pages, and only holds its place in the change here.
+ * Each dock destination's root is drawn by [KeptRoots], under the pages, while [reachable] holds it, and only holds its
+ * place in the change here.
  */
 @Composable
 internal fun PageLayers(
@@ -590,13 +624,14 @@ internal fun PageLayers(
     rtl: Boolean,
     reduced: Boolean,
     order: List<DockTab> = DOCK_TABS,
+    reachable: Set<DockTab> = DOCK_TABS.toSet(),
     content: @Composable (PageLayer) -> Unit,
 ) {
     val moves = rememberTransition(pages, label = "pages")
     Box(Modifier.fillMaxSize()) {
         // The roots in a box of their own, so their order among themselves never puts one over the pages; but a root a
         // back swipe takes stays over the page it goes back to.
-        Box(Modifier.fillMaxSize().zIndex(if (rootsOverPages(swipe.taking)) 1f else 0f)) { KeptRoots(moves, swipe, rtl, reduced, content) }
+        Box(Modifier.fillMaxSize().zIndex(if (rootsOverPages(swipe.taking)) 1f else 0f)) { KeptRoots(moves, swipe, rtl, reduced, reachable, content) }
         moves.AnimatedContent(
             transitionSpec = {
                 val change = pageChange(initialState, targetState, order)
@@ -630,17 +665,21 @@ internal fun PageLayers(
 /**
  * Each dock destination's root (Library with its tabs, Playlists, Search, Tools, and what else the bar holds), composed
  * once it has shown and kept so: a dock switch, or Back to a root from a page over it, never builds it again, so its
- * lists keep their place and their rows, with nothing to load or fade in again (phone test 2026-11-11). A root is drawn
+ * lists keep their place and their rows, with nothing to load or fade in again (phone test 2026-11-11). One taken off
+ * the bar ([reachable] no longer holds it) is let go of, and built again only once it shows again. A root is drawn
  * and placed only while it shows or moves; it moves as a page would under the same change ([rootFade], [rootSlide]),
  * seeks with a back swipe, and shrinks when one takes it. Hidden, it takes no touch, says nothing to TalkBack, lets go of the focus, its Back
  * handlers stand down, and its selection leaves the bottom chrome ([LocalLayerHeaded]).
  */
 @Composable
-private fun KeptRoots(moves: Transition<PageLayer>, swipe: BackSwipe, rtl: Boolean, reduced: Boolean, content: @Composable (PageLayer) -> Unit) {
+private fun KeptRoots(moves: Transition<PageLayer>, swipe: BackSwipe, rtl: Boolean, reduced: Boolean, reachable: Set<DockTab>, content: @Composable (PageLayer) -> Unit) {
     val now = listOf(moves.currentState, moves.targetState).filter { it.stack.isEmpty() }.map { it.tab }
     val shown = remember { mutableSetOf<DockTab>() }
-    SideEffect { shown += now }
-    DockTab.entries.filter { it in shown || it in now }.forEach { tab ->
+    SideEffect {
+        shown += now
+        shown.retainAll(reachable)
+    }
+    DockTab.entries.filter { it in now || it in shown && it in reachable }.forEach { tab ->
         key(tab) { KeptRoot(PageLayer(tab, emptyList()), moves, swipe, rtl, reduced, content) }
     }
 }
@@ -936,6 +975,7 @@ private const val DOCK_SLIDE_MS = 280
 
 /** Double-tap to favourite's hearts draw over the page layer (at most 2) and the views. */
 private const val HEARTS_Z = 3f
+private const val DAY_MS: Long = 24 * 60 * 60_000L
 
 private const val WHY = "why"
 private const val FIX = "fix"
