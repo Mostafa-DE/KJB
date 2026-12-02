@@ -4,10 +4,20 @@ import android.icu.text.ListFormatter
 import androidx.activity.ComponentActivity
 import android.os.Looper
 import android.graphics.drawable.Animatable
+import android.graphics.drawable.AnimatedImageDrawable
 import androidx.compose.ui.geometry.Offset
 import coil3.BitmapImage
 import coil3.DrawableImage
 import coil3.gif.AnimatedImageDecoder
+import coil3.annotation.ExperimentalCoilApi
+import coil3.compose.AsyncImagePainter
+import coil3.compose.AsyncImagePreviewHandler
+import coil3.compose.LocalAsyncImagePreviewHandler
+import coil3.gif.animationEndCallback
+import coil3.gif.repeatCount
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.test.captureToImage
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -114,6 +124,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -1028,6 +1039,93 @@ class CampPlayerLayoutTest {
         }
         val still = compose.onNodeWithTag(CAMP).getBoundsInRoot()
         assertTrue("${still.right - still.left} by ${still.bottom - still.top}", still.right - still.left <= 40.dp && still.bottom - still.top <= 40.dp)
+    }
+
+    @OptIn(ExperimentalCoilApi::class)
+    @Test
+    fun thePickersEmojiHoldStillOnTheirFirstFrameEachTapPlaysItOnceFromItsStartAndTheBubblesStillLoop() {
+        // The owner on 4.4 (rp2): in the picker the emoji hold still and animate only when tapped. What each asks Coil
+        // for, newest last: a still image is frame 0 of its WebP; once is one loop, then its end hands it back to the still.
+        val activity = compose.activity
+        val asked = mutableListOf<ImageRequest>()
+        compose.setContent {
+            Shell(1f) {
+                CompositionLocalProvider(LocalInspectionMode provides true, LocalAsyncImagePreviewHandler provides AsyncImagePreviewHandler { _, request -> asked += request; AsyncImagePainter.State.Empty }) {
+                    CoverAndPicker(312.dp)
+                }
+            }
+        }
+        fun words(emoji: String) = activity.getString(REACTION_WORDS[Messages.CAMP_REACTIONS.indexOf(emoji)])
+        fun art(emoji: String) = asked.last { it.data == REACTION_ART[Messages.CAMP_REACTIONS.indexOf(emoji)] }
+        fun still(emoji: String) = art(emoji).decoderFactory == null
+        fun once(emoji: String) = art(emoji).let { it.decoderFactory is AnimatedImageDecoder.Factory && it.repeatCount == 0 }
+        // Each AsyncImage asks Coil from its node, a frame after it is composed.
+        fun tap(words: String) {
+            compose.onNodeWithContentDescription(words).performClick()
+            compose.mainClock.advanceTimeByFrame()
+        }
+        fun end(request: ImageRequest) {
+            compose.runOnIdle { request.animationEndCallback!!() }
+            compose.mainClock.advanceTimeByFrame()
+        }
+        val animated = Messages.CAMP_REACTIONS.filter { REACTION_ART[Messages.CAMP_REACTIONS.indexOf(it)] != R.drawable.reaction_pig_face }
+        // A bubble plays its art over and over, as before.
+        compose.waitForIdle()
+        HuddleGraph.camp(activity).putReaction(CampReaction("cmVhY3Qtb25lLTEyMzQ1NA", "😂", 0))
+        compose.waitForIdle()
+        assertTrue("${art("😂")}", art("😂").decoderFactory is AnimatedImageDecoder.Factory && art("😂").repeatCount == AnimatedImageDrawable.REPEAT_INFINITE)
+        // The first row, then all three: every one still.
+        tap(activity.getString(R.string.camp_react))
+        animated.take(6).forEach { assertTrue("$it plays in the first row", still(it)) }
+        tap(activity.getString(R.string.camp_react_more))
+        animated.forEach { assertTrue("$it plays in the three rows", still(it)) }
+        // A tap plays that one once; the others stay still.
+        tap(words("😂"))
+        assertTrue("${art("😂")}", once("😂"))
+        (animated - "😂").forEach { assertTrue("$it plays", still(it)) }
+        // Tapped again while it plays: from its start.
+        val first = art("😂")
+        tap(words("😂"))
+        val again = art("😂")
+        assertTrue("$again", once("😂") && again !== first)
+        // The first play's end, as its art goes, does not stop the second; the second's end rests it on frame 0.
+        end(first)
+        assertSame(again, art("😂"))
+        end(again)
+        assertTrue("${art("😂")}", still("😂"))
+        // And a tap plays it once again.
+        tap(words("😂"))
+        assertTrue("${art("😂")}", once("😂"))
+    }
+
+    @Test
+    fun thePickersPigFaceHoldsStillAndEachTapHopsItOnce() {
+        // The owner on 4.4 (rp2): the pig face, Noto's still image that the app bounces, holds still in the picker too.
+        val activity = compose.activity
+        compose.mainClock.autoAdvance = false
+        compose.setContent { Shell(1f) { CoverAndPicker(312.dp) } }
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_more)).performClick()
+        compose.mainClock.advanceTimeByFrame()
+        val words = activity.getString(REACTION_WORDS[Messages.CAMP_REACTIONS.indexOf("🐷")])
+        fun pig() = compose.onNodeWithContentDescription(words).captureToImage().asAndroidBitmap()
+        val rest = pig()
+        repeat(10) {
+            compose.mainClock.advanceTimeBy(160)
+            assertTrue("moved at ${(it + 1) * 160} ms", rest.sameAs(pig()))
+        }
+        // A tap: it hops (at 960 ms, its second hop, the tap's ripple long gone), then rests and stays so.
+        compose.onNodeWithContentDescription(words).performClick()
+        compose.mainClock.advanceTimeBy(960)
+        assertFalse("still at 960 ms", rest.sameAs(pig()))
+        compose.mainClock.advanceTimeBy(1_000)
+        assertTrue(rest.sameAs(pig()))
+        repeat(10) {
+            compose.mainClock.advanceTimeBy(160)
+            assertTrue("moved again at ${(it + 1) * 160} ms", rest.sameAs(pig()))
+        }
     }
 
     @Test
