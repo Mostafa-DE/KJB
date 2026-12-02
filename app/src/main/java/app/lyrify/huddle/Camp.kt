@@ -784,7 +784,7 @@ class CampFollower(private val ticks: () -> Long) {
         private const val ARRIVING = "${SongFiles.SCHEME}://"
 
         /** How near a song's end the player and the timeline may be on either side of it. */
-        private const val BOUNDARY_MS: Long = 1_500
+        internal const val BOUNDARY_MS: Long = 1_500
 
         /**
          * In step this near its song's end, the player runs on into the Camp's next song ([CampStep.runsOn]). ExoPlayer reads
@@ -3109,7 +3109,7 @@ class Camp(
         const val GUESS_MS: Long = 2_500
         private const val GUESS_ANSWER_MS: Long = 1_000
         private const val GUESS_NEAR_MS: Long = 2_000
-        private const val PREVIOUS_RESTARTS_MS: Long = 3_000
+        internal const val PREVIOUS_RESTARTS_MS: Long = 3_000
 
         /** A tap on a song of the Camp queue this soon after the last is a double tap's second ([pick]). */
         private const val PICK_GAP_MS: Long = 1_000

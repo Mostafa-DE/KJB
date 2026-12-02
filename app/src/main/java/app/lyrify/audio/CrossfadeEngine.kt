@@ -85,7 +85,7 @@ private const val MAY_HAVE_ENDED_MS: Long = 5_000
  * A song this close to its end (in time) may have its last samples read already, ExoPlayer on to the next song (its
  * audio track buffer, up to 750 ms, and the decoder's): pause-at-end set then flushes the player, a stutter.
  */
-private const val READS_AHEAD_MS: Long = 1_000
+internal const val READS_AHEAD_MS: Long = 1_000
 private const val MAX_CROSSFADE_SECONDS: Int = 12
 private const val MIN_SPEED: Float = 0.1f
 

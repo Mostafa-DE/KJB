@@ -1,11 +1,17 @@
 package app.lyrify.huddle
 
+import app.lyrify.huddle.Timeline.Command
 import app.lyrify.huddle.Timeline.Entry
+import app.lyrify.huddle.Timeline.Held
 import app.lyrify.huddle.Timeline.Mode
+import app.lyrify.huddle.Timeline.Outcome
 import app.lyrify.huddle.Timeline.Place
 import app.lyrify.huddle.Timeline.Start
+import app.lyrify.huddle.Timeline.Tapped
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -21,6 +27,30 @@ class TimelineTest {
         Timeline.started(ROOK, songs.map { if (it.id in cold) it else it.copy(hash = "h-${it.id}") }, playing = 0, positionMs = positionMs, serverNow = 0)
 
     private fun Timeline.wire(serverNow: Long): Timeline.Sent = at(serverNow, TEMPLATE)
+
+    private fun Timeline.does(command: Command, serverNow: Long): Timeline = apply(command, serverNow, LEAD)
+
+    /** [phone]'s next tap ([action]) at [serverNow], from what the room names then, or at [positionMs] (a SEEK's drag). */
+    private fun Timeline.tap(action: CampAction, serverNow: Long, phone: String = ROOK, positionMs: Long? = null): Timeline {
+        val now = rebased(serverNow)
+        return does(Command.Tap(by(phone), null, action, seq, now.named?.start, positionMs ?: now.namedMs(serverNow)), serverNow)
+    }
+
+    /** [phone]'s next tap. */
+    private fun Timeline.by(phone: String = ROOK) = Tapped(phone, taps.count { it.by.phone == phone } + 1L)
+
+    private fun Timeline.pick(id: Long, serverNow: Long) = does(Command.Pick(by(), null, id), serverNow)
+
+    private fun Timeline.remove(id: Long, serverNow: Long) = does(Command.Remove(by(), null, id), serverNow)
+
+    private fun Timeline.playNow(serverNow: Long) = does(Command.PlayNow(by(), null, listOf(Entry(0, FERN, "h-f"))), serverNow)
+
+    private val Timeline.outcomes get() = taps.map { it.outcome }
+
+    private val Timeline.ids get() = entries.map { it.id }
+
+    /** Run out past Ember's end, pinned there. */
+    private val ranOut get() = camp().rebased(10 * SONG_MS)
 
     /** What a phone reads of [state] at [t]: the song's hash, its place, when it began. */
     private fun read(state: Message.CampState, t: Long) = campPlace(state, t)?.let { Triple(it.hash, it.positionMs, it.startedAt) }
@@ -156,10 +186,407 @@ class TimelineTest {
         assertEquals(Place(1, 1, SONG_MS, SONG_MS + 4_000), paused.current)
     }
 
+    // The transition table (section 3): Next
+
+    @Test
+    fun `next while playing stamps the song after the current one from 0 as a new start, and on the last song is a no-op, LAST (18_9)`() {
+        val next = camp().tap(CampAction.NEXT, 5_000)
+        assertEquals(Place(2, 2, 0, 5_450), next.pending)
+        assertEquals(1, next.rev)
+        assertEquals(listOf(Outcome.APPLIED), next.outcomes)
+        assertEquals(5_450L, next.wire(5_000).state.startMs)
+        val last = camp().rebased(4 * SONG_MS).tap(CampAction.NEXT, 4 * SONG_MS)
+        assertNull(last.pending)
+        assertEquals(0, last.rev)
+        assertEquals(listOf(Outcome.LAST), last.outcomes)
+    }
+
+    @Test
+    fun `next with a start waiting goes on from its target with a new stamp, paused it pauses on the next song, run out it is a no-op`() {
+        assertEquals(Place(3, 3, 0, 5_550), camp().tap(CampAction.NEXT, 5_000).tap(CampAction.NEXT, 5_100).pending)
+        val paused = camp().does(Command.PauseAll, 5_000).tap(CampAction.NEXT, 6_000)
+        assertEquals(Mode.PAUSED_ALL, paused.mode)
+        assertEquals(Place(2, 2, 0, 6_000), paused.current)
+        assertNull(paused.pending)
+        val ranOut = ranOut.tap(CampAction.NEXT, 10 * SONG_MS)
+        assertEquals(Mode.RAN_OUT, ranOut.mode)
+        assertEquals(listOf(Outcome.LAST), ranOut.outcomes)
+    }
+
+    // Previous
+
+    @Test
+    fun `previous past 3 s restarts the song, a new start, inside 3 s goes back a song, or restarts the first`() {
+        assertEquals(Place(1, 2, 0, 5_450), camp().tap(CampAction.PREVIOUS, 5_000).pending)
+        assertEquals(Place(1, 3, 0, 20_450), camp().tap(CampAction.PREVIOUS, 20_000).pending)
+        assertEquals(Place(1, 2, 0, 1_450), camp().tap(CampAction.PREVIOUS, 1_000).pending)
+    }
+
+    @Test
+    fun `previous with a start waiting judges 3 s on the waiting place, paused it stays paused, run out it plays the last song again`() {
+        val waiting = camp().tap(CampAction.NEXT, 5_000)
+        assertEquals(Place(1, 3, 0, 5_550), waiting.tap(CampAction.PREVIOUS, 5_100).pending)
+        assertEquals(Place(2, 3, 0, 5_650), waiting.tap(CampAction.SEEK, 5_100, positionMs = 8_000).tap(CampAction.PREVIOUS, 5_200).pending)
+        val paused = camp().does(Command.PauseAll, 5_000).tap(CampAction.PREVIOUS, 6_000)
+        assertEquals(Mode.PAUSED_ALL, paused.mode)
+        assertEquals(Place(1, 2, 0, 6_000), paused.current)
+        val again = ranOut.tap(CampAction.PREVIOUS, 10 * SONG_MS)
+        assertEquals(Mode.PLAYING, again.mode)
+        assertEquals(Place(5, 6, 0, 10 * SONG_MS + 450), again.pending)
+    }
+
+    // SEEK
+
+    @Test
+    fun `a seek keeps its start, clamped to the song, stamped while playing or waiting, the paused place while paused, a no-op run out`() {
+        assertEquals(Place(1, 1, 12_000, 5_450), camp().tap(CampAction.SEEK, 5_000, positionMs = 12_000).pending)
+        assertEquals(SONG_MS - 1, camp().tap(CampAction.SEEK, 5_000, positionMs = 25_000).pending?.positionMs)
+        assertEquals(1, camp().tap(CampAction.SEEK, 5_000, positionMs = 12_000).starts)
+        assertEquals(Place(2, 2, 4_000, 5_550), camp().tap(CampAction.NEXT, 5_000).tap(CampAction.SEEK, 5_100, positionMs = 4_000).pending)
+        assertEquals(Place(1, 1, 12_000, 6_000), camp().does(Command.PauseAll, 5_000).tap(CampAction.SEEK, 6_000, positionMs = 12_000).current)
+        assertEquals(listOf(Outcome.NOT_NAMED), ranOut.tap(CampAction.SEEK, 10 * SONG_MS, positionMs = 1_000).outcomes)
+    }
+
+    // Pick and playNow
+
+    @Test
+    fun `a pick stamps its song from its place, a new stamp over a waiting start, the paused place while paused, and plays again from run out`() {
+        assertEquals(Place(4, 2, 0, 5_450), camp().pick(4, 5_000).pending)
+        assertEquals(Place(4, 3, 0, 5_550), camp().tap(CampAction.NEXT, 5_000).pick(4, 5_100).pending)
+        assertEquals(Place(4, 2, 0, 6_000), camp().does(Command.PauseAll, 5_000).pick(4, 6_000).current)
+        val again = ranOut.pick(3, 10 * SONG_MS)
+        assertEquals(Mode.PLAYING, again.mode)
+        assertEquals(Place(3, 6, 0, 10 * SONG_MS + 450), again.pending)
+    }
+
+    @Test
+    fun `playNow adds its songs next and starts the first under one stamp, plays for everyone when paused, and plays again from run out`() {
+        val now = camp().playNow(5_000)
+        assertEquals(listOf(1L, 6L, 2L, 3L, 4L, 5L), now.ids)
+        assertEquals(Place(6, 2, 0, 5_450), now.pending)
+        val paused = camp().does(Command.PauseAll, 5_000).playNow(6_000)
+        assertEquals(Mode.PLAYING, paused.mode)
+        assertEquals(Place(6, 2, 0, 6_450), paused.current)
+        assertEquals("Fern", paused.wire(6_000).state.song?.title)
+        assertEquals(6_450L, paused.wire(6_000).state.startMs)
+        val again = ranOut.playNow(10 * SONG_MS)
+        assertEquals(Mode.PLAYING, again.mode)
+        assertEquals(Place(6, 6, 0, 10 * SONG_MS + 450), again.pending)
+    }
+
+    // pauseAll, resumeAll, Play, End
+
+    @Test
+    fun `pauseAll pauses at the live place, or on a waiting start's target, and is a no-op paused or run out`() {
+        val paused = camp().does(Command.PauseAll, 5_000)
+        assertEquals(Mode.PAUSED_ALL, paused.mode)
+        assertEquals(Place(1, 1, 6_000, 5_000), paused.current)
+        assertEquals(false, paused.wire(9_000).state.playing)
+        assertEquals(6_000, paused.wire(9_000).state.positionMs)
+        val onTarget = camp().tap(CampAction.NEXT, 5_000).does(Command.PauseAll, 5_100)
+        assertEquals(Place(2, 2, 0, 5_100), onTarget.current)
+        assertNull(onTarget.pending)
+        assertEquals(paused.rev, paused.does(Command.PauseAll, 6_000).rev)
+        assertEquals(ranOut.rev, ranOut.does(Command.PauseAll, 10 * SONG_MS).rev)
+    }
+
+    @Test
+    fun `resumeAll stamps the paused place and is a no-op playing or run out, Play is resumeAll paused, previous run out, and leaves a waiting start alone`() {
+        val resumed = camp().does(Command.PauseAll, 5_000).does(Command.ResumeAll, 9_000)
+        assertEquals(Mode.PLAYING, resumed.mode)
+        assertEquals(9_450L, resumed.wire(9_000).state.startMs)
+        assertEquals(6_000, resumed.wire(9_000).state.positionMs)
+        assertEquals(6_550, resumed.wire(10_000).state.positionMs)
+        assertEquals(resumed.current, camp().does(Command.PauseAll, 5_000).does(Command.Play, 9_000).current)
+        assertEquals(0, camp().does(Command.ResumeAll, 5_000).rev)
+        assertEquals(Mode.RAN_OUT, ranOut.does(Command.ResumeAll, 10 * SONG_MS).mode)
+        val waiting = camp().tap(CampAction.NEXT, 5_000)
+        assertEquals(waiting.pending, waiting.does(Command.Play, 5_100).pending)
+        assertEquals(Place(5, 6, 0, 10 * SONG_MS + 450), ranOut.does(Command.Play, 10 * SONG_MS).pending)
+    }
+
+    @Test
+    fun `end ends the Camp from any mode, and once ended every command is a no-op`() {
+        for ((camp, t) in listOf(camp() to 6_000L, camp().tap(CampAction.NEXT, 5_000) to 5_100L, camp().does(Command.PauseAll, 5_000) to 6_000L, ranOut to 10 * SONG_MS)) {
+            val ended = camp.does(Command.End, t)
+            assertEquals(Mode.ENDED, ended.mode)
+            assertEquals(true, ended.wire(t).state.ended)
+            assertSame(ended, ended.tap(CampAction.NEXT, t + 1_000))
+            assertSame(ended, ended.does(Command.ResumeAll, t + 1_000))
+        }
+    }
+
+    // Edits
+
+    @Test
+    fun `add with Play next goes after the cursor's earlier Play next songs, or the waiting start's target, and a song already coming moves there`() {
+        val twice = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f")), next = true), 5_000).does(Command.Add(listOf(Entry(0, GORSE, "h-g")), next = true), 5_100)
+        assertEquals(listOf(1L, 6L, 7L, 2L, 3L, 4L, 5L), twice.ids)
+        assertEquals(8, twice.nextId)
+        val waiting = camp().tap(CampAction.NEXT, 5_000).tap(CampAction.NEXT, 5_100).does(Command.Add(listOf(Entry(0, FERN, "h-f")), next = true), 5_200)
+        assertEquals(listOf(1L, 2L, 3L, 6L, 4L, 5L), waiting.ids)
+        val moved = camp().does(Command.Add(listOf(Entry(0, songs[3].card, "h-4")), next = true), 5_000)
+        assertEquals(listOf(1L, 4L, 2L, 3L, 5L), moved.ids)
+        assertEquals(6, moved.nextId)
+    }
+
+    @Test
+    fun `add at the end goes before the songs Autoplay fed, a song already coming stays, and from run out the room plays the first added`() {
+        val fed = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f", fed = true)), next = false), 5_000)
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L, 6L), fed.ids)
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L, 7L, 6L), fed.does(Command.Add(listOf(Entry(0, GORSE, "h-g")), next = false), 5_100).ids)
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), camp().does(Command.Add(listOf(Entry(0, songs[3].card, "h-4")), next = false), 5_000).ids)
+        val again = ranOut.does(Command.Add(listOf(Entry(0, FERN, "h-f")), next = false), 10 * SONG_MS)
+        assertEquals(Mode.PLAYING, again.mode)
+        assertEquals(Place(6, 6, 0, 10 * SONG_MS + 450), again.pending)
+    }
+
+    @Test
+    fun `an add keeps what fits in CAMP_QUEUE_MAX songs`() {
+        val full = camp().does(Command.Add(List(600) { Entry(0, FERN) }, next = false), 5_000)
+        assertEquals(Timeline.CAMP_QUEUE_MAX, full.entries.size)
+        assertEquals(501, full.nextId)
+    }
+
+    @Test
+    fun `removing a waiting start's target moves it on to the song after, same start time, with none after the start is called off and the song plays on`() {
+        val on = camp().tap(CampAction.NEXT, 5_000).remove(2, 5_100)
+        assertEquals(Place(3, 3, 0, 5_450), on.pending)
+        assertEquals(listOf(1L, 3L, 4L, 5L), on.ids)
+        assertEquals(Start(3, 3), on.taps.first().target)
+        val off = camp().pick(5, 5_000).remove(5, 5_100)
+        assertNull(off.pending)
+        assertEquals(listOf(Outcome.LAST, Outcome.APPLIED), off.outcomes)
+        assertEquals(6_100, off.wire(5_100).state.positionMs)
+        assertEquals("Alder", off.wire(5_100).state.song?.title)
+    }
+
+    @Test
+    fun `removing the song playing moves the room on to the song after it, a stamped start, the removed song sent till then, the last one runs out at once`() {
+        val removed = camp().remove(1, 5_000)
+        assertEquals(Place(2, 2, 0, 5_450), removed.pending)
+        assertEquals("Birch", removed.wire(5_000).state.song?.title)
+        assertEquals(listOf(Outcome.APPLIED), removed.outcomes)
+        assertEquals(listOf(2L, 3L, 4L, 5L), removed.rebased(6_000).ids)
+        val last = camp().rebased(4 * SONG_MS).remove(5, 4 * SONG_MS)
+        assertEquals(Mode.RAN_OUT, last.mode)
+        assertNull(campPlace(last.wire(4 * SONG_MS).state, 4 * SONG_MS))
+    }
+
+    @Test
+    fun `removing the song playing with the song after it unread holds the move on, the removed song sounding till it is read`() {
+        val removed = camp(cold = setOf(2)).remove(1, 5_000)
+        assertEquals(Held(Place(2, 2, 0, 5_000), cut = true), removed.held)
+        assertEquals(listOf(Outcome.HELD), removed.outcomes)
+        assertEquals("Alder", removed.wire(5_000).state.song?.title)
+        assertEquals(6_000, removed.wire(5_000).state.positionMs)
+        val read = removed.does(Command.Hashed(2, "h-2"), 6_000)
+        assertEquals(Place(2, 2, 0, 6_450), read.pending)
+        assertEquals(listOf(Outcome.APPLIED), read.outcomes)
+    }
+
+    @Test
+    fun `removing the song playing behind a waiting start leaves the start, and paused moves the paused place on, or runs out with none after`() {
+        val waiting = camp().tap(CampAction.NEXT, 5_000).remove(1, 5_100)
+        assertEquals(Place(2, 2, 0, 5_450), waiting.pending)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), waiting.outcomes)
+        val paused = camp().does(Command.PauseAll, 5_000).remove(1, 6_000)
+        assertEquals(Mode.PAUSED_ALL, paused.mode)
+        assertEquals(Place(2, 2, 0, 6_000), paused.current)
+        assertEquals(Mode.RAN_OUT, camp().rebased(4 * SONG_MS).does(Command.PauseAll, 4 * SONG_MS).remove(5, 4 * SONG_MS + 1_000).mode)
+    }
+
+    @Test
+    fun `removing any other song drops it in every mode`() {
+        for (camp in listOf(camp(), camp().tap(CampAction.NEXT, 5_000), camp().does(Command.PauseAll, 5_000))) assertEquals(listOf(1L, 2L, 3L, 5L), camp.remove(4, 6_000).ids)
+        assertEquals(listOf(1L, 2L, 3L, 5L), ranOut.remove(4, 10 * SONG_MS).ids)
+    }
+
+    @Test
+    fun `move reorders the songs to come only, never the song named or one before it`() {
+        assertEquals(listOf(1L, 5L, 2L, 3L, 4L), camp().does(Command.Move(5, 2), 5_000).ids)
+        assertEquals(listOf(1L, 3L, 4L, 5L, 2L), camp().does(Command.Move(2, null), 5_000).ids)
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), camp().does(Command.Move(1, null), 5_000).ids)
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), camp().does(Command.Move(3, 1), 5_000).ids)
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), camp().tap(CampAction.NEXT, 5_000).tap(CampAction.NEXT, 5_100).does(Command.Move(2, null), 5_200).ids)
+    }
+
+    @Test
+    fun `shuffle mixes the songs to come only, Play next ones first, and unshuffle restores the order, Play next songs added since right after the cursor`() {
+        val shuffled = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f")), next = true), 4_000).does(Command.Shuffle(7), 5_000)
+        assertEquals(listOf(1L, 6L), shuffled.ids.take(2))
+        assertEquals(setOf(2L, 3L, 4L, 5L), shuffled.ids.drop(2).toSet())
+        assertEquals(shuffled.current, camp().does(Command.Add(listOf(Entry(0, FERN, "h-f")), next = true), 4_000).rebased(5_000).current)
+        val added = shuffled.does(Command.Add(listOf(Entry(0, GORSE, "h-g")), next = true), 5_100)
+        val restored = added.does(Command.Unshuffle, 5_200)
+        assertEquals(listOf(1L, 7L, 6L, 2L, 3L, 4L, 5L), restored.ids)
+        assertNull(restored.unshuffled)
+        assertEquals(ranOut.entries, ranOut.does(Command.Shuffle(7), 10 * SONG_MS).entries)
+    }
+
+    // Lengths (section 7, 14.8)
+
+    @Test
+    fun `a later length is taken before the song's last BOUNDARY_MS and never inside it, and never stamps a start`() {
+        val longer = camp().does(Command.Length(1, 30_000), 5_000)
+        assertEquals(30_000, longer.entries.first().card.durationMs)
+        assertEquals(1, longer.rev)
+        assertNull(longer.pending)
+        val late = camp().does(Command.Length(1, 30_000), 18_000)
+        assertEquals(SONG_MS, late.entries.first().card.durationMs)
+        assertEquals(0, late.rev)
+    }
+
+    @Test
+    fun `a length at or below the live place ends the song now and the song after it starts from 0, stamped, a waiting start wins`() {
+        val ended = camp().does(Command.Length(1, 5_000), 5_000)
+        assertEquals(Place(2, 2, 0, 5_450), ended.pending)
+        assertEquals(5_000, ended.entries.first().card.durationMs)
+        val waiting = camp().tap(CampAction.NEXT, 5_000).does(Command.Length(1, 1), 5_100)
+        assertEquals(Place(2, 2, 0, 5_450), waiting.pending)
+    }
+
+    @Test
+    fun `a length that ends the song with the song after it unread waits silent, not run out, and that song starts from 0 once read`() {
+        val ended = camp(cold = setOf(2)).does(Command.Length(1, 1), 5_000)
+        assertEquals(Mode.PLAYING, ended.mode)
+        assertNull(ended.pending)
+        assertNull(campPlace(ended.wire(5_000).state, 5_000))
+        assertEquals(Place(2, 2, 0, 7_450), ended.does(Command.Hashed(2, "h-2"), 7_000).pending)
+    }
+
+    // The held-move slot and lazy hashes (section 4, 13.1, 14.3, 18.9)
+
+    @Test
+    fun `a move to a song not read yet is held off the wire while the song playing plays on, and starts from 0 once read`() {
+        val held = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000)
+        assertEquals(Held(Place(2, 2, 0, 5_000)), held.held)
+        assertEquals(listOf(Outcome.HELD), held.outcomes)
+        assertEquals(0, held.rev)
+        assertEquals("Alder", held.wire(5_000).state.song?.title)
+        assertEquals(emptyList<Long>(), held.wire(5_000).ids)
+        val read = held.does(Command.Hashed(2, "h-2"), 6_000)
+        assertEquals(Place(2, 2, 0, 6_450), read.pending)
+        assertNull(read.held)
+        assertEquals(listOf(Outcome.APPLIED), read.outcomes)
+    }
+
+    @Test
+    fun `a later move replaces the held one, and pauseAll drops it and pauses at the live place`() {
+        val replaced = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000).pick(4, 5_100)
+        assertEquals(Place(4, 3, 0, 5_550), replaced.pending)
+        assertNull(replaced.held)
+        assertEquals(listOf(Outcome.REPLACED, Outcome.APPLIED), replaced.outcomes)
+        val paused = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000).does(Command.PauseAll, 6_000)
+        assertNull(paused.held)
+        assertEquals(Place(1, 1, 7_000, 6_000), paused.current)
+        assertEquals(listOf(Outcome.PAUSE_ALL), paused.outcomes)
+    }
+
+    @Test
+    fun `resumeAll with a move held while paused waits for it, so one start plays the new song`() {
+        val waiting = camp(cold = setOf(2)).does(Command.PauseAll, 5_000).tap(CampAction.NEXT, 6_000).does(Command.ResumeAll, 7_000)
+        assertEquals(Mode.PAUSED_ALL, waiting.mode)
+        assertEquals(false, waiting.wire(7_000).state.playing)
+        val read = waiting.does(Command.Hashed(2, "h-2"), 8_000)
+        assertEquals(Mode.PLAYING, read.mode)
+        assertEquals(Place(2, 2, 0, 8_450), read.pending)
+        assertEquals("Birch", read.wire(8_000).state.song?.title)
+        assertEquals(8_450L, read.wire(8_000).state.startMs)
+    }
+
+    @Test
+    fun `a held move whose song cannot be read moves on to the song after it, still held or now applied, and with none after it is dropped, READ_FAILED`() {
+        val first = camp(cold = setOf(2, 3)).tap(CampAction.NEXT, 5_000).does(Command.Unreadable(2), 6_000)
+        assertEquals(Held(Place(3, 3, 0, 6_000)), first.held)
+        assertEquals(listOf(Outcome.HELD), first.outcomes)
+        assertEquals(Start(3, 3), first.taps.single().target)
+        assertEquals(listOf(1L, 3L, 4L, 5L), first.ids)
+        val second = first.does(Command.Unreadable(3), 7_000)
+        assertEquals(Place(4, 4, 0, 7_450), second.pending)
+        assertEquals(listOf(Outcome.APPLIED), second.outcomes)
+        val none = camp(cold = setOf(5)).pick(5, 5_000).does(Command.Unreadable(5), 6_000)
+        assertNull(none.held)
+        assertEquals(listOf(Outcome.READ_FAILED), none.outcomes)
+        assertEquals(listOf(1L, 2L, 3L, 4L), none.ids)
+    }
+
+    @Test
+    fun `removing a held target moves the hold on to the song after it, and with none after it ends the move, LAST`() {
+        val on = camp(cold = setOf(2, 3)).tap(CampAction.NEXT, 5_000).remove(2, 6_000)
+        assertEquals(Held(Place(3, 3, 0, 6_000)), on.held)
+        assertEquals(listOf(Outcome.HELD, Outcome.APPLIED), on.outcomes)
+        val none = camp(cold = setOf(5)).pick(5, 5_000).remove(5, 6_000)
+        assertNull(none.held)
+        assertEquals(listOf(Outcome.LAST, Outcome.APPLIED), none.outcomes)
+    }
+
+    @Test
+    fun `pauseAll keeps a removed song's move on, paused on the removed song at its end, and pauses on the song after once read (13_1, 15_3)`() {
+        val paused = camp(cold = setOf(2)).remove(1, 5_000).does(Command.PauseAll, 6_000)
+        assertEquals(Held(Place(2, 2, 0, 5_000), cut = true), paused.held)
+        assertEquals(SONG_MS, paused.wire(6_000).state.positionMs)
+        assertEquals(false, paused.wire(6_000).state.playing)
+        val read = paused.does(Command.Hashed(2, "h-2"), 7_000)
+        assertEquals(Mode.PAUSED_ALL, read.mode)
+        assertEquals(Place(2, 2, 0, 7_000), read.current)
+        assertEquals(listOf(Outcome.APPLIED), read.outcomes)
+    }
+
+    @Test
+    fun `a boundary wait's song read late starts from 0, stamped, paused in the wait it pauses on that song once read`() {
+        val waiting = camp(cold = setOf(2))
+        assertEquals(Place(2, 2, 0, 21_450), waiting.does(Command.Hashed(2, "h-2"), 21_000).pending)
+        val paused = waiting.does(Command.PauseAll, 20_000)
+        assertEquals(Place(1, 1, SONG_MS, 20_000), paused.current)
+        assertEquals(emptyList<CampSong>(), paused.wire(20_000).state.next)
+        val read = paused.does(Command.Hashed(2, "h-2"), 21_000)
+        assertEquals(Place(2, 2, 0, 21_000), read.current)
+        assertEquals(Place(2, 2, 0, 22_450), read.does(Command.ResumeAll, 22_000).current)
+    }
+
+    @Test
+    fun `Play next or a hash inside the boundary window makes the boundary a stamped start from 0, earlier the walk stays natural (section 4)`() {
+        val late = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f")), next = true), 18_600)
+        assertEquals(Place(6, 2, 0, 19_050), late.pending)
+        val early = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f")), next = true), 10_000)
+        assertNull(early.pending)
+        assertEquals(Place(6, 2, 0, 19_000, from = Start(1, 1)), early.rebased(19_500).current)
+        assertEquals(Place(2, 2, 0, 19_000), camp(cold = setOf(2)).does(Command.Hashed(2, "h-2"), 18_500).pending)
+    }
+
+    @Test
+    fun `a hash equal to a later song a member added drops that later one, or this one when the later one is the move the room waits on`() {
+        val twin = Entry(0, songs[1].card, "h-2", by = WREN)
+        val added = camp(cold = setOf(2)).does(Command.Add(listOf(twin), next = false), 5_000)
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), added.does(Command.Hashed(2, "h-2"), 6_000).ids)
+        assertEquals(listOf(1L, 3L, 4L, 5L, 6L), added.pick(6, 5_500).does(Command.Hashed(2, "h-2"), 5_600).ids)
+    }
+
+    @Test
+    fun `rev rises with a hash that grows the window, and not with a hash of a song gone`() {
+        assertEquals(1, camp(cold = setOf(3)).does(Command.Hashed(3, "h-3"), 5_000).rev)
+        assertEquals(0, camp().does(Command.Hashed(9, "h-9"), 5_000).rev)
+    }
+
+    @Test
+    fun `the log drops taps past LOG_MS, each phone's last kept, and the log is whole from past the last send that showed one dropped`() {
+        val log = camp().tap(CampAction.SEEK, 5_000, positionMs = 2_000).tap(CampAction.SEEK, 5_100, positionMs = 3_000).sent()
+        val pruned = log.does(Command.ResumeAll, 70_000)
+        assertEquals(listOf(Tapped(ROOK, 2)), pruned.taps.map { it.by })
+        assertEquals(1, pruned.logFrom)
+        assertTrue(log.logFrom < pruned.logFrom)
+    }
+
     private companion object {
         const val ROOK = "rook"
         const val WREN = "wren"
         const val SONG_MS: Long = 20_000
+
+        /** A start's lead; with COALESCE_MS a start is stamped 450 ms after its command. */
+        const val LEAD: Long = 300
+        val FERN = CardSong("Fern", "Rook Avery", "Low Tide", SONG_MS)
+        val GORSE = CardSong("Gorse", "Rook Avery", "Low Tide", SONG_MS)
         val TEMPLATE = Message.CampState(id = "", at = 0, campId = "camp", seq = 0, serverMs = 0, positionMs = 0, playing = true, song = null, hash = null)
     }
 }
