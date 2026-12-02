@@ -904,10 +904,10 @@ class CampSimTest {
         }
     }
 
-    @Ignore("real finding F1 (sim1-report.md), no lane yet: a Camp state whose send got no answer is never sent again, so that member plays the old song till the heartbeat, 15 s")
     @Test
     fun `a host's Next whose state send to one member got no answer still reaches that member soon`() = runTest(timeout = 60.seconds) {
-        // One failed send on the host's side (the network blinked as it sent): the next state repairs it.
+        // F1 (rt1): one failed send on the host's side (the network blinked as it sent): the same state goes to that member
+        // again half a second on, not at the heartbeat 15 s on.
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
         sim.run(5_000)
         val next = sim.now
@@ -918,20 +918,29 @@ class CampSimTest {
         assertTrue("kit on the old song after the Next: ${staleMs(sim["kit"], sim["wren"], next, next + 20_000)} ms", staleMs(sim["kit"], sim["wren"], next, next + 20_000) <= SLOW_NEXT_MS)
         assertTrue("kit in step after it: ${offMs(sim["kit"], sim["wren"], next + 8_000, next + 20_000)} ms", offMs(sim["kit"], sim["wren"], next + 8_000, next + 20_000) <= IN_STEP_MS)
         assertTrue(!sim["kit"].steppedOut(0))
+        // The state sent again changes kit's song once, and its place is heard once.
+        val songs = sim["kit"].span(next, next + 20_000).mapNotNull { it.hash }
+        assertEquals("kit's songs after the Next", listOf("h-lantern", "h-bell"), songs.distinct())
+        assertEquals("kit's song changed once", 1, songs.zipWithNext().count { (a, b) -> a != b })
+        assertEquals("kit heard the bell's place once", emptyList<Long>(), replays(sim["kit"], next, next + 20_000))
     }
 
-    @Ignore("real finding F1 (sim1-report.md), no lane yet: the state answering a join got no answer and is never sent again; the join gives up at 15 s (Could not reach), just before the heartbeat")
     @Test
     fun `a member whose join's first Camp state got no answer at the host still joins and plays the Camp's place`() = runTest(timeout = 60.seconds) {
-        // The join on a flaky network: the host's state answering it never reached the server; its next state repairs it.
+        // F1 (rt1): the join on a flaky network: the host's state answering it never reached the server; it goes again
+        // half a second on, so kit listens about as soon as auk, not after the heartbeat or "Could not reach".
         val sim = camp(listOf(lanternTune, bellTune), startMs = 30_000, settleMs = 20_000) { it["wren"].failStates["kit"] = 1 }
         val joinedAt = 3_000L
         sim.story(joinedAt, joinedAt + 20_000, "kit's first state lost at its join")
         val heard = sim["kit"].span(joinedAt, joinedAt + 20_000).first { it.hash != null }
         val auk = sim["auk"].span(joinedAt, joinedAt + 20_000).first { it.hash != null }
         println("  kit plays ${heard.atMs - joinedAt} ms after the join, auk ${auk.atMs - joinedAt} ms")
-        assertTrue("kit plays within $LOST_JOIN_MS ms of its join: ${heard.atMs - joinedAt} ms", heard.atMs - joinedAt <= LOST_JOIN_MS)
+        assertTrue("kit plays within $LOST_JOIN_MS ms of auk: ${heard.atMs - auk.atMs} ms", heard.atMs - auk.atMs <= LOST_JOIN_MS)
         assertTrue(offMs(sim["kit"], sim["wren"], heard.atMs + 5_000, joinedAt + 20_000) <= IN_STEP_MS)
+        // One join: kit went from joining to listening once, never back to the invite, and the host lists it once.
+        assertEquals(listOf(CampPhase.JOINING, CampPhase.LISTENING), sim["kit"].phases.map { it.second }.dropWhile { it != CampPhase.JOINING })
+        assertEquals(1, sim["wren"].camp.view.value.state!!.members.count { it.self == "s-kit" })
+        assertEquals("kit's songs", listOf("h-lantern"), sim["kit"].span(joinedAt, joinedAt + 20_000).mapNotNull { it.hash }.distinct())
     }
 
     // 6. The host hands over mid-song
@@ -1090,8 +1099,8 @@ class CampSimTest {
         /** A tapped change with scheduled starts (ss1, option C): the old song fades out over the wait, 1 to 1.6 s, then T. */
         const val FADE_WAIT_MS: Long = 2_000
 
-        /** A join whose answering state was lost: the host's next state, its heartbeat at the latest ([Camp.HEARTBEAT_MS]), and a load. */
-        const val LOST_JOIN_MS: Long = Camp.HEARTBEAT_MS + 2_000
+        /** A join whose answering state got no answer, after the other member's (rt1): the state again half a second on, and a load. */
+        const val LOST_JOIN_MS: Long = 1_500
 
         /** A live link dropped comes back after this much at least (HuddleSocket's first backoff, 0.5 to 1 s, and its hello). */
         const val RECONNECT_MS: Long = 700
