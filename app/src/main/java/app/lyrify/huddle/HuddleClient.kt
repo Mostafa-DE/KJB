@@ -98,7 +98,7 @@ class HuddleClient(
     }
 
     override suspend fun inbox(boxes: List<String>, after: Map<String, Long>, waitMs: Long): Map<String, List<Posted>>? {
-        val began = clock()
+        val began = ticks()
         val read = LinkedHashMap<String, MutableList<Posted>>()
         // The server lets plays go as it hands them out: once a page came, what was read is kept, and the next sync asks again.
         var answered = false
@@ -133,8 +133,9 @@ class HuddleClient(
             }
         }
         // Nothing came well before the wait was up: a server that holds no read (one before `wait`, or one holding all it
-        // can) is waited out here, so KJB never asks again and again.
-        if (read.isEmpty() && waitMs > 0) delay(waitMs - (clock() - began))
+        // can) is waited out here, so KJB never asks again and again. On the phone's monotonic clock, never past waitMs: a
+        // wall clock set back or on changes nothing (council c2).
+        if (read.isEmpty() && waitMs > 0) delay((waitMs - (ticks() - began) / 1_000_000).coerceAtMost(waitMs))
         return read
     }
 

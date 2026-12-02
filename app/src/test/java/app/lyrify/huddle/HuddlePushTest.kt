@@ -35,7 +35,8 @@ class HuddlePushTest {
 
     /**
      * Firebase as a phone sees it: one address until it is deleted, then a new one. [slow]: an address takes a moment to
-     * come back once made, as Google's does; [failDeletes]: that many deletes fail first (no network).
+     * come back once made, as Google's does; [failDeletes]: that many deletes fail first (no network); [offline]: no
+     * address comes back.
      */
     private class FakeTokens : PushTokens {
         var made = 0
@@ -43,10 +44,12 @@ class HuddlePushTest {
         var current: String? = null
         var slow = false
         var failDeletes = 0
+        var offline = false
         override var started = false
 
-        override suspend fun token(): String {
+        override suspend fun token(): String? {
             started = true
+            if (offline) return null
             val token = current ?: address(++made).also { current = it }
             if (slow) delay(10)
             return token
@@ -287,6 +290,56 @@ class HuddlePushTest {
         assertEquals(address(2), wren.state.now.push)
         robbet.huddle.sync()
         assertEquals(address(2), robbet.state.now.friends.single().push)
+    }
+
+    @Test
+    fun `an address Firebase could not give is asked again, so friends learn it without KJB being opened`() = runTest {
+        // Council c2 (both reviewers): no address and no network stopped the keeper until the friends or the address changed.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        backgroundScope.launch { wren.push.keepAddress() }
+        wren.tokens.offline = true
+        friends(wren, juniper)
+        runCurrent()
+        assertNull(wren.state.now.push)
+        wren.tokens.offline = false
+        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        assertEquals(address(1), wren.state.now.push)
+        juniper.huddle.sync()
+        assertEquals(address(1), juniper.state.now.friends.single().push)
+    }
+
+    @Test
+    fun `an address huddle json could not keep is asked again, so friends learn it without KJB being opened`() = runTest {
+        // Grok review (c2fix): a setPush that could not be written counted as done, and the keeper stopped.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        friends(wren, juniper)
+        wren.state.writable = false
+        backgroundScope.launch { wren.push.keepAddress() }
+        runCurrent()
+        assertNull(wren.state.now.push)
+        wren.state.writable = true
+        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        assertEquals("a new one, the old one deleted as none was kept", address(2), wren.state.now.push)
+        juniper.huddle.sync()
+        assertEquals(address(2), juniper.state.now.friends.single().push)
+    }
+
+    @Test
+    fun `a new address from Firebase is kept and told on Huddle's own scope, never on Firebase's thread`() = runTest {
+        // Council c2 (both reviewers): onNewToken waited on the server, holding the thread that also delivers wake-ups.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        friends(wren, juniper)
+        wren.push.newToken(address(7))
+        runCurrent()
+        assertEquals(address(7), wren.state.now.push)
+        juniper.huddle.sync()
+        assertEquals(address(7), juniper.state.now.friends.single().push)
+        val service = java.io.File("src/main/java/app/lyrify/huddle/HuddlePush.kt").readText().substringAfter("override fun onNewToken(token: String) {").substringBefore("\n    }\n")
+        assertFalse(service, service.contains("runBlocking"))
+        assertTrue(service, service.contains("HuddleGraph.push(applicationContext).newToken(token)"))
     }
 
     @Test

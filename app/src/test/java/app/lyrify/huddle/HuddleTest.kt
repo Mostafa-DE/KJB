@@ -2919,4 +2919,179 @@ class HuddleTest {
         advanceTimeBy(Huddle.HOUR_MS)
         assertEquals("the read still held answers, and none after it", before + 2, server.fetches)
     }
+
+    @Test
+    fun `a join sent again that the server no longer knows within the week adds nobody, as its first accept never landed`() = runTest {
+        // Council c2 (both reviewers): an accept the server kept answers the same join as joined for a week (API.md).
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, juniperState) = phone("Juniper")
+        val invite = juniper.parse(link(wren))!!
+        server.online = false
+        assertEquals(Accepted.NoAnswer, juniper.accept(invite))
+        assertEquals("kept to send again", 1, juniperState.now.joins.size)
+        server.online = true
+        // Juniper said it did not work: Wren took the invite back.
+        assertTrue(wren.cancel(wrenState.now.invites.single().token))
+        assertEquals(Accepted.Expired, juniper.accept(invite))
+        assertTrue(juniperState.now.friends.isEmpty())
+        assertTrue(juniperState.now.joins.isEmpty())
+        assertTrue("Wren's next invite joins", juniper.accept(juniper.parse(link(wren))!!) is Accepted.Joined)
+    }
+
+    @Test
+    fun `a join sent again past the week of an accept that landed still joins, as the server let the used invite go`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val invite = juniper.parse(link(wren))!!
+        server.lostAccepts = 1
+        assertEquals(Accepted.NoAnswer, juniper.accept(invite))
+        assertTrue(wren.sync())
+        advanceTimeBy(Huddle.INVITE_KEPT_MS + 1)
+        server.used.clear()
+        val joined = juniper.accept(invite) as Accepted.Joined
+        assertEquals(wrenState.now.friends.single().outBox, joined.friend.inBox)
+    }
+
+    @Test
+    fun `two taps on one link at once send one join, so an answer lost to the first never ends the friendship`() = runTest {
+        // Council c2 (Grok): DataStore's write suspends, so both taps read no join before either kept one.
+        val (wren, wrenState) = phone("Wren")
+        val memory = MemoryHuddle(HuddleState(name = "Juniper"))
+        val slow = object : HuddleStorage {
+            override val state = memory.state
+
+            override suspend fun change(change: (HuddleState) -> HuddleState): Boolean {
+                delay(10)
+                return memory.change(change)
+            }
+        }
+        val juniper = Huddle(slow, server, host, hosts, { now + testScheduler.currentTime }, random, backgroundScope, history(), photos = tempPhotos())
+        val invite = checkNotNull(juniper.parse(link(wren)))
+        server.acceptDelay = 1_000
+        server.lostAccepts = 1
+        val one = async { juniper.accept(invite) }
+        val two = async { juniper.accept(invite) }
+        val answers = listOf(one.await(), two.await())
+        assertEquals("$answers", listOf(Accepted.NoAnswer), answers.filterNot { it is Accepted.Joined })
+        assertTrue(wren.sync())
+        assertEquals(wrenState.now.friends.single().outBox, memory.now.friends.single().inBox)
+        assertTrue(memory.now.joins.isEmpty())
+    }
+
+    @Test
+    fun `in front, invites are asked at most every 30 s however often friends' news answers the held read`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        friends(wren, juniper)
+        link(wren)
+        val asked = server.requests.count { it == "inviteStatus" }
+        val front = wren.syncWhileInFront()
+        repeat(20) {
+            juniper.listening(if (it % 2 == 0) NowState.PAUSED else NowState.PLAYING, 0, now + testScheduler.currentTime) { bell to false }
+            advanceTimeBy(3_000)
+        }
+        val checks = server.requests.count { it == "inviteStatus" } - asked
+        assertTrue("$checks invite checks in a minute", checks in 1..3)
+        front.cancel()
+    }
+
+    @Test
+    fun `in front, invites the server does not answer never hold back friends' news`() = runTest {
+        val logged = ArrayList<String>()
+        val (wren, _) = phone("Wren", log = { logged += it })
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, _) = friends(wren, juniper)
+        link(wren)
+        server.silent = setOf("inviteStatus")
+        val front = wren.syncWhileInFront()
+        runCurrent()
+        juniper.listening(NowState.PLAYING, 0, now + testScheduler.currentTime) { bell to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        juniper.listening(NowState.PAUSED, 1_000, now + testScheduler.currentTime) { bell to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        runCurrent()
+        assertEquals(NowState.PAUSED, wren.state.first().live[juniperOnWren.id]?.state)
+        assertTrue(logged.toString(), logged.none { it.startsWith("huddle: sync failed") })
+        front.cancel()
+    }
+
+    @Test
+    fun `an invite cancelled after a friend accepted it adds them as a sync would, never a friendship only their phone keeps`() = runTest {
+        // Council c2 (Claude): the delete would make the accept used, and the joiner keeps a friend nobody reads.
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val joined = juniper.accept(juniper.parse(link(wren))!!) as Accepted.Joined
+        assertTrue(wren.cancel(wrenState.now.invites.single().token))
+        assertEquals(listOf("Juniper"), wrenState.now.friends.map { it.name })
+        assertEquals(joined.friend.inBox, wrenState.now.friends.single().outBox)
+        assertTrue(wrenState.now.invites.isEmpty())
+    }
+
+    @Test
+    fun `a friend's mailboxes the server did not drop when they went are dropped at a later sync`() = runTest {
+        // Council c2 (Grok): remove and a goodbye dropped them once, and a failure was forgotten.
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (rook, _) = phone("Rook")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val (wrenOnRook, rookOnWren) = friends(rook, wren)
+        juniper.send(wrenOnJuniper.id, song)
+        rook.send(wrenOnRook.id, song)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        server.silent = setOf("dropBoxes")
+        assertTrue(wren.remove(juniperOnWren.id))
+        assertTrue(rook.remove(wrenOnRook.id))
+        wren.sync()
+        assertTrue("not dropped yet", juniperOnWren.inBox in server.boxes && rookOnWren.inBox in server.boxes)
+        server.silent = emptySet()
+        assertTrue(wren.sync())
+        assertFalse(juniperOnWren.inBox in server.boxes)
+        assertFalse(rookOnWren.inBox in server.boxes)
+        assertFalse(rookOnWren.outBox in server.boxes)
+    }
+
+    @Test
+    fun `a card goes to the parts plugged in once, also one the server sends again long after, and one whose read could not be written`() = runTest {
+        // Council c2 (Claude): past the newest 200 messages seen, a card sent again notified again.
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val handed = ArrayList<String>()
+        wren.plug { _, message -> if (message is Message.Share) handed += message.id }
+        val first = checkNotNull(juniper.send(wrenOnJuniper.id, song))
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        val data = server.waiting(juniperOnWren.inBox).single().data
+        wrenState.writable = false
+        assertFalse(wren.sync())
+        wrenState.writable = true
+        assertTrue(wren.sync())
+        assertEquals(listOf(first), handed)
+        repeat(200) { juniper.send(wrenOnJuniper.id, Card(CardKind.SONG, listOf(bell), note = "song $it")) }
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        assertTrue(wren.sync())
+        assertEquals(201, handed.size)
+        server.replay(juniperOnWren.inBox, data)
+        assertTrue(wren.sync())
+        assertEquals("sent again long after: no part hears it twice", 1, handed.count { it == first })
+    }
+
+    @Test
+    fun `a card the server sends again while the history cannot be read goes to no part twice`() = runTest {
+        // Grok review (c2fix): a history read that failed counted the card as new, though it was kept already.
+        val history = history()
+        val (wren, _) = phone("Wren", history = history)
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val handed = ArrayList<String>()
+        wren.plug { _, message -> if (message is Message.Share) handed += message.id }
+        juniper.send(wrenOnJuniper.id, song)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        val data = server.waiting(juniperOnWren.inBox).single().data
+        assertTrue(wren.sync())
+        assertEquals(1, handed.size)
+        server.replay(juniperOnWren.inBox, data)
+        history.readsFail = true
+        wren.sync()
+        assertEquals(1, handed.size)
+    }
 }
