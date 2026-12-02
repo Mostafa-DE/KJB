@@ -126,6 +126,9 @@ class HuddlePush(
     /** One [address] at a time: two at once (KJB starting as it comes to the front) would each make one and delete the other's. */
     private val addressing = Mutex()
 
+    /** Held by [newToken]'s one retry: a new address that comes while it waits joins it, never starts another. */
+    private val retrying = Mutex()
+
     /**
      * KJB is in front from this call until the job is cancelled (from the call, as the sync started with it may read
      * before the job runs): friends' cards and invites show in KJB, without a notification. Each time it comes to the
@@ -143,9 +146,19 @@ class HuddlePush(
      * Firebase's new address for this phone ([HuddlePushService.onNewToken]): kept and told to every friend on this part's
      * scope, so Firebase's thread, which also brings the wake-ups, never waits on the server (council c2). One huddle.json
      * could not keep is tried again as [keepAddress] tries, with the address Firebase has then, so an older one never
-     * replaces a newer (council c2 round 2).
+     * replaces a newer (council c2 round 2): by one retry at a time, the first after [RETRY_MS], and only while an address
+     * is kept. With none kept, [keepAddress] is already trying, and a retry here would delete the new address
+     * ([address]), so Firebase would make another and call this again (council c2 round 3).
      */
-    fun newToken(token: String): Job = scope.launch { if (!huddle.setPush(token)) untilAddressed() }
+    fun newToken(token: String): Job = scope.launch {
+        if (huddle.setPush(token) || huddle.state.first().push == null || !retrying.tryLock()) return@launch
+        try {
+            delay(RETRY_MS)
+            untilAddressed()
+        } finally {
+            retrying.unlock()
+        }
+    }
 
     /**
      * Keeps this phone's wake-up address made and told as Huddle's friends and address change; runs until cancelled. An
