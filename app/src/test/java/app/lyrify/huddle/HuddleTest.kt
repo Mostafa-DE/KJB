@@ -2245,14 +2245,14 @@ class HuddleTest {
         val (juniper, _) = phone("Juniper")
         val invite = juniper.parse(link(wren, song))!!
         server.online = false
-        assertFalse("kept while the server cannot hear it", wren.cancel(wrenState.now.invites.single().token))
+        assertEquals("kept while the server cannot hear it", Cancelled.NoAnswer, wren.cancel(wrenState.now.invites.single().token))
         assertEquals(1, wrenState.now.invites.size)
         server.online = true
-        assertTrue(wren.cancel(wrenState.now.invites.single().token))
+        assertEquals(Cancelled.Done, wren.cancel(wrenState.now.invites.single().token))
         assertTrue(wrenState.now.invites.isEmpty())
         assertTrue(server.invites.isEmpty())
         assertEquals(Accepted.Expired, juniper.accept(invite))
-        assertFalse(wren.cancel("no-such-invite"))
+        assertEquals(Cancelled.NoAnswer, wren.cancel("no-such-invite"))
     }
 
     @Test
@@ -2931,7 +2931,7 @@ class HuddleTest {
         assertEquals("kept to send again", 1, juniperState.now.joins.size)
         server.online = true
         // Juniper said it did not work: Wren took the invite back.
-        assertTrue(wren.cancel(wrenState.now.invites.single().token))
+        assertEquals(Cancelled.Done, wren.cancel(wrenState.now.invites.single().token))
         assertEquals(Accepted.Expired, juniper.accept(invite))
         assertTrue(juniperState.now.friends.isEmpty())
         assertTrue(juniperState.now.joins.isEmpty())
@@ -3021,7 +3021,9 @@ class HuddleTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, _) = phone("Juniper")
         val joined = juniper.accept(juniper.parse(link(wren))!!) as Accepted.Joined
-        assertTrue(wren.cancel(wrenState.now.invites.single().token))
+        // Council c2 round 2 (Claude): the friend came silently; the cancel says who had joined.
+        val cancelled = wren.cancel(wrenState.now.invites.single().token)
+        assertEquals(Cancelled.Joined(wrenState.now.friends.single()), cancelled)
         assertEquals(listOf("Juniper"), wrenState.now.friends.map { it.name })
         assertEquals(joined.friend.inBox, wrenState.now.friends.single().outBox)
         assertTrue(wrenState.now.invites.isEmpty())

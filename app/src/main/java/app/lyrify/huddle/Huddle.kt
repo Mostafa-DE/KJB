@@ -153,6 +153,18 @@ sealed interface Accepted {
     data object NoAnswer : Accepted
 }
 
+/** How cancelling an invite went. */
+sealed interface Cancelled {
+    /** Gone from this phone and the server: the link opens nothing any more. */
+    data object Done : Cancelled
+
+    /** A friend had accepted it already: they are added, as at the next sync, not taken back. */
+    data class Joined(val friend: Friend) : Cancelled
+
+    /** Huddle's server did not answer, or the friend could not be written: the invite stays. */
+    data object NoAnswer : Cancelled
+}
+
 /**
  * Huddle (plan part 3, 3b): friends by invite, cards and plays through the server's mailboxes, all sealed on the phone.
  *
@@ -730,18 +742,19 @@ class Huddle(
     /**
      * Cancels your invite with [token] (base64url): it goes from the phone and the server, so the link no longer works. One a
      * friend accepted meanwhile is not taken back: they are added as at the next sync, never a friendship only their phone
-     * keeps (council c2). False when the server did not answer, or the friend could not be written.
+     * keeps (council c2).
      */
-    suspend fun cancel(token: String): Boolean = one.withLock {
-        val invite = now().invites.firstOrNull { it.token == token } ?: return@withLock false
-        when (val status = server.inviteStatus(invite.owner)) {
+    suspend fun cancel(token: String): Cancelled = one.withLock {
+        val invite = now().invites.firstOrNull { it.token == token } ?: return@withLock Cancelled.NoAnswer
+        val done = when (val status = server.inviteStatus(invite.owner)) {
             null -> false
             is InviteStatus.Accepted -> {
-                accepted(invite, status.data)
+                accepted(invite, status.data)?.let { return@withLock Cancelled.Joined(it) }
                 now().invites.none { it.token == token }
             }
             else -> server.deleteInvite(invite.owner) && forget(listOf(invite))
         }
+        if (done) Cancelled.Done else Cancelled.NoAnswer
     }
 
     /**
@@ -1013,9 +1026,9 @@ class Huddle(
     /**
      * [invite], which a friend accepted with [data] ([joins], or [cancel] too late): they are added, with the card that did
      * not fit the link, and the slot deleted; an accept that does not open, or one from a friend already, ends the invite
-     * with nobody added.
+     * with nobody added. The friend added, as written; null when nobody was.
      */
-    private suspend fun accepted(invite: PendingInvite, data: String) {
+    private suspend fun accepted(invite: PendingInvite, data: String): Friend? {
         val now = clock()
         // Your photo, in the profile that tells them your wake-up address ([shows]).
         photos.load()
@@ -1024,22 +1037,25 @@ class Huddle(
             // Not a hello for this invite: the slot is used up, so the invite ends and nobody is added.
             log("huddle: an accept that does not open, invite ended")
             if (forget(listOf(invite))) server.deleteInvite(invite.owner)
+            return null
         } else if (joined.self != null && now().friends.any { it.self == joined.self }) {
             // A friend already, whose KJB did not know the invite was yours (user 2026-11-25): the slot is used up and
             // nobody is added; their KJB lets its new one go once it learns who you are ([twinless]).
             log("huddle: an accept from a friend already, invite ended")
             if (forget(listOf(invite))) server.deleteInvite(invite.owner)
+            return null
         } else {
-            val joinId = Invites.joinId(HuddleCrypto.decode(invite.token) ?: return, HuddleCrypto.decode(invite.publicKey) ?: return)
+            val joinId = Invites.joinId(HuddleCrypto.decode(invite.token) ?: return null, HuddleCrypto.decode(invite.publicKey) ?: return null)
             val keys = joined.keys
             val friend = friendOf(joined.name, keys.outBox, keys.inBox, HuddleCrypto.encode(keys.outKey), HuddleCrypto.encode(keys.inKey), joinId).copy(self = joined.self, level = joined.level)
             val card = invite.card?.let { outgoing(friend, Message.Share(newId(MESSAGE_ID_BYTES), now, it), Kind.CARD, notBefore = now) }
             // The card the link carried reached them with it: kept first, so the invite goes only once it is (or at the
             // next sync); a friend who could not be written takes it back.
             val linked = invite.linked?.let { Sent(newId(MESSAGE_ID_BYTES), friend.id, invite.madeAt, it) }
-            if (linked != null && !keep(listOf(linked))) return
+            if (linked != null && !keep(listOf(linked))) return null
+            var added: Friend? = null
             val kept = storage.change { state ->
-                val named = newcomer(friend, state.friends)
+                val named = newcomer(friend, state.friends).also { added = it }
                 // A name taken here is asked for again, and this phone's wake-up address and photo are told.
                 val ask = if (named.taken != null || state.push != null || shows(named) != null) profile(named, state, now) else null
                 state.copy(
@@ -1050,6 +1066,7 @@ class Huddle(
                 )
             }
             if (kept) server.deleteInvite(invite.owner) else if (linked != null) forgetHistory(friend.id)
+            return added.takeIf { kept }
         }
     }
 

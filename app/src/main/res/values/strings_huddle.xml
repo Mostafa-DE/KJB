@@ -24,6 +24,7 @@
     <!-- An invite no friend has joined yet: when it was sent ("Sent 2 hours ago"). -->
     <string name="huddle_waiting_row">Sent %1$s</string>
     <string name="huddle_cancel_invite">Cancel invite</string>
+    <string name="huddle_cancel_joined">%1$s had already joined</string>
     <string name="huddle_no_answer">Couldn\'t reach Huddle. Check your connection and try again.</string>
     <!-- A friend not playing now: what they played last ("Played Paper Lantern by Kit Calloway, 2 hours ago"). -->
     <string name="huddle_played">Played %1$s, %2$s</string>
