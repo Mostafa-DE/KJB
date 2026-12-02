@@ -934,6 +934,15 @@ internal fun QueueSwipe(ui: PlayerUi, names: LibrarySettings, queue: QueueDrag, 
 }
 
 /**
+ * The player under the queue ([content]), out of TalkBack's tree while the queue shows over it, so TalkBack stays in the
+ * queue. Read here, in a scope of its own: the queue starting and ending recomposes this, never the whole player (u2fix).
+ */
+@Composable
+private fun UnderQueue(queue: QueueDrag, content: @Composable () -> Unit) {
+    Box(if (queue.shown) Modifier.clearAndSetSemantics { } else Modifier) { content() }
+}
+
+/**
  * The queue over the player ([QueueDrag], user feedback 2026-11-26 item 134; mockup player/preview-player-queue-v1.html,
  * .qpanel): a panel from under the status bar to above the navigation bar, 8 dp in, that follows the finger up from the
  * player's bottom part ([QueueSwipe]) and down from its top or its list at its top, over the player dimmed behind it.
@@ -943,15 +952,6 @@ internal fun QueueSwipe(ui: PlayerUi, names: LibrarySettings, queue: QueueDrag, 
  * bottom gesture area ([systemBottomTop]) never moves it (items 120 and 121), and TalkBack goes to its handle in a pane
  * named Queue with a dismiss. [content] fills it under its handle.
  */
-/**
- * The player under the queue ([content]), out of TalkBack's tree while the queue shows over it, so TalkBack stays in the
- * queue. Read here, in a scope of its own: the queue starting and ending recomposes this, never the whole player (u2fix).
- */
-@Composable
-private fun UnderQueue(queue: QueueDrag, content: @Composable () -> Unit) {
-    Box(if (queue.shown) Modifier.clearAndSetSemantics { } else Modifier) { content() }
-}
-
 @Composable
 internal fun QueuePanel(queue: QueueDrag, content: @Composable () -> Unit) {
     // Open, it shows whole from under the status bar: from there to the window's foot is the way it goes shut.
