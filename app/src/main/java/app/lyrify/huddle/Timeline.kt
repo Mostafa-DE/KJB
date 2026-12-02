@@ -74,7 +74,7 @@ data class Timeline(
     /** What came of a tap (17.3, 18.3): held or applied, a no-op with its reason, or dropped with its reason. */
     enum class Outcome {
         HELD, APPLIED,
-        DUPLICATE, NOT_NAMED, ALREADY_THERE, GONE, STALE, LAST,
+        DUPLICATE, NOT_NAMED, ALREADY_THERE, GONE, STALE, NOT_ALLOWED, LAST,
         PAUSE_ALL, READ_FAILED, REPLACED, HAND_OVER, CHAIN;
 
         val noOp: Boolean get() = this in DUPLICATE..LAST
@@ -117,10 +117,17 @@ data class Timeline(
             val a: Long?
         }
 
-        /** A Next, Previous or SEEK ([action]) from [c] at [positionMs] (a SEEK's, where it was dragged) of the state [o] its phone saw. */
-        data class Tap(override val by: Tapped, override val a: Long?, val action: CampAction, val o: Long, val c: Start?, val positionMs: Long) : Tapping
+        /**
+         * A Next, Previous or SEEK ([action]) from [c] at [positionMs] (a SEEK's, where it was dragged) of the state [o] its
+         * phone saw; [allowed] whether the host's gate ([campControls]) lets its phone in at the fold (18.11).
+         */
+        data class Tap(override val by: Tapped, override val a: Long?, val action: CampAction, val o: Long, val c: Start?, val positionMs: Long, val allowed: Boolean = true) : Tapping
 
-        data class Pick(override val by: Tapped, override val a: Long?, val id: Long, val positionMs: Long = 0) : Tapping
+        /** A pick of [id] at [positionMs]; [allowed] as a [Tap]'s. */
+        data class Pick(override val by: Tapped, override val a: Long?, val id: Long, val positionMs: Long = 0, val allowed: Boolean = true) : Tapping
+
+        /** The host's Skip answer to a member's ask (18.11): its own Next from [asked], the start playing when the member asked. */
+        data class Skip(override val by: Tapped, override val a: Long?, val asked: Start) : Tapping
 
         data class PlayNow(override val by: Tapped, override val a: Long?, val songs: List<Entry>) : Tapping
 
@@ -277,6 +284,7 @@ data class Timeline(
         return when (command) {
             // A pick, a playNow and a remove are based on the start the room names at the fold, never duplicates (18.5).
             is Command.Pick -> {
+                if (!command.allowed) return logged(Outcome.NOT_ALLOWED)
                 val entry = live(command.id) ?: return logged(Outcome.GONE)
                 movedTo(entry, command.positionMs, serverNow, stamp).logged(entry.outcome, target = Start(entry.id, starts + 1), move = true)
             }
@@ -298,11 +306,21 @@ data class Timeline(
                 val cut = without(entry.id).copy(starts = start.n)
                 (if (next.hash == null) cut.copy(held = Held(start, cut = true)) else cut.began(start, serverNow, stamp)).logged(next.outcome, target = start.start, move = true, cut = true)
             }
+            // Ask to skip is no tap; the host's Skip is its own Next from the start playing when asked, while that one plays (18.11).
+            is Command.Skip -> {
+                val playing = current
+                if (playing == null || command.asked != playing.start) return logged(Outcome.STALE, command.asked, 0)
+                tapped(Command.Tap(command.by, null, CampAction.NEXT, seq, command.asked, msOf(playing, serverNow)), serverNow, stamp)
+            }
             is Command.Tap -> {
                 if (command.action == CampAction.PLAY || command.action == CampAction.PAUSE) return this
-                // A tap made before its phone's tap [Command.Tapping.a] was answered goes on from that tap's record (18.2).
-                val chained = command.a?.let { a -> taps.lastOrNull { it.by == Tapped(command.by.phone, a) } }
-                if (command.a != null && (chained == null || chained.outcome.dropped)) return logged(Outcome.CHAIN, null, 0)
+                // The host's gate at the fold (18.11): a tap it does not let in changes nothing.
+                if (!command.allowed) return logged(Outcome.NOT_ALLOWED, command.c, command.positionMs)
+                // A tap made before its phone's tap [Command.Tapping.a] was answered goes on from that tap's record (18.2),
+                // or from its own face when that tap was not let in (18.11).
+                val record = command.a?.let { a -> taps.lastOrNull { it.by == Tapped(command.by.phone, a) } }
+                if (command.a != null && (record == null || record.outcome.dropped)) return logged(Outcome.CHAIN, null, 0)
+                val chained = record?.takeUnless { it.outcome == Outcome.NOT_ALLOWED }
                 val went = chained?.target?.takeIf { chained.outcome == Outcome.HELD || chained.outcome == Outcome.APPLIED || chained.outcome == Outcome.DUPLICATE }
                 val base = if (chained == null) command.c else went ?: chained.base
                 val baseMs = if (chained == null) command.positionMs else if (went != null) chained.targetMs else chained.baseMs

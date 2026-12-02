@@ -32,10 +32,10 @@ class TimelineTest {
 
     /**
      * [phone]'s next tap ([action]) at [serverNow], from what the room names then, or from [c] at [positionMs] (a SEEK's
-     * drag), having seen seq [o], its tap [a] still unanswered.
+     * drag), having seen seq [o], its tap [a] still unanswered, let in by the host's gate or not ([allowed]).
      */
-    private fun Timeline.tap(action: CampAction, serverNow: Long, phone: String = ROOK, positionMs: Long? = null, c: Start? = rebased(serverNow).named?.start, o: Long = seq, a: Long? = null): Timeline =
-        does(Command.Tap(by(phone), a, action, o, c, positionMs ?: rebased(serverNow).namedMs(serverNow)), serverNow)
+    private fun Timeline.tap(action: CampAction, serverNow: Long, phone: String = ROOK, positionMs: Long? = null, c: Start? = rebased(serverNow).named?.start, o: Long = seq, a: Long? = null, allowed: Boolean = true): Timeline =
+        does(Command.Tap(by(phone), a, action, o, c, positionMs ?: rebased(serverNow).namedMs(serverNow), allowed), serverNow)
 
     /** [phone]'s next tap. */
     private fun Timeline.by(phone: String = ROOK) = Tapped(phone, taps.count { it.by.phone == phone } + 1L)
@@ -773,6 +773,50 @@ class TimelineTest {
         assertEquals(emptyMap<String, Timeline.Answer>(), rebuilt.wire(6_000).k)
         assertEquals(listOf(Outcome.APPLIED), rebuilt.does(resent, 6_000).outcomes)
         assertEquals(listOf(Outcome.CHAIN), rebuilt.does(Command.Tap(Tapped(KIT, 2), 1, CampAction.NEXT, 0, Start(1, 1), 5_100), 6_000).outcomes)
+    }
+
+    // Who may tap (18.11)
+
+    @Test
+    fun `a member's tap the host's gate does not let in at the fold is NOT_ALLOWED and changes the wire at no time, one it lets in applies (18_11)`() {
+        val next = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0, allowed = false)
+        val pick = camp().does(Command.Pick(Tapped(WREN, 1), null, 4, allowed = false), 5_000)
+        assertEquals(listOf(Outcome.NOT_ALLOWED), next.outcomes)
+        assertEquals(listOf(Outcome.NOT_ALLOWED), pick.outcomes)
+        for (t in listOf(5_000L, 5_450L, 25_000L)) {
+            assertEquals(camp().wire(t), next.wire(t).copy(k = emptyMap()))
+            assertEquals(camp().wire(t), pick.wire(t).copy(k = emptyMap()))
+        }
+        assertEquals(listOf(Outcome.APPLIED), camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0, allowed = true).outcomes)
+    }
+
+    @Test
+    fun `a NOT_ALLOWED tap is no P1 winner and no base for a chained tap, and a move held before control was turned off still runs (18_11)`() {
+        val other = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0, allowed = false).tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0)
+        assertEquals(listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), other.outcomes)
+        assertEquals(Place(2, 2, 0, 5_550), other.pending)
+        val chained = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0, allowed = false).tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0, a = 1)
+        assertEquals(listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), chained.outcomes)
+        assertEquals(Place(2, 2, 0, 5_550), chained.pending)
+        val held = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0, allowed = false)
+        val read = held.does(Command.Hashed(2, "h-2"), 6_000)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.NOT_ALLOWED), read.outcomes)
+        assertEquals(Place(2, 2, 0, 6_450), read.pending)
+    }
+
+    @Test
+    fun `the host's Skip answer is its Next from the asked start, a duplicate of a move already made on it, and STALE once another song plays (18_11)`() {
+        val skip = Command.Skip(Tapped(ROOK, 1), null, Start(1, 1))
+        val alone = camp().does(skip, 5_000)
+        assertEquals(listOf(Outcome.APPLIED), alone.outcomes)
+        assertEquals(Place(2, 2, 0, 5_450), alone.pending)
+        val waiting = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).does(skip, 5_100)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE), waiting.outcomes)
+        assertEquals(Place(2, 2, 0, 5_450), waiting.pending)
+        val late = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).does(skip, 6_000)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.STALE), late.outcomes)
+        assertEquals(Place(2, 2, 0, 5_450), late.current)
+        assertNull(late.pending)
     }
 
     @Test
