@@ -337,13 +337,14 @@ data class CampMoves(
  * and [follower]'s step, from a snapshot of the player in and its moves out ([CampMoves]), the loop's state kept here from
  * one turn to the next. A Camp song's copy is the view's or one of [files]; [filler], a filler for a Camp song not here.
  * [wanted] is the player's playWhenReady as the loop starts. CampPart applies the moves to its engine ([CampHands]); tests
- * and the Camp simulation to their fakes.
+ * and the Camp simulation to their fakes. The host's own move waiting, told to [waits] as it changes (the session's song).
  */
 class CampTurns(
     private val follower: CampFollower,
     private val files: CampFiles,
     private val filler: (CardSong, Long, CampView, String?) -> SongRef?,
     private var wanted: Boolean,
+    private val waits: (HostMove?) -> Unit = {},
 ) {
     /** Whether the Camp paused the player at the last turn, or another app's sound did ([PausedBy.PHONE]: it waits for Play, still in the Camp). */
     private var held = false
@@ -373,7 +374,10 @@ class CampTurns(
      * ready and let play at its start by the turns. On the main thread.
      */
     var hostMove: HostMove? = null
-        private set
+        private set(value) {
+            field = value
+            waits(value)
+        }
 
     /**
      * A move of the host's own player to the song [uid] at [positionMs] while its Camp plays ([view]) and the player plays
@@ -839,7 +843,7 @@ class CampPart : ServicePart, CampPlayer {
                     return@collectLatest
                 }
                 val hands = CampHands(engine, core, side, follower, this@launch, { campCrossfadeMs(settings.value.audio.crossfadeSeconds) }, make, { held -> if (held) holdAwake.acquire(HOLD_AWAKE_MS) else if (holdAwake.isHeld) holdAwake.release() }, { _speed.value = it }) { _following.value = it }
-                val turns = CampTurns(follower, camp.files, ::fillerFor, engine.playWhenReady).also { this@CampPart.turns = it }
+                val turns = CampTurns(follower, camp.files, ::fillerFor, engine.playWhenReady) { _waiting.value = it }.also { this@CampPart.turns = it }
                 // A move of the host's own player while its Camp plays (ss1): it waits for its start ([HostMove]), the music
                 // fading out meanwhile, never a sound of it before then. Not the Camp's own jump back, nor this part's own move.
                 engine.campMoves = { uid, positionMs ->
@@ -1043,6 +1047,14 @@ class CampPart : ServicePart, CampPlayer {
         val speed: StateFlow<Speed?> = _speed.asStateFlow()
 
         private val _following = MutableStateFlow(false)
+
+        private val _waiting = MutableStateFlow<HostMove?>(null)
+
+        /**
+         * The host's own move waiting for its start in a live Camp (ss1; null for none): the session shows its song and place
+         * till then, and a Next or Previous goes on from it (fx3 item 2).
+         */
+        val waiting: StateFlow<HostMove?> = _waiting.asStateFlow()
 
         /** A live Camp's follower drives the player: a song that fails is left to it ([afterError]). */
         val following: StateFlow<Boolean> = _following.asStateFlow()

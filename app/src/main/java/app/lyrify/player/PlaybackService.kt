@@ -205,7 +205,7 @@ class PlaybackService : MediaLibraryService() {
             engine.setPlayWhenReady(false)
             parts.forEach(ServicePart::queueStopped)
         }
-        player = LyrifyPlayer(mainLooper, engine, core, skips = ::skips, sync = ::sync, beforeSeek = ::heardSoFar)
+        player = LyrifyPlayer(mainLooper, engine, core, skips = ::skips, sync = ::sync, beforeSeek = ::heardSoFar) { CampPart.waiting.value }
         engine.addListener(Follower())
         core.follow { engine.loaded.getOrNull(engine.index)?.let { PlayerAt(it, engine.positionMs) } }
         thumbnails = ThumbnailLoader(this)
