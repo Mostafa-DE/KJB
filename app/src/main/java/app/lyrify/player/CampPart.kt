@@ -232,13 +232,19 @@ fun campRejoinMs(follower: CampFollower, ahead: Int, positionMs: Long, lateMs: L
     positionMs + follower.leadMs(if (ahead == 0) CampSeek.IN_SONG else CampSeek.PUT_ON) + lateMs
 
 /**
- * The index of [queue] the host's own queue goes back to with its Camp after its own Pause ([CampPart.jump]): [ahead] songs
- * on from the song it is on now, only when that one's audio ([hashOf], null when not read) is the Camp's song's [hash]. Null
- * for any other: a song the host chose while paused (a tap, Next, Play next, another queue) plays as chosen, and its state
- * names it to the Camp (council round 5, Fable P1).
+ * The index of [queue] the host's own queue goes back to with its Camp after its own Pause ([CampPart.jump]), by each song's
+ * audio ([hashOf], null when not read): the song it is on now when that is the Camp's song's [hash] (its player went on to
+ * it by itself before the Pause was stamped, or the host chose it); else, still on the song it paused on ([pausedOn]), the
+ * first of the Camp's song after it, within the [ahead] songs the Camp moved on and its next songs ([Messages.CAMP_NEXT_MAX]),
+ * past a song put next or moved meanwhile (council round 6, Opus F1). Null for any other: a song the host chose while
+ * paused (a tap, Next, another queue) plays as chosen, and its state names it to the Camp (council round 5, Fable P1).
  */
-fun campRejoinAt(queue: Queue, ahead: Int, hash: String, pausedOn: String?, hashOf: (QueueItem) -> String?): Int? =
-    (queue.index + ahead).takeIf { it in queue.items.indices && hashOf(queue.items[it]) == hash }
+fun campRejoinAt(queue: Queue, ahead: Int, hash: String, pausedOn: String?, hashOf: (QueueItem) -> String?): Int? {
+    val on = queue.items.getOrNull(queue.index)?.let(hashOf)
+    if (on == hash) return queue.index
+    if (on == null || on != pausedOn) return null
+    return (queue.index + 1..minOf(queue.index + ahead + Messages.CAMP_NEXT_MAX, queue.items.lastIndex)).firstOrNull { hashOf(queue.items[it]) == hash }
+}
 
 /** A dip looks this often whether the player plays again after its seek. */
 private const val DIP_LOOK_MS: Long = 10
@@ -1135,7 +1141,7 @@ class CampPart : ServicePart, CampPlayer {
                 book.current?.let { queue -> campRejoinAt(queue, ahead, hash, pausedOn) { item -> lib.song(item.song.path)?.let { song -> synchronized(hashes) { hashes[Triple(song.path, song.sizeBytes, song.modifiedAt)] } } }?.let { queue to it } }?.let { (queue, at) ->
                     // The Camp's own move back to its place: never one of the host's that waits for a start (ss1).
                     campJump = queue.items[at].uid
-                    book.jump(queue.id, at, core.now()).let { it.copy(book = it.book.place(at, campRejoinMs(follower, ahead, positionMs, lateMs()))) }
+                    book.jump(queue.id, at, core.now()).let { it.copy(book = it.book.place(at, campRejoinMs(follower, at - queue.index, positionMs, lateMs()))) }
                 }
             }
         }

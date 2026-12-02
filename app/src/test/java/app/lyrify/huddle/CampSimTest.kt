@@ -605,7 +605,7 @@ class CampSimTest {
                     core.switch { book ->
                         book.current?.let { queue -> campRejoinAt(queue, ahead, hash, pausedOn) { item -> tuneAt(item.song.path)?.hash }?.let { queue to it } }?.let { (queue, at) ->
                             campJump = queue.items[at].uid
-                            book.jump(queue.id, at, now).let { it.copy(book = it.book.place(at, campRejoinMs(follower, ahead, positionMs, lateMs))) }
+                            book.jump(queue.id, at, now).let { it.copy(book = it.book.place(at, campRejoinMs(follower, at - queue.index, positionMs, lateMs))) }
                         }
                     }
                 }
