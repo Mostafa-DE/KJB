@@ -377,7 +377,8 @@ class CampFollower(private val ticks: () -> Long) {
      * put-on's whole time moves [CampSeek.PUT_ON]'s (finding fx6-F2), and till this phone timed its own, its load is its
      * [CampSeek.PREPARE] (a load is a load, finding fx6-F1) and its sound its [CampSeek.START] (finding fx6-F3), so its
      * first start ahead after a join is on time. Each at once when slower (council round 3: three tenths of the way a move, a
-     * slow phone was late for many moves; fx6 item 7), a quicker one a part of the way. Only a move still timed: none once
+     * slow phone was late for many moves; fx6 item 7) or the phone's own first start (decision 31), a quicker one a part of
+     * the way. Only a move still timed: none once
      * the timeline or the output moved meanwhile ([moved], [rerouted]; Grok review, fx6), and only of the kind [timed]: a
      * hold let go that was no start never stands for a put-on never heard (Grok review round 2).
      */
@@ -388,8 +389,11 @@ class CampFollower(private val ticks: () -> Long) {
             leads[lead] = if (ms > leadMs(lead)) minOf(ms, SEEK_LEAD_MAX_MS) else seekLead(leadMs(lead), ms)
         }
         if (kind == CampSeek.START) {
+            // Its own first at once: what stood for it (the default, a put-on's) was no start of its own (decision 31, as
+            // [prepared] takes its first).
+            if (!startTimed) leads[CampSeek.START] = soundMs.coerceAtMost(SEEK_LEAD_MAX_MS) else take(CampSeek.START, soundMs)
             startTimed = true
-            return take(CampSeek.START, soundMs)
+            return
         }
         take(CampSeek.PUT_ON, readyMs + soundMs)
         if (!prepareTimed) leads[CampSeek.PREPARE] = readyMs.coerceAtMost(STALL_MS)

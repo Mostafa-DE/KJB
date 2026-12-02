@@ -133,14 +133,16 @@ suspend fun campDipSeek(engine: CrossfadeEngine, index: Int, toMs: Long) {
  * How long a move held for its start (ss1), its song put on, takes to be ready: from now till [engine] is [there] (on the
  * move's song) and ready to play, looked at every [DIP_LOOK_MS], at most [CampFollower.PREPARE_LOOK_MS] (one there and
  * slower counts as that); told to [follower], for its [CampSeek.PREPARE] lead. One never there (the player moved on, the
- * user's own queue) tells nothing (Grok review).
+ * user's own queue) tells nothing (Grok review), nor one ready within a seek's lead ([CampSeek.IN_SONG]): no load, its song
+ * already buffered (a Next read ahead), which would stand for the next cold load (council round 6, Grok P2).
  */
 fun CoroutineScope.campPrepare(engine: CrossfadeEngine, follower: CampFollower, there: () -> Boolean): Job = launch {
     val from = SystemClock.elapsedRealtime()
     withTimeoutOrNull(CampFollower.PREPARE_LOOK_MS) {
         do delay(DIP_LOOK_MS) while (!there() || engine.playbackState != Player.STATE_READY)
     }
-    if (there()) follower.prepared(SystemClock.elapsedRealtime() - from)
+    val took = SystemClock.elapsedRealtime() - from
+    if (there() && took > follower.leadMs(CampSeek.IN_SONG)) follower.prepared(took)
 }
 
 /**

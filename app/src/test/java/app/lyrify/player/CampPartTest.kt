@@ -1151,7 +1151,8 @@ class CampPartTest {
             ShadowSystemClock.advanceBy(Duration.ofMillis(10))
             loop.run(10)
         }
-        assertTrue("timed to its sound, its audio ${Loop.RESUME_MS} ms after it plays: ${loop.follower.leadMs(CampSeek.START)}", loop.follower.leadMs(CampSeek.START) >= app.lyrify.huddle.seekLead(lead, Loop.RESUME_MS))
+        // The phone's own first start, its time taken at once (decision 31).
+        assertTrue("timed to its sound, its audio ${Loop.RESUME_MS} ms after it plays: ${loop.follower.leadMs(CampSeek.START)}", loop.follower.leadMs(CampSeek.START) in Loop.RESUME_MS..lead)
     }
 
     @Test
@@ -1277,6 +1278,8 @@ class CampPartTest {
         val tap = loop.clock()
         loop.follow(loop.view(loop.state(positionMs = 30_000, atMs = tap, seq = 2).copy(startMs = Loop.SERVER + tap + 2_000)), 4_000)
         assertEquals("a seek's hold, no load", 400L, loop.follower.leadMs(CampSeek.PREPARE))
+        // A cold load, slower than a seek's lead: one quicker is no load (council round 6, Grok P2).
+        loop.slots.forEach { it.bufferMs = 300 }
         val next = loop.clock()
         loop.follow(loop.view(loop.state(song = 1, positionMs = 0, atMs = next, seq = 3).copy(startMs = Loop.SERVER + next + 2_000)), 4_000)
         assertEquals(1, loop.song)
