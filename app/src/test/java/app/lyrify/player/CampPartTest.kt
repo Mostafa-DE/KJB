@@ -130,6 +130,55 @@ class CampPartTest {
     }
 
     @Test
+    fun `a move made as Media3 tells of an error is heard after the rest of that error's news, naming the song it went to then, on a real ExoPlayer (finding fx2-F1)`() {
+        // CrossfadeEngine moves a player as its listeners hear of its error (PlaybackService skips the song) or of its end,
+        // and in the same callback changes the songs that player holds. On Media3's ListenerSet the news of a change made
+        // inside a callback waits till the change heard of is told in full (here the error's own idle state), and a song
+        // change is told with the song as it was when the change was made, though the player holds other songs by then.
+        // FakeSlot tells its listeners in this order (cx1).
+        val player = androidx.media3.exoplayer.ExoPlayer.Builder(org.robolectric.RuntimeEnvironment.getApplication()).build()
+        try {
+            val heard = mutableListOf<String>()
+            player.addListener(object : Player.Listener {
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    heard += "error"
+                    if (heard.count { it == "error" } > 1) return
+                    player.seekTo(1, 0)
+                    player.prepare()
+                    player.removeMediaItem(0)
+                    heard += "moved"
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    heard += "state $playbackState"
+                }
+
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    heard += "song ${mediaItem?.mediaId} at ${player.currentMediaItemIndex}"
+                }
+            })
+            player.setMediaItems((1..3).map { MediaItem.Builder().setMediaId("$it").setUri("file:///nowhere/fx2-f1-$it.mp3").build() })
+            player.playWhenReady = true
+            player.prepare()
+            // The file is looked for on Media3's own threads, on the phone's clock: it moves on here only as the test says.
+            val until = System.currentTimeMillis() + 10_000
+            while (heard.count { it == "error" } < 2 && System.currentTimeMillis() < until) {
+                Thread.sleep(2)
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10))
+            }
+            val first = heard.indexOf("error")
+            assertTrue("$heard", first >= 0)
+            assertEquals(
+                "$heard",
+                listOf("error", "moved", "state ${Player.STATE_IDLE}", "song 2 at 0", "state ${Player.STATE_BUFFERING}"),
+                heard.subList(first, minOf(heard.size, first + 5)),
+            )
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
     fun `a step woken just as the player stops ends inside the stop, on the main thread, never after the player is gone`() {
         // Grok review (mt1): a wait the wake thread ended as the service stopped queued the loop's end (its finally, which
         // sets the player's gain) on the main thread, to run after PlaybackService.onDestroy released the player.

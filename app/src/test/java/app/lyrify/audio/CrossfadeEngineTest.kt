@@ -279,6 +279,29 @@ class CrossfadeEngineTest {
     }
 
     @Test
+    fun `a song change made as a listener hears of a change is told later with the song it went to then, though the songs held changed since, as Media3 tells it`() {
+        // Finding fx2-F1 (cx1): Media3 hands a song change's media item to its event as the change is made (ExoPlayerImpl),
+        // so the engine reshaping what a player holds in the same callback never changes the song told. The fake read the
+        // song as it told it, and so told one song too far.
+        val slot = FakeSlot(0, { 0L }, { 180_000L })
+        slot.load(tones(3).mapIndexed { at, song -> Projected(at + 1L, song) }, 0, 0)
+        val heard = mutableListOf<String>()
+        slot.addListener(object : EngineListener {
+            override fun onError(error: PlaybackException, next: Int) {
+                heard += "error"
+                slot.seek(1, 0)
+                slot.apply(Edit.Remove(0))
+            }
+
+            override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
+                heard += "start $uid, now at ${slot.index}"
+            }
+        })
+        slot.fail()
+        assertEquals(listOf("error", "start 2, now at 0"), heard)
+    }
+
+    @Test
     fun `a player sounds a moment after it begins to play, its place standing till then, after a Pause and after a load alike`() {
         // Council round 3 (fx2 7b): an AudioTrack starts tens of ms after Play; the fake played from the very ms.
         var now = 0L
@@ -1175,8 +1198,7 @@ class CrossfadeEngineTest {
 
     @Test
     fun `a song that fails in a fade is skipped with the short fade, as the service skips it`() = runTest {
-        // Finding fx2-F1: heard in Media3's order (a change made in a callback told after it) this fails; kept on the old order.
-        val rig = FadeRig(this, crossfadeSeconds = 6, toldLater = false) { rig ->
+        val rig = FadeRig(this, crossfadeSeconds = 6) { rig ->
             rig.engine.addListener(object : EngineListener {
                 override fun onError(error: PlaybackException, next: Int) {
                     if (next >= 0) rig.engine.seek(next, 0)
@@ -1695,8 +1717,7 @@ class CrossfadeEngineTest {
      */
     @Test
     fun `a player that ran past the songs it holds goes on to the queue's song after them as at a song's end, ending only the queue's last`() = runTest {
-        // Finding fx2-F1: heard in Media3's order (a change made in a callback told after it) this fails; kept on the old order.
-        val rig = FadeRig(this, crossfadeSeconds = 6, songs = tones(6), toldLater = false)
+        val rig = FadeRig(this, crossfadeSeconds = 6, songs = tones(6))
         rig.mayFade = { _, _ -> false }
         rig.run(10_000)
         val player = rig.made(0)
@@ -1721,8 +1742,7 @@ class CrossfadeEngineTest {
     fun `the sleep timer by songs counts the song a player ran past, and parks the music at the start of the song after its last`() = runTest {
         val timer = MutableStateFlow<SleepTimer?>(sleepAfter(2))
         lateinit var driver: SleepDriver
-        // Finding fx2-F1: heard in Media3's order (a change made in a callback told after it) this fails; kept on the old order.
-        val rig = FadeRig(this, crossfadeSeconds = 6, songs = tones(6), toldLater = false) { rig ->
+        val rig = FadeRig(this, crossfadeSeconds = 6, songs = tones(6)) { rig ->
             driver = SleepDriver(EngineExtras(rig.engine), timer, rig.clock)
             rig.engine.addListener(object : EngineListener {
                 override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
@@ -1824,9 +1844,8 @@ class CrossfadeEngineTest {
     /** A player that ran past its songs goes on as the music was meant to: a pause taken as it heard the last of them stays. */
     @Test
     fun `a player that ran past its songs goes on only while the music is meant to play - a pause heard with its last song stays, a call does not`() = runTest {
-        // Finding fx2-F1: heard in Media3's order (a change made in a callback told after it) this fails; kept on the old order.
         fun ranPast(stop: (FadeRig) -> Unit): FadeRig {
-            val rig = FadeRig(this, crossfadeSeconds = 6, songs = tones(6), toldLater = false) { made ->
+            val rig = FadeRig(this, crossfadeSeconds = 6, songs = tones(6)) { made ->
                 made.engine.addListener(object : EngineListener {
                     override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
                         if (natural && uid == made.uids[2]) stop(made)
