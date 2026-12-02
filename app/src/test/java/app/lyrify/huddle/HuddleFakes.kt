@@ -18,7 +18,8 @@ import java.nio.file.Files
  * place of the one waiting and read by every read until then (an acknowledgement leaves it); mailboxes deleted on
  * request. A read asks each box after a seq; one with a wait is held until a message after it waits in one of its
  * boxes, or the wait is up. Each message is dated by [clock], the server's, as a phone with that clock reads it.
- * [online] false answers nothing, and the calls named in [silent] answer nothing (one route the server holds back);
+ * [online] false answers nothing, and the calls named in [silent] answer nothing (one route the server holds back), the
+ * ones in [refusing] the server's no (a 4xx);
  * [requests] names each call; [woken] each wake-up address a send came with, and one of [goneWakes] answers it is gone.
  * A Camp's state replaces the one waiting, as a now does, and no acknowledgement deletes either. An accept sent again with the same data answers as joined (huddle-server makes it safe
  * to retry); [lostAccepts] accepts are stored but their answer is lost. An accepted invite its owner deletes is [used]
@@ -28,12 +29,16 @@ import java.nio.file.Files
 class FakeServer : HuddleServer {
     var online: Boolean = true
     var silent: Set<String> = emptySet()
+    var refusing: Set<String> = emptySet()
     var lostAccepts: Int = 0
     var goneWakes: Set<String> = emptySet()
     val woken = ArrayList<String>()
 
     /** How long an accept's answer takes (virtual time): two joins of one link can run at once. */
     var acceptDelay: Long = 0
+
+    /** By box, how long a send into it takes (virtual time) before it lands: one friend's slow network. */
+    var sendDelays: Map<String, Long> = emptyMap()
     var slowMs: Long = 0
     var clock: () -> Long = { 0 }
     /** Invite id to its owner id and the accept's data, null while waiting. */
@@ -91,6 +96,7 @@ class FakeServer : HuddleServer {
 
     override suspend fun send(box: String, kind: Kind, data: String, wake: String?): PostAnswer {
         requests += "send"
+        sendDelays[box]?.let { delay(it) }
         if (!online || "send" in silent) return PostAnswer.NO_ANSWER
         val next = ++seq
         val posted = boxes.getOrPut(box) { ArrayList() }
@@ -121,11 +127,12 @@ class FakeServer : HuddleServer {
         return true
     }
 
-    override suspend fun dropBoxes(boxes: List<String>): Boolean {
+    override suspend fun dropBoxes(boxes: List<String>): PostAnswer {
         requests += "dropBoxes"
-        if (!online || "dropBoxes" in silent) return false
+        if (!online || "dropBoxes" in silent) return PostAnswer.NO_ANSWER
+        if ("dropBoxes" in refusing) return PostAnswer.REFUSED
         boxes.forEach { this.boxes.remove(it) }
-        return true
+        return PostAnswer.POSTED
     }
 
     override suspend fun serverClock(): ClockSample? {

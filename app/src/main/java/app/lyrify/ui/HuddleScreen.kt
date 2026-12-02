@@ -90,6 +90,7 @@ import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.Cancelled
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.FriendPlay
@@ -857,7 +858,12 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                     // Asked for, it is done even if the page closes meanwhile.
                     InviteRow(waiting, now) {
                         scope.launch {
-                            if (!withContext(NonCancellable) { huddle.cancel(waiting.token) }) toasts.show(Toast(resources.getString(R.string.huddle_no_answer), R.drawable.ic_error, Tone.ERROR))
+                            when (val cancelled = withContext(NonCancellable) { huddle.cancel(waiting.token) }) {
+                                Cancelled.Done -> Unit
+                                // A friend accepted it before the tap: added, and said so.
+                                is Cancelled.Joined -> toasts.show(Toast(resources.getString(R.string.huddle_cancel_joined, cancelled.friend.shownName), R.drawable.ic_person))
+                                Cancelled.NoAnswer -> toasts.show(Toast(resources.getString(R.string.huddle_no_answer), R.drawable.ic_error, Tone.ERROR))
+                            }
                         }
                     }
                 }

@@ -9,6 +9,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -84,6 +86,14 @@ class HuddleSocket(
 
     /** Counted at each change a waiting [inbox] looks at: news, the socket gone or closed, a fallback. */
     private val changes = MutableStateFlow(0L)
+
+    private val _lingered = MutableStateFlow(0L)
+
+    /**
+     * Counted at each play that came while the socket lingers ([close]): the server let it go as it pushed it and no read
+     * is held, so Huddle keeps it at once, never only here in memory, where a process Android ends would lose it.
+     */
+    val lingered: StateFlow<Long> = _lingered.asStateFlow()
 
     /** Held open: between [open] and [close]. */
     private var wanted = false
@@ -438,6 +448,7 @@ class HuddleSocket(
                         if (box !in boxes) return
                         val serverNow = frame.long(NOW)
                         val came = news.getOrPut(box) { ArrayList() }
+                        var plays = false
                         for (message in (frame[MESSAGES] as? JsonArray).orEmpty()) {
                             val one = message as? JsonObject ?: continue
                             val seq = one.text(ID)?.toLongOrNull() ?: continue
@@ -448,7 +459,9 @@ class HuddleSocket(
                             val ageMs = serverNow?.let { now -> one.long(SENT_AT)?.let { now - it } }?.coerceAtLeast(0) ?: 0
                             came += Posted(seq, data, clock() - ageMs)
                             if ((cursor[box] ?: -1) < seq) cursor[box] = seq
+                            if (one.text(KIND) == PLAY) plays = true
                         }
+                        if (plays && !wanted) _lingered.update { it + 1 }
                         if (frame.flag(MORE) == true) read(box)
                     }
                     WAKE -> (frame[MAILBOXES] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { box -> box.isString }?.content }.filter { it in boxes }.forEach { read(it) }
@@ -538,6 +551,7 @@ class HuddleSocket(
         private const val MAILBOXES = "mailboxes"
         private const val AFTER = "after"
         private const val KIND = "kind"
+        private const val PLAY = "play"
         private const val DATA = "data"
         private const val ACKS = "acks"
         private const val UP_TO = "upTo"

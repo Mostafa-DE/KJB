@@ -3,6 +3,7 @@ package app.lyrify.ui
 import android.os.SystemClock
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
@@ -47,6 +48,7 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -61,6 +63,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
@@ -85,11 +88,15 @@ import kotlinx.coroutines.launch
 /**
  * The progress bar: a 6 dp track in a 48 dp touch area, a tap or a sideways drag seeks (on release), and the times under
  * it. A mostly vertical drag on it is the player's ([detectSidewaysDrag]). The fill and the knob read the clock as they
- * are drawn and placed; only the second shown (the time, and what TalkBack hears) recomposes it, once a second (u2fix).
+ * are drawn and placed, every frame while it plays; only the second shown (the time, and what TalkBack hears) recomposes
+ * it, once a second (u2fix). [onTop]: its view is the top one, not under another.
  */
 @Composable
-internal fun ProgressBar(ui: PlayerUi, onSeek: (Long) -> Unit, marks: @Composable () -> Unit = {}) {
-    val now = rememberClockState(ui.playing, everyMs = 500)
+internal fun ProgressBar(ui: PlayerUi, onTop: Boolean, onSeek: (Long) -> Unit, marks: @Composable () -> Unit = {}) {
+    // On every frame the fill and the knob glide (they read it as they are drawn and placed; nothing recomposes for it),
+    // with reduced motion, or under another view (where a back swipe's peek still finds them in place), they step twice a
+    // second; paused, the clock stops and so do they (council u2, round 2).
+    val now = rememberClockState(ui.playing, everyMs = if (LocalReducedMotion.current || !onTop) 500 else EVERY_FRAME)
     val position by remember(ui) { derivedStateOf { ui.positionAt(now.value) / 1_000 * 1_000 } }
     val duration = ui.durationMs
     var dragging by remember { mutableStateOf<Float?>(null) }
@@ -99,58 +106,62 @@ internal fun ProgressBar(ui: PlayerUi, onSeek: (Long) -> Unit, marks: @Composabl
     val label = stringResource(R.string.player_position)
     val state = "${clock(position)} / ${clock(duration)}"
     val seek by rememberUpdatedState(onSeek)
-    Box(
-        contentAlignment = Alignment.CenterStart,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(TOUCH)
-            .semantics {
-                contentDescription = label
-                stateDescription = state
-                progressBarRangeInfo = ProgressBarRangeInfo(share, 0f..1f)
-                setProgress { value ->
-                    if (duration > 0) seek((value.coerceIn(0f, 1f) * duration).toLong())
-                    duration > 0
-                }
-            }
-            .pointerInput(duration) {
-                detectTapGestures { offset -> if (duration > 0) seek((offset.x / size.width).coerceIn(0f, 1f).times(duration).toLong()) }
-            }
-            .pointerInput(duration) {
-                detectSidewaysDrag(
-                    onDragEnd = {
-                        dragging?.let { if (duration > 0) seek((it * duration).toLong()) }
-                        dragging = null
-                    },
-                    onDragCancel = { dragging = null },
-                ) { change, _ -> dragging = (change.position.x / size.width).coerceIn(0f, 1f) }
-            },
-    ) {
-        Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(highlight.copy(alpha = 0.16f)))
-        Box(Modifier.fillMaxWidth().height(6.dp).drawBehind { drawRoundRect(highlight, size = size.copy(width = size.width * drawn()), cornerRadius = CornerRadius(size.height / 2)) })
-        // P2: the bookmarks' ticks and the part repeating.
-        marks()
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val knob by animateFloatAsState(if (dragging != null) KNOB_DRAG_SCALE else 1f, motion(tween(Motion.QUICK_MS), LocalReducedMotion.current), label = "knob")
-            Box(
-                Modifier
-                    .offset { IntOffset((maxWidth * drawn() - 11.dp).roundToPx(), 0) }
-                    .size(22.dp)
-                    .graphicsLayer {
-                        scaleX = knob
-                        scaleY = knob
+    // Left to right in every language, as media bars are: the fill, the knob, a tap or a drag, and the marks agree
+    // (council u2, round 2).
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Box(
+            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(TOUCH)
+                .semantics {
+                    contentDescription = label
+                    stateDescription = state
+                    progressBarRangeInfo = ProgressBarRangeInfo(share, 0f..1f)
+                    setProgress { value ->
+                        if (duration > 0) seek((value.coerceIn(0f, 1f) * duration).toLong())
+                        duration > 0
                     }
-                    .background(MaterialTheme.colorScheme.background, CircleShape)
-                    .padding(3.dp)
-                    .background(highlight, CircleShape),
-            )
+                }
+                .pointerInput(duration) {
+                    detectTapGestures { offset -> if (duration > 0) seek((offset.x / size.width).coerceIn(0f, 1f).times(duration).toLong()) }
+                }
+                .pointerInput(duration) {
+                    detectSidewaysDrag(
+                        onDragEnd = {
+                            dragging?.let { if (duration > 0) seek((it * duration).toLong()) }
+                            dragging = null
+                        },
+                        onDragCancel = { dragging = null },
+                    ) { change, _ -> dragging = (change.position.x / size.width).coerceIn(0f, 1f) }
+                },
+        ) {
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(highlight.copy(alpha = 0.16f)))
+            Box(Modifier.fillMaxWidth().height(6.dp).drawBehind { drawRoundRect(highlight, size = size.copy(width = size.width * drawn()), cornerRadius = CornerRadius(size.height / 2)) })
+            // P2: the bookmarks' ticks and the part repeating.
+            marks()
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val knob by animateFloatAsState(if (dragging != null) KNOB_DRAG_SCALE else 1f, motion(tween(Motion.QUICK_MS), LocalReducedMotion.current), label = "knob")
+                Box(
+                    Modifier
+                        .offset { IntOffset((maxWidth * drawn() - 11.dp).roundToPx(), 0) }
+                        .size(22.dp)
+                        .graphicsLayer {
+                            scaleX = knob
+                            scaleY = knob
+                        }
+                        .background(MaterialTheme.colorScheme.background, CircleShape)
+                        .padding(3.dp)
+                        .background(highlight, CircleShape),
+                )
+            }
         }
-    }
-    Row(Modifier.fillMaxWidth()) {
-        val style = MaterialTheme.typography.bodySmall.tabular()
-        Text(clock(dragging?.let { (it * duration).toLong() } ?: position), style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.weight(1f))
-        Text(clock(duration), style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth()) {
+            val style = MaterialTheme.typography.bodySmall.tabular()
+            Text(clock(dragging?.let { (it * duration).toLong() } ?: position), style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.weight(1f))
+            Text(clock(duration), style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
