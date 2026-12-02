@@ -465,6 +465,23 @@ class CampTest {
     }
 
     @Test
+    fun `a song put on held for a start and still loading at its time to play waits held, and once ready past the start is sought to the live place (council round 5, the member's twin of Opus F1)`() {
+        // Council round 5: a member whose start came with less time than its load (in2-2, 11a) put its song on held, and at
+        // its time to play let it go still loading, so it was heard from its held place once loaded, 325 ms behind.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        fun step(at: CampAt) = follower.step(state(positionMs = 0, startMs = SERVER + 300), SERVER + now, 0, at, copies::get) { _, _ -> null }
+        assertEquals(CampStep(play = lanternCopy, seekTo = 0, playing = false, next = bellCopy, wakeMs = 300 - follower.leadMs(CampSeek.START), held = true), step(at(ferryCopy.path, 30_000)))
+        now = 300 - follower.leadMs(CampSeek.START)
+        assertEquals("still loading at its time to play: held, looked at again a frame on", CampStep(playing = false, next = bellCopy, wakeMs = 10, held = true), step(at(lanternCopy.path, 0, playing = false, buffering = true)))
+        now = 330
+        assertEquals("still loading past its start: held, never let go to play from there", CampStep(playing = false, next = bellCopy, wakeMs = 10, held = true), step(at(lanternCopy.path, 0, playing = false, buffering = true)))
+        now = 600
+        assertEquals("ready past the start: at the live place, as it sounds there", CampStep(seekTo = 300 + follower.leadMs(CampSeek.IN_SONG) + follower.leadMs(CampSeek.START), next = bellCopy), step(at(lanternCopy.path, 0, playing = false)))
+    }
+
+    @Test
     fun `a song put on too near its start for a hold is never sought before the song's start, whatever its leads (council round 5, Grok P3)`() {
         // Grok round 5 (P3): a start too near to hold for falls through to a put-on at the timeline as it is now, the time to
         // the start off its place; with a start's lead timed slower than a put-on's, that seek went before 0.
