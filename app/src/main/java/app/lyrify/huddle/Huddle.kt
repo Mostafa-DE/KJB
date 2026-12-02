@@ -560,7 +560,8 @@ class Huddle(
                     // A newer one replaces it.
                     if (nows.get() != told) return@launch
                     val unreached = now().friends.filter { it.sharePlays && it.id !in reached }
-                    val answers = coroutineScope { unreached.map { friend -> async { outgoing(friend, message, Kind.NOW, notBefore = clock())?.let { sendTo(it.box, Kind.NOW, it.data, wake = null) } } }.awaitAll() }
+                    // The open Camp only to a friend whose KJB can join it (ss1): a KJB before 4.4 shows no Join it cannot use.
+                    val answers = coroutineScope { unreached.map { friend -> async { outgoing(friend, if (friend.level >= Messages.CAMP_LEVEL) message else message.copy(openCamp = null), Kind.NOW, notBefore = clock())?.let { sendTo(it.box, Kind.NOW, it.data, wake = null) } } }.awaitAll() }
                     unreached.zip(answers).forEach { (friend, answer) -> if (answer != PostAnswer.NO_ANSWER) reached += friend.id }
                     answers.count { it == PostAnswer.NO_ANSWER }.also {
                         // A cover every friend got: the song's next nows carry none. Until then they carry it.

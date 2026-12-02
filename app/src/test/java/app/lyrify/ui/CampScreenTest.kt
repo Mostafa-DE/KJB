@@ -94,6 +94,14 @@ class CampScreenTest {
         assertEquals(CampSync.Live(1), campSync(host(), me, missing = false))
         assertEquals(CampSync.PausedHere, campSync(host(away = StepOut.PAUSED), me, missing = false))
         assertEquals(CampSync.PausedForEveryone, campSync(host(state(playing = false)), me, missing = false))
+        // ss1: a move whose start is still ahead, on the host's phone and a member's, and a member's own Next before the
+        // host's answer, read "Starting together"; once the start is by, as before.
+        val ahead = state().copy(startMs = 5_000)
+        assertEquals(CampSync.Starting, campSync(host(ahead), me, missing = false, serverNow = 4_000))
+        assertEquals(CampSync.Starting, campSync(member(state = ahead), me, missing = false, serverNow = 4_000))
+        assertEquals(CampSync.Live(1), campSync(host(ahead), me, missing = false, serverNow = 5_000))
+        assertEquals(CampSync.InSync, campSync(member(state = ahead), me, missing = false, serverNow = 5_000))
+        assertEquals(CampSync.Starting, campSync(member().copy(real = state()), me, missing = false, serverNow = 4_000))
         assertEquals(CampSync.InSync, campSync(member(), me, missing = false))
         assertEquals(CampSync.Joining, campSync(member(CampPhase.JOINING), me, missing = true))
         assertEquals(CampSync.PausedHere, campSync(member(CampPhase.STEPPED_OUT, StepOut.PAUSED), me, missing = false))

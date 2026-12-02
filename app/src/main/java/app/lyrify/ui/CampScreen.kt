@@ -137,6 +137,12 @@ sealed interface CampSync {
 
     data object InSync : CampSync
 
+    /**
+     * A song change or seek waits for its start, on every phone at one time (ss1; the host's state names it), or this
+     * member's own control for the host's answer: "Starting together".
+     */
+    data object Starting : CampSync
+
     data object Joining : CampSync
 
     /** Joining a Camp whose host lets friends in (cm1): "Asking <host> to let you in". */
@@ -193,12 +199,14 @@ fun campControlWords(view: CampView, self: String?): Int {
 /**
  * The sync pill for [view]: [missing], the Camp's song playing now is not on this phone yet; [streams], it only streams
  * on a phone almost full ([SongFiles.streaming]), so nothing is downloaded to wait for; or it plays as a [temporary] copy
- * (fx14). While other music plays on for the Camp's song, [getting] it ([campGetting]), else the member's own music.
+ * (fx14). While other music plays on for the Camp's song, [getting] it ([campGetting]), else the member's own music. A move
+ * whose start is still ahead at [serverNow], or a member's own control shown before the host's answer: starting (ss1).
  */
-fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boolean = false, temporary: Boolean = false, getting: Boolean = false): CampSync = when {
+fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boolean = false, temporary: Boolean = false, getting: Boolean = false, serverNow: Long? = null): CampSync = when {
     view.phase == CampPhase.JOINING -> if (view.invites.any { it.campId == view.campId && it.join == CampJoin.ASK }) CampSync.Asking else CampSync.Joining
     view.away == StepOut.PAUSED -> CampSync.PausedHere
     view.state?.playing == false -> CampSync.PausedForEveryone
+    view.real != null || serverNow != null && view.state?.startMs?.let { it > serverNow } == true -> CampSync.Starting
     view.phase == CampPhase.HOSTING -> campCount(view, huddle)
     view.waiting -> CampSync.Waiting
     view.filling -> if (getting) CampSync.Getting else CampSync.Filling
@@ -514,7 +522,7 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
     val getting = campGetting(view, place?.song, playing, incoming, streaming) != null
     CampBand(
         title = if (hosting) stringResource(R.string.camp_yours) else stringResource(R.string.camp_with, host),
-        sync = campSync(view, huddle, missing, streams = playing in streaming.values, temporary = incoming.values.any { it.file.hash == playing && it.temporary }, getting = getting),
+        sync = campSync(view, huddle, missing, streams = playing in streaming.values, temporary = incoming.values.any { it.file.hash == playing && it.temporary }, getting = getting, serverNow = camp.serverNow()),
         who = stringResource(campControlWords(view, huddle.self)),
         hostName = host,
         faces = campFaces(view, huddle),
@@ -633,6 +641,7 @@ internal fun SyncPill(sync: CampSync, hostName: String) {
     val words = when (sync) {
         is CampSync.Live -> sync.with?.let { stringResource(R.string.camp_sync_with, it) } ?: stringResource(R.string.camp_sync_live, sync.count)
         CampSync.InSync -> stringResource(R.string.camp_sync_in)
+        CampSync.Starting -> stringResource(R.string.camp_sync_starting)
         CampSync.Joining -> stringResource(R.string.camp_sync_joining)
         CampSync.Asking -> stringResource(R.string.camp_sync_asking, hostName)
         CampSync.PausedHere -> stringResource(R.string.camp_sync_paused_here)
@@ -646,7 +655,7 @@ internal fun SyncPill(sync: CampSync, hostName: String) {
     }
     val ink = when (sync) {
         is CampSync.Live, CampSync.InSync -> SyncGreen
-        CampSync.Joining, CampSync.Asking, CampSync.Getting, CampSync.Filling, CampSync.Weak, CampSync.Streaming, CampSync.Temporary -> SyncAmber
+        CampSync.Starting, CampSync.Joining, CampSync.Asking, CampSync.Getting, CampSync.Filling, CampSync.Weak, CampSync.Streaming, CampSync.Temporary -> SyncAmber
         CampSync.PausedHere, CampSync.PausedForEveryone, CampSync.Waiting -> BrandLilac.copy(alpha = 0.8f)
     }
     Row(
@@ -931,7 +940,7 @@ internal fun CampCardHost(modifier: Modifier, start: Boolean = false) {
         is CampCard.Invited -> CampCardRow(
             if (card.again) stringResource(R.string.camp_rejoin_line, card.invite.hostName) else stringResource(R.string.camp_queue, card.invite.hostName),
             card.invite.song,
-            stringResource(if (!card.joins) R.string.camp_invite_newer else if (card.again) R.string.camp_rejoin else R.string.camp_join),
+            stringResource(if (!card.joins) R.string.camp_host_old else if (card.again) R.string.camp_rejoin else R.string.camp_join),
             modifier,
             onDismiss = { camp.notNow(card.invite.campId) }.takeUnless { card.again },
         ) { if (card.joins) join(card.invite.campId) else scope.launch { toasts.show(Toast(resources.getString(R.string.camp_host_newer, card.invite.hostName), R.drawable.ic_error, Tone.ERROR)) } }

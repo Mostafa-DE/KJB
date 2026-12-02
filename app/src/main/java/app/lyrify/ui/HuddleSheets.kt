@@ -875,7 +875,7 @@ internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?
             // host on a KJB before 4.4, "Needs KJB 4.4" (ss1).
             campJoinable(campView, friend, state.live[friend.id]?.openCamp, now)?.let { invite ->
                 val joins = campJoins(invite, state)
-                CampCardRow(stringResource(R.string.camp_queue, invite.hostName), invite.song, stringResource(if (!joins) R.string.camp_invite_newer else if (invite.join == CampJoin.ASK) R.string.camp_join_ask else R.string.camp_join), Modifier) {
+                CampCardRow(stringResource(R.string.camp_queue, invite.hostName), invite.song, stringResource(if (!joins) R.string.camp_host_old else if (invite.join == CampJoin.ASK) R.string.camp_join_ask else R.string.camp_join), Modifier) {
                     if (!joins) {
                         lifecycle.launch { toasts.show(Toast(resources.getString(R.string.camp_host_newer, invite.hostName), R.drawable.ic_error, Tone.ERROR)) }
                     } else {

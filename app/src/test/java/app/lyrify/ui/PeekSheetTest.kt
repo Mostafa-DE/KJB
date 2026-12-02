@@ -168,7 +168,9 @@ class PeekSheetTest {
         compose.setContent { Shell { PeekSheet(older, state(friend = older), CardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {}) } }
         compose.waitForIdle()
         compose.onNodeWithText("Wren's Camp").assertExists()
-        compose.onNode(hasText("Needs KJB 4.4") and hasClickAction()).performClick()
+        // On this phone, already on 4.4, it is the host who needs it (ss1, Opus review).
+        assertEquals(0, count("Needs KJB 4.4"))
+        compose.onNode(hasText("Host needs KJB 4.4") and hasClickAction()).performClick()
         compose.waitForIdle()
         assertEquals(0, count("Join"))
         assertEquals(CampPhase.INVITED, camp.view.value.phase)
