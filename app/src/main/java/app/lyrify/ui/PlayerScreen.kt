@@ -699,8 +699,9 @@ fun PlayerView() {
     var campSheet by rememberSaveable(stateSaver = CampSheetSaver) { mutableStateOf<CampSheet?>(null) }
     // The Camp row's More: the player's "⋯" on this phone's own copy of what plays (fx5).
     var campMore by remember { mutableStateOf<SongRef?>(null) }
-    // The Camp's reaction picker, open or not: its button on the cover, the picker under it (CampScreen.kt).
-    var reacting by rememberSaveable { mutableStateOf(false) }
+    // The Camp's reaction picker, open or not: its button on the cover, the picker under it (CampScreen.kt). Closed again
+    // as each Camp starts.
+    var reacting by rememberSaveable(inCamp) { mutableStateOf(false) }
     val steer = rememberCampSteer(campView, ui) { campSheet = CampSheet.Next }
     val startsCamp = rememberHuddleState()?.friends?.isNotEmpty() == true && book == false && !inCamp && !campRejoin(campView)
     // Book mode (BooksScreen.kt): the chapter playing, and the chapter sheet.
