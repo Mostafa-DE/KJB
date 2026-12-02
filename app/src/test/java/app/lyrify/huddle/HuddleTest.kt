@@ -2977,4 +2977,41 @@ class HuddleTest {
         assertEquals(wrenState.now.friends.single().outBox, memory.now.friends.single().inBox)
         assertTrue(memory.now.joins.isEmpty())
     }
+
+    @Test
+    fun `in front, invites are asked at most every 30 s however often friends' news answers the held read`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        friends(wren, juniper)
+        link(wren)
+        val asked = server.requests.count { it == "inviteStatus" }
+        val front = wren.syncWhileInFront()
+        repeat(20) {
+            juniper.listening(if (it % 2 == 0) NowState.PAUSED else NowState.PLAYING, 0, now + testScheduler.currentTime) { bell to false }
+            advanceTimeBy(3_000)
+        }
+        val checks = server.requests.count { it == "inviteStatus" } - asked
+        assertTrue("$checks invite checks in a minute", checks in 1..3)
+        front.cancel()
+    }
+
+    @Test
+    fun `in front, invites the server does not answer never hold back friends' news`() = runTest {
+        val logged = ArrayList<String>()
+        val (wren, _) = phone("Wren", log = { logged += it })
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, _) = friends(wren, juniper)
+        link(wren)
+        server.silent = setOf("inviteStatus")
+        val front = wren.syncWhileInFront()
+        runCurrent()
+        juniper.listening(NowState.PLAYING, 0, now + testScheduler.currentTime) { bell to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        juniper.listening(NowState.PAUSED, 1_000, now + testScheduler.currentTime) { bell to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        runCurrent()
+        assertEquals(NowState.PAUSED, wren.state.first().live[juniperOnWren.id]?.state)
+        assertTrue(logged.toString(), logged.none { it.startsWith("huddle: sync failed") })
+        front.cancel()
+    }
 }

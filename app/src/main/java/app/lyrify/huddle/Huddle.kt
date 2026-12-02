@@ -275,6 +275,9 @@ class Huddle(
     @Volatile
     private var holding: Job? = null
 
+    /** When a sync with a held read last asked about the invites ([sync]): at most every [FAST_MS]. Under [one]. */
+    private var invitesAsked = 0L
+
     /** The parts of 4.2 plugged in ([plug]): each gets friends' Camp states and signals and song files' cards. */
     private val plugged = CopyOnWriteArrayList<HuddleFeatures>()
 
@@ -458,7 +461,8 @@ class Huddle(
     /**
      * Joins, the outbox, then friends' mailboxes, each whatever the others answered; false when the server did not answer
      * one. Asks nothing when there is nothing to ask. With [waitMs] the inbox read is held until a message lands
-     * ([HuddleServer.inbox]).
+     * ([HuddleServer.inbox]), as [syncWhileInFront]'s are: then invites are asked at most every [FAST_MS], their answer left
+     * out of what it returns, so a check that failed never holds friends' news back (council c2).
      */
     suspend fun sync(waitMs: Long = 0): Boolean {
         // Friends from before KJB 4.1 learn who you are at the first sync, and friends from before 4.2 what this KJB speaks.
@@ -468,7 +472,14 @@ class Huddle(
             storage.change { state -> if (state.level >= Messages.LEVEL) state else state.copy(level = Messages.LEVEL).toldEveryFriend(clock()) }
         }
         // `and`, not `&&`: a step without an answer never keeps the next from running.
-        val asked = one.withLock { joins() and flushNow() }
+        val asked = one.withLock {
+            if (waitMs <= 0) return@withLock joins() and flushNow()
+            if (clock() - invitesAsked !in 0 until FAST_MS) {
+                invitesAsked = clock()
+                joins()
+            }
+            flushNow()
+        }
         return fetch(waitMs) and asked
     }
 
