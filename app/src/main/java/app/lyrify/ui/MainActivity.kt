@@ -106,6 +106,10 @@ class MainActivity : ComponentActivity() {
         open(intent, fresh = savedInstanceState == null)
         // The stored AI switch is the truth: a schedule that got lost is made again.
         lifecycleScope.launch(logFailures) { AiLyrics.reconcile(applicationContext) }
+        // Huddle's graph (its files, the Camp, the notices) made now, off the main thread, where the first screen and the
+        // player's first connection would make it (area council u1); a process started for work in the background does
+        // not make it for this.
+        Lyrify.background.launch { HuddleGraph.huddle(applicationContext) }
         val ledger = LedgerRepository(this)
         val display = Lyrify.settings(this).settings.map { it.display }.distinctUntilChanged()
         // The window before the first frame: the last theme drawn (Pure black too), as the phone's dark setting is now,
@@ -228,8 +232,9 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         AddonInstalls.installer(context).resume()
         // Downloads Android paused (its daily limit for long work) or KJB's process left go on.
         Downloads.resume(context)
-        // Friends' song files too: one whose save waited for All files access goes on now (fx8).
-        scope.launch { HuddleGraph.files(context).resume() }
+        // Friends' song files too: one whose save waited for All files access goes on now (fx8), off the main thread,
+        // which never waits for Huddle's graph to be made.
+        scope.launch(Dispatchers.IO) { HuddleGraph.files(context).resume() }
         onPauseOrDispose { }
     }
 
