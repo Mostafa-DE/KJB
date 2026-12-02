@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -287,6 +288,9 @@ class PlayerViewTest {
         val paused = knob()
         later()
         assertEquals(paused, knob())
+        // Not only still: the clock waits for no frame, so nothing is drawn again for it (round 2 review, Grok).
+        val recomposers = Recomposer.runningRecomposers.value
+        assertTrue("$recomposers", recomposers.isNotEmpty() && recomposers.none { it.hasPendingWork })
     }
 
     @Test
