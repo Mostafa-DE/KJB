@@ -751,13 +751,19 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
 @Composable
 internal fun CampReactions(view: CampView, open: Boolean, onOpen: (Boolean) -> Unit, modifier: Modifier) {
     val camp = rememberCamp()
-    val huddle = rememberHuddleState() ?: HuddleState()
+    val loaded = rememberHuddleState()
+    val huddle = loaded ?: HuddleState()
     val reduced = LocalReducedMotion.current
     val floating = remember { mutableStateListOf<CampReaction>() }
     val density = LocalDensity.current
     // How high the react button stands: the bubbles set off above it, never over it.
     var controls by remember { mutableStateOf(0.dp) }
     val reacts = campReacts(view, huddle)
+    // A Camp that stops taking reactions with the picker open (a member's host leaves their friends, or goes back to a KJB
+    // that sends none on) closes it with its button: it never shows open again by itself, and TalkBack has the details
+    // under it back. Not before the Huddle is read, so a screen rebuilt with it open keeps it open.
+    val stops = loaded != null && !reacts
+    LaunchedEffect(stops) { if (stops) onOpen(false) }
     LaunchedEffect(camp) {
         camp.reactions.collect {
             if (floating.size >= Messages.CAMP_REACTIONS_MAX) floating.removeAt(0)
