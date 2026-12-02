@@ -4330,6 +4330,39 @@ class CampTest {
     }
 
     @Test
+    fun `once a host's own move started, its next state goes within a second from where its player plays, not the start's estimate, with no change of its own (fx4, fx2-F2)`() = runTest {
+        // fx2-F2: the host's player let go a start's lead before its start (an estimate, 120 ms till learnt) sounded 80 ms
+        // early; the last state named the start, so its members followed the start and stayed 80 ms behind till the
+        // heartbeat 15 s on.
+        val net = camped()
+        val host = net["wren"]
+        val next = listOf(CampSong(ferry, "h-ferry"))
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, next, move = 1)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        val start = net.states("kit").last().startMs!!
+        // Let go early, and told before the start: the state still names the start.
+        advanceTimeBy(start - host.camp.serverNow()!! - 200)
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, next)
+        val playedFrom = host.camp.serverNow()!!
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        assertEquals(start, net.states("kit").last().startMs)
+        val told = net.states("kit").size
+        wait(1_100)
+        val after = net.states("kit").drop(told)
+        assertEquals("one state after the start: $after", 1, after.size)
+        val state = after.single()
+        assertTrue("after the start", state.serverMs >= start)
+        assertNull(state.startMs)
+        assertTrue("from where its player plays: ${state.positionMs} vs ${state.serverMs - playedFrom}", abs(state.positionMs - (state.serverMs - playedFrom)) <= 20)
+        wait(3_000)
+        assertEquals("no more till a change or the heartbeat", told + 1, net.states("kit").size)
+    }
+
+    @Test
     fun `a second move before the first one's start replaces it with a start of its own, and pausing for everyone meanwhile stops at its place with no start (ss1)`() = runTest {
         val net = camped()
         val host = net["wren"]
