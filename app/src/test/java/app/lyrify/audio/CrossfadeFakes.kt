@@ -39,7 +39,10 @@ class LoadError : PlaybackException("unreadable", null, ERROR_CODE_IO_FILE_NOT_F
  * decoded, [tagOf] long as the library says, and ending at [endOf] (a file shorter than it says); a load or a jump to
  * another song buffers for [bufferMs] first, a seek inside the song for [seekMs]; playing moves the position at its speed,
  * and the end of a song goes on as ExoPlayer does (the next song, Repeat one's lap, the end of the queue, or a pause at
- * the end when asked). It tells its listeners as GaplessEngine does. [calls] notes what it was asked, for the Off path;
+ * the end when asked). It tells its listeners as GaplessEngine does, through Media3's ListenerSet: a change made while a
+ * listener hears another is told once every listener heard that one, its play-when-ready reason ([pausedFor],
+ * [atItemEnd]) noted only then; at once, as before that was modelled, when not [toldLater] (finding fx2-F1: four
+ * Crossfade-on tests fail under Media3's order). [calls] notes what it was asked, for the Off path;
  * [handed] counts the songs it was handed (each one a media source ExoPlayer makes on the main thread) and [most] the
  * most it held at once. The phone can hold it ([hold]), its audio can run dry ([stall]) and its place read off ([misread]).
  */
@@ -51,6 +54,7 @@ class FakeSlot(
     private val endOf: (Long) -> Long = lengthOf,
     private val bufferMs: Long = BUFFER_MS,
     private val seekMs: Long = 0,
+    private val toldLater: Boolean = true,
 ) : FadeSlot {
     val calls = mutableListOf<String>()
     private val listeners = mutableListOf<EngineListener>()
@@ -58,10 +62,15 @@ class FakeSlot(
         private set
     var pauseAtEnd: Boolean = false
         private set
+    /**
+     * Media3's reason for the last play-when-ready change, as GaplessEngine notes it when told ([pausedFor], [atItemEnd]);
+     * [reason], the player's own at once.
+     */
     override var pausedFor: Int = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
         private set
     override var atItemEnd: Boolean = false
         private set
+    private var reason: Int = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
     var focusHandled: Boolean = true
         private set
     var sessionId: Int = 100 + number
@@ -195,7 +204,7 @@ class FakeSlot(
     fun unplugged() = changing {
         anchor(heardMs)
         playWhenReady = false
-        pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
+        reason = Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
     }
 
     /**
@@ -224,7 +233,7 @@ class FakeSlot(
     fun focusLost() = changing {
         anchor(heardMs)
         playWhenReady = false
-        pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
+        reason = Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
     }
 
     /**
@@ -300,7 +309,7 @@ class FakeSlot(
 
     override fun setPlayWhenReady(play: Boolean) = changing {
         calls += "play $play"
-        pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
+        reason = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
         // Played after its own pause at a song's end, it goes on to the next song from its start, as ExoPlayer does.
         if (play && atItemEnd && index < loaded.lastIndex) {
             index++
@@ -400,8 +409,7 @@ class FakeSlot(
                 pauseAtEnd -> {
                     anchor(length)
                     playWhenReady = false
-                    pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
-                    atItemEnd = true
+                    reason = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
                 }
                 repeat == Repeat.ONE -> {
                     anchor(over)
@@ -431,19 +439,58 @@ class FakeSlot(
         readyAt = clock() + ms
     }
 
-    /** [change], then the listeners hear about it, playing or not first, as ExoPlayer orders them. */
+    /**
+     * [change], then the listeners hear about it, as ExoPlayer orders them: what the change told (a song started, an
+     * error), then play-when-ready with its reason (noted as GaplessEngine notes it, and only when told), then playing or
+     * not. Every event of the change is in line before the first is heard ([telling]).
+     */
     private fun changing(change: () -> Unit) {
         if (released) return
         val wasPlaying = isPlaying
+        val was = playWhenReady to reason
         change()
+        val play = playWhenReady
+        val why = reason
+        if (play to why != was) {
+            told {
+                if (!play) pausedFor = why
+                atItemEnd = !play && why == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+            }
+        }
         if (isPlaying != wasPlaying) {
             anchor(heardMs)
-            emit { it.onPlayingChanged(isPlaying) }
+            val playing = isPlaying
+            emit { it.onPlayingChanged(playing) }
         }
         emit { it.onChanged() }
+        tell()
     }
 
-    private fun emit(event: (EngineListener) -> Unit) = listeners.toList().forEach(event)
+    private fun emit(event: (EngineListener) -> Unit) = told { listeners.toList().forEach(event) }
+
+    /** [event] put in line ([telling]); or, not [toldLater], heard at once. */
+    private fun told(event: () -> Unit) {
+        if (toldLater) telling.addLast(event) else event()
+    }
+
+    /**
+     * Events in line and not yet heard by every listener, and whether they are being told now ([tell]): one put in line
+     * meanwhile (a listener changed the player as it heard another) waits for every one before it, as Media3's ListenerSet
+     * holds a recursive flush, so the player reads changed before its listeners hear of it.
+     */
+    private val telling = ArrayDeque<() -> Unit>()
+    private var flushing = false
+
+    private fun tell() {
+        if (flushing) return
+        flushing = true
+        try {
+            while (telling.isNotEmpty()) telling.removeFirst()()
+        } finally {
+            flushing = false
+            telling.clear()
+        }
+    }
 
     companion object {
         const val BUFFER_MS: Long = 100
@@ -547,7 +594,8 @@ val ALBUM: QueueSource = QueueSource(SourceKind.ALBUM, "album:fade", "Fade Test"
  * The crossfade engine over fake players on virtual time ([scope]'s scheduler): a queue of [songs] from [source],
  * loaded from its first song and playing unless [play] is false. A song's length is its library length unless [files]
  * gives the decoded one (by its place in [songs]), and its file ends there unless [ends] says sooner. [before] runs
- * before the load, to listen from the first song. The players' time runs every [STEP_MS].
+ * before the load, to listen from the first song. The players' time runs every [STEP_MS]. Their listeners hear a change
+ * made in a callback after it ([FakeSlot]'s toldLater) unless [toldLater] is false.
  */
 @kotlin.OptIn(ExperimentalCoroutinesApi::class)
 class FadeRig(
@@ -558,6 +606,7 @@ class FadeRig(
     play: Boolean = true,
     private val files: Map<Int, Long> = emptyMap(),
     private val ends: Map<Int, Long> = emptyMap(),
+    toldLater: Boolean = true,
     before: (FadeRig) -> Unit = {},
 ) {
     val clock: () -> Long = { scope.testScheduler.currentTime }
@@ -574,7 +623,7 @@ class FadeRig(
     private fun decoded(uid: Long): Long = files[placeOf.getValue(uid)] ?: songOf(uid).durationMs
     val engine = CrossfadeEngine(
         newSlot = {
-            FakeSlot(slots.size, clock, ::decoded, tagOf = { songOf(it).durationMs }, endOf = { ends[placeOf.getValue(it)] ?: decoded(it) }).also { slots += it }
+            FakeSlot(slots.size, clock, ::decoded, tagOf = { songOf(it).durationMs }, endOf = { ends[placeOf.getValue(it)] ?: decoded(it) }, toldLater = toldLater).also { slots += it }
         },
         itemOf = { item -> MediaItem.Builder().setMediaId("${item.uid}").setMediaMetadata(MediaMetadata.Builder().setDurationMs(item.song.durationMs).build()).build() },
         rules = object : FadeRules {
