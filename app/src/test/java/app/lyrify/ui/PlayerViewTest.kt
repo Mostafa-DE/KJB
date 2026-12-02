@@ -1,0 +1,110 @@
+package app.lyrify.ui
+
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import app.lyrify.data.LedgerState
+import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerGraph
+import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueSource
+import app.lyrify.player.SourceKind
+import app.lyrify.settings.DockTab
+import coil3.annotation.ExperimentalCoilApi
+import coil3.compose.AsyncImagePainter
+import coil3.compose.AsyncImagePreviewHandler
+import coil3.compose.LocalAsyncImagePreviewHandler
+import coil3.memory.MemoryCache
+import coil3.request.ImageRequest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * The real player and full lyrics, as the area council on 4.4 (u2) asked of their smoothness: what each draws on Android 11,
+ * what waits for the disk, and what a first frame holds. Made-up names only.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+class PlayerViewTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val songs = listOf(TITLE, NEXT).map { SongRef("/storage/emulated/0/Music/Made up/$it") }
+
+    @Test
+    @Config(sdk = [30])
+    fun onAndroid11ThePlayersAndFullLyricsBackdropsAreASoftGradientNeverTheSmallCoverBlownUp() {
+        // Android 11 has no blur (Modifier.blur does nothing below 12): the 192 px cover would show sharp, 1.5 times the width.
+        assertEquals(listOf(0, 0), backdropsAsked())
+    }
+
+    @Test
+    fun fromAndroid12TheBackdropsAreTheCoverBlurred() {
+        assertEquals(listOf(1, 1), backdropsAsked())
+    }
+
+    /**
+     * How many covers the player's backdrop, then full lyrics' (with [songs] playing from the first), ask Coil for under
+     * the backdrop's own key ([backdropCoverKey]).
+     */
+    @OptIn(ExperimentalCoilApi::class)
+    private fun backdropsAsked(): List<Int> {
+        load()
+        val asked = mutableListOf<ImageRequest>()
+        var lyrics by mutableStateOf(false)
+        compose.setContent {
+            Shell {
+                CompositionLocalProvider(LocalInspectionMode provides true, LocalAsyncImagePreviewHandler provides AsyncImagePreviewHandler { _, request -> asked += request; AsyncImagePainter.State.Empty }) {
+                    if (lyrics) FullLyricsView() else Backdrop(songs[0].path, null)
+                }
+            }
+        }
+        fun count(): Int {
+            compose.waitForIdle()
+            return asked.filter { request -> songs.any { MemoryCache.Key(request.memoryCacheKey.orEmpty(), request.memoryCacheKeyExtras) == backdropCoverKey(SongArt(it.path)) } }.distinctBy { it.data }.size.also { asked.clear() }
+        }
+        val player = count()
+        lyrics = true
+        return listOf(player, count())
+    }
+
+    /** [songs] in the player, from the first: the queues are read off the main thread, and handed back through the main looper. */
+    private fun load() {
+        val core = PlayerGraph.core(compose.activity)
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            core.ready.value
+        }
+        compose.runOnUiThread { core.change { QueueBook().play(songs, 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book } }
+        assertTrue(PlayerGraph.connection(compose.activity).ui.value != null)
+    }
+
+    @Composable
+    private fun Shell(content: @Composable () -> Unit) {
+        val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+        val lyrics = LyricsUi(LedgerState(), PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalToasts provides remember { ToastState() }) {
+            LyrifyTheme(content = content)
+        }
+    }
+
+    private companion object {
+        const val TITLE = "Amber Lantern.mp3"
+        const val NEXT = "Birch Harbour.mp3"
+    }
+}

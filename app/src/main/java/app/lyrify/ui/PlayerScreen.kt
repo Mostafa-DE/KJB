@@ -25,6 +25,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.Crossfade
+import android.os.Build
 import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
@@ -1262,7 +1263,8 @@ internal class QueueDrag(private val scope: CoroutineScope) : DownDrag() {
  * or dark. It cross-fades from song to song (a song read ahead shows at once) and to a cover Covers & tags changed; it
  * is drawn from a small image (the blur hides it) kept apart from the cover's own sizes ([backdropRequest]), and only
  * once the player has finished growing out of the Now bar, so the transform never re-blurs on every frame. By the
- * library's [mediaStoreId] when it has one.
+ * library's [mediaStoreId] when it has one. Android 11 has no blur: there it is a soft gradient from the primary
+ * container, as Companion Now's ([CoverBackdrop]), never the small cover sharp at the screen's width (u2fix).
  */
 @Composable
 internal fun Backdrop(path: String, mediaStoreId: Long?) {
@@ -1275,8 +1277,8 @@ internal fun Backdrop(path: String, mediaStoreId: Long?) {
     // Keyed by the cover's version too: a cover Covers & tags changed cross-fades in, never the old glow from memory. A
     // song whose small cover is in memory (read ahead before a skip, PW3) shows at once, as the player's cover does.
     val art = backdropArt(path, mediaStoreId)
-    Crossfade(art, Modifier.fillMaxWidth().fillMaxHeight(BACKDROP_SHARE).graphicsLayer { alpha = shown }, animationSpec = if (context.imageLoader.memoryCache?.get(backdropCoverKey(art)) != null) snap() else tween(if (reduced) Motion.REDUCED_MS else Motion.OPEN_MS), label = "backdrop") { cover ->
-        val request = remember(cover, context) { backdropRequest(context, cover) }
+    val colors = MaterialTheme.colorScheme
+    Crossfade(art.takeIf { Build.VERSION.SDK_INT >= Build.VERSION_CODES.S }, Modifier.fillMaxWidth().fillMaxHeight(BACKDROP_SHARE).graphicsLayer { alpha = shown }, animationSpec = if (context.imageLoader.memoryCache?.get(backdropCoverKey(art)) != null) snap() else tween(if (reduced) Motion.REDUCED_MS else Motion.OPEN_MS), label = "backdrop") { cover ->
         Box(
             Modifier
                 .fillMaxSize()
@@ -1289,19 +1291,24 @@ internal fun Backdrop(path: String, mediaStoreId: Long?) {
                     drawRect(Brush.verticalGradient(0f to Color.Black, 0.4f to Color.Black, 0.7f to Color.Black.copy(alpha = 0.55f), 0.88f to Color.Black.copy(alpha = 0.15f), 1f to Color.Transparent), blendMode = BlendMode.DstIn)
                 },
         ) {
-            AsyncImage(
-                model = request,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = 1.5f
-                        scaleY = 1.5f
-                    }
-                    .blur(46.dp, BlurredEdgeTreatment.Unbounded)
-                    .alpha(0.7f),
-            )
+            if (cover != null) {
+                val request = remember(cover, context) { backdropRequest(context, cover) }
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = 1.5f
+                            scaleY = 1.5f
+                        }
+                        .blur(46.dp, BlurredEdgeTreatment.Unbounded)
+                        .alpha(0.7f),
+                )
+            } else {
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(colors.primaryContainer, colors.surface))))
+            }
         }
     }
 }
