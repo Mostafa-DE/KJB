@@ -930,13 +930,14 @@ class CoversTags(
         val before = songs().orEmpty().associateBy { it.path }
         val changed = known.mapNotNull { change -> before[change.song.path]?.let { it to it.written(change.fields, parts) } }
         val progress = Progress(song = { done -> _state.update { it.copy(applying = Applying(done, jobs.size)) } }, stop = { stopAsked })
-        return when (val result = write(jobs, changed, EditKind.COVERS_TAGS, match.release.title, progress)) {
-            BatchResult.SessionsUnknown -> Applied.NoAccess
-            BatchResult.NotEnoughSpace -> Applied.NotEnoughSpace
-            // Undo's list can't be read: nothing was written.
-            BatchResult.HistoryUnreadable -> Applied.CoverFailed
-            is BatchResult.Done -> settled(waiting, match.release, changes, parts, result, unknown.map { SongProblem(it.song.path, SongOutcome.COULD_NOT_CHANGE) })
+        val result = when (val batch = write(jobs, changed, EditKind.COVERS_TAGS, match.release.title, progress)) {
+            BatchResult.SessionsUnknown -> return Applied.NoAccess
+            BatchResult.NotEnoughSpace -> return Applied.NotEnoughSpace
+            // Undo's list can't be read: nothing was written, each song left as it was.
+            BatchResult.HistoryUnreadable -> BatchResult.Done(jobs.map { SongResult(it.song, SongOutcome.COULD_NOT_CHANGE) }, null)
+            is BatchResult.Done -> batch
         }
+        return settled(waiting, match.release, changes, parts, result, unknown.map { SongProblem(it.song.path, SongOutcome.COULD_NOT_CHANGE) })
     }
 
     /** [release]'s cover to write, as [fetching], so Cancel stops it; null once Cancel did. */
