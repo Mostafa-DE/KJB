@@ -2565,6 +2565,13 @@ class Camp(
                 if (v.phase != CampPhase.HOSTING || v.state?.ended == true) return
                 val serverNow = serverNow() ?: return
                 val base = v.state ?: return
+                // A read of the host's player that another move of its own overtook while its songs were hashed (GPT P1):
+                // never stamped nor sent; that move's own change goes right after it.
+                if (now != null && player?.waitingMove() != now.move) {
+                    again = true
+                    moved = true
+                    return
+                }
                 // A change of the host's while its player loads the song (cs1 item 4): it goes once the music moves, from
                 // there, or as it is after [STALL_MS]; meanwhile the members play on from the last state. Its own move waiting
                 // for its start goes at once: the start leaves every player the time to load (ss1).
