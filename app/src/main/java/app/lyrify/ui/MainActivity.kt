@@ -300,7 +300,6 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
     // The lyrics screens, counts and the AI's never list a book's part (books/).
     val state = remember(stored, library) { ledgerWithoutBooks(stored, (library as? LibraryState.Ready)?.library) }
     val track by NowPlaying.track.collectAsStateWithLifecycle()
-    val sweep by NowPlaying.sweep.collectAsStateWithLifecycle()
     val connected by NowPlaying.connected.collectAsStateWithLifecycle()
     // The AI add-on and its models, bound while KJB shows (on a phone the AI runs on only).
     val addon by remember(context) { if (NpuChips.supported() != null) Addon.views(context) else flowOf(null) }.collectAsStateWithLifecycle(initialValue = null)
@@ -355,7 +354,6 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
                 onSettings = { change -> scope.launch { if (!store.update(change)) toasts.say(resources, R.string.settings_not_saved) } },
                 ledger = state,
                 track = track,
-                sweep = sweep,
                 connected = connected,
                 ai = AiState(
                     chip = remember { NpuChips.device() },

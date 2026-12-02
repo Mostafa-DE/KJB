@@ -71,10 +71,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
 import app.lyrify.media.CurrentTrack
+import app.lyrify.media.NowPlaying
 import app.lyrify.media.PlayingStatus
 import app.lyrify.media.SweepProgress
 import app.lyrify.media.playingStatus
@@ -131,7 +133,6 @@ fun nowCover(track: CurrentTrack?): Any? = track?.art ?: track?.paths?.firstOrNu
 fun CompanionNowScreen(
     ledger: LedgerState,
     track: CurrentTrack?,
-    sweep: SweepProgress?,
     connected: Boolean,
     timing: PlainTiming,
     checks: Int,
@@ -143,6 +144,8 @@ fun CompanionNowScreen(
     onOpenAi: () -> Unit,
     onClose: () -> Unit,
 ) {
+    // The queue sweep read here, not in the shell: its progress changes once per song it looks up.
+    val sweep by NowPlaying.sweep.collectAsStateWithLifecycle()
     val retrying = sweep?.retrying == true
     val failed = ledger.counts()[LyricsStatus.ERROR] ?: 0
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }

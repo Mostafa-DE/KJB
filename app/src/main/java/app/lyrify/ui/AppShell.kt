@@ -48,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -81,7 +82,6 @@ import app.lyrify.huddle.HuddleGraph
 import app.lyrify.lyrics.Removal
 import app.lyrify.media.CurrentTrack
 import app.lyrify.media.NowPlaying
-import app.lyrify.media.SweepProgress
 import app.lyrify.player.PlayerExtras
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
@@ -139,7 +139,6 @@ fun AppShell(
     onSettings: ((Settings) -> Settings) -> Unit,
     ledger: LedgerState,
     track: CurrentTrack?,
-    sweep: SweepProgress?,
     connected: Boolean,
     ai: AiState,
     aiActions: AiActions,
@@ -184,12 +183,16 @@ fun AppShell(
     val counts = remember(ledger) { ledger.counts() }
     val checks = remember(ledger) { checkList(ledger).size }
     val removal = rememberRemoval(ledger, track?.player, onRemove, toasts)
+    // The queue sweep's progress changes once per song it looks up: the shell reads only whether it retries (Companion
+    // Now reads the rest), so a step redraws nothing here (area council u1).
+    val sweep = NowPlaying.sweep.collectAsStateWithLifecycle()
+    val retrying by remember { derivedStateOf { sweep.value?.retrying == true } }
     val lyrics = LyricsUi(
         ledger = ledger,
         timing = timing,
         removal = removal,
         connected = connected,
-        retrying = sweep?.retrying == true,
+        retrying = retrying,
         onRetryFailed = onRetryFailed,
         notWatching = grants.access.notifications && !connected,
         onOpenNotificationAccess = grants.onOpenNotificationAccess,
@@ -364,7 +367,6 @@ fun AppShell(
                     FullScreen.CompanionNow -> CompanionNowScreen(
                         ledger = ledger,
                         track = track,
-                        sweep = sweep,
                         connected = connected,
                         timing = timing,
                         checks = checks,
