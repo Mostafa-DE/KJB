@@ -644,6 +644,9 @@ class CampPartTest {
         /** Each tick of [follow] the player was heard under full gain (a fade, a dip, a ramp): when (virtual ms) and the gain. */
         val quiet = mutableListOf<Pair<Long, Float>>()
 
+        /** Each tick of [follow] the player was heard: when (virtual ms) and its player's own volume (fx6 item 3). */
+        val volumes = mutableListOf<Pair<Long, Float>>()
+
         /**
          * The loop for [ms] as the service turns it: at each turn's wake, or at once when the player moved; each tick the
          * player is heard off its [view]'s timeline counts in [heardOffMs].
@@ -657,6 +660,7 @@ class CampPartTest {
                     run(TICK_MS)
                     val heard = engine.isPlaying && engine.campGain > 0f && song >= 0
                     if (heard) this.heard += clock() to song
+                    if (heard) volumes += clock() to slots.last { !it.released }.volume
                     if (heard && engine.campGain < 1f) quiet += clock() to engine.campGain
                     if (heard && view.state?.let { abs(positionMs - lateMs - timelineIn(song, it)) > SEEK_OVER_MS } == true) heardOffMs += TICK_MS
                 }
@@ -1173,6 +1177,23 @@ class CampPartTest {
         loop.engine.seek(loop.engine.index + 1, 0)
         loop.follow(host, 1_050)
         assertTrue(loop.engine.campHolding)
+    @Test
+    fun `a song of another queue tapped on the host plays at full volume from its start, as on its members, no fade in left from the tap (fx6 item 3)`() = runTest {
+        // Council round 4 (GPT P2, Fable): the tap's change by hand fades the song tapped in on its own player; held, that
+        // fade stood still, so it ran at the start and the host came in over 300 ms while its members started at full gain.
+        val loop = Loop(this)
+        loop.engine.handFadeMs = 300
+        val host = loop.hosting()
+        val start = loop.clock() + 1_200
+        loop.startOf = { Loop.SERVER + start }
+        loop.core.switch { it.play(listOf(loop.songs[2].ref, loop.songs[3].ref), 0, ALBUM, loop.clock()) }
+        runCurrent()
+        loop.volumes.clear()
+        loop.follow(host, 3_000)
+        val first = loop.volumes.filter { it.first >= start - 150 }.take(5)
+        assertTrue("song 2 at full volume from its first notes: $first", first.isNotEmpty() && first.all { it.second == 1f })
+    }
+
         assertEquals("awake while held", true, loop.awake.lastOrNull())
         loop.follow(host, 1_000)
         assertFalse(loop.engine.campHolding)

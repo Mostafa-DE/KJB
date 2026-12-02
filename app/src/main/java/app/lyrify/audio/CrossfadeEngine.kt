@@ -478,8 +478,9 @@ class CrossfadeEngine(
     /**
      * A live Camp's start held (ss1, player/CampPart.kt): the player waits for it paused, silent, as its move is put on, yet
      * reads as playing to the session, so no "Paused" flashes for the second it waits. A Pause ends the hold (a real one
-     * then); a Play while it holds changes nothing: it plays at its start, as [campHold] false says. Crossfade is off in a
-     * live Camp: with it on, nothing is held.
+     * then); a Play while it holds changes nothing: it plays at its start, as [campHold] false says, its song alone at full
+     * gain from its first note, as on every member: a fade by hand from the move's tap, stood still while held, is over
+     * (council round 4, GPT P2 and Fable, fx6 item 3). Crossfade is off in a live Camp: with it on, nothing is held.
      */
     var campHolding: Boolean = false
         private set
@@ -487,6 +488,7 @@ class CrossfadeEngine(
     fun campHold(hold: Boolean) {
         if (on || hold == campHolding) return
         campHolding = hold
+        if (!hold && fading) finishFade()
         active.setPlayWhenReady(!hold)
     }
 
