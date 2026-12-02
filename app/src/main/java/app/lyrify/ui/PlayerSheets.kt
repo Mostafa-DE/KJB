@@ -385,9 +385,9 @@ private fun SleepSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
 /** What is left: the time, the songs to go (this one too), or the time to the end of the last song. */
 @Composable
 private fun SleepReadout(timer: SleepTimer, ui: PlayerUi) {
-    val clock = rememberClockState(true, everyMs = 500)
+    val now = rememberClockState(true, everyMs = 500)
     // To the second, as [clock] shows it: the readout recomposes once a second, never on the half-second ticks (u2fix).
-    val left by remember(timer, ui) { derivedStateOf { sleepLeftMs(timer, clock.value, ui.positionAt(clock.value), ui.durationMs, ui.speed)?.let { it / 1_000 * 1_000 } } }
+    val left by remember(timer, ui) { derivedStateOf { sleepLeftMs(timer, now.value, ui.positionAt(now.value), ui.durationMs, ui.speed)?.let { it / 1_000 * 1_000 } } }
     val (value, words) = when {
         timer is SleepTimer.BySongs && timer.left > 1 -> timer.left.toString() to stringResource(R.string.sleep_songs_left)
         timer is SleepTimer.BySongs -> clock(left ?: 0) to stringResource(R.string.sleep_song_left)

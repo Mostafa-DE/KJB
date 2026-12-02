@@ -104,8 +104,8 @@ private data class SleepWords(val text: String, val spoken: String)
 /** What a running [timer] says now, read again every half second; the chip recomposes only as what it says changes (u2fix). */
 @Composable
 private fun sleepWords(ui: PlayerUi, timer: SleepTimer): SleepWords {
-    val clock = rememberClockState(true, everyMs = 500)
-    val shown = remember(timer, ui) { derivedStateOf { sleepShown(timer, sleepLeftMs(timer, clock.value, ui.positionAt(clock.value), ui.durationMs, ui.speed), ui.playing) } }.value
+    val now = rememberClockState(true, everyMs = 500)
+    val shown = remember(timer, ui) { derivedStateOf { sleepShown(timer, sleepLeftMs(timer, now.value, ui.positionAt(now.value), ui.durationMs, ui.speed), ui.playing) } }.value
     val text = when (shown) {
         is SleepShown.Minutes -> stringResource(R.string.sleep_minutes_chip, shown.minutes)
         is SleepShown.Clock -> clock(shown.ms)

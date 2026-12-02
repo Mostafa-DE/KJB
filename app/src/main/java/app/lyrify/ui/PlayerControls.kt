@@ -89,12 +89,12 @@ import kotlinx.coroutines.launch
  */
 @Composable
 internal fun ProgressBar(ui: PlayerUi, onSeek: (Long) -> Unit, marks: @Composable () -> Unit = {}) {
-    val clock = rememberClockState(ui.playing, everyMs = 500)
-    val position by remember(ui) { derivedStateOf { ui.positionAt(clock.value) / 1_000 * 1_000 } }
+    val now = rememberClockState(ui.playing, everyMs = 500)
+    val position by remember(ui) { derivedStateOf { ui.positionAt(now.value) / 1_000 * 1_000 } }
     val duration = ui.durationMs
     var dragging by remember { mutableStateOf<Float?>(null) }
     val share = dragging ?: ringShare(position, duration)
-    val drawn = { dragging ?: ringShare(ui.positionAt(clock.value), duration) }
+    val drawn = { dragging ?: ringShare(ui.positionAt(now.value), duration) }
     val highlight = LocalBrandColors.current.highlight
     val label = stringResource(R.string.player_position)
     val state = "${clock(position)} / ${clock(duration)}"
