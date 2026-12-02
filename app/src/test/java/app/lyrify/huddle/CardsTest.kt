@@ -920,6 +920,13 @@ class CardsTest {
     }
 
     @Test
+    fun `the invite back to an old host names the new host's seq, and an invite without one reads as before (fx3 item 9)`() {
+        val invite = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.INVITE, song = lantern, startedAt = 5, seq = 42)
+        assertEquals(invite, Messages.decode(Messages.encode(invite)))
+        assertNull((Messages.decode(Messages.encode(invite.copy(seq = null))) as Message.CampSignal).seq)
+    }
+
+    @Test
     fun `a member who controls says so in the Camp's state, which a KJB 4_2 reads as the member it was (cm1)`() {
         val members = listOf(CampMember("Juniper", CampMemberState.LISTENING, controls = true), CampMember("Rook", CampMemberState.LISTENING))
         assertEquals(members, (Messages.decode(Messages.encode(camp.copy(members = members))) as Message.CampState).members)

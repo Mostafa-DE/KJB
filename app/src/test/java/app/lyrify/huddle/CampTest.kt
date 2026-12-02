@@ -2824,6 +2824,45 @@ class CampTest {
     }
 
     @Test
+    fun `a live host whose states stopped reaching one member keeps its Camp when that member takes it over, and the member listens again, one host (fx3 item 9)`() = runTest {
+        // Lead, council round 3: the member's invite back demoted a host that was alive all along, while the member stepped
+        // back on its newer state, and no one hosted.
+        val net = camped()
+        val wren = net["wren"]
+        val kit = net["kit"]
+        wren.link.failStates["f-kit"] = 1_000
+        advanceTimeBy(Camp.HAND_OVER_MS + 2_000)
+        runCurrent()
+        assertEquals("kit took over", CampPhase.HOSTING, kit.view.phase)
+        assertEquals("kit's invite reached wren", 1, net.signals(CampSignalType.INVITE, to = "wren").size)
+        assertEquals("wren keeps its Camp", CampPhase.HOSTING, wren.view.phase)
+        wren.link.failStates.clear()
+        advanceTimeBy(Camp.HEARTBEAT_MS + 1_000)
+        runCurrent()
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertEquals("f-wren", kit.view.hostId)
+        assertEquals("f-wren", net["auk"].view.hostId)
+        assertEquals("one host", 1, net.phones.values.count { it.view.phase == CampPhase.HOSTING })
+    }
+
+    @Test
+    fun `a host behind the member that took its Camp over (asleep, its states stopped) is invited back as a member, one host (fx3 item 9)`() = runTest {
+        val net = camped()
+        val wren = net["wren"]
+        val kit = net["kit"]
+        val seq = wren.view.state!!.seq
+        // The member's invite back, newer than anything the host sent: the Camp went on without it.
+        val invite = Message.CampSignal("i1", 1, camp(net), CampSignalType.INVITE, song = lantern, startedAt = 5, seq = seq + 1)
+        wren.camp.received(friendOf("kit"), invite.copy(seq = seq))
+        runCurrent()
+        assertEquals("an invite not newer than the host's own state: no demotion", CampPhase.HOSTING, wren.view.phase)
+        wren.camp.received(friendOf("kit"), invite)
+        runCurrent()
+        assertEquals(CampPhase.INVITED, wren.view.phase)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+    }
+
+    @Test
     fun `a member that took the Camp over while away on a Pause of its own steps back stepped out, and Play brings it in (fx3 item 6, Grok review)`() = runTest {
         val net = camped()
         net["wren"].link.online = false
