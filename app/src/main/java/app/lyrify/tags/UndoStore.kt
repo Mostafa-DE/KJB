@@ -251,7 +251,7 @@ class UndoStore(
      * entry needs any more are deleted. Nothing is pruned while the stored file can't be read whole.
      */
     @Synchronized
-    fun prune(now: Long, keep: Long? = null) {
+    fun prune(now: Long, keep: Long? = null, held: Set<String> = emptySet()) {
         val memory = wholeOrNull() ?: return
         val fresh = memory.snapshots.filter { now - it.at <= keepMs || it.entryId == keep }.toMutableList()
         val byAge = fresh.map { it.entryId }.distinct().filter { it != keep }.sorted().toMutableList()

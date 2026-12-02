@@ -958,6 +958,27 @@ class WriterReviewTest {
         }
     }
 
+    @Test
+    fun `a full-copy Undo whose write and put-back failed is still put back after a later batch prunes old copies`() {
+        val song = rig.song("Paper Lantern", 41, fields)
+        val entry = checkNotNull((runBlocking { rig.writer.write(listOf(WriteJob(song, edit)), EditKind.SONG, "Paper Lantern") } as BatchResult.Done).entryId)
+        val written = rig.bytes(song)
+        val snapshot = rig.undo.memory().snapshots.single()
+        rig.songs.plans += WritePlan.FailAfter(3_000)
+        rig.songs.plans += WritePlan.FailAfter(0)
+        val undone = runBlocking { rig.writer.undo(entry) } as BatchResult.Done
+        assertEquals(SongOutcome.RECOVERY_PENDING, undone.songs.single().outcome)
+
+        // Thirty days on, another song's edit prunes Undo's old full copies: the torn song's source stays.
+        rig.now += UndoStore.KEEP_MS + 1
+        assertEquals(SongOutcome.WRITTEN, write(rig.song("Tin Roof", 42, fields)))
+        assertTrue(File(rig.dirs.backups, snapshot.file).isFile)
+
+        rig.restart()
+        assertEquals(Recovered(settled = 1, restored = 1), runBlocking { rig.recovery().recover() })
+        assertArrayEquals(written, rig.bytes(song))
+    }
+
     // Seventh review: an error stays an error down to the stat and the listing
 
     /** The open intent's file. */
