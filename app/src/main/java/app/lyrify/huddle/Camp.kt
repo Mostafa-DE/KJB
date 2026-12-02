@@ -299,6 +299,13 @@ class CampFollower(private val ticks: () -> Long) {
     private val arrivingAs = HashMap<String, String>()
 
     /**
+     * The Camp's song (by hash) the player was on at the last step, its copy or the same audio as it arrived; null on other
+     * music, or none: a handed-over host's player names its length to the timeline ([Camp.decoded], cs2 item 1).
+     */
+    var onSong: String? = null
+        private set
+
+    /**
      * The player plays after a seek or a start: its time to play moves its kind's lead, a song still arriving's up to
      * [ARRIVING_LEAD_MAX_MS]; a song here that took over [STALL_MS] stalled, which is no seek's time.
      */
@@ -328,6 +335,7 @@ class CampFollower(private val ticks: () -> Long) {
         pending: (String) -> Boolean = { false },
         fill: (CardSong, Long) -> SongRef?,
     ): CampStep {
+        onSong = null
         val place = campPlace(state, serverNow) ?: return CampStep(playing = false)
         // A slip read before a pause, a stall or a song's end is no read of the music playing after it.
         if (!state.playing || !at.playing) slipAt = null
@@ -350,6 +358,7 @@ class CampFollower(private val ticks: () -> Long) {
         copy?.path?.takeIf { it.startsWith(ARRIVING) }?.let { arrivingAs[place.hash] = it }
         // On the Camp's song: its copy, or the same audio as it arrived.
         val onIt = copy != null && at.path != null && (at.path == copy.path || at.path == arrivingAs[place.hash])
+        onSong = place.hash.takeIf { onIt }
         lastPath = if (onIt) at.path else copy?.path
         val left = place.song.durationMs - place.positionMs
         val now = nowMs()
@@ -913,6 +922,9 @@ class Camp(
     private val mine = HashMap<String, SongRef>()
     private val adds = ArrayList<Addition>()
 
+    /** Members' ADDs that came while this host's library was not read yet, in their order: each goes in once it is ([added]). */
+    private val unreadAdds = ArrayList<UnreadAdd>()
+
     /**
      * A member's songs added, in their order, none of its host's states has had yet (waiting on their file, or on one
      * before them): they go again to a new host, which the old one's wait never reaches (cf2).
@@ -943,6 +955,9 @@ class Camp(
      * equal to another (the same song may be added twice).
      */
     private class Addition(val song: CampSong, val name: String, val at: Long, val after: Addition?, val copy: SongRef?)
+
+    /** A member's ADD that came while this host's library was not read yet ([unreadAdds]): who sent it, its songs, their name. */
+    private class UnreadAdd(val friend: Friend, val songs: List<CampSong>, val name: String)
 
     /**
      * A host's member: [state] as they told it; [heardAt] when (ms) the host last heard from them, once a HERE came (null:
@@ -1538,6 +1553,19 @@ class Camp(
     }
 
     /**
+     * A handed-over host's player, on its timeline's song of [hash], decoded it [durationMs] long: the timeline names it so
+     * from now, not as a library said, and each next song as it comes on, so every phone, 4.2's too, moves on where this
+     * host's player does (cs2 item 1; a host on its own queue names it in its [CampNow.song], cs1 item 4).
+     */
+    suspend fun decoded(hash: String, durationMs: Long) {
+        val v = _view.value
+        val place = v.state?.takeIf { v.phase == CampPhase.HOSTING && !v.ownQueue }?.let { state -> serverNow()?.let { campPlace(state, it) } }
+        if (place == null || place.hash != hash || place.song.durationMs == durationMs) return
+        // A place past the new end is the song's end: the next song from its start, not that far in (Grok review).
+        timeline { state -> if (state.hash == hash) state.copy(song = state.song?.copy(durationMs = durationMs), positionMs = minOf(state.positionMs, durationMs)) else state }
+    }
+
+    /**
      * The host's player moved (another song, a seek, the queue changed), or ([player] false) only its members, its rules,
      * or whether it plays: its state goes within [COALESCE_MS]; a change while one is on its way (its player still read)
      * goes in another right after it.
@@ -1909,13 +1937,28 @@ class Camp(
      * one the host lacks is asked of the member first, and the songs after it wait for it ([placeAdds]), so they go in as
      * the member chose them.
      */
-    private suspend fun added(friend: Friend, songs: List<CampSong>, name: String) {
+    private suspend fun added(friend: Friend, songs: List<CampSong>, name: String, held: UnreadAdd? = null): Boolean {
         val now = nowMs()
-        val copies = songs.map { song -> player?.copy(song.song, song.hash)?.same ?: files.playable(song.hash) }
+        val player = player
+        val found = songs.map { song -> player?.copy(song.song, song.hash) }
+        val copies = songs.indices.map { at -> found[at]?.same ?: files.playable(songs[at].hash) }
         val waiting = songs.indices.fold(emptyList<Addition>()) { made, at -> made + Addition(songs[at], name, now, made.lastOrNull(), copies[at]) }
-        lock.withLock { adds += waiting }
+        // This host's library not read yet (cs2 item 2): no answer, found or not, so no NEED for a song it may have. The ADD
+        // waits whole, after any held before it, and goes in once the library is read, looked at again each second
+        // ([tick]), as [resolve] does. A held one ([held], the first of them) stays first till it goes in, so one that comes
+        // meanwhile waits behind it; one let go meanwhile (a new Camp) goes nowhere (Grok review).
+        val goes = lock.withLock {
+            when {
+                player != null && found.any { it == null } -> false.also { if (held == null) unreadAdds += UnreadAdd(friend, songs, name) }
+                held != null -> unreadAdds.remove(held)
+                unreadAdds.isNotEmpty() -> false.also { unreadAdds += UnreadAdd(friend, songs, name) }
+                else -> true
+            }.also { if (it) adds += waiting }
+        }
+        if (!goes) return false
         waiting.filter { it.copy == null }.map { it.song.hash }.distinct().forEach { hash -> link.post(friend.id) { id, at -> Message.CampSignal(id, at, _view.value.campId, CampSignalType.NEED, hash = hash) } }
         placeAdds()
+        return true
     }
 
     /**
@@ -2240,6 +2283,11 @@ class Camp(
         // player waiting for its song's data sends the timeline), lists the members as they are now.
         if ((beat || members) && !empty) sendState()
         if (take) takeOver()
+        // Members' ADDs held for this host's library (cs2 item 2), the first first, in the order they came.
+        while (_view.value.phase == CampPhase.HOSTING) {
+            val held = lock.withLock { unreadAdds.firstOrNull() } ?: break
+            if (!added(held.friend, held.songs, held.name, held)) break
+        }
         placeAdds()
         // A Camp song not looked for yet (the library read late, the timeline gone on past the songs a state named).
         resolve()
@@ -2338,6 +2386,7 @@ class Camp(
         sentFiles.clear()
         mine.clear()
         adds.clear()
+        unreadAdds.clear()
         unplaced.clear()
         additions.clear()
         riding = emptyList()
