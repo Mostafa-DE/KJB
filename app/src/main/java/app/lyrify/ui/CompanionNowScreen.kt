@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -78,6 +79,8 @@ import app.lyrify.media.PlayingStatus
 import app.lyrify.media.SweepProgress
 import app.lyrify.media.playingStatus
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** The Now tab's status pill: "does this song have lyrics?" */
 sealed interface NowPill {
@@ -341,20 +344,26 @@ private fun PlayerChip(track: CurrentTrack?) {
     }
 }
 
-/** The player's app icon at [size]; null when the phone does not show KJB that app. */
+/**
+ * The player's app icon at [size], drawn off the main thread (area council u1); null when the phone does not show KJB
+ * that app, and until the first is drawn. Another app's icon takes the place of the last one once it is drawn.
+ */
 @Composable
 fun rememberAppIcon(packageName: String?, size: Dp = 16.dp): ImageBitmap? {
     val context = LocalContext.current
     val px = with(LocalDensity.current) { size.roundToPx() }
-    return remember(packageName, px) {
-        packageName?.let {
-            try {
-                context.packageManager.getApplicationIcon(it).toBitmap(px, px).asImageBitmap()
-            } catch (e: PackageManager.NameNotFoundException) {
-                null
+    val icon by produceState<ImageBitmap?>(null, packageName, px) {
+        value = packageName?.let {
+            withContext(Dispatchers.IO) {
+                try {
+                    context.packageManager.getApplicationIcon(it).toBitmap(px, px).asImageBitmap()
+                } catch (e: PackageManager.NameNotFoundException) {
+                    null
+                }
             }
         }
     }
+    return icon
 }
 
 /** The queue as a sung line and "34/120"; paused shows a pause icon, "Paused" and a grey bar. */
