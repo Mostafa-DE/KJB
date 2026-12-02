@@ -389,7 +389,7 @@ internal fun CampTogether(camp: CampCard, settings: Settings, onSong: (SongRef) 
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                 Text(stringResource(R.string.insights_listened_together).uppercase(), style = CardKicker.copy(fontSize = 11.5.sp), color = colors.onSurfaceVariant)
                 val unit = SpanStyle(fontSize = 18.sp, fontWeight = FontWeight(650), color = colors.onSurfaceVariant)
-                Counted(camp.togetherMs, display(44, 46, -0.03, weight = 700), colors.onSurface) { if (it in 1 until ROUNDS_TO_NOTHING_MS) AnnotatedString(heardText(it)) else bigTime(it, unit) }
+                Counted(camp.togetherMs, display(44, 46, -0.03, weight = 700), colors.onSurface) { if (camp.togetherMs in 1 until ROUNDS_TO_NOTHING_MS) AnnotatedString(heardText(camp.togetherMs)) else bigTime(it, unit) }
                 val camps = camp.hosted + camp.joined
                 val alone = camp.friends.singleOrNull()?.item?.name
                 Text(

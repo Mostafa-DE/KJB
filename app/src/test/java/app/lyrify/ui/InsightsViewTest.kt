@@ -418,7 +418,12 @@ class InsightsViewTest {
             // The head, and the hero as You and your friends' with the ember disc and its gold fire; under half a minute never "0 min".
             "CardHead(stringResource(R.string.insights_camp_title), R.drawable.ic_local_fire_department, stringResource(R.string.insights_camp_line))",
             "Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = HuddleGold, modifier = Modifier.size(32.dp))",
-            "Counted(camp.togetherMs, display(44, 46, -0.03, weight = 700), colors.onSurface) { if (it in 1 until ROUNDS_TO_NOTHING_MS) AnnotatedString(heardText(it)) else bigTime(it, unit) }",
+            // The words follow the total, not the count up: a total over half a minute never reads "<1 min" on its way up.
+            "Counted(camp.togetherMs, display(44, 46, -0.03, weight = 700), colors.onSurface) { if (camp.togetherMs in 1 until ROUNDS_TO_NOTHING_MS) AnnotatedString(heardText(camp.togetherMs)) else bigTime(it, unit) }",
+            // The line under it counts Camps: with one friend by name, with more by how many, with nobody without.
+            "alone != null -> boldIn(pluralStringResource(R.plurals.insights_in_camps_with_friend, camps, formatCount(camps), alone), alone)",
+            "camp.withFriends > 1 -> AnnotatedString(pluralStringResource(R.plurals.insights_in_camps_with_friends, camps, formatCount(camps), formatCount(camp.withFriends)))",
+            "else -> AnnotatedString(pluralStringResource(R.plurals.insights_in_camps, camps, formatCount(camps)))",
             // The Camps, a 0 kept, in their single forms too (SmallFigure merges its number and label).
             "pluralStringResource(R.plurals.insights_camps_hosted, camp.hosted)",
             "pluralStringResource(R.plurals.insights_camps_joined, camp.joined)",

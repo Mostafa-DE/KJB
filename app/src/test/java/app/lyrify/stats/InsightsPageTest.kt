@@ -1006,6 +1006,30 @@ class InsightsPageTest {
     }
 
     @Test
+    fun `a song a Camp kept a little longer than the library's file is still the library's song, and still never named when left out`() {
+        // Another phone's copy, 5 s longer: too far for friendSong's 2 s, so that keep alone matches nothing. It comes first.
+        val longer = KeptCampSong("x1", nov(3), "h-longer", CardSong(harbour.title, harbour.artist, harbour.album, harbour.durationMs + 5_000))
+        val sources = PageSources(camps = CampHistory(visits = listOf(visit("x1", nov(3), hosted = true, HOUR), visit("x2", nov(4), hosted = false, HOUR)), songs = listOf(longer, inCamp(harbour, nov(4), "x2"))))
+
+        val card = shown(page(emptyList(), sources = sources).cards.camp)
+        assertEquals(listOf(CampPlayed(inCamp(harbour, 0).song, 2, 2 * harbour.durationMs + 5_000, harbour)), card.songs)
+
+        val left = runBlocking { stats(emptyList(), emptyList(), library, sources = sources, leftOut = listOf(harbour.ref)).page(ListeningPeriod.MONTH, now, ammanCalendar) }
+        assertEquals(emptyList<CampPlayed>(), shown(left.cards.camp).songs)
+    }
+
+    @Test
+    fun `a Camp's songs play in their order whatever order they were kept in, the last until the Camp's last look while it goes on, one with no length uncapped`() {
+        val going = CampVisit("y1", nov(5), hosted = true, endedAt = null, lastSeen = nov(5) + 2 * MINUTE, togetherMs = 0, friends = emptyMap())
+        val songs = listOf(inCamp(copper, nov(5) + MINUTE, "y1"), inCamp(north, nov(5), "y1"), KeptCampSong("y2", nov(6), "h-loose", CardSong("Loose Thread", "Made-up Wren", null, 0)))
+        val sources = PageSources(camps = CampHistory(visits = listOf(going, visit("y2", nov(6), hosted = false, 10 * MINUTE)), songs = songs))
+
+        val card = shown(page(emptyList(), sources = sources).cards.camp)
+
+        assertEquals(mapOf(north.title to MINUTE, copper.title to MINUTE, "Loose Thread" to 10 * MINUTE), card.songs.associate { it.song.title to it.heardMs })
+    }
+
+    @Test
     fun `camp does not show without a Camp in the period`() {
         val sources = PageSources(friends = listOf(wren), camps = camps.copy(visits = camps.visits.take(1)))
 

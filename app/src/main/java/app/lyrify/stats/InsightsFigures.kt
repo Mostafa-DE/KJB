@@ -354,8 +354,15 @@ internal class PageWork(
                 .sortedWith(compareByDescending<WordCount> { it.times }.thenBy { Messages.CAMP_REACTIONS.indexOf(it.word).takeIf { at -> at >= 0 } ?: Int.MAX_VALUE })
                 .take(CAMP_EMOJIS_SHOWN),
             received = reactions.size - sent.size,
-            songs = leftIn(played, data.leftOut, library) { it.inLibrary?.ref }.groupBy { nameKey(it.song.title, it.song.artist) }.values
-                .map { plays -> plays.first().copy(plays = plays.size, heardMs = plays.sumOf { it.heardMs }) }
+            // One row a song, the library's own when any keep of it matched one (a phone's copy can differ by a few
+            // seconds), so a song left out of Insights is left out by every keep of it.
+            songs = leftIn(
+                played.groupBy { nameKey(it.song.title, it.song.artist) }.values.map { plays ->
+                    (plays.firstOrNull { it.inLibrary != null } ?: plays.first()).copy(plays = plays.size, heardMs = plays.sumOf { it.heardMs })
+                },
+                data.leftOut,
+                library,
+            ) { it.inLibrary?.ref }
                 .sortedWith(compareByDescending<CampPlayed> { it.plays }.thenBy { it.song.title })
                 .take(CAMP_SONGS_SHOWN),
         )
