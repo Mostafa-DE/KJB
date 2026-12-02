@@ -818,9 +818,10 @@ class TimelineTest {
         val other = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0, allowed = false).tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0)
         assertEquals(listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), other.outcomes)
         assertEquals(Place(2, 2, 0, 5_550), other.pending)
-        val chained = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0, allowed = false).tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0, a = 1)
+        // Chained on it after a walk, Wren's Next goes on from what Wren shows (Birch), not from the refused tap's Alder.
+        val chained = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0, allowed = false).rebased(20_000).tap(CampAction.NEXT, 20_000, WREN, c = Start(2, 2), o = 0, a = 1)
         assertEquals(listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), chained.outcomes)
-        assertEquals(Place(2, 2, 0, 5_550), chained.pending)
+        assertEquals(Place(3, 3, 0, 20_450), chained.pending)
         val held = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0, allowed = false)
         val read = held.does(Command.Hashed(2, "h-2"), 6_000)
         assertEquals(listOf(Outcome.APPLIED, Outcome.NOT_ALLOWED), read.outcomes)

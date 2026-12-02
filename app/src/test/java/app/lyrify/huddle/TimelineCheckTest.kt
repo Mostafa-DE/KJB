@@ -213,17 +213,17 @@ class TimelineCheckTest {
         val record = tl.taps.lastOrNull { it.by == by } ?: broken("P7", "${say(by)} left no answer: a tap silently lost")
         if (record.outcome != expected.outcome) broken(promiseOf(expected.outcome!!), "${say(by)} was ${record.outcome}, the trace says ${expected.outcome}")
         val moved = expected.outcome == Outcome.HELD || expected.outcome == Outcome.APPLIED
-        // A no-op or a drop changes nothing in the room: no place moves, nothing pauses, no send at any time says otherwise (P7, 18.11).
-        if (!moved && (timeline.rebased(now).let { listOf(it.mode, it.current, it.pending, it.held) } != tl.rebased(now).let { listOf(it.mode, it.current, it.pending, it.held) } ||
+        // A no-op or a drop changes nothing in the room: no place moves, nothing pauses, no song or start number changes, no send at any time says otherwise (P7, 18.11).
+        if (!moved && (timeline.rebased(now).let { listOf(it.mode, it.current, it.pending, it.held, it.entries, it.starts) } != tl.rebased(now).let { listOf(it.mode, it.current, it.pending, it.held, it.entries, it.starts) } ||
                 listOf(now, now + 450, now + 20_000, now + 60_000).any { timeline.at(it, TEMPLATE).copy(k = emptyMap()) != tl.at(it, TEMPLATE).copy(k = emptyMap()) })
         ) {
             broken(promiseOf(expected.outcome), "${say(by)} was ${record.outcome} yet moved the room")
         }
-        if (moved && expected.move && record.target?.entryId != expected.target?.entryId) {
-            broken("P2", "${say(by)} moved the room to ${title(record.target?.entryId)}, a phone alone goes to ${title(expected.target?.entryId)}")
+        if (moved && expected.move && record.target != expected.target) {
+            broken("P2", "${say(by)} moved the room to ${title(record.target?.entryId)}#${record.target?.n}, a phone alone goes to ${title(expected.target?.entryId)}#${expected.target?.n}")
         }
         if (moved && truth.kind == Kind.SEEK && tl.rebased(now).namedMs(now) != expected.targetMs) broken("P3", "${say(by)} did not land at ${expected.targetMs} ms")
-        var fates = truths + (by to expected.copy(target = if (expected.move) record.target else expected.target))
+        var fates = truths + (by to expected)
         // A move takes the one slot: the move held there is replaced (18.3).
         if (moved && expected.move) fates = fates.mapValues { (key, other) -> if (key != by && other.epoch == host && other.outcome == Outcome.HELD) other.copy(outcome = Outcome.REPLACED) else other }
         // A REMOVE of the song a move waits on moves that move on to the song after it, as a failed read would (13.1).
@@ -252,10 +252,10 @@ class TimelineCheckTest {
                 val cut = truth.x == tl.current?.entryId && tl.pending == null && tl.held == null && (tl.mode == Timeline.Mode.PLAYING || tl.mode == Timeline.Mode.PAUSED_ALL)
                 if (!cut) return base.copy(outcome = Outcome.APPLIED)
                 val next = tl.entries.dropWhile { it.id != truth.x }.drop(1).firstOrNull { !it.gone }
-                return base.copy(outcome = if (next?.hash == null && next != null) Outcome.HELD else Outcome.APPLIED, target = next?.let { Start(it.id, 0) }, move = true)
+                return base.copy(outcome = if (next?.hash == null && next != null) Outcome.HELD else Outcome.APPLIED, target = next?.let { Start(it.id, tl.starts + 1) }, move = true)
             }
             val hashed = truth.kind == Kind.PICK && tl.entries.first { it.id == truth.x }.hash != null
-            return base.copy(outcome = if (hashed) Outcome.APPLIED else Outcome.HELD, target = Start(truth.x, 0), move = true)
+            return base.copy(outcome = if (hashed) Outcome.APPLIED else Outcome.HELD, target = Start(truth.x, tl.starts + 1), move = true)
         }
         val record = truth.a?.let { truths[Tapped(by.phone, it)] }
         // Chained on a tap the host has no answer for (lost, or folded by a host before a hand-over), or one dropped (18.2).
@@ -286,7 +286,7 @@ class TimelineCheckTest {
         if (chained == null && stale) return no(Outcome.STALE)
         val to = solo(tl.entries.filterNot { it.gone }, truth.kind, entry, baseMs) ?: return no(Outcome.LAST)
         if (to.id == named?.entryId && named.from == base) return no(Outcome.ALREADY_THERE)
-        return truth.copy(outcome = if (to.hash == null) Outcome.HELD else Outcome.APPLIED, base = base, baseMs = baseMs, target = Start(to.id, 0), move = true)
+        return truth.copy(outcome = if (to.hash == null) Outcome.HELD else Outcome.APPLIED, base = base, baseMs = baseMs, target = Start(to.id, tl.starts + 1), move = true)
     }
 
     /** Whether the host's gate lets [name]'s control or pick in now: always its own, else today's [campControls] (18.11). */
@@ -692,7 +692,7 @@ class TimelineCheckTest {
     fun `the host's gate turned off and on, and asks to skip, racing taps break no promise`() = exhaustive(Profile("gate", setOf(2L), setOf(WREN, KIT), setOf(Kind.NEXT, Kind.PICK, Kind.SKIP), setOf(Doing.SEND, Doing.HOST_ONLY, Doing.LET_WREN, Doing.HASH_READY, Doing.BOUNDARY)))
 
     @Test
-    fun `three taps with short steps, a chained pair and another phone's tap, a resend, a revoke, break no promise`() = exhaustive(
+    fun `up to three taps with short steps, any of a chained pair and another phone's tap, a tap and its resend, a revoke race, break no promise`() = exhaustive(
         Profile(
             "three taps", setOf(2L), setOf(WREN, KIT), setOf(Kind.NEXT, Kind.PREVIOUS), setOf(Doing.SEND, Doing.SHORT, Doing.LONG, Doing.HASH_READY, Doing.HOST_ONLY),
             resends = true, taps = 3, max = SEARCH_MAX + (Doing.SHORT to 2), shallower = 2,
@@ -709,6 +709,7 @@ class TimelineCheckTest {
         val found = mutableListOf<String>()
         var three = 0
         var four = 0
+        var chain = 0
         var short = 0
         for (seed in 0 until traces) {
             val random = Random(seed)
@@ -727,13 +728,14 @@ class TimelineCheckTest {
                 val taps = trace.count { it is Event.Tap }
                 if (taps >= 3) three++
                 if (taps >= 4) four++
+                if (world.phones.values.any { it.count >= TAPS_MAX }) chain++
                 if (Event.Host(Doing.SHORT) in trace) short++
             } catch (broken: Broken) {
                 found += "seed $seed: " + script(profile, trace, broken, settled = trace.size == TRACE_EVENTS || world.enabled(profile).isEmpty())
                 if (found.size >= FOUND_MAX) break
             }
         }
-        println("random: $traces traces of $TRACE_EVENTS events in ${(System.nanoTime() - began) / 1_000_000} ms, $three with 3 taps or more, $four with 4 or more, $short with a short step")
+        println("random: $traces traces of $TRACE_EVENTS events in ${(System.nanoTime() - began) / 1_000_000} ms, $three with 3 taps or more, $four with 4 or more, $chain with $TAPS_MAX from one phone, $short with a short step")
         assertEquals("", found.joinToString("\n\n"))
     }
 
