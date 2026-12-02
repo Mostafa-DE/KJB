@@ -174,6 +174,10 @@ class TimelineCheckTest {
         val record = tl.taps.lastOrNull { it.by == by } ?: broken("P7", "${say(by)} left no answer: a tap silently lost")
         if (record.outcome != expected.outcome) broken(promiseOf(expected.outcome!!), "${say(by)} was ${record.outcome}, the trace says ${expected.outcome}")
         val moved = expected.outcome == Outcome.HELD || expected.outcome == Outcome.APPLIED
+        // A no-op or a drop changes nothing in the room: no place moves, nothing pauses (P7).
+        if (!moved && timeline.rebased(now).let { listOf(it.mode, it.current, it.pending, it.held) } != tl.rebased(now).let { listOf(it.mode, it.current, it.pending, it.held) }) {
+            broken(promiseOf(expected.outcome!!), "${say(by)} was ${record.outcome} yet moved the room")
+        }
         if (moved && expected.move && record.target?.entryId != expected.target?.entryId) {
             broken("P2", "${say(by)} moved the room to ${title(record.target?.entryId)}, a phone alone goes to ${title(expected.target?.entryId)}")
         }
@@ -443,7 +447,7 @@ class TimelineCheckTest {
         is Event.Deliver -> setOf("down ${event.from} ${event.to}", "phone ${event.to}").let { it to it }
         is Event.Post -> setOf("now", "host", "up ${event.phone}") to setOf("host", "up ${event.phone}")
         is Event.Host -> when (event.doing) {
-            Doing.SEND -> setOf("host", "phone $host") to setOf("host", "phone $host")
+            Doing.SEND -> setOf("now", "host", "phone $host") to setOf("host", "phone $host")
             Doing.SHORT, Doing.LONG -> setOf("now") to setOf("now")
             Doing.NEAR_END, Doing.BOUNDARY -> setOf("now", "host") to setOf("now")
             Doing.HAND_OVER -> setOf("all") to setOf("all")
@@ -679,9 +683,13 @@ class TimelineCheckTest {
         const val SEARCH_THREADS = 8
         const val MEMO_BITS = 25
 
-        /** The search's bounds besides its depth, per trace: taps in all, and how often time moves, the host sends, fails a read, pauses or resumes (the random run keeps only [TAPS_MAX] and [DOINGS_MAX]). */
+        /**
+         * The search's bounds besides its depth, per trace: taps in all, and how often time moves, the host sends, fails a
+         * read, pauses or resumes. A short step changes no position class (18.10: 0, under 3 s, past 3 s, past the end), so
+         * only the random run takes it; that run keeps only [TAPS_MAX] and [DOINGS_MAX].
+         */
         const val SEARCH_TAPS = 2
-        val SEARCH_MAX = mapOf(Doing.SEND to 2, Doing.SHORT to 1, Doing.LONG to 2, Doing.NEAR_END to 1, Doing.BOUNDARY to 1, Doing.HASH_FAILS to 1, Doing.PAUSE_ALL to 1, Doing.RESUME_ALL to 1)
+        val SEARCH_MAX = mapOf(Doing.SEND to 2, Doing.SHORT to 0, Doing.LONG to 2, Doing.NEAR_END to 1, Doing.BOUNDARY to 1, Doing.HASH_FAILS to 1, Doing.PAUSE_ALL to 1, Doing.RESUME_ALL to 1)
 
         val DOINGS_MAX = mapOf(
             Doing.PLAY_NOW to 1, Doing.PLAY_NEXT to 1, Doing.MOVE_NEXT to 1, Doing.REMOVE_HELD to 1, Doing.END_NOW to 1, Doing.HASH_FAILS to 2,
