@@ -180,7 +180,7 @@ private fun InsightsPage(onBack: (() -> Unit)?, onOpen: (Page) -> Unit) {
 }
 
 /** A card of the Insights page, in the page's order ([insightsCardsOf]). */
-enum class InsightsCardKind { STORIES, TIME, EMPTY, FOR_YOU, DAYS, CLOCK, ARTISTS, SONGS, ALBUMS, TASTE, HOW, MOMENTS, FOUND, FRIENDS, LYRICS, SEARCHES, OUTPUTS, SPOKEN, LIBRARY, TRAITS, MILESTONES, PRIVATE }
+enum class InsightsCardKind { STORIES, TIME, EMPTY, FOR_YOU, DAYS, CLOCK, ARTISTS, SONGS, ALBUMS, TASTE, HOW, MOMENTS, FOUND, FRIENDS, CAMP, LYRICS, SEARCHES, OUTPUTS, SPOKEN, LIBRARY, TRAITS, MILESTONES, PRIVATE }
 
 /**
  * The cards [cards] shows, in the page's order (the approved mockup's), each only with enough behind it: no empty boxes.
@@ -200,6 +200,7 @@ fun insightsCardsOf(cards: InsightsCards): List<InsightsCardKind> = buildList {
     if (cards.moments.isNotEmpty()) add(InsightsCardKind.MOMENTS)
     if (cards.found != null || cards.comebacks.isNotEmpty() || cards.forgotten.isNotEmpty()) add(InsightsCardKind.FOUND)
     if (cards.friends?.matches.orEmpty().isNotEmpty()) add(InsightsCardKind.FRIENDS)
+    if (cards.camp != null) add(InsightsCardKind.CAMP)
     if (cards.lyrics != null || cards.favourites != null) add(InsightsCardKind.LYRICS)
     if (cards.searches != null) add(InsightsCardKind.SEARCHES)
     if (cards.outputs != null || cards.playlists != null) add(InsightsCardKind.OUTPUTS)
@@ -213,7 +214,7 @@ fun insightsCardsOf(cards: InsightsCards): List<InsightsCardKind> = buildList {
 /**
  * The page's cards in the mockup's order, each only when its period has enough of it, each arriving as it scrolls in
  * ([Arriving]): the stories row, your time, For you, every day you listened, your day on a record, the top artists,
- * songs and albums, your taste, how you listen, moments, new to you, you and your friends, read along with new
+ * songs and albums, your taste, how you listen, moments, new to you, you and your friends, Camp, read along with new
  * favourites and your searches, where you listen with top playlists, books and podcasts, your library, your listening
  * type, milestones and badges, and where it all comes from. With nothing heard in the period, the empty state in place of the time.
  */
@@ -257,6 +258,7 @@ private fun LazyListScope.insightsCards(
                         InsightsCardKind.MOMENTS -> Moments(cards.moments, settings)
                         InsightsCardKind.FOUND -> NewToYou(cards.found, cards.comebacks, cards.forgotten, period, settings, onSong)
                         InsightsCardKind.FRIENDS -> cards.friends?.let { YouAndFriends(it, settings) }
+                        InsightsCardKind.CAMP -> cards.camp?.let { CampTogether(it, settings, onSong) }
                         InsightsCardKind.LYRICS -> ReadAlongAndHearts(cards.lyrics, cards.favourites, period, settings)
                         InsightsCardKind.SEARCHES -> cards.searches?.let { YourSearches(it) }
                         InsightsCardKind.OUTPUTS -> WhereAndPlaylists(cards.outputs, cards.playlists, onOpen)

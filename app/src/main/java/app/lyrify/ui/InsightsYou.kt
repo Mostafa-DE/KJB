@@ -35,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -73,7 +74,9 @@ import app.lyrify.R
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.displayTitle
+import app.lyrify.huddle.Messages
 import app.lyrify.settings.Settings
+import app.lyrify.stats.CampCard
 import app.lyrify.stats.Comeback
 import app.lyrify.stats.FavouritesCard
 import app.lyrify.stats.FoundCard
@@ -93,7 +96,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.flow.first
 
 // Insights' cards about you (the approved mockup, handoff/insights/preview-insights-v1.html): new to you and back
-// again, you and your friends, read along with new favourites, your searches, where you listen with top playlists,
+// again, you and your friends, Camp (KJB 4.4), read along with new favourites, your searches, where you listen with top playlists,
 // books and podcasts, your library, your listening type, milestones and badges; and the monthly recap's card on
 // Library's start tab. The other cards are in InsightsCards.kt.
 
@@ -349,6 +352,109 @@ internal fun YouAndFriends(friends: FriendsCard, settings: Settings) {
                     SongCover(SongArt(kept.song.path, kept.song.ref.mediaStoreId), Modifier.rotate(3f), size = 58.dp, shape = RoundedCornerShape(6.dp))
                 }
                 Text(pluralStringResource(R.plurals.insights_from_friend_line, kept.plays, kept.plays), style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+// Camp
+
+/**
+ * Camp (KJB 4.4, ci1; the Camp log, on this phone): the Camps you hosted and joined and the time a friend was in them with
+ * you, the friends you camped with most (a tap opens you and them, as the friends' rings do), the reactions you sent and
+ * got with the emojis you sent most (still frames, as the picker holds them), and the songs Camps played most with you in
+ * them (one in the library opens its song sheet; one that is not shows as the Camp told it, without a cover).
+ */
+@Composable
+internal fun CampTogether(camp: CampCard, settings: Settings, onSong: (SongRef) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val nav = LocalNavigator.current
+    InsightsCard {
+        CardHead(stringResource(R.string.insights_camp_title), R.drawable.ic_local_fire_department, stringResource(R.string.insights_camp_line))
+        // The time with friends leads, as Most like you's share does; the Camps under it, two to a row so the largest text fits.
+        Column(Modifier.semantics(mergeDescendants = true) {}) {
+            Counted(camp.togetherMs, display(40, 44, -0.03, weight = 700), colors.onSurface) { AnnotatedString(heardText(it)) }
+            Text(stringResource(R.string.insights_camp_together), style = FigureLabel.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.onSurfaceVariant)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 12.dp)) {
+            SmallFigure(camp.hosted.toLong(), pluralStringResource(R.plurals.insights_camps_hosted, camp.hosted), Modifier.weight(1f))
+            SmallFigure(camp.joined.toLong(), pluralStringResource(R.plurals.insights_camps_joined, camp.joined), Modifier.weight(1f))
+        }
+        if (camp.friends.isNotEmpty()) {
+            Text(stringResource(R.string.insights_camped_with).uppercase(), style = CardKicker, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp))
+            camp.friends.forEach { top ->
+                val time = heardText(top.heardMs)
+                val description = pluralStringResource(R.plurals.insights_camped_with_words, top.plays, top.item.name, time, formatCount(top.plays))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(onClickLabel = stringResource(R.string.insights_open_friend)) { nav.open(Page.HuddleThread(top.item.id)) }
+                        .semantics(mergeDescendants = true) { contentDescription = description }
+                        .heightIn(min = 56.dp)
+                        .padding(vertical = 6.dp),
+                ) {
+                    FriendFace(top.item.name, friendColor(top.item.id), 44.dp, ring = if (top.item.past) FaceRing.IDLE else FaceRing.NONE, gap = colors.surfaceContainerLow, id = top.item.id)
+                    Column(Modifier.weight(1f).clearAndSetSemantics {}) {
+                        Text(top.item.name, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(pluralStringResource(R.plurals.insights_camped_with_line, top.plays, time, formatCount(top.plays)), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 14.dp)) {
+            SmallFigure(camp.sent.toLong(), pluralStringResource(R.plurals.insights_reactions_sent, camp.sent), Modifier.weight(1f))
+            SmallFigure(camp.received.toLong(), pluralStringResource(R.plurals.insights_reactions_received, camp.received), Modifier.weight(1f))
+        }
+        if (camp.emojis.isNotEmpty()) {
+            Text(stringResource(R.string.insights_sent_most).uppercase(), style = CardKicker, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
+                // Keyed by its emoji: a chip another period gives another emoji starts afresh, never on the last one's image.
+                camp.emojis.forEach { sent -> key(sent.word) {
+                    // A reaction no phone offers any more has no words of its own: the emoji says itself.
+                    val name = REACTION_WORDS.getOrNull(Messages.CAMP_REACTIONS.indexOf(sent.word))?.let { stringResource(it) } ?: sent.word
+                    val description = pluralStringResource(R.plurals.insights_sent_times, sent.times, name, formatCount(sent.times))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.heightIn(min = 44.dp).background(colors.surface, RoundedCornerShape(22.dp)).clearAndSetSemantics { contentDescription = description }.padding(start = 6.dp, end = 12.dp),
+                    ) {
+                        ReactionEmoji(sent.word, taps = 0)
+                        Text(formatCount(sent.times), style = MaterialTheme.typography.labelLarge.tabular(), color = colors.onSurface)
+                    }
+                } }
+            }
+        }
+        if (camp.songs.isNotEmpty()) {
+            Text(stringResource(R.string.insights_camp_songs).uppercase(), style = CardKicker, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp))
+            camp.songs.forEachIndexed { i, played ->
+                val title = played.inLibrary?.let { displayTitle(it, settings.library) } ?: played.song.title
+                val description = listOfNotNull(stringResource(R.string.stats_row, i + 1, title, playsNote(played.plays)), lengthWords(played.song.durationMs).ifEmpty { null }).joinToString(", ")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .then(played.inLibrary?.let { song -> Modifier.clickable(onClickLabel = stringResource(R.string.stats_song_options)) { onSong(song.ref) } } ?: Modifier)
+                        .semantics(mergeDescendants = true) { contentDescription = description }
+                        .heightIn(min = 56.dp)
+                        .padding(vertical = 4.dp),
+                ) {
+                    SongCover(played.inLibrary?.let { SongArt(it.path, it.ref.mediaStoreId) }, size = 44.dp)
+                    Column(Modifier.weight(1f).clearAndSetSemantics {}) {
+                        Text(title, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(played.song.artist.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            SongLength(played.song.durationMs, Modifier.padding(start = 8.dp))
+                        }
+                    }
+                    Text(formatCount(played.plays), style = MaterialTheme.typography.labelLarge.tabular(), color = colors.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics {})
+                }
             }
         }
     }
