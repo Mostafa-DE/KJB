@@ -319,6 +319,42 @@ class PlayerViewTest {
     }
 
     @Test
+    fun afterATurnsWriteRacesAnotherWriterThePlayerStillFollowsTheSettings() {
+        // Council u2, round 2 (P3-4): another writer's side landing after a turn's write left that turn's side asked for,
+        // and the player no longer followed the settings until the next tap or open.
+        load()
+        val store = Lyrify.settings(compose.activity)
+        compose.setContent { Shell { PlayerView(Settings()) } }
+        val cover = compose.activity.getString(R.string.player_cover, TITLE)
+        val lyrics = compose.activity.getString(R.string.player_show_cover, TITLE)
+        val holding = CountDownLatch(1)
+        val held = CountDownLatch(1)
+        val writer = thread { runBlocking { store.update { holding.countDown(); held.await(); it } } }
+        assertTrue(holding.await(10, TimeUnit.SECONDS))
+        fun side(lyricsOn: Boolean) = thread { runBlocking { store.update { it.copy(playerUi = it.playerUi.copy(showLyrics = lyricsOn)) } } }
+        try {
+            compose.onNodeWithContentDescription(cover).performClick()
+            compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            // Another writer, queued after the turn's write: the cover.
+            val other = side(false)
+            held.countDown()
+            writer.join()
+            compose.waitUntil(10_000) { !other.isAlive }
+            compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            compose.onNodeWithContentDescription(cover).assertExists()
+            // And a later change still turns it.
+            val later = side(true)
+            compose.waitUntil(10_000) { !later.isAlive }
+            compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            compose.onNodeWithContentDescription(lyrics).assertExists()
+        } finally {
+            held.countDown()
+            val reset = side(false)
+            compose.waitUntil(10_000) { !reset.isAlive }
+        }
+    }
+
+    @Test
     fun thePlayerOpenedOverAFieldWithTheKeyboardUpLetsTheFieldGoSoTheKeyboardGoesDown() {
         // The council (u2): a Camp's join (or a tap that plays and opens) while Search's field held the keyboard left the
         // keyboard over the player's controls and its queue's handle.

@@ -181,6 +181,7 @@ import app.lyrify.tags.CoverVersions
 import coil3.compose.AsyncImage
 import coil3.imageLoader
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
@@ -697,16 +698,13 @@ fun PlayerView(settings: Settings) {
     val close = { nav.close(FullScreen.Player) }
     var lyricsRoute by remember { mutableStateOf<PlayerRoute?>(null) }
     // The side songs show, turned at once by a tap: the settings keep it in the background, never holding the turn up on
-    // the disk. They bring it back in step only once no turn's write is still running and they hold the side last asked
-    // for here, or the last write failed: the older side of a quick turn and back never shows again (u2fix).
+    // the disk. While a turn's write runs they are not followed, so the older side of a quick turn and back never shows
+    // again; once none runs they are read from the store as they are now, whoever wrote them (a failed write too), and
+    // followed (u2fix, round 2).
     var lyricsSide by rememberSaveable { mutableStateOf(settings.playerUi.showLyrics) }
-    var asked by remember { mutableStateOf<Boolean?>(null) }
     var writing by remember { mutableIntStateOf(0) }
-    LaunchedEffect(settings.playerUi.showLyrics, asked, writing) {
-        if (writing == 0 && (asked == null || asked == settings.playerUi.showLyrics)) {
-            asked = null
-            lyricsSide = settings.playerUi.showLyrics
-        }
+    LaunchedEffect(store) {
+        snapshotFlow { writing == 0 }.collectLatest { idle -> if (idle) store.settings.collect { lyricsSide = it.playerUi.showLyrics } }
     }
     val extras = rememberPlayerExtras()
     // A book's part, however it plays: its cover only, never the lyrics (LyricsViews.kt songLyrics), nor Share lyrics. Not
@@ -785,14 +783,11 @@ fun PlayerView(settings: Settings) {
                                 flips = !bookPart,
                                 onFlip = { lyrics ->
                                     if (lyrics) StatsGraph.interactions(context).lyrics(ui.item.song.path)
-                                    if (!bookPart) {
-                                        lyricsSide = lyrics
-                                        asked = lyrics
-                                    }
+                                    if (!bookPart) lyricsSide = lyrics
                                     writing++
                                     scope.launch {
-                                        val written = store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) }
-                                        if (--writing == 0 && !written) asked = null
+                                        store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) }
+                                        writing--
                                     }
                                 },
                                 onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) },
