@@ -222,8 +222,8 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         unrestricted = isUnrestricted(context)
         notifications = notificationsAllowed(context)
         aiExempt = AddonExemptions.exempt(context, KjbAddons.AI)
-        // An app in the foreground gets its daily time for long media work back.
-        AiLyrics.appOpened(context)
+        // An app in the foreground gets its daily time for long media work back; its preferences are read off the main thread.
+        scope.launch(Dispatchers.IO) { AiLyrics.appOpened(context) }
         // Back from the phone's "Install unknown apps" switch: the add-on's install goes on.
         AddonInstalls.installer(context).resume()
         // Downloads Android paused (its daily limit for long work) or KJB's process left go on.
