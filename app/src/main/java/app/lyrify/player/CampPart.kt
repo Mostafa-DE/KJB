@@ -400,6 +400,9 @@ class CampTurns(
     private var hostHeld = false
     private var hostQuiet = false
 
+    /** The host's queue (its uids) at the last turn off the timeline: where a waiting move's song was, once it leaves. */
+    private var queueSeen: List<Long> = emptyList()
+
     /**
      * The host's own move waiting for its start (ss1, [HostMove]): taken from its player ([takes]), made at its time to be
      * ready and let play at its start by the turns. On the main thread.
@@ -479,11 +482,16 @@ class CampTurns(
             var fadeOutMs: Long? = null
             var make: HostMove? = null
             var hold: Boolean? = null
-            // Its song taken out of the queue meanwhile (Opus P3-5): the song now after the one playing goes in its place, from
-            // its start at the same start, as a Next would; none after it, the move is let go.
+            // Its song taken out of the queue meanwhile (Opus P3-5): the song that was after it, still in the queue, goes in its
+            // place, from its start at the same start, as a Next would (Grok round 4: never the one after the song playing);
+            // none after it, the move is let go, and the song playing comes back up from its fade.
+            var letGo = false
             hostMove?.takeIf { move -> now.queue?.items?.none { it.uid == move.uid } == true }?.let { move ->
-                hostMove = now.nextUid?.takeIf { next -> now.queue?.items?.any { it.uid == next } == true }?.let { next -> HostMove(move.number, next, 0) }
+                val left = now.queue?.items.orEmpty().mapTo(HashSet()) { it.uid }
+                hostMove = queueSeen.indexOf(move.uid).takeIf { it >= 0 }?.let { at -> queueSeen.drop(at + 1).firstOrNull { it in left } }?.let { next -> HostMove(move.number, next, 0) }
+                letGo = hostMove == null
             }
+            queueSeen = now.queue?.items?.map { it.uid }.orEmpty()
             hostMove?.let { move ->
                 val goes = view.phase == CampPhase.HOSTING && view.ownQueue && view.away == null && view.state?.playing == true && (wants || now.ended)
                 val step = campHostStep(move, hostStartMs, serverNow, goes, now.ended, follower.leadMs(CampSeek.START), follower.leadMs(CampSeek.PREPARE), follower.leadMs(CampSeek.IN_SONG), lateMs)
@@ -506,8 +514,8 @@ class CampTurns(
             }
             // Its move made held: silent till its start, the fade over.
             if (hostMove != null) return CampMoves(wakeMs, calls, pauseAtEnd, if (view.away != null) null else Speed(), cancelDip = true, gain = 0f.takeIf { hold == true }, prepares = prepares, fadeOutMs = fadeOutMs, cancelFade = make != null, hold = hold, make = make)
-            // Back at the Camp's place after a call: heard again, coming up.
-            val back = wasQuiet && !hostQuiet && wants && !hushed
+            // Back at the Camp's place after a call, or a move let go: heard again, coming up.
+            val back = (letGo || wasQuiet && !hostQuiet) && wants && !hushed
             // The host plays its own queue at 1; one away plays at their own speeds. No move of its own waiting: a start
             // this phone held as it followed let go (Grok review, ss1: stepped out mid-wait, its own music stayed silent
             // under a face that read playing).
