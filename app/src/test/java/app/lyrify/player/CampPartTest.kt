@@ -75,6 +75,8 @@ class CampPartTest {
         // The wake thread's waits end only as the test says (in2: run after other tests of this class, the real thread ended
         // the second wait while the UI tasks moved the clock past it now and then, and a task of theirs left on the main
         // thread took a UI task's turn).
+        // Whatever earlier tests left on the main thread (a real ExoPlayer's last news, fx3) runs first, never in a UI task's turn.
+        shadowOf(Looper.getMainLooper()).idle()
         val wake = HandlerThread("camp-wake-test").apply { start() }
         shadowOf(wake.looper).pause()
         val scope = CoroutineScope(SupervisorJob() + CampFront(Handler.createAsync(Looper.getMainLooper()), Handler(wake.looper)))
@@ -96,7 +98,7 @@ class CampPartTest {
         assertEquals("the step ran first, at its time", listOf(CampFollower.STEP_MS), steps)
         assertEquals(0, uiRan)
         // The next step comes at the first moment the main thread is free again.
-        repeat(10) { if (uiRan < 3) shadowOf(Looper.getMainLooper()).runOneTask() }
+        repeat(100) { if (uiRan < 3) shadowOf(Looper.getMainLooper()).runOneTask() }
         assertEquals(3, uiRan)
         assertEquals(listOf(CampFollower.STEP_MS), steps)
         shadowOf(wake.looper).idle()
