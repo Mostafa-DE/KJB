@@ -549,7 +549,8 @@ data class Timeline(
         val next = after(entry.id)
         if (entry.gone && held == null || !entry.gone && lengthMs in 1..msOf(place, serverNow)) {
             if (next?.hash != null) {
-                val start = Place(next.id, starts + 1, 0, serverNow)
+                // A natural walk, read late or onto a removed song's successor: it names where it walked from (18.4).
+                val start = Place(next.id, starts + 1, 0, serverNow, from = place.start)
                 val moved = if (mode == Mode.PAUSED_ALL) copy(current = start) else copy(pending = start.copy(atMs = stamp))
                 return moved.copy(starts = start.n).settled(before, serverNow, stamp, lead)
             }
@@ -561,7 +562,7 @@ data class Timeline(
         val late = mode == Mode.PLAYING && !entry.gone && lengthMs > 0 && before.current?.entryId == entry.id && serverNow < boundary &&
             serverNow >= boundary - maxOf(lead + Camp.COALESCE_MS, READS_AHEAD_MS)
         if (late && next?.hash != null && (was?.id != next.id || was.hash == null)) {
-            return copy(pending = Place(next.id, starts + 1, 0, maxOf(stamp, boundary)), starts = starts + 1)
+            return copy(pending = Place(next.id, starts + 1, 0, maxOf(stamp, boundary), from = place.start), starts = starts + 1)
         }
         return rebased(serverNow)
     }

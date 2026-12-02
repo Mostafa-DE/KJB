@@ -30,11 +30,12 @@ class TimelineTest {
 
     private fun Timeline.does(command: Command, serverNow: Long): Timeline = apply(command, serverNow, LEAD)
 
-    /** [phone]'s next tap ([action]) at [serverNow], from what the room names then, or at [positionMs] (a SEEK's drag). */
-    private fun Timeline.tap(action: CampAction, serverNow: Long, phone: String = ROOK, positionMs: Long? = null): Timeline {
-        val now = rebased(serverNow)
-        return does(Command.Tap(by(phone), null, action, seq, now.named?.start, positionMs ?: now.namedMs(serverNow)), serverNow)
-    }
+    /**
+     * [phone]'s next tap ([action]) at [serverNow], from what the room names then, or from [c] at [positionMs] (a SEEK's
+     * drag), having seen seq [o], its tap [a] still unanswered.
+     */
+    private fun Timeline.tap(action: CampAction, serverNow: Long, phone: String = ROOK, positionMs: Long? = null, c: Start? = rebased(serverNow).named?.start, o: Long = seq, a: Long? = null): Timeline =
+        does(Command.Tap(by(phone), a, action, o, c, positionMs ?: rebased(serverNow).namedMs(serverNow)), serverNow)
 
     /** [phone]'s next tap. */
     private fun Timeline.by(phone: String = ROOK) = Tapped(phone, taps.count { it.by.phone == phone } + 1L)
@@ -338,7 +339,7 @@ class TimelineTest {
         assertEquals(listOf(1L, 2L, 3L, 4L, 5L), camp().does(Command.Add(listOf(Entry(0, songs[3].card, "h-4")), next = false), 5_000).ids)
         val again = ranOut.does(Command.Add(listOf(Entry(0, FERN, "h-f")), next = false), 10 * SONG_MS)
         assertEquals(Mode.PLAYING, again.mode)
-        assertEquals(Place(6, 6, 0, 10 * SONG_MS + 450), again.pending)
+        assertEquals(Place(6, 6, 0, 10 * SONG_MS + 450, from = Start(5, 5)), again.pending)
     }
 
     @Test
@@ -440,7 +441,7 @@ class TimelineTest {
     @Test
     fun `a length at or below the live place ends the song now and the song after it starts from 0, stamped, a waiting start wins`() {
         val ended = camp().does(Command.Length(1, 5_000), 5_000)
-        assertEquals(Place(2, 2, 0, 5_450), ended.pending)
+        assertEquals(Place(2, 2, 0, 5_450, from = Start(1, 1)), ended.pending)
         assertEquals(5_000, ended.entries.first().card.durationMs)
         val waiting = camp().tap(CampAction.NEXT, 5_000).does(Command.Length(1, 1), 5_100)
         assertEquals(Place(2, 2, 0, 5_450), waiting.pending)
@@ -452,7 +453,7 @@ class TimelineTest {
         assertEquals(Mode.PLAYING, ended.mode)
         assertNull(ended.pending)
         assertNull(campPlace(ended.wire(5_000).state, 5_000))
-        assertEquals(Place(2, 2, 0, 7_450), ended.does(Command.Hashed(2, "h-2"), 7_000).pending)
+        assertEquals(Place(2, 2, 0, 7_450, from = Start(1, 1)), ended.does(Command.Hashed(2, "h-2"), 7_000).pending)
     }
 
     // The held-move slot and lazy hashes (section 4, 13.1, 14.3, 18.9)
@@ -536,7 +537,7 @@ class TimelineTest {
     @Test
     fun `a start no tap made, its song removed, goes on only to a song read, else it is called off and a user's held move stays (checker)`() {
         val held = camp(cold = setOf(2, 3, 4)).does(Command.Hashed(2, "h-2"), 21_000).pick(4, 21_100)
-        assertEquals(Place(2, 4, 0, 21_550), held.pending)
+        assertEquals(Place(2, 4, 0, 21_550, from = Start(1, 1)), held.pending)
         assertEquals(Held(Place(4, 3, 0, 21_100)), held.held)
         val removed = held.remove(2, 21_200)
         assertNull(removed.pending)
@@ -559,23 +560,23 @@ class TimelineTest {
     @Test
     fun `a boundary wait's song read late starts from 0, stamped, paused in the wait it pauses on that song once read`() {
         val waiting = camp(cold = setOf(2))
-        assertEquals(Place(2, 2, 0, 21_450), waiting.does(Command.Hashed(2, "h-2"), 21_000).pending)
+        assertEquals(Place(2, 2, 0, 21_450, from = Start(1, 1)), waiting.does(Command.Hashed(2, "h-2"), 21_000).pending)
         val paused = waiting.does(Command.PauseAll, 20_000)
         assertEquals(Place(1, 1, SONG_MS, 20_000), paused.current)
         assertEquals(emptyList<CampSong>(), paused.wire(20_000).state.next)
         val read = paused.does(Command.Hashed(2, "h-2"), 21_000)
-        assertEquals(Place(2, 2, 0, 21_000), read.current)
-        assertEquals(Place(2, 2, 0, 22_450), read.does(Command.ResumeAll, 22_000).current)
+        assertEquals(Place(2, 2, 0, 21_000, from = Start(1, 1)), read.current)
+        assertEquals(Place(2, 2, 0, 22_450, from = Start(1, 1)), read.does(Command.ResumeAll, 22_000).current)
     }
 
     @Test
     fun `Play next or a hash inside the boundary window makes the boundary a stamped start from 0, earlier the walk stays natural (section 4)`() {
         val late = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f")), next = true), 18_600)
-        assertEquals(Place(6, 2, 0, 19_050), late.pending)
+        assertEquals(Place(6, 2, 0, 19_050, from = Start(1, 1)), late.pending)
         val early = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f")), next = true), 10_000)
         assertNull(early.pending)
         assertEquals(Place(6, 2, 0, 19_000, from = Start(1, 1)), early.rebased(19_500).current)
-        assertEquals(Place(2, 2, 0, 19_000), camp(cold = setOf(2)).does(Command.Hashed(2, "h-2"), 18_500).pending)
+        assertEquals(Place(2, 2, 0, 19_000, from = Start(1, 1)), camp(cold = setOf(2)).does(Command.Hashed(2, "h-2"), 18_500).pending)
     }
 
     @Test
@@ -592,6 +593,188 @@ class TimelineTest {
         assertEquals(0, camp().does(Command.Hashed(9, "h-9"), 5_000).rev)
     }
 
+    // Taps (17.3, 18.2-18.5): 16.5's tests as 18.7 rewrites them, and 18.7's and 18.10's
+
+    @Test
+    fun `two phones' taps on one start act once, two Nexts skip once, two Previous mid-song restart once, in a boundary wait the ended song restarts once (P1)`() {
+        val next = camp().tap(CampAction.NEXT, 5_000).tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE), next.outcomes)
+        assertEquals(Place(2, 2, 0, 5_450), next.pending)
+        val previous = camp().tap(CampAction.PREVIOUS, 5_000).tap(CampAction.PREVIOUS, 5_100, WREN, c = Start(1, 1), o = 0)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE), previous.outcomes)
+        assertEquals(Place(1, 2, 0, 5_450), previous.pending)
+        val waiting = camp(cold = setOf(2)).tap(CampAction.PREVIOUS, 20_000).tap(CampAction.PREVIOUS, 20_100, WREN, c = Start(1, 1), o = 0)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE), waiting.outcomes)
+        assertEquals(Place(1, 2, 0, 20_450), waiting.pending)
+    }
+
+    @Test
+    fun `two phones' Previous just after a natural walk, no send since, go back once, and a restart winner then the other phone's second Previous goes back one song`() {
+        val walked = camp().tap(CampAction.PREVIOUS, 19_500).tap(CampAction.PREVIOUS, 19_600, WREN, c = Start(2, 2), o = 0)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE), walked.outcomes)
+        assertEquals(Place(1, 3, 0, 19_950), walked.pending)
+        val restart = camp().rebased(25_000).tap(CampAction.PREVIOUS, 25_000).tap(CampAction.PREVIOUS, 25_100, WREN, c = Start(2, 2), positionMs = 6_100, o = 0)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE), restart.outcomes)
+        val back = restart.tap(CampAction.PREVIOUS, 25_200, WREN, c = Start(2, 2), positionMs = 6_200, o = 0, a = 1)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE, Outcome.APPLIED), back.outcomes)
+        assertEquals(Place(1, 4, 0, 25_650), back.pending)
+    }
+
+    @Test
+    fun `a member's taps chained by a compose as on a phone alone, a double Next skips two, a mid-song double Previous restarts then goes back, Next then Previous returns from 0 (P2, 18_2)`() {
+        val twice = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0, a = 1)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), twice.outcomes)
+        assertEquals(Place(3, 3, 0, 5_550), twice.pending)
+        val birch = camp().rebased(25_000)
+        val back = birch.tap(CampAction.PREVIOUS, 25_000, WREN).tap(CampAction.PREVIOUS, 25_100, WREN, c = Start(2, 2), positionMs = 6_100, o = 0, a = 1)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), back.outcomes)
+        assertEquals(Place(1, 4, 0, 25_550), back.pending)
+        val returned = birch.tap(CampAction.NEXT, 25_000, WREN).tap(CampAction.PREVIOUS, 25_100, WREN, c = Start(2, 2), positionMs = 6_100, o = 0, a = 1)
+        assertEquals(Place(2, 4, 0, 25_550), returned.pending)
+    }
+
+    @Test
+    fun `a member's fast double Previous in a song's first 3 s goes back two songs (18_7)`() {
+        val twice = camp().rebased(40_000).tap(CampAction.PREVIOUS, 40_000, WREN).tap(CampAction.PREVIOUS, 40_100, WREN, c = Start(3, 3), positionMs = 1_100, o = 0, a = 1)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), twice.outcomes)
+        assertEquals(Place(1, 5, 0, 40_550), twice.pending)
+    }
+
+    @Test
+    fun `two lyric-line seeks 300 ms apart both land, one phone's or two phones', and a seek under 3 s applies (P3, 18_7)`() {
+        val chained = camp().tap(CampAction.SEEK, 5_000, WREN, positionMs = 8_000).tap(CampAction.SEEK, 5_300, WREN, c = Start(1, 1), positionMs = 9_000, o = 0, a = 1)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), chained.outcomes)
+        assertEquals(Place(1, 1, 9_000, 5_750), chained.pending)
+        val two = camp().tap(CampAction.SEEK, 5_000, WREN, positionMs = 8_000).tap(CampAction.SEEK, 5_300, KIT, c = Start(1, 1), positionMs = 9_000, o = 0)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), two.outcomes)
+        assertEquals(Place(1, 1, 9_000, 5_750), two.pending)
+        assertEquals(Place(1, 1, 2_000, 5_450), camp().tap(CampAction.SEEK, 5_000, WREN, positionMs = 2_000).pending)
+    }
+
+    @Test
+    fun `a SEEK in a boundary wait seeks the ended song (16_5, 18_10)`() {
+        val seek = camp(cold = setOf(2)).tap(CampAction.SEEK, 20_000, WREN, c = Start(1, 1), positionMs = 5_000, o = 0)
+        assertEquals(listOf(Outcome.APPLIED), seek.outcomes)
+        assertEquals(Place(1, 1, 5_000, 20_450), seek.pending)
+    }
+
+    @Test
+    fun `a pick and another phone's Next end on the picked song in both arrival orders (18_5)`() {
+        val pickFirst = camp().pick(4, 5_000).tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE), pickFirst.outcomes)
+        assertEquals(Place(4, 2, 0, 5_450), pickFirst.pending)
+        val nextFirst = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).pick(4, 5_100)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), nextFirst.outcomes)
+        assertEquals(Place(4, 3, 0, 5_550), nextFirst.pending)
+    }
+
+    @Test
+    fun `removing the song playing and another phone's Next play the song after it in both arrival orders, a Next whose c was removed is GONE (P5, 18_7, 18_10)`() {
+        val removeFirst = camp().remove(1, 5_000).tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.GONE), removeFirst.outcomes)
+        assertEquals(Place(2, 2, 0, 5_450), removeFirst.pending)
+        val nextFirst = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).remove(1, 5_100)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), nextFirst.outcomes)
+        assertEquals(Place(2, 2, 0, 5_450), nextFirst.pending)
+    }
+
+    @Test
+    fun `a resent post is answered with its recorded outcome, never applied twice (18_2)`() {
+        val post = Command.Tap(Tapped(WREN, 1), null, CampAction.NEXT, 0, Start(1, 1), 5_000)
+        val once = camp().does(post, 5_000)
+        assertSame(once, once.does(post, 5_100))
+        assertEquals(Timeline.Answer(1, Outcome.APPLIED), once.wire(5_100).k[WREN])
+    }
+
+    @Test
+    fun `a member's scrub of the song sounding while another phone's cold Next is held is NOT_NAMED, then its Next skips once and the held song starts from 0 (18_7, 18_10)`() {
+        val scrub = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000).tap(CampAction.SEEK, 5_100, WREN, c = Start(1, 1), positionMs = 9_000, o = 0)
+        assertEquals(listOf(Outcome.HELD, Outcome.NOT_NAMED), scrub.outcomes)
+        val next = scrub.tap(CampAction.NEXT, 5_200, WREN, c = Start(1, 1), o = 0, a = 1)
+        assertEquals(listOf(Outcome.HELD, Outcome.NOT_NAMED, Outcome.DUPLICATE), next.outcomes)
+        assertEquals(Held(Place(2, 2, 0, 5_000)), next.held)
+        assertEquals(Place(2, 2, 0, 6_450), next.does(Command.Hashed(2, "h-2"), 6_000).pending)
+    }
+
+    @Test
+    fun `the host's scrub chained to its own held Next seeks the held song (18_2 over 16_5)`() {
+        val scrub = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000).tap(CampAction.SEEK, 5_100, c = Start(1, 1), positionMs = 9_000, a = 1)
+        assertEquals(listOf(Outcome.HELD, Outcome.APPLIED), scrub.outcomes)
+        assertEquals(Held(Place(2, 2, 9_000, 5_000)), scrub.held)
+    }
+
+    @Test
+    fun `a merged tap with a cold winner is a DUPLICATE answered with the winner's target, and that phone's next Next chains from it (18_7, 16_5)`() {
+        val merged = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000).tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0)
+        assertEquals(listOf(Outcome.HELD, Outcome.DUPLICATE), merged.outcomes)
+        assertEquals(Start(2, 2), merged.taps.last().target)
+        assertEquals(Timeline.Answer(1, Outcome.DUPLICATE), merged.wire(5_100).k[WREN])
+        val chained = merged.tap(CampAction.NEXT, 5_200, WREN, c = Start(1, 1), o = 0, a = 1)
+        assertEquals(listOf(Outcome.REPLACED, Outcome.DUPLICATE, Outcome.APPLIED), chained.outcomes)
+        assertEquals(Place(3, 3, 0, 5_650), chained.pending)
+    }
+
+    @Test
+    fun `a member's held Next then the host's Next skip once, the host's own second Next while its hold is unshown skips two (16_5)`() {
+        val member = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).tap(CampAction.NEXT, 5_100, c = Start(1, 1))
+        assertEquals(listOf(Outcome.HELD, Outcome.DUPLICATE), member.outcomes)
+        assertEquals(Held(Place(2, 2, 0, 5_000)), member.held)
+        val host = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000).tap(CampAction.NEXT, 5_100, c = Start(1, 1), a = 1)
+        assertEquals(listOf(Outcome.REPLACED, Outcome.APPLIED), host.outcomes)
+        assertEquals(Place(3, 3, 0, 5_550), host.pending)
+    }
+
+    @Test
+    fun `a state sent while a move is held does not show it, the same phone's second Next still chains and another phone's tap is still a duplicate (16_5)`() {
+        val sent = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).sent()
+        val other = sent.tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 1)
+        assertEquals(listOf(Outcome.HELD, Outcome.DUPLICATE), other.outcomes)
+        val chained = other.tap(CampAction.NEXT, 5_200, WREN, c = Start(1, 1), o = 1, a = 1)
+        assertEquals(listOf(Outcome.REPLACED, Outcome.DUPLICATE, Outcome.APPLIED), chained.outcomes)
+        assertEquals(Place(3, 3, 0, 5_650), chained.pending)
+    }
+
+    @Test
+    fun `a boundary wait whose song is read, a member's Next then the host's Next before the start is shown skip once (16_5)`() {
+        val read = camp(cold = setOf(2)).does(Command.Hashed(2, "h-2"), 21_000)
+        val skipped = read.tap(CampAction.NEXT, 21_100, WREN, c = Start(1, 1), positionMs = SONG_MS, o = 0).tap(CampAction.NEXT, 21_200, c = Start(1, 1), positionMs = SONG_MS)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE), skipped.outcomes)
+        assertEquals(3L, skipped.pending?.entryId)
+    }
+
+    @Test
+    fun `pauseAll or a pick drops a member's unshown Next, and that phone's Next from what it then shows skips once (18_10)`() {
+        val paused = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).does(Command.PauseAll, 5_100).sent()
+        val again = paused.tap(CampAction.NEXT, 5_200, WREN, c = Start(1, 1), o = 1)
+        assertEquals(listOf(Outcome.PAUSE_ALL, Outcome.HELD), again.outcomes)
+        assertEquals(Held(Place(2, 3, 0, 5_200)), again.held)
+        val picked = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).pick(4, 5_100).sent()
+        val next = picked.tap(CampAction.NEXT, 5_200, WREN, c = Start(4, 3), positionMs = 0, o = 1)
+        assertEquals(listOf(Outcome.REPLACED, Outcome.APPLIED, Outcome.APPLIED), next.outcomes)
+        assertEquals(Place(5, 4, 0, 5_650), next.pending)
+    }
+
+    @Test
+    fun `a tap in flight across a natural boundary, or one made just before a stamped boundary start, is ALREADY_THERE, across two walks STALE (16_5, 18_4)`() {
+        val one = camp().rebased(19_200).tap(CampAction.NEXT, 19_200, WREN, c = Start(1, 1), positionMs = 18_900, o = 0)
+        assertEquals(listOf(Outcome.ALREADY_THERE), one.outcomes)
+        val two = camp().rebased(40_000).tap(CampAction.NEXT, 40_000, WREN, c = Start(1, 1), positionMs = 18_900, o = 0)
+        assertEquals(listOf(Outcome.STALE), two.outcomes)
+        val stamped = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f")), next = true), 18_600).tap(CampAction.NEXT, 18_700, WREN, c = Start(1, 1), positionMs = 18_500, o = 0)
+        assertEquals(listOf(Outcome.ALREADY_THERE), stamped.outcomes)
+    }
+
+    @Test
+    fun `a new host answers a member tap the old host applied as a no-op, applies one it never got, drops one chained to a tap it has no record of (CHAIN), and its first send answers no old tap (16_5, 18_3)`() {
+        val applied = camp().tap(CampAction.NEXT, 5_000, KIT, c = Start(1, 1), o = 0).sent().wire(6_000)
+        val resent = Command.Tap(Tapped(KIT, 1), null, CampAction.NEXT, 0, Start(1, 1), 5_000)
+        assertEquals(listOf(Outcome.STALE), Timeline.rebuilt(WREN, applied, seq = 100, rev = 1, serverNow = 6_500).does(resent, 6_500).outcomes)
+        val rebuilt = Timeline.rebuilt(WREN, camp().wire(5_500), seq = 100, rev = 1, serverNow = 6_000)
+        assertEquals(emptyMap<String, Timeline.Answer>(), rebuilt.wire(6_000).k)
+        assertEquals(listOf(Outcome.APPLIED), rebuilt.does(resent, 6_000).outcomes)
+        assertEquals(listOf(Outcome.CHAIN), rebuilt.does(Command.Tap(Tapped(KIT, 2), 1, CampAction.NEXT, 0, Start(1, 1), 5_100), 6_000).outcomes)
+    }
+
     @Test
     fun `the log drops taps past LOG_MS, each phone's last kept, and the log is whole from past the last send that showed one dropped`() {
         val log = camp().tap(CampAction.SEEK, 5_000, positionMs = 2_000).tap(CampAction.SEEK, 5_100, positionMs = 3_000).sent()
@@ -604,6 +787,7 @@ class TimelineTest {
     private companion object {
         const val ROOK = "rook"
         const val WREN = "wren"
+        const val KIT = "kit"
         const val SONG_MS: Long = 20_000
 
         /** A start's lead; with COALESCE_MS a start is stamped 450 ms after its command. */
