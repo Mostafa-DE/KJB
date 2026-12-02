@@ -1427,6 +1427,23 @@ class CampPartTest {
     }
 
     @Test
+    fun `a host let go late at the live place times its start from its sound, never the seek made with it (council round 5, Grok P3)`() = runTest {
+        // Grok round 5 (P3): the turn that lets a late hold go seeks to the live place too; the start's time to its sound
+        // was looked for from there, the seek's own move of the place taken as its first sound.
+        val loop = Loop(this)
+        val host = loop.hosting()
+        val start = loop.clock() + 1_200
+        loop.startOf = { Loop.SERVER + start }
+        loop.engine.seek(loop.engine.index + 1, 0)
+        loop.follow(host, 1_050)
+        assertTrue("made and held", loop.engine.campHolding)
+        loop.run(start + 700 - loop.clock())
+        loop.follow(host, 2_000)
+        assertFalse(loop.engine.campHolding)
+        assertEquals("no start timed from a seek", 120L, loop.follower.leadMs(CampSeek.START))
+    }
+
+    @Test
     fun `a host whose loop wakes past its own move's start before the move was made is never heard on the old song, and plays at the live place (fx3 item 5, Grok review)`() = runTest {
         val loop = Loop(this)
         // As PlaybackService sets it in a live Camp: a move by hand while the music plays fades.

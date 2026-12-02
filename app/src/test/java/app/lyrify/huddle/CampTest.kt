@@ -465,6 +465,18 @@ class CampTest {
     }
 
     @Test
+    fun `a song put on too near its start for a hold is never sought before the song's start, whatever its leads (council round 5, Grok P3)`() {
+        // Grok round 5 (P3): a start too near to hold for falls through to a put-on at the timeline as it is now, the time to
+        // the start off its place; with a start's lead timed slower than a put-on's, that seek went before 0.
+        val follower = CampFollower { 0 }
+        follower.started()
+        follower.sounded(CampSeek.START, 0, 500)
+        val step = follower.step(state(positionMs = 0, startMs = SERVER + 400), SERVER, 0, at(ferryCopy.path, 30_000), mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)::get) { _, _ -> null }
+        assertEquals(lanternCopy, step.play)
+        assertEquals(0L, step.seekTo)
+    }
+
+    @Test
     fun `a phone that never timed a load gives a held move 600 ms to be ready, till a put-on's load or its own first one stands for it (council round 5, Opus F1)`() {
         // Council round 5 (Opus F1): a host never puts a song on, so its time to be ready stayed the default 120 ms, and a
         // host slower to load than that sounded late at each start.
