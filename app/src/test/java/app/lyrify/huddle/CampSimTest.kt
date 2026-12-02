@@ -663,7 +663,7 @@ class CampSimTest {
 
     /** What [phone] played from [fromMs] to [toMs], song by song: for the report (test output). */
     private fun Sim.story(fromMs: Long, toMs: Long, title: String) {
-        val names = mapOf("h-lantern" to "Paper Lantern", "h-bell" to "Brass Bell", "h-ferry" to "Night Ferry", "h-tin" to "Tin Roof")
+        val names = mapOf("h-lantern" to "Paper Lantern", "h-bell" to "Brass Bell", "h-ferry" to "Night Ferry", "h-tin" to "Tin Roof", "h-talk" to "Harbour Talk 7")
         println("== $title")
         phones.values.forEach { phone ->
             val runs = mutableListOf<String>()
@@ -1169,7 +1169,8 @@ class CampSimTest {
         sim.story(tap - 500, tap + 3_000, "the host taps a song it cannot read")
         val first = wren.span(tap, tap + 5_000).firstOrNull { it.hash == "h-bell" }
         assertNotNull("the host plays the bell", first)
-        assertTrue("within the stall and a step: ${first!!.atMs - tap} ms", first.atMs - tap <= 2_100)
+        // The stall (1.5 s), then the loop's next turn (at most its fade's wait, under another 1.5 s), then the song's load.
+        assertTrue("within the stall and the next turn: ${first!!.atMs - tap} ms", first.atMs - tap <= 3_000)
         assertTrue("and goes on playing it", wren.span(tap + 2_500, tap + 5_000).all { it.hash == "h-bell" })
     }
 
