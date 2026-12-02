@@ -1162,6 +1162,30 @@ class CampTest {
         assertEquals("the start's lead as it was", 120L, follower.leadMs(CampSeek.PUT_ON))
     }
 
+    @Test
+    fun `back in the Camp right after the output moved, the player is still placed at once, but that seek teaches no lead (in2, cs1 item 14 with ol1)`() {
+        // Headphones in, then Play after a Pause: the place it stopped at is seconds off, far more than a route's delay, so
+        // it is placed at once (cs1 item 14); the route's first readings make that seek's time no measure of a seek (ol1).
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy)
+        fun step(serverMs: Long, at: CampAt) = follower.step(state(positionMs = 0), SERVER + serverMs, 0, at, copies::get) { _, _ -> null }
+        step(0, at(null, 0))
+        now = 100
+        follower.ready()
+        now = 30_000
+        step(30_000, at(lanternCopy.path, 30_000))
+        now = 45_000
+        follower.rerouted()
+        follower.back()
+        follower.ready()
+        val lead = follower.leadMs(CampSeek.IN_SONG)
+        assertEquals("placed at once", CampStep(seekTo = 45_000 + lead + CampFollower.DIP_OUT_MS, dip = true), step(45_000, at(lanternCopy.path, 30_010)))
+        now = 45_000 + CampFollower.DIP_OUT_MS + 900
+        follower.ready()
+        assertEquals("no lead learnt from it", lead, follower.leadMs(CampSeek.IN_SONG))
+    }
+
     // The machines, on phones joined by a fake Huddle
 
     private class Sent(val from: String, val to: String, val wake: Boolean, val message: Message)

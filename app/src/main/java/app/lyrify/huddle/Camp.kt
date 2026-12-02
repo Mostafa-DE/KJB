@@ -556,6 +556,9 @@ class CampFollower(private val ticks: () -> Long) {
             placeNow = false
             if (abs(d) > SEEK_OVER_MS) {
                 sought(kind, dip = true)
+                // Right after the output moved (ol1): placed all the same, the stale place being far more off than a
+                // route's delay, but its time to play is the route's too, no seek's.
+                if (now - reroutedAt < ROUTE_SETTLE_MS) measuring = null
                 return CampStep(seekTo = aim + leadMs(kind) + DIP_OUT_MS, next = next, done = done, dip = true)
             }
         }
