@@ -298,6 +298,12 @@ class Huddle(
      */
     private val waiting = AtomicInteger(0)
 
+    init {
+        // A play the live link took after KJB left is kept as it comes, by the read a sync makes (by HTTP then, with what the
+        // socket took: [HuddleSocket.waiting]): the server let it go as it pushed it (council c2 round 2, Grok).
+        socket?.let { link -> scope.launch { link.lingered.collect { if (it > 0) fetch(0) } } }
+    }
+
     /**
      * Sets your name as friends see it; false when nothing is left of [name] ([Invites.cleanName]). A new one goes to
      * every friend ([Message.Profile]), and nobody is waiting for another any more: a friend whose list it is taken in
