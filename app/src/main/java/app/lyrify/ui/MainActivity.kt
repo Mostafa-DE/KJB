@@ -46,6 +46,7 @@ import app.lyrify.R
 import app.lyrify.data.LedgerRepository
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LedgerStore
+import app.lyrify.data.LyricsStatus
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddlePush
 import app.lyrify.huddle.PhoneNotices
@@ -301,15 +302,19 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         asking = false
         asks = asks.drop(1)
     }
-    val stored by ledger.ledger.collectAsStateWithLifecycle(initialValue = LedgerState())
+    // Null until the ledger's first read.
+    val stored by ledger.ledger.collectAsStateWithLifecycle(initialValue = null)
     // The lyrics screens, counts and the AI's never list a book's part (books/). With the counts and the songs to check,
     // worked out off the main thread, once per ledger write (one per song a sweep looks up) or library change (area
-    // council u1), as Library's Songs sort is; the last stay until then.
-    val (state, counts, checks) = produceState(LedgerState().let { Triple(it, it.counts(), checkList(it).size) }, stored, library) {
+    // council u1), as Library's Songs sort is; the last stay until then. Until the first read's are, the shell shows an
+    // empty ledger and counts no songs for the AI: an empty ledger's count would say "All done" (Grok on w1fix).
+    val withoutBooks = produceState<Triple<LedgerState, Map<LyricsStatus, Int>, Int>?>(null, stored, library) {
+        val read = stored ?: return@produceState
         value = withContext(Dispatchers.Default) {
-            ledgerWithoutBooks(stored, (library as? LibraryState.Ready)?.library).let { Triple(it, it.counts(), checkList(it).size) }
+            ledgerWithoutBooks(read, (library as? LibraryState.Ready)?.library).let { Triple(it, it.counts(), checkList(it).size) }
         }
     }.value
+    val (state, counts, checks) = withoutBooks ?: LedgerState().let { Triple(it, it.counts(), checkList(it).size) }
     val track by NowPlaying.track.collectAsStateWithLifecycle()
     val connected by NowPlaying.connected.collectAsStateWithLifecycle()
     // The AI add-on and its models, bound while KJB shows (on a phone the AI runs on only).
@@ -359,6 +364,7 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
                 ledger = state,
                 counts = counts,
                 checks = checks,
+                ledgerRead = withoutBooks != null,
                 track = track,
                 connected = connected,
                 ai = AiState(

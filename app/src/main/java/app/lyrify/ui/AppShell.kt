@@ -145,6 +145,7 @@ fun AppShell(
     ledger: LedgerState,
     counts: Map<LyricsStatus, Int>,
     checks: Int,
+    ledgerRead: Boolean,
     track: CurrentTrack?,
     connected: Boolean,
     ai: AiState,
@@ -202,12 +203,12 @@ fun AppShell(
     )
     // Songs waiting for the AI need a look at their files: off the main thread, while the AI is on, and only where they
     // show (Tools' AI row, the AI page, Companion Now's tile) or the dock's dot needs them (the AI held as not allowed).
-    // They are counted once at the start too, and nothing is said of them until then, never "All done" first. A ledger
-    // write during a sweep looks at no file meanwhile; the last counts stay until a new count as they show again (area
-    // council u1).
+    // They are counted once at the start too, once the ledger is read, and nothing is said of them until then, never
+    // "All done" first. A ledger write during a sweep looks at no file meanwhile; the last counts stay until a new count
+    // as they show again (area council u1).
     val aiCounted = state.aiWaitingShows || ai.hold == AiHold.NOT_ALLOWED
-    val aiCounts = produceState<Pair<Int, Int>?>(null, ledger, ai.enabled, aiCounted) {
-        if (ai.enabled && (aiCounted || value == null)) {
+    val aiCounts = produceState<Pair<Int, Int>?>(null, ledger, ledgerRead, ai.enabled, aiCounted) {
+        if (ledgerRead && ai.enabled && (aiCounted || value == null)) {
             value = withContext(Dispatchers.IO) {
                 val at = System.currentTimeMillis()
                 AiQueue.of(ledger, at, ::audioWithoutLyrics).size to AiQueue.doneSince(ledger, at - DAY_MS)

@@ -112,14 +112,21 @@ class AppShellTest {
     @Test
     fun theAiCountsAreCountedOnceAtTheStartThenOnlyWhereTheyShow() {
         // Counted once at the start as before (no "All done" the first time Tools or the AI page opens), then only where
-        // they show or the dock's dot needs them, never in MainActivity (area council u1, item 9).
+        // they show or the dock's dot needs them, never in MainActivity (area council u1, item 9). The first count waits
+        // for the ledger's first read: an empty ledger before it would count 0 and stay "All done" (Grok on w1fix).
         val shell = File("src/main/java/app/lyrify/ui/AppShell.kt").readText()
         listOf(
             "val aiCounted = state.aiWaitingShows || ai.hold == AiHold.NOT_ALLOWED",
-            "produceState<Pair<Int, Int>?>(null, ledger, ai.enabled, aiCounted) {",
-            "if (ai.enabled && (aiCounted || value == null)) {",
+            "produceState<Pair<Int, Int>?>(null, ledger, ledgerRead, ai.enabled, aiCounted) {",
+            "if (ledgerRead && ai.enabled && (aiCounted || value == null)) {",
         ).forEach { assertTrue(it, it in shell) }
-        assertFalse("AiQueue.of" in File("src/main/java/app/lyrify/ui/MainActivity.kt").readText())
+        val app = File("src/main/java/app/lyrify/ui/MainActivity.kt").readText()
+        assertFalse("AiQueue.of" in app)
+        listOf(
+            "val stored by ledger.ledger.collectAsStateWithLifecycle(initialValue = null)",
+            "val read = stored ?: return@produceState",
+            "ledgerRead = withoutBooks != null,",
+        ).forEach { assertTrue(it, it in app) }
     }
 
     @Test
