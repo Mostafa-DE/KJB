@@ -96,8 +96,8 @@ class CampSimTest {
     /** What a phone played at [atMs]: the song's hash and its place, or silence ([hash] null). */
     private data class Heard(val atMs: Long, val hash: String?, val positionMs: Long)
 
-    /** A Camp state sent to a phone: when it was posted, whether it was lost on the live link (it came on reconnect), and when it came. */
-    private class Sent(val postedAt: Long, val state: Message.CampState, val lost: Boolean, var arrivedAt: Long? = null)
+    /** A Camp state sent to a phone: when it was posted, and when it came (one lost on the live link, on reconnect). */
+    private class Sent(val postedAt: Long, val state: Message.CampState, var arrivedAt: Long? = null)
 
     /**
      * A phone's network to the server: [upMs] there and [downMs] back, each plus up to [jitterMs] at random; [lossPct] of
@@ -173,9 +173,8 @@ class CampSimTest {
                     }
                     val forced = message is Message.CampState && (loseStates[to.name] ?: 0) > 0
                     if (forced) loseStates[to.name] = loseStates.getValue(to.name) - 1
-                    val lostNow = message is Message.CampState && (forced || lost(to.line))
-                    val sent = (message as? Message.CampState)?.let { Sent(now, it, lostNow).also { sent -> to.sentHere += sent } }
-                    val reconnect = if (lostNow) RECONNECT_MS + jitter(RECONNECT_MS) else 0
+                    val sent = (message as? Message.CampState)?.let { Sent(now, it).also { sent -> to.sentHere += sent } }
+                    val reconnect = if (message is Message.CampState && (forced || lost(to.line))) RECONNECT_MS + jitter(RECONNECT_MS) else 0
                     scope.backgroundScope.launch {
                         delay(to.line.downMs + jitter(to.line.jitterMs) + reconnect)
                         sent?.arrivedAt = now
