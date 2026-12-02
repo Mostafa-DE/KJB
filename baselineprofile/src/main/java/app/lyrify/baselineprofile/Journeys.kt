@@ -45,16 +45,23 @@ private const val SEARCH = "Search" // nav_search, the dock item
 private const val TOOLS = "Tools" // nav_tools, the dock item
 private const val SONGS = "Songs" // library_tab_songs
 private const val ALBUMS = "Albums" // library_tab_albums
-private const val PLAYLISTS = "Playlists" // library_tab_playlists
+private const val PLAYLISTS = "Playlists" // library_tab_playlists, and nav_playlists, the dock item
 private val LIBRARY_TABS = listOf(SONGS, PLAYLISTS, ALBUMS, "Artists", "Folders", "Books", "Genres")
 const val INSIGHTS = "Insights" // stats_title, its row in Tools
-const val HUDDLE = "Huddle" // huddle_title, its row in Tools
+const val SETTINGS = "Settings" // settings_title, the last row in Tools
 private const val PLAY = "Play" // lib_play, a list header's Play (nowbar_play, the Now bar's, is lower on screen)
 private const val PAUSE = "Pause" // player_pause
 private const val NEXT = "Next" // player_next
 private const val PREVIOUS = "Previous" // player_previous
 private const val OPEN_PLAYER = "Open the player" // nowbar_open_player, "Open the player, <title>, <artist>"
 private const val CLOSE_PLAYER = "Close the player" // player_close
+private const val POSITION = "Position" // player_position, the seek bar
+private const val COVER = "Cover of " // player_cover, "Cover of <title>. Tap for lyrics, swipe to skip."
+private const val SHOW_LYRICS = "Show the lyrics" // player_show_lyrics, the Lyrics chip on the cover
+private const val FULL_SCREEN = "Full screen" // player_full_screen, on the cover's back
+private const val LYRICS_CLOSE = "Back to the player" // lyrics_close, full screen lyrics' close
+private const val SHOW_COVER = "Show the cover of " // player_show_cover, the round chip on the cover's back
+private const val OPEN_QUEUE = "Open the queue" // player_queue_open and player_next_open, the queue's handle
 
 /**
  * The first run's way on, one per screen (OnboardingScreen.kt, setupBar): Welcome's Get started, Find your music's
@@ -129,10 +136,13 @@ fun MacrobenchmarkScope.search() {
 }
 
 /**
- * Library, Songs, Play: the player opened from the Now bar, Next and Previous pressed, then Pause, and the player closed.
- * The library is Music/KJB test/ only (the fence), so that is all it ever plays; skipped when it has nothing to play.
+ * Library, Songs, Play, and the player used as people use it: opened from the Now bar, Next and Previous, a drag along the
+ * seek bar, the cover swiped to the next song, the lyrics on the cover's back and in full screen, the queue swiped up from
+ * its handle and flung, then Pause and the player dragged down by its cover to close. The library is Music/KJB test/ only
+ * (the fence), so that is all it ever plays; skipped when it has nothing to play. The cover is never tapped (a double tap
+ * loves the song) and no lyrics line or queue row is tapped: nothing is changed but the bench app's own queue position.
  */
-fun MacrobenchmarkScope.playNextAndPrevious() {
+fun MacrobenchmarkScope.usePlayer() {
     goTo(LIBRARY)
     if (!openSongs()) return
     // The header's Play, at the top of the list: the highest on screen, never the Now bar's below it.
@@ -150,8 +160,47 @@ fun MacrobenchmarkScope.playNextAndPrevious() {
             find { label(step) && isEnabled }?.click() ?: skipped("no $step on the player")
             device.waitForIdle()
         }
+        // From a third of the song to two thirds: the seek bar follows the finger and seeks on the lift.
+        find { label(POSITION) }?.visibleBounds?.let { bar ->
+            device.swipe(bar.left + bar.width() / 3, bar.centerY(), bar.left + bar.width() * 2 / 3, bar.centerY(), 30)
+            device.waitForIdle()
+        } ?: skipped("no seek bar")
+        // Sideways across the cover, right to left: the next song's cover slides in and it plays.
+        find { contentDescription?.startsWith(COVER) == true }?.visibleBounds?.let { cover ->
+            device.swipe(cover.right - cover.width() / 6, cover.centerY(), cover.left + cover.width() / 6, cover.centerY(), 15)
+            device.waitForIdle()
+        } ?: skipped("no cover to swipe")
+        if (find { label(SHOW_LYRICS) }?.click() == null) {
+            skipped("no Lyrics chip on the cover")
+        } else {
+            find { label(FULL_SCREEN) }?.click() ?: skipped("no Full screen on the cover's back")
+            if (find { label(LYRICS_CLOSE) } != null) {
+                mainList(timeoutMs = 2_000)?.fling(Direction.DOWN)
+                find { label(LYRICS_CLOSE) }?.click()
+                device.waitForIdle()
+            }
+            find { contentDescription?.startsWith(SHOW_COVER) == true }?.click() ?: skipped("no way back to the cover")
+            device.waitForIdle()
+        }
+        // Up from the handle under the controls, as people open the queue; its handle leaves the tree while it shows.
+        find { contentDescription?.startsWith(OPEN_QUEUE) == true }?.visibleBounds?.let { handle ->
+            device.swipe(handle.centerX(), handle.centerY(), handle.centerX(), device.displayHeight / 4, 20)
+            if (device.wait(Until.gone(By.descStartsWith(OPEN_QUEUE)), 3_000) == true) {
+                mainList(timeoutMs = 2_000)?.fling(Direction.DOWN)
+                // Back shuts the queue, not the player.
+                pressBack()
+                device.waitForIdle()
+            } else {
+                skipped("the queue did not come up")
+            }
+        } ?: skipped("no queue handle")
         find(timeoutMs = 2_000) { label(PAUSE) }?.click()
-        find { label(CLOSE_PLAYER) }?.click() ?: pressBack()
+        // Down by the cover, as people close it (a mostly downward move on the cover is the player's); Close if it stayed.
+        find { contentDescription?.startsWith(COVER) == true }?.visibleBounds?.let { cover ->
+            device.swipe(cover.centerX(), cover.top + cover.height() / 4, cover.centerX(), device.displayHeight * 9 / 10, 20)
+            device.waitForIdle()
+        }
+        find(timeoutMs = 2_000) { label(CLOSE_PLAYER) }?.click()
         device.waitForIdle()
     } finally {
         // Silent whatever happened above: the media key reaches the session playing, and pausing twice is harmless.
@@ -160,9 +209,23 @@ fun MacrobenchmarkScope.playNextAndPrevious() {
 }
 
 /**
- * Tools, then [tool]'s row ([INSIGHTS], [HUDDLE]), scrolled to when out of view: its page opened and flung, and Back.
- * A fresh install has no plays and no Huddle name yet, so they show Insights' start and Huddle's name page; nothing is
- * saved.
+ * The dock's default items in turn and back, each tap showing a root KJB keeps as it was left (Library's songs are not
+ * read again): the kept-root path people take most between pages.
+ */
+fun MacrobenchmarkScope.switchDock() {
+    listOf(PLAYLISTS, SEARCH, TOOLS, LIBRARY, SEARCH, LIBRARY).forEach { goTo(it) }
+}
+
+/** Home, then KJB again while it still runs: the warm resume people make many times a day, back where they left it. */
+fun MacrobenchmarkScope.homeAndBack() {
+    pressHome()
+    startActivityAndWait()
+    find(timeoutMs = 10_000) { label(LIBRARY) } ?: skipped("KJB did not come back to the Library")
+}
+
+/**
+ * Tools, then [tool]'s row ([INSIGHTS], [SETTINGS]), scrolled to when out of view: its page opened and flung, and Back.
+ * A fresh install has no plays yet, so Insights shows its start; nothing is tapped on either page, so nothing is saved.
  */
 fun MacrobenchmarkScope.openTool(tool: String) {
     goTo(TOOLS)
