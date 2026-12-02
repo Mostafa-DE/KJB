@@ -28,6 +28,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -57,6 +60,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
@@ -80,15 +84,17 @@ import kotlinx.coroutines.launch
 
 /**
  * The progress bar: a 6 dp track in a 48 dp touch area, a tap or a sideways drag seeks (on release), and the times under
- * it. A mostly vertical drag on it is the player's ([detectSidewaysDrag]).
+ * it. A mostly vertical drag on it is the player's ([detectSidewaysDrag]). The fill and the knob read the clock as they
+ * are drawn and placed; only the second shown (the time, and what TalkBack hears) recomposes it, once a second (u2fix).
  */
 @Composable
 internal fun ProgressBar(ui: PlayerUi, onSeek: (Long) -> Unit, marks: @Composable () -> Unit = {}) {
-    val now = rememberClock(ui.playing, everyMs = 500)
-    val position = ui.positionAt(now)
+    val now = rememberClockState(ui.playing, everyMs = 500)
+    val position by remember(ui) { derivedStateOf { ui.positionAt(now.value) / 1_000 * 1_000 } }
     val duration = ui.durationMs
     var dragging by remember { mutableStateOf<Float?>(null) }
     val share = dragging ?: ringShare(position, duration)
+    val drawn = { dragging ?: ringShare(ui.positionAt(now.value), duration) }
     val highlight = LocalBrandColors.current.highlight
     val label = stringResource(R.string.player_position)
     val state = "${clock(position)} / ${clock(duration)}"
@@ -121,14 +127,14 @@ internal fun ProgressBar(ui: PlayerUi, onSeek: (Long) -> Unit, marks: @Composabl
             },
     ) {
         Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(highlight.copy(alpha = 0.16f)))
-        Box(Modifier.fillMaxWidth(share).height(6.dp).clip(CircleShape).background(highlight))
+        Box(Modifier.fillMaxWidth().height(6.dp).drawBehind { drawRoundRect(highlight, size = size.copy(width = size.width * drawn()), cornerRadius = CornerRadius(size.height / 2)) })
         // P2: the bookmarks' ticks and the part repeating.
         marks()
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val knob by animateFloatAsState(if (dragging != null) KNOB_DRAG_SCALE else 1f, motion(tween(Motion.QUICK_MS), LocalReducedMotion.current), label = "knob")
             Box(
                 Modifier
-                    .offset(x = maxWidth * share - 11.dp)
+                    .offset { IntOffset((maxWidth * drawn() - 11.dp).roundToPx(), 0) }
                     .size(22.dp)
                     .graphicsLayer {
                         scaleX = knob

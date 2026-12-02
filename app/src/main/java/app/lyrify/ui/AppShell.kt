@@ -373,7 +373,7 @@ fun AppShell(
             val preview = (swipe.taking as? BackTaking.Pages)?.views.orEmpty()
             ViewLayers(state.views, preview, barOnScreen, swipe, reduced, barTop) { view ->
                 when (view) {
-                    FullScreen.Player -> PlayerView()
+                    FullScreen.Player -> PlayerView(settings)
                     FullScreen.FullLyrics -> FullLyricsView()
                     is FullScreen.SyncEditor -> SyncEditorView(view)
                     is FullScreen.EditTags -> EditTagsView(view)

@@ -174,13 +174,13 @@ val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000
 val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 187_500)
 
 /**
- * Huddle's history on plays.db's own SQL ([PlaysSchema], version 6) on the laptop's SQLite, in memory ([db]): what
- * [SqlHuddleLog] runs on the phone, the same statements with the same values ([keptCardArgs], [friendPlayArgs]), a query's
- * values bound as text as the phone binds them, and rows read the same way ([keptCardOf], [friendPlayOf]). [failing]:
- * every write and read fails, as a full or damaged plays.db would; [forgetFails]: only letting a friend go fails;
- * [readsFail]: only reads fail.
+ * Huddle's history and the Camp log on plays.db's own SQL ([PlaysSchema], versions 6 and 10) on the laptop's SQLite, in
+ * memory ([db]): what [SqlHuddleLog] runs on the phone, the same statements with the same values ([keptCardArgs],
+ * [friendPlayArgs], [campVisitArgs]...), a query's values bound as text as the phone binds them, and rows read the same
+ * way ([keptCardOf], [friendPlayOf], [campVisitOf]...). [failing]: every write and read fails, as a full or damaged
+ * plays.db would; [forgetFails]: only letting a friend go fails; [readsFail]: only reads fail.
  */
-class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, AutoCloseable {
+class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, CampLog, AutoCloseable {
     var failing: Boolean = false
     var forgetFails: Boolean = false
     var readsFail: Boolean = false
@@ -213,7 +213,26 @@ class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, AutoClosea
     override suspend fun forget(friend: String): Boolean = !forgetFails && write {
         db.update(PlaysSchema.FORGET_FRIEND_CARDS, friend)
         db.update(PlaysSchema.FORGET_FRIEND_PLAYS, friend)
+        db.update(PlaysSchema.FORGET_FRIEND_CAMPS, friend)
+        db.update(PlaysSchema.FORGET_FRIEND_REACTIONS, friend)
     }
+
+    override suspend fun keepCamp(visit: CampVisit): Boolean = write {
+        db.update(PlaysSchema.CAMP_VISIT, *campVisitArgs(visit))
+        visit.friends.forEach { (friend, ms) -> db.update(PlaysSchema.CAMP_FRIEND, visit.campId, friend, ms) }
+    }
+
+    override suspend fun keepReaction(reaction: KeptReaction): Boolean = write { db.update(PlaysSchema.CAMP_REACTION, *keptReactionArgs(reaction)) }
+
+    override suspend fun keepCampSong(song: KeptCampSong): Boolean = write { db.update(PlaysSchema.CAMP_SONG, *keptCampSongArgs(song)) }
+
+    override suspend fun closeCamps(): Boolean = write { db.update(PlaysSchema.CLOSE_CAMPS) }
+
+    override suspend fun campsSince(from: Long): CampHistory? = CampHistory(
+        campVisitsOf(read(PlaysSchema.CAMP_VISITS, from.toString(), row = ::campVisitOf) ?: return null),
+        read(PlaysSchema.CAMP_REACTIONS, from.toString(), row = ::keptReactionOf) ?: return null,
+        read(PlaysSchema.CAMP_SONGS, from.toString(), row = ::keptCampSongOf) ?: return null,
+    )
 
     override fun close() = db.close()
 
