@@ -2245,14 +2245,14 @@ class HuddleTest {
         val (juniper, _) = phone("Juniper")
         val invite = juniper.parse(link(wren, song))!!
         server.online = false
-        assertFalse("kept while the server cannot hear it", wren.cancel(wrenState.now.invites.single().token))
+        assertEquals("kept while the server cannot hear it", Cancelled.NoAnswer, wren.cancel(wrenState.now.invites.single().token))
         assertEquals(1, wrenState.now.invites.size)
         server.online = true
-        assertTrue(wren.cancel(wrenState.now.invites.single().token))
+        assertEquals(Cancelled.Done, wren.cancel(wrenState.now.invites.single().token))
         assertTrue(wrenState.now.invites.isEmpty())
         assertTrue(server.invites.isEmpty())
         assertEquals(Accepted.Expired, juniper.accept(invite))
-        assertFalse(wren.cancel("no-such-invite"))
+        assertEquals(Cancelled.NoAnswer, wren.cancel("no-such-invite"))
     }
 
     @Test
@@ -2931,7 +2931,7 @@ class HuddleTest {
         assertEquals("kept to send again", 1, juniperState.now.joins.size)
         server.online = true
         // Juniper said it did not work: Wren took the invite back.
-        assertTrue(wren.cancel(wrenState.now.invites.single().token))
+        assertEquals(Cancelled.Done, wren.cancel(wrenState.now.invites.single().token))
         assertEquals(Accepted.Expired, juniper.accept(invite))
         assertTrue(juniperState.now.friends.isEmpty())
         assertTrue(juniperState.now.joins.isEmpty())
@@ -3021,7 +3021,9 @@ class HuddleTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, _) = phone("Juniper")
         val joined = juniper.accept(juniper.parse(link(wren))!!) as Accepted.Joined
-        assertTrue(wren.cancel(wrenState.now.invites.single().token))
+        // Council c2 round 2 (Claude): the friend came silently; the cancel says who had joined.
+        val cancelled = wren.cancel(wrenState.now.invites.single().token)
+        assertEquals(Cancelled.Joined(wrenState.now.friends.single()), cancelled)
         assertEquals(listOf("Juniper"), wrenState.now.friends.map { it.name })
         assertEquals(joined.friend.inBox, wrenState.now.friends.single().outBox)
         assertTrue(wrenState.now.invites.isEmpty())
@@ -3048,6 +3050,40 @@ class HuddleTest {
         assertFalse(juniperOnWren.inBox in server.boxes)
         assertFalse(rookOnWren.inBox in server.boxes)
         assertFalse(rookOnWren.outBox in server.boxes)
+    }
+
+    @Test
+    fun `a mailbox drop the server refuses is not asked again, and one without an answer is asked once a sync`() = runTest {
+        // Council c2 round 2 (Claude): a drop refused for good was asked again at every sync, at its start and its end.
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (rook, _) = phone("Rook")
+        val (juniperOnWren, _) = friends(wren, juniper)
+        friends(rook, wren)
+        val drops = { server.requests.count { it == "dropBoxes" } }
+        server.silent = setOf("dropBoxes")
+        assertTrue(wren.remove(juniperOnWren.id))
+        var before = drops()
+        wren.sync()
+        assertEquals("no answer: asked once a sync", before + 1, drops())
+        server.silent = emptySet()
+        server.refusing = setOf("dropBoxes")
+        wren.sync()
+        assertTrue("the server's no ends it", wrenState.now.dropping.isEmpty())
+        before = drops()
+        wren.sync()
+        assertEquals(before, drops())
+    }
+
+    @Test
+    fun `a friend's mailbox is dropped by the sync that reads their goodbye`() = runTest {
+        // Council c2 round 2 review (Grok): asked only at a sync's start, it waited for the next sync, and a wake makes one sync.
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        assertTrue(wren.remove(juniperOnWren.id))
+        assertTrue(juniper.sync())
+        assertFalse(wrenOnJuniper.inBox in server.boxes)
     }
 
     @Test
@@ -3093,5 +3129,29 @@ class HuddleTest {
         history.readsFail = true
         wren.sync()
         assertEquals(1, handed.size)
+    }
+
+    @Test
+    fun `one friend's slow network holds back no other friend's newer now, and never lands an older now after a newer one`() = runTest {
+        // Council c2 round 2 (Claude): the sends to every friend waited together, so a pause waited on one friend's slow send.
+        val (wren, _) = phone("Wren")
+        val (rook, _) = phone("Rook")
+        val (juniper, _) = phone("Juniper")
+        val (_, wrenOnJuniper) = friends(wren, juniper)
+        val (_, rookOnJuniper) = friends(rook, juniper)
+        server.sendDelays = mapOf(rookOnJuniper.outBox to 10_000L)
+        juniper.listening(NowState.PLAYING, 0, now + testScheduler.currentTime) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS)
+        runCurrent()
+        juniper.listening(NowState.PAUSED, 1_000, now + testScheduler.currentTime) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS)
+        runCurrent()
+        wren.sync()
+        assertEquals("not held back by Rook's slow send", listOf(NowState.PAUSED), wren.state.first().live.values.map { it.state })
+        assertTrue(server.waiting(wrenOnJuniper.outBox).isNotEmpty())
+        advanceTimeBy(30_000)
+        runCurrent()
+        rook.sync()
+        assertEquals("the pause landed after the play it replaces", listOf(NowState.PAUSED), rook.state.first().live.values.map { it.state })
     }
 }

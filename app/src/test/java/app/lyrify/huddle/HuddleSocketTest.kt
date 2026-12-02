@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -512,10 +513,15 @@ class HuddleSocketTest {
     }
 
     /** A phone of its own on [http], its live link [socket]. */
-    private fun huddle(http: FakeServer, name: String, socket: HuddleSocket?): Pair<Huddle, MemoryHuddle> {
-        val storage = MemoryHuddle(HuddleState(name = name))
+    private fun huddle(
+        http: FakeServer,
+        name: String,
+        socket: HuddleSocket?,
+        storage: MemoryHuddle = MemoryHuddle(HuddleState(name = name)),
+        history: JdbcHuddleLog = JdbcHuddleLog().also(histories::add),
+    ): Pair<Huddle, MemoryHuddle> {
         val host = "kjb-huddle.up.railway.app"
-        return Huddle(storage, http, host, listOf(host), System::currentTimeMillis, SecureRandom(), scope, JdbcHuddleLog().also(histories::add), socket = socket, photos = tempPhotos()) to storage
+        return Huddle(storage, http, host, listOf(host), System::currentTimeMillis, SecureRandom(), scope, history, socket = socket, photos = tempPhotos()) to storage
     }
 
     @Test
@@ -593,6 +599,67 @@ class HuddleSocketTest {
         assertEquals("closed a while after KJB left", 1000, peer.closes.poll(5, TimeUnit.SECONDS))
         assertTrue(wren.sync())
         assertEquals(listOf(lantern), wren.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
+    }
+
+    @Test
+    fun `a play pushed while the socket lingers after KJB left is kept at once, so a process that dies then loses nothing`() = runBlocking {
+        // Council c2 round 2 (Grok P2): it waited in memory for the next sync, and Android may end KJB in that minute.
+        val http = FakeServer()
+        val peer = peer()
+        val (wren, wrenState) = huddle(http, "Wren", socket(clock = System::currentTimeMillis))
+        val history = histories.last()
+        val (juniper, _) = huddle(http, "Juniper", null)
+        val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
+        assertTrue(wren.sync())
+        val juniperOnWren = wrenState.now.friends.single()
+        val front = wren.syncWhileInFront()
+        peer.next()
+        peer.say(ready)
+        peer.say("""{"t":"synced"}""")
+        front.cancel()
+        delay(100)
+        // The read held when KJB left answers with Juniper's now; no sync reads after it.
+        peer.say(sealed(juniperOnWren.inBox, 5, joined.friend, Message.Now("n1", now, bell, NowState.PLAYING, 0)))
+        withTimeout(5_000) {
+            while (wren.state.first().live.isEmpty()) delay(20)
+        }
+        peer.say(sealed(juniperOnWren.inBox, 6, joined.friend, Message.Play("p1", System.currentTimeMillis(), lantern)))
+        withTimeoutOrNull(3_000) {
+            while (history.plays(juniperOnWren.id, 0, 10).isNullOrEmpty()) delay(20)
+        }
+        // KJB's process ends: a new Huddle over the same files.
+        val (restarted, _) = huddle(http, "Wren", null, wrenState, history)
+        assertEquals(listOf(lantern), restarted.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
+    }
+
+    @Test
+    fun `a play pushed while the socket lingers is kept from what the socket took when the HTTP read gets no answer`() = runBlocking {
+        // Council c2 round 2 review (Grok): the read that keeps it went by HTTP only, and one without an answer kept nothing.
+        val http = FakeServer()
+        val peer = peer()
+        val (wren, wrenState) = huddle(http, "Wren", socket(clock = System::currentTimeMillis))
+        val history = histories.last()
+        val (juniper, _) = huddle(http, "Juniper", null)
+        val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
+        assertTrue(wren.sync())
+        val juniperOnWren = wrenState.now.friends.single()
+        val front = wren.syncWhileInFront()
+        peer.next()
+        peer.say(ready)
+        peer.say("""{"t":"synced"}""")
+        front.cancel()
+        delay(100)
+        peer.say(sealed(juniperOnWren.inBox, 5, joined.friend, Message.Now("n1", now, bell, NowState.PLAYING, 0)))
+        withTimeout(5_000) {
+            while (wren.state.first().live.isEmpty()) delay(20)
+        }
+        http.online = false
+        peer.say(sealed(juniperOnWren.inBox, 6, joined.friend, Message.Play("p1", System.currentTimeMillis(), lantern)))
+        withTimeoutOrNull(3_000) {
+            while (history.plays(juniperOnWren.id, 0, 10).isNullOrEmpty()) delay(20)
+        }
+        val (restarted, _) = huddle(http, "Wren", null, wrenState, history)
+        assertEquals(listOf(lantern), restarted.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
     }
 
     @Test

@@ -835,4 +835,13 @@ class HuddleScreenTest {
         }
         assertTrue((privacy + sees).none { it == '\u2014' })
     }
+
+    @Test
+    fun `an invite cancelled after a friend accepted it says who had already joined`() {
+        // Council c2 round 2 (Claude): the friend was added with nothing said, after the tap on Cancel.
+        assertTrue("""<string name="huddle_cancel_joined">%1${'$'}s had already joined</string>""" in File("src/main/res/values/strings_huddle.xml").readText())
+        val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText()
+        assertTrue(page.contains("is Cancelled.Joined -> toasts.show(Toast(resources.getString(R.string.huddle_cancel_joined, cancelled.friend.shownName), R.drawable.ic_person))"))
+        assertTrue(page.contains("Cancelled.NoAnswer -> toasts.show(Toast(resources.getString(R.string.huddle_no_answer), R.drawable.ic_error, Tone.ERROR))"))
+    }
 }
