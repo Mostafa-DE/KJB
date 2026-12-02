@@ -821,13 +821,14 @@ internal fun CampReactions(view: CampView, open: Boolean, onOpen: (Boolean) -> U
 }
 
 /**
- * The song's details under the cover: [details] (the title and its links, the chips), then the [seek] bar and its times,
- * one under the other. In a Camp ([view]; 4.4, rp1: on the cover the picker sat right above Lyrics and the react button)
+ * The song's details under the cover: [details] (the title and its links, the chips), then the [seek] bar (with the
+ * part's A and B handles over it, their stems reaching into it) and its times, one under the other. In a Camp ([view]; 4.4, rp1: on the cover the picker sat right above Lyrics and the react button)
  * the reaction picker opens over them while [open] ([CampReactionPicker]): 16 dp down, so a finger for it never lands on
  * Lyrics or the react button, as wide as they are, growing down, never past their foot, which is Play's row. While it is
  * open, every line it covers, even in part, is left out (the owner: a line cut in half at its foot), and with its three
- * rows the seek bar and its times too, wherever they are (their ends stuck out at its sides): not drawn, not tapped, not in
- * TalkBack, their room kept so nothing moves. Lines clear of it stay; all come back as it closes or goes back to one row.
+ * rows all of [seek] too, wherever it is (the bar's ends stuck out at its sides): not drawn, not tapped, not in TalkBack,
+ * their room kept so nothing moves. Lines clear of it stay. Back to one row, the seek bar comes back unless that row
+ * covers it; as it closes, all come back.
  */
 @Composable
 internal fun CampDetails(view: CampView?, open: Boolean, details: @Composable () -> Unit, seek: @Composable () -> Unit) {

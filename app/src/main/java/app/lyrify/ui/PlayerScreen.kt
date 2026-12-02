@@ -787,9 +787,12 @@ fun PlayerView() {
                             if (!inCamp) SuggestedLine(ui, settings.suggestions.showReasons)
                             PlayerChips(ui, extras)
                             Spacer(Modifier.height(LINKS_GAP))
-                            PartHandles(ui, extras)
                         },
-                        seek = { ProgressBar(ui, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) }) },
+                        // The part's handles go with the bar their stems reach into.
+                        seek = {
+                            PartHandles(ui, extras)
+                            ProgressBar(ui, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
+                        },
                     )
                     QueueSwipe(ui, settings.library, queue) {
                         MainRow(ui, settings, connection, bookNow, steer = steer)
