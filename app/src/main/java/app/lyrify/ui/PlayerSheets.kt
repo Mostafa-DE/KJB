@@ -43,6 +43,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -384,8 +385,9 @@ private fun SleepSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
 /** What is left: the time, the songs to go (this one too), or the time to the end of the last song. */
 @Composable
 private fun SleepReadout(timer: SleepTimer, ui: PlayerUi) {
-    val now = rememberClock(true, everyMs = 500)
-    val left = sleepLeftMs(timer, now, ui.positionAt(now), ui.durationMs, ui.speed)
+    val clock = rememberClockState(true, everyMs = 500)
+    // To the second, as [clock] shows it: the readout recomposes once a second, never on the half-second ticks (u2fix).
+    val left by remember(timer, ui) { derivedStateOf { sleepLeftMs(timer, clock.value, ui.positionAt(clock.value), ui.durationMs, ui.speed)?.let { it / 1_000 * 1_000 } } }
     val (value, words) = when {
         timer is SleepTimer.BySongs && timer.left > 1 -> timer.left.toString() to stringResource(R.string.sleep_songs_left)
         timer is SleepTimer.BySongs -> clock(left ?: 0) to stringResource(R.string.sleep_song_left)
