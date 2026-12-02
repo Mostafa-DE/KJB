@@ -105,7 +105,10 @@ private data class SleepWords(val text: String, val spoken: String)
 @Composable
 private fun sleepWords(ui: PlayerUi, timer: SleepTimer): SleepWords {
     val now = rememberClockState(true, everyMs = 500)
-    val shown = remember(timer, ui) { derivedStateOf { sleepShown(timer, sleepLeftMs(timer, now.value, ui.positionAt(now.value), ui.durationMs, ui.speed), ui.playing) } }.value
+    // Its last minute to the second, as [clock] shows it: no recomposition on the half-second ticks either (u2fix).
+    val shown = remember(timer, ui) {
+        derivedStateOf { sleepShown(timer, sleepLeftMs(timer, now.value, ui.positionAt(now.value), ui.durationMs, ui.speed), ui.playing).let { if (it is SleepShown.Clock) it.copy(ms = it.ms / 1_000 * 1_000) else it } }
+    }.value
     val text = when (shown) {
         is SleepShown.Minutes -> stringResource(R.string.sleep_minutes_chip, shown.minutes)
         is SleepShown.Clock -> clock(shown.ms)
