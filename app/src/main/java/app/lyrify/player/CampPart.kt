@@ -236,14 +236,16 @@ fun campRejoinMs(follower: CampFollower, ahead: Int, positionMs: Long, lateMs: L
  * audio ([hashOf], null when not read): the song it is on now when that is the Camp's song's [hash] (its player went on to
  * it by itself before the Pause was stamped, or the host chose it); else, still on the song it paused on ([pausedOn]), the
  * first of the Camp's song after it, within the [ahead] songs the Camp moved on and its next songs ([Messages.CAMP_NEXT_MAX]),
- * past a song put next or moved meanwhile (council round 6, Opus F1). Null for any other: a song the host chose while
- * paused (a tap, Next, another queue) plays as chosen, and its state names it to the Camp (council round 5, Fable P1).
+ * past a song put next or moved meanwhile (council round 6, Opus F1), or else the nearest before it, dragged there (Grok
+ * review of fx8, F2). Null for any other: a song the host chose while paused (a tap, Next, another queue) plays as chosen,
+ * and its state names it to the Camp (council round 5, Fable P1).
  */
 fun campRejoinAt(queue: Queue, ahead: Int, hash: String, pausedOn: String?, hashOf: (QueueItem) -> String?): Int? {
     val on = queue.items.getOrNull(queue.index)?.let(hashOf)
     if (on == hash) return queue.index
     if (on == null || on != pausedOn) return null
     return (queue.index + 1..minOf(queue.index + ahead + Messages.CAMP_NEXT_MAX, queue.items.lastIndex)).firstOrNull { hashOf(queue.items[it]) == hash }
+        ?: (0 until queue.index).lastOrNull { hashOf(queue.items[it]) == hash }
 }
 
 /** A dip looks this often whether the player plays again after its seek. */

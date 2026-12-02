@@ -1787,7 +1787,7 @@ class CampPartTest {
         assertEquals("the Camp's song where it was", 0, campRejoinAt(queue(songs), 0, "h-ferry", "h-ferry", hashOf))
         assertEquals("the Camp moved on a song", 1, campRejoinAt(queue(songs), 1, "h-bell", "h-ferry", hashOf))
         assertNull("a song tapped while paused: its own place, the Camp's song not there", campRejoinAt(queue(songs, index = 2), 0, "h-ferry", "h-ferry", hashOf))
-        assertNull("past the queue's end", campRejoinAt(queue(songs, index = 2), 1, "h-bell", "h-tin", hashOf))
+        assertNull("past the queue's end", campRejoinAt(queue(songs, index = 2), 1, "h-moss", "h-tin", hashOf))
         assertNull("a song not read yet", campRejoinAt(queue(songs), 0, "h-ferry", "h-ferry") { null })
     }
 
