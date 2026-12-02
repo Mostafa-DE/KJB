@@ -369,8 +369,12 @@ class CampTest {
         // A turn past the start, the player still starting, is no start again (council round 3): its time is from the first.
         now = 1_020
         assertEquals(CampStep(next = bellCopy), step(at(lanternCopy.path, 0, playing = false)))
+        // Media3 tells a ready player as playing inside the Play: no start's time; its first sound is (campSound; council
+        // round 4, fx6 item 1).
         now = 1_060
         follower.ready()
+        assertEquals(start, follower.leadMs(CampSeek.START))
+        follower.sounded(start + 60)
         assertEquals(start + 60, follower.leadMs(CampSeek.START))
     }
 
@@ -413,22 +417,17 @@ class CampTest {
         assertEquals(seekLead(400, 200, 1_500), follower.leadMs(CampSeek.PREPARE))
         follower.prepared(9_000)
         assertEquals(1_500L, follower.leadMs(CampSeek.PREPARE))
-        // A start that took 300 ms to sound, then one of 100.
+        // A start that took 300 ms to sound, then one of 100, then one of a second (council round 4, fx6 item 1: its time
+        // to its first sound, campSound; a stall over 1.5 s is never told).
         follower.started()
         now = 300
         follower.ready()
+        assertEquals("the playing callback is no start's time", first, follower.leadMs(CampSeek.START))
+        follower.sounded(300)
         assertEquals(300L, follower.leadMs(CampSeek.START))
-        follower.started()
-        now = 400
-        follower.ready()
+        follower.sounded(100)
         assertEquals(seekLead(300, 100), follower.leadMs(CampSeek.START))
-        follower.started()
-        now = 2_000
-        follower.ready()
-        assertEquals("a stall is no start's time", seekLead(300, 100), follower.leadMs(CampSeek.START))
-        follower.started()
-        now = 3_000
-        follower.ready()
+        follower.sounded(1_000)
         assertEquals(600L, follower.leadMs(CampSeek.START))
         assertEquals("the other leads as they were", first, follower.leadMs(CampSeek.PUT_ON))
     }

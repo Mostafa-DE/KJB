@@ -144,6 +144,30 @@ fun CoroutineScope.campPrepare(engine: CrossfadeEngine, follower: CampFollower, 
 }
 
 /**
+ * A start's time from its hold let go ([CrossfadeEngine.campHold]) to its first sound, for its [CampSeek.START] lead
+ * ([CampFollower.sounded]): Media3 reads a ready player as playing inside the Play itself, its listeners told there, but
+ * its place moves only as its audio plays out (the audio sink's place), so till the first move of [engine]'s place,
+ * looked at every [DIP_LOOK_MS], at most [CampFollower.PREPARE_LOOK_MS]. A player not ready yet counts from when it is:
+ * the time before is its readiness, [CampSeek.PREPARE]'s (council round 4, fx6 item 1). None once it went to another
+ * song or paused meanwhile.
+ */
+fun CoroutineScope.campSound(engine: CrossfadeEngine, follower: CampFollower): Job = launch {
+    val uid = engine.loaded.getOrNull(engine.index)
+    val at = engine.positionMs
+    val stays = { engine.playWhenReady && engine.loaded.getOrNull(engine.index) == uid }
+    var from = SystemClock.elapsedRealtime()
+    val heard = withTimeoutOrNull(CampFollower.PREPARE_LOOK_MS) {
+        while (stays() && engine.playbackState != Player.STATE_READY) {
+            delay(DIP_LOOK_MS)
+            from = SystemClock.elapsedRealtime()
+        }
+        while (stays() && engine.positionMs == at) delay(DIP_LOOK_MS)
+        stays()
+    }
+    if (heard == true) follower.sounded(SystemClock.elapsedRealtime() - from)
+}
+
+/**
  * The host's own move waiting for its start (ss1): its [number] ([CampNow.move]), the song ([uid]) and place it goes to,
  * and whether its player went there yet ([made]: held, silent, till its start).
  */
@@ -606,9 +630,13 @@ internal class CampHands(
     /** A catch-up seek's dip, or the gain coming back up, under way ([campDip]). */
     private var dip: Job? = null
 
-    /** The fade out over a start's wait (ss1), and a held move's time to be ready being measured ([campPrepare]). */
+    /**
+     * The fade out over a start's wait (ss1), a held move's time to be ready being measured ([campPrepare]), and a start's
+     * time to its first sound ([campSound]).
+     */
     private var fade: Job? = null
     private var preparing: Job? = null
+    private var sounding: Job? = null
 
     /** The player now, as a turn reads it (a Pause noted while it waited at a song's end is taken). */
     fun now(): CampPlayerNow = CampPlayerNow(
@@ -632,6 +660,9 @@ internal class CampHands(
 
     /** A turn's [moves] done ([CampMoves], in its order): the player's playWhenReady after them. */
     fun apply(moves: CampMoves): Boolean {
+        val holding = engine.campHolding
+        // A start's first sound is no more to be timed once the player moves again.
+        if (moves.hold == true || moves.make != null || moves.step?.let { it.play != null || it.seekTo != null } == true) sounding?.cancel()
         moves.calls.forEach { call ->
             scope.launch {
                 when (call) {
@@ -712,6 +743,11 @@ internal class CampHands(
             }
         }
         engine.campWaits = moves.waits
+        // A start let go to play: its time to its first sound (council round 4, fx6 item 1).
+        if (holding && !engine.campHolding && engine.playWhenReady) {
+            sounding?.cancel()
+            sounding = scope.campSound(engine, follower)
+        }
         camp.filling(step?.filling == true)
         step?.done?.let(camp.files::played)
         following(moves.following)
@@ -727,6 +763,7 @@ internal class CampHands(
         dip?.cancel()
         fade?.cancel()
         preparing?.cancel()
+        sounding?.cancel()
         engine.campWaits = false
         engine.campGain = 1f
         engine.setPauseAtEndOfItems(false)

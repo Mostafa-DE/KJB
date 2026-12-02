@@ -257,6 +257,132 @@ class CampPartTest {
         }
     }
 
+    /**
+     * KJB's engine with Crossfade off over real ExoPlayers ([GaplessEngine], as the service has them) in Robolectric, each
+     * song a WAV file of [seconds] of a tone (Media3 plays its PCM without a decoder), its coroutines on the main thread
+     * at once as CampFront runs them. Robolectric's AudioTrack counts each byte written as played, and a paused player
+     * writes a short file whole: its place moves only on the player's own thread's turns. [step] moves virtual time.
+     */
+    private class RealPlayer(seconds: Int = 3) {
+        private val wav = java.io.File.createTempFile("camp-tone", ".wav").apply {
+            deleteOnExit()
+            val frames = 44_100 * seconds
+            val bytes = java.nio.ByteBuffer.allocate(44 + frames * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            bytes.put("RIFF".toByteArray()).putInt(36 + frames * 4).put("WAVE".toByteArray())
+            bytes.put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(2).putInt(44_100).putInt(44_100 * 4).putShort(4).putShort(16)
+            bytes.put("data".toByteArray()).putInt(frames * 4)
+            repeat(frames) { i -> (kotlin.math.sin(2 * Math.PI * 440 * i / 44_100) * 8_000).toInt().toShort().let { bytes.putShort(it).putShort(it) } }
+            writeBytes(bytes.array())
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val slots = mutableListOf<GaplessEngine>()
+        val engine = CrossfadeEngine(
+            newSlot = {
+                GaplessEngine(org.robolectric.RuntimeEnvironment.getApplication(), { app.lyrify.settings.Settings() }, object : SongLevels {
+                    override fun albumInOrder(mediaId: String): Boolean = false
+                }) { item -> MediaItem.Builder().setMediaId("${item.uid}").setUri(android.net.Uri.fromFile(wav)).build() }.also { slots += it }
+            },
+            itemOf = { item -> MediaItem.Builder().setMediaId("${item.uid}").build() },
+            rules = object : FadeRules {
+                override fun mayFade(from: Long, to: Long): Boolean = false
+
+                override fun parametersOf(uid: Long): PlaybackParameters? = null
+
+                override fun placeOf(uid: Long, durationMs: Long): Long? = null
+            },
+            focusOf = { control -> FakeFocus().also { it.control = control } },
+            scope = scope,
+            clock = SystemClock::uptimeMillis,
+            later = { task -> scope.launch { task() } },
+        )
+
+        /** Each ExoPlayer's own thread. */
+        private val loopers get() = slots.map { slot -> shadowOf((GaplessEngine::class.java.getDeclaredField("player").apply { isAccessible = true }.get(slot) as androidx.media3.exoplayer.ExoPlayer).playbackLooper) }
+
+        /** [ms] of virtual time, 10 ms at a time: each player's thread, then the main thread. */
+        fun step(ms: Long) = repeat((ms / 10).toInt()) {
+            ShadowSystemClock.advanceBy(Duration.ofMillis(10))
+            loopers.forEach { it.idle() }
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+
+        /** Till the player playing is ready: Media3's loader reads the file in real time, the virtual clock standing. */
+        fun ready() {
+            repeat(500) {
+                if (engine.playbackState == Player.STATE_READY) return
+                loopers.forEach { it.idle() }
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            error("never ready: ${engine.error}")
+        }
+
+        fun release() {
+            scope.cancel()
+            engine.release()
+        }
+    }
+
+    @Test
+    fun `a held start's lead is its time from its release to its first sound, though a real ExoPlayer reads as playing inside the release (fx6 item 1)`() {
+        // Council round 4 (Opus + Fable): START was the time from the release to onPlayingChanged(true), which Media3 tells
+        // inside the Play on a ready player: 0, the lead shrinking toward 0 while the phone's audio starts later. Now it is
+        // the time to the first move of the player's place, which follows the audio played out (the audio sink's place).
+        val real = RealPlayer()
+        try {
+            val follower = CampFollower { SystemClock.elapsedRealtimeNanos() }
+            var inRelease = false
+            val told = mutableListOf<Boolean>()
+            real.engine.addListener(object : EngineListener {
+                override fun onPlayingChanged(playing: Boolean) {
+                    if (playing) {
+                        told += inRelease
+                        follower.ready()
+                    }
+                }
+            })
+            val core = PlayerCore(Unstored, real.scope, wall = SystemClock::uptimeMillis)
+            val hands = CampHands(real.engine, core, object : CampSide {
+                override suspend fun played() {}
+                override suspend fun paused() {}
+                override suspend fun stopped() {}
+                override suspend fun stepOut(why: StepOut): Boolean = true
+                override fun filling(on: Boolean) {}
+                override val files: CampFiles get() = error("no files")
+                override suspend fun decoded(hash: String, durationMs: Long) {}
+                override fun prepares(ms: Long) {}
+            }, follower, real.scope, { 0 }, {}, {}, {}) {}
+            // The host's move made, held silent for its start, and ready.
+            real.engine.load(listOf(Projected(1, tones(1).single())), 0, 0)
+            real.engine.campHold(true)
+            real.ready()
+            real.step(50)
+            assertTrue(real.engine.campHolding)
+            val at = real.engine.positionMs
+            val lead = follower.leadMs(CampSeek.START)
+            // Its start, as the host's turn lets it go (campHostStep's start: measured as a start, the hold let go).
+            follower.started()
+            inRelease = true
+            hands.apply(CampMoves(hold = false))
+            inRelease = false
+            assertEquals("Media3 told it playing inside the release itself", listOf(true), told)
+            assertEquals("its place had not moved then", at, real.engine.positionMs)
+            var heardAfter = 0L
+            while (real.engine.positionMs == at && heardAfter < 1_000) {
+                real.step(10)
+                heardAfter += 10
+            }
+            assertTrue("its place moved later: $heardAfter ms", heardAfter in 10..990)
+            real.step(50)
+            // A slower start is taken at once, a quicker one moves the lead a part of the way (council round 3); the loop's
+            // look at the place may come a look (10 ms) after Media3's news of it reached the main thread.
+            fun moved(ms: Long) = if (ms > lead) ms else app.lyrify.huddle.seekLead(lead, ms)
+            assertTrue("the start's lead moved by its time to its first sound, $heardAfter ms: ${follower.leadMs(CampSeek.START)}", follower.leadMs(CampSeek.START) in moved(heardAfter)..moved(heardAfter + 10))
+        } finally {
+            real.release()
+        }
+    }
+
     @Test
     fun `a player is at its song's end once it paused there by itself or ended, and no more once a song is put on`() {
         val end = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM

@@ -337,19 +337,29 @@ class CampFollower(private val ticks: () -> Long) {
 
     /**
      * The player plays after a seek or a start: its time to play moves its kind's lead, a song still arriving's up to
-     * [ARRIVING_LEAD_MAX_MS]; a song here that took over [STALL_MS] stalled, which is no seek's time.
+     * [ARRIVING_LEAD_MAX_MS]; a song here that took over [STALL_MS] stalled, which is no seek's time. Not a start's: Media3
+     * tells a ready player as playing inside the Play itself, before any of it is heard ([sounded]; council round 4, fx6
+     * item 1).
      */
     fun ready() {
         playedAt = nowMs()
         putOn = null
         heldFor = null
-        val kind = measuring ?: return
+        val kind = measuring?.takeIf { it != CampSeek.START } ?: return
         measuring = null
         val took = playedAt - seekAt
         if (took < 0 || kind != CampSeek.ARRIVING && took > STALL_MS) return
-        // A start slower than its lead is taken at once (council round 3: three tenths of the way a move, a slow phone
-        // started late for many moves), a quicker one a part of the way.
-        leads[kind] = if (kind == CampSeek.START && took > leadMs(kind)) minOf(took, SEEK_LEAD_MAX_MS) else seekLead(leadMs(kind), took, if (kind == CampSeek.ARRIVING) ARRIVING_LEAD_MAX_MS else SEEK_LEAD_MAX_MS)
+        leads[kind] = seekLead(leadMs(kind), took, if (kind == CampSeek.ARRIVING) ARRIVING_LEAD_MAX_MS else SEEK_LEAD_MAX_MS)
+    }
+
+    /**
+     * A start held (ss1) was heard [ms] after its hold was let go, or after it was ready if later ([app.lyrify.player.campSound]):
+     * its time moves [CampSeek.START]'s lead, at once when slower (council round 3: three tenths of the way a move, a slow
+     * phone started late for many moves), a quicker one a part of the way.
+     */
+    fun sounded(ms: Long) {
+        if (measuring == CampSeek.START) measuring = null
+        leads[CampSeek.START] = if (ms > leadMs(CampSeek.START)) minOf(ms, SEEK_LEAD_MAX_MS) else seekLead(leadMs(CampSeek.START), ms)
     }
 
     /**
