@@ -47,8 +47,8 @@ class LoadError : PlaybackException("unreadable", null, ERROR_CODE_IO_FILE_NOT_F
  * and the end of a song goes on as ExoPlayer does (the next song, Repeat one's lap, the end of the queue, or a pause at
  * the end when asked). It tells its listeners as GaplessEngine does, through Media3's ListenerSet: a change made while a
  * listener hears another is told once every listener heard that one, its play-when-ready reason ([pausedFor],
- * [atItemEnd]) noted only then; at once, as before that was modelled, when not [toldLater] (finding fx2-F1: four
- * Crossfade-on tests fail under Media3's order). [calls] notes what it was asked, for the Off path;
+ * [atItemEnd]) noted only then, a song change with the song it went to as it was made (Media3 hands the event its media
+ * item then). [calls] notes what it was asked, for the Off path;
  * [handed] counts the songs it was handed (each one a media source ExoPlayer makes on the main thread) and [most] the
  * most it held at once. The phone can hold it ([hold]), its audio can run dry ([stall]) and its place read off ([misread]).
  */
@@ -61,7 +61,6 @@ class FakeSlot(
     private val bufferMs: Long = BUFFER_MS,
     private val seekMs: Long = 0,
     private val resumeMs: Long = 0,
-    private val toldLater: Boolean = true,
 ) : FadeSlot {
     val calls = mutableListOf<String>()
     private val listeners = mutableListOf<EngineListener>()
@@ -253,7 +252,8 @@ class FakeSlot(
         index = loaded.lastIndex
         anchor(lengthOf(loaded[index]))
         playbackState = Player.STATE_ENDED
-        if (index != from) emit { it.onSongStarted(loaded[index], lap = false, natural = true) }
+        val now = loaded[index]
+        if (index != from) emit { it.onSongStarted(now, lap = false, natural = true) }
         emit { it.onEnded() }
     }
 
@@ -300,7 +300,12 @@ class FakeSlot(
         } else if (seekMs > 0) {
             buffer(seekMs)
         }
-        if (other) emit { it.onSongStarted(loaded[index], lap = false, natural = false) } else emit { it.onSeeked(from, positionMs) }
+        if (other) {
+            val now = loaded[index]
+            emit { it.onSongStarted(now, lap = false, natural = false) }
+        } else {
+            emit { it.onSeeked(from, positionMs) }
+        }
     }
 
     override fun setPlaybackParameters(parameters: PlaybackParameters) = changing {
@@ -326,7 +331,8 @@ class FakeSlot(
         if (play && atItemEnd && index < loaded.lastIndex) {
             index++
             anchor(0)
-            emit { it.onSongStarted(loaded[index], lap = false, natural = true) }
+            val now = loaded[index]
+            emit { it.onSongStarted(now, lap = false, natural = true) }
         }
         if (play) atItemEnd = false
         if (play && playbackState == Player.STATE_IDLE && loaded.isNotEmpty()) buffer()
@@ -399,13 +405,20 @@ class FakeSlot(
         listeners += listener
     }
 
-    /** The song cannot be read: the player stops with an error, as ExoPlayer does. */
+    /**
+     * The song cannot be read: the player stops with an error, as ExoPlayer does, telling the song after it as its next
+     * (GaplessEngine's nextMediaItemIndex): round to the first with Repeat all, Repeat one moving on as off does.
+     */
     fun fail() = changing {
         anchor(heardMs)
         playbackState = Player.STATE_IDLE
         val failed = LoadError()
         error = failed
-        val next = if (index < loaded.lastIndex) index + 1 else C.INDEX_UNSET
+        val next = when {
+            index < loaded.lastIndex -> index + 1
+            repeat == Repeat.ALL -> 0
+            else -> C.INDEX_UNSET
+        }
         emit { it.onError(failed, next) }
     }
 
@@ -425,12 +438,14 @@ class FakeSlot(
                 }
                 repeat == Repeat.ONE -> {
                     anchor(over)
-                    emit { it.onSongStarted(loaded[index], lap = true, natural = true) }
+                    val now = loaded[index]
+                    emit { it.onSongStarted(now, lap = true, natural = true) }
                 }
                 index < loaded.lastIndex || repeat == Repeat.ALL -> {
                     index = if (index < loaded.lastIndex) index + 1 else 0
                     anchor(over)
-                    emit { it.onSongStarted(loaded[index], lap = false, natural = true) }
+                    val now = loaded[index]
+                    emit { it.onSongStarted(now, lap = false, natural = true) }
                 }
                 else -> {
                     anchor(length)
@@ -472,7 +487,7 @@ class FakeSlot(
         val play = playWhenReady
         val why = reason
         if (play to why != was) {
-            told {
+            telling.addLast {
                 heardPlay = play
                 if (!play) pausedFor = if (parking) Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM else why
                 parking = false
@@ -489,12 +504,7 @@ class FakeSlot(
         tell()
     }
 
-    private fun emit(event: (EngineListener) -> Unit) = told { listeners.toList().forEach(event) }
-
-    /** [event] put in line ([telling]); or, not [toldLater], heard at once. */
-    private fun told(event: () -> Unit) {
-        if (toldLater) telling.addLast(event) else event()
-    }
+    private fun emit(event: (EngineListener) -> Unit) = telling.addLast { listeners.toList().forEach(event) }
 
     /**
      * Events in line and not yet heard by every listener, and whether they are being told now ([tell]): one put in line
@@ -629,8 +639,7 @@ val ALBUM: QueueSource = QueueSource(SourceKind.ALBUM, "album:fade", "Fade Test"
  * The crossfade engine over fake players on virtual time ([scope]'s scheduler): a queue of [songs] from [source],
  * loaded from its first song and playing unless [play] is false. A song's length is its library length unless [files]
  * gives the decoded one (by its place in [songs]), and its file ends there unless [ends] says sooner. [before] runs
- * before the load, to listen from the first song. The players' time runs every [STEP_MS]. Their listeners hear a change
- * made in a callback after it ([FakeSlot]'s toldLater) unless [toldLater] is false.
+ * before the load, to listen from the first song. The players' time runs every [STEP_MS].
  */
 @kotlin.OptIn(ExperimentalCoroutinesApi::class)
 class FadeRig(
@@ -641,7 +650,6 @@ class FadeRig(
     play: Boolean = true,
     private val files: Map<Int, Long> = emptyMap(),
     private val ends: Map<Int, Long> = emptyMap(),
-    toldLater: Boolean = true,
     before: (FadeRig) -> Unit = {},
 ) {
     val clock: () -> Long = { scope.testScheduler.currentTime }
@@ -658,7 +666,7 @@ class FadeRig(
     private fun decoded(uid: Long): Long = files[placeOf.getValue(uid)] ?: songOf(uid).durationMs
     val engine = CrossfadeEngine(
         newSlot = {
-            FakeSlot(slots.size, clock, ::decoded, tagOf = { songOf(it).durationMs }, endOf = { ends[placeOf.getValue(it)] ?: decoded(it) }, toldLater = toldLater).also { slots += it }
+            FakeSlot(slots.size, clock, ::decoded, tagOf = { songOf(it).durationMs }, endOf = { ends[placeOf.getValue(it)] ?: decoded(it) }).also { slots += it }
         },
         itemOf = { item -> MediaItem.Builder().setMediaId("${item.uid}").setMediaMetadata(MediaMetadata.Builder().setDurationMs(item.song.durationMs).build()).build() },
         rules = object : FadeRules {
