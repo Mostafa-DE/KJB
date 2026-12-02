@@ -564,16 +564,18 @@ class CampTest {
         now = 1_030
         assertEquals(CampStep(next = bellCopy), moment.step(ahead, SERVER + 1_030, 0, at(lanternCopy.path, 0, playing = false), copies::get) { _, _ -> null })
         // Council round 3 (Opus P2-3): woken 300 ms after it (a late step, a phone dozing) it played from there, 300 ms behind
-        // every other phone for seconds. Silent as it is held, it is sought to the live place.
+        // every other phone for seconds. Silent as it is held, it is sought to the live place, as far on as the seek takes
+        // to be ready and then to sound from its hold (council round 4, Grok: a start's lead too, fx6 item 6).
         now = 0
         val late = held { now * 1_000_000 }
+        late.sounded(200)
         now = 1_300
-        assertEquals(CampStep(seekTo = 300 + late.leadMs(CampSeek.IN_SONG), next = bellCopy), late.step(ahead, SERVER + 1_300, 0, at(lanternCopy.path, 0, playing = false), copies::get) { _, _ -> null })
+        assertEquals(CampStep(seekTo = 300 + late.leadMs(CampSeek.IN_SONG) + 200, next = bellCopy), late.step(ahead, SERVER + 1_300, 0, at(lanternCopy.path, 0, playing = false), copies::get) { _, _ -> null })
         // Opus review (ss1): a held follower woken after the start put its song on again from its start.
         now = 0
         val later = held { now * 1_000_000 }
         now = 3_000
-        assertEquals(CampStep(seekTo = 2_000 + later.leadMs(CampSeek.IN_SONG), next = bellCopy), later.step(ahead, SERVER + 3_000, 0, at(lanternCopy.path, 0, playing = false), copies::get) { _, _ -> null })
+        assertEquals(CampStep(seekTo = 2_000 + later.leadMs(CampSeek.IN_SONG) + later.leadMs(CampSeek.START), next = bellCopy), later.step(ahead, SERVER + 3_000, 0, at(lanternCopy.path, 0, playing = false), copies::get) { _, _ -> null })
         // Its put-on still on its way after the start: it waits for it, held.
         now = 0
         val loading = held { now * 1_000_000 }

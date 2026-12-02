@@ -166,14 +166,15 @@ class CampPartTest {
         assertEquals("woken a moment late for it: made, held, playing at once", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 0), step(now = 9_920))
         // Woken past its start, not made yet: made held first, silent (Grok review), then let go at the live place below.
         assertEquals("woken late for it: made, held, at once", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 0), step(now = 10_050))
-        // Made and woken past its start (fx3 item 5, GPT P2): where the Camp is by the time it sounds, a seek's lead on, and plays.
-        assertEquals(CampStep(seekTo = 30_170), step(move.copy(made = true), now = 10_050))
+        // Made and woken past its start (fx3 item 5, GPT P2): where the Camp is by the time it sounds, a seek's lead and a
+        // start's on (the seek made ready, then sounding from its hold; council round 4, Grok, fx6 item 6), and plays.
+        assertEquals(CampStep(seekTo = 30_270), step(move.copy(made = true), now = 10_050))
         // Its song at its end before then (it pauses there, never going on into its next song): made at once.
         assertEquals(CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 1_900), step(now = 8_000, ended = true))
         val made = move.copy(made = true)
         assertEquals(CampStep(playing = false, held = true, wakeMs = 100), step(made, now = 9_800))
         assertEquals("a start's lead before its start: it plays", CampStep(), step(made, now = 9_900))
-        assertEquals("let go late (a long task on the main thread): at the live place first", CampStep(seekTo = 30_520), step(made, now = 10_400))
+        assertEquals("let go late (a long task on the main thread): at the live place first", CampStep(seekTo = 30_620), step(made, now = 10_400))
         assertEquals("a moment late plays on from where it is", CampStep(), step(made, now = 9_940))
         // Paused for everyone, the host's own Pause or away, before or after it was made: made now, as it is.
         assertEquals(CampStep(seekTo = 30_000), step(now = 8_000, goes = false))

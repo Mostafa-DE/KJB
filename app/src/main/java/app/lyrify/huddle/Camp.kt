@@ -508,8 +508,9 @@ class CampFollower(private val ticks: () -> Long) {
             aim -= ahead
         }
         // Held for a start this phone woke after (ss1: a step late, a phone dozing): within [SPEED_FROM_MS] of the live place
-        // it plays on from where it is, else it is sought there, silent as it is held (council round 3, fx2 item 2), never
-        // put on again; its put-on still on its way, it waits for it, held.
+        // it plays on from where it is, else it is sought there, silent as it is held (council round 3, fx2 item 2), as far
+        // on as the seek takes to be ready and then to sound from its hold (council round 4, Grok, fx6 item 6), never put on
+        // again; its put-on still on its way, it waits for it, held.
         if (heldFor == place.hash && !at.playing && !at.suppressed && !at.ended) {
             if (!onIt && putting) return CampStep(playing = false, next = next, done = done, held = true)
             if (onIt) {
@@ -521,7 +522,7 @@ class CampFollower(private val ticks: () -> Long) {
                     return CampStep(next = next, done = done)
                 }
                 sought(CampSeek.IN_SONG)
-                return CampStep(seekTo = aim + leadMs(CampSeek.IN_SONG), next = next, done = done)
+                return CampStep(seekTo = aim + leadMs(CampSeek.IN_SONG) + leadMs(CampSeek.START), next = next, done = done)
             }
         }
         // A song's end (cs1 item 1): no song starts by itself. The player at its song's end with the timeline still in it
