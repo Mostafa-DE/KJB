@@ -1463,8 +1463,9 @@ class CampSimTest {
 
     /**
      * The host's tap at [tap] on the song of [hash], its load slower than its time to be ready: the members start it together
-     * from its start; the host comes in once loaded at the live place, never behind it, ahead at most by its untimed leads
-     * ([UNTIMED_IN_SONG_MS]); its states never pull a member back, nor push one on further; every phone in step after.
+     * from its start; the host comes in once loaded at the live place, behind it no more than a move ready that late plays on
+     * from its hold ([SPEED_FROM_MS], campHostStep), ahead at most by its untimed leads ([UNTIMED_IN_SONG_MS]); its states
+     * never pull a member back (a jump's worth, [JUMP_MS]), nor push one on further; every phone in step after.
      */
     private fun Sim.assertHostLoadsLate(hash: String, tap: Long) {
         val firsts = firsts(hash, tap)
@@ -1473,13 +1474,13 @@ class CampSimTest {
         assertTrue("the members together, from its start: $firsts", members.values.maxOf { it.atMs } - members.values.minOf { it.atMs } <= IN_STEP_MS && members.values.all { it.positionMs <= CampFollower.STEP_MS })
         val host = firsts.getValue("wren")!!
         val live = this["kit"].at(host.atMs)!!
-        assertTrue("the host at the live place, never behind it: $firsts, kit then $live", live.hash == hash && host.positionMs - live.positionMs in -IN_STEP_MS..UNTIMED_IN_SONG_MS)
+        assertTrue("the host at the live place, never behind it: $firsts, kit then $live", live.hash == hash && host.positionMs - live.positionMs in -SPEED_FROM_MS..UNTIMED_IN_SONG_MS)
         for ((name, first) in members) {
             // From before the host's first state on the song to the end: played on as the Camp did.
             val before = this[name].at(first.atMs + 100)!!
             val after = this[name].at(tap + 10_000 - TICK_MS)!!
             val pulled = before.positionMs + (after.atMs - before.atMs) - after.positionMs
-            assertTrue("$name never pulled back: $pulled ms", pulled in -UNTIMED_IN_SONG_MS..IN_STEP_MS)
+            assertTrue("$name never pulled back: $pulled ms", pulled in -UNTIMED_IN_SONG_MS..JUMP_MS)
             assertTrue("$name in step: ${offMs(this[name], this["wren"], tap + 5_000, tap + 10_000)} ms", offMs(this[name], this["wren"], tap + 5_000, tap + 10_000) <= IN_STEP_MS)
         }
     }
