@@ -4537,6 +4537,23 @@ class CampTest {
     }
 
     @Test
+    fun `a move of the host's own whose songs take over 1,5 s to hash keeps its start, never let go while it is read (council round 4, Grok review)`() = runTest {
+        // Grok review: a tap on another queue hashes its song and the 20 after it the first time, over the stall.
+        val net = camped()
+        val host = net["wren"]
+        host.player.hashMs = 2_000
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
+        assertNotNull(host.camp.startOf(1))
+        host.camp.changed()
+        advanceTimeBy(1_600)
+        assertNotNull("still being read: it waits", host.camp.startOf(1))
+        wait(Camp.COALESCE_MS + 400)
+        val start = net.states("kit").last().startMs
+        assertNotNull("its state names it", start)
+        assertEquals(start, host.camp.startOf(1))
+    }
+
+    @Test
     fun `a move of the host's own overtaken by another while its song was hashed is never stamped nor sent, the newer one is (council round 4, GPT P1)`() = runTest {
         val net = camped()
         val host = net["wren"]

@@ -2338,14 +2338,16 @@ class Camp(
      * [startLead] after the state that names it was stamped, fixed then ([sendState]), so nothing on the host before the
      * stamp (its coalescing, its song's audio hashed) takes from the members' time (council round 3). Till then it is
      * as far ahead as it would be stamped now, always ahead, so the host's player is never let go before. Null without
-     * the server's clock, and for a move no state named within [STALL_MS] of its first ask ([askedFor]): it moves at once,
-     * as before 4.4.
+     * the server's clock, and for a move no state named within [STALL_MS] of its first ask ([askedFor]) with no read of
+     * the player under way: it moves at once, as before 4.4.
      */
     suspend fun startOf(move: Long): Long? = lock.withLock {
         val now = serverNow() ?: return@withLock null
         startFor?.takeIf { it.first == move }?.second ?: run {
             val asked = askedFor?.takeIf { it.first == move } ?: (move to nowMs()).also { askedFor = it }
-            (now + COALESCE_MS + startLead()).takeIf { nowMs() - asked.second < STALL_MS }
+            // Never while a read of the player is under way ([sending]): a song's first hash, and its next ones', may take
+            // longer (Grok review).
+            (now + COALESCE_MS + startLead()).takeIf { sending.isLocked || nowMs() - asked.second < STALL_MS }
         }
     }
 
