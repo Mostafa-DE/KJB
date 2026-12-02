@@ -226,6 +226,19 @@ class LibraryListsTest {
         assertFalse("CoversTagsEntry" in File("src/main/java/app/lyrify/ui/CoversTagsScreen.kt").readText())
     }
 
+    @Test
+    fun `the Songs tab sorts only while Library shows, and catches up once when it shows again`() {
+        val songsTab = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun SongsTab(").substringBefore("\n}\n")
+        // Kept behind another dock destination or a page, a ledger write during a sweep sorts nothing (area council u1);
+        // the list it had stays, so coming back shows no load or fade, only the catch-up sort, and none when nothing changed.
+        listOf(
+            "val shown = LocalLayerHeaded.current",
+            "(null, library, ledger, settings, plays, shown) {",
+            "if (!shown || inputs == sortedFor.value) return@produceState",
+            "sortedFor.value = inputs",
+        ).forEach { assertTrue(it, songsTab.contains(it)) }
+    }
+
     private companion object {
         const val DAY: Long = 24 * 60 * 60_000L
     }
