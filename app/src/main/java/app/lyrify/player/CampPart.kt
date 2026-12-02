@@ -99,11 +99,12 @@ fun campEnded(state: Int, atItemEnd: Boolean, playWhenReady: Boolean, pausedFor:
 fun campCard(song: Song, decodedMs: Long): CardSong = Messages.song(song).let { if (decodedMs > 0) it.copy(durationMs = decodedMs) else it }
 
 /**
- * A catch-up seek to [toMs] of the song at [index] heard as a dip on [engine]'s Camp gain ([campDip]), back in once it plays
- * after it (at once when the seek kept it playing). None once the player went on to another song meanwhile (cs1 item 5).
+ * A catch-up seek to [toMs] of the song at [index] heard as a dip on [engine]'s Camp gain ([campDip]) from where it stands,
+ * back in once it plays after it (at once when the seek kept it playing). None once the player went on to another song
+ * meanwhile (cs1 item 5).
  */
 suspend fun campDipSeek(engine: CrossfadeEngine, index: Int, toMs: Long) {
-    campDip({ engine.campGain = it }, { if (engine.index == index) engine.seek(index, toMs) }) {
+    campDip({ engine.campGain = it }, { if (engine.index == index) engine.seek(index, toMs) }, engine.campGain) {
         delay(DIP_LOOK_MS)
         while (!engine.isPlaying) delay(DIP_LOOK_MS)
     }
@@ -167,6 +168,14 @@ internal class CampTurns(
     private var dip: Job? = null
 
     /**
+     * The follower drove the player at the last turn; and [hushed], the player waits paused where its Play brings it back
+     * into the timeline (the user's own Pause, another app's sound): the Camp's gain stays down from then till the follower
+     * placed it ([CampFollower.placing]), so that Play is never heard at the old place (cs1 item 14).
+     */
+    private var followed = false
+    private var hushed = false
+
+    /**
      * One turn for the Camp's [view] at [serverNow] (null while the clock is not settled), the output's "My speaker is late"
      * [lateMs]: the next turn this soon at the latest (ms).
      */
@@ -192,6 +201,10 @@ internal class CampTurns(
         // The next turn at the latest: the timeline at its next song while the player waits at a song's end.
         var wakeMs = CampFollower.STEP_MS
         if (view.follows && !ownPause && !heldByPhone && !ownQueue && state != null && source != null && serverNow != null) {
+            // Back in the timeline: the follower's next step places the player at once.
+            if (!followed) follower.back()
+            followed = true
+            hushed = false
             // No song of the Camp's queue starts by itself while the Camp drives the player: the follower puts each one on.
             // The member's own music playing on for a Camp song not here goes on as ever.
             engine.setPauseAtEndOfItems(onCamp)
@@ -215,11 +228,13 @@ internal class CampTurns(
             speed(Speed(step.speed))
             // A dip under way ends with the next move, a pause or a step out (cs1 item 5).
             if (step.play != null || step.seekTo != null || !step.playing) dip?.cancel()
+            // Held by the phone (a call): silent from now, so its music comes back only once placed (cs1 item 14).
+            if (at.suppressed) {
+                dip?.cancel()
+                engine.campGain = 0f
+            }
             when {
                 step.play != null -> {
-                    // Cut short mid-dip, the gain comes back up as the song comes in over its fade, never at once on the
-                    // song going out.
-                    if (step.playing && engine.campGain < 1f) dip = scope.launch { campRamp({ engine.campGain = it }, up = true, CampFollower.DIP_IN_MS, engine.campGain) }
                     // The Camp's song in over the music that played on for it (C), else over the short fade.
                     if (step.crossfade) engine.fadeNextChange(crossfadeMs())
                     // With the Camp's next song after it in the same change: a change of its own after the switch would
@@ -227,7 +242,6 @@ internal class CampTurns(
                     core.switch { book -> book.playAlong(step.play, step.seekTo ?: 0, source, core.now()).let { it.copy(book = it.book.campNext(it.book.currentId!!, step.next) ?: it.book) } }
                 }
                 step.seekTo != null && step.dip -> {
-                    engine.campGain = 1f
                     val index = engine.index
                     dip = scope.launch { campDipSeek(engine, index, step.seekTo) }
                 }
@@ -236,13 +250,16 @@ internal class CampTurns(
                     engine.seek(engine.index, step.seekTo)
                 }
             }
+            // Placed and playing, the gain comes back up (after a hush, or a dip cut short by a song put on: as it comes in
+            // over its fade, never at once on the song going out), unless a dip brings it up itself.
+            if (step.playing && !at.suppressed && !follower.placing && engine.campGain < 1f && dip?.isActive != true) dip = scope.launch { campRamp({ engine.campGain = it }, up = true, CampFollower.DIP_IN_MS, engine.campGain) }
             // The Camp's next song right after the song playing, and no other ([QueueBook.campNext]).
             if (step.play == null) {
                 core.book.value.let { book -> book.current?.takeIf { it.from(source) && book.campNext(it.id, step.next) != null } }?.let { ours -> core.change { book -> book.campNext(ours.id, step.next) ?: book } }
             }
             campPlay(step, engine.playWhenReady, onQueueSong = core.book.value.current?.current?.uid == engine.loaded.getOrNull(engine.index))?.let(engine::setPlayWhenReady)
             // Paused, a dip cut short is back to full, silent.
-            if (!step.playing) engine.campGain = 1f
+            if (!step.playing && !at.suppressed) engine.campGain = 1f
             wanted = engine.playWhenReady
             held = !step.playing
             step.wakeMs?.let { wakeMs = minOf(wakeMs, it) }
@@ -250,9 +267,13 @@ internal class CampTurns(
             step.done?.let(camp.files::played)
             following(true)
         } else {
+            followed = false
             engine.setPauseAtEndOfItems(false)
             dip?.cancel()
-            engine.campGain = 1f
+            // Paused where its Play brings it back into the Camp's timeline: silent from now, and still after that Play
+            // while its Rejoin is on its way.
+            hushed = onCamp && if (wants) hushed && view.away == StepOut.PAUSED else ownPause || heldByPhone || view.away == StepOut.PAUSED
+            engine.campGain = if (hushed) 0f else 1f
             held = false
             camp.filling(false)
             // The host plays its own queue at 1; one away plays at their own speeds.

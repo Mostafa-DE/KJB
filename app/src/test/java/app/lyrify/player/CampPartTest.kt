@@ -40,6 +40,9 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import kotlin.math.abs
 
+/** Over this off its timeline a member is out of step (the Camp's own SEEK_OVER_MS, huddle/Camp.kt). */
+private const val SEEK_OVER_MS: Long = 400
+
 /**
  * A Camp in the player (player/CampPart.kt): the decisions its follower's loop makes about the player, and the host's side
  * of a tap on a song of the Camp queue (pk1, [CampPart.pick]): which of its queue's songs plays now, found among its next
@@ -289,19 +292,33 @@ class CampPartTest {
             test.runCurrent()
         }
 
-        /** The loop for [ms] as the service turns it: at each turn's wake, or at once when the player moved. */
+        /** How long the player was heard (playing, the Camp's gain up) over [SEEK_OVER_MS] off the timeline, in [follow]. */
+        var heardOffMs = 0L
+            private set
+
+        /**
+         * The loop for [ms] as the service turns it: at each turn's wake, or at once when the player moved; each tick the
+         * player is heard off its [view]'s timeline counts in [heardOffMs].
+         */
         fun follow(view: CampView, ms: Long, lateMs: Long = 0) {
             val until = clock() + ms
             while (clock() < until) {
                 val wake = clock() + turn(view, lateMs)
                 val was = stirred
-                while (clock() < minOf(wake, until) && stirred == was) run(TICK_MS)
+                while (clock() < minOf(wake, until) && stirred == was) {
+                    run(TICK_MS)
+                    val heard = engine.isPlaying && engine.campGain > 0f && song >= 0
+                    if (heard && view.state?.let { abs(positionMs + lateMs - timelineIn(song, it)) > SEEK_OVER_MS } == true) heardOffMs += TICK_MS
+                }
             }
         }
 
         /** The song the player is on (from 0, by its path in [songs]), and where in it. */
         val song: Int get() = core.book.value.current?.items?.firstOrNull { it.uid == engine.loaded.getOrNull(engine.index) }?.let { item -> songs.indexOfFirst { it.ref == item.song } } ?: -1
         val positionMs: Long get() = engine.positionMs
+
+        /** The player of the song playing (crossfade off: the one). */
+        val slot: FakeSlot get() = slots.single { !it.released }
 
         /** Where the Camp's timeline is in song [n] now: [state]'s place played on, less the songs before. */
         fun timelineIn(n: Int, state: Message.CampState): Long = state.positionMs + (clock() - (state.serverMs - SERVER)) - songs.subList(songs.indexOfFirst { it.path == state.hash }, n).sumOf { it.durationMs }
@@ -329,6 +346,86 @@ class CampPartTest {
         assertTrue(loop.engine.isPlaying)
         assertTrue("in step: ${loop.positionMs} vs ${loop.timelineIn(1, state)}", abs(loop.positionMs - loop.timelineIn(1, state)) <= 400)
         assertEquals(emptyList<String>(), loop.asked.filter { it != "played" })
+    }
+
+    /** The member is in step in song [n] of [state]'s timeline, its music heard. */
+    private fun Loop.assertInStep(n: Int, state: Message.CampState) {
+        assertEquals(n, song)
+        assertTrue(engine.isPlaying)
+        assertEquals("heard", 1f, engine.campGain)
+        assertTrue("in step: $positionMs vs ${timelineIn(n, state)}", abs(positionMs - timelineIn(n, state)) <= SEEK_OVER_MS)
+    }
+
+    @Test
+    fun `paused at 30 s and played with the Camp at 45 s, the member is never heard at 30 s, silent till placed (cs1 item 14)`() = runTest {
+        // Council round 2: its Play played the old place for about 1.6 s before a dip took it to the live one.
+        val loop = Loop(this)
+        val state = loop.state(positionMs = 10_000)
+        loop.follow(loop.view(state), 20_000)
+        loop.engine.setPlayWhenReady(false)
+        loop.turn(loop.view(state))
+        assertEquals(listOf("paused"), loop.asked)
+        val away = loop.view(state, away = StepOut.PAUSED)
+        loop.follow(away, 15_000)
+        assertEquals("silent while it waits for Play", 0f, loop.engine.campGain)
+        assertTrue(abs(loop.positionMs - 30_000) <= SEEK_OVER_MS)
+        // Play, 45 s into the Camp's song: the player plays from 30 s, silent, and the Camp hears the Play (Rejoin).
+        loop.engine.setPlayWhenReady(true)
+        loop.turn(away)
+        assertEquals(listOf("paused", "played"), loop.asked)
+        loop.run(100)
+        assertTrue(loop.engine.isPlaying)
+        assertEquals(0f, loop.engine.campGain)
+        loop.follow(loop.view(state), 1_500)
+        assertEquals(0L, loop.heardOffMs)
+        loop.assertInStep(0, state)
+    }
+
+    @Test
+    fun `stepped out paused, a Rejoin puts the member on at the live place, heard only there (cs1 item 14)`() = runTest {
+        val loop = Loop(this)
+        val state = loop.state(positionMs = 10_000)
+        loop.follow(loop.view(state), 20_000)
+        loop.engine.setPlayWhenReady(false)
+        loop.turn(loop.view(state))
+        loop.follow(loop.view(state, away = StepOut.PAUSED), 15_000)
+        loop.follow(loop.view(state), 1_500)
+        assertEquals(0L, loop.heardOffMs)
+        loop.assertInStep(0, state)
+    }
+
+    @Test
+    fun `another app's sound holds a member silent in the Camp, and its Play is heard only at the live place (cs1 item 14)`() = runTest {
+        val loop = Loop(this)
+        val state = loop.state(positionMs = 10_000)
+        val view = loop.view(state)
+        loop.follow(view, 20_000)
+        loop.slot.focusLost()
+        loop.follow(view, 15_000)
+        assertEquals("no Pause of the user's", emptyList<String>(), loop.asked)
+        assertEquals(0f, loop.engine.campGain)
+        loop.engine.setPlayWhenReady(true)
+        loop.follow(view, 1_500)
+        assertEquals(listOf("played"), loop.asked)
+        assertEquals(0L, loop.heardOffMs)
+        loop.assertInStep(0, state)
+    }
+
+    @Test
+    fun `a call holds a member silent, and after it the music comes back only at the live place (cs1 item 14)`() = runTest {
+        val loop = Loop(this)
+        val state = loop.state(positionMs = 10_000)
+        val view = loop.view(state)
+        loop.follow(view, 20_000)
+        loop.slot.hold(true)
+        loop.follow(view, 15_000)
+        assertEquals(0f, loop.engine.campGain)
+        // The call over: the player plays on from 30 s by itself.
+        loop.slot.hold(false)
+        loop.follow(view, 1_500)
+        assertEquals(emptyList<String>(), loop.asked)
+        assertEquals(0L, loop.heardOffMs)
+        loop.assertInStep(0, state)
     }
 
     private fun song(title: String, book: Boolean = false, podcast: Boolean = false) =

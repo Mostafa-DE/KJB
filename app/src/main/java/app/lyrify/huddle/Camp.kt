@@ -225,9 +225,18 @@ class CampFollower(private val ticks: () -> Long) {
 
     /**
      * When (ms) a step first found the player over [SEEK_OVER_MS] off since the last move: sought only once still so
-     * [STEP_MS] on (cs1 item 5). A step with the timeline or the player not playing (paused, buffering, at its end) lets it go.
+     * [STEP_MS] on (cs1 item 5). The timeline pausing, a move or another song lets it go; buffering does not, so a buffer
+     * that flaps each step still lets the second read come (cs1 item 14).
      */
     private var slipAt: Long? = null
+
+    /**
+     * The player is back in the Camp's timeline ([back]: a Play after a pause, a Rejoin; a call over), and its next step
+     * that finds it playing places it at once, no settle and no second read, so the place it stopped at is never played on
+     * (cs1 item 14). [wasHeld], the last step found it held by the phone.
+     */
+    private var placeNow = false
+    private var wasHeld = false
 
     /** The Camp's song (by hash) other music plays on for while it is not here, or cannot play at the live place yet. */
     private var fillingFor: String? = null
@@ -286,8 +295,11 @@ class CampFollower(private val ticks: () -> Long) {
         fill: (CardSong, Long) -> SongRef?,
     ): CampStep {
         val place = campPlace(state, serverNow) ?: return CampStep(playing = false)
-        // A slip read before a pause, a stall or a song's end is no read of the music playing after it.
-        if (!state.playing || !at.playing) slipAt = null
+        // A slip read before the timeline paused is no read of the music playing after it.
+        if (!state.playing) slipAt = null
+        // A call over: the player plays on from where the call held it.
+        if (wasHeld && !at.suppressed) placeNow = true
+        wasHeld = at.suppressed
         if (place.hash != lastHash) {
             lastHash?.let { gone ->
                 leaving += gone
@@ -370,9 +382,18 @@ class CampFollower(private val ticks: () -> Long) {
             measuring = null
             return CampStep(speed = at.speed, next = next, done = done)
         }
+        val kind = if (arriving) CampSeek.ARRIVING else CampSeek.IN_SONG
+        val d = at.positionMs - aim
+        // Back in the Camp: placed at once, as a dip (silent already when CampPart kept the music down for it).
+        if (placeNow && !at.buffering) {
+            placeNow = false
+            if (abs(d) > SEEK_OVER_MS) {
+                sought(kind, dip = true)
+                return CampStep(seekTo = aim + leadMs(kind) + DIP_OUT_MS, next = next, done = done, dip = true)
+            }
+        }
         // Settled from when the player played after the last move, 1 s, then 2, 4, 8 s after each seek that missed.
         if (at.buffering || now - maxOf(seekAt, playedAt) < SETTLE_MS shl misses) return CampStep(speed = at.speed, next = next, done = done)
-        val d = at.positionMs - aim
         val off = abs(d) > SEEK_OVER_MS
         if (checking) {
             checking = false
@@ -384,7 +405,6 @@ class CampFollower(private val ticks: () -> Long) {
             calm == null -> calmSince = now
             now - calm >= CALM_MS -> misses = 0
         }
-        val kind = if (arriving) CampSeek.ARRIVING else CampSeek.IN_SONG
         val drift = drift(d, at.speed, aim, leadMs(kind))
         // Seeks that keep missing (a song arriving about as fast as it plays): the member catches up by speed instead.
         if (drift.seekTo != null && misses >= MISSES_MAX) return CampStep(speed = if (d > 0) 1f - FAST_STEP else 1f + FAST_STEP, next = next, done = done)
@@ -402,11 +422,23 @@ class CampFollower(private val ticks: () -> Long) {
         return CampStep(seekTo = drift.seekTo + DIP_OUT_MS, speed = drift.speed, next = next, done = done, dip = true)
     }
 
-    /** A move of [kind] goes now, or after a [dip]'s fade out: its time to play is measured from then. */
+    /**
+     * The player comes back to the timeline (a Play after a pause of its own or another app's, a Rejoin): its next step
+     * places it at once ([placing]; cs1 item 14).
+     */
+    fun back() {
+        placeNow = true
+    }
+
+    /** A step back in the Camp has still to place the player ([back]): it is not heard yet (CampPart keeps the Camp's gain down). */
+    val placing: Boolean get() = placeNow
+
+    /** A move of [kind] goes now, or after a [dip]'s fade out: its time to play is measured from then. It places the player. */
     private fun sought(kind: CampSeek, dip: Boolean = false) {
         seekAt = nowMs() + if (dip) DIP_OUT_MS else 0
         measuring = kind
         slipAt = null
+        placeNow = false
     }
 
     private fun nowMs(): Long = ticks() / 1_000_000
@@ -460,11 +492,12 @@ suspend fun campRamp(gain: (Float) -> Unit, up: Boolean, lengthMs: Long, fromGai
 
 /**
  * A catch-up seek heard as a dip, not a jump ([CampStep.dip]; the owner's "natural, smooth"): the Camp's [gain] down to
- * silence over [CampFollower.DIP_OUT_MS], the [move] (the seek), then back up over [CampFollower.DIP_IN_MS] once the
- * player [played] after it, or after [DIP_WAIT_MS] anyway. On the equal-power curve ([Ramp]), a step every [DIP_FRAME_MS].
+ * silence over [CampFollower.DIP_OUT_MS] from where it stands ([fromGain]: a dip cut short, or silent already while the
+ * player is placed, cs1 item 14), the [move] (the seek), then back up over [CampFollower.DIP_IN_MS] once the player
+ * [played] after it, or after [DIP_WAIT_MS] anyway. On the equal-power curve ([Ramp]), a step every [DIP_FRAME_MS].
  */
-suspend fun campDip(gain: (Float) -> Unit, move: () -> Unit, played: suspend () -> Unit) {
-    campRamp(gain, up = false, CampFollower.DIP_OUT_MS)
+suspend fun campDip(gain: (Float) -> Unit, move: () -> Unit, fromGain: Float = 1f, played: suspend () -> Unit) {
+    campRamp(gain, up = false, CampFollower.DIP_OUT_MS, fromGain)
     move()
     withTimeoutOrNull(DIP_WAIT_MS) { played() }
     campRamp(gain, up = true, CampFollower.DIP_IN_MS)

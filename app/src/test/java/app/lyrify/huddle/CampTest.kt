@@ -479,10 +479,45 @@ class CampTest {
         // The call ends and it plays, 30 s after it was put on: no load's time.
         follower.ready()
         assertEquals(120L, follower.leadMs(CampSeek.PUT_ON))
-        now = 31_100
-        assertNull(follower.step(state(positionMs = 60_000), SERVER + 31_100, 0, at(lanternCopy.path, 60_200), copies::get) { _, _ -> null }.seekTo)
-        now = 31_600
-        assertNotNull("one seek then", follower.step(state(positionMs = 60_000), SERVER + 31_600, 0, at(lanternCopy.path, 60_700), copies::get) { _, _ -> null }.seekTo)
+        // Its first step after the call places it at once, no settle and no second read (cs1 item 14).
+        now = 30_100
+        assertEquals(CampStep(seekTo = 90_100 + follower.leadMs(CampSeek.IN_SONG) + CampFollower.DIP_OUT_MS, dip = true), follower.step(state(positionMs = 60_000), SERVER + 30_100, 0, at(lanternCopy.path, 60_200), copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `back after a Pause the player is placed at the live place at once, never after a settle and a second read (cs1 item 14)`() {
+        // Council round 2: paused at 30 s, a Play with the Camp at 45 s played 30 s on for about 1.6 s (the settle after
+        // the player played, then a second read, then the dip).
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy)
+        fun step(serverMs: Long, at: CampAt) = follower.step(state(positionMs = 0), SERVER + serverMs, 0, at, copies::get) { _, _ -> null }
+        step(0, at(null, 0))
+        now = 100
+        follower.ready()
+        now = 30_000
+        assertEquals(CampStep(), step(30_000, at(lanternCopy.path, 30_000)))
+        // Paused at 30 s: the loop leaves the follower. A Play 15 s on: the player plays from 30 s.
+        now = 45_000
+        follower.back()
+        follower.ready()
+        assertTrue("not placed yet", follower.placing)
+        val lead = follower.leadMs(CampSeek.IN_SONG)
+        assertEquals(CampStep(seekTo = 45_000 + lead + CampFollower.DIP_OUT_MS, dip = true), step(45_000, at(lanternCopy.path, 30_010)))
+        assertFalse(follower.placing)
+        // Buffering at its first step back: placed once it plays, whatever the settle says.
+        now = 60_000
+        follower.back()
+        assertEquals(CampStep(), step(60_000, at(lanternCopy.path, 45_000, playing = false, buffering = true)))
+        assertTrue(follower.placing)
+        now = 60_200
+        follower.ready()
+        assertEquals(CampStep(seekTo = 60_200 + lead + CampFollower.DIP_OUT_MS, dip = true), step(60_200, at(lanternCopy.path, 45_010)))
+        // In step at its first step back: nothing to place.
+        now = 70_000
+        follower.back()
+        assertEquals(CampStep(), step(70_000, at(lanternCopy.path, 70_020)))
+        assertFalse(follower.placing)
     }
 
     @Test
@@ -713,9 +748,10 @@ class CampTest {
     }
 
     @Test
-    fun `a slip read before a step that looked at no drift (buffering, the timeline paused) confirms nothing after it`() {
-        // Grok review (cs1 item 5): the first read of a slip stayed through buffering or a pause, so the first read after
-        // it alone dipped and sought.
+    fun `a slip read stays through buffering, so a flapping buffer still seeks, and the timeline paused confirms nothing after it`() {
+        // Grok review (cs1 item 5): the first read of a slip stayed through a pause, so the first read after it alone
+        // dipped and sought. Council round 2 (cs1 item 14): dropped on buffering too, a buffer flapping each step never let
+        // the second read come, and the player played on at the wrong place.
         var now = 0L
         val follower = CampFollower { now * 1_000_000 }
         val copies = mapOf("h-lantern" to lanternCopy)
@@ -727,10 +763,8 @@ class CampTest {
         assertEquals(CampStep(speed = 1.04f), step(2_000, 61_500))
         now = 2_500
         assertEquals("buffering: no drift read", CampStep(), step(2_500, 61_500, buffering = true))
-        now = 3_500
-        assertEquals("off again: a first read", CampStep(speed = 1.04f), step(3_500, 63_000))
-        now = 4_000
-        assertNotNull("still off half a second on: a seek", step(4_000, 63_500).seekTo)
+        now = 3_000
+        assertNotNull("off again after it: the second read, a seek", step(3_000, 62_000).seekTo)
 
         val paused = CampFollower { now * 1_000_000 }
         now = 0
