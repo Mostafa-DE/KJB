@@ -1,6 +1,7 @@
 package app.lyrify.baselineprofile
 
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -8,13 +9,13 @@ import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.ElementNotFoundException
 import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import androidx.test.uiautomator.boundsInScreen
 import androidx.test.uiautomator.onElementOrNull
 import androidx.test.uiautomator.onElements
-import androidx.test.uiautomator.scrollToElementOrNull
 import androidx.test.uiautomator.textAsString
 import dalvik.system.PathClassLoader
 
@@ -73,6 +74,12 @@ private val FIRST_RUN = listOf("Get started", "Continue", "Not now", "Skip tour"
 
 /** An album card's test tag, a resource id to UiAutomator (ALBUM_CARD_TAG, ui/LibraryParts.kt). */
 private const val ALBUM_CARD = "album card"
+
+/** How long a Library tab's page takes to slide in after its tab is tapped. */
+private const val TAB_SLIDE_MS = 600L
+
+/** Scrolls before a list counts as never holding what is looked for. */
+private const val MAX_SCROLLS = 15
 
 /** Search's first query: one letter, for a long list of results in every group. */
 private const val ANY_WORDS = "a"
@@ -150,7 +157,7 @@ fun MacrobenchmarkScope.usePlayer() {
     // The header's Play, at the top of the list: the highest on screen, never the Now bar's below it.
     val isPlay: AccessibilityNodeInfo.() -> Boolean = { label(PLAY) && isEnabled }
     val play = onAppElements(timeoutMs = 3_000, block = isPlay).minByOrNull { it.visibleBounds.top }
-        ?: mainList()?.scrollToElementOrNull(Direction.UP, timeoutMs = 3_000, block = isPlay)
+        ?: mainList()?.let { scrollToFind(it, Direction.UP, isPlay) }
         ?: return skipped("nothing to play")
     play.click()
     try {
@@ -205,8 +212,10 @@ fun MacrobenchmarkScope.usePlayer() {
         find(timeoutMs = 2_000) { label(CLOSE_PLAYER) }?.click()
         device.waitForIdle()
     } finally {
-        // Silent whatever happened above: the media key reaches the session playing, and pausing twice is harmless.
-        device.executeShellCommand("input keyevent KEYCODE_MEDIA_PAUSE")
+        // Silent whatever happened above, by the bench app's own Pause (the player's or the Now bar's), never a media key:
+        // with the bench app not playing, Android hands a media key to the last app that played, the user's KJB (phone
+        // run 2026-12-02). Macrobenchmark's force-stop after the journeys stops anything still playing.
+        find(timeoutMs = 0) { label(PAUSE) }?.click()
     }
 }
 
@@ -232,7 +241,7 @@ fun MacrobenchmarkScope.homeAndBack() {
 fun MacrobenchmarkScope.openTool(tool: String) {
     goTo(TOOLS)
     val row = find(timeoutMs = 3_000) { label(tool) }
-        ?: mainList()?.scrollToElementOrNull(Direction.DOWN, timeoutMs = 3_000) { label(tool) }
+        ?: mainList()?.let { list -> scrollToFind(list, Direction.DOWN) { label(tool) } }
         ?: return skipped("no $tool in Tools")
     row.click()
     // Tools' own title goes with it; Back only once the page shows, or Back would leave KJB.
@@ -293,9 +302,12 @@ private fun MacrobenchmarkScope.passFirstRun() {
  * a page's title or a Library tab (both are text), and the lowest match on screen, the dock.
  */
 private fun MacrobenchmarkScope.goTo(dockItem: String) {
-    hideKeyboard()
     val isItem: AccessibilityNodeInfo.() -> Boolean = { contentDescription?.toString().let { it == dockItem || it?.startsWith("$dockItem, ") == true } }
-    val tapped = unlessStale { onAppElements(timeoutMs = 5_000, block = isItem).maxByOrNull { it.visibleBounds.top }?.click() }
+    // The dock hides while the keyboard shows, and Search's keyboard can come up after its page did: closed before each look.
+    val tapped = (1..2).firstNotNullOfOrNull {
+        hideKeyboard()
+        unlessStale { onAppElements(timeoutMs = 3_000, block = isItem).maxByOrNull { it.visibleBounds.top }?.click() }
+    }
     if (tapped == null) return skipped("no $dockItem in the dock")
     device.waitForIdle()
 }
@@ -312,12 +324,44 @@ private fun MacrobenchmarkScope.showTab(tab: String): Boolean = unlessStale {
         .firstNotNullOfOrNull { name -> generateSequence(name.parent) { it.parent }.firstOrNull { it.onElements(timeoutMs = 0, block = isAnyTab).size > 1 } }
         ?: return@unlessStale false.also { skipped("no Library tabs") }
     val button = row.onElementOrNull(timeoutMs = 0, block = isTab)
-        ?: row.scrollToElementOrNull(Direction.RIGHT, timeoutMs = 2_000, block = isTab)
-        ?: row.scrollToElementOrNull(Direction.LEFT, timeoutMs = 2_000, block = isTab)
+        ?: scrollToFind(row, Direction.RIGHT, isTab)
+        ?: scrollToFind(row, Direction.LEFT, isTab)
         ?: return@unlessStale false.also { skipped("no $tab tab") }
     button.click()
     device.waitForIdle()
+    // The pager slides to the tab after the idle: a tap on its page before then lands mid-slide and is lost (the header's
+    // Play did nothing, phone run 2026-12-02).
+    SystemClock.sleep(TAB_SLIDE_MS)
     true
+}
+
+/**
+ * Scrolls [list] toward [direction] until a node of KJB's on screen matches [block]; null at the list's end. In place of
+ * UiAutomator's scrollToElementOrNull, which throws ElementNotFoundException instead (phone run 2026-12-02).
+ */
+private fun MacrobenchmarkScope.scrollToFind(list: UiObject2, direction: Direction, block: AccessibilityNodeInfo.() -> Boolean): UiObject2? {
+    val app = packageName
+    val shown: AccessibilityNodeInfo.() -> Boolean = { this.packageName?.toString() == app && isVisibleToUser && block() }
+    repeat(MAX_SCROLLS) {
+        list.onElementOrNull(timeoutMs = 0, block = shown)?.let { return it }
+        if (!list.scroll(direction, 0.8f)) return list.onElementOrNull(timeoutMs = 1_000, block = shown)
+    }
+    return null
+}
+
+/**
+ * Runs [journey] so that it never fails the run: a screen that changed under it (StaleObjectException) or an element that
+ * never showed (ElementNotFoundException) is logged as a skip, like every missing screen. The write fence's check is not
+ * caught: an unfenced build still stops the run.
+ */
+fun MacrobenchmarkScope.tolerant(journey: MacrobenchmarkScope.() -> Unit) {
+    try {
+        journey()
+    } catch (e: StaleObjectException) {
+        skipped("the screen changed under it (${e.message})")
+    } catch (e: ElementNotFoundException) {
+        skipped("an element never showed (${e.message})")
+    }
 }
 
 /**

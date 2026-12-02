@@ -20,20 +20,21 @@ class BaselineProfileGenerator {
 
     @Test
     fun startup() = rule.collect(packageName = targetPackage, includeInStartupProfile = true) {
-        startToLibrary()
+        tolerant { startToLibrary() }
     }
 
     @Test
     fun journeys() = rule.collect(packageName = targetPackage) {
-        startToLibrary()
-        scrollSongs()
-        openAnAlbum()
-        openPlaylists()
-        search()
-        usePlayer()
-        switchDock()
-        openTool(SETTINGS)
-        openTool(INSIGHTS)
-        homeAndBack()
+        // Each journey on its own: one that loses its way is logged as skipped and the next starts from the dock.
+        tolerant { startToLibrary() }
+        tolerant { scrollSongs() }
+        tolerant { openAnAlbum() }
+        tolerant { openPlaylists() }
+        tolerant { search() }
+        tolerant { usePlayer() }
+        tolerant { switchDock() }
+        tolerant { openTool(SETTINGS) }
+        tolerant { openTool(INSIGHTS) }
+        tolerant { homeAndBack() }
     }
 }
