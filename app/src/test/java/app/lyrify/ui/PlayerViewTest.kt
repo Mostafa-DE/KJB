@@ -10,6 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -110,6 +113,27 @@ class PlayerViewTest {
             compose.waitUntil(10_000) { !reset.isAlive }
         }
     }
+
+    @Test
+    fun theQueuesFirstFrameMovesItsPanelAloneAndItsSongsComeInTheFrameAfter() {
+        // The council (u2, P3-5): the frame the queue started to rise in also built its whole sheet (its list, its rows),
+        // so the panel's first move came late.
+        load()
+        compose.setContent { Shell { PlayerView(Settings()) } }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        val title = compose.activity.getString(R.string.queue_title)
+        val panel = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, title))
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_queue)).performClick()
+        var frames = 0
+        while (panel.isNotDisplayedYet() && frames++ < 10) compose.mainClock.advanceTimeByFrame()
+        panel.assertExists()
+        compose.onNodeWithText(title).assertDoesNotExist()
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText(title).assertExists()
+    }
+
+    private fun SemanticsNodeInteraction.isNotDisplayedYet() = runCatching { assertExists() }.isFailure
 
     /**
      * How many covers the player's backdrop, then full lyrics' (with [songs] playing from the first), ask Coil for under
