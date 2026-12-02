@@ -72,6 +72,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
 import app.lyrify.data.LedgerState
@@ -227,10 +228,8 @@ fun AppShell(
     // First: what opens below goes by the bar.
     LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
 
-    LaunchedEffect(state.tab) {
-        val tab = state.tab
-        onSettings { if (it.nav.lastTab == tab) it else it.copy(nav = it.nav.copy(lastTab = tab)) }
-    }
+    // The tab KJB opens on next time: written as KJB leaves the screen, not at each dock switch (area council u1).
+    LastTabAtStop(nav, onSettings)
     // A notification's tap (the AI's: Tools > AI lyrics), also on a cold start.
     LaunchedEffect(destination) {
         destination?.let {
@@ -573,6 +572,22 @@ internal fun PagesBack(nav: Navigator, pages: SeekableTransitionState<PageLayer>
             }
             // Only the progress ending normally commits; a plain Back (three buttons, a key) ends with no move at all.
             withContext(NonCancellable) { back.commit() }
+        }
+    }
+}
+
+/**
+ * Writes the tab [nav] shows into settings.json ([Settings.nav]) each time KJB leaves the screen: a dock switch writes
+ * nothing, so settings do not change and redraw the shell under the switch's move. A turn of the phone keeps the tab
+ * anyway (the navigator is saved), and Android ends KJB's process only after it has left the screen.
+ */
+@Composable
+internal fun LastTabAtStop(nav: Navigator, onSettings: ((Settings) -> Settings) -> Unit) {
+    val write by rememberUpdatedState(onSettings)
+    LifecycleStartEffect(nav) {
+        onStopOrDispose {
+            val tab = nav.state.tab
+            write { if (it.nav.lastTab == tab) it else it.copy(nav = it.nav.copy(lastTab = tab)) }
         }
     }
 }

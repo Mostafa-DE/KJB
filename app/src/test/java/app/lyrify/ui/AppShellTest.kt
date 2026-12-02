@@ -14,7 +14,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -23,8 +25,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * The shell's kept roots (area council u1, 2026-12-02): a dock destination's root taken off the bar is let go of, the
- * others stay kept. Made-up names only.
+ * The shell's kept roots and the tab it opens on next time (area council u1, 2026-12-02): a dock destination's root
+ * taken off the bar is let go of, the others stay kept; a dock switch writes nothing to settings.json, KJB leaving the
+ * screen writes the tab it shows. Made-up names only.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
@@ -64,6 +67,28 @@ class AppShellTest {
         compose.runOnUiThread { nav.select(DockTab.PLAYLISTS) }
         compose.waitForIdle()
         assertEquals(2, built[DockTab.PLAYLISTS])
+    }
+
+    @Test
+    fun aDockSwitchWritesNothingAndLeavingTheScreenWritesTheTabShown() {
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        var stored = Settings()
+        var writes = 0
+        compose.setContent {
+            LastTabAtStop(nav) { change ->
+                writes++
+                stored = change(stored)
+            }
+        }
+        compose.waitForIdle()
+        listOf(DockTab.SEARCH, DockTab.TOOLS, DockTab.PLAYLISTS).forEach { tab ->
+            compose.runOnUiThread { nav.select(tab) }
+            compose.waitForIdle()
+        }
+        assertEquals(0, writes)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        assertEquals(1, writes)
+        assertEquals(DockTab.PLAYLISTS, stored.nav.lastTab)
     }
 
     /** The shell's page layer and its Back, each root counting each time it is built and let go of. */
