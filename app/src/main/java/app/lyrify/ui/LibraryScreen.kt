@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -290,10 +291,13 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
     val now = remember(library) { System.currentTimeMillis() }
     // A sort by plays waits for them: never shown first in the order of a list without any. Its headings and the index
     // strip's stops are worked out with it, off the main thread too (PW1). Only while Library shows: kept behind another
-    // dock destination or a page, a ledger write (one per song a sweep looks up) sorts nothing, and the list it had stays
-    // until one catch-up sort as it shows again, none when nothing changed meanwhile (the same inputs, told apart by
-    // identity: comparing a ledger by its entries would cost the main thread on every write while Library shows).
-    val shown = LocalLayerHeaded.current
+    // dock destination or a page, or under a full-screen view (the player, Companion Now), a ledger write (one per song a
+    // sweep looks up) sorts nothing, and the list it had stays until one catch-up sort as it shows again, none when
+    // nothing changed meanwhile (the same inputs, told apart by identity: comparing a ledger by its entries would cost
+    // the main thread on every write while Library shows). Its focus, Back and TalkBack follow the page layer as before.
+    val nav = LocalNavigator.current
+    val uncovered by remember(nav) { derivedStateOf { nav.state.views.isEmpty() } }
+    val shown = LocalLayerHeaded.current && uncovered
     val sortedFor = remember { Kept<List<Any?>?>(null) }
     val listed by produceState<Triple<List<Song>, List<Triple<ListSection, Int, List<Song>>>, ListIndex>?>(null, library, ledger, settings, plays, shown) {
         val known = plays ?: return@produceState
