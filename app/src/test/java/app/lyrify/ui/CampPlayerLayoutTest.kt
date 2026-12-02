@@ -27,6 +27,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -42,6 +46,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -1099,21 +1104,109 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun whileThePickerIsOpenTalkBackPassesOverTheDetailsUnderIt() {
-        // Grok's review of rp1: the title, links and seek bar under the open picker stayed in TalkBack's order, before it.
+    fun whileThePickerIsOpenALineItCoversEvenInPartIsHiddenAndTheLinesClearOfItStay() = linesUnderThePicker()
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun whileThePickerIsOpenALineItCoversEvenInPartIsHiddenAndTheLinesClearOfItStayAt320() = linesUnderThePicker()
+
+    /**
+     * The owner on rp1: with one row open, the line under the title showed cut in half under the picker's foot; with all
+     * three, the seek bar's knob and ends stuck out at its sides (Grok's review of rp1 before them: TalkBack passed over the
+     * details under it). While it is open, every line of the details under the cover that it covers, even in part, is
+     * hidden: not drawn, not tapped, not in TalkBack. With three rows the seek bar and its two times are hidden too. Every
+     * line clear of it stays where it was, and all come back as it closes. At font 1 and 2.
+     */
+    private fun linesUnderThePicker() {
         player()
-        val activity = compose.activity
         camp(hosting)
+        val activity = compose.activity
+        val density = compose.density
+        val react = activity.getString(R.string.camp_react)
         val position = activity.getString(R.string.player_position)
-        compose.onNodeWithText(TITLE).assertExists()
-        compose.onNodeWithContentDescription(position).assertExists()
-        compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
-        compose.onNodeWithText(TITLE).assertDoesNotExist()
-        compose.onNodeWithContentDescription(position).assertDoesNotExist()
-        compose.onNodeWithContentDescription(activity.getString(REACTION_WORDS[0])).assertHasClickAction()
-        compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_close)).performClick()
-        compose.onNodeWithText(TITLE).assertExists()
-        compose.onNodeWithContentDescription(position).assertExists()
+        fun bounds(words: String) = compose.onNodeWithContentDescription(words).getBoundsInRoot()
+        for (scale in listOf(1f, 2f)) {
+            fontScale = scale
+            compose.waitForIdle()
+            val cover = bounds(activity.getString(R.string.player_cover, TITLE))
+            val transport = bounds(activity.getString(R.string.player_previous))
+            // The details' lines that TalkBack has and the screen shows (laid out): their words or names, and where they are.
+            fun lines() = compose.onAllNodes(SemanticsMatcher("words or a name") { SemanticsProperties.Text in it.config || SemanticsProperties.ContentDescription in it.config }, useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .filter { it.layoutInfo.isPlaced }
+                .map { node ->
+                    val words = node.config.getOrNull(SemanticsProperties.Text)?.joinToString() ?: node.config[SemanticsProperties.ContentDescription].joinToString()
+                    words to with(density) { node.boundsInRoot.let { DpRect(it.left.toDp(), it.top.toDp(), it.right.toDp(), it.bottom.toDp()) } }
+                }
+                .filter { (_, at) -> at.top >= cover.bottom && at.bottom <= transport.top }
+                .toSet()
+            val closed = lines()
+            val bar = closed.single { it.first == position }.second
+            assertTrue("at font $scale: $closed", closed.any { it.first == TITLE })
+            assertTrue("at font $scale", talkBack().containsAll(listOf(TITLE, position)))
+            compose.onNodeWithContentDescription(react).performClick()
+            for (more in listOf(false, true)) {
+                if (more) compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_more)).performClick()
+                compose.waitForIdle()
+                val picker = compose.onNodeWithTag(CAMP_PICKER_TAG).getBoundsInRoot()
+                val at = "at font $scale with ${if (more) "three rows" else "one row"}, the picker at $picker"
+                val open = lines().filterNot { (_, it) -> it.left >= picker.left && it.right <= picker.right && it.top >= picker.top && it.bottom <= picker.bottom }
+                assertTrue("$at, a line not there closed: ${open - closed}", closed.containsAll(open))
+                closed.forEach { (words, it) ->
+                    val covered = it.top < picker.bottom && picker.top < it.bottom
+                    // The seek bar, and its two times under it.
+                    val seek = it.top >= bar.top - 0.5.dp
+                    assertEquals("$at, \"$words\" at $it", !covered && !(more && seek), (words to it) in open)
+                }
+                if (!more) assertTrue("$at: the title is under it", closed.single { it.first == TITLE }.second.let { it.top < picker.bottom && picker.top < it.bottom })
+                assertFalse(at, TITLE in talkBack())
+                assertEquals(at, !more && !bar.let { it.top < picker.bottom && picker.top < it.bottom }, position in talkBack())
+            }
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_close)).performClick()
+            compose.waitForIdle()
+            assertEquals("at font $scale, closed again", closed, lines())
+            assertTrue("at font $scale, closed again", talkBack().containsAll(listOf(TITLE, position)))
+        }
+    }
+
+    @Test
+    fun theSeekBarCannotBeTouchedWhileThePickersThreeRowsAreOpen() {
+        // The owner on rp1: with three rows open, the seek bar's ends stuck out at the picker's sides, where a finger could
+        // still seek. Hidden then, even where the rows end above it, it takes no touch; with the first row alone, clear of
+        // it, it takes them again.
+        var seeks = 0
+        compose.setContent {
+            Shell(1f) {
+                Column(Modifier.width(312.dp)) {
+                    CampDetails(
+                        hosting,
+                        open = true,
+                        // Below where its three rows reach, as with a large font: it goes for being the seek bar.
+                        details = { Spacer(Modifier.height(200.dp)) },
+                        seek = { Box(Modifier.fillMaxWidth().height(48.dp).testTag(CAMP).clickable { seeks++ }) },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        val bar = compose.onNodeWithTag(CAMP, useUnmergedTree = true).getBoundsInRoot()
+        val ends = listOf(bar.left + 2.dp, bar.right - 2.dp)
+        fun touch() = compose.onRoot().performTouchInput { ends.forEach { x -> click(Offset(x.toPx(), ((bar.top + bar.bottom) / 2).toPx())) } }
+        touch()
+        compose.waitForIdle()
+        assertEquals("the first row alone is clear of it", 2, seeks)
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react_more)).performClick()
+        compose.waitForIdle()
+        assertTrue("three rows reach down past it", compose.onNodeWithTag(CAMP_PICKER_TAG).getBoundsInRoot().bottom < bar.top)
+        compose.onNodeWithTag(CAMP, useUnmergedTree = true).assertIsNotDisplayed()
+        touch()
+        compose.waitForIdle()
+        assertEquals("touches at its ends with three rows open", 2, seeks)
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react_fewer)).performClick()
+        compose.waitForIdle()
+        touch()
+        compose.waitForIdle()
+        assertEquals(4, seeks)
     }
 
     @Test
@@ -1154,11 +1247,11 @@ class CampPlayerLayoutTest {
             camp(member)
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
             compose.onNodeWithTag(CAMP_PICKER_TAG).assertExists()
-            compose.onNodeWithText(TITLE).assertDoesNotExist()
+            assertFalse(TITLE in talkBack())
             friends(kit.copy(level = Messages.LYRICS_LEVEL - 1))
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_close)).assertDoesNotExist()
             compose.onNodeWithTag(CAMP_PICKER_TAG).assertDoesNotExist()
-            compose.onNodeWithText(TITLE).assertExists()
+            assertTrue(TITLE in talkBack())
             friends(kit)
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).assertExists()
             compose.onNodeWithTag(CAMP_PICKER_TAG).assertDoesNotExist()
@@ -1174,9 +1267,10 @@ class CampPlayerLayoutTest {
         var under = 0
         compose.setContent {
             Shell(1f) {
+                var more by remember { mutableStateOf(false) }
                 Box(Modifier.size(312.dp, 220.dp).testTag(CAMP)) {
                     Box(Modifier.fillMaxSize().clickable { under++ })
-                    CampReactionPicker(hosting, open = true, Modifier.matchParentSize())
+                    CampReactionPicker(hosting, open = true, more, { more = it }, Modifier.padding(top = 16.dp))
                 }
             }
         }
@@ -1462,9 +1556,20 @@ class CampPlayerLayoutTest {
                 cover()
                 CampReactions(hosting, open, { open = it }, Modifier.matchParentSize())
             }
-            Box(Modifier.size(side, 220.dp)) { CampReactionPicker(hosting, open, Modifier.matchParentSize()) }
+            Box(Modifier.width(side)) { CampDetails(hosting, open, details = { Spacer(Modifier.height(220.dp)) }, seek = {}) }
         }
     }
+
+    /**
+     * The words and names TalkBack has on the screen: the semantics tree's nodes that are placed. Compose's accessibility
+     * tree (`getAllUncoveredSemanticsNodesToIntObjectMap`) starts each node with that check and leaves out one laid out but
+     * not placed, which the test's own tree keeps.
+     */
+    private fun talkBack(): Set<String> = compose.onAllNodes(SemanticsMatcher("words or a name") { SemanticsProperties.Text in it.config || SemanticsProperties.ContentDescription in it.config })
+        .fetchSemanticsNodes()
+        .filter { it.layoutInfo.isPlaced }
+        .flatMap { node -> listOfNotNull(node.config.getOrNull(SemanticsProperties.Text)?.joinToString(), node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()) }
+        .toSet()
 
     private fun queuePane() = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, compose.activity.getString(R.string.queue_title)))
 

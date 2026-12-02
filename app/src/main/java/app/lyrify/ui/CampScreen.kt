@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -56,6 +55,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.semantics.testTag
@@ -821,24 +821,58 @@ internal fun CampReactions(view: CampView, open: Boolean, onOpen: (Boolean) -> U
 }
 
 /**
+ * The song's details under the cover: [details] (the title and its links, the chips), then the [seek] bar and its times,
+ * one under the other. In a Camp ([view]; 4.4, rp1: on the cover the picker sat right above Lyrics and the react button)
+ * the reaction picker opens over them while [open] ([CampReactionPicker]): 16 dp down, so a finger for it never lands on
+ * Lyrics or the react button, as wide as they are, growing down, never past their foot, which is Play's row. While it is
+ * open, every line it covers, even in part, is left out (the owner: a line cut in half at its foot), and with its three
+ * rows the seek bar and its times too, wherever they are (their ends stuck out at its sides): not drawn, not tapped, not in
+ * TalkBack, their room kept so nothing moves. Lines clear of it stay; all come back as it closes or goes back to one row.
+ */
+@Composable
+internal fun CampDetails(view: CampView?, open: Boolean, details: @Composable () -> Unit, seek: @Composable () -> Unit) {
+    // It opens with the other twelve hidden.
+    var more by remember(open) { mutableStateOf(false) }
+    Layout(
+        contents = listOf(details, seek, { if (view != null) CampReactionPicker(view, open, more, { more = it }, Modifier) }),
+        modifier = Modifier.fillMaxWidth(),
+    ) { (lines, bar, picker), constraints ->
+        val width = constraints.maxWidth
+        var y = 0
+        val column = (lines + bar).map { line ->
+            val room = if (constraints.hasBoundedHeight) (constraints.maxHeight - y).coerceAtLeast(0) else Constraints.Infinity
+            val placeable = line.measure(Constraints(maxWidth = width, maxHeight = room))
+            (placeable to y).also { y += placeable.height }
+        }
+        val height = y.coerceIn(constraints.minHeight, constraints.maxHeight)
+        val top = 16.dp.roundToPx()
+        val over = picker.singleOrNull()?.measure(Constraints(minWidth = width, maxWidth = width, maxHeight = (height - top).coerceAtLeast(0)))
+        layout(width, height) {
+            column.forEachIndexed { n, (line, at) ->
+                val covered = over != null && ((at < top + over.height && top < at + line.height) || (more && n >= lines.size))
+                if (!covered) line.place(0, at)
+            }
+            over?.place(0, top)
+        }
+    }
+}
+
+/**
  * The reaction picker the react button opens ([CampReactions]; 4.4, rx2, the owner's layout B): this phone's six most sent
- * ([campReactionRows], as they were when it opened) and More, which shows the other twelve in two rows of six under them,
- * in its columns; each a tap to send. The player lays it over the song's details under the cover ([modifier], 4.4, rp1:
- * on the cover it sat right above Lyrics and the react button): 16 dp down, so a finger for it never lands on either,
- * centred, as wide as its area less 10 dp each side (as on the cover), growing down, never past its area's foot, which is
- * Play's row. A touch anywhere on it is its own, between its round emoji too: the title, links or seek bar under it never
- * get one. Each emoji plays its Noto art ([ReactionEmoji]); TalkBack reads each button by name. Composed for the whole
+ * ([campReactionRows], as they were when it opened) and, with [more], the other twelve in two rows of six under them, in
+ * its columns ([onMore] for More or Fewer); each a tap to send. The player lays it over the song's details ([CampDetails]),
+ * 10 dp in at each side, as on the cover. A touch anywhere on it is its own, between its round emoji too, never what is
+ * under it. Each emoji plays its Noto art ([ReactionEmoji]); TalkBack reads each button by name. Composed for the whole
  * Camp and shown while [open], so the settings and the Huddle are read before it opens: it opens on this phone's own
  * order. Nothing for a Camp that does not react ([campReacts]).
  */
 @Composable
-internal fun CampReactionPicker(view: CampView, open: Boolean, modifier: Modifier) {
+internal fun CampReactionPicker(view: CampView, open: Boolean, more: Boolean, onMore: (Boolean) -> Unit, modifier: Modifier) {
     val camp = rememberCamp()
     val huddle = rememberHuddleState() ?: HuddleState()
     val scope = rememberCoroutineScope()
-    // It opens with the other twelve hidden, and its rows as this phone's counts were when it opened, once they are read: a
-    // picker open again after the screen is rebuilt never keeps the defaults shown while they are read.
-    var more by remember(open) { mutableStateOf(false) }
+    // Its rows as this phone's counts were when it opened, once they are read: a picker open again after the screen is
+    // rebuilt never keeps the defaults shown while they are read.
     val store = rememberSettingsStore()
     val settings by store.settings.collectAsStateWithLifecycle(initialValue = null)
     val rows = remember(open, settings != null) { campReactionRows(settings?.camp?.reactionsSent.orEmpty()) }
@@ -848,8 +882,7 @@ internal fun CampReactionPicker(view: CampView, open: Boolean, modifier: Modifie
     // each row always fits: 36 dp on the narrowest, still wider than the 32 dp emoji.
     Column(
         modifier
-            .padding(start = 10.dp, top = 16.dp, end = 10.dp)
-            .wrapContentHeight(Alignment.Top)
+            .padding(horizontal = 10.dp)
             .testTag(CAMP_PICKER_TAG)
             // Solid: over the title and links, words under it would show through.
             .background(HuddleCardGround, RoundedCornerShape(28.dp))
@@ -886,7 +919,7 @@ internal fun CampReactionPicker(view: CampView, open: Boolean, modifier: Modifie
                             .weight(1f, fill = false)
                             .size(44.dp, 48.dp)
                             .clip(CircleShape)
-                            .clickable(role = Role.Button) { more = !more }
+                            .clickable(role = Role.Button) { onMore(!more) }
                             .clearAndSetSemantics {
                                 contentDescription = label
                                 role = Role.Button
