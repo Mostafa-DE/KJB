@@ -3074,4 +3074,24 @@ class HuddleTest {
         assertTrue(wren.sync())
         assertEquals("sent again long after: no part hears it twice", 1, handed.count { it == first })
     }
+
+    @Test
+    fun `a card the server sends again while the history cannot be read goes to no part twice`() = runTest {
+        // Grok review (c2fix): a history read that failed counted the card as new, though it was kept already.
+        val history = history()
+        val (wren, _) = phone("Wren", history = history)
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val handed = ArrayList<String>()
+        wren.plug { _, message -> if (message is Message.Share) handed += message.id }
+        juniper.send(wrenOnJuniper.id, song)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        val data = server.waiting(juniperOnWren.inBox).single().data
+        assertTrue(wren.sync())
+        assertEquals(1, handed.size)
+        server.replay(juniperOnWren.inBox, data)
+        history.readsFail = true
+        wren.sync()
+        assertEquals(1, handed.size)
+    }
 }

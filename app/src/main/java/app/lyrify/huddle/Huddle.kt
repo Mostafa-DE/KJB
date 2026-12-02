@@ -1200,9 +1200,10 @@ class Huddle(
             // The cards and plays go to the history first, each once: a huddle.json write that fails after it reads them again.
             val cards = read.mapNotNull { (friendId, message) -> (message as? Message.Share)?.let { Received(it.id, friendId, minOf(it.at, now), it.card) } }
             val plays = read.mapNotNull { (friendId, message) -> (message as? Message.Play)?.let { FriendPlay(friendId, minOf(it.at, now), it.song, it.favourite) } }
-            // The cards not in the history before this read go to the parts, each once: one the server sends again long after
-            // the newest seen, or one read again after huddle.json could not be written, is there already (council c2).
-            val fresh = cards.filter { moved().card(it.id) == null }.mapTo(HashSet()) { it.id }
+            // The cards neither seen nor in the history before this read go to the parts, each once: one the server sends
+            // again long after the newest seen, or one read again after huddle.json could not be written, is there already
+            // (council c2); seen still answers when the history cannot be read.
+            val fresh = cards.filter { it.id !in seen[it.friend].orEmpty() && moved().card(it.id) == null }.mapTo(HashSet()) { it.id }
             if (!keep(cards, plays)) {
                 log("huddle: inbox not kept (not_written)")
                 return false
