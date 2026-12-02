@@ -351,8 +351,9 @@ class Huddle(
 
     /**
      * Joins [invite]: the inviter becomes your friend, and the song in it waits in your inbox. Needs the server's answer.
-     * The join ([PendingJoin]) is kept before its accept goes, and sent again as it was when the answer was lost or the
-     * friend could not be written, so the server knows it and both phones keep the same keys. Sent again and gone from the server: within [INVITE_KEPT_MS] of the join the server still
+     * The join ([PendingJoin]) is kept before its accept goes, one per invite (two taps at once send the one kept first),
+     * and sent again as it was when the answer was lost or the friend could not be written, so the server knows it and both
+     * phones keep the same keys. Sent again and gone from the server: within [INVITE_KEPT_MS] of the join the server still
      * answers an accept it kept as joined (huddle-server/API.md), so the first never landed and nobody is added; past
      * that, it most likely reached the inviter and the server let the used invite go: this phone joins too.
      */
@@ -369,21 +370,23 @@ class Huddle(
             val joining = Invites.join(invite, name, self, random) ?: return Accepted.Taken
             val keys = joining.keys
             val made = PendingJoin(joinId, HuddleCrypto.encode(joining.publicKey + joining.hello), keys.outBox, keys.inBox, HuddleCrypto.encode(keys.outKey), HuddleCrypto.encode(keys.inKey), invite.name, invite.card, invite.self, invite.level, clock())
-            if (!storage.change { it.copy(joins = (it.joins + made).takeLast(JOINS_MAX)) }) return Accepted.NoAnswer
-            made
+            // A second tap read no join before the first kept one: it sends the first's (council c2, Grok).
+            var kept = made
+            if (!storage.change { state -> state.joins.firstOrNull { it.joinId == joinId }?.let { stored -> state.also { kept = stored } } ?: state.copy(joins = (state.joins + made).takeLast(JOINS_MAX)).also { kept = made } }) return Accepted.NoAnswer
+            kept
         }
         when (server.acceptInvite(joinId, join.data)) {
             JoinAnswer.NO_ANSWER -> return Accepted.NoAnswer
             JoinAnswer.TAKEN -> {
-                endJoin(joinId)
+                endJoin(join)
                 return Accepted.Taken
             }
             JoinAnswer.USED -> {
-                endJoin(joinId)
+                endJoin(join)
                 return Accepted.Used
             }
             JoinAnswer.GONE -> if (clock() - join.madeAt <= INVITE_KEPT_MS) {
-                endJoin(joinId)
+                endJoin(join)
                 return Accepted.Expired
             }
             JoinAnswer.JOINED -> Unit
@@ -912,9 +915,9 @@ class Huddle(
         return now().self.takeIf { kept }
     }
 
-    /** The join [joinId] answered for good (taken, or gone): nothing is left to send again. */
-    private suspend fun endJoin(joinId: String) {
-        storage.change { state -> state.copy(joins = state.joins.filterNot { it.joinId == joinId }) }
+    /** The [join] refused for good (taken, used or gone): it goes, nothing is left to send again; another for the invite stays. */
+    private suspend fun endJoin(join: PendingJoin) {
+        storage.change { state -> state.copy(joins = state.joins - join) }
     }
 
     /**

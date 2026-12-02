@@ -2951,4 +2951,30 @@ class HuddleTest {
         val joined = juniper.accept(invite) as Accepted.Joined
         assertEquals(wrenState.now.friends.single().outBox, joined.friend.inBox)
     }
+
+    @Test
+    fun `two taps on one link at once send one join, so an answer lost to the first never ends the friendship`() = runTest {
+        // Council c2 (Grok): DataStore's write suspends, so both taps read no join before either kept one.
+        val (wren, wrenState) = phone("Wren")
+        val memory = MemoryHuddle(HuddleState(name = "Juniper"))
+        val slow = object : HuddleStorage {
+            override val state = memory.state
+
+            override suspend fun change(change: (HuddleState) -> HuddleState): Boolean {
+                delay(10)
+                return memory.change(change)
+            }
+        }
+        val juniper = Huddle(slow, server, host, hosts, { now + testScheduler.currentTime }, random, backgroundScope, history(), photos = tempPhotos())
+        val invite = checkNotNull(juniper.parse(link(wren)))
+        server.acceptDelay = 1_000
+        server.lostAccepts = 1
+        val one = async { juniper.accept(invite) }
+        val two = async { juniper.accept(invite) }
+        val answers = listOf(one.await(), two.await())
+        assertEquals("$answers", listOf(Accepted.NoAnswer), answers.filterNot { it is Accepted.Joined })
+        assertTrue(wren.sync())
+        assertEquals(wrenState.now.friends.single().outBox, memory.now.friends.single().inBox)
+        assertTrue(memory.now.joins.isEmpty())
+    }
 }
