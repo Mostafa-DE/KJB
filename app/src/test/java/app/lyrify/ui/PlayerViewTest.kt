@@ -1,0 +1,286 @@
+package app.lyrify.ui
+
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
+import app.lyrify.Lyrify
+import app.lyrify.R
+import app.lyrify.data.LedgerState
+import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerGraph
+import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueSource
+import app.lyrify.player.SourceKind
+import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
+import coil3.annotation.ExperimentalCoilApi
+import coil3.compose.AsyncImagePainter
+import coil3.compose.AsyncImagePreviewHandler
+import coil3.compose.LocalAsyncImagePreviewHandler
+import coil3.memory.MemoryCache
+import coil3.request.ImageRequest
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+/**
+ * The real player and full lyrics, and the Now bar's swipe that opens the player, as the area council on 4.4 (u2) asked of
+ * their smoothness: what each draws on Android 11, what waits for the disk, what a first frame holds, and which gestures
+ * open it. Made-up names only.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+class PlayerViewTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val songs = listOf(TITLE, NEXT).map { SongRef("/storage/emulated/0/Music/Made up/$it") }
+
+    @Test
+    @Config(sdk = [30])
+    fun onAndroid11ThePlayersAndFullLyricsBackdropsAreASoftGradientNeverTheSmallCoverBlownUp() {
+        // Android 11 has no blur (Modifier.blur does nothing below 12): the 192 px cover would show sharp, 1.5 times the width.
+        assertEquals(listOf(0, 0), backdropsAsked())
+    }
+
+    @Test
+    fun fromAndroid12TheBackdropsAreTheCoverBlurred() {
+        assertEquals(listOf(1, 1), backdropsAsked())
+    }
+
+    @Test
+    fun theFirstFrameOfAnOpenIsThePlayerItselfNeverAnEmptyPageWhileTheSettingsAreRead() {
+        // The council (u2, P3-6): the settings were read again as it opened, so its first frame was a blank page and the
+        // whole player was composed in the second frame of the card growing out of the Now bar.
+        load()
+        compose.mainClock.autoAdvance = false
+        compose.setContent { Shell { PlayerView(Settings()) } }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_play)).assertExists()
+        compose.onNodeWithText(TITLE).assertExists()
+    }
+
+    @Test
+    fun aTapOnTheCoverTurnsItAtOnceWhileTheSettingsAreStillBeingWritten() {
+        // The council (u2, P2-2): the side was read back from the settings, so the turn waited for the disk, and a busy one
+        // (a library read, a backup) held the tap back. Here the settings' file is held by another write the whole time.
+        load()
+        val store = Lyrify.settings(compose.activity)
+        compose.setContent {
+            Shell {
+                val settings = remember { store.settings }.collectAsState(null).value
+                if (settings != null) PlayerView(settings)
+            }
+        }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_play)).assertExists()
+        val holding = CountDownLatch(1)
+        val held = CountDownLatch(1)
+        val writer = thread { runBlocking { store.update { holding.countDown(); held.await(); it } } }
+        assertTrue(holding.await(10, TimeUnit.SECONDS))
+        try {
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_cover, TITLE)).performClick()
+            compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_show_cover, TITLE)).assertExists()
+        } finally {
+            held.countDown()
+            writer.join()
+            // Back to the cover for the tests after this one, off the main thread: the flip's own write, queued before this
+            // one, runs its change on the main thread (DataStore runs a change in its caller's context).
+            val reset = thread { runBlocking { store.update { it.copy(playerUi = it.playerUi.copy(showLyrics = false)) } } }
+            compose.waitUntil(10_000) { !reset.isAlive }
+        }
+    }
+
+    @Test
+    fun anOlderTurnsWriteComingBackNeverTurnsTheCoverBackWhileANewerOneIsStillBeingWritten() {
+        // The lane's review (Grok, u2fix): turned to the lyrics, back and to the lyrics again while the settings were busy,
+        // the first write coming back let the second one turn the cover back.
+        load()
+        val store = Lyrify.settings(compose.activity)
+        var settings by mutableStateOf(Settings())
+        compose.setContent { Shell { PlayerView(settings) } }
+        val holding = CountDownLatch(1)
+        val held = CountDownLatch(1)
+        val writer = thread { runBlocking { store.update { holding.countDown(); held.await(); it } } }
+        assertTrue(holding.await(10, TimeUnit.SECONDS))
+        val cover = compose.activity.getString(R.string.player_cover, TITLE)
+        val lyrics = compose.activity.getString(R.string.player_show_cover, TITLE)
+        try {
+            for (side in listOf(cover, lyrics, cover)) {
+                compose.onNodeWithContentDescription(side).performClick()
+                compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            }
+            for (written in listOf(true, false)) {
+                settings = settings.copy(playerUi = settings.playerUi.copy(showLyrics = written))
+                compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            }
+            compose.onNodeWithContentDescription(lyrics).assertExists()
+        } finally {
+            held.countDown()
+            writer.join()
+            val reset = thread { runBlocking { store.update { it.copy(playerUi = it.playerUi.copy(showLyrics = false)) } } }
+            compose.waitUntil(10_000) { !reset.isAlive }
+        }
+    }
+
+    @Test
+    fun theQueuesFirstFrameMovesItsPanelAloneAndItsSongsComeInTheFrameAfter() {
+        // The council (u2, P3-5): the frame the queue started to rise in also built its whole sheet (its list, its rows),
+        // so the panel's first move came late.
+        load()
+        compose.setContent { Shell { PlayerView(Settings()) } }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        val title = compose.activity.getString(R.string.queue_title)
+        val panel = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, title))
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_queue)).performClick()
+        var frames = 0
+        while (panel.isNotDisplayedYet() && frames++ < 10) compose.mainClock.advanceTimeByFrame()
+        panel.assertExists()
+        compose.onNodeWithText(title).assertDoesNotExist()
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText(title).assertExists()
+    }
+
+    @Test
+    fun aQuickFlickUpOnTheNowBarOpensThePlayerAsALongSwipeDoesAndASlowShortOneDoesNot() {
+        // The council (u2, P3-8): only a swipe past 36 dp opened it, on the lift; a quick short flick did nothing.
+        var opened = 0
+        compose.setContent {
+            Shell {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened++ }, onPlayPause = null)
+                }
+            }
+        }
+        val bar = compose.onNodeWithContentDescription(compose.activity.getString(R.string.nowbar_open_player, "Paper Lantern"), substring = true)
+        fun swipe(dp: Int, ms: Long) {
+            bar.performTouchInput { swipeUp(centerY, centerY - dp.dp.toPx(), durationMillis = ms) }
+            compose.waitForIdle()
+        }
+        swipe(32, 400)
+        assertEquals("slow and short", 0, opened)
+        swipe(32, 25)
+        assertEquals("a quick flick", 1, opened)
+        swipe(60, 400)
+        assertEquals("slow and long", 2, opened)
+        // The lane's review (Grok, u2fix): a quick swipe sideways that drifts up is not a flick up.
+        bar.performTouchInput { swipe(center, center + Offset(200.dp.toPx(), -30.dp.toPx()), durationMillis = 30) }
+        compose.waitForIdle()
+        assertEquals("quick, sideways", 2, opened)
+    }
+
+    @Test
+    fun thePlayerOpenedOverAFieldWithTheKeyboardUpLetsTheFieldGoSoTheKeyboardGoesDown() {
+        // The council (u2): a Camp's join (or a tap that plays and opens) while Search's field held the keyboard left the
+        // keyboard over the player's controls and its queue's handle.
+        load()
+        var open by mutableStateOf(false)
+        compose.setContent {
+            Shell {
+                Box(Modifier.fillMaxSize()) {
+                    var words by remember { mutableStateOf("") }
+                    BasicTextField(words, { words = it }, Modifier.testTag(FIELD))
+                    if (open) PlayerView(Settings())
+                }
+            }
+        }
+        compose.onNodeWithTag(FIELD).performClick().assertIsFocused()
+        open = true
+        compose.waitForIdle()
+        compose.onNodeWithTag(FIELD).assertIsNotFocused()
+    }
+
+    private fun SemanticsNodeInteraction.isNotDisplayedYet() = runCatching { assertExists() }.isFailure
+
+    /**
+     * How many covers the player's backdrop, then full lyrics' (with [songs] playing from the first), ask Coil for under
+     * the backdrop's own key ([backdropCoverKey]).
+     */
+    @OptIn(ExperimentalCoilApi::class)
+    private fun backdropsAsked(): List<Int> {
+        load()
+        val asked = mutableListOf<ImageRequest>()
+        var lyrics by mutableStateOf(false)
+        compose.setContent {
+            Shell {
+                CompositionLocalProvider(LocalInspectionMode provides true, LocalAsyncImagePreviewHandler provides AsyncImagePreviewHandler { _, request -> asked += request; AsyncImagePainter.State.Empty }) {
+                    if (lyrics) FullLyricsView() else Backdrop(songs[0].path, null)
+                }
+            }
+        }
+        fun count(): Int {
+            compose.waitForIdle()
+            return asked.filter { request -> songs.any { MemoryCache.Key(request.memoryCacheKey.orEmpty(), request.memoryCacheKeyExtras) == backdropCoverKey(SongArt(it.path)) } }.distinctBy { it.data }.size.also { asked.clear() }
+        }
+        val player = count()
+        lyrics = true
+        return listOf(player, count())
+    }
+
+    /** [songs] in the player, from the first: the queues are read off the main thread, and handed back through the main looper. */
+    private fun load() {
+        val core = PlayerGraph.core(compose.activity)
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            core.ready.value
+        }
+        compose.runOnUiThread { core.change { QueueBook().play(songs, 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book } }
+        assertTrue(PlayerGraph.connection(compose.activity).ui.value != null)
+    }
+
+    @Composable
+    private fun Shell(content: @Composable () -> Unit) {
+        val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+        val lyrics = LyricsUi(LedgerState(), PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalToasts provides remember { ToastState() }) {
+            LyrifyTheme(content = content)
+        }
+    }
+
+    private companion object {
+        const val TITLE = "Amber Lantern.mp3"
+        const val NEXT = "Birch Harbour.mp3"
+        const val FIELD = "field"
+        // The turn ([Motion.FLIP_MS]) and a frame or two after it.
+        const val FLIP_SETTLED_MS = 1_000L
+    }
+}

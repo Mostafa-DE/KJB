@@ -128,8 +128,8 @@ data class PendingInvite(val publicKey: String, val privateKey: String, val toke
 /**
  * An invite this phone is joining: its join mailbox [joinId], the exact accept [data] posted there (sent again as it is
  * when the answer was lost, so the server knows it), the friendship's keys from this side, and the inviter's [name],
- * first [card], who they are ([self]) and what their KJB speaks ([level]). Kept before the accept goes, gone once it is
- * answered.
+ * first [card], who they are ([self]) and what their KJB speaks ([level]); [madeAt] when it was kept (0 for one kept
+ * before KJB 4.4, read as older than a week). Kept before the accept goes, gone once it is answered.
  */
 @Serializable
 data class PendingJoin(
@@ -143,6 +143,7 @@ data class PendingJoin(
     val card: Card? = null,
     val self: String? = null,
     val level: Int = 1,
+    val madeAt: Long = 0,
 )
 
 /**
@@ -238,6 +239,8 @@ data class HuddleState(
      * changes, never in a backup.
      */
     val push: String? = null,
+    /** Mailboxes of friends who went, dropped from the server once it answers (Huddle.dropBoxes); never in a backup. */
+    val dropping: List<String> = emptyList(),
     /**
      * Each friend's newest now ([Message.Now], its time as received), by friend id: worth seconds, so kept in memory only
      * ([Huddle.state] adds it), never in huddle.json or a backup.
@@ -354,7 +357,7 @@ object HuddleBackup {
         val key = state.backupKey
         val packed = ByteArrayOutputStream()
         GZIPOutputStream(packed).bufferedWriter().use { out ->
-            out.appendLine(HuddleJson.encode(state.copy(inbox = emptyList(), outbox = emptyList(), backupKey = null, push = null)))
+            out.appendLine(HuddleJson.encode(state.copy(inbox = emptyList(), outbox = emptyList(), backupKey = null, push = null, dropping = emptyList())))
             // Your photo and those of the friends in it (4.3, av1), a line each: a KJB before passes over them.
             photos.filterKeys { id -> id == HuddlePhotos.OWN || state.friends.any { it.id == id } }.forEach { (id, photo) ->
                 out.appendLine(JsonObject(mapOf(PHOTO_LINE to JsonObject(mapOf(PHOTO_ID to JsonPrimitive(id), PHOTO_JPEG to JsonPrimitive(HuddleCrypto.encode(photo.jpeg)))))).toString())

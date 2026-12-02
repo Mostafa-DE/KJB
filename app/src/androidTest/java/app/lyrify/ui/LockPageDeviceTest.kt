@@ -53,7 +53,7 @@ class LockPageDeviceTest {
             LockPage(
                 onClose = { closes++ },
                 top = { Text("Harbour Demo", Modifier.testTag(TOP)) },
-                lyrics = { Box(Modifier.fillMaxSize().testTag(LYRICS)) { LockLines(PanelLyrics.Synced(lines), positionMs = 0) { taps += it } } },
+                lyrics = { Box(Modifier.fillMaxSize().testTag(LYRICS)) { LockLines(PanelLyrics.Synced(lines), position = { 0L }) { taps += it } } },
                 bottom = { Text("Controls Demo", Modifier.fillMaxWidth().height(96.dp).testTag(BOTTOM)) },
             )
         }

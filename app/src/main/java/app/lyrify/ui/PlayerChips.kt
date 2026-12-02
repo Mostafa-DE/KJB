@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -100,11 +101,14 @@ private const val MINUTE_MS: Long = 60_000
 /** What the sleep chip and the "⋯" row say while a timer runs: the short [text], and the [spoken] sentence for TalkBack. */
 private data class SleepWords(val text: String, val spoken: String)
 
-/** What a running [timer] says now, read again every half second. */
+/** What a running [timer] says now, read again every half second; the chip recomposes only as what it says changes (u2fix). */
 @Composable
 private fun sleepWords(ui: PlayerUi, timer: SleepTimer): SleepWords {
-    val now = rememberClock(true, everyMs = 500)
-    val shown = sleepShown(timer, sleepLeftMs(timer, now, ui.positionAt(now), ui.durationMs, ui.speed), ui.playing)
+    val now = rememberClockState(true, everyMs = 500)
+    // Its last minute to the second, as [clock] shows it: no recomposition on the half-second ticks either (u2fix).
+    val shown = remember(timer, ui) {
+        derivedStateOf { sleepShown(timer, sleepLeftMs(timer, now.value, ui.positionAt(now.value), ui.durationMs, ui.speed), ui.playing).let { if (it is SleepShown.Clock) it.copy(ms = it.ms / 1_000 * 1_000) else it } }
+    }.value
     val text = when (shown) {
         is SleepShown.Minutes -> stringResource(R.string.sleep_minutes_chip, shown.minutes)
         is SleepShown.Clock -> clock(shown.ms)

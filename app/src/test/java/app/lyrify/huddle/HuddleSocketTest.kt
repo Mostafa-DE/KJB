@@ -10,6 +10,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -66,8 +67,8 @@ class HuddleSocketTest {
         histories.forEach(JdbcHuddleLog::close)
     }
 
-    private fun socket(times: SocketTimes = this.times, url: String = server.url("/ws").toString().replaceFirst("http", "ws")): HuddleSocket =
-        HuddleSocket(url, "KJB/test", scope, log = { logged += it }, clock = { now }, ticks = { ticks.addAndGet(1_000_000) }, jitter = { 1.0 }, times = times)
+    private fun socket(times: SocketTimes = this.times, url: String = server.url("/ws").toString().replaceFirst("http", "ws"), clock: () -> Long = { now }): HuddleSocket =
+        HuddleSocket(url, "KJB/test", scope, log = { logged += it }, clock = clock, ticks = { ticks.addAndGet(1_000_000) }, jitter = { 1.0 }, times = times)
 
     /** huddle-server's side of one socket: the frames the phone sent, in order, and what it says back. */
     private class Peer : WebSocketListener() {
@@ -281,22 +282,30 @@ class HuddleSocketTest {
     }
 
     @Test
-    fun `a deploy's close comes back at once, every time, never waiting a step`() = runBlocking {
+    fun `a deploy's close comes back at once, and one again before the socket stayed open a while is a drop as any`() = runBlocking {
+        // Changed on purpose (council c2, Claude): a server that said ready and closed 1001 again and again was asked again at once each time.
         val first = peer()
         val second = peer()
         val third = peer()
-        val socket = socket(times.copy(stepMs = 2_000, maxStepMs = 30_000))
+        val fourth = peer()
+        val socket = socket(times.copy(stepMs = 500, maxStepMs = 30_000, steadyMs = 1_000))
         opened(socket, first)
         first.socket.close(1001, null)
         var at = System.nanoTime()
         second.next()
-        assertTrue("${elapsedMs(at)}", elapsedMs(at) < 900)
+        assertTrue("${elapsedMs(at)}", elapsedMs(at) < 400)
         second.say(ready)
         delay(100)
         second.socket.close(1001, null)
         at = System.nanoTime()
         third.next()
-        assertTrue("${elapsedMs(at)}", elapsedMs(at) < 900)
+        assertTrue("a step, as for any drop: ${elapsedMs(at)}", elapsedMs(at) >= 900)
+        third.say(ready)
+        delay(1_300)
+        third.socket.close(1001, null)
+        at = System.nanoTime()
+        fourth.next()
+        assertTrue("open a while: at once again, ${elapsedMs(at)}", elapsedMs(at) < 400)
     }
 
     @Test
@@ -551,6 +560,93 @@ class HuddleSocketTest {
             while (http.fetches == fetches) delay(20)
         }
         front.cancel()
+    }
+
+    /** A `msgs` frame of [box]'s message [seq]: [message] sealed by the friend [from] (their record of the one it goes to). */
+    private fun sealed(box: String, seq: Long, from: Friend, message: Message): String {
+        val data = HuddleCrypto.encode(HuddleCrypto.seal(HuddleCrypto.decode(from.outKey)!!, Messages.encode(message), from.outBox.encodeToByteArray(), SecureRandom()))
+        return """{"t":"msgs","mailbox":"$box","messages":[{"id":"$seq","kind":"play","data":"$data","sentAt":$now}],"more":false,"now":$now}"""
+    }
+
+    @Test
+    fun `a play the socket took after KJB left is kept at the next sync, though the server let it go as it pushed it`() = runBlocking {
+        // Council c2 (Grok): KJB gone, the socket stays a minute and takes friends' news, and a sync then read by HTTP only.
+        val http = FakeServer()
+        val peer = peer()
+        val (wren, wrenState) = huddle(http, "Wren", socket(clock = System::currentTimeMillis))
+        val (juniper, _) = huddle(http, "Juniper", null)
+        val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
+        assertTrue(wren.sync())
+        val juniperOnWren = wrenState.now.friends.single()
+        val front = wren.syncWhileInFront()
+        peer.next()
+        peer.say(ready)
+        peer.say("""{"t":"synced"}""")
+        front.cancel()
+        delay(100)
+        // The read held when KJB left answers with Juniper's now; no sync reads after it.
+        peer.say(sealed(juniperOnWren.inBox, 5, joined.friend, Message.Now("n1", now, bell, NowState.PLAYING, 0)))
+        withTimeout(5_000) {
+            while (wren.state.first().live.isEmpty()) delay(20)
+        }
+        peer.say(sealed(juniperOnWren.inBox, 6, joined.friend, Message.Play("p1", System.currentTimeMillis(), lantern)))
+        assertEquals("closed a while after KJB left", 1000, peer.closes.poll(5, TimeUnit.SECONDS))
+        assertTrue(wren.sync())
+        assertEquals(listOf(lantern), wren.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
+    }
+
+    @Test
+    fun `a play the socket handed that the history could not keep is handed again, never lost`() = runBlocking {
+        // Council c2 (Grok): the socket counted it handed, and read the box again from the server, which let it go.
+        val http = FakeServer()
+        val peer = peer()
+        val socket = socket(clock = System::currentTimeMillis)
+        val (wren, wrenState) = huddle(http, "Wren", socket)
+        val history = histories.last()
+        val (juniper, _) = huddle(http, "Juniper", null)
+        val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
+        assertTrue(wren.sync())
+        val juniperOnWren = wrenState.now.friends.single()
+        socket.open()
+        val first = scope.async { socket.inbox(listOf(juniperOnWren.inBox), emptyMap(), 200) }
+        peer.next()
+        peer.say(ready)
+        peer.say("""{"t":"synced"}""")
+        first.await()
+        peer.say(sealed(juniperOnWren.inBox, 7, joined.friend, Message.Play("p1", System.currentTimeMillis(), lantern)))
+        delay(200)
+        history.failing = true
+        assertFalse(wren.sync())
+        history.failing = false
+        assertTrue(wren.sync())
+        assertEquals(listOf(lantern), wren.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
+    }
+
+    @Test
+    fun `a play from a clock ahead handed again after huddle json could not be written is kept once`() = runBlocking {
+        // Grok review (c2fix): dated by this read's time, the play handed again went in the history a second time.
+        val http = FakeServer()
+        val peer = peer()
+        val socket = socket(clock = System::currentTimeMillis)
+        val (wren, wrenState) = huddle(http, "Wren", socket)
+        val (juniper, _) = huddle(http, "Juniper", null)
+        val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
+        assertTrue(wren.sync())
+        val juniperOnWren = wrenState.now.friends.single()
+        socket.open()
+        val first = scope.async { socket.inbox(listOf(juniperOnWren.inBox), emptyMap(), 200) }
+        peer.next()
+        peer.say(ready)
+        peer.say("""{"t":"synced"}""")
+        first.await()
+        peer.say(sealed(juniperOnWren.inBox, 7, joined.friend, Message.Play("p1", System.currentTimeMillis() + 3_600_000, lantern)))
+        delay(200)
+        wrenState.writable = false
+        assertFalse(wren.sync())
+        wrenState.writable = true
+        delay(20)
+        assertTrue(wren.sync())
+        assertEquals(listOf(lantern), wren.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
     }
 
     /** [socket] after a WebSocket upgrade answered by hand, a server that then reads nothing and answers no ping. */

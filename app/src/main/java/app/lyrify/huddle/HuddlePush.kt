@@ -38,7 +38,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -141,9 +140,16 @@ class HuddlePush(
     }
 
     /**
+     * Firebase's new address for this phone ([HuddlePushService.onNewToken]): kept and told to every friend on this part's
+     * scope, so Firebase's thread, which also brings the wake-ups, never waits on the server (council c2).
+     */
+    fun newToken(token: String): Job = scope.launch { huddle.setPush(token) }
+
+    /**
      * Keeps this phone's wake-up address made and told as Huddle's friends and address change; runs until cancelled. An
-     * old address that could not be deleted (no network) is tried again after [RETRY_MS], then twice as long each time up
-     * to [RETRY_MAX_MS]: a friend who went must not keep one that wakes this phone.
+     * old address that could not be deleted, or one Firebase did not give (no network), is tried again after [RETRY_MS],
+     * then twice as long each time up to [RETRY_MAX_MS]: a friend who went must not keep one that wakes this phone, and
+     * friends learn the new one without KJB being opened.
      */
     suspend fun keepAddress() {
         huddle.state.map { it.friends.isNotEmpty() to it.push }.distinctUntilChanged().collect {
@@ -158,7 +164,8 @@ class HuddlePush(
     /**
      * Without an address ([HuddleState.push] null: none yet, or a friend who went knew it) Firebase's goes and a new one is
      * made, once Firebase runs; then, with friends, the address Firebase has now is told ([Huddle.setPush], nothing when
-     * it is the one told). False when the old address could not be deleted.
+     * it is the one told). False when the old address could not be deleted, or, with friends, Firebase gave none or it could
+     * not be written.
      */
     private suspend fun address(): Boolean = addressing.withLock {
         val state = huddle.state.first()
@@ -166,8 +173,12 @@ class HuddlePush(
             log("huddle push: the old wake-up address could not be deleted, tried again later")
             return@withLock false
         }
-        if (state.friends.isNotEmpty()) tokens.token()?.let { huddle.setPush(it) } ?: log("huddle push: no wake-up address (no_answer)")
-        true
+        if (state.friends.isEmpty()) return@withLock true
+        val token = tokens.token() ?: run {
+            log("huddle push: no wake-up address (no_answer), tried again later")
+            return@withLock false
+        }
+        huddle.setPush(token).also { kept -> if (!kept) log("huddle push: wake-up address not kept (not_written), tried again later") }
     }
 
     override suspend fun received(friend: Friend, message: Message) {
@@ -473,8 +484,8 @@ class HuddlePushService : FirebaseMessagingService() {
     // Deprecated by Firebase with the token itself; KJB keeps registration tokens (FirebaseTokens).
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onNewToken(token: String) {
-        // Firebase's worker thread, which may block.
-        runBlocking { HuddleGraph.huddle(applicationContext).setPush(token) }
+        // Firebase's worker thread, which also brings the wake-ups: the address is kept and told on Huddle's own scope.
+        HuddleGraph.push(applicationContext).newToken(token)
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
