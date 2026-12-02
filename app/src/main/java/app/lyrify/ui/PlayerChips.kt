@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -52,6 +54,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
@@ -237,10 +240,13 @@ internal fun PartHandles(ui: PlayerUi, extras: PlayerExtrasUi) {
         dragging?.let(commit)
         dragging = null
     }
-    BoxWithConstraints(Modifier.fillMaxWidth().height(HANDLES)) {
-        val width = constraints.maxWidth.toFloat()
-        PartHandle(true, shown.startMs, duration, width, onDrag = { ms -> dragging = (dragging ?: part).withStart(ms) }, onDone = done, onSet = { ms -> commit(part.withStart(ms)) })
-        PartHandle(false, shown.endMs, duration, width, onDrag = { ms -> dragging = (dragging ?: part).withEnd(ms, duration) }, onDone = done, onSet = { ms -> commit(part.withEnd(ms, duration)) })
+    // Left to right, as the bar under them is (ProgressBar).
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        BoxWithConstraints(Modifier.fillMaxWidth().height(HANDLES)) {
+            val width = constraints.maxWidth.toFloat()
+            PartHandle(true, shown.startMs, duration, width, onDrag = { ms -> dragging = (dragging ?: part).withStart(ms) }, onDone = done, onSet = { ms -> commit(part.withStart(ms)) })
+            PartHandle(false, shown.endMs, duration, width, onDrag = { ms -> dragging = (dragging ?: part).withEnd(ms, duration) }, onDone = done, onSet = { ms -> commit(part.withEnd(ms, duration)) })
+        }
     }
 }
 

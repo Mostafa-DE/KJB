@@ -3,6 +3,8 @@ package app.lyrify.ui
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -15,13 +17,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -30,6 +37,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.lyrify.Lyrify
 import app.lyrify.R
@@ -47,6 +55,7 @@ import coil3.compose.AsyncImagePreviewHandler
 import coil3.compose.LocalAsyncImagePreviewHandler
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
+import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -212,6 +221,32 @@ class PlayerViewTest {
     }
 
     @Test
+    fun inARightToLeftLayoutTheProgressFillAndKnobGrowTogetherAndATapAtAQuarterSeeksToAQuarter() {
+        // Council u2, round 2 (P2-1): with a right-to-left language set on the phone the layout mirrors, and the fill grew
+        // from the left while the knob came in from the right.
+        load()
+        val ui = PlayerGraph.connection(compose.activity).ui.value!!.copy(positionMs = 30_000, durationMs = 100_000)
+        var sought = -1L
+        var highlight = Color.Unspecified
+        compose.setContent {
+            Shell {
+                highlight = LocalBrandColors.current.highlight
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Column(Modifier.fillMaxWidth().testTag(BAR)) { ProgressBar(ui, onSeek = { sought = it }) }
+                }
+            }
+        }
+        val bar = compose.onNodeWithTag(BAR)
+        val shot = bar.captureToImage().asAndroidBitmap()
+        val middle = with(compose.density) { (TOUCH / 2).roundToPx() }
+        val lit = (0 until shot.width).filter { x -> Color(shot.getPixel(x, middle)).let { abs(it.red - highlight.red) + abs(it.green - highlight.green) + abs(it.blue - highlight.blue) < 0.05f } }
+        assertTrue("lit from ${lit.minOrNull()} to ${lit.maxOrNull()} of ${shot.width}", lit.isNotEmpty() && lit.max() < shot.width / 2)
+        bar.performTouchInput { click(Offset(width * 0.25f, middle.toFloat())) }
+        compose.waitForIdle()
+        assertEquals(25_000.0, sought.toDouble(), 100.0)
+    }
+
+    @Test
     fun thePlayerOpenedOverAFieldWithTheKeyboardUpLetsTheFieldGoSoTheKeyboardGoesDown() {
         // The council (u2): a Camp's join (or a tap that plays and opens) while Search's field held the keyboard left the
         // keyboard over the player's controls and its queue's handle.
@@ -283,6 +318,7 @@ class PlayerViewTest {
         const val TITLE = "Amber Lantern.mp3"
         const val NEXT = "Birch Harbour.mp3"
         const val FIELD = "field"
+        const val BAR = "bar"
         // The turn ([Motion.FLIP_MS]) and a frame or two after it.
         const val FLIP_SETTLED_MS = 1_000L
     }
