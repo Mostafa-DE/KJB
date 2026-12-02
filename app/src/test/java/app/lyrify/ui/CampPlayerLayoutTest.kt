@@ -1066,6 +1066,7 @@ class CampPlayerLayoutTest {
         }
         fun end(request: ImageRequest) {
             compose.runOnIdle { request.animationEndCallback!!() }
+            compose.waitForIdle()
             compose.mainClock.advanceTimeByFrame()
         }
         val animated = Messages.CAMP_REACTIONS.filter { REACTION_ART[Messages.CAMP_REACTIONS.indexOf(it)] != R.drawable.reaction_pig_face }
