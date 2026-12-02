@@ -282,22 +282,30 @@ class HuddleSocketTest {
     }
 
     @Test
-    fun `a deploy's close comes back at once, every time, never waiting a step`() = runBlocking {
+    fun `a deploy's close comes back at once, and one again before the socket stayed open a while is a drop as any`() = runBlocking {
+        // Changed on purpose (council c2, Claude): a server that said ready and closed 1001 again and again was asked again at once each time.
         val first = peer()
         val second = peer()
         val third = peer()
-        val socket = socket(times.copy(stepMs = 2_000, maxStepMs = 30_000))
+        val fourth = peer()
+        val socket = socket(times.copy(stepMs = 500, maxStepMs = 30_000, steadyMs = 1_000))
         opened(socket, first)
         first.socket.close(1001, null)
         var at = System.nanoTime()
         second.next()
-        assertTrue("${elapsedMs(at)}", elapsedMs(at) < 900)
+        assertTrue("${elapsedMs(at)}", elapsedMs(at) < 400)
         second.say(ready)
         delay(100)
         second.socket.close(1001, null)
         at = System.nanoTime()
         third.next()
-        assertTrue("${elapsedMs(at)}", elapsedMs(at) < 900)
+        assertTrue("a step, as for any drop: ${elapsedMs(at)}", elapsedMs(at) >= 900)
+        third.say(ready)
+        delay(1_300)
+        third.socket.close(1001, null)
+        at = System.nanoTime()
+        fourth.next()
+        assertTrue("open a while: at once again, ${elapsedMs(at)}", elapsedMs(at) < 400)
     }
 
     @Test

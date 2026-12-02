@@ -379,8 +379,11 @@ class HuddleSocket(
                 }
                 return
             }
-            // A deploy's close comes back at once: the new server is up, and it is no drop of this phone's.
-            val wait = if (code == GOING_AWAY) 0 else maxOf(backoffMs(drops++, jitter(), times), retryAfterMs)
+            // A deploy's close comes back at once, the new server up, when it is the first drop since a socket stayed open
+            // steadyMs; one sooner waits its step as any drop, so a server that says ready and closes so is not asked again
+            // and again (council c2).
+            val wait = if (code == GOING_AWAY && drops == 0) 0 else maxOf(backoffMs(drops, jitter(), times), retryAfterMs)
+            drops++
             log("huddle: socket dropped (${code ?: status ?: "no_answer"}), next try in ${wait / 1_000} s")
             reconnect = scope.launch {
                 delay(wait)
