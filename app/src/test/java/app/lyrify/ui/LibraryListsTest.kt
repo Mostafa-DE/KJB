@@ -229,10 +229,13 @@ class LibraryListsTest {
     @Test
     fun `the Songs tab sorts only while Library shows, and catches up once when it shows again`() {
         val songsTab = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun SongsTab(").substringBefore("\n}\n")
-        // Kept behind another dock destination or a page, a ledger write during a sweep sorts nothing (area council u1);
-        // the list it had stays, so coming back shows no load or fade, only the catch-up sort, and none when nothing changed.
+        // Kept behind another dock destination or a page, or under the player or Companion Now, a ledger write during a
+        // sweep sorts nothing (area council u1); the list it had stays, so coming back shows no load or fade, only the
+        // catch-up sort, and none when nothing changed. The rows' keys are made once per sort.
         listOf(
-            "val shown = LocalLayerHeaded.current",
+            "val uncovered by remember(nav) { derivedStateOf { nav.state.views.isEmpty() } }",
+            "val shown = LocalLayerHeaded.current && uncovered",
+            "val keys = remember(sections) { sections.map { songRowKeys(it.third) } }",
             "(null, library, ledger, settings, plays, shown) {",
             "if (!shown || sortedFor.value?.zip(inputs)?.all { (kept, now) -> kept === now } == true) return@produceState",
             "sortedFor.value = inputs",

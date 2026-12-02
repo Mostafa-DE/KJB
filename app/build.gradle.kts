@@ -1,5 +1,6 @@
 import com.android.build.api.artifact.SingleArtifact
 import java.util.Properties
+import java.util.zip.ZipFile
 import javax.inject.Inject
 
 plugins {
@@ -207,6 +208,68 @@ android {
 }
 
 /**
+ * Fails when KJB's own Baseline Profile is recorded (src/release/generated/baselineProfiles/baseline-prof.txt, from
+ * :baselineprofile) but the release APK does not carry it: the profile the phone compiles at install,
+ * assets/dexopt/baseline.prof, must then hold rules for [START], KJB's start. The libraries' own profiles are in every APK,
+ * so a profile alone proves nothing. Decoded with the SDK's [profgen] and R8's [mapping]; with nothing [recorded], [report]
+ * says so and nothing is checked, profgen or not.
+ */
+abstract class CheckAppProfile @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val apk: DirectoryProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val mapping: RegularFileProperty
+
+    /** The SDK's command-line tools hold it, which a build without a recorded profile does not need. */
+    @get:Internal
+    abstract val profgen: RegularFileProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val recorded: ConfigurableFileCollection
+
+    @get:OutputFile
+    abstract val report: RegularFileProperty
+
+    @TaskAction
+    fun check() {
+        if (recorded.isEmpty) {
+            report.get().asFile.writeText("no recorded profile: only the libraries' own rules ship\n")
+            return
+        }
+        val file = apk.get().asFile.listFiles { it: File -> it.extension == "apk" }?.singleOrNull()
+            ?: throw GradleException("app profile: no single APK in ${apk.get().asFile}")
+        if (!profgen.get().asFile.isFile) throw GradleException("app profile: no ${profgen.get().asFile}: install the SDK's command-line tools (sdkmanager \"cmdline-tools;latest\")")
+        val binary = temporaryDir.resolve("baseline.prof")
+        ZipFile(file).use { zip ->
+            val entry = zip.getEntry("assets/dexopt/baseline.prof") ?: throw GradleException("app profile: ${file.name} has no assets/dexopt/baseline.prof")
+            zip.getInputStream(entry).use { input -> binary.outputStream().use { input.copyTo(it) } }
+        }
+        val dump = temporaryDir.resolve("baseline-prof.txt")
+        exec.exec {
+            commandLine(profgen.get().asFile.path, "dumpProfile", "--profile", binary.path, "--apk", file.path, "--map", mapping.get().asFile.path, "--output", dump.path)
+        }
+        val rules = dump.readLines()
+        val start = rules.count { START in it }
+        if (start == 0) {
+            throw GradleException(
+                "app profile: ${file.name} has no rules for $START although src/release/generated/baselineProfiles holds a recorded " +
+                    "profile. Is it recorded through the start (baselineprofile/, startToLibrary) and still wired in (baselineProfile in app/build.gradle.kts)?",
+            )
+        }
+        report.get().asFile.writeText("${rules.size} rules, ${rules.count { "Lapp/lyrify/" in it }} of them KJB's, $start for $START\n")
+    }
+
+    private companion object {
+        /** KJB's activity, as profgen names it: the manifest keeps its name through R8. */
+        const val START = "Lapp/lyrify/ui/MainActivity;"
+    }
+}
+
+/**
  * Fails unless a variant's BuildConfig.TEST_FOLDER_ONLY is what its build type must have: false only in release, the one
  * build that may change the user's files anywhere, true in every other (data/SharedWrites.kt). [report] keeps the value.
  */
@@ -351,13 +414,31 @@ androidComponents {
             report.set(layout.buildDirectory.file("reports/widget-callbacks-${variant.name}.txt"))
         }
         tasks.matching { it.name == "assemble$name" }.configureEach { dependsOn(callbacks) }
+        // It ships KJB's Baseline Profile once one is recorded: assembleRelease fails when the APK does not (CheckAppProfile).
+        val profile = tasks.register<CheckAppProfile>("check${name}AppProfile") {
+            apk.set(variant.artifacts.get(SingleArtifact.APK))
+            mapping.set(variant.artifacts.get(SingleArtifact.OBFUSCATION_MAPPING_FILE))
+            profgen.set(androidComponents.sdkComponents.sdkDirectory.map { it.file("cmdline-tools/latest/bin/profgen") })
+            recorded.from(fileTree("src/${variant.name}/generated/baselineProfiles") { include("baseline-prof.txt") })
+            report.set(layout.buildDirectory.file("reports/app-profile-${variant.name}.txt"))
+        }
+        tasks.matching { it.name == "assemble$name" }.configureEach { dependsOn(profile) }
     }
+}
+
+// The Baseline Profile plugin (consumer side): the rules :baselineprofile records on the phone are saved in
+// src/release/generated/baselineProfiles/ and never made during a build (no phone there). The Startup Profile recorded
+// beside them (startup-prof.txt) also lays out the dex so the classes KJB starts with load first.
+baselineProfile {
+    dexLayoutOptimization = true
 }
 
 // Unit tests run in parallel JVMs, each test class whole in one of them: a quarter of the cores (4 on a 16-core
 // machine), so two or three builds on one machine still fit. Not a cache input, so cached results stay shared.
 tasks.withType<Test>().configureEach {
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
+    // ProfileKeysTest reads :baselineprofile's sources: a change there runs the tests again instead of reusing a result.
+    inputs.dir(rootProject.file("baselineprofile/src/main")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("profileJourneys")
 }
 
 dependencies {

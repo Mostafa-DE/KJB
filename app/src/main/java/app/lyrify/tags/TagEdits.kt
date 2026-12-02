@@ -675,8 +675,9 @@ internal suspend fun undoEdit(
     entryId: Long,
     coversChanged: (Collection<String>) -> Unit = {},
 ): BatchResult {
-    val entry = withContext(Dispatchers.IO) { undo.memory() }.entries.firstOrNull { it.id == entryId }
     val result = writer.undo(entryId)
+    // Read once the Undo has waited for the start-up recovery, which may have saved this entry's last songs meanwhile.
+    val entry = withContext(Dispatchers.IO) { undo.memory() }.entries.firstOrNull { it.id == entryId }
     if (entry != null && result is BatchResult.Done) {
         val written = result.writtenPaths()
         // The songs by MediaStore id: the entry's paths are hints, the Undo's are where the songs are now.

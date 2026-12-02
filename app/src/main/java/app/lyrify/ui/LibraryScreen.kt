@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import android.text.format.DateUtils
+import androidx.activity.compose.ReportDrawn
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -290,10 +292,13 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
     val now = remember(library) { System.currentTimeMillis() }
     // A sort by plays waits for them: never shown first in the order of a list without any. Its headings and the index
     // strip's stops are worked out with it, off the main thread too (PW1). Only while Library shows: kept behind another
-    // dock destination or a page, a ledger write (one per song a sweep looks up) sorts nothing, and the list it had stays
-    // until one catch-up sort as it shows again, none when nothing changed meanwhile (the same inputs, told apart by
-    // identity: comparing a ledger by its entries would cost the main thread on every write while Library shows).
-    val shown = LocalLayerHeaded.current
+    // dock destination or a page, or under a full-screen view (the player, Companion Now), a ledger write (one per song a
+    // sweep looks up) sorts nothing, and the list it had stays until one catch-up sort as it shows again, none when
+    // nothing changed meanwhile (the same inputs, told apart by identity: comparing a ledger by its entries would cost
+    // the main thread on every write while Library shows). Its focus, Back and TalkBack follow the page layer as before.
+    val nav = LocalNavigator.current
+    val uncovered by remember(nav) { derivedStateOf { nav.state.views.isEmpty() } }
+    val shown = LocalLayerHeaded.current && uncovered
     val sortedFor = remember { Kept<List<Any?>?>(null) }
     val listed by produceState<Triple<List<Song>, List<Triple<ListSection, Int, List<Song>>>, ListIndex>?>(null, library, ledger, settings, plays, shown) {
         val known = plays ?: return@produceState
@@ -309,6 +314,11 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
     }
     val songs = listed?.first.orEmpty()
     val sections = listed?.second.orEmpty()
+    // Made once per sort: a ledger write that leaves the list as it was makes no row keys again (area council u1).
+    val keys = remember(sections) { sections.map { songRowKeys(it.third) } }
+    // The songs are sorted and about to show: Android's "fully drawn" for a start on Songs, the tab Library opens on
+    // unless the user chose another, and the startup benchmark's time to full display.
+    if (listed != null) ReportDrawn()
     val state = rememberLazyListState()
     var sorting by rememberSaveable { mutableStateOf(false) }
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
@@ -337,9 +347,9 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
                 }
             }
         }
-        sections.forEach { (section, start, slice) ->
+        sections.forEachIndexed { at, (section, start, slice) ->
             if (section != ListSection.None) stickyHeader(key = "section $start", contentType = "section") { SectionChip(sectionWords(section)) }
-            songRows(list, slice, offset = start, tour = true)
+            songRows(list, slice, offset = start, keys = keys[at], tour = true)
         }
     }
     if (sorting) {

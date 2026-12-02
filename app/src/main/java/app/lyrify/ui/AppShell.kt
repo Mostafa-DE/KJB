@@ -143,6 +143,9 @@ fun AppShell(
     settings: Settings,
     onSettings: ((Settings) -> Settings) -> Unit,
     ledger: LedgerState,
+    counts: Map<LyricsStatus, Int>,
+    checks: Int,
+    ledgerRead: Boolean,
     track: CurrentTrack?,
     connected: Boolean,
     ai: AiState,
@@ -165,10 +168,10 @@ fun AppShell(
     // Downloads and Books stay on until the phone says it can't offer them; Search and Tools are always in reach.
     val items = remember(display.dock, offers) { dockItems(display.dock, offers::offers) }
     val reachable = remember(items) { items.toSet() + DockTab.SEARCH + DockTab.TOOLS }
-    val lastTab = dockStart(settings.nav.lastTab, items)
+    val context = LocalContext.current
+    val lastTab = dockStart(remember(context) { StartCopy.tab(context) }, items)
     val nav = rememberSaveable(saver = NavState.saver(lastTab)) { Navigator(NavState.start(lastTab)) }
     val state = nav.state
-    val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current
     val density = LocalDensity.current
@@ -183,8 +186,6 @@ fun AppShell(
     val swipe = remember { BackSwipe() }
 
     val timing = PlainTiming.of(ai.supported, ai.enabled)
-    val counts = remember(ledger) { ledger.counts() }
-    val checks = remember(ledger) { checkList(ledger).size }
     val removal = rememberRemoval(ledger, track?.player, onRemove, toasts)
     // The queue sweep's progress changes once per song it looks up: the shell reads only whether it retries (Companion
     // Now reads the rest), so a step redraws nothing here (area council u1).
@@ -202,24 +203,25 @@ fun AppShell(
     )
     // Songs waiting for the AI need a look at their files: off the main thread, while the AI is on, and only where they
     // show (Tools' AI row, the AI page, Companion Now's tile) or the dock's dot needs them (the AI held as not allowed).
-    // They are counted once at the start too, so the first look shows no "All done" before them. A ledger write during
-    // a sweep looks at no file meanwhile; the last counts stay until a new count as they show again (area council u1).
+    // They are counted once at the start too, once the ledger is read, and nothing is said of them until then, never
+    // "All done" first. A ledger write during a sweep looks at no file meanwhile; the last counts stay until a new count
+    // as they show again (area council u1).
     val aiCounted = state.aiWaitingShows || ai.hold == AiHold.NOT_ALLOWED
-    val aiCounts = produceState<Pair<Int, Int>?>(null, ledger, ai.enabled, aiCounted) {
-        if (ai.enabled && (aiCounted || value == null)) {
+    val aiCounts = produceState<Pair<Int, Int>?>(null, ledger, ledgerRead, ai.enabled, aiCounted) {
+        if (ledgerRead && ai.enabled && (aiCounted || value == null)) {
             value = withContext(Dispatchers.IO) {
                 val at = System.currentTimeMillis()
                 AiQueue.of(ledger, at, ::audioWithoutLyrics).size to AiQueue.doneSince(ledger, at - DAY_MS)
             }
         }
-    }.value ?: (0 to 0)
+    }.value
     val dupes by rememberDuplicates().state.collectAsStateWithLifecycle()
     val tones by remember(context) { ToneListStore.of(context).state }.collectAsStateWithLifecycle(TonesState())
     // Bookmarks' count once they are read: a place kept as music plays changes no count, so it redraws nothing here.
     val bookmarks by remember(context) {
         PlayerExtras.of(context).state.combine(PlayerExtras.of(context).ready) { state, read -> state.bookmarks.values.sumOf { it.size }.takeIf { read } }
     }.collectAsStateWithLifecycle(null)
-    val rows = toolRows(checks, dupesView(dupes), dupes.badge, tones.tones.size, coversTagsRow(), ai, aiCounts.first, downloadsRow(), rememberTrashSongs(), bookmarks, huddleRow())
+    val rows = toolRows(checks, dupesView(dupes), dupes.badge, tones.tones.size, coversTagsRow(), ai, aiCounts?.first, downloadsRow(), rememberTrashSongs(), bookmarks, huddleRow())
     val own = rememberOwnNow()
     val followed by NowPlaying.followed.collectAsStateWithLifecycle()
     val other = rememberOtherSession(followed?.takeIf { grants.access.notifications })
@@ -230,7 +232,7 @@ fun AppShell(
     val slot = bottomSlot(nav.selectionBar != null, state.chrome, ime)
     val barOnScreen = slot == BottomSlot.BAR_AND_DOCK && bar != NowBarShows.Hidden
     val chromeStill = rememberChromeStill(slot != BottomSlot.NONE, state.views, barOnScreen, reduced)
-    val dot = toolsDot(checks, dupes.badge, aiAttention(ai, aiCounts.first))
+    val dot = toolsDot(checks, dupes.badge, aiAttention(ai, aiCounts?.first))
     // The bar's Huddle item pings while a friend plays now, and every header's Huddle shows it too (LocalDockBar); read
     // only where they show, so nothing else redraws.
     val huddleLive = rememberHuddleLive()
@@ -248,7 +250,7 @@ fun AppShell(
     LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
 
     // The tab KJB opens on next time: written as KJB leaves the screen, not at each dock switch (area council u1).
-    LastTabAtStop(nav, onSettings)
+    LastTabAtStop(nav)
     // A notification's tap (the AI's: Tools > AI lyrics), also on a cold start.
     LaunchedEffect(destination) {
         destination?.let {
@@ -319,7 +321,7 @@ fun AppShell(
                                         DockTab.SEARCH -> SearchPage()
                                         DockTab.TOOLS -> ToolsScreen(rows, nav::open)
                                     }
-                                    else -> PageContent(page, settings, onSettings, grants, ai, aiActions, aiCounts.first, aiCounts.second, counts, backup, versionName, checkActions, checkAnswers)
+                                    else -> PageContent(page, settings, onSettings, grants, ai, aiActions, aiCounts?.first, aiCounts?.second ?: 0, counts, backup, versionName, checkActions, checkAnswers)
                                 }
                             }
                         }
@@ -386,7 +388,7 @@ fun AppShell(
                         connected = connected,
                         timing = timing,
                         checks = checks,
-                        aiTile = aiTile(ai, aiCounts.first),
+                        aiTile = aiTile(ai, aiCounts?.first),
                         removal = removal,
                         banner = { LyricsBanners(lyrics, Modifier) },
                         onRetryFailed = onRetryFailed,
@@ -423,7 +425,7 @@ private fun PageContent(
     grants: Grants,
     ai: AiState,
     aiActions: AiActions,
-    aiWaiting: Int,
+    aiWaiting: Int?,
     aiDoneToday: Int,
     counts: Map<LyricsStatus, Int>,
     backup: BackupActions,
@@ -595,18 +597,15 @@ internal fun PagesBack(nav: Navigator, pages: SeekableTransitionState<PageLayer>
 }
 
 /**
- * Writes the tab [nav] shows into settings.json ([Settings.nav]) each time KJB leaves the screen: a dock switch writes
- * nothing, so settings do not change and redraw the shell under the switch's move. A turn of the phone keeps the tab
- * anyway (the navigator is saved), and Android ends KJB's process only after it has left the screen.
+ * Keeps the tab [nav] shows for the next start ([StartCopy]) each time KJB leaves the screen: a dock switch writes
+ * nothing. A turn of the phone keeps the tab anyway (the navigator is saved), and Android ends KJB's process only after
+ * it has left the screen.
  */
 @Composable
-internal fun LastTabAtStop(nav: Navigator, onSettings: ((Settings) -> Settings) -> Unit) {
-    val write by rememberUpdatedState(onSettings)
-    LifecycleStartEffect(nav) {
-        onStopOrDispose {
-            val tab = nav.state.tab
-            write { if (it.nav.lastTab == tab) it else it.copy(nav = it.nav.copy(lastTab = tab)) }
-        }
+internal fun LastTabAtStop(nav: Navigator) {
+    val context = LocalContext.current
+    LifecycleStartEffect(nav, context) {
+        onStopOrDispose { StartCopy.write(context, nav.state.tab) }
     }
 }
 

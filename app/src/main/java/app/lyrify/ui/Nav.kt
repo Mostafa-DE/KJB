@@ -566,7 +566,7 @@ fun pageKey(tab: DockTab, stack: List<Page>): String =
 fun pageKeys(state: NavState): Set<String> =
     DockTab.entries.flatMap { tab -> state.pagesOf(tab).let { stack -> (0..stack.size).map { pageKey(tab, stack.take(it)) } } }.toSet()
 
-/** The saved state in [saved] when it is KJB's, else a fresh start on [lastTab], the tab kept in settings.json. */
+/** The saved state in [saved] when it is KJB's, else a fresh start on [lastTab], the tab kept for the next start ([StartCopy]). */
 fun restoreNav(saved: Any?, lastTab: DockTab): NavState = (saved as? String)?.let(NavState::decode) ?: NavState.start(lastTab)
 
 /**

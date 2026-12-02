@@ -7,7 +7,9 @@ import app.lyrify.media.CurrentTrack
 import app.lyrify.media.Player
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 private const val PATH = "/music/Paper Lanterns.mp3"
 
@@ -89,6 +91,16 @@ class NowBarTest {
         assertEquals(null, followedSession(listOf(first, second), followed = null, token = FakeSession::token))
         // The followed session ended: no other session of its app stands in.
         assertEquals(null, followedSession(listOf(first), followed = "second", token = FakeSession::token))
+    }
+
+    @Test
+    fun `a session change heard while the sessions are looked up off the main thread is not lost or undone by the lookup`() {
+        // Grok on w1fix: the listener is added first, and the lookup's older list is used only when no change came meanwhile.
+        val bar = File("src/main/java/app/lyrify/ui/NowBar.kt").readText()
+        val listening = bar.indexOf("manager.addOnActiveSessionsChangedListener(changed, listener)")
+        val lookup = bar.indexOf("withContext(Dispatchers.IO) { followedSession(manager.getActiveSessions(listener), followed)")
+        assertTrue("listener added before the lookup", listening in 0 until lookup)
+        assertTrue("if (!heard) controller = found" in bar)
     }
 
     @Test

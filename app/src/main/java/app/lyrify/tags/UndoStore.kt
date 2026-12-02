@@ -182,7 +182,8 @@ class UndoStore(
 
     /**
      * Records [song] in [entry] (made on its first song), and [snapshot] unless the song already has one. False when it
-     * could not be stored.
+     * could not be stored. Saved again under the song's new MediaStore id (the journal's recovery after a rescan), they
+     * replace what was saved under the old one: the entry's song at that path, and the snapshot of that full copy.
      */
     @Synchronized
     fun record(entry: EntryInfo, song: SongEdit, snapshot: Snapshot?): Boolean {
@@ -191,9 +192,9 @@ class UndoStore(
         val entries = if (existing == null) {
             now.entries + HistoryEntry(entry.id, entry.kind, entry.label, entry.at, listOf(song))
         } else {
-            now.entries.map { if (it.id == entry.id) it.copy(songs = it.songs.filterNot { s -> s.mediaStoreId == song.mediaStoreId } + song) else it }
+            now.entries.map { if (it.id == entry.id) it.copy(songs = it.songs.filterNot { s -> s.mediaStoreId == song.mediaStoreId || s.path == song.path } + song) else it }
         }
-        val snapshots = if (snapshot != null && now.snapshots.none { it.mediaStoreId == snapshot.mediaStoreId }) now.snapshots + snapshot else now.snapshots
+        val snapshots = if (snapshot != null && now.snapshots.none { it.mediaStoreId == snapshot.mediaStoreId }) now.snapshots.filterNot { it.file == snapshot.file } + snapshot else now.snapshots
         return save(UndoMemory(entries, snapshots))
     }
 
