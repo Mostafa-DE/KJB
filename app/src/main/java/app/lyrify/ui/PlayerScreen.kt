@@ -179,6 +179,7 @@ import coil3.compose.AsyncImage
 import coil3.imageLoader
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
@@ -725,8 +726,11 @@ fun PlayerView(settings: Settings) {
     val bookNow = rememberBookNow(ui)
     var chapterSheet by remember { mutableStateOf(false) }
 
-    // "Tap the cover for lyrics", once, when the player first opens on the cover.
+    // "Tap the cover for lyrics", once, when the player first opens on the cover: once it has finished growing out of the
+    // Now bar, so neither the write coming back nor the toast lands in the middle of the transform (u2fix).
+    val container = LocalContainer.current
     LaunchedEffect(Unit) {
+        if (container != null) snapshotFlow { container.visibility.transition.run { currentState == targetState } }.first { it }
         val first = store.settings.first().playerUi
         if (flipHintOnOpen(first, book != false)) {
             store.update { it.copy(playerUi = it.playerUi.copy(flipHintShown = true)) }
