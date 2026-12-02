@@ -448,8 +448,9 @@ class CampFollower(private val ticks: () -> Long) {
             val prepareMs = goMs - leadMs(if (arriving) CampSeek.ARRIVING else CampSeek.PREPARE)
             fillingFor = null
             when {
-                // Held at its place (a seek that did not land on the ms too): it waits, then plays once, measured as a start.
-                onIt && !at.playing && abs(at.positionMs - target) <= SEEK_OVER_MS -> {
+                // Held at its place (a seek that did not land on the ms too): it waits, then plays once, measured as a start. One
+                // paused a little off it (its pause for everyone heard a moment late) is sought there first, once (fx3 item 3).
+                onIt && !at.playing && abs(at.positionMs - target) <= SEEK_OVER_MS && (abs(at.positionMs - target) <= SPEED_FROM_MS || heldFor == place.hash) -> {
                     heldFor = place.hash
                     if (goMs > 0) return CampStep(playing = false, next = next, done = done, wakeMs = goMs, held = true)
                     if (measuring != CampSeek.START) {
@@ -1075,6 +1076,16 @@ class Camp(
     /** How many times this join asked its host again, having heard no state (rt1). */
     private var joinsAgain = 0
     private var lastSent = 0L
+
+    /**
+     * When (the clock since boot) the server last answered this phone's clock sample, and when a hand-over's due time last
+     * asked it for one ([tick]): a member takes the Camp over only while it hears the server itself (fx3 item 6).
+     */
+    private var serverHeardAt = Long.MIN_VALUE / 2
+    private var serverAskedAt = Long.MIN_VALUE / 2
+
+    /** This phone hosts a Camp it took over ([takeOver]): a newer state from another host of it takes it back to listening. */
+    private var tookOver = false
 
     /**
      * A host's newest state on its way again to each member it got no answer to ([sendState], rt1), and each member's room
@@ -1770,12 +1781,18 @@ class Camp(
         }
     }
 
-    /** "Resume for everyone": the timeline starts again from its place, now. */
+    /**
+     * "Resume for everyone": the timeline starts again from its place, a [startLead] ahead, at one time on every phone as a
+     * move does (ss1; fx3 item 3): this phone's own queue's player holds till then (CampPart's), or its timeline names it.
+     */
     suspend fun resumeForEveryone() {
         if (_view.value.phase != CampPhase.HOSTING) return control(CampAction.PLAY)
         val own = lock.withLock {
             pausedAll = false
             resample()
+            val serverNow = serverNow()
+            val paused = _view.value.state?.takeIf { !it.playing }
+            if (serverNow != null && paused != null) _view.update { it.copy(state = paused.copy(playing = true, serverMs = serverNow, startMs = serverNow + COALESCE_MS + startLead())) }
             _view.value.ownQueue && _view.value.away == null
         }
         if (own) player?.control(CampAction.PLAY, null)
@@ -1876,7 +1893,25 @@ class Camp(
         var lateHere: Message.CampSignal? = null
         val floats = lock.withLock {
             val v = _view.value
-            if (state.campId != v.campId || v.phase !in MEMBER || state.seq <= (v.state?.seq ?: -1)) return
+            // A Camp this phone took over whose host played on, its state newer than this phone's own (its host only out of
+            // reach): listening to it again (fx3 item 6, Fable P2-3).
+            val back = tookOver && v.phase == CampPhase.HOSTING && state.campId == v.campId && state.seq > (v.state?.seq ?: -1)
+            if (state.campId != v.campId || v.phase !in MEMBER && !back || state.seq <= (v.state?.seq ?: -1)) return
+            if (back) {
+                tookOver = false
+                joined = emptyList()
+                invited = emptySet()
+                opened = emptySet()
+                knockUntil.clear()
+                resends.values.forEach { it.cancel() }
+                resends.clear()
+                starting = null
+                startFor = null
+                pausedAll = false
+                awayFrom = null
+                _view.update { it.copy(knocks = emptyList(), asking = null) }
+                log("camp: its host plays on, listening")
+            }
             if (state.ended) {
                 stop()
                 files.ended()
@@ -1898,7 +1933,8 @@ class Camp(
                 if (v.phase == CampPhase.LISTENING && friend.level >= Messages.LYRICS_LEVEL) lateHere = told(v, toldGetting)
             }
             if ((real ?: v.state)?.playing == false && state.playing) resample()
-            val phase = if (v.phase == CampPhase.JOINING && clock.settled) CampPhase.LISTENING else v.phase
+            // Back from hosting while away (its own Pause, its own music): stepped out, its Play or Rejoin brings it in (Grok review).
+            val phase = if (back && v.away != null) CampPhase.STEPPED_OUT else if (back || v.phase == CampPhase.JOINING && clock.settled) CampPhase.LISTENING else v.phase
             // Kept without its reactions: they float once, and a member who comes to host never sends them on.
             val bare = state.copy(reactions = emptyList())
             val shown = if (real != null && v.state != null) shown(bare, v.state) else bare
@@ -2404,6 +2440,7 @@ class Camp(
             seq = base.seq
             lastSent = nowMs()
             _view.update { it.copy(phase = CampPhase.HOSTING, hostId = null, hostName = huddle.name, away = null, waiting = false, ownQueue = false) }
+            tookOver = true
             // Its player follows the timeline now, paused only with it (pausedAll): a member's old Pause is over.
             playerPaused = false
             // Its own songs added that the old host still waited for go on its timeline (cf2).
@@ -2570,6 +2607,7 @@ class Camp(
         val doubted = clock.doubted
         val kept = link.serverClock()?.let(clock::add) == true
         lock.withLock {
+            if (kept) serverHeardAt = bootMs()
             // A sample far off the clock ([CampClock.doubted]): a few more at once, to drop it or start the clock over on them.
             if (!doubted && clock.doubted) resample()
             val v = _view.value
@@ -2677,7 +2715,15 @@ class Camp(
         // The End sends the last state; a heartbeat, or the members' list gone out of date (no change of the host's, so a
         // player waiting for its song's data sends the timeline), lists the members as they are now.
         if ((beat || members) && !empty) sendState()
-        if (take) takeOver()
+        // Only while this phone hears the server itself (a clock sample within [SERVER_HEARD_MS], one asked for now when none,
+        // once each that long): a member offline for a while hears nothing from its host either, which plays on for the others
+        // (fx3 item 6, Fable P2-3).
+        if (take) {
+            val ask = lock.withLock { (boot - serverHeardAt > SERVER_HEARD_MS && boot - serverAskedAt >= SERVER_HEARD_MS).also { if (it) serverAskedAt = boot } }
+            if (ask) sample()
+            // Its host heard meanwhile, while the server was asked: no take-over (Grok review).
+            if (lock.withLock { bootMs() - serverHeardAt <= SERVER_HEARD_MS && nowMs() - lastHeard >= HAND_OVER_MS }) takeOver()
+        }
         // Members' ADDs held for this host's library (cs2 item 2), the first first, in the order they came.
         while (_view.value.phase == CampPhase.HOSTING) {
             val held = lock.withLock { unreadAdds.firstOrNull() } ?: break
@@ -2782,6 +2828,7 @@ class Camp(
         deliveryMs = null
         starting = null
         startFor = null
+        tookOver = false
         looked.clear()
         sentFiles.clear()
         mine.clear()
@@ -2847,6 +2894,9 @@ class Camp(
         const val HAND_OVER_MS: Long = 60_000
         const val GONE_MS: Long = 180_000
 
+        /** A member takes its Camp over only with a clock sample from the server this recent (fx3 item 6). */
+        private const val SERVER_HEARD_MS: Long = 10_000
+
         /**
          * A member on 4.3 says HERE this often, and at once when the song it is getting changes, at most this often; both
          * at least this long for each member in the Camp, so all their HEREs stay under 360 an hour into the host's mailbox
@@ -2903,7 +2953,7 @@ class Camp(
 
 /** Over this, a member seeks; from [SPEED_FROM_MS] it changes speed, by [FAST_STEP] from [FASTER_FROM_MS]; a change settles within [SETTLED_MS]. */
 private const val SEEK_OVER_MS: Long = 400
-private const val SPEED_FROM_MS: Long = 50
+internal const val SPEED_FROM_MS: Long = 50
 private const val FASTER_FROM_MS: Long = 150
 private const val SETTLED_MS: Long = 20
 private const val SLOW_STEP: Float = 0.02f

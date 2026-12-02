@@ -171,6 +171,8 @@ class LyrifyPlayer(
     private val sync: () -> Unit,
     /** Before a controller moves the player (Next, Previous, a seek): the play counter hears where it was. */
     private val beforeSeek: () -> Unit = {},
+    /** The host's own move waiting for its start in a live Camp ([CampPart.waiting]). */
+    private val campWaiting: () -> HostMove? = { null },
 ) : SimpleBasePlayer(looper) {
     /**
      * A jump the engine made that the session's own state cannot see, told to the controllers with the next state: the
@@ -206,6 +208,14 @@ class LyrifyPlayer(
             }
         })
     }
+
+    /**
+     * The song the session shows and moves on from, and its place: while a live Camp's host waits for its own move's start
+     * (ss1), the move's, so a second Next goes on from the song to come and the notification shows it (fx3 item 2); else the
+     * engine's.
+     */
+    private val shownIndex: Int get() = campWaiting()?.let { move -> engine.loaded.indexOf(move.uid).takeIf { it >= 0 } } ?: engine.index
+    private val shownMs: Long get() = campWaiting()?.takeIf { move -> move.uid == engine.loaded.getOrNull(shownIndex) }?.positionMs ?: engine.positionMs
 
     /** The queue model, the settings or the engine changed: the session reads the state again, once a seek going on returns. */
     fun changed() {
@@ -255,8 +265,8 @@ class LyrifyPlayer(
         }
         return state
             .setPlaybackState(engine.playbackState)
-            .setCurrentMediaItemIndex(view.index)
-            .setContentPositionMs { engine.positionMs }
+            .setCurrentMediaItemIndex(shownIndex)
+            .setContentPositionMs { shownMs }
             .setContentBufferedPositionMs { engine.bufferedMs }
             .build()
             .also { built -> kept = KeptTimeline(items, decodedAt, built.timeline) }
@@ -281,12 +291,13 @@ class LyrifyPlayer(
     override fun handleRelease(): ListenableFuture<*> = Futures.immediateVoidFuture()
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
-        val seek = sessionSeek(mediaItemIndex, seekCommand, engine.index)
+        val current = shownIndex
+        val seek = sessionSeek(mediaItemIndex, seekCommand, current)
         // Next from the last song (to the first, or the same song again in a queue of one): a jump Media3 did not plan.
         if (seek.tell) discontinuity = Player.DISCONTINUITY_REASON_SEEK
         beforeSeek()
         // A move to another song: the play counter hears how the song before ended (Next, Previous, a pick).
-        if (seek.index != engine.index) moveOf(seekCommand)?.let { move -> engine.loaded.getOrNull(seek.index)?.let { core.moved(it, move) } }
+        if (seek.index != current) moveOf(seekCommand)?.let { move -> engine.loaded.getOrNull(seek.index)?.let { core.moved(it, move) } }
         seeking = true
         try {
             engine.seek(seek.index, if (positionMs == C.TIME_UNSET) 0 else positionMs)

@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -2808,6 +2809,95 @@ class CampTest {
         val after = campPlace(net["auk"].view.state!!, now)!!
         assertEquals(before.song, after.song)
         assertTrue(abs(before.positionMs - after.positionMs) <= 5)
+    }
+
+    @Test
+    fun `a member that heard nothing from the server itself for a while never takes the Camp over, however long its host is silent (fx3 item 6)`() = runTest {
+        // Council round 3 (Fable P2-3, a 4.3 rule): a member offline for 60 s took the Camp over with no way back, though
+        // its host played on for everyone else.
+        val net = camped()
+        net["kit"].link.online = false
+        advanceTimeBy(Camp.HAND_OVER_MS + 10_000)
+        runCurrent()
+        assertNotEquals(CampPhase.HOSTING, net["kit"].view.phase)
+        assertTrue("no state of kit's own", net.sent.none { it.from == "kit" && it.message is Message.CampState })
+        assertEquals("wren still hosts auk", CampPhase.HOSTING, net["wren"].view.phase)
+        assertEquals("f-wren", net["auk"].view.hostId)
+    }
+
+    @Test
+    fun `a member that took the Camp over steps back to listening once it hears its host's newer state (fx3 item 6)`() = runTest {
+        // Its host was only out of its reach: the host's Camp went on, its states newer than this phone's own.
+        val net = camped()
+        net["wren"].link.online = false
+        advanceTimeBy(Camp.HAND_OVER_MS + 2_000)
+        runCurrent()
+        val kit = net["kit"]
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        net["wren"].link.online = true
+        net["wren"].camp.changed(player = false)
+        advanceTimeBy(Camp.COALESCE_MS + 100)
+        runCurrent()
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertEquals("f-wren", kit.view.hostId)
+        assertEquals(net.states("kit").last(), kit.view.state)
+        // A host's state not newer than its own changes nothing.
+        val again = camped()
+        again["wren"].link.online = false
+        advanceTimeBy(Camp.HAND_OVER_MS + 2_000)
+        runCurrent()
+        val old = again.states("kit").last()
+        again["kit"].camp.received(friendOf("wren"), old.copy(seq = again["kit"].view.state!!.seq))
+        runCurrent()
+        assertEquals(CampPhase.HOSTING, again["kit"].view.phase)
+    }
+
+    @Test
+    fun `a member that took the Camp over while away on a Pause of its own steps back stepped out, and Play brings it in (fx3 item 6, Grok review)`() = runTest {
+        val net = camped()
+        net["wren"].link.online = false
+        advanceTimeBy(Camp.HAND_OVER_MS + 2_000)
+        runCurrent()
+        val kit = net["kit"]
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        kit.camp.paused()
+        runCurrent()
+        assertEquals(StepOut.PAUSED, kit.view.away)
+        net["wren"].link.online = true
+        net["wren"].camp.changed(player = false)
+        advanceTimeBy(Camp.COALESCE_MS + 100)
+        runCurrent()
+        assertEquals(CampPhase.STEPPED_OUT, kit.view.phase)
+        assertEquals(StepOut.PAUSED, kit.view.away)
+        kit.camp.played()
+        runCurrent()
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertNull(kit.view.away)
+    }
+
+    @Test
+    fun `Resume for everyone on a handed-over timeline starts at one time on every phone, a start's lead ahead, from where it paused (fx3 item 3)`() = runTest {
+        // Council round 3 (Opus P2-6): the Camp went on at once, so each member came in late by its own delivery.
+        val net = camped()
+        net["wren"].camp.leave(handTo = "f-kit")
+        advanceTimeBy(200)
+        val kit = net["kit"]
+        kit.camp.pauseForEveryone()
+        advanceTimeBy(200)
+        val paused = net.states("auk").last()
+        assertFalse(paused.playing)
+        advanceTimeBy(10_000)
+        val tap = kit.camp.serverNow()!!
+        kit.camp.resumeForEveryone()
+        advanceTimeBy(Camp.COALESCE_MS + 50)
+        val resumed = net.states("auk").last()
+        assertTrue(resumed.playing)
+        assertEquals("from its paused place", paused.positionMs, resumed.positionMs)
+        val startMs = resumed.startMs
+        assertNotNull("a start ahead", startMs)
+        assertTrue("at least the coalescing and a lead ahead of the tap: ${startMs!! - tap}", startMs - tap >= Camp.COALESCE_MS)
+        assertTrue("sent before its start", resumed.serverMs < startMs)
+        assertEquals("the host's own timeline starts then too", startMs, kit.view.state!!.startMs)
     }
 
     @Test

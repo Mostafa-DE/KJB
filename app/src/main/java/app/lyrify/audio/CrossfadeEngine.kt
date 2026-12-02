@@ -554,13 +554,17 @@ class CrossfadeEngine(
         }
 
     override fun load(items: List<Projected>, index: Int, positionMs: Long) {
+        // A live Camp's host taking another queue's song (fx3 item 4, GPT P2): a move the Camp takes ([campMoves]) is loaded
+        // now all the same (the queue's later changes go to it), held silent for its start, the song going out faded. A live
+        // Camp plays with Crossfade off: with it on, nothing is held.
+        val taken = index in items.indices && campMoves?.invoke(items[index].uid, positionMs) == true
         songs = if (index < 0) emptyList() else items
         if (!on && !fading) {
             // A live Camp, Crossfade off: another queue's song while the music plays comes in over a fade.
-            if (index >= 0 && active.isPlaying && fadesByHand) return swap(index, positionMs, handFade())
+            if (index >= 0 && active.isPlaying && fadesByHand) return swap(index, positionMs, handFade()).also { if (taken) campHold(true) }
             // A fade asked for goes with the change it was for, faded or not.
             onceMs = null
-            return active.load(items, index, positionMs)
+            return active.load(items, index, positionMs).also { if (taken) campHold(true) }
         }
         if (on) {
             // The engine holds the queue (none at -1). The song waiting is the queue before's: its player stays, for this
@@ -586,6 +590,7 @@ class CrossfadeEngine(
         }
         applyVolumes()
         look()
+        if (taken) campHold(true)
     }
 
     override fun apply(edit: Edit) = applyAll(listOf(edit))

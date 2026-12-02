@@ -6,6 +6,7 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.session.MediaLibraryService
@@ -32,6 +33,7 @@ import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Messages
+import app.lyrify.huddle.SPEED_FROM_MS
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.campCrossfadeMs
@@ -154,13 +156,18 @@ data class HostMove(val number: Long, val uid: Long, val positionMs: Long, val m
  * ([startLeadMs], [CampSeek.START]) before the start; then, silent, the move is made ([CampStep.seekTo]), held for its start
  * ([CampStep.held]); a start's lead before the start it plays (the step plays, nothing else). Its song at its [ended]
  * first: made at once, held. Without the Camp's clock, or as the Camp no longer [goes] (paused for everyone, the host's
- * own Pause, the host away): made now as it is, not held. [CampStep.wakeMs], its next look at the latest.
+ * own Pause, the host away): made now as it is, not held. [CampStep.wakeMs], its next look at the latest. Made and looked
+ * at over [SPEED_FROM_MS] past a start's lead before its start (a long task on the main thread over it): sought, still held,
+ * where the Camp is by the time it sounds after a seek ([inSongLeadMs], [CampSeek.IN_SONG]) and played, so the host never
+ * plays behind its members, its next state pulling them back (fx3 item 5, GPT P2); not made yet, it is made held first, so
+ * the old song never comes back up (Grok review).
  */
-fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolean, ended: Boolean, startLeadMs: Long, prepareLeadMs: Long): CampStep {
+fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolean, ended: Boolean, startLeadMs: Long, prepareLeadMs: Long, inSongLeadMs: Long): CampStep {
     if (startsAt == null || serverNow == null || !goes) return CampStep(seekTo = move.positionMs)
     val go = startsAt - startLeadMs - serverNow
     val ready = go - prepareLeadMs
     return when {
+        go < -SPEED_FROM_MS && move.made -> CampStep(seekTo = move.positionMs + serverNow - startsAt + inSongLeadMs)
         !move.made && ready > 0 && !ended -> CampStep(fadeOutMs = ready, wakeMs = ready)
         !move.made -> CampStep(seekTo = move.positionMs, playing = false, held = true, wakeMs = go.coerceAtLeast(0))
         go > 0 -> CampStep(playing = false, held = true, wakeMs = go)
@@ -168,8 +175,22 @@ fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolea
     }
 }
 
+/**
+ * Resume for everyone on the host's own queue (fx3 item 3, Opus P2-6): its song, paused at its place, starts there on every
+ * phone at one time ([app.lyrify.huddle.Camp.startOf]) as a move does ([CampTurns.takes]), the player held silent till then
+ * ([CrossfadeEngine.campHold]); a move the Camp does not take plays at once.
+ */
+fun campResume(engine: CrossfadeEngine, turns: CampTurns, view: CampView, number: () -> Long) {
+    // Only a resume, its start stamped ([app.lyrify.huddle.Camp.resumeForEveryone]): the Camp's first Play has none (Grok review).
+    val uid = engine.loaded.getOrNull(engine.index)?.takeIf { view.state?.startMs != null } ?: return
+    if (turns.takes(view, uid, engine.positionMs, playWhenReady = true, left = false, number)) engine.campHold(true)
+}
+
 /** A dip looks this often whether the player plays again after its seek. */
 private const val DIP_LOOK_MS: Long = 10
+
+/** A start's hold keeps the phone awake this long from each turn at most (a hold lasts under 2 s; fx3 item 7). */
+private const val HOLD_AWAKE_MS: Long = 5_000
 
 /**
  * Where a live Camp's follower loop runs (mt1, ss1-spec 4): on [main]'s thread, the player's application thread, which
@@ -325,13 +346,14 @@ data class CampMoves(
  * and [follower]'s step, from a snapshot of the player in and its moves out ([CampMoves]), the loop's state kept here from
  * one turn to the next. A Camp song's copy is the view's or one of [files]; [filler], a filler for a Camp song not here.
  * [wanted] is the player's playWhenReady as the loop starts. CampPart applies the moves to its engine ([CampHands]); tests
- * and the Camp simulation to their fakes.
+ * and the Camp simulation to their fakes. The host's own move waiting, told to [waits] as it changes (the session's song).
  */
 class CampTurns(
     private val follower: CampFollower,
     private val files: CampFiles,
     private val filler: (CardSong, Long, CampView, String?) -> SongRef?,
     private var wanted: Boolean,
+    private val waits: (HostMove?) -> Unit = {},
 ) {
     /** Whether the Camp paused the player at the last turn, or another app's sound did ([PausedBy.PHONE]: it waits for Play, still in the Camp). */
     private var held = false
@@ -361,15 +383,19 @@ class CampTurns(
      * ready and let play at its start by the turns. On the main thread.
      */
     var hostMove: HostMove? = null
-        private set
+        private set(value) {
+            field = value
+            waits(value)
+        }
 
     /**
      * A move of the host's own player to the song [uid] at [positionMs] while its Camp plays ([view]) and the player plays
      * ([playWhenReady]): true when the Camp takes it ([hostMove], numbered by [number]), which it makes itself at its start
-     * (ss1), the music fading out meanwhile; false, the player moves now.
+     * (ss1), the music fading out meanwhile; false, the player moves now. Never the move off a song that [left] the host's
+     * queue (the queue's own move, as without a Camp; Fable P3-3).
      */
-    fun takes(view: CampView, uid: Long, positionMs: Long, playWhenReady: Boolean, number: () -> Long): Boolean =
-        (view.phase == CampPhase.HOSTING && view.ownQueue && view.away == null && view.state?.playing == true && playWhenReady).also { takes ->
+    fun takes(view: CampView, uid: Long, positionMs: Long, playWhenReady: Boolean, left: Boolean, number: () -> Long): Boolean =
+        (view.phase == CampPhase.HOSTING && view.ownQueue && view.away == null && view.state?.playing == true && playWhenReady && !left).also { takes ->
             if (takes) hostMove = HostMove(number(), uid, positionMs)
         }
 
@@ -395,8 +421,9 @@ class CampTurns(
         val ownPause = by == PausedBy.USER || by == PausedBy.PHONE && !view.follows
         val calls = mutableListOf<CampCall>()
         if (wants != wanted || now.waitPause) {
-            // A queue played to its end off the Camp's timeline (a host's own): stopped, no Pause (cs1 item 12).
-            if (wants) calls += CampCall.PLAYED else if (ownPause) calls += CampCall.PAUSED else if (by == PausedBy.CAMP && !view.follows) calls += CampCall.STOPPED
+            // A queue played to its end off the Camp's timeline (a host's own): stopped, no Pause (cs1 item 12). Not its song's
+            // end while a move of its own waits: the move goes on from there (Fable P3-4).
+            if (wants) calls += CampCall.PLAYED else if (ownPause) calls += CampCall.PAUSED else if (by == PausedBy.CAMP && !view.follows && hostMove == null) calls += CampCall.STOPPED
             wanted = wants
         }
         heldByPhone = !wants && (heldByPhone || by == PausedBy.PHONE && !ownPause)
@@ -428,14 +455,19 @@ class CampTurns(
             var fadeOutMs: Long? = null
             var make: HostMove? = null
             var hold: Boolean? = null
+            // Its song taken out of the queue meanwhile (Opus P3-5): the song now after the one playing goes in its place, from
+            // its start at the same start, as a Next would; none after it, the move is let go.
+            hostMove?.takeIf { move -> now.queue?.items?.none { it.uid == move.uid } == true }?.let { move ->
+                hostMove = now.nextUid?.takeIf { next -> now.queue?.items?.any { it.uid == next } == true }?.let { next -> HostMove(move.number, next, 0) }
+            }
             hostMove?.let { move ->
                 val goes = view.phase == CampPhase.HOSTING && view.ownQueue && view.away == null && view.state?.playing == true && (wants || now.ended)
-                val step = campHostStep(move, hostStartMs, serverNow, goes, now.ended, follower.leadMs(CampSeek.START), follower.leadMs(CampSeek.PREPARE))
+                val step = campHostStep(move, hostStartMs, serverNow, goes, now.ended, follower.leadMs(CampSeek.START), follower.leadMs(CampSeek.PREPARE), follower.leadMs(CampSeek.IN_SONG))
                 when {
                     step.fadeOutMs != null -> fadeOutMs = step.fadeOutMs
-                    // Made now: silent and held for its start, its time to be ready measured; or as it is.
+                    // Made now: silent and held for its start, its time to be ready measured; or as it is, or at the live place.
                     step.seekTo != null -> {
-                        make = move
+                        make = move.copy(positionMs = step.seekTo)
                         hold = step.held
                         hostMove = move.copy(made = true).takeIf { step.held }
                     }
@@ -543,7 +575,8 @@ class CampTurns(
  * CampPart's hands on its [engine] and the queues of [core] for a live Camp's loop ([CampTurns]): the player [now], and a
  * turn's moves [apply]d in their order, what they ask of the Camp going to [camp], each in [scope]; [crossfadeMs], how long
  * the Camp's song comes in over music that played on for it; the Camp's [speed] and whether the follower drives the
- * player ([following]) set; [end] once the Camp ends or the player stops.
+ * player ([following]) set; [end] once the Camp ends or the player stops. The phone kept [awake] while a start holds the
+ * player: held, the player lets its own wake lock go, and a phone asleep would start late (fx3 item 7, Opus P3-4).
  */
 internal class CampHands(
     private val engine: CrossfadeEngine,
@@ -553,6 +586,7 @@ internal class CampHands(
     private val scope: CoroutineScope,
     private val crossfadeMs: () -> Long,
     private val make: (HostMove) -> Unit,
+    private val awake: (Boolean) -> Unit,
     private val speed: (Speed?) -> Unit,
     private val following: (Boolean) -> Unit,
 ) {
@@ -607,7 +641,9 @@ internal class CampHands(
             fade?.cancel()
         }
         moves.gain?.let { engine.campGain = it }
-        moves.hold?.let(engine::campHold)
+        // Held before the host's own move is made (a plain move, no fade by hand), let go after it: a move let go late is
+        // first heard at its place (fx3 item 5).
+        if (moves.hold == true) engine.campHold(true)
         // The host's own move made now, silent and held for its start or as it is, its time to be ready measured.
         moves.make?.let { move ->
             make(move)
@@ -616,6 +652,7 @@ internal class CampHands(
                 preparing = scope.campPrepare(engine, follower) { engine.loaded.getOrNull(engine.index) == move.uid }
             }
         }
+        if (moves.hold == false) engine.campHold(false)
         val step = moves.step
         val source = moves.source
         if (step != null && source != null) {
@@ -661,6 +698,7 @@ internal class CampHands(
         camp.filling(step?.filling == true)
         step?.done?.let(camp.files::played)
         following(moves.following)
+        awake(engine.campHolding)
         return engine.playWhenReady
     }
 
@@ -676,6 +714,7 @@ internal class CampHands(
         engine.campGain = 1f
         engine.setPauseAtEndOfItems(false)
         engine.campHold(false)
+        awake(false)
         waiting?.let(make)
     }
 }
@@ -731,6 +770,8 @@ class CampPart : ServicePart, CampPlayer {
         val settings = Lyrify.settings(service).settings.stateIn(scope, SharingStarted.Eagerly, Settings())
         val output = LiveEq.of(service).output
         val follower = CampFollower(System::nanoTime)
+        // Awake while a start holds the player (fx3 item 7): one lock, its time renewed each turn, let go once it plays.
+        val holdAwake = service.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KJB:camp-start").apply { setReferenceCounted(false) }
         val hostMoved = { if (camp.view.value.let { it.phase == CampPhase.HOSTING && it.ownQueue }) scope.launch { camp.changed() } }
         // The player moved by itself or as asked (a song started, it played or stopped, it ended): the follower steps at once.
         val stirred = MutableStateFlow(0L)
@@ -815,14 +856,16 @@ class CampPart : ServicePart, CampPlayer {
                     _following.value = false
                     return@collectLatest
                 }
-                val hands = CampHands(engine, core, side, follower, this@launch, { campCrossfadeMs(settings.value.audio.crossfadeSeconds) }, make, { _speed.value = it }) { _following.value = it }
-                val turns = CampTurns(follower, camp.files, ::fillerFor, engine.playWhenReady).also { this@CampPart.turns = it }
+                val hands = CampHands(engine, core, side, follower, this@launch, { campCrossfadeMs(settings.value.audio.crossfadeSeconds) }, make, { held -> if (held) holdAwake.acquire(HOLD_AWAKE_MS) else if (holdAwake.isHeld) holdAwake.release() }, { _speed.value = it }) { _following.value = it }
+                val turns = CampTurns(follower, camp.files, ::fillerFor, engine.playWhenReady) { _waiting.value = it }.also { this@CampPart.turns = it }
                 // A move of the host's own player while its Camp plays (ss1): it waits for its start ([HostMove]), the music
                 // fading out meanwhile, never a sound of it before then. Not the Camp's own jump back, nor this part's own move.
                 engine.campMoves = { uid, positionMs ->
                     val jumped = uid == campJump
                     campJump = null
-                    (!jumped && !moving && turns.takes(camp.view.value, uid, positionMs, engine.playWhenReady) { ++moveCount }).also { takes ->
+                    // The song playing taken out of the queue: the queue's move off it to one of its songs.
+                    val left = uid in engine.loaded && core.book.value.current?.items?.none { it.uid == engine.loaded.getOrNull(engine.index) } == true
+                    (!jumped && !moving && turns.takes(camp.view.value, uid, positionMs, engine.playWhenReady, left) { ++moveCount }).also { takes ->
                         if (takes) {
                             hostMoved()
                             stirred.value++
@@ -920,7 +963,10 @@ class CampPart : ServicePart, CampPlayer {
         scope?.launch {
             val player = session.player
             when (action) {
-                CampAction.PLAY -> player.play()
+                CampAction.PLAY -> {
+                    turns?.let { campResume(service.playbackEngine, it, HuddleGraph.camp(service).view.value) { ++moveCount } }
+                    player.play()
+                }
                 CampAction.PAUSE -> player.pause()
                 CampAction.NEXT -> player.seekToNext()
                 CampAction.PREVIOUS -> player.seekToPrevious()
@@ -1015,6 +1061,14 @@ class CampPart : ServicePart, CampPlayer {
         val speed: StateFlow<Speed?> = _speed.asStateFlow()
 
         private val _following = MutableStateFlow(false)
+
+        private val _waiting = MutableStateFlow<HostMove?>(null)
+
+        /**
+         * The host's own move waiting for its start in a live Camp (ss1; null for none): the session shows its song and place
+         * till then, and a Next or Previous goes on from it (fx3 item 2).
+         */
+        val waiting: StateFlow<HostMove?> = _waiting.asStateFlow()
 
         /** A live Camp's follower drives the player: a song that fails is left to it ([afterError]). */
         val following: StateFlow<Boolean> = _following.asStateFlow()
