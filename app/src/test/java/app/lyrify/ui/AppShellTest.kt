@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.graphics.drawable.ColorDrawable
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.layout.Box
@@ -8,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,6 +27,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -111,6 +114,32 @@ class AppShellTest {
             "if (ai.enabled && (aiCounted || value == null)) {",
         ).forEach { assertTrue(it, it in shell) }
         assertFalse("AiQueue.of" in File("src/main/java/app/lyrify/ui/MainActivity.kt").readText())
+    }
+
+    @Test
+    fun anotherAppsNameNeverShowsTheLastAppsIcon() {
+        // Companion Now's "in <app>" line (area council u1): the icon drawn is always the app named beside it.
+        val own = compose.activity.packageName
+        val other = "app.example.notinstalled"
+        Shadows.shadowOf(compose.activity.packageManager).setApplicationIcon(own, ColorDrawable(android.graphics.Color.RED))
+        var player by mutableStateOf(own)
+        val drawn = mutableListOf<Pair<String, Boolean>>()
+        compose.setContent {
+            val name = player
+            val icon = rememberAppIcon(name)
+            SideEffect { drawn += name to (icon != null) }
+        }
+        // The icon is drawn on another thread: the main looper runs until it is back.
+        fun until(done: () -> Boolean) = repeat(500) {
+            if (done()) return
+            Thread.sleep(10)
+            compose.waitForIdle()
+        }
+        until { (own to true) in drawn }
+        assertTrue("$drawn", (own to true) in drawn)
+        compose.runOnUiThread { player = other }
+        until { drawn.last() == other to false }
+        assertEquals(emptyList<Pair<String, Boolean>>(), drawn.filter { (name, shown) -> name == other && shown })
     }
 
     /** The shell's page layer and its Back, each root counting each time it is built and let go of. */
