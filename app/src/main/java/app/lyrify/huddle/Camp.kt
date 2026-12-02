@@ -467,8 +467,10 @@ class CampFollower(private val ticks: () -> Long) {
                 }
                 // Its song on its way: the player's move wakes the next step, at the start's time at the latest.
                 !onIt && putting -> return CampStep(playing = false, next = next, done = done, wakeMs = goMs.takeIf { it > 0 }, held = true)
-                // Silent (faded out, at its song's end, held by a call): put on or sought there now, held.
-                goMs > 0 && (!onIt || !at.playing || fadedFor == start) -> {
+                // Silent (faded out, at its song's end, held by a call): put on or sought there now, held. So too a seek too near
+                // to fade for whose dip would land before the song's start (a move to near it): held there, cut, for its start
+                // (council round 3, fx2 item 3).
+                goMs > 0 && (!onIt || !at.playing || fadedFor == start || aim - ahead + leadMs(CampSeek.IN_SONG) + DIP_OUT_MS < 0) -> {
                     heldFor = place.hash
                     measuring = null
                     if (!onIt) {

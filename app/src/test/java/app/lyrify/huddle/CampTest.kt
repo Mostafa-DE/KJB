@@ -491,6 +491,25 @@ class CampTest {
     }
 
     @Test
+    fun `a start too near to fade for, to a place near the song's start, is held there for its start, never a dip landing before the song (fx2 item 3)`() {
+        // Council round 3 (Opus P2-4): the too-near dip aimed at the timeline as it is now, the place less the time to the
+        // start: for a Previous to the song's start that is before the song, a seek ExoPlayer clamps to 0, heard ahead.
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        follower.ready()
+        // A slow phone: its moves take near a second to be ready, more than the wait, so nothing fades.
+        repeat(5) { follower.prepared(1_000) }
+        now = 2_000
+        val go = 600 - follower.leadMs(CampSeek.START)
+        assertTrue("no time to fade", go - follower.leadMs(CampSeek.PREPARE) <= 0)
+        val back = state(positionMs = 0, serverMs = SERVER + 1_990, seq = 2, startMs = SERVER + 2_600)
+        assertEquals(CampStep(seekTo = 0, playing = false, next = bellCopy, wakeMs = go, held = true), follower.step(back, SERVER + 2_000, 0, at(lanternCopy.path, 62_000), copies::get) { _, _ -> null })
+    }
+
+    @Test
     fun `a phone held for a start it woke after plays on from where it is within 50 ms of the live place, else is sought there, never put on again (ss1, fx2 item 2)`() {
         val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
         val ahead = state(positionMs = 0, startMs = SERVER + 1_000)
