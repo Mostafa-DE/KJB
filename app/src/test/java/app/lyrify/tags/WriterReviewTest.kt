@@ -221,6 +221,24 @@ class WriterReviewTest {
     }
 
     @Test
+    fun `a verified write whose commit failed and whose rescan did not name it waits for the next start`() {
+        val song = rig.song("Paper Lantern", 41, fields)
+        // The journal can't be written from the first byte on: the intent is never committed.
+        rig.songs.onWrite = { rig.folders.failing += rig.dirs.journal }
+        rig.songs.scanned = { null }
+        assertEquals(SongOutcome.RECOVERY_PENDING, write(song))
+        rig.songs.onWrite = {}
+        rig.folders.failing.clear()
+        rig.songs.scanned = { rig.songs.ids[it] }
+        assertTrue(rig.locks.pinned(song.path))
+        assertEquals(listOf("Paper Lantern"), rig.fields(song)["TITLE"])
+
+        rig.restart()
+        assertEquals(Recovered(settled = 1), runBlocking { rig.recovery().recover() })
+        assertEquals(1, rig.undo.memory().entries.size)
+    }
+
+    @Test
     fun `another file at the song's path is never written over - its intent is set aside`() {
         val song = rig.song("Paper Lantern", 41, fields)
         rig.songs.plans += WritePlan.KillAfter(3_000)

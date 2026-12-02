@@ -756,10 +756,12 @@ class SafeWriter(
                         if (right) {
                             // Written and verified: committed, so its backup is never written back over it. The player
                             // plays on before the rescan.
-                            if (!journal.commit(intent)) log("tags: intent not committed")
+                            val committed = journal.commit(intent)
+                            if (!committed) log("tags: intent not committed")
                             yielding?.comeBack()
                             if (songs.scan(path) == song.mediaStoreId) return@use Step.WRITTEN
-                            return@use Step.NOT_RESCANNED
+                            // Not committed, it is not settled again in this process: it waits for the next start.
+                            return@use if (committed) Step.NOT_RESCANNED else Step.LEFT
                         }
                     }
                     putBack(open, openId, pathId, song, intent, backup)
