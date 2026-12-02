@@ -23,7 +23,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -65,16 +64,19 @@ import app.lyrify.addon.ModelHandover
 import app.lyrify.downloads.Downloads
 import app.lyrify.models.NpuChips
 import app.lyrify.overnight.AiLyrics
-import app.lyrify.overnight.AiQueue
-import app.lyrify.overnight.audioWithoutLyrics
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.ThemeChoice
 import app.lyrify.update.Updates
 import app.lyrify.widget.Widgets
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -219,8 +221,8 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         unrestricted = isUnrestricted(context)
         notifications = notificationsAllowed(context)
         aiExempt = AddonExemptions.exempt(context, KjbAddons.AI)
-        // An app in the foreground gets its daily time for long media work back.
-        AiLyrics.appOpened(context)
+        // An app in the foreground gets its daily time for long media work back; its preferences are read off the main thread.
+        scope.launch(Dispatchers.IO) { AiLyrics.appOpened(context) }
         // Back from the phone's "Install unknown apps" switch: the add-on's install goes on.
         AddonInstalls.installer(context).resume()
         // Downloads Android paused (its daily limit for long work) or KJB's process left go on.
@@ -297,16 +299,16 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
     // The lyrics screens, counts and the AI's never list a book's part (books/).
     val state = remember(stored, library) { ledgerWithoutBooks(stored, (library as? LibraryState.Ready)?.library) }
     val track by NowPlaying.track.collectAsStateWithLifecycle()
-    val sweep by NowPlaying.sweep.collectAsStateWithLifecycle()
     val connected by NowPlaying.connected.collectAsStateWithLifecycle()
     // The AI add-on and its models, bound while KJB shows (on a phone the AI runs on only).
     val addon by remember(context) { if (NpuChips.supported() != null) Addon.views(context) else flowOf(null) }.collectAsStateWithLifecycle(initialValue = null)
     val install by remember(context) { AddonInstalls.installer(context).state }.collectAsStateWithLifecycle()
-    // KJB runs the add-on's download: whether it waits for Wi-Fi, or failed, is KJB's to say.
-    val downloadPhase by remember(context) { AddonDownloads.phase(context) }.collectAsStateWithLifecycle(initialValue = null)
+    // KJB runs the add-on's download: whether it waits for Wi-Fi, or failed, is KJB's to say. WorkManager starts on its
+    // first use (PW1), so it is first asked off the main thread, here and for the handover.
+    val downloadPhase by remember(context) { flow { emitAll(AddonDownloads.phase(context)) }.flowOn(Dispatchers.IO) }.collectAsStateWithLifecycle(initialValue = null)
     // A download the phone froze, which goes on at its next run (AD9's freeze watch).
     val downloadPaused by AddonDownloads.paused.collectAsStateWithLifecycle()
-    val handover by remember(context) { ModelHandover.state(context) }.collectAsStateWithLifecycle(initialValue = HandoverState.None)
+    val handover by remember(context) { flow { emitAll(ModelHandover.state(context)) }.flowOn(Dispatchers.IO) }.collectAsStateWithLifecycle(initialValue = HandoverState.None)
     val aiEnabled by remember(context) { AiLyrics.enabled(context) }.collectAsStateWithLifecycle()
     // The AI add-on left out of the phone's battery optimisation (AD9): offered with the asks, its row and hint on the AI tab.
     val exemptions = remember(context) { AddonExemptions.store(context) }
@@ -335,23 +337,15 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
     val pluggedIn by remember(context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) AiLyrics.pluggedIn(context) else flowOf(false)
     }.collectAsStateWithLifecycle(initialValue = false)
-    // Songs waiting for the AI need a look at their files: off the main thread, and only while the AI is on.
-    val aiCounts by produceState(0 to 0, state, aiEnabled) {
-        if (aiEnabled) {
-            value = withContext(Dispatchers.IO) {
-                val at = System.currentTimeMillis()
-                AiQueue.of(state, at, ::audioWithoutLyrics).size to AiQueue.doneSince(state, at - DAY_MS)
-            }
-        }
-    }
     CompositionLocalProvider(LocalTour provides tour) {
         TourHost {
             AppShell(
                 settings = settings,
-                onSettings = { change -> scope.launch { if (!store.update(change)) toasts.say(resources, R.string.settings_not_saved) } },
+                // Started at once and not cancelled with the screen: the last tab is written as KJB leaves it (AppShell's
+                // LastTabAtStop), and a Back press ends the activity and its scope right after.
+                onSettings = { change -> scope.launch(start = CoroutineStart.UNDISPATCHED) { withContext(NonCancellable) { if (!store.update(change)) toasts.say(resources, R.string.settings_not_saved) } } },
                 ledger = state,
                 track = track,
-                sweep = sweep,
                 connected = connected,
                 ai = AiState(
                     chip = remember { NpuChips.device() },
@@ -397,8 +391,6 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
                         onLockedHintSeen = { exemptions.update { it.hintSeen(KjbAddons.AI) } },
                     )
                 },
-                aiWaiting = aiCounts.first,
-                aiDoneToday = aiCounts.second,
                 grants = Grants(
                     access = access,
                     unrestricted = unrestricted,
@@ -540,4 +532,3 @@ fun storedDisplay(theme: String?, pureBlack: Boolean): DisplaySettings =
 /** Lines of the AI's run log its dialog shows: a night or two. */
 private const val RUN_LOG_LINES = 300
 
-private const val DAY_MS: Long = 24 * 60 * 60_000L
