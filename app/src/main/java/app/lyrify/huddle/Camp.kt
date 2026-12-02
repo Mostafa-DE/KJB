@@ -1887,11 +1887,12 @@ class Camp(
             // Its time to come (ss1), the server's clock from the host's stamp as it went to now: a slower one counts at once,
             // a quicker one moves it a part of the way. Only from a state that names no start, whose time is only its own;
             // one slower than [STALL_MS] (a mailbox let go after a doze) is no network's and counts for nothing. A move that
-            // came after its start: the lead this member told was short, and the host hears at once of the time it took.
+            // came with less time left than this phone takes to play it, after its start too (in2-2): the lead this member
+            // told was short, and the host hears at once of the time it took.
             val serverNow = serverNow()
             val took = serverNow?.let { it - state.serverMs }?.takeIf { it in 0..STALL_MS }
             if (took != null && state.startMs == null) deliveryMs = deliveryMs?.takeIf { it > took }?.let { seekLead(it, took, STALL_MS) } ?: took
-            if (took != null && serverNow != null && state.playing && state.startMs?.let { it <= serverNow } == true && took > (deliveryMs ?: 0)) {
+            if (took != null && serverNow != null && state.playing && state.startMs?.let { it - serverNow < preparesMs } == true && took > (deliveryMs ?: 0)) {
                 deliveryMs = took
                 if (v.phase == CampPhase.LISTENING && friend.level >= Messages.LYRICS_LEVEL) lateHere = told(v, toldGetting)
             }
@@ -2212,7 +2213,8 @@ class Camp(
     /**
      * How far ahead a move starts (ss1): as long as its listening member slowest to get and play it says it takes (its
      * HERE's [Message.CampSignal.leadMs], of the last 2 HEREs' time; one older or none yet, 2 x this phone's clock round
-     * trip and its own time from a move to its sound), never less than this phone's own, at most [STALL_MS]: one later
+     * trip and its own time from a move to its sound) and a [COALESCE_MS] margin (in2-2: its word is its states' smoothed
+     * time to come, and one a little slower came too late), never less than this phone's own, at most [STALL_MS]: one later
      * still comes in at the live place. A member quiet for [QUIET_HERES] HEREs is away and counts for nothing. Under [lock].
      */
     private fun startLead(): Long {
@@ -2220,7 +2222,7 @@ class Camp(
         val period = maxOf(HERE_MS, joined.size * HERE_EACH_MS)
         val unheard = 2 * (clock.rttMs ?: 0) + preparesMs
         val slowest = joined.filter { it.state == CampMemberState.LISTENING && it.heardAt?.let { at -> now - at >= QUIET_HERES * period } != true }
-            .maxOfOrNull { member -> member.leadMs?.takeIf { now - (member.leadAt ?: now) <= 2 * period } ?: unheard } ?: 0
+            .maxOfOrNull { member -> member.leadMs?.takeIf { now - (member.leadAt ?: now) <= 2 * period } ?: unheard }?.plus(COALESCE_MS) ?: 0
         return maxOf(slowest, preparesMs).coerceAtMost(STALL_MS)
     }
 

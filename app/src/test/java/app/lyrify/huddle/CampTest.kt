@@ -4090,7 +4090,7 @@ class CampTest {
     }
 
     @Test
-    fun `a move starts as far ahead as the listening member slowest to get and play it says, the host's own time at least, at most 1_5 s, and a quiet member's word drops out (ss1)`() = runTest {
+    fun `a move starts as far ahead as the listening member slowest to get and play it says and a coalescing's margin, the host's own time at least, at most 1_5 s, and a quiet member's word drops out (ss1, in2-2)`() = runTest {
         val net = camped(v43 = setOf("wren", "kit", "auk"))
         val host = net["wren"]
         // The host's states take 300 ms to reach each member; each one's player, till it measures, takes 2 x 120 ms from a
@@ -4101,11 +4101,13 @@ class CampTest {
         suspend fun lead(): Long = host.camp.serverNow()!!.let { tap -> host.camp.startOf(++moves)!! - tap - Camp.COALESCE_MS }
         wait(31_000)
         assertEquals(300L + 240, net.heres("kit").last().leadMs)
-        assertEquals(300L + 240, lead())
+        // in2's simulation (in2-2): a member's word is its states' smoothed time to come, and one a little slower than that
+        // came after the start; a coalescing's time more leaves room for it.
+        assertEquals(300L + 240 + Camp.COALESCE_MS, lead())
         // Auk's player takes 900 ms: its next HERE says so, and the next move waits for it; past 1.5 s it waits no more.
         net["auk"].camp.prepares(900)
         wait(31_000)
-        assertEquals(300L + 900, lead())
+        assertEquals(300L + 900 + Camp.COALESCE_MS, lead())
         net["auk"].camp.prepares(2_000)
         wait(31_000)
         assertEquals(1_500L, lead())
@@ -4119,7 +4121,7 @@ class CampTest {
         wait(50_000)
         assertEquals(1_500L, lead())
         wait(20_000)
-        assertEquals(2 * 40L + 700, lead())
+        assertEquals(2 * 40L + 700 + Camp.COALESCE_MS, lead())
         wait(25_000)
         assertEquals(700L, lead())
     }
@@ -4148,7 +4150,36 @@ class CampTest {
         assertTrue(net.states("kit").last().startMs!! < net["kit"].camp.serverNow()!!)
         assertEquals(told + 1, net.heres("kit").size)
         assertEquals(1_000L + 240, net.heres("kit").last().leadMs)
-        assertEquals("the next move waits for it", 1_000L + 240, host.camp.serverNow()!!.let { tap -> host.camp.startOf(2)!! - tap - Camp.COALESCE_MS })
+        assertEquals("the next move waits for it", 1_000L + 240 + Camp.COALESCE_MS, host.camp.serverNow()!!.let { tap -> host.camp.startOf(2)!! - tap - Camp.COALESCE_MS })
+    }
+
+    @Test
+    fun `a move that comes before its start but with less time left than the member's own to play it is late too, and told to the host at once (in2-2)`() = runTest {
+        // in2's simulation (in2-2): a Next came 111 ms before its start, too late for the member's player, and only a move
+        // past its start was told, so the host's next move was as short.
+        val net = camped(v43 = setOf("wren", "kit", "auk"))
+        val host = net["wren"]
+        host.link.slowMs = 300
+        wait(31_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+        // The move starts 540 + 150 ms after its send and takes 600 ms: it comes 90 ms before its start, under Kit's 240.
+        host.link.slowMs = 600
+        val told = net.heres("kit").size
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 600)
+        runCurrent()
+        val left = net.states("kit").last().startMs!! - net["kit"].camp.serverNow()!!
+        assertTrue("it came before its start, under 240 ms: $left", left in 1 until 240)
+        assertEquals(told + 1, net.heres("kit").size)
+        assertEquals(600L + 240, net.heres("kit").last().leadMs)
+        assertEquals("the next move waits for it", 600L + 240 + Camp.COALESCE_MS, host.camp.serverNow()!!.let { tap -> host.camp.startOf(2)!! - tap - Camp.COALESCE_MS })
+        // One with that time left and more comes in time: nothing told.
+        host.player.now = CampNow(ferry, "h-ferry", 0, playing = true, emptyList(), move = 2)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 600)
+        runCurrent()
+        assertEquals(told + 1, net.heres("kit").size)
     }
 
     @Test
