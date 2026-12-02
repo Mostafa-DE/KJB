@@ -6,6 +6,7 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.session.MediaLibraryService
@@ -178,6 +179,9 @@ fun campResume(engine: CrossfadeEngine, turns: CampTurns, view: CampView, number
 
 /** A dip looks this often whether the player plays again after its seek. */
 private const val DIP_LOOK_MS: Long = 10
+
+/** A start's hold keeps the phone awake this long from each turn at most (a hold lasts under 2 s; fx3 item 7). */
+private const val HOLD_AWAKE_MS: Long = 5_000
 
 /**
  * Where a live Camp's follower loop runs (mt1, ss1-spec 4): on [main]'s thread, the player's application thread, which
@@ -553,7 +557,8 @@ class CampTurns(
  * CampPart's hands on its [engine] and the queues of [core] for a live Camp's loop ([CampTurns]): the player [now], and a
  * turn's moves [apply]d in their order, what they ask of the Camp going to [camp], each in [scope]; [crossfadeMs], how long
  * the Camp's song comes in over music that played on for it; the Camp's [speed] and whether the follower drives the
- * player ([following]) set; [end] once the Camp ends or the player stops.
+ * player ([following]) set; [end] once the Camp ends or the player stops. The phone kept [awake] while a start holds the
+ * player: held, the player lets its own wake lock go, and a phone asleep would start late (fx3 item 7, Opus P3-4).
  */
 internal class CampHands(
     private val engine: CrossfadeEngine,
@@ -675,6 +680,7 @@ internal class CampHands(
         camp.filling(step?.filling == true)
         step?.done?.let(camp.files::played)
         following(moves.following)
+        awake(engine.campHolding)
         return engine.playWhenReady
     }
 
@@ -690,6 +696,7 @@ internal class CampHands(
         engine.campGain = 1f
         engine.setPauseAtEndOfItems(false)
         engine.campHold(false)
+        awake(false)
         waiting?.let(make)
     }
 }
@@ -745,6 +752,8 @@ class CampPart : ServicePart, CampPlayer {
         val settings = Lyrify.settings(service).settings.stateIn(scope, SharingStarted.Eagerly, Settings())
         val output = LiveEq.of(service).output
         val follower = CampFollower(System::nanoTime)
+        // Awake while a start holds the player (fx3 item 7): one lock, its time renewed each turn, let go once it plays.
+        val holdAwake = service.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KJB:camp-start").apply { setReferenceCounted(false) }
         val hostMoved = { if (camp.view.value.let { it.phase == CampPhase.HOSTING && it.ownQueue }) scope.launch { camp.changed() } }
         // The player moved by itself or as asked (a song started, it played or stopped, it ended): the follower steps at once.
         val stirred = MutableStateFlow(0L)
@@ -829,7 +838,7 @@ class CampPart : ServicePart, CampPlayer {
                     _following.value = false
                     return@collectLatest
                 }
-                val hands = CampHands(engine, core, side, follower, this@launch, { campCrossfadeMs(settings.value.audio.crossfadeSeconds) }, make, {}, { _speed.value = it }) { _following.value = it }
+                val hands = CampHands(engine, core, side, follower, this@launch, { campCrossfadeMs(settings.value.audio.crossfadeSeconds) }, make, { held -> if (held) holdAwake.acquire(HOLD_AWAKE_MS) else if (holdAwake.isHeld) holdAwake.release() }, { _speed.value = it }) { _following.value = it }
                 val turns = CampTurns(follower, camp.files, ::fillerFor, engine.playWhenReady).also { this@CampPart.turns = it }
                 // A move of the host's own player while its Camp plays (ss1): it waits for its start ([HostMove]), the music
                 // fading out meanwhile, never a sound of it before then. Not the Camp's own jump back, nor this part's own move.
