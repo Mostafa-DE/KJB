@@ -365,9 +365,12 @@ class CampTest {
         assertEquals(CampStep(next = bellCopy), step(at(lanternCopy.path, 0, playing = false)))
         now = 1_000 - start + 40
         assertEquals(CampStep(next = bellCopy), step(at(lanternCopy.path, 0, playing = false)))
-        now = 1_000 - start + 60
+        // A turn past the start, the player still starting, is no start again (council round 3): its time is from the first.
+        now = 1_020
+        assertEquals(CampStep(next = bellCopy), step(at(lanternCopy.path, 0, playing = false)))
+        now = 1_060
         follower.ready()
-        assertEquals(seekLead(start, 60), follower.leadMs(CampSeek.START))
+        assertEquals(start + 60, follower.leadMs(CampSeek.START))
     }
 
     @Test

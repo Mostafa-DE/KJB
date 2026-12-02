@@ -496,7 +496,9 @@ class CampFollower(private val ticks: () -> Long) {
             if (onIt) {
                 heldFor = null
                 if (abs(at.positionMs - aim) <= SEEK_OVER_MS) {
-                    sought(CampSeek.START)
+                    // Its start already on its way (played before the start, still starting): no new one, its time from
+                    // the first (council round 3).
+                    if (measuring != CampSeek.START) sought(CampSeek.START)
                     return CampStep(next = next, done = done)
                 }
                 sought(CampSeek.IN_SONG)
