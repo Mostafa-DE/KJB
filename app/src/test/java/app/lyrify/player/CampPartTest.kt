@@ -1162,6 +1162,22 @@ class CampPartTest {
     }
 
     @Test
+    fun `a host's own move waiting as its queue goes is let go, never held for good (council round 4, Grok review)`() = runTest {
+        val loop = Loop(this)
+        val host = loop.hosting()
+        val start = loop.clock() + 1_500
+        loop.startOf = { Loop.SERVER + start }
+        loop.engine.seek(2, 0)
+        loop.follow(host, 300)
+        assertNotNull(loop.turns.hostMove)
+        loop.core.change { QueueBook() }
+        runCurrent()
+        loop.follow(host, 2_000)
+        assertNull("no move waits", loop.turns.hostMove)
+        assertFalse(loop.engine.campHolding)
+    }
+
+    @Test
     fun `a Play while the host's own move waits never takes its place, and none while the player plays (council round 4)`() = runTest {
         // Council round 4 (P3): a member's Play (Resume for everyone on a Camp not paused) or the notification's, while a Next
         // waited, took the song playing at its place as a new move: the Next was gone.
