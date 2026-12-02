@@ -633,6 +633,31 @@ class HuddleSocketTest {
     }
 
     @Test
+    fun `a play pushed while the socket lingers and the read held when KJB left still waits is kept at once, not after that wait`() = runBlocking {
+        // Council c2 round 3 (Grok): one read at a time now, so the linger keep must never sit behind the held read's 25 s.
+        val http = FakeServer()
+        val peer = peer()
+        val (wren, wrenState) = huddle(http, "Wren", socket(clock = System::currentTimeMillis))
+        val history = histories.last()
+        val (juniper, _) = huddle(http, "Juniper", null)
+        val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
+        assertTrue(wren.sync())
+        val juniperOnWren = wrenState.now.friends.single()
+        val front = wren.syncWhileInFront()
+        peer.next()
+        peer.say(ready)
+        peer.say("""{"t":"synced"}""")
+        front.cancel()
+        delay(100)
+        peer.say(sealed(juniperOnWren.inBox, 5, joined.friend, Message.Play("p1", System.currentTimeMillis(), lantern)))
+        withTimeoutOrNull(3_000) {
+            while (history.plays(juniperOnWren.id, 0, 10).isNullOrEmpty()) delay(20)
+        }
+        val (restarted, _) = huddle(http, "Wren", null, wrenState, history)
+        assertEquals(listOf(lantern), restarted.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
+    }
+
+    @Test
     fun `a play pushed while the socket lingers is kept from what the socket took when the HTTP read gets no answer`() = runBlocking {
         // Council c2 round 2 review (Grok): the read that keeps it went by HTTP only, and one without an answer kept nothing.
         val http = FakeServer()
