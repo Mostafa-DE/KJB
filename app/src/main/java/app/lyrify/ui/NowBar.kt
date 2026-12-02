@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,7 +66,10 @@ import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
 import app.lyrify.media.CurrentTrack
 import app.lyrify.media.NowPlayingListener
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * KJB's own player as the Now bar shows it: the song loaded, its cover and whether it plays; how far it is comes apart
@@ -155,20 +159,26 @@ data class OtherPlayback(val playing: Boolean, val positionMs: Long, val reporte
 fun rememberOtherSession(followed: MediaSession.Token?): OtherSession? {
     val context = LocalContext.current
     var controller by remember(followed) { mutableStateOf<MediaController?>(null) }
-    DisposableEffect(context, followed) {
+    // The sessions are looked up off the main thread (a call into the system as KJB comes back, area council u1); their
+    // changes are heard on it.
+    LaunchedEffect(context, followed) {
         val manager = context.getSystemService(MediaSessionManager::class.java)
         val listener = ComponentName(context, NowPlayingListener::class.java)
         val changed = MediaSessionManager.OnActiveSessionsChangedListener { sessions -> controller = followedSession(sessions.orEmpty(), followed) { it.sessionToken } }
-        if (followed != null) {
-            try {
-                controller = followedSession(manager.getActiveSessions(listener), followed) { it.sessionToken }
-                manager.addOnActiveSessionsChangedListener(changed, listener)
-            } catch (e: SecurityException) {
-                // Notification access was turned off: the bar shows the song without its controls.
-                Log.d(LOG_TAG, "now bar: no session access (${e.javaClass.simpleName})")
+        try {
+            if (followed != null) {
+                try {
+                    controller = withContext(Dispatchers.IO) { followedSession(manager.getActiveSessions(listener), followed) { it.sessionToken } }
+                    manager.addOnActiveSessionsChangedListener(changed, listener)
+                } catch (e: SecurityException) {
+                    // Notification access was turned off: the bar shows the song without its controls.
+                    Log.d(LOG_TAG, "now bar: no session access (${e.javaClass.simpleName})")
+                }
             }
+            awaitCancellation()
+        } finally {
+            manager.removeOnActiveSessionsChangedListener(changed)
         }
-        onDispose { manager.removeOnActiveSessionsChangedListener(changed) }
     }
     val session = remember(controller) { controller?.let(::OtherSession) }
     DisposableEffect(session) {
