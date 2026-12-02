@@ -3014,4 +3014,16 @@ class HuddleTest {
         assertTrue(logged.toString(), logged.none { it.startsWith("huddle: sync failed") })
         front.cancel()
     }
+
+    @Test
+    fun `an invite cancelled after a friend accepted it adds them as a sync would, never a friendship only their phone keeps`() = runTest {
+        // Council c2 (Claude): the delete would make the accept used, and the joiner keeps a friend nobody reads.
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val joined = juniper.accept(juniper.parse(link(wren))!!) as Accepted.Joined
+        assertTrue(wren.cancel(wrenState.now.invites.single().token))
+        assertEquals(listOf("Juniper"), wrenState.now.friends.map { it.name })
+        assertEquals(joined.friend.inBox, wrenState.now.friends.single().outBox)
+        assertTrue(wrenState.now.invites.isEmpty())
+    }
 }
