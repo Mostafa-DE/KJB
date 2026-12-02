@@ -4,6 +4,8 @@ import app.lyrify.library.Album
 import app.lyrify.library.Artist
 import app.lyrify.library.Genre
 import app.lyrify.books.Book
+import app.lyrify.huddle.CampHistory
+import app.lyrify.huddle.CardSong
 import app.lyrify.library.Library
 import app.lyrify.library.Playlist
 import app.lyrify.library.Song
@@ -62,7 +64,8 @@ data class InsightsPage(val period: PagePeriod, val cards: InsightsCards)
  * the date each favourite was added ([favouriteAdded], by path), the songs with synced lyrics ([synced], by path), when
  * each bookmark was made ([bookmarks]) and each finished book last played ([finishedBooks]), Huddle's history, past
  * friends too: the [friends]' names, their plays from the period's start ([friendPlays]) and the songs of every card
- * between you ([shared]), and the user's [playlists], to name the plays' playlists by. None of it leaves the phone.
+ * between you ([shared]), the Camp log from the period's start ([camps]: KJB 4.4), and the user's [playlists], to name
+ * the plays' playlists by. None of it leaves the phone.
  */
 data class PageSources(
     val interactions: List<Interaction> = emptyList(),
@@ -73,6 +76,7 @@ data class PageSources(
     val friends: List<FriendName> = emptyList(),
     val friendPlays: List<FriendPlay> = emptyList(),
     val shared: List<SharedSong> = emptyList(),
+    val camps: CampHistory = CampHistory(),
     val playlists: List<Playlist> = emptyList(),
 )
 
@@ -126,7 +130,7 @@ fun insightsPageOf(
  * this month and this year so far, [monthSoFar] and [yearSoFar], whatever the page's period; on the period pages only,
  * each shown when its own page's Your time shows), Your time, Every day you listened, Your day on a record, the top artists, songs and albums, Your taste,
  * How you listen, [moments], New to you ([found]), Back again ([comebacks]) and the favourites still quiet ([forgotten]),
- * You and your friends, Read along, New favourites, Your searches, Where you listen ([outputs]), Top playlists, Books
+ * You and your friends, Camp, Read along, New favourites, Your searches, Where you listen ([outputs]), Top playlists, Books
  * and podcasts, Your library, your listening type ([traits]) and Milestones and badges. Where you listen and Top
  * playlists read what plays keep since KJB v4, so they fill in from the update on.
  */
@@ -147,6 +151,7 @@ data class InsightsCards(
     val comebacks: List<Comeback> = emptyList(),
     val forgotten: List<Top<Song>> = emptyList(),
     val friends: FriendsCard? = null,
+    val camp: CampCard? = null,
     val lyrics: LyricsCard? = null,
     val favourites: FavouritesCard? = null,
     val searches: SearchesCard? = null,
@@ -335,6 +340,31 @@ data class InSync(val friend: String, val name: String, val song: Song, val time
 data class SentKept(val friend: String, val name: String, val song: Song, val plays: Int)
 
 /**
+ * Camp (KJB 4.4, ci1; the Camp log, on this phone): the Camps you [hosted] and [joined] that started in the period, each
+ * counted whole there, the time a friend was in them with you ([togetherMs]), how many friends were ([withFriends]), the
+ * [friends] you camped with most (each row's plays the Camps together, its time the time together), the reactions you
+ * [sent] and the [emojis] you sent most, the reactions you [received], and the [songs] Camps played most with you in them.
+ */
+data class CampCard(
+    val hosted: Int,
+    val joined: Int,
+    val togetherMs: Long,
+    val withFriends: Int,
+    val friends: List<Top<FriendName>>,
+    val sent: Int,
+    val emojis: List<WordCount>,
+    val received: Int,
+    val songs: List<CampPlayed>,
+)
+
+/**
+ * A song Camps played [plays] times with you in them, as the Camp told it ([song]), for [heardMs] in all (each play until
+ * the next song of its Camp or the Camp's end, never more than the song's length), and this library's copy of it when it
+ * has one ([inLibrary]: its cover).
+ */
+data class CampPlayed(val song: CardSong, val plays: Int, val heardMs: Long, val inLibrary: Song?)
+
+/**
  * Read along: the times you turned to lyrics in the period ([opened]), the song you read most ([most], [mostTimes]), and
  * how many of the period's plays ([plays]) were of a song with synced lyrics ([syncedPlays]).
  */
@@ -359,7 +389,7 @@ data class SearchesCard(
     val others: Int,
 )
 
-/** A word, searched [times] times. */
+/** A word, searched [times] times; or a reaction's emoji, sent [times] times (Camp). */
 data class WordCount(val word: String, val times: Int)
 
 /**

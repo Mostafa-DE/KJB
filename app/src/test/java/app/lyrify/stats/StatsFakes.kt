@@ -1,5 +1,6 @@
 package app.lyrify.stats
 
+import app.lyrify.huddle.CardSong
 import app.lyrify.library.Library
 import app.lyrify.library.Playlist
 import app.lyrify.library.SongRef
@@ -386,6 +387,21 @@ fun fakeInsightsPage(): InsightsPage {
             kept = 1,
             inSync = InSync("f-ouzel", "Ouzel", copper, 1),
             favourite = SentKept("f-wren", "Wren", drive, 5),
+        ),
+        camp = CampCard(
+            hosted = 3,
+            joined = 2,
+            togetherMs = 4 * 3_600_000L + 25 * 60_000L,
+            withFriends = 2,
+            friends = listOf(Top(FriendName("f-wren", "Wren", past = false), 4, 3 * 3_600_000L, null), Top(FriendName("f-ouzel", "Ouzel", past = true), 1, 40 * 60_000L, null)),
+            sent = 27,
+            emojis = listOf(WordCount("\uD83D\uDD25", 11), WordCount("\u2764\uFE0F", 8), WordCount("\uD83D\uDC37", 5), WordCount("\uD83D\uDE02", 2), WordCount("\uD83D\uDC4F", 1)),
+            received = 19,
+            songs = listOf(
+                CampPlayed(CardSong(harbour.title, harbour.artist, harbour.album, 214_000), 6, 21 * 60_000L, harbour),
+                CampPlayed(CardSong("Night Swim", "Made-up Stranger", null, 198_000), 3, 9 * 60_000L, null),
+                CampPlayed(CardSong(copper.title, copper.artist, copper.album, 241_000), 2, 8 * 60_000L, copper),
+            ),
         ),
         lyrics = LyricsCard(opened = 21, most = harbour, mostTimes = 6, syncedPlays = 147, plays = 193),
         favourites = FavouritesCard(added = 4, mostPlayed = harbour),
