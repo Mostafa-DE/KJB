@@ -1186,6 +1186,10 @@ class CrossfadeEngine(
                 wantPlay = false
                 applyPlay()
             }
+            // A live Camp's start held, and the phone pauses the player (headphones out, another app's music for good): no
+            // change of play, held paused as it is, so the hold ends as that pause, never playing at the start (council
+            // round 4, Opus P3, fx6 item 4).
+            if (slot === active && campHolding && (slot.pausedFor == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY || slot.pausedFor == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)) campHolding = false
             if (slot === active) tell { it.onChanged() }
             if (slot === active || slot === tail || slot === standby) look()
         }

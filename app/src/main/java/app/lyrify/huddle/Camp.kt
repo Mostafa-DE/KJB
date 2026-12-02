@@ -121,7 +121,9 @@ class CampClock {
                 doubts.clear()
             }
         }
-        while (samples.size > WINDOW) samples.removeFirst()
+        // Over [WINDOW], the widest of the samples before the newest [SETTLED_SAMPLES] goes (the round trip reads those), so
+        // a run of slow ones never pushes the fast ones out (council round 4, Fable P3-9, fx6 item 4).
+        while (samples.size > WINDOW) samples.maxOf { it.backNanos }.let { at -> samples.remove(samples.dropLast(SETTLED_SAMPLES).maxBy { errorOf(it, at) }) }
         return true
     }
 
@@ -504,7 +506,8 @@ class CampFollower(private val ticks: () -> Long) {
                 // timeline is placed below all the same ([placeNow]).
                 onIt && at.playing && abs(at.positionMs - (aim - ahead)) > SEEK_OVER_MS && now - maxOf(seekAt, playedAt) >= SETTLE_MS && now - reroutedAt >= ROUTE_SETTLE_MS -> {
                     sought(CampSeek.IN_SONG, dip = true)
-                    return CampStep(seekTo = aim - ahead + leadMs(CampSeek.IN_SONG) + DIP_OUT_MS, next = next, done = done, dip = true)
+                    // Never before the song's start (council round 4, Fable P3-4, fx6 item 4).
+                    return CampStep(seekTo = (aim - ahead + leadMs(CampSeek.IN_SONG) + DIP_OUT_MS).coerceAtLeast(0), next = next, done = done, dip = true)
                 }
             }
             aim -= ahead
@@ -2587,9 +2590,11 @@ class Camp(
                 }
                 // A move's start (ss1), in this one place: every state till then names it, its song and its place then,
                 // whatever the host's player reads meanwhile (its move waiting, or playing a moment before the start), so
-                // no member starts early. A new move replaces it; paused for everyone, the place stands and nothing starts;
-                // a song of the host's own player that took no start (another queue played) goes as it is.
-                val committed = starting?.takeIf { (it.startMs ?: 0) > serverNow && timeline.playing && timeline.startMs == null && (!own || now?.hash == it.hash) }
+                // no member starts early; and a settle after it, the place read as the host's audio starts being no move
+                // of the timeline every phone started on (council round 4, Fable P3-2, fx6 item 4). A new move replaces it;
+                // paused for everyone, the place stands and nothing starts; a song of the host's own player that took no
+                // start (another queue played) goes as it is.
+                val committed = starting?.takeIf { (it.startMs ?: 0) + CampFollower.SETTLE_MS > serverNow && timeline.playing && timeline.startMs == null && (!own || now?.hash == it.hash) }
                 val moving = when {
                     !timeline.playing -> timeline.copy(startMs = null)
                     committed != null -> timeline.copy(song = committed.song, hash = committed.hash, by = committed.by, favourite = committed.favourite, fileId = committed.fileId, positionMs = committed.positionMs, startMs = committed.startMs)

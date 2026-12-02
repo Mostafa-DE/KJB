@@ -120,11 +120,12 @@ class CampTest {
         assertTrue(abs(clock.offsetMs!! - OFFSET) <= 20 / 2)
         assertEquals(5_000 + OFFSET + 2, clock.serverNow(5_000 * 1_000_000L))
         assertFalse(clock.weak)
-        // A round trip over a second is dropped; the best sample leaves after 16 newer ones.
+        // A round trip over a second is dropped. Over 16 samples, the widest goes, never the newest 3 (council round 4, Fable
+        // P3-9, fx6 item 4): 16 slow ones after, the best sample stays the clock.
         assertFalse(clock.add(sample(3_000, 1_001, 500)))
         repeat(16) { assertTrue(clock.add(sample(10_000L + it * 250, 310, 160, OFFSET + 7))) }
         assertEquals(310L, clock.rttMs)
-        assertEquals(OFFSET + 7 + 160 - 155, clock.offsetMs)
+        assertEquals(OFFSET + 2, clock.offsetMs)
         assertTrue("over 300 ms: a weak connection", clock.weak)
     }
 
@@ -379,6 +380,17 @@ class CampTest {
     }
 
     @Test
+    fun `a dip for a start too near to hold for, to a song's very start, never seeks before the song's start (fx6 item 4, P3-4)`() {
+        // Council round 4 (Fable P3-4): a move to a song's start arriving with less time left than a start's lead dipped to
+        // the start less that time, a seek before the song's start.
+        val follower = CampFollower { 0 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        follower.sounded(300)
+        val back = state(positionMs = 0, startMs = SERVER + 250)
+        assertEquals(CampStep(seekTo = 0, next = bellCopy, dip = true), follower.step(back, SERVER, 0, at(lanternCopy.path, 30_000), copies::get) { _, _ -> null })
+    }
+
+    @Test
     fun `the wait for a start is no move of the timeline, so a dip on its way is kept and nothing is placed again (in2, cs1 item 18 with ss1)`() {
         var now = 0L
         val follower = CampFollower { now * 1_000_000 }
@@ -584,18 +596,6 @@ class CampTest {
     }
 
     @Test
-    fun `a state whose start is ahead stays at its place till then, moved on to before then it is as it was, and from its start it plays on (ss1)`() {
-        val ahead = state(positionMs = 0, serverMs = SERVER, startMs = SERVER + 700)
-        assertEquals(ahead, ahead.rebased(SERVER + 200))
-        assertEquals(0L, campPlace(ahead, SERVER + 200)!!.positionMs)
-        assertEquals(300L, campPlace(ahead, SERVER + 1_000)!!.positionMs)
-        val moved = ahead.rebased(SERVER + 1_000)
-        assertEquals(Triple(SERVER + 1_000, null, 300L), Triple(moved.serverMs, moved.startMs, moved.positionMs))
-    }
-
-    @Test
-    fun `paused for everyone, a member waits at the Camp's place`() {
-    @Test
     fun `a move held for its start, replaced by another near it in the same song, is sought to the new place and never starts at the old one (fx6 item 2)`() {
         // Council round 4 (GPT P2): a held move was known by its song alone, so a second seek ahead within 400 ms of the
         // first was taken for the first's hold and started at the first's place.
@@ -618,6 +618,18 @@ class CampTest {
         assertEquals(CampStep(next = bellCopy), step(second, at(lanternCopy.path, 90_300, playing = false)))
     }
 
+    @Test
+    fun `a state whose start is ahead stays at its place till then, moved on to before then it is as it was, and from its start it plays on (ss1)`() {
+        val ahead = state(positionMs = 0, serverMs = SERVER, startMs = SERVER + 700)
+        assertEquals(ahead, ahead.rebased(SERVER + 200))
+        assertEquals(0L, campPlace(ahead, SERVER + 200)!!.positionMs)
+        assertEquals(300L, campPlace(ahead, SERVER + 1_000)!!.positionMs)
+        val moved = ahead.rebased(SERVER + 1_000)
+        assertEquals(Triple(SERVER + 1_000, null, 300L), Triple(moved.serverMs, moved.startMs, moved.positionMs))
+    }
+
+    @Test
+    fun `paused for everyone, a member waits at the Camp's place`() {
         val follower = CampFollower { 0 }
         val copies = mapOf("h-lantern" to lanternCopy)
         assertEquals(CampStep(play = lanternCopy, seekTo = 60_000, playing = false), follower.step(state(positionMs = 60_000, playing = false), SERVER + 9_000, 0, at(null, 0), copies::get) { _, _ -> null })
@@ -4337,6 +4349,37 @@ class CampTest {
         assertNull(after.startMs)
         assertEquals(host.camp.serverNow(), after.serverMs)
         assertEquals("h-bell", after.hash)
+    }
+
+    @Test
+    fun `a host's state for a second after its move's start still names that start, never its player's place read as its audio starts (fx6 item 4, P3-2)`() = runTest {
+        // Council round 4 (Fable P3-2): the host's state as its player played read its place before its audio came out,
+        // the timeline moving members off the start they all made.
+        val net = camped()
+        val host = net["wren"]
+        val next = listOf(CampSong(ferry, "h-ferry"))
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, next, move = 1)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        val start = net.states("kit").last().startMs!!
+        // 200 ms past its start the host's player plays, read 80 ms short of where its start is (its audio just started).
+        advanceTimeBy(start + 200 - host.camp.serverNow()!! - Camp.COALESCE_MS)
+        host.player.now = CampNow(bell, "h-bell", 120, playing = true, next)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        val settling = net.states("kit").last()
+        assertEquals(listOf("h-bell", 0L, start), listOf(settling.hash, settling.positionMs, settling.startMs))
+        // A second on, its place as its player plays it.
+        advanceTimeBy(CampFollower.SETTLE_MS)
+        host.player.now = CampNow(bell, "h-bell", 1_300, playing = true, next)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        val after = net.states("kit").last()
+        assertEquals(listOf("h-bell", null), listOf(after.hash, after.startMs))
+        assertTrue("${after.positionMs}", after.positionMs >= 1_300)
     }
 
     @Test

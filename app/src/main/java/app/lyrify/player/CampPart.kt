@@ -572,7 +572,9 @@ class CampTurns(
         // Held for a start the player still reads as playing: no pause of the Camp's to tell apart from the user's.
         held = !step.playing && !step.held
         wasOnCamp = step.play != null || onCamp
-        runsOnFrom = if (step.play != null || step.seekTo != null || !step.playing) null else if (step.runsOn) now.uid else runsOnFrom
+        // A start ahead's fade out ends it too: no song goes on by itself while the Camp moves (council round 4, Fable P3-1,
+        // fx6 item 4).
+        runsOnFrom = if (step.play != null || step.seekTo != null || !step.playing || step.fadeOutMs != null) null else if (step.runsOn) now.uid else runsOnFrom
         return CampMoves(
             wakeMs = step.wakeMs?.let { minOf(CampFollower.STEP_MS, it) } ?: CampFollower.STEP_MS,
             calls = calls,
@@ -614,7 +616,8 @@ class CampTurns(
  * turn's moves [apply]d in their order, what they ask of the Camp going to [camp], each in [scope]; [crossfadeMs], how long
  * the Camp's song comes in over music that played on for it; the Camp's [speed] and whether the follower drives the
  * player ([following]) set; [end] once the Camp ends or the player stops. The phone kept [awake] while a start holds the
- * player: held, the player lets its own wake lock go, and a phone asleep would start late (fx3 item 7, Opus P3-4).
+ * player, or while it waits at a song's end for the timeline: paused, the player lets its own wake lock go, and a phone
+ * asleep would start late (fx3 item 7, Opus P3-4; council round 4, Fable P3-7, fx6 item 4).
  */
 internal class CampHands(
     private val engine: CrossfadeEngine,
@@ -752,7 +755,8 @@ internal class CampHands(
         camp.filling(step?.filling == true)
         step?.done?.let(camp.files::played)
         following(moves.following)
-        awake(engine.campHolding)
+        // Awake too while it waits at a song's end for the timeline (council round 4, Fable P3-7, fx6 item 4).
+        awake(engine.campHolding || engine.campWaits)
         return engine.playWhenReady
     }
 
