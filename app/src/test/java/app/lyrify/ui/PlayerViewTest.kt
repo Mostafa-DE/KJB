@@ -3,6 +3,7 @@ package app.lyrify.ui
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,6 +13,8 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.library.SongRef
@@ -27,6 +30,7 @@ import coil3.compose.AsyncImagePreviewHandler
 import coil3.compose.LocalAsyncImagePreviewHandler
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -36,6 +40,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * The real player and full lyrics, as the area council on 4.4 (u2) asked of their smoothness: what each draws on Android 11,
@@ -71,6 +78,37 @@ class PlayerViewTest {
         compose.setContent { Shell { PlayerView(Settings()) } }
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_play)).assertExists()
         compose.onNodeWithText(TITLE).assertExists()
+    }
+
+    @Test
+    fun aTapOnTheCoverTurnsItAtOnceWhileTheSettingsAreStillBeingWritten() {
+        // The council (u2, P2-2): the side was read back from the settings, so the turn waited for the disk, and a busy one
+        // (a library read, a backup) held the tap back. Here the settings' file is held by another write the whole time.
+        load()
+        val store = Lyrify.settings(compose.activity)
+        compose.setContent {
+            Shell {
+                val settings = remember { store.settings }.collectAsState(null).value
+                if (settings != null) PlayerView(settings)
+            }
+        }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_play)).assertExists()
+        val holding = CountDownLatch(1)
+        val held = CountDownLatch(1)
+        val writer = thread { runBlocking { store.update { holding.countDown(); held.await(); it } } }
+        assertTrue(holding.await(10, TimeUnit.SECONDS))
+        try {
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_cover, TITLE)).performClick()
+            compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_show_cover, TITLE)).assertExists()
+        } finally {
+            held.countDown()
+            writer.join()
+            // Back to the cover for the tests after this one, off the main thread: the flip's own write, queued before this
+            // one, runs its change on the main thread (DataStore runs a change in its caller's context).
+            val reset = thread { runBlocking { store.update { it.copy(playerUi = it.playerUi.copy(showLyrics = false)) } } }
+            compose.waitUntil(10_000) { !reset.isAlive }
+        }
     }
 
     /**
@@ -121,5 +159,7 @@ class PlayerViewTest {
     private companion object {
         const val TITLE = "Amber Lantern.mp3"
         const val NEXT = "Birch Harbour.mp3"
+        // The turn ([Motion.FLIP_MS]) and a frame or two after it.
+        const val FLIP_SETTLED_MS = 1_000L
     }
 }

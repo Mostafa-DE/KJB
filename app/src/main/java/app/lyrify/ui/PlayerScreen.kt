@@ -680,6 +680,17 @@ fun PlayerView(settings: Settings) {
     val resources = LocalResources.current
     val close = { nav.close(FullScreen.Player) }
     var lyricsRoute by remember { mutableStateOf<PlayerRoute?>(null) }
+    // The side songs show, turned at once by a tap: the settings keep it in the background, never holding the turn up on
+    // the disk. A change in them brings it back in step only once they hold the side last asked for here, so the older
+    // side of a quick turn and back never shows again (u2fix).
+    var lyricsSide by rememberSaveable { mutableStateOf(settings.playerUi.showLyrics) }
+    var asked by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(settings.playerUi.showLyrics) {
+        if (asked == null || asked == settings.playerUi.showLyrics) {
+            asked = null
+            lyricsSide = settings.playerUi.showLyrics
+        }
+    }
     val extras = rememberPlayerExtras()
     // A book's part, however it plays: its cover only, never the lyrics (LyricsViews.kt songLyrics), nor Share lyrics. Not
     // known yet while the library is read (null): no lyrics read, the flip as for a song.
@@ -747,11 +758,15 @@ fun PlayerView(settings: Settings) {
                             ui = ui,
                             // The tour's Synced lyrics step turns the cover to the lyrics while it points at them; the side kept
                             // stays as the user left it.
-                            showLyrics = showsLyrics(settings.playerUi, bookPart, touring = LocalTour.current?.state?.stop == TourStop.LYRICS),
+                            showLyrics = showsLyrics(settings.playerUi.copy(showLyrics = lyricsSide), bookPart, touring = LocalTour.current?.state?.stop == TourStop.LYRICS),
                             flips = !bookPart,
                             onFlip = { lyrics ->
                                 if (lyrics) StatsGraph.interactions(context).lyrics(ui.item.song.path)
-                                scope.launch { store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) } }
+                                if (!bookPart) {
+                                    lyricsSide = lyrics
+                                    asked = lyrics
+                                }
+                                scope.launch { if (!store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) }) asked = null }
                             },
                             onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) },
                             onPlay = connection::play,
