@@ -1,26 +1,44 @@
 package app.lyrify.player
 
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import app.lyrify.audio.CrossfadeEngine
 import app.lyrify.audio.FadeRig
+import app.lyrify.audio.FadeRules
+import app.lyrify.audio.FakeFocus
+import app.lyrify.audio.FakeSlot
+import app.lyrify.audio.tones
+import app.lyrify.huddle.CampFetch
+import app.lyrify.huddle.CampFiles
 import app.lyrify.huddle.CampFollower
 import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampStep
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
+import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.StepOut
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
+import kotlin.math.abs
 
 /**
  * A Camp in the player (player/CampPart.kt): the decisions its follower's loop makes about the player, and the host's side
@@ -139,6 +157,178 @@ class CampPartTest {
         launch { campDipSeek(rig.engine, 1, 40_000) }
         rig.run(CampFollower.DIP_OUT_MS + 50)
         assertTrue(rig.engine.positionMs >= 40_000)
+    }
+
+    // A live Camp's loop, turn by turn ([CampTurns]), on fake players
+
+    /** Queues kept nowhere: the loop's queues live for the test. */
+    private object Unstored : QueueStorage {
+        override suspend fun load(): Pair<QueueBook, Repeat> = QueueBook() to Repeat.OFF
+
+        override suspend fun saveBook(book: QueueBook) {}
+
+        override suspend fun savePlace(place: PlaybackPlace) {}
+    }
+
+    /**
+     * A member's player in a live Camp of [songs] (by their own paths as hashes), its loop turned by hand ([turn]) or as
+     * the service turns it ([follow]: at each turn's wake, or at once when the player moves), on fake players in virtual
+     * time. The queues follow the player and the player the queues as the service has them ([QueueBridge], a song start
+     * moving the queue's place); the Camp hears what [asked] notes.
+     */
+    private class Loop(private val test: TestScope, val songs: List<Song> = tones(4)) {
+        val clock: () -> Long = { test.testScheduler.currentTime }
+        val core = PlayerCore(Unstored, test.backgroundScope, wall = clock)
+        val slots = mutableListOf<FakeSlot>()
+        val engine: CrossfadeEngine
+        val follower = CampFollower { clock() * 1_000_000 }
+        val asked = mutableListOf<String>()
+
+        /** The player moved (a song started, it played or stopped, it ended): the loop turns at once, as CampPart's does. */
+        private var stirred = 0
+        private val turns: CampTurns
+
+        init {
+            fun songOf(uid: Long): Song = core.book.value.queues.flatMap { it.items }.first { it.uid == uid }.song.let { ref -> songs.first { it.ref == ref } }
+            engine = CrossfadeEngine(
+                newSlot = { FakeSlot(slots.size, clock, { uid -> songOf(uid).durationMs }).also { slots += it } },
+                itemOf = { item -> MediaItem.Builder().setMediaId("${item.uid}").build() },
+                rules = object : FadeRules {
+                    override fun mayFade(from: Long, to: Long): Boolean = false
+
+                    override fun parametersOf(uid: Long): PlaybackParameters? = null
+
+                    override fun placeOf(uid: Long, durationMs: Long): Long? = null
+                },
+                focusOf = { control -> FakeFocus().also { it.control = control } },
+                scope = test.backgroundScope,
+                clock = clock,
+                later = { task -> test.backgroundScope.launch { task() } },
+            )
+            engine.setCrossfade(0)
+            val bridge = QueueBridge(engine)
+            test.backgroundScope.launch(Dispatchers.Unconfined) { core.book.collect { book -> bridge.sync(book) { ref -> songs.firstOrNull { it.ref == ref } } } }
+            engine.addListener(object : EngineListener {
+                override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
+                    if (!lap) core.change { it.at(uid, clock()) }
+                    stirred++
+                }
+
+                override fun onPlayingChanged(playing: Boolean) {
+                    if (playing) follower.ready()
+                    stirred++
+                }
+
+                override fun onEnded() {
+                    stirred++
+                }
+            })
+            test.backgroundScope.launch {
+                while (true) {
+                    delay(FadeRig.STEP_MS)
+                    slots.toList().forEach { it.advance() }
+                }
+            }
+            val side = object : CampSide {
+                override suspend fun played() {
+                    asked += "played"
+                }
+
+                override suspend fun paused() {
+                    asked += "paused"
+                }
+
+                override suspend fun stopped() {
+                    asked += "stopped"
+                }
+
+                override suspend fun stepOut(why: StepOut): Boolean = asked.add("step out $why")
+
+                override fun filling(on: Boolean) {}
+
+                override val files: CampFiles = object : CampFiles {
+                    override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
+
+                    override fun room(size: Long): Boolean = true
+
+                    override fun fetch(file: SongFile, how: CampFetch) {}
+
+                    override fun playable(hash: String): SongRef? = null
+
+                    override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = true
+
+                    override fun played(hash: String) {}
+
+                    override fun ended() {}
+                }
+            }
+            turns = CampTurns(engine, core, side, follower, test.backgroundScope, { 0 }, { _, _, _, _ -> null }, {}, {})
+            test.runCurrent()
+        }
+
+        /** The Camp's state: song [song] at [positionMs] at server time [SERVER] + [atMs], the songs after it next. */
+        fun state(song: Int = 0, positionMs: Long = 10_000, atMs: Long = 0, playing: Boolean = true, seq: Long = 1) = Message.CampState(
+            "s$seq", 0, CAMP, seq, SERVER + atMs, positionMs, playing, card(song), songs[song].path,
+            next = songs.drop(song + 1).map { CampSong(card(songs.indexOf(it)), it.path) },
+        )
+
+        private fun card(n: Int) = songs[n].let { CardSong(it.title, it.artist, it.album, it.durationMs) }
+
+        /** A member listening to [state] ([away]: stepped out), every song here as itself and looked for. */
+        fun view(state: Message.CampState = state(), away: StepOut? = null) = CampView(
+            phase = if (away == null) CampPhase.LISTENING else CampPhase.STEPPED_OUT, campId = CAMP, hostId = "f-wren", hostName = "Wren", state = state, away = away,
+            copies = songs.associate { it.path to it.ref }, lookedUp = songs.mapTo(HashSet()) { it.path },
+        )
+
+        /** One turn now, at "My speaker is late" [lateMs]; the next turn's wake (ms). */
+        fun turn(view: CampView, lateMs: Long = 0): Long = turns.turn(view, SERVER + clock(), lateMs).also { test.runCurrent() }
+
+        /** Virtual time on [ms], the players with it. */
+        fun run(ms: Long) {
+            test.advanceTimeBy(ms)
+            test.runCurrent()
+        }
+
+        /** The loop for [ms] as the service turns it: at each turn's wake, or at once when the player moved. */
+        fun follow(view: CampView, ms: Long, lateMs: Long = 0) {
+            val until = clock() + ms
+            while (clock() < until) {
+                val wake = clock() + turn(view, lateMs)
+                val was = stirred
+                while (clock() < minOf(wake, until) && stirred == was) run(TICK_MS)
+            }
+        }
+
+        /** The song the player is on (from 0, by its path in [songs]), and where in it. */
+        val song: Int get() = core.book.value.current?.items?.firstOrNull { it.uid == engine.loaded.getOrNull(engine.index) }?.let { item -> songs.indexOfFirst { it.ref == item.song } } ?: -1
+        val positionMs: Long get() = engine.positionMs
+
+        /** Where the Camp's timeline is in song [n] now: [state]'s place played on, less the songs before. */
+        fun timelineIn(n: Int, state: Message.CampState): Long = state.positionMs + (clock() - (state.serverMs - SERVER)) - songs.subList(songs.indexOfFirst { it.path == state.hash }, n).sumOf { it.durationMs }
+
+        companion object {
+            const val SERVER: Long = 1_000_000
+            const val TICK_MS: Long = 10
+            val CAMP = "c".repeat(22)
+        }
+    }
+
+    @Test
+    fun `a member's player follows the Camp's song, waits at its end as the Camp's own pause, and plays the next one in step`() = runTest {
+        val loop = Loop(this)
+        val state = loop.state(positionMs = 10_000)
+        val view = loop.view(state)
+        loop.follow(view, 2_000)
+        assertEquals(0, loop.song)
+        assertTrue(loop.engine.isPlaying)
+        assertTrue("in step: ${loop.positionMs} vs ${loop.timelineIn(0, state)}", abs(loop.positionMs - loop.timelineIn(0, state)) <= CampFollower.STEP_MS)
+        // The song's end, 50 s on: the player's own pause there is the Camp's, no Pause of the user's.
+        loop.follow(view, 49_000)
+        loop.follow(view, 2_000)
+        assertEquals(1, loop.song)
+        assertTrue(loop.engine.isPlaying)
+        assertTrue("in step: ${loop.positionMs} vs ${loop.timelineIn(1, state)}", abs(loop.positionMs - loop.timelineIn(1, state)) <= 400)
+        assertEquals(emptyList<String>(), loop.asked.filter { it != "played" })
     }
 
     private fun song(title: String, book: Boolean = false, podcast: Boolean = false) =
