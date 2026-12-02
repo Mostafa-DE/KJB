@@ -259,8 +259,13 @@ data class CampStep(
  * is the phone's monotonic clock in nanos. The service's main thread ([app.lyrify.player.CampPart]).
  */
 class CampFollower(private val ticks: () -> Long) {
-    /** The time each kind of move takes to play, measured ([ready]) and added to its target (camp-sync-audit.md 5). */
-    private val leads = CampSeek.entries.associateWithTo(EnumMap(CampSeek::class.java)) { SEEK_LEAD_MS }
+    /**
+     * The time each kind of move takes to play, measured ([ready]) and added to its target (camp-sync-audit.md 5). A held
+     * move's time to be ready ([CampSeek.PREPARE]) is the most a seek's lead goes till this phone timed a load ([prepared])
+     * or a put-on stands for one ([sounded]): a host puts no song on, and one slower to load than a seek's lead sounded late
+     * at each start (council round 5, Opus F1).
+     */
+    private val leads = CampSeek.entries.associateWithTo(EnumMap(CampSeek::class.java)) { if (it == CampSeek.PREPARE) SEEK_LEAD_MAX_MS else SEEK_LEAD_MS }
 
     /** The time a move of [kind] takes to play. */
     fun leadMs(kind: CampSeek): Long = leads.getValue(kind)
@@ -499,9 +504,13 @@ class CampFollower(private val ticks: () -> Long) {
             when {
                 // Held at its place (a seek that did not land on the ms too): it waits, then plays once, measured as a start. One
                 // paused a little off it (its pause for everyone heard a moment late) is sought there first, once (fx3 item 3).
+                // Its song put on still loading at its time to play (its start came with less time than its load,
+                // in2-2 11a), it is not let go: held, looked at again a frame on, then played on or put at the live place
+                // past the start (below), never heard from its held place late (council round 5, the member's twin of
+                // Opus F1). Only while the put-on is on its way ([putting]): one stalled goes as before (Grok review).
                 onIt && !at.playing && abs(at.positionMs - target) <= SEEK_OVER_MS && (abs(at.positionMs - target) <= SPEED_FROM_MS || heldFor == start to target) -> {
                     heldFor = start to target
-                    if (goMs > 0) return CampStep(playing = false, next = next, done = done, wakeMs = goMs, held = true)
+                    if (goMs > 0 || at.buffering && putting) return CampStep(playing = false, next = next, done = done, wakeMs = if (goMs > 0) goMs else DIP_FRAME_MS, held = true)
                     if (measuring != CampSeek.START) {
                         sought(CampSeek.START)
                         putOn = place.hash
@@ -548,6 +557,9 @@ class CampFollower(private val ticks: () -> Long) {
         // again; its put-on still on its way, it waits for it, held.
         if (heldFor != null && !at.playing && !at.suppressed && !at.ended) {
             if (!onIt && putting) return CampStep(playing = false, next = next, done = done, held = true)
+            // Its put-on still loading, on its way: held, looked at again a frame on, so a load ready a moment late plays
+            // on and a later one is sought to the live place, never heard from its held place late (council round 5).
+            if (onIt && at.buffering && putting) return CampStep(playing = false, next = next, done = done, wakeMs = DIP_FRAME_MS, held = true)
             if (onIt) {
                 heldFor = null
                 if (abs(at.positionMs - aim) <= SPEED_FROM_MS) {
@@ -557,7 +569,8 @@ class CampFollower(private val ticks: () -> Long) {
                     return CampStep(next = next, done = done)
                 }
                 sought(CampSeek.IN_SONG)
-                return CampStep(seekTo = aim + leadMs(CampSeek.IN_SONG) + leadMs(CampSeek.START), next = next, done = done)
+                // Never before the song's start, as the dip above (council round 5, Grok P3).
+                return CampStep(seekTo = (aim + leadMs(CampSeek.IN_SONG) + leadMs(CampSeek.START)).coerceAtLeast(0), next = next, done = done)
             }
         }
         // A song's end (cs1 item 1): no song starts by itself. The player at its song's end with the timeline still in it
@@ -626,7 +639,8 @@ class CampFollower(private val ticks: () -> Long) {
             putOnAt = now
             val over = fillingFor != null && (at.playing || at.buffering)
             fillingFor = null
-            return CampStep(play = copy, seekTo = aim + leadMs(kind), next = next, done = done, crossfade = over)
+            // Never before the song's start: a start too near to hold for leaves the aim before it (council round 5, Grok P3).
+            return CampStep(play = copy, seekTo = (aim + leadMs(kind)).coerceAtLeast(0), next = next, done = done, crossfade = over)
         }
         fillingFor = null
         // Held by the phone (a call, a navigation prompt): its place stands, and no seek helps; the call is no seek's time.
@@ -681,7 +695,7 @@ class CampFollower(private val ticks: () -> Long) {
         // A dip ([campDip]): the seek goes once the music faded out, that much further on.
         sought(kind, dip = true)
         checking = true
-        return CampStep(seekTo = drift.seekTo + DIP_OUT_MS, speed = drift.speed, next = next, done = done, dip = true)
+        return CampStep(seekTo = (drift.seekTo + DIP_OUT_MS).coerceAtLeast(0), speed = drift.speed, next = next, done = done, dip = true)
     }
 
     /**
@@ -703,12 +717,13 @@ class CampFollower(private val ticks: () -> Long) {
     fun started() = sought(CampSeek.START)
 
     /**
-     * A move held for its start (ss1) was ready in [ms], put on or sought: its time moves [CampSeek.PREPARE]'s lead, at once
-     * when slower (council round 3), one over [STALL_MS] counted as that.
+     * A move held for its start (ss1) was ready in [ms], put on: its time moves [CampSeek.PREPARE]'s lead, at once when
+     * slower (council round 3) or the first this phone timed (what stood for it was no time of its own; council round 5),
+     * one over [STALL_MS] counted as that.
      */
     fun prepared(ms: Long) {
+        if (ms >= 0) leads[CampSeek.PREPARE] = ms.coerceAtMost(STALL_MS).let { if (!prepareTimed || it > leadMs(CampSeek.PREPARE)) it else seekLead(leadMs(CampSeek.PREPARE), it, STALL_MS) }
         if (ms >= 0) prepareTimed = true
-        if (ms >= 0) leads[CampSeek.PREPARE] = ms.coerceAtMost(STALL_MS).let { if (it > leadMs(CampSeek.PREPARE)) it else seekLead(leadMs(CampSeek.PREPARE), it, STALL_MS) }
     }
 
     /**
@@ -1019,8 +1034,11 @@ interface CampPlayer {
      */
     fun waitingMove(): Pair<Long, Long?>?
 
-    /** The host's player moves [ahead] songs on in its queue, to [positionMs]: back with its Camp after its own Pause. */
-    fun jump(ahead: Int, positionMs: Long)
+    /**
+     * The host's player moves [ahead] songs on in its queue, to [positionMs]: back with its Camp after its own Pause, only
+     * onto the Camp's song ([hash]; [app.lyrify.player.campRejoinAt]).
+     */
+    fun jump(ahead: Int, positionMs: Long, hash: String)
 
     /** The host's queue plays now its next song of [hash] with [nth] more of it after it, as a tap on its row does (pk1). */
     fun pick(hash: String, nth: Int)
@@ -1670,10 +1688,10 @@ class Camp(
             if (ahead == -1) _view.update { it.copy(ownQueue = false) }
             // The Camp plays this phone's player from now on: an old Pause of its own is over.
             if (_view.value.follows) playerPaused = false
-            Triple(v.campId!!, if (hosting) joined.map { it.friendId } else listOf(v.hostId!!), now?.let { place -> ahead?.takeIf { it >= 0 }?.let { it to place.positionMs } })
+            Triple(v.campId!!, if (hosting) joined.map { it.friendId } else listOf(v.hostId!!), now?.let { place -> ahead?.takeIf { it >= 0 }?.let { it to place } })
         }
-        place?.let { (ahead, positionMs) ->
-            player?.jump(ahead, positionMs)
+        place?.let { (ahead, now) ->
+            player?.jump(ahead, now.positionMs, now.hash)
             if (pausedAll) player?.control(CampAction.PAUSE, null)
         }
         told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.REJOIN) } }

@@ -130,10 +130,10 @@ suspend fun campDipSeek(engine: CrossfadeEngine, index: Int, toMs: Long) {
 }
 
 /**
- * How long a move held for its start (ss1) takes to be ready: from now till [engine] is [there] (on the move's song) and
- * ready to play, looked at every [DIP_LOOK_MS], at most [CampFollower.PREPARE_LOOK_MS] (one there and slower counts as that);
- * told to [follower], for its [CampSeek.PREPARE] lead. One never there (the player moved on, the user's own queue) tells
- * nothing (Grok review).
+ * How long a move held for its start (ss1), its song put on, takes to be ready: from now till [engine] is [there] (on the
+ * move's song) and ready to play, looked at every [DIP_LOOK_MS], at most [CampFollower.PREPARE_LOOK_MS] (one there and
+ * slower counts as that); told to [follower], for its [CampSeek.PREPARE] lead. One never there (the player moved on, the
+ * user's own queue) tells nothing (Grok review).
  */
 fun CoroutineScope.campPrepare(engine: CrossfadeEngine, follower: CampFollower, there: () -> Boolean): Job = launch {
     val from = SystemClock.elapsedRealtime()
@@ -226,6 +226,15 @@ fun campResume(engine: CrossfadeEngine, turns: CampTurns, view: CampView, number
  */
 fun campRejoinMs(follower: CampFollower, ahead: Int, positionMs: Long, lateMs: Long): Long =
     positionMs + follower.leadMs(if (ahead == 0) CampSeek.IN_SONG else CampSeek.PUT_ON) + lateMs
+
+/**
+ * The index of [queue] the host's own queue goes back to with its Camp after its own Pause ([CampPart.jump]): [ahead] songs
+ * on from the song it is on now, only when that one's audio ([hashOf], null when not read) is the Camp's song's [hash]. Null
+ * for any other: a song the host chose while paused (a tap, Next, Play next, another queue) plays as chosen, and its state
+ * names it to the Camp (council round 5, Fable P1).
+ */
+fun campRejoinAt(queue: Queue, ahead: Int, hash: String, hashOf: (QueueItem) -> String?): Int? =
+    (queue.index + ahead).takeIf { it in queue.items.indices && hashOf(queue.items[it]) == hash }
 
 /** A dip looks this often whether the player plays again after its seek. */
 private const val DIP_LOOK_MS: Long = 10
@@ -361,7 +370,8 @@ data class CampPlayerNow(
  * A start ahead (ss1): this phone's time from a move to its sound told to the Camp ([prepares]); what plays fading out over
  * [fadeOutMs] (one fade, started once), or a fade under way let go ([cancelFade]); the player held for the start, silent
  * under a face that reads playing, or let go ([hold], null leaves it); the host's own move made now ([make]); and a held
- * move's time to be ready measured on the song it goes to ([prepareFor], a path; [make]'s song for the host's own).
+ * move's time to be ready measured on the song it goes to ([prepareFor], a path; [make]'s song for the host's own), only
+ * when it is put on: a load (council round 5, Opus F2).
  */
 data class CampMoves(
     val wakeMs: Long = CampFollower.STEP_MS,
@@ -532,7 +542,9 @@ class CampTurns(
             queueSeen = now.queue?.items?.map { it.uid }.orEmpty()
             hostMove?.let { move ->
                 val goes = view.phase == CampPhase.HOSTING && view.ownQueue && view.away == null && view.state?.playing == true && (wants || now.ended)
-                val step = campHostStep(move, hostStartMs, serverNow, goes, now.ended, follower.leadMs(CampSeek.START), follower.leadMs(CampSeek.PREPARE), follower.leadMs(CampSeek.IN_SONG), lateMs)
+                // Its time to be ready: a seek's in the song playing (Resume for everyone, a scrub), else a load's (council
+                // round 5, Opus F2).
+                val step = campHostStep(move, hostStartMs, serverNow, goes, now.ended, follower.leadMs(CampSeek.START), follower.leadMs(if (move.uid == now.uid) CampSeek.IN_SONG else CampSeek.PREPARE), follower.leadMs(CampSeek.IN_SONG), lateMs)
                 when {
                     step.fadeOutMs != null -> fadeOutMs = step.fadeOutMs
                     // Made now: silent and held for its start, its time to be ready measured; or as it is, or at the live place.
@@ -635,8 +647,9 @@ class CampTurns(
             fadeOutMs = step.fadeOutMs,
             cancelFade = step.fadeOutMs == null,
             hold = true.takeIf { step.held },
-            // A move held for its start: its time to be ready, on the song it goes to.
-            prepareFor = (step.play?.path ?: at.path).takeIf { step.held && (step.play != null || step.seekTo != null) },
+            // A song put on held for its start: its time to be ready, a load's. A seek in the song playing is ready at once,
+            // no load's time (council round 5, Opus F2).
+            prepareFor = step.play?.path?.takeIf { step.held },
         )
     }
 
@@ -732,10 +745,12 @@ internal class CampHands(
         if (moves.hold == true) engine.campHold(true)
         // The host's own move made now, silent and held for its start or as it is, its time to be ready measured.
         moves.make?.let { move ->
+            val load = engine.loaded.getOrNull(engine.index) != move.uid
             make(move)
             if (moves.hold == true) {
                 preparing?.cancel()
-                preparing = scope.campPrepare(engine, follower) { engine.loaded.getOrNull(engine.index) == move.uid }
+                // Only a load: a seek in the song playing is ready at once, no load's time (council round 5, Opus F2).
+                if (load) preparing = scope.campPrepare(engine, follower) { engine.loaded.getOrNull(engine.index) == move.uid }
             }
         }
         if (moves.hold == false) engine.campHold(false)
@@ -1108,13 +1123,15 @@ class CampPart : ServicePart, CampPlayer {
         }
     }
 
-    override fun jump(ahead: Int, positionMs: Long) {
+    override fun jump(ahead: Int, positionMs: Long, hash: String) {
         scope?.launch {
+            val lib = ready() ?: return@launch
             core.switch { book ->
-                book.current?.takeIf { it.index + ahead in it.items.indices }?.let { queue ->
+                // Only onto the Camp's song, by its hash as the host's states read it (each song's read once, [hashOf]).
+                book.current?.let { queue -> campRejoinAt(queue, ahead, hash) { item -> lib.song(item.song.path)?.let { song -> synchronized(hashes) { hashes[Triple(song.path, song.sizeBytes, song.modifiedAt)] } } }?.let { queue to it } }?.let { (queue, at) ->
                     // The Camp's own move back to its place: never one of the host's that waits for a start (ss1).
-                    campJump = queue.items[queue.index + ahead].uid
-                    book.jump(queue.id, queue.index + ahead, core.now()).let { it.copy(book = it.book.place(queue.index + ahead, campRejoinMs(follower, ahead, positionMs, lateMs()))) }
+                    campJump = queue.items[at].uid
+                    book.jump(queue.id, at, core.now()).let { it.copy(book = it.book.place(at, campRejoinMs(follower, ahead, positionMs, lateMs()))) }
                 }
             }
         }

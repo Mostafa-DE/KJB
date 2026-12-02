@@ -1250,6 +1250,45 @@ class CampPartTest {
     }
 
     @Test
+    fun `a member's seek in its song held for a start never moves its time to be ready, a song put on for one does (council round 5, Opus F2)`() = runTest {
+        // Council round 5 (Opus F2): a seek in the song playing is ready at once; timed as a load, it pulled the lead down
+        // 30 % each time, so the next song change on a slow phone sounded late.
+        val loop = Loop(this)
+        val state = loop.state(positionMs = 10_000)
+        loop.follow(loop.view(state), 5_000)
+        loop.follower.prepared(400)
+        val tap = loop.clock()
+        loop.follow(loop.view(loop.state(positionMs = 30_000, atMs = tap, seq = 2).copy(startMs = Loop.SERVER + tap + 2_000)), 4_000)
+        assertEquals("a seek's hold, no load", 400L, loop.follower.leadMs(CampSeek.PREPARE))
+        val next = loop.clock()
+        loop.follow(loop.view(loop.state(song = 1, positionMs = 0, atMs = next, seq = 3).copy(startMs = Loop.SERVER + next + 2_000)), 4_000)
+        assertEquals(1, loop.song)
+        assertTrue("a song put on is a load: ${loop.follower.leadMs(CampSeek.PREPARE)}", loop.follower.leadMs(CampSeek.PREPARE) != 400L)
+    }
+
+    @Test
+    fun `the host's Resume for everyone, a seek in its own song held for its start, is made a seek's lead before it and never moves its time to be ready (council round 5, Opus F2)`() = runTest {
+        val loop = Loop(this)
+        loop.hosting()
+        loop.follower.prepared(400)
+        loop.engine.setPlayWhenReady(false)
+        runCurrent()
+        val start = loop.clock() + 1_500
+        val view = loop.host().let { it.copy(state = it.state!!.copy(startMs = Loop.SERVER + start)) }
+        loop.startOf = { Loop.SERVER + start }
+        // As CampPart's control does it: held for the start, then the player's Play.
+        campResume(loop.engine, loop.turns, view) { 1 }
+        loop.engine.setPlayWhenReady(true)
+        val made = start - loop.follower.leadMs(CampSeek.START) - loop.follower.leadMs(CampSeek.IN_SONG)
+        loop.follow(view, made - 100 - loop.clock())
+        assertEquals("not made a load's time before it", false, loop.turns.hostMove?.made)
+        loop.follow(view, 2_000)
+        assertNull(loop.turns.hostMove)
+        assertTrue(loop.engine.isPlaying)
+        assertEquals("a seek's hold, no load", 400L, loop.follower.leadMs(CampSeek.PREPARE))
+    }
+
+    @Test
     fun `a Pause for everyone while a start's fade is down pauses the player first, then sets the gain back, never a moment at full gain (fx2 item 6)`() = runTest {
         // Council round 3 (Grok P3): the turn set the gain back to 1 before the pause, a blip of the music at full gain.
         val loop = Loop(this)
@@ -1385,6 +1424,23 @@ class CampPartTest {
         assertEquals(1, loop.song)
         assertFalse(loop.engine.campHolding)
         assertTrue("at the live place: ${loop.positionMs} vs ${loop.clock() - start}", abs(loop.positionMs - (loop.clock() - start)) <= 200)
+    }
+
+    @Test
+    fun `a host let go late at the live place times its start from its sound, never the seek made with it (council round 5, Grok P3)`() = runTest {
+        // Grok round 5 (P3): the turn that lets a late hold go seeks to the live place too; the start's time to its sound
+        // was looked for from there, the seek's own move of the place taken as its first sound.
+        val loop = Loop(this)
+        val host = loop.hosting()
+        val start = loop.clock() + 1_200
+        loop.startOf = { Loop.SERVER + start }
+        loop.engine.seek(loop.engine.index + 1, 0)
+        loop.follow(host, 1_050)
+        assertTrue("made and held", loop.engine.campHolding)
+        loop.run(start + 700 - loop.clock())
+        loop.follow(host, 2_000)
+        assertFalse(loop.engine.campHolding)
+        assertEquals("no start timed from a seek", 120L, loop.follower.leadMs(CampSeek.START))
     }
 
     @Test
@@ -1704,6 +1760,19 @@ class CampPartTest {
         assertNull("no third", picked(songs, hashes, "h-gale", 2))
         assertEquals(104L, picked(songs, hashes, "h-ferry", 0))
         assertNull("a song not next", picked(songs, hashes, "h-moss", 0))
+    }
+
+    @Test
+    fun `a host back from its own Pause goes only onto the Camp's song, never by its queue's offset alone (council round 5, Fable P1)`() {
+        val songs = listOf(song("Night Ferry"), song("Brass Bell"), song("Tin Roof"))
+        val hashes = mapOf("Night Ferry" to "h-ferry", "Brass Bell" to "h-bell", "Tin Roof" to "h-tin")
+        val hashOf = { item: QueueItem -> songs.first { it.ref == item.song }.let { hashes[it.title] } }
+        assertEquals("the Camp's song where it was", 0, campRejoinAt(queue(songs), 0, "h-ferry", hashOf))
+        assertEquals("the Camp moved on a song", 1, campRejoinAt(queue(songs), 1, "h-bell", hashOf))
+        assertNull("a song tapped while paused: its own place, the Camp's song not there", campRejoinAt(queue(songs, index = 2), 0, "h-ferry", hashOf))
+        assertNull("Next while paused, the Camp moved on too", campRejoinAt(queue(songs, index = 1), 1, "h-bell", hashOf))
+        assertNull("past the queue's end", campRejoinAt(queue(songs, index = 2), 1, "h-bell", hashOf))
+        assertNull("a song not read yet", campRejoinAt(queue(songs), 0, "h-ferry") { null })
     }
 
     @Test
