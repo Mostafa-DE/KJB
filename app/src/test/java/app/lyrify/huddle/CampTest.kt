@@ -531,6 +531,17 @@ class CampTest {
     }
 
     @Test
+    fun `a song queued next to itself plays to its end, its last second and a half not cut for the next one (cs1 item 13)`() {
+        // Council round 2: the wait for the next song took the player still on the song for the next one, the same file.
+        val copies = mapOf("h-lantern" to lanternCopy)
+        val again = state(positionMs = 199_800, next = listOf(CampSong(lantern, "h-lantern"), CampSong(bell, "h-bell")))
+        val step = CampFollower { 0 }.step(again, SERVER, 0, at(lanternCopy.path, 199_800, durationMs = 201_000), copies::get) { _, _ -> null }
+        assertTrue("plays on: $step", step.playing)
+        assertNull(step.play)
+        assertEquals(lanternCopy, step.next)
+    }
+
+    @Test
     fun `a player waiting at its song's end plays that song again when the timeline goes back in it or plays it again`() {
         // Grok review (cs1 item 1): the wait at a song's end held for as long as the timeline was in that song, so a
         // Previous to its start, a seek back or the same song next stayed silent for the whole song.

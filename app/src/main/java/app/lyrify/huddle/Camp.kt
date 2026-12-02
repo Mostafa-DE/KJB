@@ -342,9 +342,10 @@ class CampFollower(private val ticks: () -> Long) {
         // ([CampAt.ended]), or on the next song a moment before the timeline (it went on before its pause at the end held
         // it, its start heard), waits there silent till the timeline is at the next song. A moment behind the timeline it
         // plays out the song before, which then ends, and this one goes on at the live place. A timeline gone back in the
-        // song, or on to it again, is no end: it is put on again below.
+        // song, or on to it again, is no end: it is put on again below. A player still on the Camp's song is not on the
+        // next one, though the same song is queued next (the same file; cs1 item 13).
         val nextPath = state.next.getOrNull(place.index)?.hash?.let(arrivingAs::get)
-        if (onIt && at.ended && aim + BOUNDARY_MS >= at.positionMs || next != null && (at.path == next.path || at.path == nextPath) && place.song.durationMs > 0 && left <= BOUNDARY_MS) {
+        if (onIt && at.ended && aim + BOUNDARY_MS >= at.positionMs || !onIt && next != null && (at.path == next.path || at.path == nextPath) && place.song.durationMs > 0 && left <= BOUNDARY_MS) {
             return CampStep(playing = false, next = next, done = done, wakeMs = left.takeIf { place.song.durationMs > 0 })
         }
         if (!at.ended && at.path != null && at.path == leftPath && place.positionMs < BOUNDARY_MS && at.durationMs > 0 && at.durationMs - at.positionMs < BOUNDARY_MS) return CampStep(next = copy, done = done)
