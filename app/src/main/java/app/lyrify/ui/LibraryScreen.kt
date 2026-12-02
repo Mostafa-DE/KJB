@@ -313,6 +313,8 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
     }
     val songs = listed?.first.orEmpty()
     val sections = listed?.second.orEmpty()
+    // Made once per sort: a ledger write that leaves the list as it was makes no row keys again (area council u1).
+    val keys = remember(sections) { sections.map { songRowKeys(it.third) } }
     val state = rememberLazyListState()
     var sorting by rememberSaveable { mutableStateOf(false) }
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
@@ -341,9 +343,9 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
                 }
             }
         }
-        sections.forEach { (section, start, slice) ->
+        sections.forEachIndexed { at, (section, start, slice) ->
             if (section != ListSection.None) stickyHeader(key = "section $start", contentType = "section") { SectionChip(sectionWords(section)) }
-            songRows(list, slice, offset = start, tour = true)
+            songRows(list, slice, offset = start, keys = keys[at], tour = true)
         }
     }
     if (sorting) {
