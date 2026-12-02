@@ -18,7 +18,12 @@ import coil3.gif.repeatCount
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.captureToImage
+import coil3.Extras
+import coil3.compose.useExistingImageAsPlaceholder
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import coil3.request.transitionFactory
+import coil3.transition.Transition
 import coil3.request.SuccessResult
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.SemanticsMatcher
@@ -1057,8 +1062,13 @@ class CampPlayerLayoutTest {
         }
         fun words(emoji: String) = activity.getString(REACTION_WORDS[Messages.CAMP_REACTIONS.indexOf(emoji)])
         fun art(emoji: String) = asked.last { it.data == REACTION_ART[Messages.CAMP_REACTIONS.indexOf(emoji)] }
-        fun still(emoji: String) = art(emoji).decoderFactory == null
-        fun once(emoji: String) = art(emoji).let { it.decoderFactory is AnimatedImageDecoder.Factory && it.repeatCount == 0 }
+        fun still(emoji: String) = art(emoji).let { it.decoderFactory == null && it.useExistingImageAsPlaceholder }
+        // Grok's review of rp2: once is never from memory (a still copy would show) and cuts from the still frame, which
+        // shows until it is drawn, with no fade: the loader's crossfade would blend that frame into the play.
+        fun once(emoji: String) = art(emoji).let {
+            it.decoderFactory is AnimatedImageDecoder.Factory && it.repeatCount == 0 && it.memoryCachePolicy == CachePolicy.DISABLED &&
+                it.useExistingImageAsPlaceholder && it.extras[Extras.Key.transitionFactory] == Transition.Factory.NONE
+        }
         // Each AsyncImage asks Coil from its node, a frame after it is composed.
         fun tap(words: String) {
             compose.onNodeWithContentDescription(words).performClick()
@@ -1122,6 +1132,17 @@ class CampPlayerLayoutTest {
         compose.mainClock.advanceTimeBy(960)
         assertFalse("still at 960 ms", rest.sameAs(pig()))
         compose.mainClock.advanceTimeBy(1_000)
+        assertTrue(rest.sameAs(pig()))
+        // Grok's review of rp2: tapped again mid-hop, it hops from its start.
+        compose.onNodeWithContentDescription(words).performClick()
+        compose.mainClock.advanceTimeBy(320)
+        val top = pig()
+        assertFalse(rest.sameAs(top))
+        compose.mainClock.advanceTimeBy(640)
+        compose.onNodeWithContentDescription(words).performClick()
+        compose.mainClock.advanceTimeBy(320)
+        assertTrue("not from its start", top.sameAs(pig()))
+        compose.mainClock.advanceTimeBy(1_600)
         assertTrue(rest.sameAs(pig()))
         repeat(10) {
             compose.mainClock.advanceTimeBy(160)
