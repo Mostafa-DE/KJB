@@ -291,14 +291,40 @@ class CrossfadeEngineTest {
                 heard += "error"
                 slot.seek(1, 0)
                 slot.apply(Edit.Remove(0))
+                slot.seek(1, 0)
             }
 
             override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
-                heard += "start $uid, now at ${slot.index}"
+                heard += "start $uid, now on ${slot.uid}"
             }
         })
         slot.fail()
-        assertEquals(listOf("error", "start 2, now at 0"), heard)
+        // Each move names its own song, though the player is on the last one by the time either is told.
+        assertEquals(listOf("error", "start 2, now on 3", "start 3, now on 3"), heard)
+    }
+
+    @Test
+    fun `a player that fails tells the song after it as ExoPlayer's next does - round to the first with Repeat all, none after the last otherwise`() {
+        // Grok review (cx1): GaplessEngine reads player.nextMediaItemIndex, which goes round with Repeat all; Repeat one
+        // moves on as Repeat off does (Media3 navigates it so).
+        fun nextOn(repeat: Repeat, at: Int): Int {
+            val slot = FakeSlot(0, { 0L }, { 180_000L })
+            slot.load(tones(3).mapIndexed { place, song -> Projected(place + 1L, song) }, at, 0)
+            slot.setRepeat(repeat)
+            var told = Int.MIN_VALUE
+            slot.addListener(object : EngineListener {
+                override fun onError(error: PlaybackException, next: Int) {
+                    told = next
+                }
+            })
+            slot.fail()
+            return told
+        }
+        assertEquals(0, nextOn(Repeat.ALL, at = 2))
+        assertEquals(2, nextOn(Repeat.ALL, at = 1))
+        assertEquals(C.INDEX_UNSET, nextOn(Repeat.OFF, at = 2))
+        assertEquals(C.INDEX_UNSET, nextOn(Repeat.ONE, at = 2))
+        assertEquals(1, nextOn(Repeat.ONE, at = 0))
     }
 
     @Test

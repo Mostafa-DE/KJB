@@ -146,6 +146,7 @@ class CampPartTest {
                     player.seekTo(1, 0)
                     player.prepare()
                     player.removeMediaItem(0)
+                    player.seekTo(1, 0)
                     heard += "moved"
                 }
 
@@ -170,11 +171,13 @@ class CampPartTest {
             assertTrue("$heard", first >= 0)
             assertEquals(
                 "$heard",
-                listOf("error", "moved", "state ${Player.STATE_IDLE}", "song 2 at 0", "state ${Player.STATE_BUFFERING}"),
-                heard.subList(first, minOf(heard.size, first + 5)),
+                listOf("error", "moved", "state ${Player.STATE_IDLE}", "song 2 at 1", "state ${Player.STATE_BUFFERING}", "song 3 at 1"),
+                heard.subList(first, minOf(heard.size, first + 6)),
             )
         } finally {
             player.release()
+            // Nothing of Media3's left on the main thread for the tests after this one (Grok review).
+            shadowOf(Looper.getMainLooper()).idle()
         }
     }
 
