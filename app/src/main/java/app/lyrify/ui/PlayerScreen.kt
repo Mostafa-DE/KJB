@@ -95,6 +95,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -691,12 +692,13 @@ fun PlayerView(settings: Settings) {
     val close = { nav.close(FullScreen.Player) }
     var lyricsRoute by remember { mutableStateOf<PlayerRoute?>(null) }
     // The side songs show, turned at once by a tap: the settings keep it in the background, never holding the turn up on
-    // the disk. A change in them brings it back in step only once they hold the side last asked for here, so the older
-    // side of a quick turn and back never shows again (u2fix).
+    // the disk. They bring it back in step only once no turn's write is still running and they hold the side last asked
+    // for here, or the last write failed: the older side of a quick turn and back never shows again (u2fix).
     var lyricsSide by rememberSaveable { mutableStateOf(settings.playerUi.showLyrics) }
     var asked by remember { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(settings.playerUi.showLyrics) {
-        if (asked == null || asked == settings.playerUi.showLyrics) {
+    var writing by remember { mutableIntStateOf(0) }
+    LaunchedEffect(settings.playerUi.showLyrics, asked, writing) {
+        if (writing == 0 && (asked == null || asked == settings.playerUi.showLyrics)) {
             asked = null
             lyricsSide = settings.playerUi.showLyrics
         }
@@ -738,7 +740,8 @@ fun PlayerView(settings: Settings) {
     LaunchedEffect(Unit) {
         if (container != null) snapshotFlow { container.visibility.transition.run { currentState == targetState } }.first { it }
         val first = store.settings.first().playerUi
-        if (flipHintOnOpen(first, book != false)) {
+        // Already turned to the lyrics by a tap while it grew: the write may not be back yet, and the hint is not needed.
+        if (!lyricsSide && flipHintOnOpen(first, book != false)) {
             store.update { it.copy(playerUi = it.playerUi.copy(flipHintShown = true)) }
             toasts.show(Toast(resources.getString(R.string.player_flip_hint), R.drawable.ic_lyrics))
         }
@@ -779,7 +782,11 @@ fun PlayerView(settings: Settings) {
                                         lyricsSide = lyrics
                                         asked = lyrics
                                     }
-                                    scope.launch { if (!store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) }) asked = null }
+                                    writing++
+                                    scope.launch {
+                                        val written = store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) }
+                                        if (--writing == 0 && !written) asked = null
+                                    }
                                 },
                                 onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) },
                                 onPlay = connection::play,

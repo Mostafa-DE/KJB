@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import app.lyrify.Lyrify
@@ -128,6 +130,38 @@ class PlayerViewTest {
     }
 
     @Test
+    fun anOlderTurnsWriteComingBackNeverTurnsTheCoverBackWhileANewerOneIsStillBeingWritten() {
+        // The lane's review (Grok, u2fix): turned to the lyrics, back and to the lyrics again while the settings were busy,
+        // the first write coming back let the second one turn the cover back.
+        load()
+        val store = Lyrify.settings(compose.activity)
+        var settings by mutableStateOf(Settings())
+        compose.setContent { Shell { PlayerView(settings) } }
+        val holding = CountDownLatch(1)
+        val held = CountDownLatch(1)
+        val writer = thread { runBlocking { store.update { holding.countDown(); held.await(); it } } }
+        assertTrue(holding.await(10, TimeUnit.SECONDS))
+        val cover = compose.activity.getString(R.string.player_cover, TITLE)
+        val lyrics = compose.activity.getString(R.string.player_show_cover, TITLE)
+        try {
+            for (side in listOf(cover, lyrics, cover)) {
+                compose.onNodeWithContentDescription(side).performClick()
+                compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            }
+            for (written in listOf(true, false)) {
+                settings = settings.copy(playerUi = settings.playerUi.copy(showLyrics = written))
+                compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            }
+            compose.onNodeWithContentDescription(lyrics).assertExists()
+        } finally {
+            held.countDown()
+            writer.join()
+            val reset = thread { runBlocking { store.update { it.copy(playerUi = it.playerUi.copy(showLyrics = false)) } } }
+            compose.waitUntil(10_000) { !reset.isAlive }
+        }
+    }
+
+    @Test
     fun theQueuesFirstFrameMovesItsPanelAloneAndItsSongsComeInTheFrameAfter() {
         // The council (u2, P3-5): the frame the queue started to rise in also built its whole sheet (its list, its rows),
         // so the panel's first move came late.
@@ -168,6 +202,10 @@ class PlayerViewTest {
         assertEquals("a quick flick", 1, opened)
         swipe(60, 400)
         assertEquals("slow and long", 2, opened)
+        // The lane's review (Grok, u2fix): a quick swipe sideways that drifts up is not a flick up.
+        bar.performTouchInput { swipe(center, center + Offset(200.dp.toPx(), -30.dp.toPx()), durationMillis = 30) }
+        compose.waitForIdle()
+        assertEquals("quick, sideways", 2, opened)
     }
 
     @Test
