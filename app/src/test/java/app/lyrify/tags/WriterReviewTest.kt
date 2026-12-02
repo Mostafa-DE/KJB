@@ -881,16 +881,19 @@ class WriterReviewTest {
         assertTrue(backupKept(before))
     }
 
+    /**
+     * How Undo's list is broken: unreadable (a read that fails), not Undo's list at all (a parse that fails), or holding
+     * a snapshot this version can't read (the rest of the list read, its expired snapshot would be pruned).
+     */
+    private val undoBreaks = listOf<Pair<String, (File) -> Unit>>(
+        "read" to { it.setReadable(false) },
+        "parse" to { it.writeText("{ not json") },
+        "item" to { it.writeText(it.readText().replace("\"snapshots\":[", "\"snapshots\":[{\"file\":5},")) },
+    )
+
     @Test
     fun `an Undo list that can't be read keeps every backup, and nothing is pruned`() {
-        // Unreadable (a read that fails), not Undo's list at all (a parse that fails), or holding a snapshot this version
-        // can't read (the rest of the list read, its expired snapshot would be pruned).
-        val breaks = listOf<Pair<String, (File) -> Unit>>(
-            "read" to { it.setReadable(false) },
-            "parse" to { it.writeText("{ not json") },
-            "item" to { it.writeText(it.readText().replace("\"snapshots\":[", "\"snapshots\":[{\"file\":5},")) },
-        )
-        for ((how, breakIt) in breaks) {
+        for ((how, breakIt) in undoBreaks) {
             val rig = WriterRig(folder.newFolder(how))
             val song = rig.song("Paper Lantern", 41, fields)
             fun write(change: TagEdit) = (runBlocking { rig.writer.write(listOf(WriteJob(song, change)), EditKind.SONG, "Paper Lantern") } as BatchResult.Done).songs.single().outcome
@@ -925,6 +928,33 @@ class WriterReviewTest {
                 assertEquals(how, 2, rig.undo.memory().entries.size)
                 assertEquals(how, 1, rig.undo.memory().snapshots.size)
             }
+        }
+    }
+
+    @Test
+    fun `while Undo's list can't be read a write changes nothing, and leaves no intent, backup or held song`() {
+        for ((how, breakIt) in undoBreaks) {
+            val rig = WriterRig(folder.newFolder("write-$how"))
+            val song = rig.song("Paper Lantern", 41, fields)
+            val first = runBlocking { rig.writer.write(listOf(WriteJob(song, titleOnly)), EditKind.SONG, "Paper Lantern") } as BatchResult.Done
+            assertEquals(how, SongOutcome.WRITTEN, first.songs.single().outcome)
+            val written = rig.bytes(song)
+            val backups = rig.dirs.backups.listFiles()!!.map { it.name }.toSet()
+            breakIt(rig.dirs.undo)
+            // A new process, whose first look at the list finds it broken.
+            rig.restart()
+
+            val result = try {
+                runBlocking { rig.writer.write(listOf(WriteJob(song, edit)), EditKind.SONG, "Paper Lantern") }
+            } finally {
+                rig.dirs.undo.setReadable(true)
+            }
+
+            assertEquals(how, BatchResult.HistoryUnreadable, result)
+            assertArrayEquals(how, written, rig.bytes(song))
+            assertEquals(how, emptyList<WriteIntent>(), rig.journal.pending())
+            assertEquals(how, backups, rig.dirs.backups.listFiles()!!.map { it.name }.toSet())
+            assertFalse(how, rig.locks.pinned(song.path))
         }
     }
 
