@@ -278,6 +278,9 @@ class QueuePlaceTest {
         val moved = PlaybackPlace(queue.id, next.uid, 1_000, at = 300)
         assertEquals(next, playerUi(book, Repeat.OFF, moved, live.copy(uid = next.uid), null, now = 16_000)!!.item)
         assertEquals(next, playerUi(book, Repeat.OFF, moved, Transport(), null, now = 16_000)!!.item)
+        // The player still on the song before (its transport not moved on yet): the next song shows, paused, at the place saved.
+        val ahead = playerUi(book, Repeat.OFF, moved, live, null, now = 16_000)!!
+        assertEquals(listOf(next, false, 1_000L), listOf(ahead.item, ahead.playing, ahead.positionMs))
     }
 
     @Test
