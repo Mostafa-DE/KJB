@@ -264,6 +264,12 @@ class FakeSlot(
     override fun setPlayWhenReady(play: Boolean) = changing {
         calls += "play $play"
         pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
+        // Played after its own pause at a song's end, it goes on to the next song from its start, as ExoPlayer does.
+        if (play && atItemEnd && index < loaded.lastIndex) {
+            index++
+            anchor(0)
+            emit { it.onSongStarted(loaded[index], lap = false, natural = true) }
+        }
         if (play) atItemEnd = false
         if (play && playbackState == Player.STATE_IDLE && loaded.isNotEmpty()) buffer()
         anchor(positionMs)

@@ -315,7 +315,7 @@ class CampPartTest {
                 while (clock() < minOf(wake, until) && stirred == was) {
                     run(TICK_MS)
                     val heard = engine.isPlaying && engine.campGain > 0f && song >= 0
-                    if (heard && view.state?.let { abs(positionMs + lateMs - timelineIn(song, it)) > SEEK_OVER_MS } == true) heardOffMs += TICK_MS
+                    if (heard && view.state?.let { abs(positionMs - lateMs - timelineIn(song, it)) > SEEK_OVER_MS } == true) heardOffMs += TICK_MS
                 }
             }
         }
@@ -355,12 +355,12 @@ class CampPartTest {
         assertEquals(emptyList<String>(), loop.asked.filter { it != "played" })
     }
 
-    /** The member is in step in song [n] of [state]'s timeline, its music heard. */
-    private fun Loop.assertInStep(n: Int, state: Message.CampState) {
+    /** The member is in step in song [n] of [state]'s timeline, [lateMs] ahead of it ("My speaker is late"), its music heard. */
+    private fun Loop.assertInStep(n: Int, state: Message.CampState, lateMs: Long = 0) {
         assertEquals(n, song)
         assertTrue(engine.isPlaying)
         assertEquals("heard", 1f, engine.campGain)
-        assertTrue("in step: $positionMs vs ${timelineIn(n, state)}", abs(positionMs - timelineIn(n, state)) <= SEEK_OVER_MS)
+        assertTrue("in step: $positionMs vs ${timelineIn(n, state)} + $lateMs", abs(positionMs - lateMs - timelineIn(n, state)) <= SEEK_OVER_MS)
     }
 
     @Test
@@ -487,6 +487,29 @@ class CampPartTest {
         loop.slot.hold(false)
         loop.follow(host, 1_000)
         assertEquals(listOf("paused", "played", "paused", "played", "paused", "paused"), loop.asked)
+    }
+
+    @Test
+    fun `a member in step goes on to the Camp's next song gapless at its end, only played on, no load, no seek and no fade (cs1 item 16)`() = runTest {
+        for (lateMs in listOf(0L, 250L)) {
+            val loop = Loop(this)
+            val state = loop.state(positionMs = 10_000, atMs = loop.clock())
+            val view = loop.view(state)
+            loop.follow(view, 45_000, lateMs)
+            val before = loop.slot.calls.size
+            var faded = false
+            // The song's end 5 s on; then 5 s into the next.
+            repeat(1_000) {
+                loop.follow(view, 10, lateMs)
+                faded = faded || loop.engine.campGain < 1f
+            }
+            loop.assertInStep(1, state, lateMs)
+            val calls = loop.slot.calls.drop(before).filterNot { it.startsWith("apply") || it.startsWith("pauseAtEnd") }
+            assertEquals("late $lateMs: only played on", listOf("play true"), calls)
+            assertFalse("no fade", faded)
+            assertEquals(0L, loop.heardOffMs)
+            assertEquals(emptyList<String>(), loop.asked)
+        }
     }
 
     private fun song(title: String, book: Boolean = false, podcast: Boolean = false) =

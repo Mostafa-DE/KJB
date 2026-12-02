@@ -221,8 +221,9 @@ internal class CampTurns(
             // The member's own music playing on for a Camp song not here goes on as ever.
             engine.setPauseAtEndOfItems(onCamp)
             val uid = engine.loaded.getOrNull(engine.index)
+            val items = queue?.takeIf { onCamp }?.items
             val at = CampAt(
-                queue?.takeIf { onCamp }?.items?.firstOrNull { it.uid == uid }?.song?.path,
+                items?.firstOrNull { it.uid == uid }?.song?.path,
                 engine.positionMs,
                 engine.isPlaying,
                 engine.playbackState == Player.STATE_BUFFERING,
@@ -230,6 +231,8 @@ internal class CampTurns(
                 engine.suppression != Player.PLAYBACK_SUPPRESSION_REASON_NONE,
                 engine.durationMs.coerceAtLeast(0),
                 campEnded(engine.playbackState, engine.atItemEnd, engine.playWhenReady, engine.pausedFor, engine.positionMs, engine.durationMs),
+                // The song it goes on to when it plays (cs1 item 16).
+                engine.loaded.getOrNull(engine.index + 1)?.let { next -> items?.firstOrNull { it.uid == next }?.song?.path },
             )
             val step = follower.step(state, serverNow, lateMs, at, { hash -> view.copies[hash] ?: camp.files.playable(hash) }, camp.files::ready, { hash -> hash !in view.lookedUp }) { song, left ->
                 // Another filler than the one that just ended.
