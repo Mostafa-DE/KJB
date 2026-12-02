@@ -459,6 +459,8 @@ class SharedWritesTest {
             "suggestions/Suggestions.kt",
             "tags/CoversTagsStore.kt",
             "tags/TagEdits.kt",
+            // TagLib's private copy of a song, fsynced once written.
+            "tags/TagFile.kt",
             "tags/UndoStore.kt",
             "tags/lookup/MetaClient.kt",
             "tones/ToneAudio.kt",
