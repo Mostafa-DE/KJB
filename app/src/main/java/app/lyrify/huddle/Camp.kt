@@ -2714,7 +2714,11 @@ class Camp(
                         knockUntil.values.removeAll { now >= it }
                         _view.update { it.copy(knocks = it.knocks.filter { knock -> knock.friendId in knockUntil }) }
                     }
-                    beat = now - lastSent >= HEARTBEAT_MS
+                    // The host's own player's start passed with its last state still naming it: the next goes now, from where that
+                    // player plays, so its members follow its sound, not the start's estimate of it (its start's lead), till a
+                    // heartbeat 15 s on (fx4, fx2-F2).
+                    val started = v.ownQueue && v.away == null && starting?.startMs?.let { at -> serverNow()?.let { it >= at } } == true
+                    beat = now - lastSent >= HEARTBEAT_MS || started
                     // A handed-over host's player, following its timeline, is held paused for everyone without a Pause of its own.
                     val still = player == null || playerPaused || pausedAll && v.away == null
                     emptySince = if (joined.isEmpty() && still) emptySince ?: boot else null
