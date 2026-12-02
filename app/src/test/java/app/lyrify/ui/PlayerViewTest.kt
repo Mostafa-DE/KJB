@@ -220,6 +220,9 @@ class PlayerViewTest {
         bar.performTouchInput { swipe(center, center + Offset(200.dp.toPx(), -30.dp.toPx()), durationMillis = 30) }
         compose.waitForIdle()
         assertEquals("quick, sideways", 2, opened)
+        // Council u2, round 2 (Grok): the touch slop counts, so a slow drag opens at 36 dp, not at about 44.
+        swipe(40, 400)
+        assertEquals("slow, just past the distance", 3, opened)
     }
 
     @Test

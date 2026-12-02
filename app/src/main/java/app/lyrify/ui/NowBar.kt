@@ -49,7 +49,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalContext
@@ -382,18 +381,16 @@ private fun BarRow(
                             val down = awaitFirstDown(requireUnconsumed = false)
                             // Tracked from the finger's landing: a flick crosses the touch slop in one or two moves.
                             val velocity = VelocityTracker().apply { addPointerInputChange(down) }
-                            var dragged = 0f
-                            val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, over ->
-                                change.consume()
-                                dragged = over
-                            } ?: return@awaitEachGesture
+                            val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() } ?: return@awaitEachGesture
                             velocity.addPointerInputChange(drag)
+                            // The finger's whole way up from where it landed, the touch slop too (council u2, round 2).
+                            var travel = drag.position.y - down.position.y
                             val lifted = verticalDrag(drag.id) { change ->
-                                dragged += change.positionChange().y
+                                travel = change.position.y - down.position.y
                                 velocity.addPointerInputChange(change)
                                 change.consume()
                             }
-                            if (lifted && (dragged < -swipe || velocity.calculateVelocity().y < -fling)) onOpen()
+                            if (lifted && (travel < -swipe || velocity.calculateVelocity().y < -fling)) onOpen()
                         }
                     }
                     .padding(end = 8.dp),
