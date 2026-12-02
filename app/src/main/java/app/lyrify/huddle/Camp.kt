@@ -1127,12 +1127,14 @@ class Camp(
 
     /**
      * How long this phone's player takes from a move to its sound ([prepares]: a put-on or seek made ready, then played),
-     * and how long the host's states take to come to this member, the server's clock from the host's stamp to here, the
-     * slowest at once and a part of the way back ([seekLead]) after each quicker one; null before one (ss1).
+     * and how long the host's states took to come to this member, the server's clock from the host's stamp to here, each
+     * with when (ms) it came: [deliveryMs] is the slowest of the last HERE period's, of the last [DELIVERIES] at least
+     * (ruling 12: on a jittery link one state comes far slower than a smoothed time says); null before one (ss1).
      */
     @Volatile
     private var preparesMs = 2 * SEEK_LEAD_MS
-    private var deliveryMs: Long? = null
+    private val deliveries = ArrayDeque<Pair<Long, Long>>()
+    private val deliveryMs: Long? get() = deliveries.maxOfOrNull { it.second }
 
     /**
      * A host's move under way (ss1): the state that last named it, its song and its place at its start
@@ -1884,19 +1886,21 @@ class Camp(
                 return
             }
             lastHeard = nowMs()
-            // Its time to come (ss1), the server's clock from the host's stamp as it went to now: a slower one counts at once,
-            // a quicker one moves it a part of the way. Only from a state that names no start, whose time is only its own;
+            // Its time to come (ss1), the server's clock from the host's stamp as it went to now, kept with the others of the
+            // last HERE period ([deliveries], ruling 12). Only from a state that names no start, whose time is only its own;
             // one slower than [STALL_MS] (a mailbox let go after a doze) is no network's and counts for nothing. A move that
             // came with less time left than this phone takes to play it, after its start too (in2-2): the lead this member
             // told was short, and the host hears at once of the time it took, once for that start (Grok review: every state
             // till then names it).
             val serverNow = serverNow()
             val took = serverNow?.let { it - state.serverMs }?.takeIf { it in 0..STALL_MS }
-            if (took != null && state.startMs == null) deliveryMs = deliveryMs?.takeIf { it > took }?.let { seekLead(it, took, STALL_MS) } ?: took
-            if (took != null && serverNow != null && state.playing && state.startMs?.let { it - serverNow < preparesMs && it != (real ?: v.state)?.startMs } == true && took > (deliveryMs ?: 0)) {
-                deliveryMs = took
-                if (v.phase == CampPhase.LISTENING && friend.level >= Messages.LYRICS_LEVEL) lateHere = told(v, toldGetting)
+            val late = took != null && serverNow != null && state.playing && state.startMs?.let { it - serverNow < preparesMs && it != (real ?: v.state)?.startMs } == true && took > (deliveryMs ?: 0)
+            if (took != null && (state.startMs == null || late)) {
+                deliveries += lastHeard to took
+                val period = maxOf(HERE_MS, (v.state?.members?.size ?: 1) * HERE_EACH_MS)
+                while (deliveries.size > DELIVERIES && lastHeard - deliveries.first().first > period) deliveries.removeFirst()
             }
+            if (late && v.phase == CampPhase.LISTENING && friend.level >= Messages.LYRICS_LEVEL) lateHere = told(v, toldGetting)
             if ((real ?: v.state)?.playing == false && state.playing) resample()
             val phase = if (v.phase == CampPhase.JOINING && clock.settled) CampPhase.LISTENING else v.phase
             // Kept without its reactions: they float once, and a member who comes to host never sends them on.
@@ -2779,7 +2783,7 @@ class Camp(
         toldAt = Long.MIN_VALUE / 2
         toldGetting = null
         rejoinedAt = Long.MIN_VALUE / 2
-        deliveryMs = null
+        deliveries.clear()
         starting = null
         startFor = null
         looked.clear()
@@ -2856,6 +2860,9 @@ class Camp(
         private const val HERE_GAP_MS: Long = 10_000
         private const val HERE_EACH_MS: Long = 10_000
         private const val QUIET_HERES = 3
+
+        /** A member's lead counts at least its states' last this many times to come (ruling 12), however old. */
+        private const val DELIVERIES = 5
 
         /** A host's Camp with no one else in it, its player paused or stopped this long, ends (cp1). */
         const val EMPTY_PAUSED_MS: Long = 15 * 60_000

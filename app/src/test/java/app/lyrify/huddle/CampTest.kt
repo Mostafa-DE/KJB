@@ -4157,6 +4157,30 @@ class CampTest {
     }
 
     @Test
+    fun `a member's lead is the slowest time to come of its states over its last HERE period, its last 5 at least, and its own time to play (ruling 12)`() = runTest {
+        // fx1's sim data (in2-2): on a jittery link one state can come 400 ms slower than a smoothed lead says, after it.
+        val net = camped(v43 = setOf("wren", "kit", "auk"))
+        val host = net["wren"]
+        host.link.slowMs = 300
+        wait(31_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+        // One state takes 900 ms, the ones after it 300 again: the next HERE says 900.
+        host.link.slowMs = 900
+        host.camp.changed(player = false)
+        wait(Camp.COALESCE_MS + 900)
+        host.link.slowMs = 300
+        val told = net.heres("kit").size
+        while (net.heres("kit").size == told) wait(1_000)
+        assertEquals(900L + 240, net.heres("kit").last().leadMs)
+        // A HERE on, one of its last 5, it still counts; past its period and with 5 states after it (a heartbeat each 15 s),
+        // it counts no more.
+        while (net.heres("kit").size < told + 2) wait(1_000)
+        assertEquals(900L + 240, net.heres("kit").last().leadMs)
+        while (net.heres("kit").size < told + 4) wait(1_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+    }
+
+    @Test
     fun `a move that comes before its start but with less time left than the member's own to play it is late too, and told to the host at once (in2-2)`() = runTest {
         // in2's simulation (in2-2): a Next came 111 ms before its start, too late for the member's player, and only a move
         // past its start was told, so the host's next move was as short.
