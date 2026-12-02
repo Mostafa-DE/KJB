@@ -19,6 +19,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.click
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.HuddleStorage
 import org.junit.After
 import org.robolectric.Shadows.shadowOf
 import androidx.compose.foundation.layout.Box
@@ -1130,6 +1132,38 @@ class CampPlayerLayoutTest {
             compose.onNodeWithContentDescription(activity.getString(REACTION_WORDS[Messages.CAMP_REACTIONS.indexOf("🎸")])).assertExists()
         } finally {
             sent(emptyMap())
+        }
+    }
+
+    @Test
+    fun aPickerOpenWhenTheCampStopsTakingReactionsClosesAndTalkBackHasTheDetailsBack() {
+        // Grok's review of rp1, round 2: a member whose host left their friends, or went back to a KJB that sends no
+        // reactions on, lost the react button with the picker still open; it drew nothing, but TalkBack still passed over
+        // the details under it, and it showed open again when the host came back.
+        val activity = compose.activity
+        val storage = Huddle::class.java.getDeclaredField("storage").apply { isAccessible = true }.get(HuddleGraph.huddle(activity)) as HuddleStorage
+        val before = runBlocking { storage.state.first() }
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.LYRICS_LEVEL)
+        fun friends(vararg friends: Friend) {
+            runBlocking { assertTrue(storage.change { it.copy(friends = friends.toList()) }) }
+            compose.waitForIdle()
+        }
+        try {
+            friends(kit)
+            player()
+            camp(member)
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
+            compose.onNodeWithTag(CAMP_PICKER_TAG).assertExists()
+            compose.onNodeWithText(TITLE).assertDoesNotExist()
+            friends(kit.copy(level = Messages.LYRICS_LEVEL - 1))
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_close)).assertDoesNotExist()
+            compose.onNodeWithTag(CAMP_PICKER_TAG).assertDoesNotExist()
+            compose.onNodeWithText(TITLE).assertExists()
+            friends(kit)
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).assertExists()
+            compose.onNodeWithTag(CAMP_PICKER_TAG).assertDoesNotExist()
+        } finally {
+            runBlocking { storage.change { before } }
         }
     }
 
