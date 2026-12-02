@@ -525,6 +525,13 @@ class CampFollower(private val ticks: () -> Long) {
                 val past = aim - place.song.durationMs
                 if (past < 0) return CampStep(playing = false, next = next, done = done, wakeMs = -past)
                 if (past <= SPEED_FROM_MS) return CampStep(next = next, done = done)
+                // Woken later, the place still in this song as "My speaker is late" carries the aim past its end: the next
+                // song put on now at its place, never a silent wait till the place gets there (Grok review, fx2).
+                val kind = if (next.path.startsWith(ARRIVING)) CampSeek.ARRIVING else CampSeek.PUT_ON
+                sought(kind)
+                putOn = state.next[place.index].hash
+                putOnAt = now
+                return CampStep(play = next, seekTo = past + leadMs(kind), next = state.next.getOrNull(place.index + 1)?.let { copyOf(it.hash) }, done = done)
             }
             // The Camp's song queued next to itself, the same file (in2-1): the player at the end of the one before is on it too.
             if (at.nextPath == copy.path && aim <= SPEED_FROM_MS) return CampStep(next = copy, done = done)

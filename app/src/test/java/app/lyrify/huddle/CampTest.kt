@@ -946,6 +946,10 @@ class CampTest {
         assertEquals(CampStep(next = bellCopy), step(180, lateMs = 120))
         assertEquals(CampStep(next = bellCopy), step(340))
         assertEquals(CampStep(next = bellCopy), step(220, lateMs = 120))
+        // Grok review (fx2): woken 70 ms past the lantern's end with the speaker 120 ms late, the place still in the lantern,
+        // it waited silent till the place got there, then put the bell on: put on now at its place instead.
+        val lateSpeaker = CampFollower { 0 }
+        assertEquals(CampStep(play = bellCopy, seekTo = 70 + lateSpeaker.leadMs(CampSeek.PUT_ON)), step(250, lateMs = 120, follower = lateSpeaker))
         // Council round 3 (Opus P2-3): woken 200 ms past the bell's start it played on from the start, 200 ms behind; over 50
         // ms it is put on at the live place, silent as it waits there anyway.
         val behind = CampFollower { 0 }
