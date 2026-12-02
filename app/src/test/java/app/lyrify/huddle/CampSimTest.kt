@@ -406,7 +406,10 @@ class CampSimTest {
                 })
                 scope.backgroundScope.launch {
                     core.book.map { book -> book.current?.let { queue -> queue.id to queue.items.drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1).map { it.song.path } } }
-                        .distinctUntilChanged().drop(1).collect { hostMoved() }
+                        .distinctUntilChanged().drop(1).collect {
+                            hostMoved()
+                            stirred.value++
+                        }
                 }
                 val side = object : CampSide {
                     override suspend fun played() = camp.played()
@@ -536,7 +539,7 @@ class CampSimTest {
                 }
                 val queue = core.book.value.current ?: return null
                 // The host's own move waiting for its start (ss1): its song and its place then, as the Camp starts it.
-                val waiting = turns?.hostMove
+                val waiting = turns?.waitingIn(queue)
                 val at = waiting?.let { pending -> queue.items.indexOfFirst { it.uid == pending.uid }.takeIf { it >= 0 } } ?: queue.index
                 val item = queue.items.getOrNull(at) ?: return null
                 val tune = CampPart.campMusic(queue, library, item.uid)?.let { tuneAt(it.path) }?.takeIf { it.hash !in unreadable } ?: return null
@@ -1511,6 +1514,22 @@ class CampSimTest {
         sim.story(tap - 500, tap + 4_000, "the tapped song removed during the wait")
         assertTrue("no phone plays the song after the one playing", !sim.anyPlayed("h-bell", tap, tap + 10_000))
         sim.assertInStepOn("h-tin", tap)
+    }
+
+    @Test
+    fun `a host's tapped song removed during the wait starts the song after it on every phone together, at full volume (fx6, fx5's finding)`() = runTest(timeout = 60.seconds) {
+        // fx5's finding (council round 4): a member whose held move changed song at the same start came in at the host's place
+        // but up from silence over its first ~120 ms, 180 to 220 ms after the host.
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune, tinTune), startMs = 30_000)
+        val wren = sim["wren"]
+        sim.run(3_000)
+        val tap = sim.now
+        wren.userPick(2)
+        sim.run(300)
+        wren.takeOut(2)
+        sim.run(10_000)
+        sim.story(tap - 500, tap + 4_000, "the tapped song removed during the wait, the song after it together")
+        sim.assertTogether("h-tin", tap)
     }
 
     @Test

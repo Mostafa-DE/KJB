@@ -1527,6 +1527,23 @@ class CampPartTest {
     }
 
     @Test
+    fun `a read of the host's player right after its waiting move's song left the queue names the song after it with the move's number, before any turn (fx5's finding, fx6)`() = runTest {
+        // fx5's finding: till the next turn put the song after it in its place, a read named the song playing with no start,
+        // and the members went back to it.
+        val loop = Loop(this)
+        val host = loop.hosting()
+        loop.startOf = { Loop.SERVER + loop.clock() + 1_500 }
+        loop.engine.seek(loop.engine.index + 1, 0)
+        loop.follow(host, 300)
+        val move = loop.turns.hostMove!!
+        val queue = loop.core.book.value.current!!
+        loop.core.change { it.removeUids(queue.id, setOf(queue.items[1].uid)) }
+        assertEquals("no turn yet", move, loop.turns.hostMove)
+        assertEquals(HostMove(move.number, queue.items[2].uid, 0), loop.turns.waitingIn(loop.core.book.value.current))
+        assertEquals("the queue as the move left it", move, loop.turns.waitingIn(queue))
+    }
+
+    @Test
     fun `a host's own move whose song leaves its queue goes to the song after that one, never the one after the song playing (council round 4, Grok)`() = runTest {
         // Grok round 4: the move went to the engine's song after the one playing, so a tap two songs on whose song was taken
         // out moved the Camp back to the song right after the old one.

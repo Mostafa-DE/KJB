@@ -452,6 +452,17 @@ class CampTurns(
             if (takes) hostMove = HostMove(number(), uid, positionMs)
         }
 
+    /**
+     * The host's own move waiting as [queue] has it now: its song taken out of the queue meanwhile, the song that was after
+     * it, still there, from its start at the same start, or none ([turn] puts it in its place; Opus P3-5, Grok round 4). A
+     * read of the host's player in between names it too, never the song playing with no start (fx5's finding, fx6).
+     */
+    fun waitingIn(queue: Queue?): HostMove? = hostMove?.let { move ->
+        if (queue?.items?.any { it.uid == move.uid } != false) return move
+        val left = queue.items.mapTo(HashSet()) { it.uid }
+        queueSeen.indexOf(move.uid).takeIf { it >= 0 }?.let { at -> queueSeen.drop(at + 1).firstOrNull { it in left } }?.let { next -> HostMove(move.number, next, 0) }
+    }
+
     /** The host's own move waiting, let go to be made now as it is (the Camp over, the player stopping). */
     fun letGo(): HostMove? = hostMove.also { hostMove = null }
 
@@ -514,9 +525,8 @@ class CampTurns(
             // place, from its start at the same start, as a Next would (Grok round 4: never the one after the song playing);
             // none after it, the move is let go, and the song playing comes back up from its fade.
             var letGo = false
-            hostMove?.takeIf { move -> now.queue?.items?.none { it.uid == move.uid } == true }?.let { move ->
-                val left = now.queue?.items.orEmpty().mapTo(HashSet()) { it.uid }
-                hostMove = queueSeen.indexOf(move.uid).takeIf { it >= 0 }?.let { at -> queueSeen.drop(at + 1).firstOrNull { it in left } }?.let { next -> HostMove(move.number, next, 0) }
+            hostMove?.takeIf { move -> now.queue?.items?.none { it.uid == move.uid } == true }?.let {
+                hostMove = waitingIn(now.queue)
                 letGo = hostMove == null
             }
             queueSeen = now.queue?.items?.map { it.uid }.orEmpty()
@@ -913,10 +923,14 @@ class CampPart : ServicePart, CampPlayer {
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = follower.rerouted()
         }
         audio.registerAudioDeviceCallback(devices, Handler(Looper.getMainLooper()))
-        // The host's queue changed after the song playing: the Camp's next songs.
+        // The host's queue changed after the song playing: the Camp's next songs; and the follower steps at once, so a move
+        // waiting whose song left goes to the one after it now, its read not held back till the next step (fx5's finding, fx6).
         scope.launch {
             core.book.map { book -> book.current?.let { queue -> queue.id to queue.items.drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1).map { it.song.path } } }
-                .distinctUntilChanged().drop(1).collect { hostMoved() }
+                .distinctUntilChanged().drop(1).collect {
+                    hostMoved()
+                    stirred.value++
+                }
         }
         // The live Camp's id: only its own queue keeps the Camp's order (Shuffle, Keep this mood).
         scope.launch { camp.view.map { view -> view.campId?.takeIf { view.phase in LIVE } }.distinctUntilChanged().collect { _liveCamp.value = it } }
@@ -1023,7 +1037,7 @@ class CampPart : ServicePart, CampPlayer {
             val queue = core.book.value.current ?: return@withContext null
             // The host's own move waiting for its start (ss1): its song and its place then, as the Camp starts it. Playing,
             // the place its speaker sounds now, "My speaker is late" behind the player's (council round 4, Opus P2).
-            val waiting = turns?.hostMove
+            val waiting = turns?.waitingIn(queue)
             val at = waiting?.let { pending -> queue.items.indexOfFirst { it.uid == pending.uid }.takeIf { it >= 0 } } ?: queue.index
             val item = queue.items.getOrNull(at) ?: return@withContext null
             val song = campMusic(queue, lib, item.uid) ?: return@withContext null
