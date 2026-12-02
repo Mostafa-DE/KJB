@@ -711,7 +711,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a member in step goes on to the Camp's next song gapless at its end, only played on, no load, no seek and no fade (cs1 item 16)`() = runTest {
+    fun `a member in step runs on into the Camp's next song gapless at its end, no pause there, no Play, no load, no seek and no fade (cs1 item 16, fx2 item 4)`() = runTest {
         for (lateMs in listOf(0L, 250L)) {
             val loop = Loop(this)
             val state = loop.state(positionMs = 10_000, atMs = loop.clock())
@@ -726,7 +726,8 @@ class CampPartTest {
             }
             loop.assertInStep(1, state, lateMs)
             val calls = loop.slot.calls.drop(before).filterNot { it.startsWith("apply") || it.startsWith("pauseAtEnd") }
-            assertEquals("late $lateMs: only played on", listOf("play true"), calls)
+            // Council round 3 (Opus P2-7): it paused at the end and was played again, the player's start a gap each time.
+            assertEquals("late $lateMs: it only runs on", emptyList<String>(), calls)
             assertFalse("no fade", faded)
             assertEquals(0L, loop.heardOffMs)
             assertEquals(emptyList<String>(), loop.asked)

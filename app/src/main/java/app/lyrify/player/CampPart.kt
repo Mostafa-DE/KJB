@@ -343,6 +343,13 @@ class CampTurns(
     private var wasOnCamp = false
 
     /**
+     * The song (uid) the player runs on from into the Camp's next, in step near its end ([CampStep.runsOn]): no pause at its
+     * end from then till it moved or went on, so a step as the timeline crosses, a moment either side, never sets the pause
+     * again while ExoPlayer reads the next song (a flush: a gap). Council round 3, fx2 item 4.
+     */
+    private var runsOnFrom: Long? = null
+
+    /**
      * The follower drove the player at the last turn; and [hushed], the player waits paused where its Play brings it back
      * into the timeline (the user's own Pause, another app's sound): the Camp's gain stays down from then till the follower
      * placed it ([CampFollower.placing]), so that Play is never heard at the old place (cs1 item 14).
@@ -423,6 +430,7 @@ class CampTurns(
             // while its Rejoin is on its way.
             hushed = onCamp && if (wants) hushed && view.away == StepOut.PAUSED else ownPause || heldByPhone || view.away == StepOut.PAUSED
             held = false
+            runsOnFrom = null
             wasOnCamp = onCamp
             // A host's own song plays into its next by itself, but not past a move waiting for its start (ss1).
             val pauseAtEnd = hostMove != null
@@ -507,12 +515,14 @@ class CampTurns(
         // Held for a start the player still reads as playing: no pause of the Camp's to tell apart from the user's.
         held = !step.playing && !step.held
         wasOnCamp = step.play != null || onCamp
+        runsOnFrom = if (step.play != null || step.seekTo != null || !step.playing) null else if (step.runsOn) now.uid else runsOnFrom
         return CampMoves(
             wakeMs = step.wakeMs?.let { minOf(CampFollower.STEP_MS, it) } ?: CampFollower.STEP_MS,
             calls = calls,
-            // No song of the Camp's queue starts by itself while the Camp drives the player: the follower puts each one on.
-            // The member's own music playing on for a Camp song not here goes on as ever.
-            pauseAtEnd = onCamp,
+            // No song of the Camp's queue starts by itself while the Camp drives the player: the follower puts each one on,
+            // but for the Camp's next song in step, which it runs on into (council round 3, fx2 item 4). The member's own
+            // music playing on for a Camp song not here goes on as ever.
+            pauseAtEnd = onCamp && (runsOnFrom == null || runsOnFrom != now.uid),
             // The Camp's speed before any move: a song started inside the queue's change is the Camp's, never resumed at a
             // place of its own ([ExtrasDriver]), back from a step-out too.
             speed = Speed(step.speed),

@@ -940,6 +940,41 @@ class CampTest {
     }
 
     @Test
+    fun `in step near its song's end with the Camp's next queued after it the player runs on into it with no pause, out of step it pauses there, and gone on a moment ahead it plays on (fx2 item 4)`() {
+        // Council round 3 (Opus P2-7): every natural song change on a member was a pause at the end and a Play after it, a gap
+        // of the player's start each time.
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy, "h-ferry" to SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))
+        var now = 0L
+        fun settled() = CampFollower { now * 1_000_000 }.also {
+            now = 0
+            it.step(state(positionMs = 100_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+            now = 100
+            it.ready()
+            now = 5_000
+        }
+        // The lantern is 201 s long, the timeline at 200 s, the bell queued next in the player's queue.
+        fun step(follower: CampFollower, positionMs: Long, nextPath: String? = bellCopy.path) =
+            follower.step(state(positionMs = 200_000, serverMs = SERVER + 5_000), SERVER + 5_000, 0, at(lanternCopy.path, positionMs, durationMs = 201_000, nextPath = nextPath), copies::get) { _, _ -> null }
+        assertTrue("in step", step(settled(), 200_020).runsOn)
+        assertFalse("out of step: it pauses at its end", step(settled(), 200_120).runsOn)
+        assertFalse("another song queued next", step(settled(), 200_020, fillerSong.path).runsOn)
+        val early = settled()
+        assertFalse("mid-song", early.step(state(positionMs = 100_000, serverMs = SERVER + 5_000), SERVER + 5_000, 0, at(lanternCopy.path, 100_020, durationMs = 201_000, nextPath = bellCopy.path), copies::get) { _, _ -> null }.runsOn)
+        // Run on into the bell 30 ms ahead of the timeline, still 10 ms in the lantern: it plays on, the ferry queued after it.
+        assertEquals(CampStep(next = copies["h-ferry"]), CampFollower { 0 }.step(state(positionMs = 200_990), SERVER, 0, at(bellCopy.path, 20, durationMs = 187_500), copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `the Camp's song queued next to itself, the player at the end of the one before goes on into it with no load once the timeline is there (fx2 item 4, finding in2-1)`() {
+        // The same file twice in a row: the player at the first one's end is on the Camp's song by its path too, so cs1 item
+        // 16's play-on was skipped and the song put on again with a load's lead, landing ahead.
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        val twice = state(positionMs = 200_990, next = listOf(CampSong(lantern, "h-lantern"), CampSong(bell, "h-bell")))
+        val ended = at(lanternCopy.path, 201_000, playing = false, durationMs = 201_000, ended = true, nextPath = lanternCopy.path)
+        assertEquals(CampStep(next = lanternCopy), CampFollower { 0 }.step(twice, SERVER + 30, 0, ended, copies::get) { _, _ -> null })
+    }
+
+    @Test
     fun `a song queued next to itself plays to its end, its last second and a half not cut for the next one (cs1 item 13)`() {
         // Council round 2: the wait for the next song took the player still on the song for the next one, the same file.
         val copies = mapOf("h-lantern" to lanternCopy)

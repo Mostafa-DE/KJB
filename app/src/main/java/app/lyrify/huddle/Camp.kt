@@ -224,7 +224,9 @@ data class CampAt(val path: String?, val positionMs: Long, val playing: Boolean,
  * [play] comes in over the music that played on for it ([campCrossfadeMs]); [wakeMs], the next step this soon at the latest
  * (the timeline at its next song, or a start ahead's time, ss1). For a start ahead (ss1): [fadeOutMs], the Camp's gain
  * fades to silence over that, the music playing on; [held], the player waits for its start silent, paused under a face
- * that still reads playing (no "Paused" for the second it waits), its gain down till it plays.
+ * that still reads playing (no "Paused" for the second it waits), its gain down till it plays. [runsOn]: in step near its
+ * song's end with the Camp's next song queued after it, the player runs on into it by itself, gapless, no pause at its end
+ * (council round 3, fx2 item 4).
  */
 data class CampStep(
     val play: SongRef? = null,
@@ -239,6 +241,7 @@ data class CampStep(
     val wakeMs: Long? = null,
     val fadeOutMs: Long? = null,
     val held: Boolean = false,
+    val runsOn: Boolean = false,
 )
 
 /**
@@ -521,11 +524,12 @@ class CampFollower(private val ticks: () -> Long) {
                 if (past < 0) return CampStep(playing = false, next = next, done = done, wakeMs = -past)
                 if (past <= SPEED_FROM_MS) return CampStep(next = next, done = done)
             }
-            if (!onIt && at.nextPath == copy.path && aim <= SPEED_FROM_MS) return CampStep(next = copy, done = done)
+            // The Camp's song queued next to itself, the same file (in2-1): the player at the end of the one before is on it too.
+            if (at.nextPath == copy.path && aim <= SPEED_FROM_MS) return CampStep(next = copy, done = done)
         }
-        // Gone on that way with the aim past the song's end while the place is still in it ("My speaker is late"): the next
-        // song plays on, the one after it queued.
-        if (!onIt && next != null && (at.path == next.path || at.path == nextPath) && place.song.durationMs > 0 && aim >= place.song.durationMs) {
+        // Gone on that way with the aim past the song's end while the place is still in it ("My speaker is late"), or by
+        // itself in step a moment ahead of the timeline ([CampStep.runsOn]): the next song plays on, the one after it queued.
+        if (!onIt && next != null && (at.path == next.path || at.path == nextPath) && place.song.durationMs > 0 && (aim >= place.song.durationMs || at.playing && at.positionMs - (aim - place.song.durationMs) <= SPEED_FROM_MS)) {
             return CampStep(next = state.next.getOrNull(place.index + 1)?.let { copyOf(it.hash) }, done = done)
         }
         if (onIt && at.ended && aim + BOUNDARY_MS >= at.positionMs || !onIt && next != null && (at.path == next.path || at.path == nextPath) && place.song.durationMs > 0 && left <= BOUNDARY_MS) {
@@ -555,6 +559,8 @@ class CampFollower(private val ticks: () -> Long) {
         }
         val kind = if (arriving) CampSeek.ARRIVING else CampSeek.IN_SONG
         val d = at.positionMs - aim
+        // In step near its song's end, the Camp's next song queued after it: the player runs on into it, gapless.
+        val runsOn = abs(d) < SPEED_FROM_MS && next != null && at.nextPath == next.path && left <= BOUNDARY_MS
         // Back in the Camp: placed at once, as a dip (silent already when CampPart kept the music down for it).
         if (placeNow && !at.buffering) {
             placeNow = false
@@ -567,7 +573,7 @@ class CampFollower(private val ticks: () -> Long) {
             }
         }
         // Settled from when the player played after the last move, 1 s, then 2, 4, 8 s after each seek that missed.
-        if (at.buffering || now - maxOf(seekAt, playedAt) < SETTLE_MS shl misses || now - reroutedAt < ROUTE_SETTLE_MS) return CampStep(speed = at.speed, next = next, done = done)
+        if (at.buffering || now - maxOf(seekAt, playedAt) < SETTLE_MS shl misses || now - reroutedAt < ROUTE_SETTLE_MS) return CampStep(speed = at.speed, next = next, done = done, runsOn = runsOn)
         val off = abs(d) > SEEK_OVER_MS
         if (checking) {
             checking = false
@@ -584,7 +590,7 @@ class CampFollower(private val ticks: () -> Long) {
         if (drift.seekTo != null && misses >= MISSES_MAX) return CampStep(speed = if (d > 0) 1f - FAST_STEP else 1f + FAST_STEP, next = next, done = done)
         if (drift.seekTo == null) {
             slipAt = null
-            return CampStep(speed = drift.speed, next = next, done = done)
+            return CampStep(speed = drift.speed, next = next, done = done, runsOn = runsOn)
         }
         // Over [SEEK_OVER_MS] off: a seek only once a step [STEP_MS] on, from a fresh read, still finds it so; a passing slip
         // (another app opening, an underrun) is gone by then, and meanwhile the player catches up by speed.
