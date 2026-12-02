@@ -474,8 +474,9 @@ class CrossfadeEngine(
     }
 
     /**
-     * A live Camp's follower waits at a song's end for the timeline (player/CampPart.kt; cs1 item 19): a Play now would
-     * start the next song before the timeline gets there, so it waits too; a Pause now is the user's own ([takeWaitPause]).
+     * A live Camp's follower waits at a song's end for the timeline (player/CampPart.kt; cs1 item 19): while the player is
+     * still there ([atItemEnd]), a Play would start the next song before the timeline gets there, so it waits too, and a
+     * Pause is the user's own ([takeWaitPause]). Once anything moved it (a song of the user's own picked), Play plays.
      */
     var campWaits: Boolean = false
 
@@ -658,7 +659,7 @@ class CrossfadeEngine(
     }
 
     override fun setPlayWhenReady(play: Boolean) {
-        if (campWaits) {
+        if (campWaits && atItemEnd) {
             if (!play) waitPaused = true
             return
         }

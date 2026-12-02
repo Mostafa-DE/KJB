@@ -540,6 +540,20 @@ class CampPartTest {
     }
 
     @Test
+    fun `a song of the member's own picked while it waits at a song's end plays at once, its Play not held for the Camp (cs1 item 19)`() = runTest {
+        val loop = Loop(this, decoded = mapOf(0 to 57_000))
+        val state = loop.state(positionMs = 10_000)
+        loop.follow(loop.view(state), 47_500)
+        assertFalse(loop.engine.playWhenReady)
+        // Play just for me: another queue, then its Play, before the loop's next turn.
+        loop.core.switch { it.play(loop.songs.map { song -> song.ref }, 3, PLAYLIST, loop.clock()) }
+        loop.engine.setPlayWhenReady(true)
+        loop.run(200)
+        assertTrue(loop.engine.isPlaying)
+        assertEquals(3, loop.song)
+    }
+
+    @Test
     fun `a Pause while the member waits at a song's end is the user's own, and the next song never plays for them (cs1 item 19)`() = runTest {
         val loop = Loop(this, decoded = mapOf(0 to 57_000))
         val state = loop.state(positionMs = 10_000)
