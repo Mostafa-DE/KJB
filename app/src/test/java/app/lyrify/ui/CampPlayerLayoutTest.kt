@@ -1557,7 +1557,7 @@ class CampPlayerLayoutTest {
             core.ready.value
         }
         compose.runOnUiThread { core.change { QueueBook().play(songs, 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book } }
-        compose.setContent { Shell(fontScale) { key(fontScale) { PlayerView() } } }
+        compose.setContent { Shell(fontScale) { key(fontScale) { PlayerView(Settings()) } } }
         compose.waitForIdle()
     }
 

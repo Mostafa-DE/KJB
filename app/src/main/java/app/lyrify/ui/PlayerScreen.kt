@@ -655,21 +655,23 @@ private fun rememberClockState(running: Boolean, everyMs: Long = 250): State<Lon
 
 // The player
 
-/** The player, over everything; it closes itself when nothing is loaded, once the queues are read. */
+/**
+ * The player, over everything; it closes itself when nothing is loaded, once the queues are read. The shell's [settings],
+ * already read: its first frame is the player, never a blank page while they are read again (u2fix).
+ */
 @Composable
-fun PlayerView() {
+fun PlayerView(settings: Settings) {
     val nav = LocalNavigator.current
     val context = LocalContext.current
     val connection = remember(context) { PlayerGraph.connection(context) }
     val store = remember(context) { Lyrify.settings(context) }
-    val settings = store.settings.collectAsStateWithLifecycle(initialValue = null).value
     val ui = connection.ui.collectAsStateWithLifecycle().value
     // On a cold start the queues are read after the player opens: it waits for them, and closes only if nothing loads.
     LaunchedEffect(connection) {
         connection.awaitNothingLoaded()
         nav.close(FullScreen.Player)
     }
-    if (ui == null || settings == null) {
+    if (ui == null) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
         return
     }

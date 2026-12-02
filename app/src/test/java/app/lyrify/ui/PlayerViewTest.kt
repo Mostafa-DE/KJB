@@ -10,6 +10,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
@@ -17,6 +20,7 @@ import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
 import coil3.annotation.ExperimentalCoilApi
 import coil3.compose.AsyncImagePainter
 import coil3.compose.AsyncImagePreviewHandler
@@ -56,6 +60,17 @@ class PlayerViewTest {
     @Test
     fun fromAndroid12TheBackdropsAreTheCoverBlurred() {
         assertEquals(listOf(1, 1), backdropsAsked())
+    }
+
+    @Test
+    fun theFirstFrameOfAnOpenIsThePlayerItselfNeverAnEmptyPageWhileTheSettingsAreRead() {
+        // The council (u2, P3-6): the settings were read again as it opened, so its first frame was a blank page and the
+        // whole player was composed in the second frame of the card growing out of the Now bar.
+        load()
+        compose.mainClock.autoAdvance = false
+        compose.setContent { Shell { PlayerView(Settings()) } }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_play)).assertExists()
+        compose.onNodeWithText(TITLE).assertExists()
     }
 
     /**
