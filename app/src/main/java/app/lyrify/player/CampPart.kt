@@ -234,7 +234,7 @@ fun campRejoinMs(follower: CampFollower, ahead: Int, positionMs: Long, lateMs: L
  * names it to the Camp (council round 5, Fable P1).
  */
 fun campRejoinAt(queue: Queue, ahead: Int, hash: String, hashOf: (QueueItem) -> String?): Int? =
-    (queue.index + ahead).takeIf { it in queue.items.indices }
+    (queue.index + ahead).takeIf { it in queue.items.indices && hashOf(queue.items[it]) == hash }
 
 /** A dip looks this often whether the player plays again after its seek. */
 private const val DIP_LOOK_MS: Long = 10
