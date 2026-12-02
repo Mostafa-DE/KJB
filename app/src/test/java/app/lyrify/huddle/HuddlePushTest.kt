@@ -414,6 +414,28 @@ class HuddlePushTest {
     }
 
     @Test
+    fun `a retry of a new address waiting when a friend goes leaves the address to the keeper, never deleting one more`() = runTest {
+        // Grok review (c2fix round 3): the retry waited out its minute, then deleted the address beside the keeper.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val robbet = phone("Robbet")
+        val (juniperOnWren, _) = friends(wren, juniper)
+        friends(wren, robbet)
+        backgroundScope.launch { wren.push.keepAddress() }
+        runCurrent()
+        assertEquals(address(1), wren.state.now.push)
+        wren.state.writable = false
+        wren.push.newToken(address(7))
+        runCurrent()
+        wren.state.writable = true
+        assertTrue(wren.huddle.remove(juniperOnWren.id))
+        wren.state.writable = false
+        val deletes = wren.tokens.deletes
+        advanceTimeBy(150_000)
+        assertEquals("the keeper's own tries only: at once, then a minute later", deletes + 2, wren.tokens.deletes)
+    }
+
+    @Test
     fun `an older address from Firebase written after the newer one gives way to the one Firebase has`() = runTest {
         // Council c2 round 2 review (Grok): newToken writes outside addressing, so an older callback can land last.
         val wren = phone("Wren")
