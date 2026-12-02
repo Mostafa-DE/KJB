@@ -145,11 +145,12 @@ class HuddleClient(
     }
 
     override suspend fun dropBoxes(boxes: List<String>): PostAnswer {
-        val answers = boxes.distinct().chunked(MAX_IDS).map { chunk -> call("mailboxes/delete", body(MAILBOXES to JsonArray(chunk.map(::JsonPrimitive))))?.code }
+        val answers = boxes.distinct().chunked(MAX_IDS).map { chunk -> call("mailboxes/delete", body(MAILBOXES to JsonArray(chunk.map(::JsonPrimitive)))) }
         return when {
-            // A request the server cannot take is refused for good, as a send's (council c2 round 2): never asked again.
-            answers.all { it == OK } -> PostAnswer.POSTED
-            answers.all { it == OK || it in DROP_REFUSALS } -> PostAnswer.REFUSED
+            answers.all { it?.code == OK } -> PostAnswer.POSTED
+            // A request the server cannot take is refused for good, as a send's (council c2 round 2): never asked again. A 404
+            // only with the server's not_found: one without it (Railway's edge) never reached the server.
+            answers.all { it?.code == OK || it?.code in DROP_REFUSALS || (it?.code == NOT_FOUND && it.json?.text(ERROR) == NOT_FOUND_ERROR) } -> PostAnswer.REFUSED
             else -> PostAnswer.NO_ANSWER
         }
     }
@@ -401,10 +402,11 @@ class HuddleClient(
         private val REFUSALS = setOf(HttpURLConnection.HTTP_BAD_REQUEST, CONFLICT, HttpURLConnection.HTTP_ENTITY_TOO_LARGE, HttpURLConnection.HTTP_UNSUPPORTED_TYPE)
 
         /**
-         * A send's refusals, and a drop's route not allowed or not there (a proxy, a moved route; council c2 round 3): a
-         * drop is best effort, the server lets the boxes go anyway, so asking again at every sync gains nothing.
+         * A send's refusals, and a drop not allowed or gone (a proxy, a moved route; council c2 round 3), as the server's own
+         * 404 ([dropBoxes]): a drop is best effort, the server lets the boxes go anyway, so asking again at every sync gains
+         * nothing.
          */
-        private val DROP_REFUSALS = REFUSALS + setOf(HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN, NOT_FOUND, HttpURLConnection.HTTP_GONE)
+        private val DROP_REFUSALS = REFUSALS + setOf(HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN, HttpURLConnection.HTTP_GONE)
         private const val INVITE = "invite"
         private const val OWNER = "owner"
         private const val DATA = "data"
