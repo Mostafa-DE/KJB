@@ -69,7 +69,7 @@ class HuddleClientTest {
     /** The wall clock the client reads. */
     private var now = 1_700_000_000_000L
 
-    /** The phone's monotonic clock, in nanos: a millisecond on at each reading. */
+    /** The phone's monotonic clock, in nanos: the test's time, and a nano on at each reading. */
     private var ticks = 0L
 
     /** What the client logged. */
@@ -77,7 +77,7 @@ class HuddleClientTest {
 
     private fun TestScope.client(vararg answers: Answer): HuddleClient {
         val queue = answers.toMutableList()
-        return HuddleClient(host, "KJB/test", StandardTestDispatcher(testScheduler), log = { logged += it }, clock = { now }, ticks = { ticks += 1_000_000; ticks }) { uri -> FakeConnection(uri, queue.removeAt(0)).also { opened += it } }
+        return HuddleClient(host, "KJB/test", StandardTestDispatcher(testScheduler), log = { logged += it }, clock = { now }, ticks = { ticks += 1; testScheduler.currentTime * 1_000_000 + ticks }) { uri -> FakeConnection(uri, queue.removeAt(0)).also { opened += it } }
     }
 
     private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.content
@@ -230,6 +230,21 @@ class HuddleClientTest {
         assertNull("no wait asked", opened[2].json()["wait"])
         assertEquals(15_000, opened[2].readTimeout)
         assertEquals(25_000L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `a held read that came back empty waits out the rest on the phone's monotonic clock, whatever the wall clock does`() = runTest {
+        // Council c2 (Claude): a wall clock set back during the read made KJB wait that much longer, and one set on waited none.
+        val empty = """{"now":1,"mailboxes":[{"mailbox":"$box","messages":[],"more":false}]}"""
+        for (jump in listOf(-3_600_000L, 3_600_000L)) {
+            val huddle = HuddleClient(host, "KJB/test", StandardTestDispatcher(testScheduler), clock = { now }, ticks = { testScheduler.currentTime * 1_000_000 }) { uri ->
+                now += jump
+                FakeConnection(uri, Answer(200, empty))
+            }
+            val began = testScheduler.currentTime
+            assertEquals(emptyMap<String, List<Posted>>(), huddle.inbox(listOf(box), waitMs = 25_000))
+            assertEquals("$jump", 25_000L, testScheduler.currentTime - began)
+        }
     }
 
     @Test
