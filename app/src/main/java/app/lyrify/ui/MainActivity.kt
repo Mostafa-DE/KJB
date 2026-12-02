@@ -23,7 +23,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -65,8 +64,6 @@ import app.lyrify.addon.ModelHandover
 import app.lyrify.downloads.Downloads
 import app.lyrify.models.NpuChips
 import app.lyrify.overnight.AiLyrics
-import app.lyrify.overnight.AiQueue
-import app.lyrify.overnight.audioWithoutLyrics
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.ThemeChoice
@@ -338,15 +335,6 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
     val pluggedIn by remember(context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) AiLyrics.pluggedIn(context) else flowOf(false)
     }.collectAsStateWithLifecycle(initialValue = false)
-    // Songs waiting for the AI need a look at their files: off the main thread, and only while the AI is on.
-    val aiCounts by produceState(0 to 0, state, aiEnabled) {
-        if (aiEnabled) {
-            value = withContext(Dispatchers.IO) {
-                val at = System.currentTimeMillis()
-                AiQueue.of(state, at, ::audioWithoutLyrics).size to AiQueue.doneSince(state, at - DAY_MS)
-            }
-        }
-    }
     CompositionLocalProvider(LocalTour provides tour) {
         TourHost {
             AppShell(
@@ -399,8 +387,6 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
                         onLockedHintSeen = { exemptions.update { it.hintSeen(KjbAddons.AI) } },
                     )
                 },
-                aiWaiting = aiCounts.first,
-                aiDoneToday = aiCounts.second,
                 grants = Grants(
                     access = access,
                     unrestricted = unrestricted,
@@ -542,4 +528,3 @@ fun storedDisplay(theme: String?, pureBlack: Boolean): DisplaySettings =
 /** Lines of the AI's run log its dialog shows: a night or two. */
 private const val RUN_LOG_LINES = 300
 
-private const val DAY_MS: Long = 24 * 60 * 60_000L

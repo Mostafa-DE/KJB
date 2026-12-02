@@ -52,6 +52,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
@@ -82,6 +83,9 @@ import app.lyrify.huddle.HuddleGraph
 import app.lyrify.lyrics.Removal
 import app.lyrify.media.CurrentTrack
 import app.lyrify.media.NowPlaying
+import app.lyrify.overnight.AiHold
+import app.lyrify.overnight.AiQueue
+import app.lyrify.overnight.audioWithoutLyrics
 import app.lyrify.player.PlayerExtras
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
@@ -91,6 +95,7 @@ import app.lyrify.tones.ToneListStore
 import app.lyrify.tones.TonesState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloatAsState
@@ -142,8 +147,6 @@ fun AppShell(
     connected: Boolean,
     ai: AiState,
     aiActions: AiActions,
-    aiWaiting: Int,
-    aiDoneToday: Int,
     grants: Grants,
     versionName: String,
     checkActions: CheckActions,
@@ -197,13 +200,26 @@ fun AppShell(
         notWatching = grants.access.notifications && !connected,
         onOpenNotificationAccess = grants.onOpenNotificationAccess,
     )
+    // Songs waiting for the AI need a look at their files: off the main thread, while the AI is on, and only where they
+    // show (Tools' AI row, the AI page, Companion Now's tile) or the dock's dot needs them (the AI held as not allowed).
+    // A ledger write during a sweep looks at no file meanwhile; the last counts stay until a new count as they show
+    // again (area council u1).
+    val aiCounted = state.aiWaitingShows || ai.hold == AiHold.NOT_ALLOWED
+    val aiCounts by produceState(0 to 0, ledger, ai.enabled, aiCounted) {
+        if (ai.enabled && aiCounted) {
+            value = withContext(Dispatchers.IO) {
+                val at = System.currentTimeMillis()
+                AiQueue.of(ledger, at, ::audioWithoutLyrics).size to AiQueue.doneSince(ledger, at - DAY_MS)
+            }
+        }
+    }
     val dupes by rememberDuplicates().state.collectAsStateWithLifecycle()
     val tones by remember(context) { ToneListStore.of(context).state }.collectAsStateWithLifecycle(TonesState())
     // Bookmarks' count once they are read: a place kept as music plays changes no count, so it redraws nothing here.
     val bookmarks by remember(context) {
         PlayerExtras.of(context).state.combine(PlayerExtras.of(context).ready) { state, read -> state.bookmarks.values.sumOf { it.size }.takeIf { read } }
     }.collectAsStateWithLifecycle(null)
-    val rows = toolRows(checks, dupesView(dupes), dupes.badge, tones.tones.size, coversTagsRow(), ai, aiWaiting, downloadsRow(), rememberTrashSongs(), bookmarks, huddleRow())
+    val rows = toolRows(checks, dupesView(dupes), dupes.badge, tones.tones.size, coversTagsRow(), ai, aiCounts.first, downloadsRow(), rememberTrashSongs(), bookmarks, huddleRow())
     val own = rememberOwnNow()
     val followed by NowPlaying.followed.collectAsStateWithLifecycle()
     val other = rememberOtherSession(followed?.takeIf { grants.access.notifications })
@@ -214,7 +230,7 @@ fun AppShell(
     val slot = bottomSlot(nav.selectionBar != null, state.chrome, ime)
     val barOnScreen = slot == BottomSlot.BAR_AND_DOCK && bar != NowBarShows.Hidden
     val chromeStill = rememberChromeStill(slot != BottomSlot.NONE, state.views, barOnScreen, reduced)
-    val dot = toolsDot(checks, dupes.badge, aiAttention(ai, aiWaiting))
+    val dot = toolsDot(checks, dupes.badge, aiAttention(ai, aiCounts.first))
     // The bar's Huddle item pings while a friend plays now, and every header's Huddle shows it too (LocalDockBar); read
     // only where they show, so nothing else redraws.
     val huddleLive = rememberHuddleLive()
@@ -303,7 +319,7 @@ fun AppShell(
                                         DockTab.SEARCH -> SearchPage()
                                         DockTab.TOOLS -> ToolsScreen(rows, nav::open)
                                     }
-                                    else -> PageContent(page, settings, onSettings, grants, ai, aiActions, aiWaiting, aiDoneToday, counts, backup, versionName, checkActions, checkAnswers)
+                                    else -> PageContent(page, settings, onSettings, grants, ai, aiActions, aiCounts.first, aiCounts.second, counts, backup, versionName, checkActions, checkAnswers)
                                 }
                             }
                         }
@@ -370,7 +386,7 @@ fun AppShell(
                         connected = connected,
                         timing = timing,
                         checks = checks,
-                        aiTile = aiTile(ai, aiWaiting),
+                        aiTile = aiTile(ai, aiCounts.first),
                         removal = removal,
                         banner = { LyricsBanners(lyrics, Modifier) },
                         onRetryFailed = onRetryFailed,
@@ -959,6 +975,7 @@ private const val DOCK_SLIDE_MS = 280
 
 /** Double-tap to favourite's hearts draw over the page layer (at most 2) and the views. */
 private const val HEARTS_Z = 3f
+private const val DAY_MS: Long = 24 * 60 * 60_000L
 
 private const val WHY = "why"
 private const val FIX = "fix"
