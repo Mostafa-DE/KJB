@@ -373,6 +373,7 @@ class CampSimTest {
                                 val at = CampAt(item?.song?.path?.takeIf { onCamp }, reportedMs(), isPlaying, buffering, speed, suppressed, durationMs, campEnded(playbackState, playWhenReady, pausedFor, pos.toLong(), durationMs))
                                 val step = follower.step(state, serverNow, 0, at, { hash -> camp.view.value.copies[hash] }, pending = { hash -> hash !in camp.view.value.lookedUp }) { _, _ -> null }
                                 steps += now to step
+                                if (view.phase == CampPhase.HOSTING && at.durationMs > 0) follower.onSong?.let { hash -> scope.backgroundScope.launch { camp.decoded(hash, at.durationMs) } }
                                 speed = step.speed
                                 if (step.play != null || step.seekTo != null || !step.playing) dip?.cancel()
                                 when {
