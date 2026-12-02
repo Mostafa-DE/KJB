@@ -523,9 +523,9 @@ class CampFollower(private val ticks: () -> Long) {
         // row ([app.lyrify.player.QueueBook.campNext]), so the player ends the song with none after it. That is the natural
         // continuation all the same: it waits at the end till the aim is at the repeat's start ("My speaker is late" that
         // much sooner), then is sought there in the song it has, a seek's lead on, and plays: no load, no load's lead.
-        // Woken over [SEEK_OVER_MS] past that start, it is put on as below.
+        // Woken over [SEEK_OVER_MS] past that start, or the timeline gone back in the song, it is put on as below.
         val repeatMs = when {
-            next?.path == copy.path -> aim - place.song.durationMs
+            next?.path == copy.path && aim + BOUNDARY_MS >= at.positionMs -> aim - place.song.durationMs
             place.index > 0 && (if (place.index == 1) state.hash else state.next[place.index - 2].hash) == place.hash -> aim
             else -> null
         }

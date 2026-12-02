@@ -941,6 +941,9 @@ class CampTest {
         // Woken late, over 400 ms past the repeat's start: put on at the live place, as for another song.
         val late = CampFollower { 0 }
         assertEquals(CampStep(play = lanternCopy, seekTo = 600 + late.leadMs(CampSeek.PUT_ON), next = bellCopy), step(900, follower = late))
+        // The timeline gone back far in the song (a seek) while the player waits at its end: put on there, no wait.
+        val back = CampFollower { 0 }.step(twice.copy(positionMs = 90_000, seq = 2), SERVER, 0, ended, copies::get) { _, _ -> null }
+        assertEquals(CampStep(play = lanternCopy, seekTo = 90_000 + late.leadMs(CampSeek.PUT_ON), next = lanternCopy), back)
         // Another song before the lantern on the timeline (the host's Previous to its start is cs1's): put on, as before.
         val other = state(positionMs = 187_000, song = bell, next = listOf(CampSong(lantern, "h-lantern"))).copy(hash = "h-bell")
         assertEquals(lanternCopy, CampFollower { 0 }.step(other, SERVER + 600, 0, ended, copies::get) { _, _ -> null }.play)
