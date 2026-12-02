@@ -1082,6 +1082,21 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun aPickerLeftOpenWhenACampEndsIsClosedInTheNextOne() {
+        // rp1: whether the picker is open is the player's now, which outlives a Camp; the next Camp opens with it closed,
+        // as it did when the picker kept it.
+        player()
+        val activity = compose.activity
+        camp(hosting)
+        compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
+        compose.onNodeWithTag(CAMP_PICKER_TAG).assertExists()
+        camp(CampView())
+        camp(hosting)
+        compose.onNodeWithTag(CAMP_PICKER_TAG).assertDoesNotExist()
+        compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).assertExists()
+    }
+
+    @Test
     fun aTouchAnywhereOnThePickerIsThePickersNothingUnderItIsTapped() {
         // rp1 (4.4): the picker opens over the title and the artist, all three rows over the seek bar too. A finger between
         // its round emoji or on its rim is the picker's, never the title's, a link's or the seek bar's under it.
