@@ -1430,6 +1430,32 @@ class CampTest {
     }
 
     @Test
+    fun `a host's move that got no answer goes again with its own start and send time, so the member starts it at the same moment as everyone (in2, rt1 with ss1)`() = runTest {
+        // rt1 sends again the state as it was made; ss1's start ("st") is in it, so the member that got it late still
+        // starts the move at the host's start, never at the resend's time.
+        val net = camped()
+        val host = net["wren"]
+        wait(1_000)
+        val kitBefore = net.states("kit").size
+        host.link.failStates["f-kit"] = 1
+        val start = host.camp.startOf(1)!!
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 100)
+        val sent = host.link.failed.single().second
+        assertEquals(listOf("h-bell", start), listOf(sent.hash, sent.startMs))
+        assertEquals("auk has the start at once", start, net.states("auk").last().startMs)
+        assertEquals("kit not yet", kitBefore, net.states("kit").size)
+        wait(500)
+        val again = net.states("kit").drop(kitBefore).single()
+        assertEquals("the same state, its start and its send time", sent.copy(id = "", at = 0), again.copy(id = "", at = 0))
+        assertEquals(start, net["kit"].view.state!!.startMs)
+        // A second after the start, kit's timeline is a second into the bell, as auk's is.
+        assertEquals(1_000L, campPlace(net["kit"].view.state!!, start + 1_000)!!.positionMs)
+        assertEquals(1_000L, campPlace(net["auk"].view.state!!, start + 1_000)!!.positionMs)
+    }
+
+    @Test
     fun `a state that keeps getting no answer goes again after 0_5, 1 and 2 s, then waits for the next, and a newer state takes its place (rt1)`() = runTest {
         val net = camped(members = listOf("kit"))
         val host = net["wren"]
