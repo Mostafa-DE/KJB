@@ -473,6 +473,8 @@ class Huddle(
         }
         // `and`, not `&&`: a step without an answer never keeps the next from running.
         val asked = one.withLock {
+            // Mailboxes of friends who went that the server did not drop yet: asked again at each sync, never in what it returns.
+            dropBoxes()
             if (waitMs <= 0) return@withLock joins() and flushNow()
             if (clock() - invitesAsked !in 0 until FAST_MS) {
                 invitesAsked = clock()
@@ -620,8 +622,8 @@ class Huddle(
     suspend fun sharePlays(friendId: String, on: Boolean): Boolean = withContext(NonCancellable) { changeFriend(friendId) { it.copy(sharePlays = on) } }
 
     /**
-     * Removes the friend [friendId]: they are told (and their KJB removes you too), your mailbox from them is dropped,
-     * and they are a past friend ([parted]), your history with them kept.
+     * Removes the friend [friendId]: they are told (and their KJB removes you too), your mailbox from them is dropped
+     * ([dropBoxes]), and they are a past friend ([parted]), your history with them kept.
      */
     suspend fun remove(friendId: String): Boolean {
         val friend = now().friends.firstOrNull { it.id == friendId } ?: return false
@@ -630,7 +632,7 @@ class Huddle(
         val kept = one.withLock {
             storage.change { state ->
                 val here = state.friends.firstOrNull { it.id == friendId } ?: return@change state
-                state.parted(here, clock()).let { it.copy(outbox = it.outbox + listOfNotNull(bye)) }
+                state.parted(here, clock(), listOf(here.inBox)).let { it.copy(outbox = it.outbox + listOfNotNull(bye)) }
             }
         }
         if (!kept) return false
@@ -638,8 +640,10 @@ class Huddle(
         since.update { it - friendId }
         played.update { it - friendId }
         photos.put(friendId, null)
-        flush()
-        server.dropBoxes(listOf(friend.inBox))
+        one.withLock {
+            flushNow()
+            dropBoxes()
+        }
         return true
     }
 
@@ -1029,6 +1033,15 @@ class Huddle(
         }
     }
 
+    /**
+     * The mailboxes of friends who went ([HuddleState.dropping]) dropped from the server, each forgotten once it said so, so
+     * none stays there for a drop without an answer (council c2). Under [one].
+     */
+    private suspend fun dropBoxes() {
+        val boxes = now().dropping
+        if (boxes.isNotEmpty() && server.dropBoxes(boxes)) storage.change { state -> state.copy(dropping = state.dropping - boxes.toSet()) }
+    }
+
     /** [invites] forgotten on this phone; false when that could not be written. */
     private suspend fun forget(invites: List<PendingInvite>): Boolean {
         if (invites.isEmpty()) return true
@@ -1243,11 +1256,8 @@ class Huddle(
             through.filterKeys { acknowledged || it !in upTo }.forEach { (box, seq) -> readTo.merge(box, seq) { old, new -> maxOf(old, new) } }
             // What was let go is gone: the next one that does not open gets its reads again.
             if (acknowledged && dropped > 0) storage.change { state -> state.copy(friends = state.friends.map { if (it.notOpenedReads > NOT_OPENED_RETRIES) it.copy(notOpenedReads = 0) else it }) }
-            byes.mapNotNull { id -> stillHere.firstOrNull { it.id == id } }.forEach { gone -> server.dropBoxes(listOf(gone.inBox, gone.outBox)) }
-            twins.forEach { twin ->
-                if (!forgetHistory(twin.id)) log("huddle: a second friend's history not let go (not_written)")
-                server.dropBoxes(listOf(twin.inBox, twin.outBox))
-            }
+            twins.forEach { twin -> if (!forgetHistory(twin.id)) log("huddle: a second friend's history not let go (not_written)") }
+            dropBoxes()
             if (answers) flushNow()
             acknowledged
         }
@@ -1296,7 +1306,7 @@ class Huddle(
                 is Message.Share -> state
                 is Message.Play, is Message.Now -> state
                 is Message.Profile -> state.profiled(seen, message, now)
-                is Message.Bye -> state.parted(seen, now)
+                is Message.Bye -> state.parted(seen, now, listOf(seen.inBox, seen.outBox))
                 is Message.CampState, is Message.CampSignal, is Message.CampReact -> state
             }
         }
@@ -1305,17 +1315,19 @@ class Huddle(
 
     /**
      * This state with [friend] gone [at] (their goodbye, or removed): a past friend under the name you saw them by, their
-     * keys and mailboxes, their latest play (it is in the history) and what waits to go to them let go. A card of theirs
+     * keys and mailboxes, their latest play (it is in the history) and what waits to go to them let go, [boxes] to be
+     * dropped from the server ([HuddleState.dropping]). A card of theirs
      * not in the history yet stays to move there ([moved]), as the history is kept. They know this phone's wake-up address:
      * it is let go too, so a new one is made and told to the friends left (huddle/HuddlePush.kt).
      */
-    private fun HuddleState.parted(friend: Friend, at: Long): HuddleState = copy(
+    private fun HuddleState.parted(friend: Friend, at: Long, boxes: List<String>): HuddleState = copy(
         friends = friends.filterNot { it.id == friend.id },
         past = past + PastFriend(friend.id, friend.shownName, at),
         plays = plays.filterNot { it.friend == friend.id },
         outbox = outbox.filterNot { it.box == friend.outBox },
         joined = joined - friend.id,
         push = null,
+        dropping = dropping + boxes,
     )
 
     /**
@@ -1351,7 +1363,8 @@ class Huddle(
      * one of you joined before their KJB knew who the other was. The one added first stays, with your history; the other,
      * added within [INVITE_KEPT_MS] of [now] (as such a join is; never a friend of long standing, whatever another
      * friend's KJB says), goes quietly: no past friend, nothing sent, the card their invite brought with them ([fetch]
-     * lets their history go), as the friend's KJB lets its own go once it learns who you are.
+     * lets their history go), their mailboxes dropped ([HuddleState.dropping]), as the friend's KJB lets its own go once it
+     * learns who you are.
      */
     private fun HuddleState.twinless(now: Long): HuddleState {
         val twins = friends.filterIndexed { at, friend -> friend.self != null && now - friend.addedAt <= INVITE_KEPT_MS && friends.take(at).any { it.self == friend.self } }
@@ -1364,6 +1377,7 @@ class Huddle(
             plays = plays.filterNot { it.friend in ids },
             outbox = outbox.filterNot { it.box in boxes },
             joined = joined - ids,
+            dropping = dropping + twins.flatMap { listOf(it.inBox, it.outBox) },
         )
     }
 

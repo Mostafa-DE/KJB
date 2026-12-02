@@ -3026,4 +3026,27 @@ class HuddleTest {
         assertEquals(joined.friend.inBox, wrenState.now.friends.single().outBox)
         assertTrue(wrenState.now.invites.isEmpty())
     }
+
+    @Test
+    fun `a friend's mailboxes the server did not drop when they went are dropped at a later sync`() = runTest {
+        // Council c2 (Grok): remove and a goodbye dropped them once, and a failure was forgotten.
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (rook, _) = phone("Rook")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val (wrenOnRook, rookOnWren) = friends(rook, wren)
+        juniper.send(wrenOnJuniper.id, song)
+        rook.send(wrenOnRook.id, song)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        server.silent = setOf("dropBoxes")
+        assertTrue(wren.remove(juniperOnWren.id))
+        assertTrue(rook.remove(wrenOnRook.id))
+        wren.sync()
+        assertTrue("not dropped yet", juniperOnWren.inBox in server.boxes && rookOnWren.inBox in server.boxes)
+        server.silent = emptySet()
+        assertTrue(wren.sync())
+        assertFalse(juniperOnWren.inBox in server.boxes)
+        assertFalse(rookOnWren.inBox in server.boxes)
+        assertFalse(rookOnWren.outBox in server.boxes)
+    }
 }

@@ -123,8 +123,9 @@ class FakeServer : HuddleServer {
 
     override suspend fun dropBoxes(boxes: List<String>): Boolean {
         requests += "dropBoxes"
-        if (online) boxes.forEach { this.boxes.remove(it) }
-        return online
+        if (!online || "dropBoxes" in silent) return false
+        boxes.forEach { this.boxes.remove(it) }
+        return true
     }
 
     override suspend fun serverClock(): ClockSample? {
