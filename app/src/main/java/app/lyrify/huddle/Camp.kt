@@ -379,12 +379,14 @@ class CampFollower(private val ticks: () -> Long) {
                     }
                     return CampStep(next = next, done = done)
                 }
-                // Its song on its way: the player's move wakes the next step, at the start's time at the latest.
-                !onIt && putting -> return CampStep(playing = false, next = next, done = done, wakeMs = goMs.takeIf { it > 0 }, held = true)
-                prepareMs > 0 && (at.playing || at.buffering) -> {
+                // What plays fades out first, a put-on of the song on its way from before the start too (Grok review: it was
+                // silenced at once); not once this phone put it on held for the start itself.
+                prepareMs > 0 && (at.playing || at.buffering) && heldFor != place.hash -> {
                     fadedFor = start
                     return CampStep(next = next, done = done, wakeMs = prepareMs, fadeOutMs = prepareMs)
                 }
+                // Its song on its way: the player's move wakes the next step, at the start's time at the latest.
+                !onIt && putting -> return CampStep(playing = false, next = next, done = done, wakeMs = goMs.takeIf { it > 0 }, held = true)
                 // Silent (faded out, at its song's end, held by a call): put on or sought there now, held.
                 goMs > 0 && (!onIt || !at.playing || fadedFor == start) -> {
                     heldFor = place.hash
@@ -396,8 +398,9 @@ class CampFollower(private val ticks: () -> Long) {
                     return CampStep(play = copy.takeIf { !onIt }, seekTo = target, playing = false, next = next, done = done, wakeMs = goMs, held = true)
                 }
                 // A seek too near to fade for, off the timeline as it is now (none: a state stamped a moment ahead of this
-                // phone's reading of the clock, the player in step): a dip, its seek that far further on.
-                onIt && at.playing && abs(at.positionMs - (aim - ahead)) > SEEK_OVER_MS -> {
+                // phone's reading of the clock, the player in step): a dip, its seek that far further on. Not again within a
+                // settle of the last move (Grok review: the dip's own landing, a lead ahead till it plays, dipped again).
+                onIt && at.playing && abs(at.positionMs - (aim - ahead)) > SEEK_OVER_MS && now - maxOf(seekAt, playedAt) >= SETTLE_MS -> {
                     sought(CampSeek.IN_SONG, dip = true)
                     return CampStep(seekTo = aim - ahead + leadMs(CampSeek.IN_SONG) + DIP_OUT_MS, next = next, done = done, dip = true)
                 }

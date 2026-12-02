@@ -111,15 +111,16 @@ suspend fun campDipSeek(engine: CrossfadeEngine, index: Int, toMs: Long) {
 
 /**
  * How long a move held for its start (ss1) takes to be ready: from now till [engine] is [there] (on the move's song) and
- * ready to play, looked at every [DIP_LOOK_MS], at most [CampFollower.PREPARE_LOOK_MS] (a slower one counts as that); told
- * to [follower], for its [CampSeek.PREPARE] lead.
+ * ready to play, looked at every [DIP_LOOK_MS], at most [CampFollower.PREPARE_LOOK_MS] (one there and slower counts as that);
+ * told to [follower], for its [CampSeek.PREPARE] lead. One never there (the player moved on, the user's own queue) tells
+ * nothing (Grok review).
  */
 fun CoroutineScope.campPrepare(engine: CrossfadeEngine, follower: CampFollower, there: () -> Boolean): Job = launch {
     val from = SystemClock.elapsedRealtime()
     withTimeoutOrNull(CampFollower.PREPARE_LOOK_MS) {
         do delay(DIP_LOOK_MS) while (!there() || engine.playbackState != Player.STATE_READY)
     }
-    follower.prepared(SystemClock.elapsedRealtime() - from)
+    if (there()) follower.prepared(SystemClock.elapsedRealtime() - from)
 }
 
 /**
@@ -431,9 +432,12 @@ class CampPart : ServicePart, CampPlayer {
                                 }
                                 step.wakeMs?.let { wakeMs = minOf(wakeMs, it) }
                             }
+                            // No move of its own waiting: full gain, and a start this phone held as it followed let go (Grok
+                            // review: stepped out mid-wait, its own music stayed silent under a face that read playing).
                             if (hostMove == null) {
                                 fade?.cancel()
                                 engine.campGain = 1f
+                                engine.campHold(false)
                             }
                             wanted = engine.playWhenReady
                             held = false

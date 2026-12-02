@@ -352,6 +352,19 @@ class CampTest {
     }
 
     @Test
+    fun `a start ahead for a song already on its way fades what plays out first, never silencing it at once (ss1, Grok review)`() {
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        // The lantern put on as the live place (no start), the ferry still playing as its load goes.
+        assertEquals(lanternCopy, follower.step(state(positionMs = 60_000), SERVER, 0, at(ferryCopy.path, 30_000), copies::get) { _, _ -> null }.play)
+        // Then the host's seek in it, a second ahead: the ferry fades out over the wait.
+        now = 50
+        val fade = 1_000 - follower.leadMs(CampSeek.START) - follower.leadMs(CampSeek.PREPARE)
+        assertEquals(CampStep(next = bellCopy, wakeMs = fade, fadeOutMs = fade), follower.step(state(positionMs = 90_000, serverMs = SERVER + 50, seq = 2, startMs = SERVER + 1_050), SERVER + 50, 0, at(ferryCopy.path, 30_050), copies::get) { _, _ -> null })
+    }
+
+    @Test
     fun `a start too near to wait for goes on at once that much further in, a seek lands at the start as a dip, one gone by joins at the live place, and a player in step plays on (ss1)`() {
         val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
         val lead = CampFollower { 0 }.leadMs(CampSeek.PUT_ON)
@@ -369,6 +382,9 @@ class CampTest {
         // now, its seek that much further on, so it plays 1:30 at the start.
         val seek = follower.leadMs(CampSeek.IN_SONG)
         assertEquals(CampStep(seekTo = 90_000 - 100 + seek + CampFollower.DIP_OUT_MS, next = bellCopy, dip = true), follower.step(state(positionMs = 90_000, serverMs = SERVER + 1_990, seq = 2, startMs = SERVER + 2_100), SERVER + 2_000, 0, at(lanternCopy.path, 62_000), copies::get) { _, _ -> null })
+        // Grok review (ss1): read again before it plays, its landing still a lead ahead of the timeline, it dipped again.
+        now = 2_050
+        assertEquals(CampStep(next = bellCopy), follower.step(state(positionMs = 90_000, serverMs = SERVER + 1_990, seq = 2, startMs = SERVER + 2_100), SERVER + 2_050, 0, at(lanternCopy.path, 90_500), copies::get) { _, _ -> null })
         // A state a moment ahead of this phone's reading of the clock (its error, no move), the player in step: it plays on.
         val steady = CampFollower { now * 1_000_000 }
         now = 0

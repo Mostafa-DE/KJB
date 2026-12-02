@@ -387,7 +387,9 @@ class CrossfadeEngine(
                 offloadAtNextSong = false
                 active.setOffload(false)
                 held = Held(active.items, active.loaded)
-                wantPlay = active.playWhenReady
+                // A live Camp's start held (never with Crossfade on) plays as it asked.
+                wantPlay = active.playWhenReady || campHolding
+                campHolding = false
                 suppressed = false
                 active.setFocusHandled(false)
                 focus.setHandled(true)
