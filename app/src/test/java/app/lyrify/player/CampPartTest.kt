@@ -473,10 +473,9 @@ class CampPartTest {
             }
             assertTrue("its place moved later: $heardAfter ms", heardAfter in 10..990)
             real.step(50)
-            // A slower start is taken at once, a quicker one moves the lead a part of the way (council round 3); the loop's
-            // look at the place may come a look (10 ms) after Media3's news of it reached the main thread.
-            fun moved(ms: Long) = if (ms > lead) ms else app.lyrify.huddle.seekLead(lead, ms)
-            assertTrue("the start's lead moved by its time to its first sound, $heardAfter ms: ${follower.leadMs(CampSeek.START)}", follower.leadMs(CampSeek.START) in moved(heardAfter)..moved(heardAfter + 10))
+            // The phone's own first start is taken at once (decision 31); the loop's look at the place may come a look (10 ms)
+            // after Media3's news of it reached the main thread.
+            assertTrue("the start's lead is its time to its first sound, $heardAfter ms: ${follower.leadMs(CampSeek.START)}", follower.leadMs(CampSeek.START) in heardAfter..heardAfter + 10)
             assertTrue("moved at all (Grok review): ${follower.leadMs(CampSeek.START)}", follower.leadMs(CampSeek.START) != lead)
         } finally {
             real.release()
@@ -1151,8 +1150,8 @@ class CampPartTest {
             ShadowSystemClock.advanceBy(Duration.ofMillis(10))
             loop.run(10)
         }
-        // The phone's own first start, its time taken at once (decision 31).
-        assertTrue("timed to its sound, its audio ${Loop.RESUME_MS} ms after it plays: ${loop.follower.leadMs(CampSeek.START)}", loop.follower.leadMs(CampSeek.START) in Loop.RESUME_MS..lead)
+        // The phone's own first start, its time taken at once (decision 31), never moved a part of the way from the default.
+        assertTrue("timed to its sound, its audio ${Loop.RESUME_MS} ms after it plays: ${loop.follower.leadMs(CampSeek.START)}", loop.follower.leadMs(CampSeek.START) in Loop.RESUME_MS until app.lyrify.huddle.seekLead(lead, Loop.RESUME_MS))
     }
 
     @Test
@@ -1278,8 +1277,6 @@ class CampPartTest {
         val tap = loop.clock()
         loop.follow(loop.view(loop.state(positionMs = 30_000, atMs = tap, seq = 2).copy(startMs = Loop.SERVER + tap + 2_000)), 4_000)
         assertEquals("a seek's hold, no load", 400L, loop.follower.leadMs(CampSeek.PREPARE))
-        // A cold load, slower than a seek's lead: one quicker is no load (council round 6, Grok P2).
-        loop.slots.forEach { it.bufferMs = 300 }
         val next = loop.clock()
         loop.follow(loop.view(loop.state(song = 1, positionMs = 0, atMs = next, seq = 3).copy(startMs = Loop.SERVER + next + 2_000)), 4_000)
         assertEquals(1, loop.song)
@@ -1465,6 +1462,14 @@ class CampPartTest {
         loop.follow(host, 3_000)
         assertEquals(3, loop.song)
         assertTrue("a cold load is timed: ${loop.follower.leadMs(CampSeek.PREPARE)}", loop.follower.leadMs(CampSeek.PREPARE) in 300L..340L)
+        // A quick cold load, under a seek's untimed lead (120 ms) but no read ahead, is a load too (Grok review of fx8, round 2).
+        loop.slots.forEach { it.bufferMs = 80 }
+        val quick = loop.clock() + 1_500
+        loop.startOf = { Loop.SERVER + quick }
+        loop.engine.seek(0, 0)
+        loop.follow(host, 3_000)
+        assertEquals(0, loop.song)
+        assertTrue("a quick cold load is timed: ${loop.follower.leadMs(CampSeek.PREPARE)}", loop.follower.leadMs(CampSeek.PREPARE) < 300L)
     }
 
     @Test
