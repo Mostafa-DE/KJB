@@ -3076,6 +3076,17 @@ class HuddleTest {
     }
 
     @Test
+    fun `a friend's mailbox is dropped by the sync that reads their goodbye`() = runTest {
+        // Council c2 round 2 review (Grok): asked only at a sync's start, it waited for the next sync, and a wake makes one sync.
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        assertTrue(wren.remove(juniperOnWren.id))
+        assertTrue(juniper.sync())
+        assertFalse(wrenOnJuniper.inBox in server.boxes)
+    }
+
+    @Test
     fun `a card goes to the parts plugged in once, also one the server sends again long after, and one whose read could not be written`() = runTest {
         // Council c2 (Claude): past the newest 200 messages seen, a card sent again notified again.
         val (wren, wrenState) = phone("Wren")

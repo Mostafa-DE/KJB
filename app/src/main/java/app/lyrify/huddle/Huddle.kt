@@ -497,8 +497,6 @@ class Huddle(
         }
         // `and`, not `&&`: a step without an answer never keeps the next from running.
         val asked = one.withLock {
-            // Mailboxes of friends who went that the server did not drop yet: asked again at each sync, never in what it returns.
-            dropBoxes()
             if (waitMs <= 0) return@withLock joins() and flushNow()
             if (clock() - invitesAsked !in 0 until FAST_MS) {
                 invitesAsked = clock()
@@ -506,7 +504,11 @@ class Huddle(
             }
             flushNow()
         }
-        return fetch(waitMs) and asked
+        val read = fetch(waitMs)
+        // Mailboxes of friends who went that the server did not drop yet, with those of a goodbye this read brought (a wake
+        // makes one sync): asked once a sync, never in what it returns.
+        one.withLock { dropBoxes() }
+        return read and asked
     }
 
     /** You played [song], from [at], a [favourite] of yours or not: each friend you share plays with gets it, unless you listen privately. */
