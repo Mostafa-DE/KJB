@@ -382,7 +382,7 @@ class CampTest {
         now = 1_060
         follower.ready()
         assertEquals(start, follower.leadMs(CampSeek.START))
-        follower.sounded(0, start + 60)
+        follower.sounded(CampSeek.START, 0, start + 60)
         assertEquals(start + 60, follower.leadMs(CampSeek.START))
     }
 
@@ -394,7 +394,7 @@ class CampTest {
         val follower = CampFollower { now * 1_000_000 }
         val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
         follower.started()
-        follower.sounded(0, 300)
+        follower.sounded(CampSeek.START, 0, 300)
         now = 5_000
         val back = state(positionMs = 0, startMs = SERVER + 250)
         assertEquals(CampStep(seekTo = 0, next = bellCopy, dip = true), follower.step(back, SERVER, 0, at(lanternCopy.path, 30_000), copies::get) { _, _ -> null })
@@ -445,19 +445,19 @@ class CampTest {
         now = 300
         follower.ready()
         assertEquals("the playing callback is no start's time", first, follower.leadMs(CampSeek.START))
-        follower.sounded(0, 300)
+        follower.sounded(CampSeek.START, 0, 300)
         assertEquals(300L, follower.leadMs(CampSeek.START))
         follower.started()
-        follower.sounded(0, 100)
+        follower.sounded(CampSeek.START, 0, 100)
         assertEquals(seekLead(300, 100), follower.leadMs(CampSeek.START))
         follower.started()
-        follower.sounded(0, 1_000)
+        follower.sounded(CampSeek.START, 0, 1_000)
         assertEquals(600L, follower.leadMs(CampSeek.START))
         // Only a start still timed (Grok review, fx6): none open, or one the output's move ended, moves nothing.
-        follower.sounded(0, 100)
+        follower.sounded(CampSeek.START, 0, 100)
         follower.started()
         follower.rerouted()
-        follower.sounded(0, 100)
+        follower.sounded(CampSeek.START, 0, 100)
         assertEquals(600L, follower.leadMs(CampSeek.START))
         assertEquals("the other leads as they were", first, follower.leadMs(CampSeek.PUT_ON))
     }
@@ -473,18 +473,45 @@ class CampTest {
         now = 420
         follower.ready()
         assertEquals("the playing callback is no put-on's time", 120L, follower.leadMs(CampSeek.PUT_ON))
-        follower.sounded(420, 110)
+        follower.sounded(CampSeek.PUT_ON, 420, 110)
         assertEquals(listOf(530L, 420L, 110L), listOf(follower.leadMs(CampSeek.PUT_ON), follower.leadMs(CampSeek.PREPARE), follower.leadMs(CampSeek.START)))
         // Its own held move's readiness and start: a put-on no longer stands in for them.
         follower.prepared(300)
         follower.started()
-        follower.sounded(0, 60)
+        follower.sounded(CampSeek.START, 0, 60)
         val prepare = follower.leadMs(CampSeek.PREPARE)
         val start = follower.leadMs(CampSeek.START)
         now = 10_000
         follower.step(state(positionMs = 0, serverMs = SERVER + 10_000, seq = 2, song = bell).copy(hash = "h-bell"), SERVER + 10_000, 0, at(lanternCopy.path, 70_000), copies::get) { _, _ -> null }
-        follower.sounded(600, 200)
+        follower.sounded(CampSeek.PUT_ON, 600, 200)
         assertEquals(listOf(600L, prepare, start), listOf(follower.leadMs(CampSeek.PUT_ON), follower.leadMs(CampSeek.PREPARE), follower.leadMs(CampSeek.START)))
+    }
+
+    @Test
+    fun `a put-on's landing look is for its own song, so a song run on into after it is never dipped at its first look (fx6, Grok review round 2)`() {
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        // The lantern (201 s) put on 1.6 s from its end; it plays, and runs on into the bell before its first look.
+        assertEquals(lanternCopy, follower.step(state(positionMs = 199_400), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }.play)
+        now = 100
+        follower.ready()
+        now = 1_700
+        // On the bell 100 ms behind the timeline (100 ms in): a little faster, never the lantern's landing dip.
+        assertEquals(CampStep(speed = 1.02f), follower.step(state(positionMs = 199_400), SERVER + 1_700, 0, at(bellCopy.path, 0, durationMs = 187_500), copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `a song put on is timed only by its own first sound, never by a hold let go that was no start (fx6, Grok review round 2)`() {
+        // Grok review: a put-on never heard (timed out, held by a call) left PUT_ON open, and a hold let go after it (a member
+        // stepping out mid-hold) was taken as the put-on's time.
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        val follower = CampFollower { 0 }
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        follower.sounded(CampSeek.START, 0, 300)
+        assertEquals(listOf(120L, 120L), listOf(follower.leadMs(CampSeek.PUT_ON), follower.leadMs(CampSeek.START)))
+        follower.sounded(CampSeek.PUT_ON, 400, 100)
+        assertEquals(500L, follower.leadMs(CampSeek.PUT_ON))
     }
 
     @Test
@@ -624,7 +651,7 @@ class CampTest {
         now = 0
         val late = held { now * 1_000_000 }
         late.started()
-        late.sounded(0, 200)
+        late.sounded(CampSeek.START, 0, 200)
         now = 1_300
         assertEquals(CampStep(seekTo = 300 + late.leadMs(CampSeek.IN_SONG) + 200, next = bellCopy), late.step(ahead, SERVER + 1_300, 0, at(lanternCopy.path, 0, playing = false), copies::get) { _, _ -> null })
         // Opus review (ss1): a held follower woken after the start put its song on again from its start.

@@ -144,7 +144,7 @@ fun CoroutineScope.campPrepare(engine: CrossfadeEngine, follower: CampFollower, 
 }
 
 /**
- * A start's or a put-on's time to its first sound, for its leads ([CampFollower.sounded]): from its hold let go
+ * A start's or a put-on's ([timed]) time to its first sound, for its leads ([CampFollower.sounded]): from its hold let go
  * ([CrossfadeEngine.campHold]) or its song put on, [engine] [there] (on the song put on) and ready; and from then, or from
  * its Play if later (a turn waiting for that Play is no time of the player's), heard. Media3 reads a ready player as
  * playing inside the Play itself, its listeners told there, but its place moves only as its audio plays out (the audio
@@ -152,7 +152,7 @@ fun CoroutineScope.campPrepare(engine: CrossfadeEngine, follower: CampFollower, 
  * Grok review). Looked at every [DIP_LOOK_MS] as [campPrepare] does, at most [CampFollower.PREPARE_LOOK_MS] (council round
  * 4, fx6 item 1, findings fx6-F1 to F3). None once it went to another song, paused or was held by the phone meanwhile.
  */
-fun CoroutineScope.campSound(engine: CrossfadeEngine, follower: CampFollower, there: () -> Boolean = { true }): Job = launch {
+fun CoroutineScope.campSound(engine: CrossfadeEngine, follower: CampFollower, timed: CampSeek = CampSeek.START, there: () -> Boolean = { true }): Job = launch {
     val from = SystemClock.elapsedRealtime()
     val heard = withTimeoutOrNull(CampFollower.PREPARE_LOOK_MS) {
         while (!there()) delay(DIP_LOOK_MS)
@@ -167,7 +167,7 @@ fun CoroutineScope.campSound(engine: CrossfadeEngine, follower: CampFollower, th
         while (stays() && engine.playWhenReady && engine.positionMs == at) delay(DIP_LOOK_MS)
         (ready to played).takeIf { stays() && engine.playWhenReady }
     }
-    heard?.let { (ready, played) -> follower.sounded(ready - from, SystemClock.elapsedRealtime() - played) }
+    heard?.let { (ready, played) -> follower.sounded(timed, ready - from, SystemClock.elapsedRealtime() - played) }
 }
 
 /**
@@ -750,7 +750,7 @@ internal class CampHands(
                     // take the player's place back to the song it is leaving.
                     core.switch { book -> book.playAlong(step.play, step.seekTo ?: 0, source, core.now()).let { it.copy(book = it.book.campNext(it.book.currentId!!, step.next) ?: it.book) } }
                     // Its time to its first sound (findings fx6-F1 to F3).
-                    if (!step.held) sounding = scope.campSound(engine, follower) { core.book.value.current?.items?.firstOrNull { it.uid == engine.loaded.getOrNull(engine.index) }?.song?.path == step.play.path }
+                    if (!step.held) sounding = scope.campSound(engine, follower, CampSeek.PUT_ON) { core.book.value.current?.items?.firstOrNull { it.uid == engine.loaded.getOrNull(engine.index) }?.song?.path == step.play.path }
                 }
                 step.seekTo != null && step.dip -> {
                     val index = engine.index

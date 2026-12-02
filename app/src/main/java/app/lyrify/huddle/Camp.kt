@@ -281,7 +281,7 @@ class CampFollower(private val ticks: () -> Long) {
     /**
      * A song here put on whose landing is still to be looked at ([sought] lets it go): its first look after the settle dips
      * it over [SPEED_FROM_MS] off at once, never the seconds speed takes off a put-on lead not learnt yet (a join, a rejoin;
-     * fx6 item 7). Not a song still arriving: its seeks back off as they miss ([misses]).
+     * fx6 item 7). Not a song still arriving: its seeks back off as they miss ([misses]). Another song lets it go too.
      */
     private var landing = false
     private var calmSince: Long? = null
@@ -373,10 +373,11 @@ class CampFollower(private val ticks: () -> Long) {
      * [CampSeek.PREPARE] (a load is a load, finding fx6-F1) and its sound its [CampSeek.START] (finding fx6-F3), so its
      * first start ahead after a join is on time. Each at once when slower (council round 3: three tenths of the way a move, a
      * slow phone was late for many moves; fx6 item 7), a quicker one a part of the way. Only a move still timed: none once
-     * the timeline or the output moved meanwhile ([moved], [rerouted]; Grok review, fx6).
+     * the timeline or the output moved meanwhile ([moved], [rerouted]; Grok review, fx6), and only of the kind [timed]: a
+     * hold let go that was no start never stands for a put-on never heard (Grok review round 2).
      */
-    fun sounded(readyMs: Long, soundMs: Long) {
-        val kind = measuring?.takeIf { it == CampSeek.START || it == CampSeek.PUT_ON } ?: return
+    fun sounded(timed: CampSeek, readyMs: Long, soundMs: Long) {
+        val kind = measuring?.takeIf { it == timed && (it == CampSeek.START || it == CampSeek.PUT_ON) } ?: return
         measuring = null
         fun take(lead: CampSeek, ms: Long) {
             leads[lead] = if (ms > leadMs(lead)) minOf(ms, SEEK_LEAD_MAX_MS) else seekLead(leadMs(lead), ms)
@@ -439,6 +440,7 @@ class CampFollower(private val ticks: () -> Long) {
             arrivingAs.keys.retainAll(listOfNotNull(place.hash, state.next.getOrNull(place.index)?.hash))
             misses = 0
             checking = false
+            landing = false
             calmSince = null
             putOn = null
             slipAt = null
