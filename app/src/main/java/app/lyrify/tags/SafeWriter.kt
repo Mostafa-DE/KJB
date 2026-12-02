@@ -412,6 +412,8 @@ class SafeWriter(
      * it still holds this edit's value. A song whose audio changed since is skipped.
      */
     suspend fun undo(entryId: Long): BatchResult {
+        // After the start-up recovery, which may still save this entry's records.
+        ready()
         // History read whole, or nothing is undone: an empty stand-in would pass for an entry with nothing left to undo.
         val memory = try {
             withContext(io) { undo.whole() }
