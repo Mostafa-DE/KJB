@@ -1197,7 +1197,7 @@ class CampPlayerLayoutTest {
         assertEquals("the first row alone is clear of it", 2, seeks)
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react_more)).performClick()
         compose.waitForIdle()
-        assertTrue("three rows reach down past it", compose.onNodeWithTag(CAMP_PICKER_TAG).getBoundsInRoot().bottom < bar.top)
+        assertTrue("three rows end above the bar", compose.onNodeWithTag(CAMP_PICKER_TAG).getBoundsInRoot().bottom < bar.top)
         compose.onNodeWithTag(CAMP, useUnmergedTree = true).assertIsNotDisplayed()
         touch()
         compose.waitForIdle()

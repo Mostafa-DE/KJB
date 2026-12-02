@@ -317,6 +317,15 @@ class CampScreenTest {
     }
 
     @Test
+    fun `the part's A and B handles go with the seek bar their stems reach into, so three rows of reactions hide them too`() {
+        // Grok's review of rp1, round 3: the handles were a line of the details over the bar, so with three rows open and
+        // them clear of the picker their stems stood in the bar's empty place.
+        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
+        assertTrue(Regex("""seek = \{\s*PartHandles\(ui, extras\)\s*ProgressBar\(""").containsMatchIn(player))
+        assertEquals(1, Regex("""PartHandles\(ui, extras\)""").findAll(player).count())
+    }
+
+    @Test
     fun `each of the eighteen reactions has its words and its own Noto art, 128 px, animated but the pig face, all under 2_2 MB`() {
         assertEquals(18, Messages.CAMP_REACTIONS.size)
         assertEquals(Messages.CAMP_REACTIONS.size, REACTION_WORDS.size)
