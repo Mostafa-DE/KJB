@@ -13,6 +13,7 @@ import app.lyrify.audio.FadeRig
 import app.lyrify.audio.FadeRules
 import app.lyrify.audio.FakeFocus
 import app.lyrify.audio.FakeSlot
+import app.lyrify.audio.MainFront
 import app.lyrify.audio.PLAYLIST
 import app.lyrify.audio.tones
 import app.lyrify.huddle.CampFetch
@@ -43,7 +44,9 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -325,7 +328,7 @@ class CampPartTest {
         init {
             fun songOf(uid: Long): Song = core.book.value.queues.flatMap { it.items }.first { it.uid == uid }.song.let { ref -> songs.first { it.ref == ref } }
             engine = CrossfadeEngine(
-                newSlot = { FakeSlot(slots.size, clock, { uid -> songOf(uid).let { song -> decoded[songs.indexOf(song)] ?: song.durationMs } }).also { slots += it } },
+                newSlot = { FakeSlot(slots.size, clock, { uid -> songOf(uid).let { song -> decoded[songs.indexOf(song)] ?: song.durationMs } }, resumeMs = RESUME_MS).also { slots += it } },
                 itemOf = { item -> MediaItem.Builder().setMediaId("${item.uid}").build() },
                 rules = object : FadeRules {
                     override fun mayFade(from: Long, to: Long): Boolean = false
@@ -411,7 +414,8 @@ class CampPartTest {
                 }
                 Unit
             }
-            hands = CampHands(engine, core, side, follower, test.backgroundScope, { 0 }, make, {}, {})
+            // On the main thread as CampFront runs it (council round 3, fx2 7c): a ramp's first step as the turn asks for it.
+            hands = CampHands(engine, core, side, follower, test.backgroundScope + MainFront(StandardTestDispatcher(test.testScheduler)), { 0 }, make, {}, {})
             turns = CampTurns(follower, side.files, { _, _, _, _ -> null }, engine.playWhenReady)
             test.runCurrent()
         }
@@ -499,6 +503,9 @@ class CampPartTest {
         companion object {
             const val SERVER: Long = 1_000_000
             const val TICK_MS: Long = 10
+
+            /** A player's audio starts this long after it begins to play (an AudioTrack starting; council round 3, fx2 7b). */
+            const val RESUME_MS: Long = 40
             val CAMP = "c".repeat(22)
         }
     }
