@@ -805,8 +805,9 @@ internal class CampHands(
             val onQueueSong = core.book.value.current?.current?.uid == engine.loaded.getOrNull(engine.index)
             when {
                 step.held -> Unit
-                // A start (ss1): at full gain, as the player plays, no ramp left running (fx2 item 1).
-                engine.campHolding && step.playing -> if (onQueueSong) {
+                // A start (ss1): at full gain, as the player plays, no ramp left running (fx2 item 1). Never a step that fades
+                // out for another start: the player still holds this one's song silent (round 7, Fable).
+                engine.campHolding && step.playing -> if (onQueueSong && step.fadeOutMs == null) {
                     dip?.cancel()
                     engine.campGain = 1f
                     engine.campHold(false)

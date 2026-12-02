@@ -317,9 +317,10 @@ class CampFollower(private val ticks: () -> Long) {
 
     /**
      * A start ahead (ss1): the start ([Message.CampState.startMs]) whose wait the music faded out over, and the move of the
-     * Camp's song held for a start, by its start and its place then, till it plays ([ready]) or the song changes: another
-     * move to a place near it in the same song is sought there, never started at the old place (council round 4, GPT P2,
-     * fx6 item 2).
+     * Camp's song held for a start, by its start and its place then, till it plays ([ready]) or the song changes while it
+     * plays: another move to a place near it in the same song is sought there, never started at the old place (council
+     * round 4, GPT P2, fx6 item 2); a move to another song while it is still held silent puts that one on held too, no fade
+     * out (round 7, Fable).
      */
     private var fadedFor: Long? = null
     private var heldFor: Pair<Long?, Long>? = null
@@ -453,7 +454,10 @@ class CampFollower(private val ticks: () -> Long) {
             calmSince = null
             putOn = null
             slipAt = null
-            heldFor = null
+            // Still held silent for a start it never let go (its song put on held, maybe still loading): the hold stands for
+            // the new song too, which is put on held at once, never let go by a fade out first (round 7, Fable). Playing,
+            // as today ([ready] clears it once a start sounds): the next move fades out what plays.
+            if (at.playing) heldFor = null
         }
         val done = leaving.firstOrNull()?.takeIf { place.positionMs >= DONE_AFTER_MS }?.also { leaving -= it }
         val copy = copyOf(place.hash)
