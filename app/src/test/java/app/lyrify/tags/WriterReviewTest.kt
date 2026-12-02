@@ -1521,6 +1521,28 @@ class WriterReviewTest {
         assertEquals(SongOutcome.WRITTEN, write(song, TagEdit(fields = mapOf("ALBUM" to listOf("Harbour Glass")))))
     }
 
+    @Test
+    fun `a song written and verified whose rescan or backup release is left is reported as changed, and stays held`() {
+        // The rescan names another id: its History record is left for the recovery.
+        val song = rig.song("Paper Lantern", 41, fields)
+        rig.songs.scanned = { 77 }
+        val rescanned = runBlocking { rig.writer.write(listOf(WriteJob(song, edit)), EditKind.SONG, "Paper Lantern") } as BatchResult.Done
+        rig.songs.scanned = { rig.songs.ids[it] }
+        assertEquals(1, rescanned.report().written)
+        assertEquals(emptyList<SongResult>(), rescanned.leftAsTheyWere())
+        assertTrue(rig.locks.pinned(song.path))
+
+        // MediaStore can't be asked when the backup is released, after the record was saved.
+        val second = rig.song("Tin Roof", 42, fields)
+        rig.songs.failIdOf = true
+        val released = runBlocking { rig.writer.write(listOf(WriteJob(second, edit)), EditKind.SONG, "Tin Roof") } as BatchResult.Done
+        rig.songs.failIdOf = false
+        assertEquals(listOf(SongOutcome.WRITTEN), released.songs.map { it.outcome })
+        assertNotNull(released.entryId)
+        assertTrue(rig.locks.pinned(second.path))
+        assertEquals(listOf(second.path), rig.journal.pending().filter { it.path == second.path }.map { it.path })
+    }
+
     // 6. The start-up gate
 
     @Test
