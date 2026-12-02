@@ -192,7 +192,7 @@ data class HostMove(val number: Long, val uid: Long, val positionMs: Long, val m
  * earlier, a seek let go late that much further on, so the host's speaker sounds its start with its members' (council
  * round 4, Opus P2).
  */
-fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolean, ended: Boolean, startLeadMs: Long, prepareLeadMs: Long, inSongLeadMs: Long, lateMs: Long): CampStep {
+fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolean, ended: Boolean, loading: Boolean, startLeadMs: Long, prepareLeadMs: Long, inSongLeadMs: Long, lateMs: Long): CampStep {
     if (startsAt == null || serverNow == null || !goes) return CampStep(seekTo = move.positionMs)
     val go = startsAt - startLeadMs - lateMs - serverNow
     val ready = go - prepareLeadMs
@@ -233,7 +233,7 @@ fun campRejoinMs(follower: CampFollower, ahead: Int, positionMs: Long, lateMs: L
  * for any other: a song the host chose while paused (a tap, Next, Play next, another queue) plays as chosen, and its state
  * names it to the Camp (council round 5, Fable P1).
  */
-fun campRejoinAt(queue: Queue, ahead: Int, hash: String, hashOf: (QueueItem) -> String?): Int? =
+fun campRejoinAt(queue: Queue, ahead: Int, hash: String, pausedOn: String?, hashOf: (QueueItem) -> String?): Int? =
     (queue.index + ahead).takeIf { it in queue.items.indices && hashOf(queue.items[it]) == hash }
 
 /** A dip looks this often whether the player plays again after its seek. */
@@ -544,7 +544,7 @@ class CampTurns(
                 val goes = view.phase == CampPhase.HOSTING && view.ownQueue && view.away == null && view.state?.playing == true && (wants || now.ended)
                 // Its time to be ready: a seek's in the song playing (Resume for everyone, a scrub), else a load's (council
                 // round 5, Opus F2).
-                val step = campHostStep(move, hostStartMs, serverNow, goes, now.ended, follower.leadMs(CampSeek.START), follower.leadMs(if (move.uid == now.uid) CampSeek.IN_SONG else CampSeek.PREPARE), follower.leadMs(CampSeek.IN_SONG), lateMs)
+                val step = campHostStep(move, hostStartMs, serverNow, goes, now.ended, now.buffering && now.uid == move.uid, follower.leadMs(CampSeek.START), follower.leadMs(if (move.uid == now.uid) CampSeek.IN_SONG else CampSeek.PREPARE), follower.leadMs(CampSeek.IN_SONG), lateMs)
                 when {
                     step.fadeOutMs != null -> fadeOutMs = step.fadeOutMs
                     // Made now: silent and held for its start, its time to be ready measured; or as it is, or at the live place.
@@ -1123,12 +1123,12 @@ class CampPart : ServicePart, CampPlayer {
         }
     }
 
-    override fun jump(ahead: Int, positionMs: Long, hash: String) {
+    override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) {
         scope?.launch {
             val lib = ready() ?: return@launch
             core.switch { book ->
                 // Only onto the Camp's song, by its hash as the host's states read it (each song's read once, [hashOf]).
-                book.current?.let { queue -> campRejoinAt(queue, ahead, hash) { item -> lib.song(item.song.path)?.let { song -> synchronized(hashes) { hashes[Triple(song.path, song.sizeBytes, song.modifiedAt)] } } }?.let { queue to it } }?.let { (queue, at) ->
+                book.current?.let { queue -> campRejoinAt(queue, ahead, hash, pausedOn) { item -> lib.song(item.song.path)?.let { song -> synchronized(hashes) { hashes[Triple(song.path, song.sizeBytes, song.modifiedAt)] } } }?.let { queue to it } }?.let { (queue, at) ->
                     // The Camp's own move back to its place: never one of the host's that waits for a start (ss1).
                     campJump = queue.items[at].uid
                     book.jump(queue.id, at, core.now()).let { it.copy(book = it.book.place(at, campRejoinMs(follower, ahead, positionMs, lateMs()))) }

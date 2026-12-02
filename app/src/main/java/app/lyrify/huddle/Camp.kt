@@ -1036,9 +1036,10 @@ interface CampPlayer {
 
     /**
      * The host's player moves [ahead] songs on in its queue, to [positionMs]: back with its Camp after its own Pause, only
-     * onto the Camp's song ([hash]; [app.lyrify.player.campRejoinAt]).
+     * onto the Camp's song ([hash]; [app.lyrify.player.campRejoinAt]), found by its hash from the song it paused on
+     * ([pausedOn], the hash its Camp's state named then; council round 6).
      */
-    fun jump(ahead: Int, positionMs: Long, hash: String)
+    fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?)
 
     /** The host's queue plays now its next song of [hash] with [nth] more of it after it, as a tap on its row does (pk1). */
     fun pick(hash: String, nth: Int)
@@ -1684,14 +1685,15 @@ class Camp(
             // player follows the timeline from now on.
             val now = v.state?.takeIf { hosting && v.ownQueue }?.let { state -> serverNow()?.let { campPlace(state, it) } }
             val ahead = now?.let { place -> awayFrom?.let { listOfNotNull(it.hash) + it.next.map { song -> song.hash } }.orEmpty().indexOf(place.hash) }
+            val pausedOn = awayFrom?.hash
             awayFrom = null
             if (ahead == -1) _view.update { it.copy(ownQueue = false) }
             // The Camp plays this phone's player from now on: an old Pause of its own is over.
             if (_view.value.follows) playerPaused = false
-            Triple(v.campId!!, if (hosting) joined.map { it.friendId } else listOf(v.hostId!!), now?.let { place -> ahead?.takeIf { it >= 0 }?.let { it to place } })
+            Triple(v.campId!!, if (hosting) joined.map { it.friendId } else listOf(v.hostId!!), now?.let { place -> ahead?.takeIf { it >= 0 }?.let { Triple(it, place, pausedOn) } })
         }
-        place?.let { (ahead, now) ->
-            player?.jump(ahead, now.positionMs, now.hash)
+        place?.let { (ahead, now, pausedOn) ->
+            player?.jump(ahead, now.positionMs, now.hash, pausedOn)
             if (pausedAll) player?.control(CampAction.PAUSE, null)
         }
         told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.REJOIN) } }

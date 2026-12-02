@@ -1614,6 +1614,7 @@ class CampTest {
         val controls = mutableListOf<Pair<CampAction, Long?>>()
         val playedNext = mutableListOf<SongRef>()
         val jumps = mutableListOf<Triple<Int, Long, String>>()
+        val pausedOns = mutableListOf<String?>()
         val picks = mutableListOf<Pair<String, Int>>()
         var hashMs = 0L
         var buffering = false
@@ -1679,8 +1680,9 @@ class CampTest {
             }
         }
 
-        override fun jump(ahead: Int, positionMs: Long, hash: String) {
+        override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) {
             jumps += Triple(ahead, positionMs, hash)
+            pausedOns += pausedOn
         }
 
         /** Its next song of [hash] with [nth] more of it after it plays from its start, as a tap on its row does; the songs before it passed. */
@@ -2611,6 +2613,7 @@ class CampTest {
         assertEquals(1, ahead)
         assertTrue(positionMs in 19_000..20_000)
         assertEquals("only onto the Camp's song (council round 5, Fable P1)", "h-bell", hash)
+        assertEquals("found from the song it paused on (council round 6)", "h-lantern", host.player.pausedOns.single())
     }
 
     @Test
