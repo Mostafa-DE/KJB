@@ -308,10 +308,14 @@ class CampPartTest {
             shadowOf(Looper.getMainLooper()).idle()
         }
 
-        /** Till the player playing is ready: Media3's loader reads the file in real time, the virtual clock standing. */
+        /**
+         * Till the player playing is ready: Media3's loader reads the file in real time, and the player's own thread looks
+         * again every 10 ms of virtual time while it buffers, so both move.
+         */
         fun ready() {
             repeat(3_000) {
                 if (engine.playbackState == Player.STATE_READY) return
+                ShadowSystemClock.advanceBy(Duration.ofMillis(10))
                 loopers.forEach { it.idle() }
                 shadowOf(Looper.getMainLooper()).idle()
                 Thread.sleep(10)
@@ -380,6 +384,7 @@ class CampPartTest {
             // look at the place may come a look (10 ms) after Media3's news of it reached the main thread.
             fun moved(ms: Long) = if (ms > lead) ms else app.lyrify.huddle.seekLead(lead, ms)
             assertTrue("the start's lead moved by its time to its first sound, $heardAfter ms: ${follower.leadMs(CampSeek.START)}", follower.leadMs(CampSeek.START) in moved(heardAfter)..moved(heardAfter + 10))
+            assertTrue("moved at all (Grok review): ${follower.leadMs(CampSeek.START)}", follower.leadMs(CampSeek.START) != lead)
         } finally {
             real.release()
         }
@@ -1002,6 +1007,52 @@ class CampPartTest {
             loop.follow(if (unplug) loop.view(next.state!!, away = StepOut.PAUSED) else next, 2_000)
             assertFalse("unplugged $unplug: silent after the start", loop.engine.isPlaying)
         }
+    }
+
+    @Test
+    fun `a hold made inside one of the player's callbacks stands, though the player's last pause, long played on since, was for headphones out (fx6, Grok review)`() = runTest {
+        // Grok review (fx6 item 4, Opus P3): the player keeps the reason of its last pause through a Play, and a hold made in
+        // one of its callbacks is told after that callback's own change, which read that old reason as a new pause.
+        val loop = Loop(this)
+        loop.follow(loop.view(loop.state(positionMs = 10_000)), 2_000)
+        loop.slot.unplugged()
+        runCurrent()
+        loop.engine.setPlayWhenReady(true)
+        loop.run(200)
+        assertTrue(loop.engine.isPlaying)
+        loop.engine.addListener(object : EngineListener {
+            override fun onPlayingChanged(playing: Boolean) {
+                if (!playing && !loop.engine.campHolding) loop.engine.campHold(true)
+            }
+        })
+        loop.slot.hold(true)
+        runCurrent()
+        assertTrue("the hold stands", loop.engine.campHolding)
+        // Headphones out now, while it holds: that ends it.
+        loop.slot.unplugged()
+        runCurrent()
+        assertFalse(loop.engine.campHolding)
+    }
+
+    @Test
+    fun `a start let go before its player is ready and sought meanwhile is timed from its readiness to its first sound, never to the seek (fx6, Grok review)`() = runTest {
+        // Grok review (fx6 item 1): the first sound was the place moving from where it was at the release, so a seek while
+        // the player got ready read as its sound at once.
+        val loop = Loop(this)
+        loop.core.switch { it.play(listOf(loop.songs[1].ref), 0, ALBUM, loop.clock()) }
+        loop.engine.campHold(true)
+        runCurrent()
+        val lead = loop.follower.leadMs(CampSeek.START)
+        loop.follower.started()
+        loop.engine.campHold(false)
+        backgroundScope.campSound(loop.engine, loop.follower)
+        runCurrent()
+        loop.engine.seek(loop.engine.index, 30_000)
+        repeat(40) {
+            ShadowSystemClock.advanceBy(Duration.ofMillis(10))
+            loop.run(10)
+        }
+        assertTrue("timed to its sound, its audio ${Loop.RESUME_MS} ms after it plays: ${loop.follower.leadMs(CampSeek.START)}", loop.follower.leadMs(CampSeek.START) >= app.lyrify.huddle.seekLead(lead, Loop.RESUME_MS))
     }
 
     @Test

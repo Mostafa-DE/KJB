@@ -359,10 +359,12 @@ class CampFollower(private val ticks: () -> Long) {
     /**
      * A start held (ss1) was heard [ms] after its hold was let go, or after it was ready if later ([app.lyrify.player.campSound]):
      * its time moves [CampSeek.START]'s lead, at once when slower (council round 3: three tenths of the way a move, a slow
-     * phone started late for many moves), a quicker one a part of the way.
+     * phone started late for many moves), a quicker one a part of the way. Only a start still timed: none once the
+     * timeline or the output moved meanwhile ([moved], [rerouted]; Grok review, fx6).
      */
     fun sounded(ms: Long) {
-        if (measuring == CampSeek.START) measuring = null
+        if (measuring != CampSeek.START) return
+        measuring = null
         leads[CampSeek.START] = if (ms > leadMs(CampSeek.START)) minOf(ms, SEEK_LEAD_MAX_MS) else seekLead(leadMs(CampSeek.START), ms)
     }
 
@@ -605,8 +607,9 @@ class CampFollower(private val ticks: () -> Long) {
         val kind = if (arriving) CampSeek.ARRIVING else CampSeek.IN_SONG
         val d = at.positionMs - aim
         // In step near its song's end, the Camp's next song queued after it: the player runs on into it, gapless. Only when its
-        // file ends where the Camp's song does: one that ends sooner waits there for the timeline (cs1 item 19).
-        val runsOn = abs(d) < SPEED_FROM_MS && next != null && at.nextPath == next.path && left <= RUN_ON_FROM_MS && abs(at.durationMs - place.song.durationMs) < SPEED_FROM_MS
+        // file ends where the Camp's song does, its length known: one that ends sooner waits there for the timeline (cs1 item
+        // 19).
+        val runsOn = abs(d) < SPEED_FROM_MS && next != null && at.nextPath == next.path && place.song.durationMs > 0 && left <= RUN_ON_FROM_MS && abs(at.durationMs - place.song.durationMs) < SPEED_FROM_MS
         // Back in the Camp: placed at once, as a dip (silent already when CampPart kept the music down for it).
         if (placeNow && !at.buffering) {
             placeNow = false
@@ -2604,8 +2607,9 @@ class Camp(
                 // no member starts early; and a settle after it, the place read as the host's audio starts being no move
                 // of the timeline every phone started on (council round 4, Fable P3-2, fx6 item 4). A new move replaces it;
                 // paused for everyone, the place stands and nothing starts; a song of the host's own player that took no
-                // start (another queue played) goes as it is.
-                val committed = starting?.takeIf { (it.startMs ?: 0) + CampFollower.SETTLE_MS > serverNow && timeline.playing && timeline.startMs == null && (!own || now?.hash == it.hash) }
+                // start (another queue played) goes as it is, as does a timeline moved on past its song (the host off its
+                // player; Grok review, fx6).
+                val committed = starting?.takeIf { (it.startMs ?: 0) + CampFollower.SETTLE_MS > serverNow && timeline.playing && timeline.startMs == null && timeline.hash == it.hash }
                 val moving = when {
                     !timeline.playing -> timeline.copy(startMs = null)
                     committed != null -> timeline.copy(song = committed.song, hash = committed.hash, by = committed.by, favourite = committed.favourite, fileId = committed.fileId, positionMs = committed.positionMs, startMs = committed.startMs)

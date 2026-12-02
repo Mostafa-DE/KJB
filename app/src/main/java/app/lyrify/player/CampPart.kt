@@ -148,19 +148,19 @@ fun CoroutineScope.campPrepare(engine: CrossfadeEngine, follower: CampFollower, 
  * ([CampFollower.sounded]): Media3 reads a ready player as playing inside the Play itself, its listeners told there, but
  * its place moves only as its audio plays out (the audio sink's place), so till the first move of [engine]'s place,
  * looked at every [DIP_LOOK_MS], at most [CampFollower.PREPARE_LOOK_MS]. A player not ready yet counts from when it is:
- * the time before is its readiness, [CampSeek.PREPARE]'s (council round 4, fx6 item 1). None once it went to another
- * song or paused meanwhile.
+ * the time before is its readiness, [CampSeek.PREPARE]'s (council round 4, fx6 item 1), and its place from then (a seek
+ * meanwhile is no sound; Grok review). None once it went to another song, paused or was held by the phone meanwhile.
  */
 fun CoroutineScope.campSound(engine: CrossfadeEngine, follower: CampFollower): Job = launch {
     val uid = engine.loaded.getOrNull(engine.index)
-    val at = engine.positionMs
-    val stays = { engine.playWhenReady && engine.loaded.getOrNull(engine.index) == uid }
+    val stays = { engine.playWhenReady && engine.suppression == Player.PLAYBACK_SUPPRESSION_REASON_NONE && engine.loaded.getOrNull(engine.index) == uid }
     var from = SystemClock.elapsedRealtime()
     val heard = withTimeoutOrNull(CampFollower.PREPARE_LOOK_MS) {
         while (stays() && engine.playbackState != Player.STATE_READY) {
             delay(DIP_LOOK_MS)
             from = SystemClock.elapsedRealtime()
         }
+        val at = engine.positionMs
         while (stays() && engine.positionMs == at) delay(DIP_LOOK_MS)
         stays()
     }

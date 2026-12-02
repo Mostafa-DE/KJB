@@ -506,6 +506,9 @@ class CrossfadeEngine(
      */
     var campWaits: Boolean = false
 
+    /** The reason of the playing player's last pause, as its last change told it ([SlotEvents.onChanged]). */
+    private var activePausedFor: Int = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
+
     /** A Pause came while [campWaits] held the player (the user's own): true once, then false till another. */
     fun takeWaitPause(): Boolean = waitPaused.also { waitPaused = false }
 
@@ -1188,8 +1191,13 @@ class CrossfadeEngine(
             }
             // A live Camp's start held, and the phone pauses the player (headphones out, another app's music for good): no
             // change of play, held paused as it is, so the hold ends as that pause, never playing at the start (council
-            // round 4, Opus P3, fx6 item 4).
-            if (slot === active && campHolding && (slot.pausedFor == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY || slot.pausedFor == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)) campHolding = false
+            // round 4, Opus P3, fx6 item 4). Only a new pause: the player keeps its last one's reason through a Play, and a
+            // hold made in one of its callbacks is told after that callback's change (Grok review, fx6).
+            if (slot === active) {
+                val reason = slot.pausedFor
+                if (campHolding && reason != activePausedFor && (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY || reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)) campHolding = false
+                activePausedFor = reason
+            }
             if (slot === active) tell { it.onChanged() }
             if (slot === active || slot === tail || slot === standby) look()
         }
