@@ -52,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -389,7 +390,7 @@ fun followed(follow: LyricsFollow, from: LinePlace, to: Int, lines: List<LrcLine
 @Composable
 fun SyncedLyrics(
     lines: List<LrcLine>,
-    positionMs: Long,
+    position: () -> Long,
     enabled: Boolean,
     style: TextStyle,
     frame: LyricsFrame,
@@ -403,7 +404,9 @@ fun SyncedLyrics(
     val shown = look.style(style, playing = false)
     val list = rememberLazyListState()
     val reduced = LocalReducedMotion.current
-    val at = currentLine(lines, positionMs)
+    // The line playing, from the [position] as the clock ticks: the lines recompose only as it changes, never at each tick (u2fix).
+    val latest by rememberUpdatedState(position)
+    val at by remember(lines) { derivedStateOf { currentLine(lines, latest()) } }
     var follow by remember { mutableStateOf(LyricsFollow()) }
     // The line the list last went toward, with the lines it is a place in: a jump from it (a seek) ends the wait.
     val last = remember { Kept(LinePlace(lines, at)) }
@@ -719,7 +722,7 @@ fun FullLyricsView() {
     var sheet by remember { mutableStateOf<PlayerRoute?>(null) }
     // Quote's card, above the lyrics' kinds: it stays open with its song when the next one's lyrics are another kind.
     val quote = remember { mutableStateOf<Quote?>(null) }
-    val now = rememberClock(ui.playing)
+    val clock = rememberClockState(ui.playing)
     val type = MaterialTheme.typography
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -738,7 +741,7 @@ fun FullLyricsView() {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val padding = PaddingValues(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 120.dp)
                 when (lyrics) {
-                    is PanelLyrics.Synced -> SyncedLyrics(lyrics.lines, ui.positionAt(now), enabled = true, FullLine, FullFrame, ui = ui, entry = LocalLyrics.current.ledger.entries[path], quote = quote) { line ->
+                    is PanelLyrics.Synced -> SyncedLyrics(lyrics.lines, { ui.positionAt(clock.value) }, enabled = true, FullLine, FullFrame, ui = ui, entry = LocalLyrics.current.ledger.entries[path], quote = quote) { line ->
                         val tap = lineTap(line, ui.playing)
                         connection.seekTo(tap.seekMs)
                         if (tap.play) connection.play()

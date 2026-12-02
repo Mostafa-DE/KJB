@@ -405,7 +405,7 @@ internal fun LockLines(lyrics: PanelLyrics?, positionMs: Long, onLine: (LrcLine)
     when (lyrics) {
         is PanelLyrics.Synced -> BoxWithConstraints(Modifier.fillMaxSize()) {
             val frame = lockFrame(constraints.maxHeight, rememberLockLinePx(), with(LocalDensity.current) { LYRICS_FADE.roundToPx() })
-            SyncedLyrics(lyrics.lines, positionMs, enabled = true, LockLine, frame, LockTones, ui = null, entry = null, quote = remember { mutableStateOf(null) }, onLine = onLine)
+            SyncedLyrics(lyrics.lines, { positionMs }, enabled = true, LockLine, frame, LockTones, ui = null, entry = null, quote = remember { mutableStateOf(null) }, onLine = onLine)
         }
         is PanelLyrics.Plain -> Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             lyrics.lines.forEach {
