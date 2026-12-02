@@ -484,8 +484,10 @@ class CampFollower(private val ticks: () -> Long) {
                 }
                 // A seek too near to fade for, off the timeline as it is now (none: a state stamped a moment ahead of this
                 // phone's reading of the clock, the player in step): a dip, its seek that far further on. Not again within a
-                // settle of the last move (Grok review: the dip's own landing, a lead ahead till it plays, dipped again).
-                onIt && at.playing && abs(at.positionMs - (aim - ahead)) > SEEK_OVER_MS && now - maxOf(seekAt, playedAt) >= SETTLE_MS -> {
+                // settle of the last move (Grok review: the dip's own landing, a lead ahead till it plays, dipped again), nor
+                // within the output's route settle, its place read off (council round 3, fx2 item 5): a real move of the
+                // timeline is placed below all the same ([placeNow]).
+                onIt && at.playing && abs(at.positionMs - (aim - ahead)) > SEEK_OVER_MS && now - maxOf(seekAt, playedAt) >= SETTLE_MS && now - reroutedAt >= ROUTE_SETTLE_MS -> {
                     sought(CampSeek.IN_SONG, dip = true)
                     return CampStep(seekTo = aim - ahead + leadMs(CampSeek.IN_SONG) + DIP_OUT_MS, next = next, done = done, dip = true)
                 }

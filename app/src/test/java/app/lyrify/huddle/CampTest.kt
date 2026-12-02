@@ -491,6 +491,27 @@ class CampTest {
     }
 
     @Test
+    fun `right after the output moved, a start a moment ahead with the player in step is no dip, its place read off the new route (fx2 item 5)`() {
+        // Council round 3 (Grok P2): the too-near dip read the player's place inside ol1's route settle, when Media3 has no
+        // audio timestamp for the new route yet and the place reads off: a dip heard for nothing.
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        follower.ready()
+        now = 1_900
+        follower.rerouted()
+        now = 2_000
+        // In step, but read 600 ms ahead on the new route.
+        assertEquals(CampStep(next = bellCopy), follower.step(state(positionMs = 62_030, serverMs = SERVER + 1_990, seq = 2, startMs = SERVER + 2_030), SERVER + 2_000, 0, at(lanternCopy.path, 62_600), copies::get) { _, _ -> null })
+        // The host's seek, a real move of the timeline, is placed all the same, as a dip landing at its start.
+        now = 2_050
+        val seek = follower.leadMs(CampSeek.IN_SONG)
+        assertEquals(CampStep(seekTo = 90_000 - 100 + seek + CampFollower.DIP_OUT_MS, next = bellCopy, dip = true), follower.step(state(positionMs = 90_000, serverMs = SERVER + 2_040, seq = 3, startMs = SERVER + 2_150), SERVER + 2_050, 0, at(lanternCopy.path, 62_650), copies::get) { _, _ -> null })
+    }
+
+    @Test
     fun `a start too near to fade for, to a place near the song's start, is held there for its start, never a dip landing before the song (fx2 item 3)`() {
         // Council round 3 (Opus P2-4): the too-near dip aimed at the timeline as it is now, the place less the time to the
         // start: for a Previous to the song's start that is before the song, a seek ExoPlayer clamps to 0, heard ahead.
