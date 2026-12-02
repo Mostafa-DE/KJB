@@ -277,7 +277,7 @@ class SongFilesTest {
         files.resume()
         assertTrue(receiver.phone.receives.isEmpty())
         // KJB asks on every return to the app, as it does for Downloads.
-        assertTrue(File("src/main/java/app/lyrify/ui/MainActivity.kt").readText().contains("scope.launch { HuddleGraph.files(context).resume() }"))
+        assertTrue(File("src/main/java/app/lyrify/ui/MainActivity.kt").readText().contains("scope.launch(Dispatchers.IO) { HuddleGraph.files(context).resume() }"))
     }
 
     @Test
