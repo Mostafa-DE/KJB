@@ -1069,8 +1069,13 @@ class Huddle(
     private suspend fun fetch(waitMs: Long): Boolean {
         val friends = now().friends
         if (friends.isEmpty()) return true
-        // Held outside the lock: a card, a play or a now of yours goes meanwhile, and Undo answers at once.
-        val posted = (socket?.inbox(friends.map { it.inBox }, readTo, waitMs) ?: server.inbox(friends.map { it.inBox }, readTo, waitMs)) ?: run {
+        val boxes = friends.map { it.inBox }
+        // Held outside the lock: a card, a play or a now of yours goes meanwhile, and Undo answers at once. By HTTP, with what
+        // the live link took that is not kept yet ([HuddleSocket.waiting]): a play the server let go as it pushed it.
+        val posted = socket?.inbox(boxes, readTo, waitMs) ?: server.inbox(boxes, readTo, waitMs)?.let { read ->
+            val took = socket?.waiting(boxes, readTo).orEmpty()
+            (read.keys + took.keys).associateWith { box -> (read[box].orEmpty() + took[box].orEmpty()).distinctBy { it.seq } }
+        } ?: run {
             log("huddle: inbox not read (no_answer)")
             return false
         }

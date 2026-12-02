@@ -53,7 +53,8 @@ data class SocketTimes(
  *
  * - The mailboxes go only in frames, never the address: the `hello` names the boxes [inbox] asks, each after where this
  *   phone got to, and the server pushes each message the moment it lands. A `msgs` with more, or a `wake`, is read on at
- *   once. What came waits here until [inbox] takes it; a box Huddle did not keep is read again from where Huddle is.
+ *   once. What came waits here until Huddle's next read says it kept it, so one it could not keep is handed again; while
+ *   [inbox] answers none (KJB left, the socket closed or coming back) Huddle reads it beside its HTTP read ([waiting]).
  * - [send], [ack] and [serverClock] go as frames with a request number, their answers read as HTTP's; none within
  *   [SocketTimes.answerMs] is no answer.
  * - A socket dropped comes back by itself after `random(0.5, 1) * min(30 s, 1 s * 2^n)` ([backoffMs]), `n` the drops in
@@ -101,10 +102,10 @@ class HuddleSocket(
     /** By box: the newest seq this link got, where its next read or hello starts. */
     private val cursor = HashMap<String, Long>()
 
-    /** By box: the newest seq [inbox] handed to Huddle. */
-    private val handed = HashMap<String, Long>()
+    /** By box: the newest seq Huddle kept, as its reads say: what came up to it is never taken again. */
+    private val kept = HashMap<String, Long>()
 
-    /** By box: what came and waits for [inbox]. */
+    /** By box: what came and Huddle has not kept yet ([inbox], [waiting]). */
     private val news = HashMap<String, MutableList<Posted>>()
 
     /** Boxes read with a `read` frame whose `msgs` has not come yet. */
@@ -190,8 +191,8 @@ class HuddleSocket(
         // The socket the read is held on, when ready: once it drops, the read answers none and Huddle asks by HTTP.
         val held = synchronized(lock) {
             if (!wanted || fellBack || (socket == null && reconnect?.isActive == true)) return null
-            // Not waiting: only a socket whose replay is through, with nothing of these boxes to read again.
-            val caughtUp = ready && synced && reading.isEmpty() && asked.toSet() == this.boxes.toSet() && asked.none { box -> handed[box]?.let { (after[box] ?: -1) < it } == true }
+            // Not waiting: only a socket whose replay is through.
+            val caughtUp = ready && synced && reading.isEmpty() && asked.toSet() == this.boxes.toSet()
             if (waitMs <= 0 && !caughtUp) return null
             watch(asked, after)
             socket?.takeIf { ready }
@@ -203,12 +204,21 @@ class HuddleSocket(
         }
         synchronized(lock) {
             if (fellBack || (held != null && socket !== held && asked.all { news[it].isNullOrEmpty() })) return null
-            return asked.mapNotNull { box ->
-                val came = news.remove(box)?.sortedBy { it.seq }?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-                handed[box] = came.last().seq
-                box to came
-            }.toMap()
+            // Kept here until Huddle's next read says it kept them ([watch]): the server let a play go as it pushed it.
+            return asked.mapNotNull { box -> news[box]?.sortedBy { it.seq }?.takeIf { it.isNotEmpty() }?.let { box to it } }.toMap()
         }
+    }
+
+    /**
+     * What came on this link for [boxes] and Huddle has not kept yet ([after], by box, the newest seq it kept), for a read
+     * by HTTP while [inbox] answers none (KJB left, the socket closed or coming back): a play the server let go as it pushed
+     * it is only here (council c2, Grok). What Huddle kept goes.
+     */
+    fun waiting(boxes: List<String>, after: Map<String, Long>): Map<String, List<Posted>> = synchronized(lock) {
+        boxes.distinct().mapNotNull { box ->
+            after[box]?.let { from -> news[box]?.removeAll { it.seq <= from } }
+            news[box]?.sortedBy { it.seq }?.takeIf { it.isNotEmpty() }?.let { box to it }
+        }.toMap()
     }
 
     /** Posts [data] of [kind] in [box], as `messages/send` (with [wake], the friend's phone is woken); null when not open. */
@@ -277,37 +287,23 @@ class HuddleSocket(
     }
 
     /**
-     * Under [lock]: [asked] are the boxes now, each after Huddle's cursor in [after]. A box Huddle did not keep all it was
-     * handed of is read again from where Huddle is (as HTTP would); a socket not open yet opens, one open with other boxes
-     * is told the new ones.
+     * Under [lock]: [asked] are the boxes now, each after Huddle's cursor in [after]: what Huddle kept goes, what it did not
+     * stays to be handed again; a socket not open yet opens, one open with other boxes is told the new ones.
      */
     private fun watch(asked: List<String>, after: Map<String, Long>) {
         val changed = asked.toSet() != boxes.toSet()
         for (box in boxes - asked.toSet()) {
             cursor -= box
-            handed -= box
+            kept -= box
             news -= box
             reading -= box
         }
         boxes = asked
         for (box in asked) {
-            val from = after[box]
-            val gave = handed[box]
-            if (gave != null && (from == null || from < gave)) {
-                news -= box
-                if (from == null) {
-                    cursor -= box
-                    handed -= box
-                } else {
-                    cursor[box] = from
-                    handed[box] = from
-                }
-                read(box)
-            } else if (from != null) {
-                handed[box] = from
-                if ((cursor[box] ?: -1) < from) cursor[box] = from
-                news[box]?.removeAll { it.seq <= from }
-            }
+            val from = after[box] ?: continue
+            kept[box] = from
+            if ((cursor[box] ?: -1) < from) cursor[box] = from
+            news[box]?.removeAll { it.seq <= from }
         }
         val open = socket
         if (open == null) {
@@ -444,7 +440,7 @@ class HuddleSocket(
                             val seq = one.text(ID)?.toLongOrNull() ?: continue
                             val data = one.text(DATA) ?: continue
                             // Once each, and never what Huddle has: a box read again brings some twice.
-                            if (seq <= (handed[box] ?: -1) || came.any { it.seq == seq }) continue
+                            if (seq <= (kept[box] ?: -1) || came.any { it.seq == seq }) continue
                             // Its age by the server's own clock, as HuddleClient dates it.
                             val ageMs = serverNow?.let { now -> one.long(SENT_AT)?.let { now - it } }?.coerceAtLeast(0) ?: 0
                             came += Posted(seq, data, clock() - ageMs)
