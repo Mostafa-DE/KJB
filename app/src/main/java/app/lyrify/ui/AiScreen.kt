@@ -121,8 +121,8 @@ data class AiState(
     val locked: LockedPhone get() = lockedPhone(KjbAddons.AI, addon == AddonState.Ready, addonExempt, exemptions)
         .let { if (hold == AiHold.FROZEN || (enabled && modelsPaused)) it.copy(hint = false) else it }
 
-    /** Tonight, from the run, the files, the charger and holds ([waiting] songs from the ledger). */
-    fun night(waiting: Int): NightStatus = nightStatus(enabled, models is ModelState.Ready, progress, hold, pluggedIn, waiting)
+    /** Tonight, from the run, the files, the charger and holds ([waiting] songs from the ledger; null: not counted yet). */
+    fun night(waiting: Int?): NightStatus = nightStatus(enabled, models is ModelState.Ready, progress, hold, pluggedIn, waiting)
 }
 
 /**
@@ -190,14 +190,14 @@ enum class AiActionKind { DOWNLOAD, RESUME, TRY_AGAIN, OPEN_APP_INFO, GET_ADDON,
 
 data class GlanceAction(val kind: AiActionKind, val label: GlanceText)
 
-/** The AI tab at a glance: [ring] (null: an illustration), [centre], one [line], the [sheet] behind it, at most one [action]. */
+/** The AI tab at a glance: [ring] (null: an illustration), [centre], one [line] (null: none yet), the [sheet] behind it, at most one [action]. */
 @Immutable
-data class AiGlance(val ring: Ring?, val centre: Centre, val line: GlanceText, val sheet: GlanceText?, val action: GlanceAction?)
+data class AiGlance(val ring: Ring?, val centre: Centre, val line: GlanceText?, val sheet: GlanceText?, val action: GlanceAction?)
 
 private val EMPTY_RING = Ring(0f, RingColor.HIGHLIGHT)
 
-/** The spec's state table (5.6): the files while they are not ready, else tonight. [waiting]: songs waiting for the AI. */
-fun aiGlance(state: AiState, waiting: Int): AiGlance {
+/** The spec's state table (5.6): the files while they are not ready, else tonight. [waiting]: songs waiting for the AI (null: not counted yet). */
+fun aiGlance(state: AiState, waiting: Int?): AiGlance {
     if (state.chip == null) return AiGlance(null, Centre.Icon(R.drawable.ic_memory), GlanceText(R.string.ai_no_chip), GlanceText(R.string.ai_no_chip_detail), null)
     if (!state.newEnough) {
         return AiGlance(null, Centre.Icon(R.drawable.ic_system_update), GlanceText(R.string.ai_unsupported), GlanceText(R.string.ai_unsupported_detail), null)
@@ -251,6 +251,8 @@ fun aiGlance(state: AiState, waiting: Int): AiGlance {
             AiHold.FROZEN -> held(RingColor.OUTLINE, R.drawable.ic_pause_circle, R.string.ai_held_frozen, R.string.ai_held_frozen_detail)
                 .copy(action = allowLocked(state))
         }
+        // The empty ring and nothing said until the songs waiting are counted: never All done first.
+        NightStatus.Counting -> AiGlance(EMPTY_RING, Centre.Glyph, null, null, null)
         NightStatus.AllDone -> AiGlance(
             Ring(1f, RingColor.SYNCED),
             Centre.Icon(R.drawable.ic_check, tint = RingColor.SYNCED),
@@ -436,8 +438,8 @@ sealed interface TileValue {
 /** The Now tab's AI tile: a mini [ring], a big [value] and a two-word [label]. */
 data class AiTile(val ring: Ring?, val value: TileValue, @StringRes val label: Int)
 
-/** The AI tile for [state]; null while AI lyrics are off or do not run on this phone. */
-fun aiTile(state: AiState, waiting: Int): AiTile? {
+/** The AI tile for [state]; null while AI lyrics are off or do not run on this phone, and until the songs waiting are counted. */
+fun aiTile(state: AiState, waiting: Int?): AiTile? {
     if (!state.supported || !state.enabled) return null
     val ring = aiGlance(state, waiting).ring
     when (state.addon) {
@@ -475,6 +477,7 @@ fun aiTile(state: AiState, waiting: Int): AiTile? {
             },
         )
         NightStatus.AllDone -> AiTile(ring, TileValue.Text(R.string.ai_all_done), R.string.ai_title)
+        NightStatus.Counting -> null
     }
 }
 
@@ -489,7 +492,7 @@ fun aiResults(counts: Map<LyricsStatus, Int>): List<Pair<LyricsStatus, Int>> = A
  * room; a full phone counts only once the user asked for the AI. And the add-on: getting it failed or waits for the
  * phone's install switch, it is out of date or not KJB's, or a user who had the AI needs it to keep using it.
  */
-fun aiAttention(state: AiState, waiting: Int): Boolean {
+fun aiAttention(state: AiState, waiting: Int?): Boolean {
     if (!state.supported) return false
     val models = state.models
     val addon = state.addon
@@ -515,7 +518,7 @@ private fun percent(done: Long, total: Long): Int = (done * 100 / total.coerceAt
 fun AiScreen(
     state: AiState,
     counts: Map<LyricsStatus, Int>,
-    waiting: Int,
+    waiting: Int?,
     doneToday: Int,
     actions: AiActions,
     contentPadding: PaddingValues,
@@ -589,7 +592,7 @@ fun AiScreen(
             }
         }
     }
-    sheet?.let { text -> HelpSheet(glanceText(glance.line), glanceText(text)) { sheet = null } }
+    sheet?.let { text -> glance.line?.let { HelpSheet(glanceText(it), glanceText(text)) { sheet = null } } }
     if (howItWorks) AiInfoSheet { howItWorks = false }
     val models = state.models
     if (downloadSheet && models != null) {
@@ -629,20 +632,21 @@ private fun AiSwitchBar(on: Boolean, enabled: Boolean, onSwitch: (Boolean) -> Un
 private fun AiGlanceView(glance: AiGlance, onLine: () -> Unit, onAction: (AiActionKind) -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(horizontal = ScreenPadding)) {
         AiRing(glance.ring, glance.centre, size = RING_SIZE)
-        val line = glanceText(glance.line)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier
-                .clip(CircleShape)
-                .then(if (glance.sheet != null) Modifier.clickable(onClick = onLine) else Modifier)
-                .heightIn(min = 48.dp)
-                .padding(horizontal = 12.dp)
-                .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-        ) {
-            // The line under the ring (.statline): 16/24 medium.
-            Text(line, style = body(16f, 24, 500), textAlign = TextAlign.Center)
-            if (glance.sheet != null) Icon(painterResource(R.drawable.ic_info), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        glance.line?.let { line ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .then(if (glance.sheet != null) Modifier.clickable(onClick = onLine) else Modifier)
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 12.dp)
+                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            ) {
+                // The line under the ring (.statline): 16/24 medium.
+                Text(glanceText(line), style = body(16f, 24, 500), textAlign = TextAlign.Center)
+                if (glance.sheet != null) Icon(painterResource(R.drawable.ic_info), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            }
         }
         glance.action?.let { action ->
             LyrifyButton(
@@ -848,7 +852,7 @@ private fun AiRows(
 
 /** The download row's line: "980 MB · Ready", else the download state's line ([paused]: by the phone). */
 internal fun downloadLine(models: ModelState, paused: Boolean): GlanceText =
-    if (models is ModelState.Ready) GlanceText(R.string.ai_models_ready, listOf(GlanceArg.Bytes(models.totalBytes))) else downloadGlance(models, paused).line
+    if (models is ModelState.Ready) GlanceText(R.string.ai_models_ready, listOf(GlanceArg.Bytes(models.totalBytes))) else checkNotNull(downloadGlance(models, paused).line) { "a download's glance has its line" }
 
 /** The AI download: its size, its state, and "Delete download" in red while something is on the phone. */
 @Composable

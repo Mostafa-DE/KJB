@@ -316,7 +316,7 @@ class AiGlanceTest {
         for (m in models) for (p in progress) for (h in holds) for (plugged in listOf(true, false)) for (waiting in listOf(0, 3)) {
             val g = glance(state(models = m, progress = p, hold = h, pluggedIn = plugged), waiting)
             assertTrue("$m $p $h", g.ring != null)
-            assertTrue("$m $p $h", g.line.res != 0)
+            assertTrue("$m $p $h", g.line?.res != 0)
         }
     }
 

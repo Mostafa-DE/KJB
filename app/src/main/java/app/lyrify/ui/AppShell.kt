@@ -202,8 +202,9 @@ fun AppShell(
     )
     // Songs waiting for the AI need a look at their files: off the main thread, while the AI is on, and only where they
     // show (Tools' AI row, the AI page, Companion Now's tile) or the dock's dot needs them (the AI held as not allowed).
-    // They are counted once at the start too, so the first look shows no "All done" before them. A ledger write during
-    // a sweep looks at no file meanwhile; the last counts stay until a new count as they show again (area council u1).
+    // They are counted once at the start too, and nothing is said of them until then, never "All done" first. A ledger
+    // write during a sweep looks at no file meanwhile; the last counts stay until a new count as they show again (area
+    // council u1).
     val aiCounted = state.aiWaitingShows || ai.hold == AiHold.NOT_ALLOWED
     val aiCounts = produceState<Pair<Int, Int>?>(null, ledger, ai.enabled, aiCounted) {
         if (ai.enabled && (aiCounted || value == null)) {
@@ -212,14 +213,14 @@ fun AppShell(
                 AiQueue.of(ledger, at, ::audioWithoutLyrics).size to AiQueue.doneSince(ledger, at - DAY_MS)
             }
         }
-    }.value ?: (0 to 0)
+    }.value
     val dupes by rememberDuplicates().state.collectAsStateWithLifecycle()
     val tones by remember(context) { ToneListStore.of(context).state }.collectAsStateWithLifecycle(TonesState())
     // Bookmarks' count once they are read: a place kept as music plays changes no count, so it redraws nothing here.
     val bookmarks by remember(context) {
         PlayerExtras.of(context).state.combine(PlayerExtras.of(context).ready) { state, read -> state.bookmarks.values.sumOf { it.size }.takeIf { read } }
     }.collectAsStateWithLifecycle(null)
-    val rows = toolRows(checks, dupesView(dupes), dupes.badge, tones.tones.size, coversTagsRow(), ai, aiCounts.first, downloadsRow(), rememberTrashSongs(), bookmarks, huddleRow())
+    val rows = toolRows(checks, dupesView(dupes), dupes.badge, tones.tones.size, coversTagsRow(), ai, aiCounts?.first, downloadsRow(), rememberTrashSongs(), bookmarks, huddleRow())
     val own = rememberOwnNow()
     val followed by NowPlaying.followed.collectAsStateWithLifecycle()
     val other = rememberOtherSession(followed?.takeIf { grants.access.notifications })
@@ -230,7 +231,7 @@ fun AppShell(
     val slot = bottomSlot(nav.selectionBar != null, state.chrome, ime)
     val barOnScreen = slot == BottomSlot.BAR_AND_DOCK && bar != NowBarShows.Hidden
     val chromeStill = rememberChromeStill(slot != BottomSlot.NONE, state.views, barOnScreen, reduced)
-    val dot = toolsDot(checks, dupes.badge, aiAttention(ai, aiCounts.first))
+    val dot = toolsDot(checks, dupes.badge, aiAttention(ai, aiCounts?.first))
     // The bar's Huddle item pings while a friend plays now, and every header's Huddle shows it too (LocalDockBar); read
     // only where they show, so nothing else redraws.
     val huddleLive = rememberHuddleLive()
@@ -319,7 +320,7 @@ fun AppShell(
                                         DockTab.SEARCH -> SearchPage()
                                         DockTab.TOOLS -> ToolsScreen(rows, nav::open)
                                     }
-                                    else -> PageContent(page, settings, onSettings, grants, ai, aiActions, aiCounts.first, aiCounts.second, counts, backup, versionName, checkActions, checkAnswers)
+                                    else -> PageContent(page, settings, onSettings, grants, ai, aiActions, aiCounts?.first, aiCounts?.second ?: 0, counts, backup, versionName, checkActions, checkAnswers)
                                 }
                             }
                         }
@@ -386,7 +387,7 @@ fun AppShell(
                         connected = connected,
                         timing = timing,
                         checks = checks,
-                        aiTile = aiTile(ai, aiCounts.first),
+                        aiTile = aiTile(ai, aiCounts?.first),
                         removal = removal,
                         banner = { LyricsBanners(lyrics, Modifier) },
                         onRetryFailed = onRetryFailed,
@@ -423,7 +424,7 @@ private fun PageContent(
     grants: Grants,
     ai: AiState,
     aiActions: AiActions,
-    aiWaiting: Int,
+    aiWaiting: Int?,
     aiDoneToday: Int,
     counts: Map<LyricsStatus, Int>,
     backup: BackupActions,

@@ -30,7 +30,7 @@ class ToolsRowsTest {
         tones: Int = 0,
         coversTags: EntryRow? = null,
         ai: AiState = ai(enabled = false),
-        aiWaiting: Int = 0,
+        aiWaiting: Int? = 0,
         trash: List<TrashedSong>? = null,
         bookmarks: Int? = null,
     ): Map<Tool, ToolRow> = toolRows(checks, dupes, dupesBadge, tones, coversTags, ai, aiWaiting, trash = trash, bookmarks = bookmarks).associateBy { it.tool }
@@ -106,6 +106,18 @@ class ToolsRowsTest {
         )
         assertEquals(ToolLine.Ai(TileValue.Text(R.string.ai_tile_get), R.string.ai_tile_download), rows(ai = ai(models = ModelState.Missing(0, TOTAL))).getValue(Tool.AI).line)
         assertEquals(ToolLine.Text(R.string.ai_all_done), rows(ai = ai(), aiWaiting = 0).getValue(Tool.AI).line)
+    }
+
+    @Test
+    fun `AI lyrics says nothing about the songs waiting until they are first counted, never All done`() {
+        // Area council u1: a cold start onto Tools, or the AI page in its first moment, showed All done, then the count.
+        assertNull(rows(ai = ai(), aiWaiting = null).getValue(Tool.AI).line)
+        assertNull(aiTile(ai(), null))
+        assertNull(aiGlance(ai(), null).line)
+        assertFalse(rows(ai = ai(), aiWaiting = null).getValue(Tool.AI).dot)
+        // What needs no count still shows: the AI off, or its night under way.
+        assertEquals(ToolLine.Text(R.string.tools_ai_off), rows(ai = ai(enabled = false), aiWaiting = null).getValue(Tool.AI).line)
+        assertEquals(ToolLine.Ai(TileValue.Fraction(12, 40), R.string.ai_tile_tonight), rows(ai = ai(progress = AiProgress(12, 40, null)), aiWaiting = null).getValue(Tool.AI).line)
     }
 
     @Test

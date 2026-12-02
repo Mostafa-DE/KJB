@@ -82,7 +82,7 @@ data class ToolRow(val tool: Tool, val line: ToolLine?, val badge: Int? = null, 
  * The rows of Tools for what each feature says now: [checks] songs to check, Duplicates' [dupes] view and [dupesBadge]
  * groups not opened yet, the songs in the phone's [trash] ([trashSongs]; null until read), [tones] made, the
  * [bookmarks] kept (null until read), Covers & tags' line and badge ([coversTags], from its milestone), the AI's state
- * with [aiWaiting] songs waiting for it, and Huddle's line and badge ([huddle], [huddleEntry]). On a phone the AI does
+ * with [aiWaiting] songs waiting for it (null: not counted yet), and Huddle's line and badge ([huddle], [huddleEntry]). On a phone the AI does
  * not run on there is no AI row at all, no dead button (the AI add-on design).
  */
 fun toolRows(
@@ -92,7 +92,7 @@ fun toolRows(
     tones: Int,
     coversTags: EntryRow?,
     ai: AiState,
-    aiWaiting: Int,
+    aiWaiting: Int?,
     downloads: EntryRow? = null,
     trash: List<TrashedSong>? = null,
     bookmarks: Int? = null,
@@ -120,14 +120,19 @@ private fun dupesLine(dupes: DupesView): ToolLine? = when (dupes) {
     is DupesView.Results -> dupes.results.groups.size.let { if (it > 0) ToolLine.Count(R.plurals.dupes_groups, it) else ToolLine.Text(R.string.tools_dupes_none) }
 }
 
-/** Get AI or its update, off, all done, or what the Companion Now tile would say ("12/40 · AI tonight"). */
-private fun aiLine(ai: AiState, waiting: Int): ToolLine {
+/**
+ * Get AI or its update, off, all done, or what the Companion Now tile would say ("12/40 · AI tonight"); nothing until the
+ * songs [waiting] are counted.
+ */
+private fun aiLine(ai: AiState, waiting: Int?): ToolLine? {
     val tile = aiTile(ai, waiting)
+    val night = ai.night(waiting)
     return when {
         ai.addon == AddonState.Missing || ai.addon == AddonState.Untrusted -> ToolLine.Text(R.string.ai_addon_get)
         ai.addon is AddonState.Outdated -> ToolLine.Text(R.string.tools_ai_update)
+        night == NightStatus.Counting -> null
         tile == null -> ToolLine.Text(R.string.tools_ai_off)
-        ai.night(waiting) == NightStatus.AllDone -> ToolLine.Text(R.string.ai_all_done)
+        night == NightStatus.AllDone -> ToolLine.Text(R.string.ai_all_done)
         else -> ToolLine.Ai(tile.value, tile.label)
     }
 }
@@ -247,7 +252,7 @@ fun TonesPage(ledger: LedgerState, onBack: () -> Unit) {
 fun AiPage(
     state: AiState,
     counts: Map<LyricsStatus, Int>,
-    waiting: Int,
+    waiting: Int?,
     doneToday: Int,
     actions: AiActions,
     onOpenStatus: (LyricsStatus) -> Unit,
