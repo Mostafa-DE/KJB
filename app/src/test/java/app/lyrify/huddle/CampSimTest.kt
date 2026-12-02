@@ -60,7 +60,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -407,7 +406,10 @@ class CampSimTest {
                 })
                 scope.backgroundScope.launch {
                     core.book.map { book -> book.current?.let { queue -> queue.id to queue.items.drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1).map { it.song.path } } }
-                        .distinctUntilChanged().drop(1).collect { hostMoved() }
+                        .distinctUntilChanged().drop(1).collect {
+                            hostMoved()
+                            stirred.value++
+                        }
                 }
                 val side = object : CampSide {
                     override suspend fun played() = camp.played()
@@ -537,7 +539,7 @@ class CampSimTest {
                 }
                 val queue = core.book.value.current ?: return null
                 // The host's own move waiting for its start (ss1): its song and its place then, as the Camp starts it.
-                val waiting = turns?.hostMove
+                val waiting = turns?.waitingIn(queue)
                 val at = waiting?.let { pending -> queue.items.indexOfFirst { it.uid == pending.uid }.takeIf { it >= 0 } } ?: queue.index
                 val item = queue.items.getOrNull(at) ?: return null
                 val tune = CampPart.campMusic(queue, library, item.uid)?.let { tuneAt(it.path) }?.takeIf { it.hash !in unreadable } ?: return null
@@ -553,7 +555,7 @@ class CampSimTest {
                     buffering = engine.playbackState == Player.STATE_BUFFERING, move = waiting?.takeIf { it.uid == item.uid }?.number,
                     held = engine.suppression != Player.PLAYBACK_SUPPRESSION_REASON_NONE, moveUid = waiting?.takeIf { it.uid == item.uid }?.uid,
                 )
-                // As CampPart: the place read on the main thread first, then the songs' audio hashed off it (as fx6 item 5).
+                // As CampPart: the place read on the main thread first, then the songs' audio hashed off it (council round 4, fx6 item 5).
                 delay(hashMs)
                 return now
             }
@@ -965,7 +967,6 @@ class CampSimTest {
         return Triple(sim, from, next)
     }
 
-    @Ignore("finding fx6-F2 (realistic sim, fx6 item 5): the PUT_ON lead is timed to the playing callback (no audio start, as START was before fx6 item 1) and moves 0.3 of the way, so kit's put-on at the live place lands about 300 ms behind and speed takes over 8 s: kit 137 ms off the host 8 to 30 s after the Next (bound 80)")
     @Test
     fun `on a slow jittery network that loses states the members stay in step, never step out, and follow the host's Next`() = runTest(timeout = 60.seconds) {
         val (sim, from, next) = slowNet()
@@ -986,7 +987,6 @@ class CampSimTest {
     // later or come with less time left than its player takes to play it (11a), cannot start with the others (nobody waits
     // for it), so it joins at the live place; the others start together.
 
-    @Ignore("finding fx6-F1 (realistic sim, fx6 item 5): PREPARE is learnt only from held starts, so kit (loads in 420 ms) is not ready for its first Next after its join: kit starts the bell 250 ms after the host")
     @Test
     fun `on a slow network that delivers every state the host's Next starts the new song on every phone together, after a short fade, never twice (target)`() = runTest(timeout = 60.seconds) {
         val (sim, _, next) = slowNet(slow.copy(lossPct = 0))
@@ -1002,7 +1002,6 @@ class CampSimTest {
         }
     }
 
-    @Ignore("finding fx6-F2 (realistic sim, fx6 item 5): the PUT_ON lead is timed to the playing callback (no audio start, as START was before fx6 item 1) and moves 0.3 of the way, so kit's put-on at the live place lands about 300 ms behind and speed takes over 8 s: kit joins the bell 318 ms behind the host's place (bound 80)")
     @Test
     fun `on a slow network that loses states a member whose Next came late joins the new song at the live place within the resend window, the others together (target)`() = runTest(timeout = 60.seconds) {
         val (sim, _, next) = slowNet { it["wren"].loseStates["kit"] = 1 }
@@ -1036,7 +1035,6 @@ class CampSimTest {
         }
     }
 
-    @Ignore("finding fx6-F2 (realistic sim, fx6 item 5): the PUT_ON lead is timed to the playing callback (no audio start, as START was before fx6 item 1) and moves 0.3 of the way, so kit's put-on at the live place lands about 300 ms behind and speed takes over 8 s: kit 132 ms off the host 8 to 20 s after the Next (bound 80)")
     @Test
     fun `a host's Next whose state send to one member got no answer still reaches that member soon`() = runTest(timeout = 60.seconds) {
         // F1 (rt1): one failed send on the host's side (the network blinked as it sent): the same state goes to that member
@@ -1058,7 +1056,6 @@ class CampSimTest {
         assertEquals("kit heard the bell's place once", emptyList<Long>(), replays(sim["kit"], next, next + 20_000))
     }
 
-    @Ignore("finding fx6-F2 (realistic sim, fx6 item 5): the PUT_ON lead is timed to the playing callback (no audio start, as START was before fx6 item 1) and moves 0.3 of the way, so kit's put-on at the live place lands about 300 ms behind and speed takes over 8 s: kit over 80 ms off the host 5 s after it first plays")
     @Test
     fun `a member whose join's first Camp state got no answer at the host still joins and plays the Camp's place`() = runTest(timeout = 60.seconds) {
         // F1 (rt1): the join on a flaky network: the host's state answering it never reached the server; it goes again
@@ -1091,7 +1088,6 @@ class CampSimTest {
         return sim to sim.phones.values.associate { phone -> phone.name to phone.span(next, next + 10_000).first { it.hash == "h-bell" } }
     }
 
-    @Ignore("finding fx6-F1 (realistic sim, fx6 item 5): PREPARE is learnt only from held starts, so kit (loads in 420 ms) is not ready for its first Next after its join: kit starts the bell 320 ms after the host")
     @Test
     fun `a host whose player takes a second to read its song still starts its Next on every phone together`() = runTest(timeout = 60.seconds) {
         // Council round 3: the start was fixed at the host's first turn and its state stamped after the song's audio was
@@ -1104,7 +1100,6 @@ class CampSimTest {
         }
     }
 
-    @Ignore("finding fx6-F1 (realistic sim, fx6 item 5): PREPARE is learnt only from held starts, so kit (loads in 420 ms) is not ready for its first Next after its join: kit starts the bell 350 ms after the host, 375 ms in")
     @Test
     fun `a host's post to one member hanging as it taps Next keeps the others' start, and that member joins at the live place`() = runTest(timeout = 60.seconds) {
         // Council round 3: the host's states waited for every member's post, so one in flight held the Next back for all.
@@ -1129,7 +1124,6 @@ class CampSimTest {
         assertTrue("auk in step: ${offMs(sim["auk"], wren, auk.atMs + 6_000, auk.atMs + 8_000)} ms", offMs(sim["auk"], wren, auk.atMs + 6_000, auk.atMs + 8_000) <= IN_STEP_MS)
     }
 
-    @Ignore("finding fx6-F1 (realistic sim, fx6 item 5): PREPARE is learnt only from held starts, so kit (loads in 420 ms) is not ready for its first Next after its join; and its raised lead reaches the host only at its next HERE (fx6-F4): kit starts the bell 350 ms after the host, put on at the live place 381 ms in")
     @Test
     fun `a member who joined a moment ago starts the host's Next with the others (target)`() = runTest(timeout = 60.seconds) {
         // Council round 4 (fx6 item 5): Auk joins once Kit and Wren play on, plays the Camp's place a few seconds, and the
@@ -1149,6 +1143,39 @@ class CampSimTest {
             assertTrue("$name hears the bell's start: ${start.positionMs} ms", start.positionMs <= CampFollower.STEP_MS)
             assertEquals("$name: the bell's place heard once", emptyList<Long>(), replays(sim[name], next, next + 10_000))
         }
+    }
+
+    @Test
+    fun `a member joining is in step with the host 2 s after its first sound, its put-on's landing dipped at once, never left to speed (fx6 item 7)`() = runTest(timeout = 60.seconds) {
+        // fx4's measure (fx6 item 7): a member's first put-on, its put-on lead not learnt yet, landed 400 ms behind, just
+        // under a seek, and took 13 s of speed to come in step.
+        val sim = camp(listOf(lanternTune, bellTune), startMs = 30_000, settleMs = 9_000)
+        sim.story(3_000, 10_000, "join and settle")
+        for (name in listOf("kit", "auk")) {
+            val first = sim[name].span(3_000, 12_000).first { it.hash != null }
+            assertTrue("$name in step 2 s after its first sound at ${first.atMs}: ${offMs(sim[name], sim["wren"], first.atMs + 2_000, first.atMs + 6_000)} ms", offMs(sim[name], sim["wren"], first.atMs + 2_000, first.atMs + 6_000) <= IN_STEP_MS)
+        }
+    }
+
+    @Test
+    fun `a member whose main thread is busy across the host's start is sought under its hold and comes in in step with the host (fx6 item 6)`() = runTest(timeout = 60.seconds) {
+        // Grok round 4: woken after the start, a held member was sought to the live place a seek's lead on, but under its hold it
+        // sounds a start's time after its seek is ready too: it came in that much behind and drew the others up.
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
+        val kit = sim["kit"]
+        sim.run(5_000)
+        val tap = sim.now
+        sim["wren"].userNext()
+        while (kit.steps.lastOrNull()?.second?.hold != true && sim.now < tap + 3_000) sim.run(TICK_MS)
+        val start = kit.sentHere.last { it.state.startMs != null }.state.startMs!! - SERVER
+        // Held for its start: its main thread then busy till 300 ms past it.
+        kit.mainBusyUntil = start + 300
+        sim.run(10_000)
+        sim.story(tap - 500, tap + 4_000, "kit's main thread busy across the start")
+        val first = kit.span(start, start + 3_000).first { it.hash == "h-bell" }
+        val host = sim["wren"].at(first.atMs)!!
+        assertTrue("kit comes in at the host's place: ${first.positionMs} ms, the host ${host.positionMs} ms", host.hash == "h-bell" && abs(first.positionMs - host.positionMs) <= IN_STEP_MS)
+        assertTrue("kit in step: ${offMs(kit, sim["wren"], first.atMs, first.atMs + 5_000)} ms", offMs(kit, sim["wren"], first.atMs, first.atMs + 5_000) <= IN_STEP_MS)
     }
 
     // 6. The host hands over mid-song
@@ -1205,7 +1232,6 @@ class CampSimTest {
         assertTrue(offMs(sim["kit"], sim["auk"], added + 5_000, added + 15_000) <= 2 * IN_STEP_MS)
     }
 
-    @Ignore("finding fx6-F2 (realistic phones, on fx6's sim): kit's put-on at the live place lands about 300 ms behind (PUT_ON timed to the playing callback, moves 0.3 of the way): kit off the host over 80 ms from 5 to 15 s after the add (green with uniform phones, fx4)")
     @Test
     fun `songs added once the host's queue ran out play on the host too, in step with its members (target)`() = runTest(timeout = 60.seconds) {
         val (sim, added) = ranOut()
@@ -1251,7 +1277,6 @@ class CampSimTest {
         assertTrue("and goes on playing it", wren.span(tap + 2_500, tap + 5_000).all { it.hash == "h-bell" })
     }
 
-    @Ignore("finding fx6-F1 (realistic phones, fx5 scenario on fx6's sim): PREPARE is learnt only from held starts, so kit (loads in 420 ms) is not ready for its first Next: kit starts the bell 320 ms after the host's speaker")
     @Test
     fun `a host whose speaker is late is heard in step with its members, and its Next starts with theirs (council round 4, Opus P2)`() = runTest(timeout = 60.seconds) {
         // Council round 4 (Opus P2): the host's own "My speaker is late" counted for nothing on its own queue, so its members
@@ -1327,7 +1352,6 @@ class CampSimTest {
     /** Whether any phone played the song of [hash] from [fromMs] to [toMs]. */
     private fun Sim.anyPlayed(hash: String, fromMs: Long, toMs: Long): Boolean = phones.values.any { phone -> phone.span(fromMs, toMs).any { it.hash == hash } }
 
-    @Ignore("finding fx6-F1 (realistic phones, fx5 scenario on fx6's sim): PREPARE is learnt only from held starts, so kit (loads in 420 ms) is not ready for its first Next: kit starts the bell 370 ms after the host, 389 ms in")
     @Test
     fun `a host's Next within its own music still starts on every phone together after its wait (council round 4, item 1 regression)`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
@@ -1339,7 +1363,6 @@ class CampSimTest {
         assertTrue("scheduled, never at once: ${sim.firsts("h-bell", tap)}", sim.firsts("h-bell", tap).getValue("wren")!!.atMs - tap >= 500)
     }
 
-    @Ignore("finding fx6-F3 (realistic phones, fx5 scenario on fx6's sim): no START sample before the first held start, and the phones' audio starts 25 to 110 ms after a Play: auk 90 ms before the host, kit 150 ms after")
     @Test
     fun `a host back to its music after a podcast starts it on every phone together (council round 4, item 1 regression)`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, talkTune, bellTune), startMs = 30_000)
@@ -1355,7 +1378,6 @@ class CampSimTest {
         sim.assertTogether("h-bell", tap)
     }
 
-    @Ignore("finding fx6-F1 (realistic phones, fx5 scenario on fx6's sim): PREPARE is learnt only from held starts, so kit (loads in 420 ms) is not ready for its first Next: kit starts the bell 320 ms after the host")
     @Test
     fun `a host whose songs take 2 s to read the first time still starts its Next on every phone together (council round 4, Grok review)`() = runTest(timeout = 60.seconds) {
         // Grok review: the 1.5 s backstop let the move go while its songs were still read, so the host started alone.
@@ -1367,7 +1389,6 @@ class CampSimTest {
         }
     }
 
-    @Ignore("finding fx6-F1 (realistic phones, fx5 scenario on fx6's sim): PREPARE is learnt only from held starts, so kit (loads in 420 ms) is not ready for its first Next: kit starts the ferry 320 ms after the host")
     @Test
     fun `a host's second tap while its first one's songs are read is the only one any phone plays (council round 4, GPT P1)`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
@@ -1384,7 +1405,6 @@ class CampSimTest {
         sim.assertTogether("h-ferry", tap)
     }
 
-    @Ignore("finding fx6-F2 (realistic phones, on fx6's sim): kit's put-on at the live place lands about 300 ms behind (PUT_ON timed to the playing callback, moves 0.3 of the way): kit 320 ms off the host")
     @Test
     fun `a host's song removed while its tap's songs are read is never played, the song after it is (council round 4, Grok F2)`() = runTest(timeout = 60.seconds) {
         // Grok review F2: the read of the removed song still in flight was stamped for the move, which kept its number.
@@ -1402,7 +1422,6 @@ class CampSimTest {
         sim.assertInStepOn("h-tin", tap)
     }
 
-    @Ignore("finding fx6-F1 (realistic phones, fx5 scenario on fx6's sim): PREPARE is learnt only from held starts, so kit (loads in 420 ms) is not ready for its first Next: kit starts the bell 370 ms after the host, 399 ms in")
     @Test
     fun `a host's post of its Camp before answering late never takes a member out of its new Camp (council round 4, GPT P2)`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(ferryTune, bellTune), startMs = 30_000)
@@ -1432,7 +1451,6 @@ class CampSimTest {
         assertTrue("kit starts the bell with the host: $firsts", abs(firsts.getValue("kit")!!.atMs - firsts.getValue("wren")!!.atMs) <= IN_STEP_MS)
     }
 
-    @Ignore("finding fx6-F1 (realistic phones, fx5 scenario on fx6's sim): PREPARE is learnt only from held starts, so kit (loads in 420 ms) is not ready for its first Next: kit starts the bell 360 ms after the host, 380 ms in")
     @Test
     fun `a Play while the host's Next waits leaves the Next to start on every phone together (council round 4, P3)`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
@@ -1447,7 +1465,6 @@ class CampSimTest {
         sim.assertTogether("h-bell", tap)
     }
 
-    @Ignore("finding fx6-F1 (realistic phones, fx5 scenario on fx6's sim): PREPARE is learnt only from held starts, so kit (loads in 420 ms) is not ready for its first Next: kit starts the bell 370 ms after the host, 393 ms in")
     @Test
     fun `a host's read cut short once leaves its next Next to start on every phone together (council round 4, P3)`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
@@ -1462,7 +1479,6 @@ class CampSimTest {
         sim.assertTogether("h-bell", tap)
     }
 
-    @Ignore("finding fx6-F1 (realistic phones, fx5 scenario on fx6's sim): PREPARE is learnt only from held starts, so kit (loads in 420 ms) is not ready for its first Next: kit starts the bell 370 ms after the host, 385 ms in")
     @Test
     fun `two states in a row a member got only when sent again leave the host's next Next as quick as before (council round 4, P3)`() = runTest(timeout = 60.seconds) {
         // Council round 4 (P3): the second read as the host's clock stepped, so its wait for the resend counted as Kit's
@@ -1485,7 +1501,6 @@ class CampSimTest {
         assertTrue("tap to sound ${first - tap} ms", first - tap <= TAP_TO_SOUND_MS)
     }
 
-    @Ignore("finding fx6-F2 (realistic phones, on fx6's sim): kit's put-on at the live place lands about 300 ms behind (PUT_ON timed to the playing callback, moves 0.3 of the way): kit 329 ms off the host")
     @Test
     fun `a host's tapped song removed during the wait plays the song after it in the queue, never the one after the song playing (council round 4, Grok item 7)`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune, tinTune), startMs = 30_000)
@@ -1501,7 +1516,22 @@ class CampSimTest {
         sim.assertInStepOn("h-tin", tap)
     }
 
-    @Ignore("finding fx6-F2 (realistic phones, on fx6's sim): kit's put-on at the live place lands about 300 ms behind (PUT_ON timed to the playing callback, moves 0.3 of the way): kit 191 ms off the host")
+    @Test
+    fun `a host's tapped song removed during the wait starts the song after it on every phone together, at full volume (fx6, fx5's finding)`() = runTest(timeout = 60.seconds) {
+        // fx5's finding (council round 4): a member whose held move changed song at the same start came in at the host's place
+        // but up from silence over its first ~120 ms, 180 to 220 ms after the host.
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune, tinTune), startMs = 30_000)
+        val wren = sim["wren"]
+        sim.run(3_000)
+        val tap = sim.now
+        wren.userPick(2)
+        sim.run(300)
+        wren.takeOut(2)
+        sim.run(10_000)
+        sim.story(tap - 500, tap + 4_000, "the tapped song removed during the wait, the song after it together")
+        sim.assertTogether("h-tin", tap)
+    }
+
     @Test
     fun `a host's tapped last song removed during the wait lets the song playing play on, back up, on every phone (council round 4, Grok item 7)`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
@@ -1520,7 +1550,6 @@ class CampSimTest {
         }
     }
 
-    @Ignore("finding fx6-F2 (realistic phones, on fx6's sim): kit's put-on at the live place lands about 300 ms behind (PUT_ON timed to the playing callback, moves 0.3 of the way): kit 329 ms off the host")
     @Test
     fun `a host's Next whose song is removed before its player hears of it plays the song after it, never the old song alone (council round 4, Grok item 7)`() = runTest(timeout = 60.seconds) {
         // Grok round 4: the turn ran before the queue's change reached the player, took the removed song for the one after
@@ -1541,7 +1570,6 @@ class CampSimTest {
 
     // Pause and Resume for everyone
 
-    @Ignore("finding fx6-F3 (realistic sim, fx6 item 5): no START sample before the first held start, so phones whose audio starts 25 to 110 ms after a Play start their first held start that far apart: auk 28.57 s, wren 28.60 s, kit 28.68 s (110 ms, bound 100)")
     @Test
     fun `Resume for everyone starts the Camp's song on every phone at one time, the host's too, from where it paused (target)`() = runTest(timeout = 60.seconds) {
         // Council round 3 (Opus P2-6, fx3 item 3): the host played at once and each member came in after its delivery.
@@ -1675,15 +1703,15 @@ class CampSimTest {
         /** One UI task of an app switch on the main thread. */
         const val UI_TASK_MS: Long = 40
 
-        /** A host's tap to its first sound with scheduled starts on [LINES]: the coalescing, the slowest member's lead and the load. */
-        const val TAP_TO_SOUND_MS: Long = 1_000
-
         /**
          * Each phone's time to load a song, and how long after it begins to play its audio starts (an AudioTrack starting;
          * council round 3, fx2 7b): phones unlike each other (council round 4, fx6 item 5).
          */
         val LOADS = mapOf("wren" to 180L, "kit" to 420L, "auk" to 260L)
         val RESUMES = mapOf("wren" to 40L, "kit" to 110L, "auk" to 25L)
+
+        /** A host's tap to its first sound with scheduled starts on [LINES]: the coalescing, the slowest member's lead and the load. */
+        const val TAP_TO_SOUND_MS: Long = 1_000
 
         val LINES = mapOf("wren" to Line(30, 30, jitterMs = 10), "kit" to Line(50, 70, jitterMs = 20), "auk" to Line(90, 60, jitterMs = 20))
 

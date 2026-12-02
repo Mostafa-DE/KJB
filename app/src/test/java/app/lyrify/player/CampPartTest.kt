@@ -384,6 +384,21 @@ class CampPartTest {
             error("never ready: state ${engine.playbackState}, ${engine.error}")
         }
 
+        /**
+         * Till the player playing has [ms] of music read ahead (the songs after it loaded too), as [ready]: the loader reads in
+         * real time, and a song not loaded by the time the one before ends is no gapless change, whatever the test.
+         */
+        fun buffered(ms: Long) {
+            repeat(3_000) {
+                if (exos.first().totalBufferedDuration >= ms) return
+                ShadowSystemClock.advanceBy(Duration.ofMillis(10))
+                loopers.forEach { it.idle() }
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            error("never read ahead: ${exos.first().totalBufferedDuration} ms")
+        }
+
         fun release() {
             scope.cancel()
             engine.release()
@@ -477,6 +492,8 @@ class CampPartTest {
                     }
                 })
                 real.ready()
+                // Both songs read (the pause at the end on, the first song's end is read but not the next song's).
+                if (!lateRelease) real.buffered(4_000)
                 real.engine.setPlayWhenReady(true)
                 real.step(500)
                 if (lateRelease) real.engine.setPauseAtEndOfItems(false)
@@ -637,9 +654,12 @@ class CampPartTest {
                     stirred++
                 }
             })
+            // The players play on, and the clock since boot the player part reads (SystemClock: a move's time to be ready and to
+            // its first sound) moves with them, as in the Camp simulation.
             test.backgroundScope.launch {
                 while (true) {
                     delay(FadeRig.STEP_MS)
+                    ShadowSystemClock.advanceBy(Duration.ofMillis(FadeRig.STEP_MS))
                     slots.toList().forEach { it.advance() }
                 }
             }
@@ -1057,7 +1077,8 @@ class CampPartTest {
             val view = loop.view(loop.state(positionMs = 10_000))
             loop.follow(view, 3_000)
             val next = loop.view(loop.state(song = 2, positionMs = 0, atMs = loop.clock(), seq = 2).copy(startMs = Loop.SERVER + loop.clock() + 1_000))
-            loop.follow(next, 800)
+            // Held from its time to be ready till a start's lead before its start (the Loop's leads as measured).
+            loop.follow(next, 1_000 - loop.follower.leadMs(CampSeek.START) - 20)
             assertTrue("held for the start", loop.engine.campHolding)
             if (unplug) loop.slot.unplugged() else loop.slot.focusLost()
             loop.follow(next, 100)
@@ -1224,7 +1245,8 @@ class CampPartTest {
         val next = loop.state(song = 1, positionMs = 0, atMs = tap, seq = 2).copy(startMs = Loop.SERVER + start)
         loop.follow(loop.view(next), 3_000)
         assertEquals(1, loop.song)
-        assertEquals("heard under full gain from its start", emptyList<Pair<Long, Float>>(), loop.quiet.filter { (at, _) -> at >= start - 150 })
+        // From its release, a start's lead before its start (the fade out before the hold ends just before it).
+        assertEquals("heard under full gain from its start", emptyList<Pair<Long, Float>>(), loop.quiet.filter { (at, _) -> at >= start - loop.follower.leadMs(CampSeek.START) })
     }
 
     @Test
@@ -1519,6 +1541,23 @@ class CampPartTest {
         assertNotNull("song 2 heard", first)
         assertTrue("song 2 first heard at the start: $first vs $start", first!! in start - 150..start + 100)
         assertTrue("the old song, fading out over the wait, not heard once song 2 starts", loop.heard.none { (at, song) -> song == 0 && at >= start })
+    }
+
+    @Test
+    fun `a read of the host's player right after its waiting move's song left the queue names the song after it with the move's number, before any turn (fx5's finding, fx6)`() = runTest {
+        // fx5's finding: till the next turn put the song after it in its place, a read named the song playing with no start,
+        // and the members went back to it.
+        val loop = Loop(this)
+        val host = loop.hosting()
+        loop.startOf = { Loop.SERVER + loop.clock() + 1_500 }
+        loop.engine.seek(loop.engine.index + 1, 0)
+        loop.follow(host, 300)
+        val move = loop.turns.hostMove!!
+        val queue = loop.core.book.value.current!!
+        loop.core.change { it.removeUids(queue.id, setOf(queue.items[1].uid)) }
+        assertEquals("no turn yet", move, loop.turns.hostMove)
+        assertEquals(HostMove(move.number, queue.items[2].uid, 0), loop.turns.waitingIn(loop.core.book.value.current))
+        assertEquals("the queue as the move left it", move, loop.turns.waitingIn(queue))
     }
 
     @Test
