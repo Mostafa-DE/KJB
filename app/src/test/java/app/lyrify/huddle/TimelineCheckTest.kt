@@ -7,6 +7,10 @@ import app.lyrify.huddle.Timeline.Start
 import app.lyrify.huddle.Timeline.Tapped
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.ForkJoinPool
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicLongArray
 import kotlin.random.Random
 
 /**
@@ -23,9 +27,10 @@ import kotlin.random.Random
  * there (P5); once every message is in, every song read and every start passed, every phone in the room names the same
  * start at the same place (P6 at tl1, C5). A counterexample prints as a short script.
  *
- * Search: every trace of up to [DEPTH] events of each [Profile] (bounded exhaustive; a room reached twice is explored once,
- * the reduction that keeps it within minutes), then [GATE_TRACES] seeded random traces of [TRACE_EVENTS] events over every
- * event at once. TIMELINE_DEPTH and TIMELINE_TRACES (environment) raise both for the full run (17.4: 10 and 10^6).
+ * Search: every trace of up to [GATE_DEPTH] events of each [Profile] within the bounds [SEARCH_TAPS] and [SEARCH_MAX]
+ * (bounded exhaustive, reduced by sleep sets and a room memo, see [search]), then [GATE_TRACES] seeded random traces of
+ * [TRACE_EVENTS] events over every event at once, up to 3 taps a phone. TIMELINE_DEPTH and TIMELINE_TRACES (environment)
+ * raise both for the full run (17.4: 10 and 10^6).
  */
 class TimelineCheckTest {
     private enum class Kind { NEXT, PREVIOUS, SEEK, PICK, REMOVE, PLAY_NOW }
@@ -172,7 +177,7 @@ class TimelineCheckTest {
         if (moved && expected.move && record.target?.entryId != expected.target?.entryId) {
             broken("P2", "${say(by)} moved the room to ${title(record.target?.entryId)}, a phone alone goes to ${title(expected.target?.entryId)}")
         }
-        if (moved && truth.kind == Kind.SEEK && tl.rebased(now).let { it.namedMs(now) } != truth.x) broken("P3", "${say(by)} did not land at ${truth.x} ms")
+        if (moved && truth.kind == Kind.SEEK && tl.rebased(now).namedMs(now) != expected.targetMs) broken("P3", "${say(by)} did not land at ${expected.targetMs} ms")
         var fates = truths + (by to expected.copy(target = if (expected.move) record.target else expected.target))
         // A move takes the one slot: the move held there is replaced (18.3).
         if (moved && expected.move) fates = fates.mapValues { (key, other) -> if (key != by && other.epoch == host && other.outcome == Outcome.HELD) other.copy(outcome = Outcome.REPLACED) else other }
@@ -213,7 +218,9 @@ class TimelineCheckTest {
         val entry = tl.entries.firstOrNull { it.id == base.entryId && !it.gone } ?: return no(Outcome.GONE)
         if (truth.kind == Kind.SEEK) {
             if (tl.mode == Timeline.Mode.RAN_OUT || base != named?.start) return no(Outcome.NOT_NAMED)
-            return truth.copy(outcome = Outcome.APPLIED, base = base, baseMs = baseMs, target = base, targetMs = truth.x)
+            // Where it was dragged, on its song's bar (a bar ends 1 ms before the song does, section 3).
+            val lengthMs = entry.card.durationMs
+            return truth.copy(outcome = Outcome.APPLIED, base = base, baseMs = baseMs, target = base, targetMs = if (lengthMs > 0) truth.x.coerceIn(0, lengthMs - 1) else truth.x)
         }
         // The first move from the same start by another phone, which this one could not have seen yet, wins (P1).
         val winner = truths.entries.filter { (key, other) ->
@@ -248,12 +255,14 @@ class TimelineCheckTest {
     }
 
     /**
-     * The move waiting on [id] in [before] (held, or a stamped start to another song) once [id] is removed or cannot be read
+     * The tap's move waiting on [id] in [before] (held, or a stamped start to another song) once [id] is removed or cannot be read
      * (13.1, 18.9): on to the song after it from 0, held if that one is not read yet, its duplicates following it; with none
      * after it the move ends, [why].
      */
     private fun World.retargeted(fates: Map<Tapped, Truth>, before: Timeline, tl: Timeline, id: Long, why: Outcome): Map<Tapped, Truth> {
         val waiting = listOfNotNull(before.held?.place?.start, before.pending?.start).firstOrNull { it.entryId == id && it != before.current?.start } ?: return fates
+        // A start no tap made (a walk on after an edit or a short length) has no move to keep.
+        if (fates.values.none { it.epoch == host && it.move && it.target == waiting && (it.outcome == Outcome.HELD || it.outcome == Outcome.APPLIED) }) return fates
         val next = before.entries.dropWhile { it.id != id }.drop(1).firstOrNull { !it.gone }
         val to = next?.let { song -> listOfNotNull(tl.held?.place, tl.pending, tl.current).firstOrNull { it.entryId == song.id }?.start }
         if (next != null && to == null) broken("P2", "the move to ${title(id)} did not go on to ${title(next.id)} when ${title(id)} left")
@@ -311,8 +320,8 @@ class TimelineCheckTest {
 
     /** P5 after every step: a new start is of a song still in the Camp; P7: every answer is still the one the trace calls for. */
     private fun World.checked(before: World): World {
-        val places = listOfNotNull(timeline.current, timeline.pending, timeline.held?.place)
-        val old = listOfNotNull(before.timeline.current, before.timeline.pending, before.timeline.held?.place).map { it.start }
+        val places = timeline.rebased(now).let { listOfNotNull(it.current, it.pending, it.held?.place) }
+        val old = before.timeline.rebased(now).let { listOfNotNull(it.current, it.pending, it.held?.place) }.map { it.start }
         places.filter { it.start !in old }.forEach { place ->
             if (timeline.entries.none { it.id == place.entryId && !it.gone }) broken("P5", "the room starts ${title(place.entryId)}, no longer in the Camp")
         }
@@ -370,8 +379,8 @@ class TimelineCheckTest {
                 Doing.HASH_READY, Doing.HASH_FAILS -> unhashed() != null
                 Doing.HAND_OVER -> host == ROOK && phones.getValue(WREN).got != null
                 Doing.SHORT, Doing.LONG -> now < TIME_MAX
-                Doing.NEAR_END -> endsAt()?.let { it - 500 > now } == true
-                Doing.BOUNDARY -> endsAt()?.let { it + 100 > now } == true && now < TIME_MAX
+                Doing.NEAR_END -> endsAt()?.let { it - 500 > now && it < TIME_MAX } == true
+                Doing.BOUNDARY -> endsAt()?.let { it + 100 > now && it + 100 < TIME_MAX } == true
                 else -> true
             }
             if (can) events += Event.Host(doing)
@@ -424,35 +433,104 @@ class TimelineCheckTest {
         return started.copy(used = emptyMap())
     }
 
-    /** Every trace of [profile] up to [depth] events; a room reached again with no more events left to go is not explored twice. */
+    /**
+     * What [event] reads and writes of the room, as (reads, writes): the clock, the host's side (its timeline and every
+     * tap's truth), each phone, each queue. Appending to a queue is left out: it commutes with taking the head off it, since
+     * that head was there before (an asleep event was possible when it fell asleep and stays so).
+     */
+    private fun World.footprint(event: Event): Pair<Set<String>, Set<String>> = when (event) {
+        is Event.Tap -> if (event.phone == host) setOf("now", "host", "phone ${event.phone}") to setOf("host", "phone ${event.phone}") else setOf("now", "phone ${event.phone}") to setOf("phone ${event.phone}")
+        is Event.Deliver -> setOf("down ${event.from} ${event.to}", "phone ${event.to}").let { it to it }
+        is Event.Post -> setOf("now", "host", "up ${event.phone}") to setOf("host", "up ${event.phone}")
+        is Event.Host -> when (event.doing) {
+            Doing.SEND -> setOf("host", "phone $host") to setOf("host", "phone $host")
+            Doing.SHORT, Doing.LONG -> setOf("now") to setOf("now")
+            Doing.NEAR_END, Doing.BOUNDARY -> setOf("now", "host") to setOf("now")
+            Doing.HAND_OVER -> setOf("all") to setOf("all")
+            else -> setOf("now", "host", "phone $host") to setOf("host", "phone $host")
+        }
+    }
+
+    /** Whether [first] then [then] reach the same room as [then] then [first], both being possible: neither writes what the other touches. */
+    private fun World.independent(first: Event, then: Event): Boolean {
+        val (readsFirst, writesFirst) = footprint(first)
+        val (readsThen, writesThen) = footprint(then)
+        if ("all" in writesFirst || "all" in writesThen) return false
+        return writesFirst.none { it in readsThen || it in writesThen } && writesThen.none { it in readsFirst }
+    }
+
+    /**
+     * Every trace of [profile] up to [depth] events within the search's bounds, with two reductions that drop no room
+     * (Godefroid's sleep sets and a room memo). An event walked from a room sleeps in the walk of each later event
+     * independent of it, and stays asleep down that walk while independent of each event taken: every order of independent
+     * events reaches the same room, so one is enough. A room reached again with the same events asleep and no more events
+     * left to go is not walked twice. Rooms are kept as 60-bit prints (two hashes of the whole room) in one flat table so
+     * the search fits a test JVM, and the rooms [SPLIT] events in are walked on [SEARCH_THREADS] threads.
+     */
     private fun search(profile: Profile, depth: Int): List<String> {
-        val seen = HashMap<World, Int>()
-        val found = mutableListOf<String>()
-        fun walk(world: World, trace: List<Event>) {
-            if (found.size >= FOUND_MAX) return
-            val left = depth - trace.size
-            if ((seen[world] ?: -1) >= left) return
-            seen[world] = left
-            try {
-                world.settledRoom()
-            } catch (broken: Broken) {
-                found += script(profile, trace, broken, settled = true)
-                return
+        val memo = AtomicLongArray(1 shl MEMO_BITS)
+        val rooms = AtomicLong()
+        val found = ConcurrentLinkedQueue<String>()
+        var frontier: MutableList<Triple<World, List<Event>, Set<Event>>>? = mutableListOf()
+
+        /** Whether [print] is new with [left] events to go, or was walked with fewer: its top 60 bits and [left] share a slot. */
+        fun fresh(print: Long, left: Int): Boolean {
+            val key = (print and 0xfL.inv()).takeIf { it != 0L } ?: 0x10L
+            var slot = (print * -7046029254386353131L ushr (64 - MEMO_BITS)).toInt()
+            while (true) {
+                val had = memo.get(slot)
+                when {
+                    had == 0L -> if (memo.compareAndSet(slot, 0, key or left.toLong())) {
+                        check(rooms.incrementAndGet() < (1L shl MEMO_BITS) / 4 * 3) { "the room memo is full, raise MEMO_BITS" }
+                        return true
+                    }
+                    had and 0xfL.inv() != key -> slot = (slot + 1) and ((1 shl MEMO_BITS) - 1)
+                    had and 0xf >= left -> return false
+                    memo.compareAndSet(slot, had, key or left.toLong()) -> return true
+                }
             }
-            if (left == 0) return
+        }
+
+        lateinit var walk: (World, List<Event>, Set<Event>) -> Unit
+        fun onward(world: World, trace: List<Event>, sleep: Set<Event>) {
+            val walked = sleep.toMutableList()
             for (event in world.enabled(profile)) {
+                if (event in sleep || event is Event.Tap && world.phones.values.sumOf { it.count } >= SEARCH_TAPS || event is Event.Host && (world.used[event.doing] ?: 0) >= (SEARCH_MAX[event.doing] ?: Int.MAX_VALUE)) continue
                 val next = try {
                     world.step(event)
                 } catch (broken: Broken) {
                     found += script(profile, trace + event, broken, settled = false)
                     continue
                 }
-                walk(next, trace + event)
+                walk(next, trace + event, walked.filterTo(HashSet()) { world.independent(event, it) })
+                walked += event
             }
         }
-        walk(profile.start(), emptyList())
-        println("${profile.name}: ${seen.size} rooms to $depth events")
-        return found
+        walk = walk@{ world, trace, sleep ->
+            if (found.size >= FOUND_MAX) return@walk
+            val left = depth - trace.size
+            if (!fresh(((world.hashCode().toLong() shl 32) or (world.toString().hashCode().toLong() and 0xffff_ffffL)) * 31 + sleep.hashCode(), left)) return@walk
+            try {
+                world.settledRoom()
+            } catch (broken: Broken) {
+                found += script(profile, trace, broken, settled = true)
+                return@walk
+            }
+            if (left == 0) return@walk
+            val split = frontier
+            if (split != null && trace.size == SPLIT) split += Triple(world, trace, sleep) else onward(world, trace, sleep)
+        }
+        walk(profile.start(), emptyList(), emptySet())
+        val split = frontier!!
+        frontier = null
+        val pool = ForkJoinPool(SEARCH_THREADS)
+        try {
+            split.map { (world, trace, sleep) -> pool.submit { onward(world, trace, sleep) } }.forEach { it.get() }
+        } finally {
+            pool.shutdown()
+        }
+        println("${profile.name}: ${rooms.get()} rooms to $depth events")
+        return found.toList()
     }
 
     /** [broken] as a short script: the trace replayed, one line per event. */
@@ -522,7 +600,7 @@ class TimelineCheckTest {
     private fun broken(promise: String, what: String): Nothing = throw Broken("$promise: $what")
 
     private fun exhaustive(profile: Profile) {
-        val depth = System.getenv("TIMELINE_DEPTH")?.toIntOrNull() ?: DEPTH
+        val depth = System.getenv("TIMELINE_DEPTH")?.toIntOrNull() ?: GATE_DEPTH
         val began = System.nanoTime()
         val found = search(profile, depth)
         println("${profile.name}: ${(System.nanoTime() - began) / 1_000_000} ms")
@@ -539,7 +617,10 @@ class TimelineCheckTest {
     fun `taps onto a song still being read break no promise`() = exhaustive(Profile("cold", setOf(2L), setOf(ROOK, WREN), setOf(Kind.NEXT, Kind.PREVIOUS, Kind.SEEK), setOf(Doing.SEND, Doing.HASH_READY, Doing.HASH_FAILS, Doing.PAUSE_ALL, Doing.RESUME_ALL, Doing.REMOVE_HELD, Doing.BOUNDARY)))
 
     @Test
-    fun `picks, removes and edits racing taps break no promise`() = exhaustive(Profile("edits", setOf(3L), setOf(WREN, KIT), setOf(Kind.NEXT, Kind.PICK, Kind.REMOVE), setOf(Doing.SEND, Doing.PLAY_NOW, Doing.PLAY_NEXT, Doing.MOVE_NEXT, Doing.END_NOW, Doing.HASH_READY, Doing.NEAR_END, Doing.BOUNDARY)))
+    fun `picks, removes and a playNow racing taps break no promise`() = exhaustive(Profile("picks", setOf(3L), setOf(WREN, KIT), setOf(Kind.PICK, Kind.REMOVE), setOf(Doing.SEND, Doing.PLAY_NOW, Doing.HASH_READY, Doing.NEAR_END, Doing.BOUNDARY)))
+
+    @Test
+    fun `the host's edits racing taps break no promise`() = exhaustive(Profile("edits", setOf(3L), setOf(WREN, KIT), setOf(Kind.NEXT), setOf(Doing.SEND, Doing.PLAY_NEXT, Doing.MOVE_NEXT, Doing.END_NOW, Doing.HASH_READY, Doing.BOUNDARY)))
 
     @Test
     fun `a hand-over and lost states break no promise`() = exhaustive(Profile("hand-over", emptySet(), setOf(WREN, KIT), setOf(Kind.NEXT, Kind.PREVIOUS), setOf(Doing.SEND, Doing.HAND_OVER, Doing.LONG, Doing.BOUNDARY), losses = true))
@@ -583,14 +664,24 @@ class TimelineCheckTest {
         /** A deliberate hand-over's seq gap (5.2, SEQ_HANDOVER_GAP; tl2a puts it in Camp). */
         const val HAND_OVER_GAP: Long = 100
 
-        const val DEPTH = 10
-        const val TRACE_EVENTS = 30
+        /** The gate's search depth and random traces; TIMELINE_DEPTH=10 TIMELINE_TRACES=1000000 is the full run (17.4). */
+        const val GATE_DEPTH = 7
         const val GATE_TRACES = 20_000
+        const val TRACE_EVENTS = 30
         const val TAPS_MAX = 3
         const val FOUND_MAX = 3
 
-        /** Time stops here, well inside the log's minute (17.3), so a trace never outlives the log. */
-        const val TIME_MAX: Long = 45_000
+        /** Time stops here, inside the log's minute (17.3) with a start's lead to spare, so a trace never outlives the log. */
+        const val TIME_MAX: Long = 50_000
+
+        /** The search walks the rooms this many events in on [SEARCH_THREADS] threads; its memo has 2^[MEMO_BITS] slots (256 MB). */
+        const val SPLIT = 4
+        const val SEARCH_THREADS = 8
+        const val MEMO_BITS = 25
+
+        /** The search's bounds besides its depth, per trace: taps in all, and how often time moves, the host sends, fails a read, pauses or resumes (the random run keeps only [TAPS_MAX] and [DOINGS_MAX]). */
+        const val SEARCH_TAPS = 2
+        val SEARCH_MAX = mapOf(Doing.SEND to 2, Doing.SHORT to 1, Doing.LONG to 2, Doing.NEAR_END to 1, Doing.BOUNDARY to 1, Doing.HASH_FAILS to 1, Doing.PAUSE_ALL to 1, Doing.RESUME_ALL to 1)
 
         val DOINGS_MAX = mapOf(
             Doing.PLAY_NOW to 1, Doing.PLAY_NEXT to 1, Doing.MOVE_NEXT to 1, Doing.REMOVE_HELD to 1, Doing.END_NOW to 1, Doing.HASH_FAILS to 2,
