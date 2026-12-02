@@ -84,7 +84,8 @@ data class Timeline(
     /**
      * A folded tap in the log ([taps]): its [outcome], the [base] it was judged from (at [baseMs]), and the [target] it moved
      * the room to (at [targetMs]; a duplicate's, the winner's). [move] while it is a user move another phone's tap on the
-     * same base duplicates (17.3); [shownAt] the seq of the first send that showed it.
+     * same base duplicates (17.3); [cut] for a remove of the song playing, whose move on pauseAll keeps (13.1), wherever it
+     * waits; [shownAt] the seq of the first send that showed it.
      */
     data class Record(
         val by: Tapped,
@@ -94,6 +95,7 @@ data class Timeline(
         val target: Start? = null,
         val targetMs: Long = 0,
         val move: Boolean = false,
+        val cut: Boolean = false,
         val foldedAt: Long = 0,
         val shownAt: Long? = null,
     )
@@ -270,8 +272,8 @@ data class Timeline(
     private fun tapped(command: Command.Tapping, serverNow: Long, stamp: Long): Timeline {
         val named = named
         val namedAt = namedMs(serverNow)
-        fun Timeline.logged(outcome: Outcome, base: Start? = named?.start, baseMs: Long = namedAt, target: Start? = null, targetMs: Long = 0, move: Boolean = false) =
-            copy(taps = taps + Record(command.by, outcome, base, baseMs, target, targetMs, move, serverNow))
+        fun Timeline.logged(outcome: Outcome, base: Start? = named?.start, baseMs: Long = namedAt, target: Start? = null, targetMs: Long = 0, move: Boolean = false, cut: Boolean = false) =
+            copy(taps = taps + Record(command.by, outcome, base, baseMs, target, targetMs, move, cut, serverNow))
         return when (command) {
             // A pick, a playNow and a remove are based on the start the room names at the fold, never duplicates (18.5).
             is Command.Pick -> {
@@ -291,10 +293,10 @@ data class Timeline(
                 val current = current
                 if (current?.entryId != entry.id || pending != null || held != null || mode == Mode.RAN_OUT) return without(entry.id).logged(Outcome.APPLIED)
                 // The song playing removed: the room moves on to the song after it, a move from the start named (section 3, 17.3).
-                val next = after(entry.id) ?: return without(entry.id).copy(mode = Mode.RAN_OUT, current = current.copy(positionMs = entry.card.durationMs, atMs = serverNow)).logged(Outcome.APPLIED, move = true)
+                val next = after(entry.id) ?: return without(entry.id).copy(mode = Mode.RAN_OUT, current = current.copy(positionMs = entry.card.durationMs, atMs = serverNow)).logged(Outcome.APPLIED, move = true, cut = true)
                 val start = Place(next.id, starts + 1, 0, serverNow)
                 val cut = without(entry.id).copy(starts = start.n)
-                (if (next.hash == null) cut.copy(held = Held(start, cut = true)) else cut.began(start, serverNow, stamp)).logged(next.outcome, target = start.start, move = true)
+                (if (next.hash == null) cut.copy(held = Held(start, cut = true)) else cut.began(start, serverNow, stamp)).logged(next.outcome, target = start.start, move = true, cut = true)
             }
             is Command.Tap -> {
                 if (command.action == CampAction.PLAY || command.action == CampAction.PAUSE) return this
@@ -430,18 +432,20 @@ data class Timeline(
     /**
      * The move waiting on [place] (held, or a stamped start) once its song is removed or cannot be read (section 3, 4, 13.1,
      * 18.9): on to the song after it from 0, a stamped start keeping its time, the move's record going with it; with none
-     * after it the move ends, its record [why]. A stamped seek or resume of the song playing is no move of its own.
+     * after it the move ends, its record [why]. A start no tap made (a seek or resume of the song playing, a move on after
+     * one ended) only goes on to a song already read; else it is called off and [settled] finds the wait.
      */
     private fun retargeted(place: Place, why: Outcome, serverNow: Long, stamp: Long): Timeline {
         val next = after(place.entryId)
         val moving = place.start != current?.start
-        val cut = held?.takeIf { it.place === place }?.cut == true
-        val cleared = copy(held = held?.takeUnless { it.place === place }, pending = pending?.takeUnless { it === place })
-        if (next == null || next.hash == null && !moving) return if (moving) cleared.answered(place.start, why) else cleared
+        val slot = held?.takeIf { it.place === place }
+        val cleared = copy(held = held?.takeUnless { it === slot }, pending = pending?.takeUnless { it === place })
+        val tapped = slot != null || moving && taps.any { it.move && it.target == place.start }
+        if (next == null || next.hash == null && !tapped) return if (moving) cleared.answered(place.start, why) else cleared
         val to = Place(next.id, starts + 1, 0, if (place === pending) place.atMs else serverNow)
         val numbered = cleared.copy(starts = to.n).let { if (moving) it.answered(place.start, next.outcome, to.start) else it }
         return when {
-            next.hash == null -> numbered.copy(held = Held(to, cut))
+            next.hash == null -> numbered.copy(held = Held(to, slot?.cut ?: taps.any { it.cut && it.target == place.start }))
             place === pending -> numbered.copy(pending = to)
             else -> numbered.began(to, serverNow, stamp)
         }

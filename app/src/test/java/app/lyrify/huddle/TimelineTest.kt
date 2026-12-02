@@ -534,6 +534,29 @@ class TimelineTest {
     }
 
     @Test
+    fun `a start no tap made, its song removed, goes on only to a song read, else it is called off and a user's held move stays (checker)`() {
+        val held = camp(cold = setOf(2, 3, 4)).does(Command.Hashed(2, "h-2"), 21_000).pick(4, 21_100)
+        assertEquals(Place(2, 4, 0, 21_550), held.pending)
+        assertEquals(Held(Place(4, 3, 0, 21_100)), held.held)
+        val removed = held.remove(2, 21_200)
+        assertNull(removed.pending)
+        assertEquals(Held(Place(4, 3, 0, 21_100)), removed.held)
+        assertEquals(listOf(Outcome.HELD, Outcome.APPLIED), removed.outcomes)
+    }
+
+    @Test
+    fun `a removed song's move on that is retargeted onto a song not read yet stays a removed song's move, so pauseAll keeps it (checker, seed 31942)`() {
+        val retargeted = camp(cold = setOf(3)).remove(1, 5_000).remove(2, 5_100)
+        assertEquals(Held(Place(3, 3, 0, 5_450), cut = true), retargeted.held)
+        val paused = retargeted.does(Command.PauseAll, 5_200)
+        assertEquals(Held(Place(3, 3, 0, 5_450), cut = true), paused.held)
+        assertEquals(Mode.PAUSED_ALL, paused.mode)
+        val read = paused.does(Command.Hashed(3, "h-3"), 6_000)
+        assertEquals(Place(3, 3, 0, 6_000), read.current)
+        assertEquals(Mode.PAUSED_ALL, read.mode)
+    }
+
+    @Test
     fun `a boundary wait's song read late starts from 0, stamped, paused in the wait it pauses on that song once read`() {
         val waiting = camp(cold = setOf(2))
         assertEquals(Place(2, 2, 0, 21_450), waiting.does(Command.Hashed(2, "h-2"), 21_000).pending)
