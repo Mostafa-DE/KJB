@@ -318,6 +318,14 @@ class HuddleClientTest {
     }
 
     @Test
+    fun `a mailbox drop answered 401, 403, 404 or 410 is refused for good, a 408 or a 429 is no answer`() = runTest {
+        // Council c2 round 3 (Claude): those four were no answer, so a drop a proxy or a moved route refuses was asked every sync.
+        val huddle = client(Answer(401), Answer(403), Answer(404), Answer(410), Answer(408), Answer(429))
+        listOf(401, 403, 404, 410).forEach { code -> assertEquals("$code", PostAnswer.REFUSED, huddle.dropBoxes(listOf(box))) }
+        listOf(408, 429).forEach { code -> assertEquals("$code", PostAnswer.NO_ANSWER, huddle.dropBoxes(listOf(box))) }
+    }
+
+    @Test
     fun `nothing to ask is no call at all`() = runTest {
         val huddle = client()
         assertEquals(emptyMap<String, List<Posted>>(), huddle.inbox(emptyList()))

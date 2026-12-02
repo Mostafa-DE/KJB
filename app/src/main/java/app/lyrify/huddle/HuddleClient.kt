@@ -149,7 +149,7 @@ class HuddleClient(
         return when {
             // A request the server cannot take is refused for good, as a send's (council c2 round 2): never asked again.
             answers.all { it == OK } -> PostAnswer.POSTED
-            answers.all { it == OK || it in REFUSALS } -> PostAnswer.REFUSED
+            answers.all { it == OK || it in DROP_REFUSALS } -> PostAnswer.REFUSED
             else -> PostAnswer.NO_ANSWER
         }
     }
@@ -399,6 +399,12 @@ class HuddleClient(
 
         /** Bad request, mailbox full, too large, wrong type: the server's no to this very send. */
         private val REFUSALS = setOf(HttpURLConnection.HTTP_BAD_REQUEST, CONFLICT, HttpURLConnection.HTTP_ENTITY_TOO_LARGE, HttpURLConnection.HTTP_UNSUPPORTED_TYPE)
+
+        /**
+         * A send's refusals, and a drop's route not allowed or not there (a proxy, a moved route; council c2 round 3): a
+         * drop is best effort, the server lets the boxes go anyway, so asking again at every sync gains nothing.
+         */
+        private val DROP_REFUSALS = REFUSALS + setOf(HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN, NOT_FOUND, HttpURLConnection.HTTP_GONE)
         private const val INVITE = "invite"
         private const val OWNER = "owner"
         private const val DATA = "data"
