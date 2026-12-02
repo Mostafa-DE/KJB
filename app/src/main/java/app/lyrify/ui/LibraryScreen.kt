@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import android.text.format.DateUtils
+import androidx.activity.compose.ReportDrawn
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -315,6 +316,9 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
     val sections = listed?.second.orEmpty()
     // Made once per sort: a ledger write that leaves the list as it was makes no row keys again (area council u1).
     val keys = remember(sections) { sections.map { songRowKeys(it.third) } }
+    // The songs are sorted and about to show: Android's "fully drawn" for a start on Songs, the tab Library opens on
+    // unless the user chose another, and the startup benchmark's time to full display.
+    if (listed != null) ReportDrawn()
     val state = rememberLazyListState()
     var sorting by rememberSaveable { mutableStateOf(false) }
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
