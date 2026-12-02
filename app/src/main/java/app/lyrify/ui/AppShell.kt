@@ -285,7 +285,7 @@ fun AppShell(
                 CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom)) {
                     // Every page's scrolls pass here on their way up, for Hide while scrolling; nothing is taken from them.
                     Box(Modifier.fillMaxSize().nestedScroll(hide)) {
-                        PageLayers(pages, swipe, rtl, reduced, order = items) { shown ->
+                        PageLayers(pages, swipe, rtl, reduced, order = items, reachable = reachable) { shown ->
                             // Each page keeps its scroll and its fields while pages are pushed over it, and across a turn of the phone.
                             holder.SaveableStateProvider(shown.key) {
                                 when (val page = shown.stack.lastOrNull()) {
@@ -581,7 +581,8 @@ internal fun PagesBack(nav: Navigator, pages: SeekableTransitionState<PageLayer>
  * The page layer: the shown tab's top page, moving as [pageChange] says (a push or a pop along the screen, another
  * dock destination or a stack emptied fading through). A back swipe ([BackTaking.Page]) seeks it toward the page it
  * goes back to, drawn under the one leaving, which shrinks; the page under it dims and lights up as the swipe goes on.
- * Each dock destination's root is drawn by [KeptRoots], under the pages, and only holds its place in the change here.
+ * Each dock destination's root is drawn by [KeptRoots], under the pages, while [reachable] holds it, and only holds its
+ * place in the change here.
  */
 @Composable
 internal fun PageLayers(
@@ -590,13 +591,14 @@ internal fun PageLayers(
     rtl: Boolean,
     reduced: Boolean,
     order: List<DockTab> = DOCK_TABS,
+    reachable: Set<DockTab> = DOCK_TABS.toSet(),
     content: @Composable (PageLayer) -> Unit,
 ) {
     val moves = rememberTransition(pages, label = "pages")
     Box(Modifier.fillMaxSize()) {
         // The roots in a box of their own, so their order among themselves never puts one over the pages; but a root a
         // back swipe takes stays over the page it goes back to.
-        Box(Modifier.fillMaxSize().zIndex(if (rootsOverPages(swipe.taking)) 1f else 0f)) { KeptRoots(moves, swipe, rtl, reduced, content) }
+        Box(Modifier.fillMaxSize().zIndex(if (rootsOverPages(swipe.taking)) 1f else 0f)) { KeptRoots(moves, swipe, rtl, reduced, reachable, content) }
         moves.AnimatedContent(
             transitionSpec = {
                 val change = pageChange(initialState, targetState, order)
@@ -630,17 +632,21 @@ internal fun PageLayers(
 /**
  * Each dock destination's root (Library with its tabs, Playlists, Search, Tools, and what else the bar holds), composed
  * once it has shown and kept so: a dock switch, or Back to a root from a page over it, never builds it again, so its
- * lists keep their place and their rows, with nothing to load or fade in again (phone test 2026-11-11). A root is drawn
+ * lists keep their place and their rows, with nothing to load or fade in again (phone test 2026-11-11). One taken off
+ * the bar ([reachable] no longer holds it) is let go of, and built again only once it shows again. A root is drawn
  * and placed only while it shows or moves; it moves as a page would under the same change ([rootFade], [rootSlide]),
  * seeks with a back swipe, and shrinks when one takes it. Hidden, it takes no touch, says nothing to TalkBack, lets go of the focus, its Back
  * handlers stand down, and its selection leaves the bottom chrome ([LocalLayerHeaded]).
  */
 @Composable
-private fun KeptRoots(moves: Transition<PageLayer>, swipe: BackSwipe, rtl: Boolean, reduced: Boolean, content: @Composable (PageLayer) -> Unit) {
+private fun KeptRoots(moves: Transition<PageLayer>, swipe: BackSwipe, rtl: Boolean, reduced: Boolean, reachable: Set<DockTab>, content: @Composable (PageLayer) -> Unit) {
     val now = listOf(moves.currentState, moves.targetState).filter { it.stack.isEmpty() }.map { it.tab }
     val shown = remember { mutableSetOf<DockTab>() }
-    SideEffect { shown += now }
-    DockTab.entries.filter { it in shown || it in now }.forEach { tab ->
+    SideEffect {
+        shown += now
+        shown.retainAll(reachable)
+    }
+    DockTab.entries.filter { it in now || it in shown && it in reachable }.forEach { tab ->
         key(tab) { KeptRoot(PageLayer(tab, emptyList()), moves, swipe, rtl, reduced, content) }
     }
 }
