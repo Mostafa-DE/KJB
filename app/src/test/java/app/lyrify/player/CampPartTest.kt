@@ -384,6 +384,21 @@ class CampPartTest {
             error("never ready: state ${engine.playbackState}, ${engine.error}")
         }
 
+        /**
+         * Till the player playing has [ms] of music read ahead (the songs after it loaded too), as [ready]: the loader reads in
+         * real time, and a song not loaded by the time the one before ends is no gapless change, whatever the test.
+         */
+        fun buffered(ms: Long) {
+            repeat(3_000) {
+                if (exos.first().totalBufferedDuration >= ms) return
+                ShadowSystemClock.advanceBy(Duration.ofMillis(10))
+                loopers.forEach { it.idle() }
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            error("never read ahead: ${exos.first().totalBufferedDuration} ms")
+        }
+
         fun release() {
             scope.cancel()
             engine.release()
@@ -477,6 +492,8 @@ class CampPartTest {
                     }
                 })
                 real.ready()
+                // Both songs read (the pause at the end on, the first song's end is read but not the next song's).
+                if (!lateRelease) real.buffered(4_000)
                 real.engine.setPlayWhenReady(true)
                 real.step(500)
                 if (lateRelease) real.engine.setPauseAtEndOfItems(false)
