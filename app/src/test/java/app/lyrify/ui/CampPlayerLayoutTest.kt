@@ -1142,7 +1142,7 @@ class CampPlayerLayoutTest {
             Shell(1f) {
                 Box(Modifier.size(312.dp, 220.dp).testTag(CAMP)) {
                     Box(Modifier.fillMaxSize().clickable { under++ })
-                    CampReactionPicker(hosting, Modifier.matchParentSize())
+                    CampReactionPicker(hosting, open = true, Modifier.matchParentSize())
                 }
             }
         }
@@ -1428,7 +1428,7 @@ class CampPlayerLayoutTest {
                 cover()
                 CampReactions(hosting, open, { open = it }, Modifier.matchParentSize())
             }
-            Box(Modifier.size(side, 220.dp)) { if (open) CampReactionPicker(hosting, Modifier.matchParentSize()) }
+            Box(Modifier.size(side, 220.dp)) { CampReactionPicker(hosting, open, Modifier.matchParentSize()) }
         }
     }
 

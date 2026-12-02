@@ -774,9 +774,9 @@ fun PlayerView() {
                         if (inCamp) CampReactions(campView, reacting, { reacting = it }, Modifier.matchParentSize())
                     }
                     // In a Camp, its reaction picker opens over the song's details, under the cover and away from Lyrics and
-                    // the react button, and never reaches Play's row (rp1).
+                    // the react button, and never reaches Play's row (rp1); TalkBack passes over the details under it.
                     Box(Modifier.fillMaxWidth()) {
-                        Column {
+                        Column(if (inCamp && reacting) Modifier.clearAndSetSemantics { } else Modifier) {
                             TitleAndLinks(ui, settings.library, bookNow) { chapterSheet = true }
                             // A friend playing this song, or its artist, now (Huddle).
                             ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
@@ -788,7 +788,7 @@ fun PlayerView() {
                             PartHandles(ui, extras)
                             ProgressBar(ui, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
                         }
-                        if (inCamp && reacting) CampReactionPicker(campView, Modifier.matchParentSize())
+                        if (inCamp) CampReactionPicker(campView, reacting, Modifier.matchParentSize())
                     }
                     QueueSwipe(ui, settings.library, queue) {
                         MainRow(ui, settings, connection, bookNow, steer = steer)

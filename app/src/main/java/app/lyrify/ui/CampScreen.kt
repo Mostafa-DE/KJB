@@ -821,20 +821,22 @@ internal fun CampReactions(view: CampView, open: Boolean, onOpen: (Boolean) -> U
  * on the cover it sat right above Lyrics and the react button): 16 dp down, so a finger for it never lands on either,
  * centred, as wide as its area less 10 dp each side (as on the cover), growing down, never past its area's foot, which is
  * Play's row. A touch anywhere on it is its own, between its round emoji too: the title, links or seek bar under it never
- * get one. Each emoji plays its Noto art ([ReactionEmoji]); TalkBack reads each button by name. Nothing for a Camp that
- * does not react ([campReacts]).
+ * get one. Each emoji plays its Noto art ([ReactionEmoji]); TalkBack reads each button by name. Composed for the whole
+ * Camp and shown while [open], so the settings and the Huddle are read before it opens: it opens on this phone's own
+ * order. Nothing for a Camp that does not react ([campReacts]).
  */
 @Composable
-internal fun CampReactionPicker(view: CampView, modifier: Modifier) {
-    if (!campReacts(view, rememberHuddleState() ?: HuddleState())) return
+internal fun CampReactionPicker(view: CampView, open: Boolean, modifier: Modifier) {
     val camp = rememberCamp()
+    val huddle = rememberHuddleState() ?: HuddleState()
     val scope = rememberCoroutineScope()
     // It opens with the other twelve hidden, and its rows as this phone's counts were when it opened, once they are read: a
     // picker open again after the screen is rebuilt never keeps the defaults shown while they are read.
-    var more by remember { mutableStateOf(false) }
+    var more by remember(open) { mutableStateOf(false) }
     val store = rememberSettingsStore()
     val settings by store.settings.collectAsStateWithLifecycle(initialValue = null)
-    val rows = remember(settings != null) { campReactionRows(settings?.camp?.reactionsSent.orEmpty()) }
+    val rows = remember(open, settings != null) { campReactionRows(settings?.camp?.reactionsSent.orEmpty()) }
+    if (!open || !campReacts(view, huddle)) return
     // Rows of seven cells, 44 by 48 dp (the owner's mockup), in the same columns: the first row's six and More, the other
     // twelve six to a row under them, More's place left empty. Narrower only where the cover is too narrow for seven, so
     // each row always fits: 36 dp on the narrowest, still wider than the 32 dp emoji.
