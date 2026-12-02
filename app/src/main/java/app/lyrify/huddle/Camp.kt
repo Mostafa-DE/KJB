@@ -864,6 +864,12 @@ class Camp(
      */
     private val resends = HashMap<String, Job>()
     private val resendRoom = HashMap<String, Tokens>()
+
+    /**
+     * Held around each state's post to a member: the server keeps the last Camp state to arrive in a mailbox, and a send
+     * made is not taken back by a cancel, so one sent again never lands after a newer one (Grok review, rt1).
+     */
+    private val posting = HashMap<String, Mutex>()
     private var startedAt = 0L
 
     /**
@@ -2123,13 +2129,13 @@ class Camp(
                 // An ask to skip is for its song: once another plays it goes.
                 _view.update { it.copy(state = state, addedBy = it.addedBy.filterValues { song -> song.hash !in takenOut }, asking = it.asking?.takeIf { ask -> ask.song?.hash == state.hash }) }
                 ride(emptyList())
-                Triple(state, joined.map { it.friendId }, riding)
+                Triple(state, joined.associate { it.friendId to posting.getOrPut(it.friendId) { Mutex() } }, riding)
             }
         }
         // Reactions only to a member at level 3: a 4.2 phone gets the same state without them. Each member's is made once,
         // so one that got no answer goes again as it was, its timeline's anchor and all (rt1).
-        val made = to.associateWith { friend -> { id: String, at: Long -> state.copy(id = id, at = at, reactions = reactions.takeIf { (levels[friend] ?: 0) >= Messages.LYRICS_LEVEL }.orEmpty()) } }
-        val answers = coroutineScope { made.map { (friend, make) -> async { friend to link.post(friend, make = make) } }.map { it.await() } }
+        val made = to.keys.associateWith { friend -> { id: String, at: Long -> state.copy(id = id, at = at, reactions = reactions.takeIf { (levels[friend] ?: 0) >= Messages.LYRICS_LEVEL }.orEmpty()) } }
+        val answers = coroutineScope { to.map { (friend, posting) -> async { friend to posting.withLock { link.post(friend, make = made.getValue(friend)) } } }.map { it.await() } }
         lock.withLock {
             joined = joined.filterNot { member -> answers.any { (friend, answer) -> friend == member.friendId && answer == null } }
             // A state that got no answer may never have reached the server (one that did is kept there for the member till a
@@ -2140,12 +2146,16 @@ class Camp(
                 if (answer == PostAnswer.NO_ANSWER) resends[friend] = scope.launch {
                     for (wait in RESEND_MS) {
                         delay(wait)
-                        val go = lock.withLock {
-                            _view.value.let { it.phase == CampPhase.HOSTING && it.state?.seq == state.seq } && joined.any { it.friendId == friend } &&
-                                resendRoom.getOrPut(friend) { Tokens(RESENDS, RESEND_ROOM_MS) }.take(nowMs())
+                        // From the check to the answer: a newer state, its seq already higher, goes after it, never before.
+                        val again = to.getValue(friend).withLock {
+                            val go = lock.withLock {
+                                _view.value.let { it.phase == CampPhase.HOSTING && it.state?.seq == state.seq } && joined.any { it.friendId == friend } &&
+                                    resendRoom.getOrPut(friend) { Tokens(RESENDS, RESEND_ROOM_MS) }.take(nowMs())
+                            }
+                            if (!go) return@launch
+                            link.post(friend, make = made.getValue(friend))
                         }
-                        if (!go) return@launch
-                        when (link.post(friend, make = made.getValue(friend))) {
+                        when (again) {
                             null -> {
                                 lock.withLock { joined = joined.filterNot { it.friendId == friend } }
                                 return@launch
@@ -2393,6 +2403,7 @@ class Camp(
         senders.clear()
         reactionIds.clear()
         resendRoom.clear()
+        posting.clear()
     }
 
     private fun nowMs(): Long = ticks() / 1_000_000

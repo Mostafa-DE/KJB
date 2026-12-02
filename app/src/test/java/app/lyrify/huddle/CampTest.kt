@@ -7,6 +7,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -15,6 +16,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -853,6 +855,9 @@ class CampTest {
 
         /** How long a post takes to go. */
         var slowMs = 0L
+
+        /** How long a post takes once made: written to the network, a cancel no longer takes it back (rt1). */
+        var sentMs = 0L
         var ids = 0
         val holds = mutableListOf<Job>()
         val clockReads: Int get() = reads
@@ -869,6 +874,7 @@ class CampTest {
             if (!online) return PostAnswer.NO_ANSWER
             delay(slowMs)
             val message = make("m${ids++}", 0)
+            withContext(NonCancellable) { delay(sentMs) }
             if (message is Message.CampState && (failStates[friendId] ?: 0) > 0) {
                 failStates[friendId] = failStates.getValue(friendId) - 1
                 failed += friendId to message
@@ -1203,6 +1209,31 @@ class CampTest {
         wait(3_000)
         assertEquals(listOf(older, newer), host.link.failed.map { it.second.seq })
         assertEquals("the newer one, once", listOf(newer), net.states("kit").drop(heard).map { it.seq })
+        assertEquals(newer, net["kit"].view.state!!.seq)
+    }
+
+    @Test
+    fun `a newer state sent while an older one is on its way again goes after it, so the member's mailbox keeps the newer (rt1, Grok review)`() = runTest {
+        // The server keeps the last Camp state to arrive in a mailbox (huddle-server messages.ts), and a cancel does not
+        // take back a send already made: an older state sent again must never land after a newer one.
+        val net = camped(members = listOf("kit"))
+        val host = net["wren"]
+        wait(1_000)
+        host.link.failStates["f-kit"] = 1
+        host.player.now = playing.copy(positionMs = 100_000)
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 10)
+        val older = host.view.state!!.seq
+        // The older one goes again 0.5 s on, over a slow network: a second on its way.
+        host.link.sentMs = 1_000
+        wait(600)
+        host.link.sentMs = 0
+        host.player.now = playing.copy(positionMs = 140_000)
+        host.camp.changed()
+        wait(3_000)
+        val newer = host.view.state!!.seq
+        assertTrue(newer > older)
+        assertEquals("the last to arrive is the newer", newer, net.states("kit").last().seq)
         assertEquals(newer, net["kit"].view.state!!.seq)
     }
 
