@@ -55,6 +55,8 @@ import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.arranged
+import app.lyrify.player.CampPart
+import app.lyrify.player.HostMove
 import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.Queue
@@ -261,6 +263,22 @@ class ReorderHandleTest {
     }
 
     @Test
+    fun theHostsCampQueueShowsTheSongItsOwnMoveWaitsForFirst() {
+        // Council round 4 (P3): through a move's wait the Camp queue showed the song still playing first, and the song to
+        // come under it.
+        val queue = campQueue(host = true)
+        waiting(HostMove(1, queue.items[2].uid, 0))
+        compose.onNodeWithText("Lantern Moss 3.mp3").assertExists()
+        handle("Lantern Moss 3.mp3").assertDoesNotExist()
+        compose.onNodeWithText("Lantern Moss 1.mp3").assertDoesNotExist()
+        compose.onNodeWithText("Lantern Moss 2.mp3").assertDoesNotExist()
+        handle("Lantern Moss 4.mp3").assertExists()
+        // Its start: the song playing first again.
+        waiting(null)
+        compose.onNodeWithText("Lantern Moss 1.mp3").assertExists()
+    }
+
+    @Test
     fun aCampMemberSeesTheCampQueueInTheHostsOrderWithNoHandleAndNoControls() {
         campQueue(host = false, next = listOf(3, 2, 4))
         assertTrue(compose.onAllNodes(hasContentDescriptionPrefix("Move ")).fetchSemanticsNodes().isEmpty())
@@ -405,9 +423,19 @@ class ReorderHandleTest {
         compose.waitForIdle()
     }
 
-    /** The Camp lives on past the test: each one ends out of it. */
+    /** The host's own move waiting for its start, as the player tells it ([CampPart.waiting]). */
+    @Suppress("UNCHECKED_CAST")
+    private fun waiting(move: HostMove?) {
+        (CampPart::class.java.getDeclaredField("_waiting").apply { isAccessible = true }.get(null) as MutableStateFlow<HostMove?>).value = move
+        settle()
+    }
+
+    /** The Camp lives on past the test: each one ends out of it, no move waiting. */
     @After
-    fun outOfTheCamp() = camp(CampView())
+    fun outOfTheCamp() {
+        waiting(null)
+        camp(CampView())
+    }
 
     // A custom order's song rows: a playlist's and Favourites'
 

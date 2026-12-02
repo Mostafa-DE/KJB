@@ -30,9 +30,11 @@ import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.StepOut
+import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
+import app.lyrify.settings.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -133,6 +135,58 @@ class CampPartTest {
     }
 
     @Test
+    fun `a move made as Media3 tells of an error is heard after the rest of that error's news, naming the song it went to then, on a real ExoPlayer (finding fx2-F1)`() {
+        // CrossfadeEngine moves a player as its listeners hear of its error (PlaybackService skips the song) or of its end,
+        // and in the same callback changes the songs that player holds. On Media3's ListenerSet the news of a change made
+        // inside a callback waits till the change heard of is told in full (here the error's own idle state), and a song
+        // change is told with the song as it was when the change was made, though the player holds other songs by then.
+        // FakeSlot tells its listeners in this order (cx1).
+        val player = androidx.media3.exoplayer.ExoPlayer.Builder(org.robolectric.RuntimeEnvironment.getApplication()).build()
+        try {
+            val heard = mutableListOf<String>()
+            player.addListener(object : Player.Listener {
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    heard += "error"
+                    if (heard.count { it == "error" } > 1) return
+                    player.seekTo(1, 0)
+                    player.prepare()
+                    player.removeMediaItem(0)
+                    player.seekTo(1, 0)
+                    heard += "moved"
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    heard += "state $playbackState"
+                }
+
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    heard += "song ${mediaItem?.mediaId} at ${player.currentMediaItemIndex}"
+                }
+            })
+            player.setMediaItems((1..3).map { MediaItem.Builder().setMediaId("$it").setUri("file:///nowhere/fx2-f1-$it.mp3").build() })
+            player.playWhenReady = true
+            player.prepare()
+            // The file is looked for on Media3's own threads, on the phone's clock: it moves on here only as the test says.
+            val until = System.currentTimeMillis() + 10_000
+            while (heard.count { it == "error" } < 2 && System.currentTimeMillis() < until) {
+                Thread.sleep(2)
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10))
+            }
+            val first = heard.indexOf("error")
+            assertTrue("$heard", first >= 0)
+            assertEquals(
+                "$heard",
+                listOf("error", "moved", "state ${Player.STATE_IDLE}", "song 2 at 1", "state ${Player.STATE_BUFFERING}", "song 3 at 1"),
+                heard.subList(first, minOf(heard.size, first + 6)),
+            )
+        } finally {
+            player.release()
+            // Nothing of Media3's left on the main thread for the tests after this one (Grok review).
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test
     fun `a step woken just as the player stops ends inside the stop, on the main thread, never after the player is gone`() {
         // Grok review (mt1): a wait the wake thread ended as the service stopped queued the loop's end (its finally, which
         // sets the player's gain) on the main thread, to run after PlaybackService.onDestroy released the player.
@@ -160,7 +214,7 @@ class CampPartTest {
         // The owner's option C (ss1): the host's player never moves at the tap, so the old song's tail never comes back.
         val move = HostMove(1, uid = 7, positionMs = 30_000)
         // Its start at 10 s on the Camp's clock; a start takes 100 ms to sound, a move 200 ms to be ready.
-        fun step(at: HostMove = move, now: Long, goes: Boolean = true, ended: Boolean = false) = campHostStep(at, 10_000, now, goes, ended, 100, 200, 120)
+        fun step(at: HostMove = move, now: Long, goes: Boolean = true, ended: Boolean = false, lateMs: Long = 0) = campHostStep(at, 10_000, now, goes, ended, 100, 200, 120, lateMs)
         assertEquals(CampStep(fadeOutMs = 1_700, wakeMs = 1_700), step(now = 8_000))
         assertEquals("ready: made, silent and held", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 200), step(now = 9_700))
         assertEquals("woken a moment late for it: made, held, playing at once", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 0), step(now = 9_920))
@@ -179,7 +233,14 @@ class CampPartTest {
         // Paused for everyone, the host's own Pause or away, before or after it was made: made now, as it is.
         assertEquals(CampStep(seekTo = 30_000), step(now = 8_000, goes = false))
         assertEquals(CampStep(seekTo = 30_000), step(made, now = 9_800, goes = false))
-        assertEquals("no clock: at once, as before 4.4", CampStep(seekTo = 30_000), campHostStep(move, null, 8_000, true, false, 100, 200, 120))
+        assertEquals("no clock: at once, as before 4.4", CampStep(seekTo = 30_000), campHostStep(move, null, 8_000, true, false, 100, 200, 120, 0))
+        // The host's own "My speaker is late", 50 ms (council round 4, Opus P2): everything that much earlier, so it is heard at
+        // its start; let go late, that much further on.
+        assertEquals(CampStep(fadeOutMs = 1_650, wakeMs = 1_650), step(now = 8_000, lateMs = 50))
+        assertEquals(CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 200), step(now = 9_650, lateMs = 50))
+        assertEquals(CampStep(playing = false, held = true, wakeMs = 50), step(made, now = 9_800, lateMs = 50))
+        assertEquals(CampStep(), step(made, now = 9_850, lateMs = 50))
+        assertEquals(CampStep(seekTo = 30_670), step(made, now = 10_400, lateMs = 50))
     }
 
     @Test
@@ -1341,6 +1402,54 @@ class CampPartTest {
     }
 
     @Test
+    fun `a song added once the host's queue ran out waits silent at its start for the Camp's start, then plays from there (fx4, fx2-F2)`() = runTest {
+        addedOnceRanOut(resumeFirst = false)
+    }
+
+    @Test
+    fun `a song added once the host's queue ran out is held for the Camp's start though the hold came before the player moved to it (fx4, Grok review)`() = runTest {
+        // In the service the queue's change reaches the engine after CampPart.playNext's campResume (Grok review): the hold
+        // is first taken on the parked song, then the gate takes the move to the added song.
+        addedOnceRanOut(resumeFirst = true)
+    }
+
+    /**
+     * The host's queue parked at its end, a song added as CampPart.playNext plays it: the jump to the song (queue index 2) and
+     * campResume on the Camp's timeline that ran out, stamped with its start ([resumeFirst]: campResume before the jump
+     * reaches the engine), then Play; heard first at the start, from its start.
+     */
+    private fun TestScope.addedOnceRanOut(resumeFirst: Boolean) {
+        val loop = Loop(this)
+        loop.hosting()
+        // The queue played out: parked, paused by KJB.
+        loop.engine.setPlayWhenReady(false)
+        runCurrent()
+        val tap = loop.clock()
+        val start = tap + 1_000
+        // The timeline ran out, stamped with its start again by the add (Camp.add).
+        val ranOut = loop.host(loop.state(atMs = tap).copy(song = null, hash = null, next = emptyList(), startMs = Loop.SERVER + start))
+        loop.gate(ranOut)
+        loop.startOf = { Loop.SERVER + start }
+        var number = 10L
+        if (resumeFirst) campResume(loop.engine, loop.turns, ranOut) { ++number }
+        loop.core.switch { book -> book.current?.let { book.jump(it.id, 2, loop.clock()) } }
+        if (!resumeFirst) campResume(loop.engine, loop.turns, ranOut) { ++number }
+        loop.engine.setPlayWhenReady(true)
+        assertEquals("the move waits for the added song", loop.core.book.value.current!!.items[2].uid, loop.turns.hostMove?.uid)
+        assertTrue("held for the start", loop.engine.campHolding)
+        loop.heard.clear()
+        // Its next state names the song from its start then.
+        loop.follow(loop.host(loop.state(song = 2, positionMs = 0, atMs = tap, seq = 2).copy(startMs = Loop.SERVER + start)), 2_500)
+        val first = loop.heard.firstOrNull()
+        assertNotNull("heard", first)
+        assertEquals("the added song", 2, first!!.second)
+        assertTrue("first heard at the Camp's start: ${first.first} vs $start", first.first in start - 150..start + 100)
+        assertEquals(2, loop.song)
+        assertTrue("from its start: ${loop.positionMs} vs ${loop.clock() - start}", abs(loop.positionMs - (loop.clock() - start)) <= 150)
+        assertFalse(loop.engine.campHolding)
+    }
+
+    @Test
     fun `the phone stays awake while a start holds its player, and may sleep once it plays (fx3 item 7)`() = runTest {
         // Council round 3 (Opus P3-4): held, the player is paused and lets its wake lock go, so with the screen off the
         // phone could sleep through the start.
@@ -1410,6 +1519,141 @@ class CampPartTest {
         assertNotNull("song 2 heard", first)
         assertTrue("song 2 first heard at the start: $first vs $start", first!! in start - 150..start + 100)
         assertTrue("the old song, fading out over the wait, not heard once song 2 starts", loop.heard.none { (at, song) -> song == 0 && at >= start })
+    }
+
+    @Test
+    fun `a host's own move whose song leaves its queue goes to the song after that one, never the one after the song playing (council round 4, Grok)`() = runTest {
+        // Grok round 4: the move went to the engine's song after the one playing, so a tap two songs on whose song was taken
+        // out moved the Camp back to the song right after the old one.
+        val loop = Loop(this)
+        val host = loop.hosting()
+        val start = loop.clock() + 1_500
+        loop.startOf = { Loop.SERVER + start }
+        loop.engine.seek(2, 0)
+        loop.follow(host, 300)
+        val queue = loop.core.book.value.current!!
+        assertEquals("the tap on song 2 waits", queue.items[2].uid, loop.turns.hostMove?.uid)
+        loop.core.change { it.removeUids(queue.id, setOf(queue.items[2].uid)) }
+        runCurrent()
+        loop.heard.clear()
+        loop.follow(host, 3_000)
+        assertEquals("the song after the one taken out", 3, loop.song)
+        val first = loop.heard.firstOrNull { it.second == 3 }?.first
+        assertNotNull("song 3 heard", first)
+        assertTrue("song 3 first heard at the start: $first vs $start", first!! in start - 150..start + 100)
+        assertTrue("song 1 never heard: ${loop.heard.filter { it.second == 1 }}", loop.heard.none { it.second == 1 })
+    }
+
+    @Test
+    fun `a host's own move whose song leaves its queue before its player hears of it goes to the song after it there (council round 4, Grok item 7)`() {
+        // Grok round 4: the turn ran before the queue's change reached the player: the engine's song after the one playing
+        // was still the removed one, so the move was let go and the old song came back.
+        val songs = tones(3)
+        val queue = QueueBook().play(songs.map { it.ref }, 0, PLAYLIST, 1).book.current!!
+        val card = songs[0].let { CardSong(it.title, it.artist, it.album, it.durationMs) }
+        val state = Message.CampState("s1", 0, Loop.CAMP, 1, Loop.SERVER, 30_000, true, card, songs[0].path)
+        val view = CampView(phase = CampPhase.HOSTING, campId = Loop.CAMP, state = state, ownQueue = true)
+        val turns = CampTurns(CampFollower { 0 }, object : CampFiles {
+            override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
+
+            override fun room(size: Long): Boolean = true
+
+            override fun fetch(file: SongFile, how: CampFetch) {}
+
+            override fun playable(hash: String): SongRef? = null
+
+            override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = true
+
+            override fun played(hash: String) {}
+
+            override fun ended() {}
+        }, { _, _, _, _ -> null }, wanted = true)
+        val (a, b, c) = queue.items.map { it.uid }
+        val playing = CampPlayerNow(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST, false, false, true, false, 30_000, 1f, 60_000, false, queue, a, b, 1f, false, false)
+        assertTrue(turns.takes(view, b, 0, playWhenReady = true, left = false) { 1 })
+        turns.turn(view, Loop.SERVER, 0, playing, hostStartMs = Loop.SERVER + 1_500)
+        // B out of the book's queue; the engine still has it after A.
+        val without = queue.copy(items = queue.items.filterNot { it.uid == b })
+        turns.turn(view, Loop.SERVER + 100, 0, playing.copy(queue = without), hostStartMs = Loop.SERVER + 1_500)
+        assertEquals(HostMove(1, c, 0), turns.hostMove)
+    }
+
+    @Test
+    fun `a host's own move whose song, the queue's last, leaves its queue is let go, and the song playing comes back up from its fade (council round 4, Grok)`() = runTest {
+        val loop = Loop(this)
+        val host = loop.hosting()
+        val start = loop.clock() + 1_500
+        loop.startOf = { Loop.SERVER + start }
+        loop.engine.seek(3, 0)
+        loop.follow(host, 600)
+        assertTrue("fading out: ${loop.engine.campGain}", loop.engine.campGain < 0.9f)
+        val queue = loop.core.book.value.current!!
+        loop.core.change { it.removeUids(queue.id, setOf(queue.items[3].uid)) }
+        runCurrent()
+        loop.quiet.clear()
+        loop.follow(host, 2_000)
+        assertNull("no move waits", loop.turns.hostMove)
+        assertEquals("the song playing plays on", 0, loop.song)
+        assertTrue(loop.engine.isPlaying)
+        assertFalse(loop.engine.campHolding)
+        assertEquals(1f, loop.engine.campGain)
+        assertTrue("back up over a ramp, never at once", loop.quiet.isNotEmpty())
+    }
+
+    @Test
+    fun `a host's own move waiting as its queue goes is let go, never held for good (council round 4, Grok review)`() = runTest {
+        val loop = Loop(this)
+        val host = loop.hosting()
+        val start = loop.clock() + 1_500
+        loop.startOf = { Loop.SERVER + start }
+        loop.engine.seek(2, 0)
+        loop.follow(host, 300)
+        assertNotNull(loop.turns.hostMove)
+        loop.core.change { QueueBook() }
+        runCurrent()
+        loop.follow(host, 2_000)
+        assertNull("no move waits", loop.turns.hostMove)
+        assertFalse(loop.engine.campHolding)
+    }
+
+    @Test
+    fun `a Play while the host's own move waits never takes its place, and none while the player plays (council round 4)`() = runTest {
+        // Council round 4 (P3): a member's Play (Resume for everyone on a Camp not paused) or the notification's, while a Next
+        // waited, took the song playing at its place as a new move: the Next was gone.
+        val loop = Loop(this)
+        val host = loop.hosting()
+        val start = loop.clock() + 1_200
+        loop.startOf = { Loop.SERVER + start }
+        loop.engine.seek(loop.engine.index + 1, 0)
+        val next = loop.core.book.value.current!!.items[1].uid
+        assertEquals(next, loop.turns.hostMove?.uid)
+        val stamped = host.copy(state = host.state!!.copy(startMs = Loop.SERVER + loop.clock() + 1_000))
+        var number = 10L
+        campResume(loop.engine, loop.turns, stamped) { ++number }
+        assertEquals("the Next still waits", next, loop.turns.hostMove?.uid)
+        loop.follow(host, 3_000)
+        assertNull(loop.turns.hostMove)
+        assertEquals(1, loop.song)
+        // Playing, its state still naming the start just passed: nothing to resume.
+        campResume(loop.engine, loop.turns, stamped) { ++number }
+        assertNull(loop.turns.hostMove)
+        assertFalse(loop.engine.campHolding)
+    }
+
+    @Test
+    fun `the Camp's music is a song of the library, never a podcast, an audiobook or a song not in it (council round 4, P1)`() {
+        val lanternSong = song("Paper Lantern")
+        val podcast = song("Harbour Talk 7", podcast = true)
+        val book = song("Lantern Keeper 01", book = true)
+        val gone = song("Moved Away")
+        val songs = listOf(lanternSong, podcast, book, gone)
+        val lib = Library.of(songs - gone, Settings())
+        val queue = queue(songs)
+        assertEquals(lanternSong.path, CampPart.campMusic(queue, lib, 100)?.path)
+        assertNull("a podcast", CampPart.campMusic(queue, lib, 101))
+        assertNull("an audiobook", CampPart.campMusic(queue, lib, 102))
+        assertNull("not in the library", CampPart.campMusic(queue, lib, 103))
+        assertNull("not in the queue", CampPart.campMusic(queue, lib, 999))
     }
 
     @Test
