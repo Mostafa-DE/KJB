@@ -166,16 +166,21 @@ fun rememberOtherSession(followed: MediaSession.Token?): OtherSession? {
     val context = LocalContext.current
     var controller by remember(followed) { mutableStateOf<MediaController?>(null) }
     // The sessions are looked up off the main thread (a call into the system as KJB comes back, area council u1); their
-    // changes are heard on it.
+    // changes are heard on it, from before the lookup, whose older list then gives way to a change heard meanwhile.
     LaunchedEffect(context, followed) {
         val manager = context.getSystemService(MediaSessionManager::class.java)
         val listener = ComponentName(context, NowPlayingListener::class.java)
-        val changed = MediaSessionManager.OnActiveSessionsChangedListener { sessions -> controller = followedSession(sessions.orEmpty(), followed) { it.sessionToken } }
+        var heard = false
+        val changed = MediaSessionManager.OnActiveSessionsChangedListener { sessions ->
+            heard = true
+            controller = followedSession(sessions.orEmpty(), followed) { it.sessionToken }
+        }
         try {
             if (followed != null) {
                 try {
-                    controller = withContext(Dispatchers.IO) { followedSession(manager.getActiveSessions(listener), followed) { it.sessionToken } }
                     manager.addOnActiveSessionsChangedListener(changed, listener)
+                    val found = withContext(Dispatchers.IO) { followedSession(manager.getActiveSessions(listener), followed) { it.sessionToken } }
+                    if (!heard) controller = found
                 } catch (e: SecurityException) {
                     // Notification access was turned off: the bar shows the song without its controls.
                     Log.d(LOG_TAG, "now bar: no session access (${e.javaClass.simpleName})")
