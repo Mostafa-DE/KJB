@@ -189,9 +189,13 @@ fun campResume(engine: CrossfadeEngine, turns: CampTurns, view: CampView, number
 }
 
 /**
- * Where the host's own queue goes back with its Camp after its own Pause ([CampPart.jump]): the Camp's place [positionMs].
+ * Where the host's own queue goes back with its Camp after its own Pause ([CampPart.jump]): the Camp's place [positionMs]
+ * as it sounds there, a seek in the song it is on ([ahead] 0, [CampSeek.IN_SONG]) or another song's put on
+ * ([CampSeek.PUT_ON]) and "My speaker is late" ([lateMs]) on, so its next state never pulls its members back by that much
+ * (council round 4, Fable P2-2).
  */
-fun campRejoinMs(follower: CampFollower, ahead: Int, positionMs: Long, lateMs: Long): Long = positionMs
+fun campRejoinMs(follower: CampFollower, ahead: Int, positionMs: Long, lateMs: Long): Long =
+    positionMs + follower.leadMs(if (ahead == 0) CampSeek.IN_SONG else CampSeek.PUT_ON) + lateMs
 
 /** A dip looks this often whether the player plays again after its seek. */
 private const val DIP_LOOK_MS: Long = 10
@@ -767,6 +771,9 @@ class CampPart : ServicePart, CampPlayer {
 
     private val hasher = ContentHasher()
 
+    /** The live Camp's follower: its leads, measured as the player follows, place the host's own queue too ([jump]). */
+    private val follower = CampFollower(System::nanoTime)
+
     /** Each song's audio hash by its path, size and change time: a file is read once while the player runs. */
     private val hashes = HashMap<Triple<String, Long, Long?>, String>()
 
@@ -798,7 +805,6 @@ class CampPart : ServicePart, CampPlayer {
         val settings = Lyrify.settings(service).settings.stateIn(scope, SharingStarted.Eagerly, Settings())
         val output = LiveEq.of(service).output
         lateMs = { settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0 }
-        val follower = CampFollower(System::nanoTime)
         // Awake while a start holds the player (fx3 item 7): one lock, its time renewed each turn, let go once it plays.
         val holdAwake = service.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KJB:camp-start").apply { setReferenceCounted(false) }
         val hostMoved = { if (camp.view.value.let { it.phase == CampPhase.HOSTING && it.ownQueue }) scope.launch { camp.changed() } }
@@ -1030,7 +1036,7 @@ class CampPart : ServicePart, CampPlayer {
                 book.current?.takeIf { it.index + ahead in it.items.indices }?.let { queue ->
                     // The Camp's own move back to its place: never one of the host's that waits for a start (ss1).
                     campJump = queue.items[queue.index + ahead].uid
-                    book.jump(queue.id, queue.index + ahead, core.now()).let { it.copy(book = it.book.place(queue.index + ahead, positionMs)) }
+                    book.jump(queue.id, queue.index + ahead, core.now()).let { it.copy(book = it.book.place(queue.index + ahead, campRejoinMs(follower, ahead, positionMs, lateMs()))) }
                 }
             }
         }
