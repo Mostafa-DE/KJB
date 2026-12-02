@@ -290,7 +290,8 @@ data class Timeline(
             }
             is Command.PlayNow -> {
                 val (added, first) = added(command.songs, next = true, serverNow, stamp)
-                val entry = first?.let { added.entry(it) } ?: return this
+                // One that adds nothing (no songs, the queue full) changes nothing, and says so (18.13).
+                val entry = first?.let { added.entry(it) } ?: return logged(Outcome.ALREADY_THERE)
                 val picked = added.movedTo(entry, 0, serverNow, stamp)
                 (if (picked.mode == Mode.PAUSED_ALL) picked.resumed(stamp) else picked).logged(entry.outcome, target = Start(entry.id, added.starts + 1), move = true)
             }

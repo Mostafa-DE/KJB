@@ -152,6 +152,16 @@ class TimelineTest {
         assertEquals(campPlace(camp.wire(1_000).state, 9_000), campPlace(sent.wire(4_000).state, 9_000))
     }
 
+    @Test
+    fun `a natural walk takes the number a held move took, and a tap is judged by the whole start, the hold's never the walk's (18_13)`() {
+        val held = camp(cold = setOf(3)).pick(3, 5_000).rebased(20_000)
+        assertEquals(Held(Place(3, 2, 0, 5_000)), held.held)
+        assertEquals(Place(2, 2, 0, 19_000, from = Start(1, 1)), held.current)
+        val next = held.tap(CampAction.NEXT, 20_000, c = Start(3, 2))
+        assertEquals(Start(4, 3), next.taps.last().target)
+        assertEquals(Outcome.STALE, held.tap(CampAction.NEXT, 20_000, c = Start(5, 2)).taps.last().outcome)
+    }
+
     // A new host (5.2, 16.4)
 
     @Test
@@ -273,6 +283,17 @@ class TimelineTest {
         val again = ranOut.playNow(10 * SONG_MS)
         assertEquals(Mode.PLAYING, again.mode)
         assertEquals(Place(6, 6, 0, 10 * SONG_MS + 450), again.pending)
+    }
+
+    @Test
+    fun `a playNow that adds nothing, no songs or the queue full, is ALREADY_THERE and changes nothing (18_13)`() {
+        val empty = camp().does(Command.PlayNow(Tapped(ROOK, 1), null, emptyList()), 6_000)
+        assertEquals(listOf(Outcome.ALREADY_THERE), empty.outcomes)
+        assertEquals(camp().wire(6_000), empty.wire(6_000).copy(k = emptyMap()))
+        val full = camp().does(Command.Add(List(Timeline.CAMP_QUEUE_MAX) { Entry(0, FERN) }, next = false), 5_000)
+        val more = full.does(Command.PlayNow(Tapped(ROOK, 1), null, listOf(Entry(0, GORSE, "h-g"))), 6_000)
+        assertEquals(listOf(Outcome.ALREADY_THERE), more.outcomes)
+        assertEquals(full.wire(6_000), more.wire(6_000).copy(k = emptyMap()))
     }
 
     // pauseAll, resumeAll, Play, End
