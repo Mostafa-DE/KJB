@@ -7,6 +7,7 @@ import app.lyrify.lyrics.LyricsPipeline
 import app.lyrify.lyrics.MemoryLedger
 import app.lyrify.data.SharedWrite
 import app.lyrify.data.SharedWrites
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
@@ -1574,5 +1575,39 @@ class WriterReviewTest {
         assertFalse(song.path in rig.locks)
         processing.await()
         assertTrue(client.requests > 0)
+    }
+
+    @Test
+    fun `an Undo tapped while the start-up recovery runs waits for it, and takes back the song it settles`() {
+        val first = rig.song("Paper Lantern", 41, fields)
+        val second = rig.song("Tin Roof", 42, fields)
+        val originals = listOf(rig.bytes(first), rig.bytes(second))
+        // The album's batch dies right after the second song's last byte: its History record is left for the recovery.
+        rig.songs.scanned = { if (it == second.path) throw SimulatedKill() else rig.songs.ids[it] }
+        assertThrows(SimulatedKill::class.java) {
+            runBlocking { rig.writer.write(listOf(WriteJob(first, edit), WriteJob(second, edit)), EditKind.ALBUM, "Harbour Glass") }
+        }
+        rig.songs.scanned = { rig.songs.ids[it] }
+        rig.restart()
+        val entry = rig.undo.memory().entries.single()
+        assertEquals(listOf(41L), entry.songs.map { it.mediaStoreId })
+        val waiting = CompletableDeferred<Unit>()
+        val recovered = CompletableDeferred<Unit>()
+        rig.ready = {
+            waiting.complete(Unit)
+            recovered.await()
+        }
+
+        val undone = runBlocking {
+            val undoing = async { rig.writer.undo(entry.id) }
+            waiting.await()
+            rig.recovery().recover()
+            recovered.complete(Unit)
+            undoing.await()
+        } as BatchResult.Done
+
+        assertEquals(listOf(SongOutcome.WRITTEN, SongOutcome.WRITTEN), undone.songs.map { it.outcome })
+        assertArrayEquals(originals[0], rig.bytes(first))
+        assertArrayEquals(originals[1], rig.bytes(second))
     }
 }
