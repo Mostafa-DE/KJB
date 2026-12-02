@@ -753,7 +753,7 @@ interface HuddleLog {
     /** The card [id] a friend sent was played or looked at; [dismissed]: put away from the start screen too. */
     suspend fun opened(id: String, dismissed: Boolean): Boolean
 
-    /** Every card and play of [friend] let go: Delete history on a past friend's page, or a friend who could not be written. */
+    /** Every card and play of [friend], and their time in Camps and reactions, let go: Delete history on a past friend's page, or a friend who could not be written. */
     suspend fun forget(friend: String): Boolean
 
     companion object {
@@ -810,8 +810,11 @@ internal fun friendPlayOf(row: PlayRow): FriendPlay? {
     return FriendPlay(friend, at, song, favourite = (row.number("favourite") ?: 0) != 0L)
 }
 
-/** [HuddleLog] over `plays.db` ([db]: the play log's own helper, StatsGraph.db), on [io]. The log gets counts and exception names only. */
-class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDispatcher = Dispatchers.IO, private val log: (String) -> Unit = {}) : HuddleLog {
+/**
+ * [HuddleLog] and the Camp log ([CampLog]) over `plays.db` ([db]: the play log's own helper, StatsGraph.db), on [io]. The log
+ * gets counts and exception names only.
+ */
+class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDispatcher = Dispatchers.IO, private val log: (String) -> Unit = {}) : HuddleLog, CampLog {
     override suspend fun keep(cards: List<KeptCard>, plays: List<FriendPlay>, playsFrom: Long): Boolean = withContext(io) {
         try {
             db.writableDatabase.transaction {
@@ -850,7 +853,26 @@ class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDi
     override suspend fun forget(friend: String): Boolean = write("forget") {
         execSQL(PlaysSchema.FORGET_FRIEND_CARDS, arrayOf<Any?>(friend))
         execSQL(PlaysSchema.FORGET_FRIEND_PLAYS, arrayOf<Any?>(friend))
+        execSQL(PlaysSchema.FORGET_FRIEND_CAMPS, arrayOf<Any?>(friend))
+        execSQL(PlaysSchema.FORGET_FRIEND_REACTIONS, arrayOf<Any?>(friend))
     }
+
+    override suspend fun keepCamp(visit: CampVisit): Boolean = write("camp") {
+        execSQL(PlaysSchema.CAMP_VISIT, campVisitArgs(visit))
+        visit.friends.forEach { (friend, ms) -> execSQL(PlaysSchema.CAMP_FRIEND, arrayOf<Any?>(visit.campId, friend, ms)) }
+    }
+
+    override suspend fun keepReaction(reaction: KeptReaction): Boolean = write("reaction") { execSQL(PlaysSchema.CAMP_REACTION, keptReactionArgs(reaction)) }
+
+    override suspend fun keepCampSong(song: KeptCampSong): Boolean = write("camp song") { execSQL(PlaysSchema.CAMP_SONG, keptCampSongArgs(song)) }
+
+    override suspend fun closeCamps(): Boolean = write("camps closed") { execSQL(PlaysSchema.CLOSE_CAMPS) }
+
+    override suspend fun campsSince(from: Long): CampHistory? = CampHistory(
+        campVisitsOf(read("camps", PlaysSchema.CAMP_VISITS, from.toString(), row = ::campVisitOf) ?: return null),
+        read("reactions", PlaysSchema.CAMP_REACTIONS, from.toString(), row = ::keptReactionOf) ?: return null,
+        read("camp songs", PlaysSchema.CAMP_SONGS, from.toString(), row = ::keptCampSongOf) ?: return null,
+    )
 
     /** [sql]'s rows with [args] (text, as the platform binds a query's), each read by [row]; null when [what] could not be read. */
     private suspend fun <T> read(what: String, sql: String, vararg args: String, row: (PlayRow) -> T?): List<T>? = withContext(io) {
