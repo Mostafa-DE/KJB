@@ -180,9 +180,11 @@ fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolea
 /**
  * Resume for everyone on the host's own queue (fx3 item 3, Opus P2-6): its song, paused at its place, starts there on every
  * phone at one time ([app.lyrify.huddle.Camp.startOf]) as a move does ([CampTurns.takes]), the player held silent till then
- * ([CrossfadeEngine.campHold]); a move the Camp does not take plays at once.
+ * ([CrossfadeEngine.campHold]); a move the Camp does not take plays at once. None while a move of the host's own waits
+ * (a Play would take its place) or the player plays already (council round 4).
  */
 fun campResume(engine: CrossfadeEngine, turns: CampTurns, view: CampView, number: () -> Long) {
+    if (turns.hostMove != null || engine.playWhenReady) return
     // Only a resume, its start stamped ([app.lyrify.huddle.Camp.resumeForEveryone]): the Camp's first Play has none (Grok review).
     val uid = engine.loaded.getOrNull(engine.index)?.takeIf { view.state?.startMs != null } ?: return
     if (turns.takes(view, uid, engine.positionMs, playWhenReady = true, left = false, number)) engine.campHold(true)
@@ -914,7 +916,10 @@ class CampPart : ServicePart, CampPlayer {
                 try {
                     while (true) {
                         val view = camp.view.value
-                        val moves = turns.turn(view, camp.serverNow(), lateMs(), hands.now(), turns.hostMove?.let { camp.startOf(it.number) })
+                        // The start first: its lock may wait on a state going out, and the clock and the player are read
+                        // after it, never that much old (council round 4).
+                        val startMs = turns.hostMove?.let { camp.startOf(it.number) }
+                        val moves = turns.turn(view, camp.serverNow(), lateMs(), hands.now(), startMs)
                         turns.applied(hands.apply(moves))
                         // The next turn, or at once when the Camp's state changes (a host's state, a member's own control),
                         // a Camp song is found here, or the player moved.

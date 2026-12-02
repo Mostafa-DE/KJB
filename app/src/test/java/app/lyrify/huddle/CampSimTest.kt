@@ -431,7 +431,8 @@ class CampSimTest {
                                 if (now in uiFrom until uiUntil) delay(UI_TASK_MS - (now - uiFrom) % UI_TASK_MS)
                                 stepLate += woken to now - woken
                                 val view = camp.view.value
-                                val moves = turns.turn(view, camp.serverNow(), lateMs, hands.now(), turns.hostMove?.let { camp.startOf(it.number) })
+                                val startMs = turns.hostMove?.let { camp.startOf(it.number) }
+                                val moves = turns.turn(view, camp.serverNow(), lateMs, hands.now(), startMs)
                                 steps += now to moves
                                 turns.applied(hands.apply(moves))
                                 withTimeoutOrNull(moves.wakeMs) { merge(camp.view.filter { campWakes(view, it) }, stirred.drop(1)).first() }

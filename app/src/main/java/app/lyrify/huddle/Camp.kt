@@ -7,6 +7,7 @@ import app.lyrify.settings.CampSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,10 +16,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.security.SecureRandom
 import java.util.EnumMap
@@ -1188,7 +1191,8 @@ class Camp(
      * The last [DELIVERIES] states' post time (their [Message.at], the host's own clock) less their stamp: one over a
      * [COALESCE_MS] more than the least waited on the host (sent again after no answer, rt1, or behind a post in flight),
      * and its time is no network's (council round 3); so does the first, with none to tell by. Two in a row that far over
-     * the least are the host's clock stepped (a time sync) or another host's: counted from them on (Grok review).
+     * the least whose time to come is not that much slower are the host's clock stepped (a time sync) or another host's:
+     * counted from them on (Grok review; council round 4: two sent again in a row are slower to come too).
      */
     private val waits = ArrayDeque<Long>()
 
@@ -1916,14 +1920,20 @@ class Camp(
             }
             if (pending != null) return
             pending = scope.launch {
-                do {
-                    delay(COALESCE_MS)
-                    val change = lock.withLock {
-                        again = false
-                        moved.also { moved = false }
-                    }
-                    sendState(change = change)
-                } while (lock.withLock { again || run { pending = null; false } })
+                val self = coroutineContext.job
+                try {
+                    do {
+                        delay(COALESCE_MS)
+                        val change = lock.withLock {
+                            again = false
+                            moved.also { moved = false }
+                        }
+                        sendState(change = change)
+                    } while (lock.withLock { again || run { pending = null; false } })
+                } finally {
+                    // Ended by a throw (a read of the player cut short): the next change goes all the same (council round 4).
+                    withContext(NonCancellable) { lock.withLock { if (pending === self) pending = null } }
+                }
             }
         }
     }
@@ -1990,7 +2000,10 @@ class Camp(
             val took = serverNow?.let { it - state.serverMs }?.takeIf { it in 0..STALL_MS }
             val waited = state.at - state.serverMs
             val least = waits.minOrNull()
-            val stepped = least != null && waited - least > COALESCE_MS && waits.last() - least > COALESCE_MS
+            // Not when its time to come is that much slower too: a real wait on the host, sent again twice in a row (council
+            // round 4); a clock stepped moves its post time only.
+            val stepped = least != null && waited - least > COALESCE_MS && waits.last() - least > COALESCE_MS &&
+                took != null && deliveries.minOfOrNull { it.second }?.let { took - it < waited - least - COALESCE_MS } == true
             if (stepped) waits.clear()
             val sentAgain = least == null || !stepped && waited - least > COALESCE_MS
             waits += waited

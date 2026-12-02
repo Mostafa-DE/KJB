@@ -92,7 +92,9 @@ import app.lyrify.huddle.rebased
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.CampPart
 import app.lyrify.player.PlayerGraph
+import app.lyrify.player.Queue
 import app.lyrify.player.QueueItem
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.DockTab
@@ -268,11 +270,15 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             // order a drag shows. Else (a handed-over timeline, the host paused just for itself, a member) the Camp's timeline
             // now, the song playing first.
             val queue = shown?.queue?.takeIf { own }
+            // The host's own move waiting for its start: its song first through the wait, the song still playing gone (council
+            // round 4); else the song playing.
+            val waiting by CampPart.waiting.collectAsStateWithLifecycle()
+            fun first(of: Queue) = waiting?.let { move -> of.items.indexOfFirst { it.uid == move.uid }.takeIf { it >= 0 } } ?: of.index
             val reorder = remember { Reorder() }
             SettleReorder(queue?.items, reorder)
             val timeline = view.state?.takeIf { queue == null }?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty(), state.by, state.favourite) }) + state.next }.orEmpty()
             val rows = if (queue != null) {
-                reorder.shown(queue).drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1).mapIndexed { at, item ->
+                reorder.shown(queue).drop(first(queue)).take(Messages.CAMP_NEXT_MAX + 1).mapIndexed { at, item ->
                     val song = shown.library?.song(item.song.path)
                     val card = song?.let(Messages::song) ?: CardSong(item.song.path.substringAfterLast('/'), null, null, 0)
                     // A member's addition as their add told it; any other song is this host's own, a favourite as its Favourites say.
@@ -311,8 +317,8 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 onMove = queue?.let { { item, by -> place(item)?.let { connection.move(queue.id, it, it + by) } } },
                 reorder = reorder.takeIf { queue != null },
                 handle = { item, title, row ->
-                    // Under the song playing, among the songs the sheet shows.
-                    queue?.let { QueueHandle(it, item.uid, title, reorder, connection, MaterialTheme.colorScheme.onSurfaceVariant, { now -> now.index + 1..minOf(now.index + Messages.CAMP_NEXT_MAX, now.items.lastIndex) }, row) }
+                    // Under the song playing (or the one a move waits for), among the songs the sheet shows.
+                    queue?.let { QueueHandle(it, item.uid, title, reorder, connection, MaterialTheme.colorScheme.onSurfaceVariant, { now -> first(now) + 1..minOf(first(now) + Messages.CAMP_NEXT_MAX, now.items.lastIndex) }, row) }
                 },
                 onDismiss = close,
             )
