@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -362,6 +363,9 @@ private fun BarRow(
     friend: (@Composable () -> Unit)? = null,
 ) {
     val swipe = with(LocalDensity.current) { SWIPE_UP.toPx() }
+    // The shell hands a new one on each of its recompositions: read as the finger lifts, so the gesture never restarts
+    // under it (council u2, round 2).
+    val open by rememberUpdatedState(onOpen)
     val fling = with(LocalDensity.current) { DRAG_FLING_DP.dp.toPx() }
     val ink = barInk(MaterialTheme.colorScheme)
     val container = LocalContainer.current
@@ -376,7 +380,7 @@ private fun BarRow(
                     .heightIn(min = 64.dp)
                     // A swipe up opens the player past SWIPE_UP, or a quick flick up short of it, as the player's own drag
                     // closes it on a fling (u2fix).
-                    .pointerInput(onOpen) {
+                    .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             // Tracked from the finger's landing: a flick crosses the touch slop in one or two moves.
@@ -390,7 +394,7 @@ private fun BarRow(
                                 velocity.addPointerInputChange(change)
                                 change.consume()
                             }
-                            if (lifted && (travel < -swipe || velocity.calculateVelocity().y < -fling)) onOpen()
+                            if (lifted && (travel < -swipe || velocity.calculateVelocity().y < -fling)) open()
                         }
                     }
                     .padding(end = 8.dp),

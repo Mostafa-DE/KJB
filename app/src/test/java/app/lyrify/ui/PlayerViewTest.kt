@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -286,6 +287,35 @@ class PlayerViewTest {
         val paused = knob()
         later()
         assertEquals(paused, knob())
+    }
+
+    @Test
+    fun aSwipeOnTheNowBarStillOpensThePlayerWhenTheShellRecomposesUnderTheFinger() {
+        // Council u2, round 2 (Grok): each recomposition of the shell hands the bar a new onOpen, which restarted the
+        // gesture, so a swipe made while a friend started playing (or anything else changed) did nothing.
+        var opened: Int? = null
+        var shell by mutableIntStateOf(0)
+        compose.setContent {
+            Shell {
+                val generation = shell
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened = generation }, onPlayPause = null)
+                }
+            }
+        }
+        val bar = compose.onNodeWithContentDescription(compose.activity.getString(R.string.nowbar_open_player, "Paper Lantern"), substring = true)
+        bar.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -20.dp.toPx()))
+        }
+        shell = 1
+        compose.waitForIdle()
+        bar.performTouchInput {
+            moveBy(Offset(0f, -40.dp.toPx()))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(1, opened)
     }
 
     @Test
