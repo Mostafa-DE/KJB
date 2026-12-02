@@ -793,6 +793,19 @@ class NavTest {
         assertFalse(NavState.start(DockTab.LIBRARY).show(FullScreen.Player).chrome)
     }
 
+    @Test
+    fun `the songs waiting for the AI show only on Tools' root, the AI page and Companion Now`() {
+        assertTrue(NavState.start(DockTab.TOOLS).aiWaitingShows)
+        assertTrue(NavState.start(DockTab.LIBRARY).open(Page.Ai).aiWaitingShows)
+        assertTrue(NavState.start(DockTab.LIBRARY).show(FullScreen.CompanionNow).aiWaitingShows)
+        assertTrue(NavState.start(DockTab.TOOLS).show(FullScreen.Player).show(FullScreen.CompanionNow).aiWaitingShows)
+        assertFalse(NavState.start(DockTab.LIBRARY).aiWaitingShows)
+        assertFalse(NavState.start(DockTab.TOOLS).open(Page.Duplicates).aiWaitingShows)
+        assertFalse(NavState.start(DockTab.TOOLS).show(FullScreen.Player).aiWaitingShows)
+        assertFalse(NavState.start(DockTab.TOOLS).open(Page.Ai).show(FullScreen.Player).aiWaitingShows)
+        assertFalse(NavState.start(DockTab.TOOLS).select(DockTab.PLAYLISTS).aiWaitingShows)
+    }
+
     // Kept across a turn of the phone and process death
 
     @Test

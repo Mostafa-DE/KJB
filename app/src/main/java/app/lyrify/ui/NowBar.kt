@@ -318,7 +318,8 @@ private fun BarFor(shows: NowBarShows, ledger: LedgerState, other: OtherPlayback
                 title = orb.title,
                 line = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        rememberAppIcon(player?.packageName, 14.dp)?.let { Image(it, contentDescription = null, modifier = Modifier.size(14.dp).clip(RoundedCornerShape(4.dp))) }
+                        // Its place is kept while the icon is drawn, so the line does not move when it comes.
+                        if (player != null) Box(Modifier.size(14.dp)) { rememberAppIcon(player.packageName, 14.dp)?.let { Image(it, contentDescription = null, modifier = Modifier.size(14.dp).clip(RoundedCornerShape(4.dp))) } }
                         BarLine(AnnotatedString(stringResource(R.string.nowbar_in_app, app)))
                     }
                 },

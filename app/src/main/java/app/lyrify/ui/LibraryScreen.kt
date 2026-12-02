@@ -289,15 +289,23 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
     val plays = rememberPlays(settings.songSort.needsPlays)
     val now = remember(library) { System.currentTimeMillis() }
     // A sort by plays waits for them: never shown first in the order of a list without any. Its headings and the index
-    // strip's stops are worked out with it, off the main thread too (PW1).
-    val listed by produceState<Triple<List<Song>, List<Triple<ListSection, Int, List<Song>>>, ListIndex>?>(null, library, ledger, settings, plays) {
+    // strip's stops are worked out with it, off the main thread too (PW1). Only while Library shows: kept behind another
+    // dock destination or a page, a ledger write (one per song a sweep looks up) sorts nothing, and the list it had stays
+    // until one catch-up sort as it shows again, none when nothing changed meanwhile (the same inputs, told apart by
+    // identity: comparing a ledger by its entries would cost the main thread on every write while Library shows).
+    val shown = LocalLayerHeaded.current
+    val sortedFor = remember { Kept<List<Any?>?>(null) }
+    val listed by produceState<Triple<List<Song>, List<Triple<ListSection, Int, List<Song>>>, ListIndex>?>(null, library, ledger, settings, plays, shown) {
         val known = plays ?: return@produceState
+        val inputs = listOf(library, ledger, settings, known)
+        if (!shown || sortedFor.value?.zip(inputs)?.all { (kept, now) -> kept === now } == true) return@produceState
         value = withContext(Dispatchers.Default) {
             val songs = songsTab(library.songs, { ledger.entries[it.path]?.status }, settings, known)
             val sections = sectionsOf(songs, settings, now, ZoneId.systemDefault(), known)
             val heads = sections.filter { it.first != ListSection.None }.mapTo(HashSet()) { it.second }
             Triple(songs, sections, listIndex(songs, headed = { it in heads }) { songIndexKey(it, settings.songSort, settings) })
         }
+        sortedFor.value = inputs
     }
     val songs = listed?.first.orEmpty()
     val sections = listed?.second.orEmpty()
