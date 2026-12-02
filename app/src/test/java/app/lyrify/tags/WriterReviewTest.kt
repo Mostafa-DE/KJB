@@ -7,6 +7,7 @@ import app.lyrify.lyrics.LyricsPipeline
 import app.lyrify.lyrics.MemoryLedger
 import app.lyrify.data.SharedWrite
 import app.lyrify.data.SharedWrites
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
@@ -164,7 +165,7 @@ class WriterReviewTest {
         // Closing the rw descriptor made MediaStore drop row 41 and index the path again as 77. The song reads back as
         // written, so nothing is put back: the start-up recovery settles it under its new id.
         rig.songs.scanned = { rig.songs.ids[song.path] = 77; 77 }
-        assertEquals(SongOutcome.RECOVERY_PENDING, write(song))
+        assertEquals(SongOutcome.UNDO_NOT_SAVED, write(song))
         val written = rig.bytes(song)
         assertEquals(1, rig.journal.pending().size)
         rig.restart()
@@ -400,7 +401,7 @@ class WriterReviewTest {
             null
         }
 
-        assertEquals(SongOutcome.RECOVERY_PENDING, write(song))
+        assertEquals(SongOutcome.UNDO_NOT_SAVED, write(song))
         rig.songs.scanned = { rig.songs.ids[it] }
         rig.restart()
         assertEquals(Recovered(setAside = 1), runBlocking { rig.recovery().recover() })
@@ -881,16 +882,19 @@ class WriterReviewTest {
         assertTrue(backupKept(before))
     }
 
+    /**
+     * How Undo's list is broken: unreadable (a read that fails), not Undo's list at all (a parse that fails), or holding
+     * a snapshot this version can't read (the rest of the list read, its expired snapshot would be pruned).
+     */
+    private val undoBreaks = listOf<Pair<String, (File) -> Unit>>(
+        "read" to { it.setReadable(false) },
+        "parse" to { it.writeText("{ not json") },
+        "item" to { it.writeText(it.readText().replace("\"snapshots\":[", "\"snapshots\":[{\"file\":5},")) },
+    )
+
     @Test
     fun `an Undo list that can't be read keeps every backup, and nothing is pruned`() {
-        // Unreadable (a read that fails), not Undo's list at all (a parse that fails), or holding a snapshot this version
-        // can't read (the rest of the list read, its expired snapshot would be pruned).
-        val breaks = listOf<Pair<String, (File) -> Unit>>(
-            "read" to { it.setReadable(false) },
-            "parse" to { it.writeText("{ not json") },
-            "item" to { it.writeText(it.readText().replace("\"snapshots\":[", "\"snapshots\":[{\"file\":5},")) },
-        )
-        for ((how, breakIt) in breaks) {
+        for ((how, breakIt) in undoBreaks) {
             val rig = WriterRig(folder.newFolder(how))
             val song = rig.song("Paper Lantern", 41, fields)
             fun write(change: TagEdit) = (runBlocking { rig.writer.write(listOf(WriteJob(song, change)), EditKind.SONG, "Paper Lantern") } as BatchResult.Done).songs.single().outcome
@@ -926,6 +930,54 @@ class WriterReviewTest {
                 assertEquals(how, 1, rig.undo.memory().snapshots.size)
             }
         }
+    }
+
+    @Test
+    fun `while Undo's list can't be read a write changes nothing, and leaves no intent, backup or held song`() {
+        for ((how, breakIt) in undoBreaks) {
+            val rig = WriterRig(folder.newFolder("write-$how"))
+            val song = rig.song("Paper Lantern", 41, fields)
+            val first = runBlocking { rig.writer.write(listOf(WriteJob(song, titleOnly)), EditKind.SONG, "Paper Lantern") } as BatchResult.Done
+            assertEquals(how, SongOutcome.WRITTEN, first.songs.single().outcome)
+            val written = rig.bytes(song)
+            val backups = rig.dirs.backups.listFiles()!!.map { it.name }.toSet()
+            breakIt(rig.dirs.undo)
+            // A new process, whose first look at the list finds it broken.
+            rig.restart()
+
+            val result = try {
+                runBlocking { rig.writer.write(listOf(WriteJob(song, edit)), EditKind.SONG, "Paper Lantern") }
+            } finally {
+                rig.dirs.undo.setReadable(true)
+            }
+
+            assertEquals(how, BatchResult.HistoryUnreadable, result)
+            assertArrayEquals(how, written, rig.bytes(song))
+            assertEquals(how, emptyList<WriteIntent>(), rig.journal.pending())
+            assertEquals(how, backups, rig.dirs.backups.listFiles()!!.map { it.name }.toSet())
+            assertFalse(how, rig.locks.pinned(song.path))
+        }
+    }
+
+    @Test
+    fun `a full-copy Undo whose write and put-back failed is still put back after a later batch prunes old copies`() {
+        val song = rig.song("Paper Lantern", 41, fields)
+        val entry = checkNotNull((runBlocking { rig.writer.write(listOf(WriteJob(song, edit)), EditKind.SONG, "Paper Lantern") } as BatchResult.Done).entryId)
+        val written = rig.bytes(song)
+        val snapshot = rig.undo.memory().snapshots.single()
+        rig.songs.plans += WritePlan.FailAfter(3_000)
+        rig.songs.plans += WritePlan.FailAfter(0)
+        val undone = runBlocking { rig.writer.undo(entry) } as BatchResult.Done
+        assertEquals(SongOutcome.RECOVERY_PENDING, undone.songs.single().outcome)
+
+        // Thirty days on, another song's edit prunes Undo's old full copies: the torn song's source stays.
+        rig.now += UndoStore.KEEP_MS + 1
+        assertEquals(SongOutcome.WRITTEN, write(rig.song("Tin Roof", 42, fields)))
+        assertTrue(File(rig.dirs.backups, snapshot.file).isFile)
+
+        rig.restart()
+        assertEquals(Recovered(settled = 1, restored = 1), runBlocking { rig.recovery().recover() })
+        assertArrayEquals(written, rig.bytes(song))
     }
 
     // Seventh review: an error stays an error down to the stat and the listing
@@ -1438,7 +1490,7 @@ class WriterReviewTest {
     fun `a song whose rescan did not name it is settled at its next edit, without a restart`() {
         val song = rig.song("Paper Lantern", 41, fields)
         rig.songs.scanned = { null }
-        assertEquals(SongOutcome.RECOVERY_PENDING, write(song))
+        assertEquals(SongOutcome.UNDO_NOT_SAVED, write(song))
         rig.songs.scanned = { rig.songs.ids[it] }
         rig.now += 60_000
 
@@ -1457,7 +1509,7 @@ class WriterReviewTest {
     fun `a pinned song whose rescan still does not name it stays pinned, and its next edit writes nothing`() {
         val song = rig.song("Paper Lantern", 41, fields)
         rig.songs.scanned = { null }
-        assertEquals(SongOutcome.RECOVERY_PENDING, write(song))
+        assertEquals(SongOutcome.UNDO_NOT_SAVED, write(song))
         val written = rig.bytes(song)
         rig.now += 60_000
 
@@ -1468,6 +1520,28 @@ class WriterReviewTest {
         // Once a rescan names it, its next edit goes through.
         rig.songs.scanned = { rig.songs.ids[it] }
         assertEquals(SongOutcome.WRITTEN, write(song, TagEdit(fields = mapOf("ALBUM" to listOf("Harbour Glass")))))
+    }
+
+    @Test
+    fun `a song written and verified whose rescan or backup release is left is reported as changed, and stays held`() {
+        // The rescan names another id: its History record is left for the recovery.
+        val song = rig.song("Paper Lantern", 41, fields)
+        rig.songs.scanned = { 77 }
+        val rescanned = runBlocking { rig.writer.write(listOf(WriteJob(song, edit)), EditKind.SONG, "Paper Lantern") } as BatchResult.Done
+        rig.songs.scanned = { rig.songs.ids[it] }
+        assertEquals(1, rescanned.report().written)
+        assertEquals(emptyList<SongResult>(), rescanned.leftAsTheyWere())
+        assertTrue(rig.locks.pinned(song.path))
+
+        // MediaStore can't be asked when the backup is released, after the record was saved.
+        val second = rig.song("Tin Roof", 42, fields)
+        rig.songs.failIdOf = true
+        val released = runBlocking { rig.writer.write(listOf(WriteJob(second, edit)), EditKind.SONG, "Tin Roof") } as BatchResult.Done
+        rig.songs.failIdOf = false
+        assertEquals(listOf(SongOutcome.WRITTEN), released.songs.map { it.outcome })
+        assertNotNull(released.entryId)
+        assertTrue(rig.locks.pinned(second.path))
+        assertEquals(listOf(second.path), rig.journal.pending().filter { it.path == second.path }.map { it.path })
     }
 
     // 6. The start-up gate
@@ -1501,5 +1575,39 @@ class WriterReviewTest {
         assertFalse(song.path in rig.locks)
         processing.await()
         assertTrue(client.requests > 0)
+    }
+
+    @Test
+    fun `an Undo tapped while the start-up recovery runs waits for it, and takes back the song it settles`() {
+        val first = rig.song("Paper Lantern", 41, fields)
+        val second = rig.song("Tin Roof", 42, fields)
+        val originals = listOf(rig.bytes(first), rig.bytes(second))
+        // The album's batch dies right after the second song's last byte: its History record is left for the recovery.
+        rig.songs.scanned = { if (it == second.path) throw SimulatedKill() else rig.songs.ids[it] }
+        assertThrows(SimulatedKill::class.java) {
+            runBlocking { rig.writer.write(listOf(WriteJob(first, edit), WriteJob(second, edit)), EditKind.ALBUM, "Harbour Glass") }
+        }
+        rig.songs.scanned = { rig.songs.ids[it] }
+        rig.restart()
+        val entry = rig.undo.memory().entries.single()
+        assertEquals(listOf(41L), entry.songs.map { it.mediaStoreId })
+        val waiting = CompletableDeferred<Unit>()
+        val recovered = CompletableDeferred<Unit>()
+        rig.ready = {
+            waiting.complete(Unit)
+            recovered.await()
+        }
+
+        val undone = runBlocking {
+            val undoing = async { rig.writer.undo(entry.id) }
+            waiting.await()
+            rig.recovery().recover()
+            recovered.complete(Unit)
+            undoing.await()
+        } as BatchResult.Done
+
+        assertEquals(listOf(SongOutcome.WRITTEN, SongOutcome.WRITTEN), undone.songs.map { it.outcome })
+        assertArrayEquals(originals[0], rig.bytes(first))
+        assertArrayEquals(originals[1], rig.bytes(second))
     }
 }

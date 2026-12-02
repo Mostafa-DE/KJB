@@ -2,6 +2,7 @@ package app.lyrify.tags
 
 import android.content.ContentUris
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import android.media.MediaScannerConnection
 import android.os.Environment
 import android.os.ParcelFileDescriptor
@@ -123,13 +124,21 @@ class PhoneSongFiles(context: Context) : SongFiles {
         cursor.use { if (it.moveToFirst()) it.getLong(0) else null }
     }
 
-    /** [ask] of MediaStore, a refusal (SecurityException) or a bad question (IllegalArgumentException) thrown as an IOException. */
+    /**
+     * [ask] of MediaStore, a refusal (SecurityException), a bad question (IllegalArgumentException) or a database or
+     * cursor that failed (SQLiteException, IllegalStateException) thrown as an IOException: a read that failed, which
+     * the start-up recovery counts, never an exception that stops it with later songs still held.
+     */
     private fun <T> asked(ask: () -> T): T = try {
         ask()
     } catch (e: SecurityException) {
         throw IOException("MediaStore refused", e)
     } catch (e: IllegalArgumentException) {
         throw IOException("MediaStore could not be asked", e)
+    } catch (e: SQLiteException) {
+        throw IOException("MediaStore could not be read", e)
+    } catch (e: IllegalStateException) {
+        throw IOException("MediaStore could not be read", e)
     }
 
     override fun openToRead(path: String): OpenSong {
@@ -238,7 +247,7 @@ enum class SongOutcome {
     /**
      * The song's earlier write still waits for the start-up recovery (a backup not written back yet, or Undo not saved):
      * it is left alone until then. Also: this write could not be finished or checked now (a read that failed, a backup
-     * not written back, a rescan that did not name the song), so the start-up recovery settles it.
+     * not written back), so the start-up recovery settles it.
      */
     RECOVERY_PENDING,
 
@@ -249,8 +258,9 @@ enum class SongOutcome {
     SET_ASIDE,
 
     /**
-     * Written and verified, but its Undo record could not be saved ("Couldn't save Undo"): the journal intent and the
-     * backup stay, the song is left alone, and the start-up recovery saves the record.
+     * Written and verified, but its Undo record could not be saved, or was left unsaved as no rescan named the song
+     * ("Couldn't save Undo"): the journal intent and the backup stay, the song is left alone, and the start-up recovery
+     * saves the record.
      */
     UNDO_NOT_SAVED,
 
@@ -302,7 +312,7 @@ sealed interface BatchResult {
     /** Not enough free space for the backups, a second copy and a margin: nothing was written. */
     data object NotEnoughSpace : BatchResult
 
-    /** An Undo's answer: History and Undo's list can't be read now, so nothing was changed. Try again. */
+    /** History and Undo's list can't be read now, so nothing was changed (no song opened, no backup made). Try again. */
     data object HistoryUnreadable : BatchResult
 }
 
@@ -391,7 +401,7 @@ class SafeWriter(
             if (refused(edit, kind)) return@run couldNot(Why.UNSAFE, "refused, it would take something away")
             change(song, SharedWrite.TAG_WRITE, Make.Tags(expected = null) { edit }) { done -> record(entry, song, done) }
         }
-        undo.prune(clock(), keep = entry.id)
+        prune(keep = entry.id)
         val written = outcomes.count { it.outcome == SongOutcome.WRITTEN }
         BatchResult.Done(outcomes, entry.id.takeIf { written > 0 })
     }
@@ -402,6 +412,8 @@ class SafeWriter(
      * it still holds this edit's value. A song whose audio changed since is skipped.
      */
     suspend fun undo(entryId: Long): BatchResult {
+        // After the start-up recovery, which may still save this entry's records.
+        ready()
         // History read whole, or nothing is undone: an empty stand-in would pass for an entry with nothing left to undo.
         val memory = try {
             withContext(io) { undo.whole() }
@@ -436,6 +448,20 @@ class SafeWriter(
         }
     }
 
+    /**
+     * [UndoStore.prune] at [clock], entry [keep]'s snapshots kept, and never a full copy an open write still names as its
+     * source or backup: its start-up recovery may write it back. Nothing is pruned while the journal can't be read.
+     */
+    private fun prune(keep: Long? = null) {
+        val held = try {
+            journal.pending().flatMap { listOfNotNull(it.backup, it.source?.let { source -> File(source).name }) }.toSet()
+        } catch (e: IOException) {
+            log("tags: the journal could not be read (${e.javaClass.simpleName}), nothing pruned")
+            return
+        }
+        undo.prune(clock(), keep, held)
+    }
+
     /** The checks every batch starts with, then [body] on [io], one batch at a time. */
     private suspend fun batch(songs: List<SongTarget>, body: suspend () -> BatchResult): BatchResult {
         ready()
@@ -446,7 +472,15 @@ class SafeWriter(
                     log("tags: media sessions can't be listed, nothing written")
                     return@withContext BatchResult.SessionsUnknown
                 }
-                undo.prune(clock())
+                // Undo's list read whole first, or nothing is written: each write's record goes into it, and a backup is
+                // let go only once the list tells it is no snapshot.
+                try {
+                    undo.whole()
+                } catch (e: IOException) {
+                    log("tags: History could not be read (${e.javaClass.simpleName}), nothing written")
+                    return@withContext BatchResult.HistoryUnreadable
+                }
+                prune()
                 val sizes = try {
                     // A song that is not there needs no room.
                     songs.map { attributesOf(File(it.path))?.size() ?: 0L }
@@ -615,7 +649,8 @@ class SafeWriter(
             } catch (e: IOException) {
                 log("tags: the song could not be checked, its backup left for the start-up recovery (${e.javaClass.simpleName})")
                 pin = true
-                SongOutcome.RECOVERY_PENDING
+                // Written, verified and its History record saved: changed, whatever is left to settle.
+                if (outcome == SongOutcome.WRITTEN) outcome else SongOutcome.RECOVERY_PENDING
             }
 
             /** Nothing was written: [outcome], once the song is proven at its path as it was. */
@@ -724,8 +759,7 @@ class SafeWriter(
                             if (!journal.commit(intent)) log("tags: intent not committed")
                             yielding?.comeBack()
                             if (songs.scan(path) == song.mediaStoreId) return@use Step.WRITTEN
-                            log("tags: the rescan did not name the song, left for the start-up recovery")
-                            return@use Step.LEFT
+                            return@use Step.NOT_RESCANNED
                         }
                     }
                     putBack(open, openId, pathId, song, intent, backup)
@@ -755,6 +789,12 @@ class SafeWriter(
                     log("tags: backup left for the start-up recovery")
                     pin = true
                     return SongOutcome.RECOVERY_PENDING
+                }
+                Step.NOT_RESCANNED -> {
+                    // Changed: its History record is saved by the start-up recovery, or by the song's next edit.
+                    log("tags: the rescan did not name the song, its History record left for the start-up recovery")
+                    pin = true
+                    return SongOutcome.UNDO_NOT_SAVED
                 }
             }
 
@@ -819,9 +859,10 @@ class SafeWriter(
 
     /**
      * Where a write in place ended: [WRITTEN] and verified; the backup [RESTORED] over it; the song [REPLACED] by another
-     * file meanwhile; or [LEFT] for the start-up recovery (a read, an `lstat` or a put-back that failed).
+     * file meanwhile; [LEFT] for the start-up recovery (a read, an `lstat` or a put-back that failed); or written,
+     * verified and committed, but [NOT_RESCANNED]: no rescan named the song.
      */
-    private enum class Step { WRITTEN, RESTORED, REPLACED, LEFT }
+    private enum class Step { WRITTEN, RESTORED, REPLACED, LEFT, NOT_RESCANNED }
 
     /**
      * Writes the backup back, through [open], the descriptor the write went through, only while it is still the file

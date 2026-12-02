@@ -683,8 +683,9 @@ class JournalRecovery(
      * Settles [path]'s intents once more, in this process, when each was written and verified ([WriteIntent.committed])
      * and only its rescan, History record or the backup's release was left (a rescan that did not name the song, a read
      * that failed): the song, pinned since, is let go without a restart once none is left open and a rescan names it. A
-     * try that can't read the song now is not counted against it. An intent whose write was cut short waits for the start-up recovery. The caller
-     * holds the path's pin meanwhile. True when the path is no longer pinned.
+     * try that can't read the song now, or save its History record, is not counted against it: only starts count. An
+     * intent whose write was cut short waits for the start-up recovery. The caller holds the path's pin meanwhile. True
+     * when the path is no longer pinned.
      */
     suspend fun retry(path: String): Boolean {
         val intents = try {
@@ -696,7 +697,7 @@ class JournalRecovery(
         if (intents.any { !it.committed } || !songs.mounted(path)) return false
         for (intent in intents) {
             try {
-                settleRead(intent)
+                settleRead(intent, start = false)
             } catch (e: IOException) {
                 log("journal: a song could not be read again (${e.javaClass.simpleName}), left for the start-up recovery")
                 return false // safe: false is "not settled": the song stays pinned, as before the try
@@ -744,8 +745,11 @@ class JournalRecovery(
         }
     }
 
-    /** [settle] on a mounted volume: any read, `lstat`, query or write that fails throws. */
-    private suspend fun settleRead(intent: WriteIntent): Settled {
+    /**
+     * [settle] on a mounted volume: any read, `lstat`, query or write that fails throws. Not at a [start] ([retry]), a
+     * History record that can't be saved waits, uncounted: only starts count.
+     */
+    private suspend fun settleRead(intent: WriteIntent, start: Boolean = true): Settled {
         if (!regularFile(File(intent.path))) return Settled.WAITING
         val id = songs.idOf(intent.path) ?: return Settled.WAITING
         // The write never began: nothing was written, so the song must be at its path as it was.
@@ -756,19 +760,20 @@ class JournalRecovery(
         val atOpen = songs.fileId(intent.path)
         if (intent.fileId != null && atOpen != intent.fileId) log("journal: the song's file identity changed since its write; its bytes decide")
         val open = songs.openInPlace(SongTarget(intent.path, id)) ?: throw IOException("song not opened")
-        val settled = open.use { settleThrough(intent, expected, it, atOpen, id) }
+        val settled = open.use { settleThrough(intent, expected, it, atOpen, id, start) }
         if (settled == Settled.RESTORED) songs.scan(intent.path)
         return settled
     }
 
     /**
      * [settle] with the song held open: decided on what [open] reads, written through [open] only. [id]: the song's
-     * MediaStore row at its path when it was opened, which its backup's release must find still there.
+     * MediaStore row at its path when it was opened, which its backup's release must find still there. [start]: as
+     * [settleRead].
      */
-    private fun settleThrough(intent: WriteIntent, expected: FileState, open: OpenSong, atOpen: FileId, id: Long): Settled {
+    private fun settleThrough(intent: WriteIntent, expected: FileState, open: OpenSong, atOpen: FileId, id: Long, start: Boolean): Settled {
         if (open.holds(expected)) {
             // The write finished; its History record may not have been saved.
-            if (intent.record != null && !undo.save(intent.record, intent.mediaStoreId)) return historyNotSaved(intent)
+            if (intent.record != null && !undo.save(intent.record, intent.mediaStoreId)) return if (start) historyNotSaved(intent) else Settled.WAITING
             return released(intent, expected, id, Settled.AS_IT_WAS)
         }
         // Written and verified, then changed by someone else: old bytes are never written over it.
