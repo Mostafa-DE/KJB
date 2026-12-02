@@ -247,7 +247,8 @@ fun MacrobenchmarkScope.openTool(tool: String) {
  */
 private fun MacrobenchmarkScope.allowAllFiles() {
     check(fenced()) { "$packageName is not fenced to Music/KJB test/ (BuildConfig.TEST_FOLDER_ONLY): no All files access" }
-    device.executeShellCommand("appops set --uid $packageName MANAGE_EXTERNAL_STORAGE allow")
+    // User 0 by name: the phone may have a second user (a Secure Folder) the shell cannot reach.
+    device.executeShellCommand("appops set --user 0 --uid $packageName MANAGE_EXTERNAL_STORAGE allow")
 }
 
 /**
