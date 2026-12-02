@@ -35,7 +35,8 @@ class HuddlePushTest {
 
     /**
      * Firebase as a phone sees it: one address until it is deleted, then a new one. [slow]: an address takes a moment to
-     * come back once made, as Google's does; [failDeletes]: that many deletes fail first (no network).
+     * come back once made, as Google's does; [failDeletes]: that many deletes fail first (no network); [offline]: no
+     * address comes back.
      */
     private class FakeTokens : PushTokens {
         var made = 0
@@ -43,10 +44,12 @@ class HuddlePushTest {
         var current: String? = null
         var slow = false
         var failDeletes = 0
+        var offline = false
         override var started = false
 
-        override suspend fun token(): String {
+        override suspend fun token(): String? {
             started = true
+            if (offline) return null
             val token = current ?: address(++made).also { current = it }
             if (slow) delay(10)
             return token
@@ -287,6 +290,23 @@ class HuddlePushTest {
         assertEquals(address(2), wren.state.now.push)
         robbet.huddle.sync()
         assertEquals(address(2), robbet.state.now.friends.single().push)
+    }
+
+    @Test
+    fun `an address Firebase could not give is asked again, so friends learn it without KJB being opened`() = runTest {
+        // Council c2 (both reviewers): no address and no network stopped the keeper until the friends or the address changed.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        backgroundScope.launch { wren.push.keepAddress() }
+        wren.tokens.offline = true
+        friends(wren, juniper)
+        runCurrent()
+        assertNull(wren.state.now.push)
+        wren.tokens.offline = false
+        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        assertEquals(address(1), wren.state.now.push)
+        juniper.huddle.sync()
+        assertEquals(address(1), juniper.state.now.friends.single().push)
     }
 
     @Test
