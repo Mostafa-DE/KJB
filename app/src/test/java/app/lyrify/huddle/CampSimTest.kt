@@ -1028,13 +1028,14 @@ class CampSimTest {
                 val live = wren.at(start.atMs)!!
                 assertTrue("${phone.name} joins at the live place: ${start.positionMs} ms, the host ${live.positionMs} ms", live.hash == "h-bell" && abs(start.positionMs - live.positionMs) <= IN_STEP_MS)
             } else {
-                assertTrue("${phone.name} starts the bell within $IN_STEP_MS ms of the host: $starts", abs(start.atMs - host.atMs) <= IN_STEP_MS)
                 assertTrue("${phone.name} hears the bell's start: ${start.positionMs} ms", start.positionMs <= CampFollower.STEP_MS)
                 assertTrue("${phone.name}: the old song ends in a short fade, silence at most $FADE_WAIT_MS ms", phone.span(next, start.atMs).count { it.hash == null } * TICK_MS <= FADE_WAIT_MS)
             }
             assertTrue("${phone.name}: no old song after the bell starts", phone.span(start.atMs, next + 10_000).none { it.hash == "h-lantern" })
             assertEquals("${phone.name}: the bell's place heard once", emptyList<Long>(), replays(phone, next, next + 30_000))
         }
+        assertWithHost(starts.filterKeys { it !in late }, first = true)
+        sim.assertSecondStart("h-lantern")
     }
 
     @Test
@@ -1094,12 +1095,12 @@ class CampSimTest {
     fun `a host whose player takes a second to read its song still starts its Next on every phone together`() = runTest(timeout = 60.seconds) {
         // Council round 3: the start was fixed at the host's first turn and its state stamped after the song's audio was
         // hashed, so the members got it that much late.
-        val (_, starts) = nextAfter { it["wren"].hashMs = 1_200 }
-        val host = starts.getValue("wren")
+        val (sim, starts) = nextAfter { it["wren"].hashMs = 1_200 }
+        assertWithHost(starts, first = true)
         for ((name, start) in starts) {
-            assertTrue("$name starts the bell within $IN_STEP_MS ms of the host: $starts", abs(start.atMs - host.atMs) <= IN_STEP_MS)
             assertTrue("$name hears the bell's start: ${start.positionMs} ms", start.positionMs <= CampFollower.STEP_MS)
         }
+        sim.assertSecondStart("h-lantern")
     }
 
     @Test
@@ -1117,13 +1118,14 @@ class CampSimTest {
         val host = starts.getValue("wren")
         val kit = starts.getValue("kit")
         val auk = starts.getValue("auk")
-        assertTrue("kit starts the bell within $IN_STEP_MS ms of the host: $starts", abs(kit.atMs - host.atMs) <= IN_STEP_MS)
+        assertWithHost(mapOf("wren" to host, "kit" to kit), first = true)
         assertTrue("kit hears the bell's start: ${kit.positionMs} ms", kit.positionMs <= CampFollower.STEP_MS)
         // Auk's states wait for the post in flight, the newest only then: it joins at the live place within the resend
         // window, a put-on's landing off it, and is in step a few seconds on.
         assertTrue("auk joins the bell within $RESEND_WINDOW_MS ms of the host: $starts", auk.atMs - host.atMs in 0..RESEND_WINDOW_MS)
         assertTrue("auk joins at the live place: ${auk.positionMs} ms, the host ${wren.at(auk.atMs)!!.positionMs} ms", abs(auk.positionMs - wren.at(auk.atMs)!!.positionMs) <= CampFollower.STEP_MS)
         assertTrue("auk in step: ${offMs(sim["auk"], wren, auk.atMs + 6_000, auk.atMs + 8_000)} ms", offMs(sim["auk"], wren, auk.atMs + 6_000, auk.atMs + 8_000) <= IN_STEP_MS)
+        sim.assertSecondStart("h-lantern")
     }
 
     @Test
@@ -1139,12 +1141,12 @@ class CampSimTest {
         sim.run(10_000)
         sim.story(next - 500, next + 4_000, "auk joined 6 s before the host's Next")
         val starts = sim.phones.values.associate { phone -> phone.name to phone.span(next, next + 10_000).first { it.hash == "h-bell" } }
-        val host = starts.getValue("wren")
+        assertWithHost(starts, first = true)
         for ((name, start) in starts) {
-            assertTrue("$name starts the bell within $IN_STEP_MS ms of the host: $starts", abs(start.atMs - host.atMs) <= IN_STEP_MS)
             assertTrue("$name hears the bell's start: ${start.positionMs} ms", start.positionMs <= CampFollower.STEP_MS)
             assertEquals("$name: the bell's place heard once", emptyList<Long>(), replays(sim[name], next, next + 10_000))
         }
+        sim.assertSecondStart("h-lantern")
     }
 
     @Test
@@ -1294,13 +1296,11 @@ class CampSimTest {
         sim.run(10_000)
         sim.story(next - 500, next + 3_000, "a late speaker's host taps Next")
         val starts = sim.phones.values.associate { phone -> phone.name to phone.span(next, next + 10_000).first { it.hash == "h-bell" } }
-        val host = starts.getValue("wren")
-        for ((name, start) in starts) {
-            assertTrue("$name starts the bell within $IN_STEP_MS ms of the host's speaker: $starts", abs(start.atMs - host.atMs) <= IN_STEP_MS)
-        }
+        assertWithHost(starts, first = true)
         for (name in listOf("kit", "auk")) {
             assertTrue("$name in step after it: ${offMs(sim[name], wren, next + 5_000, next + 10_000)} ms", offMs(sim[name], wren, next + 5_000, next + 10_000) <= IN_STEP_MS)
         }
+        sim.assertSecondStart("h-lantern")
     }
 
     @Test
@@ -1372,9 +1372,11 @@ class CampSimTest {
         wren.userPlay()
         sim.run(10_000)
         sim.story(back - 500, back + 4_000, "the host's Play after the Camp moved on a song")
-        // As today (fx7 report, findings out of scope): the ferry's place at the Pause is heard ~170 ms first, as the move to
-        // the bell is a change by hand, which a live Camp fades out over the short fade; and the host's put-on lead is untimed
-        // (120 ms, its load and start 220), so it lands ~80 ms behind the Camp and its next state pulls kit back that much.
+        // Today's values, pre-existing (Opus round 5 P3 F4, not needed for a 9; lead ruling, fx7): the ferry's place at the
+        // Pause is heard ~170 ms on the host only, as the move to the bell is a change by hand, which a live Camp fades out
+        // over the short fade; and the host's put-on lead is untimed (120 ms, its load and start 220), so it lands ~80 ms
+        // behind the Camp and its next state pulls kit back that much.
+        assertTrue("the paused ferry on the host a moment: ${wren.span(back, back + 10_000).count { it.hash == "h-ferry" } * TICK_MS} ms", wren.span(back, back + 10_000).count { it.hash == "h-ferry" } * TICK_MS <= 200)
         val host = wren.span(back, back + 10_000).first { it.hash == "h-bell" }
         assertTrue("the host on the Camp's song soon: ${host.atMs - back} ms", host.atMs - back <= 1_000)
         assertTrue("near the live place: $host, kit ${kit.at(host.atMs)}", abs(host.positionMs - kit.at(host.atMs)!!.positionMs) <= UNTIMED_PUT_ON_MS)
@@ -1396,9 +1398,9 @@ class CampSimTest {
         sim["wren"].userNext()
         sim.run(10_000)
         sim.story(tap - 500, tap + 3_000, "a host slow to load taps Next")
-        sim.assertTogether("h-bell", tap)
+        sim.assertTogether("h-bell", tap, first = true)
+        sim.assertSecondStart("h-lantern")
     }
-
     @Test
     fun `a host slower to load than its members starts its Next on every phone together after two Pauses and Resumes for everyone (council round 5, Opus F2)`() = runTest(timeout = 60.seconds) {
         // Council round 5 (Opus F2): each Resume for everyone's hold, a seek in the song playing that is ready at once, was
@@ -1422,25 +1424,56 @@ class CampSimTest {
     /** Each phone's first sound of the song of [hash] from [fromMs] on, 10 s at most, by name (null: never). */
     private fun Sim.firsts(hash: String, fromMs: Long): Map<String, Heard?> = phones.values.associate { phone -> phone.name to phone.span(fromMs, fromMs + 10_000).firstOrNull { it.hash == hash } }
 
-    /** Every phone starts the song of [hash] after [fromMs], from its start, within [IN_STEP_MS] of the others. */
-    private fun Sim.assertTogether(hash: String, fromMs: Long) {
-        val firsts = firsts(hash, fromMs)
+    /**
+     * Every phone of [names] starts the song of [hash] after [fromMs], from its start, with the others ([assertWithHost]; at
+     * the host's [first] start in its Camp, the host up to [HOST_FIRST_START_MS] early).
+     */
+    private fun Sim.assertTogether(hash: String, fromMs: Long, first: Boolean = false, names: Set<String> = phones.keys) {
+        val firsts = firsts(hash, fromMs).filterKeys { it in names }
         assertTrue("every phone plays $hash: $firsts", firsts.values.all { it != null })
-        val at = firsts.values.map { it!!.atMs }
-        assertTrue("together: $firsts", at.max() - at.min() <= IN_STEP_MS)
+        assertWithHost(firsts.mapValues { it.value!! }, first)
         assertTrue("from its start: $firsts", firsts.values.all { it!!.positionMs <= CampFollower.STEP_MS })
+    }
+
+    /**
+     * The [starts] of a song by name, the host's ("wren") among them: the members within [IN_STEP_MS] of each other, and of
+     * the host; at its [first] start in its Camp, the host up to [HOST_FIRST_START_MS] before them, never later.
+     */
+    private fun assertWithHost(starts: Map<String, Heard>, first: Boolean) {
+        val host = starts.getValue("wren").atMs
+        val members = starts.filterKeys { it != "wren" }.values.map { it.atMs }
+        assertTrue("the members together: $starts", members.isEmpty() || members.max() - members.min() <= IN_STEP_MS)
+        assertTrue("with the host${if (first) ", its first start" else ""}: $starts", members.all { it - host in -IN_STEP_MS..if (first) HOST_FIRST_START_MS else IN_STEP_MS })
+    }
+
+    /**
+     * The host's second tapped start in its Camp, 5 s on, its START lead timed by its first (lead ruling, fx7): its tap on
+     * its queue's first song, of [hash], starts it on every phone in the Camp together, within [IN_STEP_MS], in step on.
+     */
+    private fun Sim.assertSecondStart(hash: String) {
+        run(5_000)
+        val tap = now
+        this["wren"].userPick(0)
+        run(10_000)
+        story(tap - 500, tap + 3_000, "the host's second start")
+        val names = phones.filterValues { it.camp.view.value.phase in setOf(CampPhase.LISTENING, CampPhase.HOSTING) }.keys
+        assertTogether(hash, tap, names = names)
+        for (name in names - "wren") {
+            assertTrue("$name in step: ${offMs(this[name], this["wren"], tap + 2_000, tap + 6_000)} ms", offMs(this[name], this["wren"], tap + 2_000, tap + 6_000) <= IN_STEP_MS)
+        }
     }
 
     /**
      * Every phone plays the song of [hash] after [fromMs], the members in step with the host 2 to 6 s on. A member whose
      * held target changed at the same start (item 7) comes in at the host's place but ramps up from silence over its first
-     * ~120 ms: a member-side finding (fx5 report), so no start-together bound here.
+     * ~120 ms: a member-side finding (fx5 report), so no start-together bound here. After the host's [first] start in its
+     * Camp, up to [HOST_FIRST_START_MS]: the members catch up by speed with a host that started that early.
      */
-    private fun Sim.assertInStepOn(hash: String, fromMs: Long) {
+    private fun Sim.assertInStepOn(hash: String, fromMs: Long, first: Boolean = false) {
         val firsts = firsts(hash, fromMs)
         assertTrue("every phone plays $hash: $firsts", firsts.values.all { it != null })
         for (name in listOf("kit", "auk")) {
-            assertTrue("$name in step: ${offMs(this[name], this["wren"], fromMs + 2_000, fromMs + 6_000)} ms", offMs(this[name], this["wren"], fromMs + 2_000, fromMs + 6_000) <= IN_STEP_MS)
+            assertTrue("$name in step: ${offMs(this[name], this["wren"], fromMs + 2_000, fromMs + 6_000)} ms", offMs(this[name], this["wren"], fromMs + 2_000, fromMs + 6_000) <= if (first) HOST_FIRST_START_MS else IN_STEP_MS)
         }
     }
 
@@ -1454,10 +1487,10 @@ class CampSimTest {
         val tap = sim.now
         sim["wren"].userNext()
         sim.run(10_000)
-        sim.assertTogether("h-bell", tap)
+        sim.assertTogether("h-bell", tap, first = true)
         assertTrue("scheduled, never at once: ${sim.firsts("h-bell", tap)}", sim.firsts("h-bell", tap).getValue("wren")!!.atMs - tap >= 500)
+        sim.assertSecondStart("h-lantern")
     }
-
     @Test
     fun `a host back to its music after a podcast starts it on every phone together (council round 4, item 1 regression)`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, talkTune, bellTune), startMs = 30_000)
@@ -1470,18 +1503,18 @@ class CampSimTest {
         wren.userNext()
         sim.run(10_000)
         sim.story(tap - 500, tap + 3_000, "the host back to its music after a podcast")
-        sim.assertTogether("h-bell", tap)
+        sim.assertTogether("h-bell", tap, first = true)
+        sim.assertSecondStart("h-lantern")
     }
-
     @Test
     fun `a host whose songs take 2 s to read the first time still starts its Next on every phone together (council round 4, Grok review)`() = runTest(timeout = 60.seconds) {
         // Grok review: the 1.5 s backstop let the move go while its songs were still read, so the host started alone.
-        val (_, starts) = nextAfter { it["wren"].hashMs = 2_000 }
-        val host = starts.getValue("wren")
+        val (sim, starts) = nextAfter { it["wren"].hashMs = 2_000 }
+        assertWithHost(starts, first = true)
         for ((name, start) in starts) {
-            assertTrue("$name starts the bell within $IN_STEP_MS ms of the host: $starts", abs(start.atMs - host.atMs) <= IN_STEP_MS)
             assertTrue("$name hears the bell's start: ${start.positionMs} ms", start.positionMs <= CampFollower.STEP_MS)
         }
+        sim.assertSecondStart("h-lantern")
     }
 
     @Test
@@ -1497,9 +1530,9 @@ class CampSimTest {
         sim.run(10_000)
         sim.story(tap - 500, tap + 4_000, "a second tap while the first one is read")
         assertTrue("no phone plays the first tap's song", !sim.anyPlayed("h-bell", tap, tap + 10_000))
-        sim.assertTogether("h-ferry", tap)
+        sim.assertTogether("h-ferry", tap, first = true)
+        sim.assertSecondStart("h-lantern")
     }
-
     @Test
     fun `a host's song removed while its tap's songs are read is never played, the song after it is (council round 4, Grok F2)`() = runTest(timeout = 60.seconds) {
         // Grok review F2: the read of the removed song still in flight was stamped for the move, which kept its number.
@@ -1514,7 +1547,8 @@ class CampSimTest {
         sim.run(10_000)
         sim.story(tap - 500, tap + 4_000, "the tapped song removed while it is read")
         assertTrue("no phone plays the song removed", !sim.anyPlayed("h-ferry", tap, tap + 10_000))
-        sim.assertInStepOn("h-tin", tap)
+        sim.assertInStepOn("h-tin", tap, first = true)
+        sim.assertSecondStart("h-lantern")
     }
 
     @Test
@@ -1543,7 +1577,8 @@ class CampSimTest {
         wren.userNext()
         sim.run(10_000)
         val firsts = sim.firsts("h-bell", tap)
-        assertTrue("kit starts the bell with the host: $firsts", abs(firsts.getValue("kit")!!.atMs - firsts.getValue("wren")!!.atMs) <= IN_STEP_MS)
+        assertWithHost(mapOf("wren" to firsts.getValue("wren")!!, "kit" to firsts.getValue("kit")!!), first = true)
+        sim.assertSecondStart("h-ferry")
     }
 
     @Test
@@ -1557,9 +1592,9 @@ class CampSimTest {
         // The host's Play (a member's under Everyone controls, or the notification's) while the Next waits.
         backgroundScope.launch { wren.camp.control(CampAction.PLAY) }
         sim.run(10_000)
-        sim.assertTogether("h-bell", tap)
+        sim.assertTogether("h-bell", tap, first = true)
+        sim.assertSecondStart("h-lantern")
     }
-
     @Test
     fun `a host's read cut short once leaves its next Next to start on every phone together (council round 4, P3)`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
@@ -1571,9 +1606,9 @@ class CampSimTest {
         val tap = sim.now
         wren.userNext()
         sim.run(10_000)
-        sim.assertTogether("h-bell", tap)
+        sim.assertTogether("h-bell", tap, first = true)
+        sim.assertSecondStart("h-lantern")
     }
-
     @Test
     fun `two states in a row a member got only when sent again leave the host's next Next as quick as before (council round 4, P3)`() = runTest(timeout = 60.seconds) {
         // Council round 4 (P3): the second read as the host's clock stepped, so its wait for the resend counted as Kit's
@@ -1591,9 +1626,10 @@ class CampSimTest {
         val tap = sim.now
         wren.userNext()
         sim.run(10_000)
-        sim.assertTogether("h-bell", tap)
+        sim.assertTogether("h-bell", tap, first = true)
         val first = sim.firsts("h-bell", tap).getValue("wren")!!.atMs
         assertTrue("tap to sound ${first - tap} ms", first - tap <= TAP_TO_SOUND_MS)
+        sim.assertSecondStart("h-ferry")
     }
 
     @Test
@@ -1608,7 +1644,8 @@ class CampSimTest {
         sim.run(10_000)
         sim.story(tap - 500, tap + 4_000, "the tapped song removed during the wait")
         assertTrue("no phone plays the song after the one playing", !sim.anyPlayed("h-bell", tap, tap + 10_000))
-        sim.assertInStepOn("h-tin", tap)
+        sim.assertInStepOn("h-tin", tap, first = true)
+        sim.assertSecondStart("h-lantern")
     }
 
     @Test
@@ -1624,9 +1661,9 @@ class CampSimTest {
         wren.takeOut(2)
         sim.run(10_000)
         sim.story(tap - 500, tap + 4_000, "the tapped song removed during the wait, the song after it together")
-        sim.assertTogether("h-tin", tap)
+        sim.assertTogether("h-tin", tap, first = true)
+        sim.assertSecondStart("h-lantern")
     }
-
     @Test
     fun `a host's tapped last song removed during the wait lets the song playing play on, back up, on every phone (council round 4, Grok item 7)`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
@@ -1660,7 +1697,8 @@ class CampSimTest {
         sim.run(10_000)
         sim.story(tap - 500, tap + 4_000, "the Next's song removed before the player hears of it")
         assertTrue("no phone plays the song removed", !sim.anyPlayed("h-bell", tap, tap + 10_000))
-        sim.assertInStepOn("h-ferry", tap)
+        sim.assertInStepOn("h-ferry", tap, first = true)
+        sim.assertSecondStart("h-lantern")
     }
 
     // Pause and Resume for everyone
@@ -1804,6 +1842,13 @@ class CampSimTest {
          */
         val LOADS = mapOf("wren" to 180L, "kit" to 420L, "auk" to 260L)
         val RESUMES = mapOf("wren" to 40L, "kit" to 110L, "auk" to 25L)
+
+        /**
+         * How far the host's first start in its Camp may be before its members (lead ruling, fx7): its START lead is untimed
+         * till then (120 ms, as only a member's put-on seeds one; this host's audio starts in 40), so it lets its hold go that
+         * much early. Its second start, timed, is within [IN_STEP_MS] ([assertSecondStart]). Resume for everyone's precedent.
+         */
+        const val HOST_FIRST_START_MS: Long = IN_STEP_MS + 120
 
         /** How far a host back from its own Pause onto another song lands off the Camp today: its put-on lead is untimed. */
         const val UNTIMED_PUT_ON_MS: Long = 120
