@@ -2,6 +2,8 @@ package app.lyrify.ui
 
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
@@ -9,6 +11,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -17,6 +21,9 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
@@ -48,8 +55,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
- * The real player and full lyrics, as the area council on 4.4 (u2) asked of their smoothness: what each draws on Android 11,
- * what waits for the disk, and what a first frame holds. Made-up names only.
+ * The real player and full lyrics, and the Now bar's swipe that opens the player, as the area council on 4.4 (u2) asked of
+ * their smoothness: what each draws on Android 11, what waits for the disk, what a first frame holds, and which gestures
+ * open it. Made-up names only.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -131,6 +139,30 @@ class PlayerViewTest {
         compose.onNodeWithText(title).assertDoesNotExist()
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText(title).assertExists()
+    }
+
+    @Test
+    fun aQuickFlickUpOnTheNowBarOpensThePlayerAsALongSwipeDoesAndASlowShortOneDoesNot() {
+        // The council (u2, P3-8): only a swipe past 36 dp opened it, on the lift; a quick short flick did nothing.
+        var opened = 0
+        compose.setContent {
+            Shell {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened++ }, onPlayPause = null)
+                }
+            }
+        }
+        val bar = compose.onNodeWithContentDescription(compose.activity.getString(R.string.nowbar_open_player, "Paper Lantern"), substring = true)
+        fun swipe(dp: Int, ms: Long) {
+            bar.performTouchInput { swipeUp(centerY, centerY - dp.dp.toPx(), durationMillis = ms) }
+            compose.waitForIdle()
+        }
+        swipe(32, 400)
+        assertEquals("slow and short", 0, opened)
+        swipe(32, 25)
+        assertEquals("a quick flick", 1, opened)
+        swipe(60, 400)
+        assertEquals("slow and long", 2, opened)
     }
 
     private fun SemanticsNodeInteraction.isNotDisplayedYet() = runCatching { assertExists() }.isFailure
