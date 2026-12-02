@@ -6,6 +6,8 @@ import com.kyant.taglib.Picture
 import com.kyant.taglib.TagLib
 import java.io.File
 import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 
 /** TagLib's name for the front cover's picture type (ID3v2 APIC type 3, and FLAC's and Vorbis's picture type 3). */
@@ -52,8 +54,8 @@ interface TagFile {
 
     /**
      * Writes [fields] and [pictures] into [file] as its whole tag: a field or picture left out is removed, and null
-     * pictures are left as they are. An MP3 is written as [id3], adding no ID3v1 tag. False when TagLib could not.
-     * Throws when the file can't be opened.
+     * pictures are left as they are. An MP3 is written as [id3], adding no ID3v1 tag. True once the new tag is on disk
+     * (fsynced); false when TagLib could not write it, or it could not be fsynced. Throws when the file can't be opened.
      */
     fun write(file: File, fields: Map<String, List<String>>, pictures: List<TagPicture>?, id3: Id3Version): Boolean
 }
@@ -87,10 +89,19 @@ class TagLibFile(private val privateRoot: File) : TagFile {
         if (!accepts(file)) return false
         val map = HashMap<String, Array<String>>().apply { fields.forEach { (key, values) -> put(key, values.toTypedArray()) } }
         val set = pictures?.map { Picture(it.data, it.description, it.type, it.mime) }?.toTypedArray()
-        return try {
+        val saved = try {
             open(file, ParcelFileDescriptor.MODE_READ_WRITE) { TagLib.saveTags(it, map, set, id3.number) }
         } catch (_: RuntimeException) {
             false
+        }
+        if (!saved) return false
+        // On disk before it counts as written: after a power cut the start-up recovery tells a torn song by this copy's
+        // bytes ([tornFrom]), so they must be the ones written into the song.
+        return try {
+            FileChannel.open(file.toPath(), StandardOpenOption.WRITE).use { it.force(true) }
+            true
+        } catch (_: IOException) {
+            false // safe: a failure report: the copy is not used, and the song is never opened
         }
     }
 
