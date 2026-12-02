@@ -428,6 +428,27 @@ class CampPartTest {
         loop.assertInStep(0, state)
     }
 
+    @Test
+    fun `a catch-up dip on its way when the host seeks elsewhere never seeks the old place, and the member is at the new one at once (cs1 item 18)`() = runTest {
+        val loop = Loop(this)
+        val state = loop.state(positionMs = 10_000)
+        val view = loop.view(state)
+        loop.follow(view, 20_000)
+        // A slip of a second (an underrun): a first read, then the dip, its seek after the fade out.
+        loop.engine.seek(loop.engine.index, loop.positionMs - 1_000)
+        loop.turn(view)
+        loop.run(CampFollower.STEP_MS)
+        loop.turn(view)
+        loop.run(50)
+        // The host seeks to 45 s during the fade out.
+        val sought = loop.state(positionMs = 45_000, atMs = loop.clock(), seq = 2)
+        val before = loop.slot.calls.size
+        loop.follow(loop.view(sought), 1_000)
+        val seeks = loop.slot.calls.drop(before).filter { it.startsWith("seek") }.map { it.substringAfterLast(' ').toLong() }
+        assertTrue("no seek to the old place: $seeks", seeks.isNotEmpty() && seeks.all { it >= 45_000 })
+        loop.assertInStep(0, sought)
+    }
+
     private fun song(title: String, book: Boolean = false, podcast: Boolean = false) =
         Song(SongRef("/storage/emulated/0/Music/$title.mp3"), title, "Kit Calloway", null, null, 200_000, null, null, null, null, "Music/", null, null, 1, null, isAudiobook = book, isPodcast = podcast)
 

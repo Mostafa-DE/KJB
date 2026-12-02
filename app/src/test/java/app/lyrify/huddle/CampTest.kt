@@ -521,6 +521,41 @@ class CampTest {
     }
 
     @Test
+    fun `a timeline that moves while a dip is on its way lets the dip go and the player is placed at the new place at once (cs1 item 18)`() {
+        // Council round 2: a host's seek during a dip's fade out found the follower settling after the dip, so the dip
+        // sought the old place and the new one waited for another correction.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        fun step(state: Message.CampState, serverMs: Long, positionMs: Long) = follower.step(state, SERVER + serverMs, 0, at(lanternCopy.path, positionMs), copies::get) { _, _ -> null }
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        follower.ready()
+        now = 2_000
+        assertNull(step(state(positionMs = 60_000), 2_000, 61_000).seekTo)
+        now = 2_500
+        assertTrue("a dip", step(state(positionMs = 60_000), 2_500, 61_500).dip)
+        assertFalse(follower.moved)
+        // The host seeks to 150 s as the dip fades out.
+        now = 2_550
+        val sought = step(state(positionMs = 150_000, serverMs = SERVER + 2_550, seq = 2), 2_550, 61_550)
+        assertTrue(follower.moved)
+        assertEquals(CampStep(seekTo = 150_000 + follower.leadMs(CampSeek.IN_SONG) + CampFollower.DIP_OUT_MS, next = bellCopy, dip = true), sought)
+        // The host's next state on the same timeline moves nothing; paused for everyone and played again, nothing either.
+        now = 3_000
+        step(state(positionMs = 150_450, serverMs = SERVER + 3_000, seq = 3), 3_000, 150_450)
+        assertFalse(follower.moved)
+        now = 4_000
+        step(state(positionMs = 151_450, serverMs = SERVER + 4_000, seq = 4, playing = false), 4_000, 151_450)
+        now = 9_000
+        step(state(positionMs = 151_450, serverMs = SERVER + 9_000, seq = 5), 9_000, 151_450)
+        assertFalse(follower.moved)
+        // Another song moves it.
+        follower.step(state(positionMs = 0, serverMs = SERVER + 9_000, seq = 6, song = bell, next = emptyList()).copy(hash = "h-bell"), SERVER + 9_000, 0, at(lanternCopy.path, 151_450), copies::get) { _, _ -> null }
+        assertTrue(follower.moved)
+    }
+
+    @Test
     fun `at a song's end the player a moment ahead of or behind the timeline is left to move on by itself`() {
         // Audit issue 3: KJB 4.2 put the old song back on past its end, a stutter and a jump at the next song's start.
         var now = 0L

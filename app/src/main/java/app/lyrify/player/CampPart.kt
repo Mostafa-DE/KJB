@@ -226,8 +226,8 @@ internal class CampTurns(
             // The Camp's speed before any move: a song started inside the queue's change is the Camp's, never resumed at a
             // place of its own ([ExtrasDriver]), back from a step-out too.
             speed(Speed(step.speed))
-            // A dip under way ends with the next move, a pause or a step out (cs1 item 5).
-            if (step.play != null || step.seekTo != null || !step.playing) dip?.cancel()
+            // A dip under way ends with the next move, a pause or a step out (cs1 item 5), or the timeline moving (cs1 item 18).
+            if (step.play != null || step.seekTo != null || !step.playing || follower.moved) dip?.cancel()
             // Held by the phone (a call): silent from now, so its music comes back only once placed (cs1 item 14).
             if (at.suppressed) {
                 dip?.cancel()

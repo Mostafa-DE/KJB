@@ -238,6 +238,9 @@ class CampFollower(private val ticks: () -> Long) {
     private var placeNow = false
     private var wasHeld = false
 
+    /** When (server ms) the Camp's song started by the last step's playing timeline, or null after a pause ([moved]). */
+    private var startedAt: Long? = null
+
     /** The Camp's song (by hash) other music plays on for while it is not here, or cannot play at the live place yet. */
     private var fillingFor: String? = null
 
@@ -300,6 +303,15 @@ class CampFollower(private val ticks: () -> Long) {
         // A call over: the player plays on from where the call held it.
         if (wasHeld && !at.suppressed) placeNow = true
         wasHeld = at.suppressed
+        // The timeline moved: a dip on its way, and its time to play, are for an old place.
+        moved = lastHash != null && (place.hash != lastHash || state.playing && startedAt?.let { abs(place.startedAt - it) > SEEK_OVER_MS } == true)
+        startedAt = place.startedAt.takeIf { state.playing }
+        if (moved) {
+            placeNow = true
+            checking = false
+            measuring = null
+            slipAt = null
+        }
         if (place.hash != lastHash) {
             lastHash?.let { gone ->
                 leaving += gone
@@ -432,6 +444,14 @@ class CampFollower(private val ticks: () -> Long) {
 
     /** A step back in the Camp has still to place the player ([back]): it is not heard yet (CampPart keeps the Camp's gain down). */
     val placing: Boolean get() = placeNow
+
+    /**
+     * The last step found the timeline moved: another song, or over [SEEK_OVER_MS] in it while it plays (a host's seek, a
+     * member's control). A dip on its way is for an old place (CampPart lets it go), and the player is placed at once
+     * (cs1 item 18).
+     */
+    var moved: Boolean = false
+        private set
 
     /** A move of [kind] goes now, or after a [dip]'s fade out: its time to play is measured from then. It places the player. */
     private fun sought(kind: CampSeek, dip: Boolean = false) {
