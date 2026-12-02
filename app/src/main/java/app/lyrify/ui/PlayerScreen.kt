@@ -2,7 +2,6 @@ package app.lyrify.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.ui.graphics.TransformOrigin
@@ -32,6 +31,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxScope
@@ -657,7 +657,8 @@ internal fun rememberClock(running: Boolean, everyMs: Long = 250): Long = rememb
 internal fun rememberClockState(running: Boolean, everyMs: Long = 250): State<Long> = produceState(SystemClock.elapsedRealtime(), running, everyMs) {
     value = SystemClock.elapsedRealtime()
     while (running) {
-        if (everyMs == EVERY_FRAME) withFrameMillis {} else delay(everyMs)
+        // A frame wait that never ends while it plays: a Compose or Espresso test lets it go, so the screen can settle.
+        if (everyMs == EVERY_FRAME) withInfiniteAnimationFrameMillis {} else delay(everyMs)
         value = SystemClock.elapsedRealtime()
     }
 }
@@ -831,7 +832,7 @@ fun PlayerView(settings: Settings) {
                             // The part's handles go with the bar their stems reach into.
                             seek = {
                                 PartHandles(ui, extras)
-                                ProgressBar(ui, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
+                                ProgressBar(ui, onTop = nav.state.views.lastOrNull() == FullScreen.Player, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
                             },
                         )
                         QueueSwipe(ui, settings.library, queue) {

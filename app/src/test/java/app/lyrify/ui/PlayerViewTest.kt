@@ -238,7 +238,7 @@ class PlayerViewTest {
             Shell {
                 highlight = LocalBrandColors.current.highlight
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    Column(Modifier.fillMaxWidth().testTag(BAR)) { ProgressBar(ui, onSeek = { sought = it }) }
+                    Column(Modifier.fillMaxWidth().testTag(BAR)) { ProgressBar(ui, onTop = true, onSeek = { sought = it }) }
                 }
             }
         }
@@ -264,7 +264,7 @@ class PlayerViewTest {
         compose.setContent {
             Shell {
                 highlight = LocalBrandColors.current.highlight
-                Column(Modifier.fillMaxWidth().testTag(BAR)) { ProgressBar(ui, onSeek = {}) }
+                Column(Modifier.fillMaxWidth().testTag(BAR)) { ProgressBar(ui, onTop = true, onSeek = {}) }
             }
         }
         compose.mainClock.advanceTimeByFrame()
@@ -287,6 +287,48 @@ class PlayerViewTest {
         val paused = knob()
         later()
         assertEquals(paused, knob())
+    }
+
+    @Test
+    fun underAnotherViewThePlayingBarStepsTwiceASecondInsteadOfDrawingEveryFrame() {
+        // Council u2, round 2 (Grok): under Full lyrics or the equalizer the player's bar is not seen, yet it drew on every
+        // frame. It still moves on, so a back swipe's peek shows the player where the song is.
+        load()
+        val clip = PlayerGraph.connection(compose.activity).ui.value!!.copy(positionMs = 0, at = SystemClock.elapsedRealtime(), durationMs = 2_000, playing = true)
+        var highlight = Color.Unspecified
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Shell {
+                highlight = LocalBrandColors.current.highlight
+                Column(Modifier.fillMaxWidth().testTag(BAR)) { ProgressBar(clip, onTop = false, onSeek = {}) }
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        fun knob(): Int {
+            val shot = compose.onNodeWithTag(BAR).captureToImage().asAndroidBitmap()
+            val middle = with(compose.density) { (TOUCH / 2).roundToPx() }
+            return (0 until shot.width).last { x -> Color(shot.getPixel(x, middle)).let { abs(it.red - highlight.red) + abs(it.green - highlight.green) + abs(it.blue - highlight.blue) < 0.05f } }
+        }
+        fun later(ms: Long) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+            compose.mainClock.advanceTimeBy(ms)
+            compose.mainClock.advanceTimeByFrame()
+        }
+        val first = knob()
+        later(100)
+        assertEquals(first, knob())
+        later(500)
+        assertTrue("from $first to ${knob()}", knob() - first > 100)
+    }
+
+    @Test
+    fun aPlayingBarStillLetsTheScreenSettleForTests() {
+        // Council u2, round 2 (Grok): its every-frame clock never let a Compose or Espresso test go idle while a song played.
+        load()
+        val clip = PlayerGraph.connection(compose.activity).ui.value!!.copy(positionMs = 0, at = SystemClock.elapsedRealtime(), durationMs = 200_000, playing = true)
+        compose.setContent { Shell { ProgressBar(clip, onTop = true, onSeek = {}) } }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_position)).assertExists()
     }
 
     @Test
