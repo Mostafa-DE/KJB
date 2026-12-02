@@ -412,30 +412,35 @@ class InsightsViewTest {
     }
 
     @Test
-    fun `Camp says each figure, friend, emoji and song to TalkBack in words, its emojis still as the picker holds them, its rows read once (read from the source)`() {
+    fun `Your Camps is the approved mockup's card, built from Insights' own parts, and says each figure, friend, emoji and song to TalkBack (read from the source)`() {
         val camp = File("src/main/java/app/lyrify/ui/InsightsYou.kt").readText().substringAfter("internal fun CampTogether(").substringBefore("\n}\n")
         listOf(
-            // The figures, each one stop with its words: the time with friends (under half a minute never "0 min"), and small
-            // figures (SmallFigure merges its number and label).
+            // The head, and the hero as You and your friends' with the ember disc and its gold fire; under half a minute never "0 min".
+            "CardHead(stringResource(R.string.insights_camp_title), R.drawable.ic_local_fire_department, stringResource(R.string.insights_camp_line))",
+            "Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = HuddleGold, modifier = Modifier.size(32.dp))",
+            "Counted(camp.togetherMs, display(44, 46, -0.03, weight = 700), colors.onSurface) { if (it in 1 until ROUNDS_TO_NOTHING_MS) AnnotatedString(heardText(it)) else bigTime(it, unit) }",
+            // The Camps, a 0 kept, in their single forms too (SmallFigure merges its number and label).
             "pluralStringResource(R.plurals.insights_camps_hosted, camp.hosted)",
             "pluralStringResource(R.plurals.insights_camps_joined, camp.joined)",
-            "Counted(camp.togetherMs, display(40, 44, -0.03, weight = 700), colors.onSurface) { AnnotatedString(heardText(it)) }",
-            "Text(stringResource(R.string.insights_camp_together), ",
-            "pluralStringResource(R.plurals.insights_reactions_sent, camp.sent)",
-            "pluralStringResource(R.plurals.insights_reactions_received, camp.received)",
-            // A friend as the other cards show them, a tap opening you and them; an emoji by its picker name and count.
-            "FriendFace(top.item.name, friendColor(top.item.id), 44.dp, ring = if (top.item.past) FaceRing.IDLE else FaceRing.NONE",
+            // Friends as Top artists' rows, each bar in the friend's own colour; one friend alone with no rank or bar.
+            "FriendFace(top.item.name, friendColor(top.item.id), 40.dp, ring = if (top.item.past) FaceRing.IDLE else FaceRing.NONE",
+            "drawRoundRect(friendColor(top.item.id), size = Size(size.width * share * grown, size.height), cornerRadius = CornerRadius(4.dp.toPx()))",
+            "if (single) R.string.insights_listened_with else R.string.insights_most_time_with",
             "nav.open(Page.HuddleThread(top.item.id))",
-            "pluralStringResource(R.plurals.insights_camped_with_words, top.plays, top.item.name, time, formatCount(top.plays))",
+            // Reactions: the counts, then still 24 dp emojis in 32 dp chips, each said by its picker name and count.
+            "SmallFigure(camp.sent.toLong(), stringResource(R.string.insights_you_sent), Modifier.weight(1f))",
+            "SmallFigure(camp.received.toLong(), stringResource(R.string.insights_got), Modifier.weight(1f))",
+            "if (camp.emojis.size > 1) R.string.insights_sent_most else R.string.insights_sent_one",
+            "ReactionEmoji(sent.word, taps = 0, size = 24.dp)",
             "REACTION_WORDS.getOrNull(Messages.CAMP_REACTIONS.indexOf(sent.word))",
-            "ReactionEmoji(sent.word, taps = 0)",
-            "clearAndSetSemantics { contentDescription = description }",
-            // A song: its place, plays and length in words, as a top row says them; its line ends with its length.
+            // Songs as Top songs' rows: rank, real cover, artist and time, plays with their short bar; words as a top row's.
+            "SongCover(played.inLibrary?.let { SongArt(it.path, it.ref.mediaStoreId) }, size = 44.dp, shape = RoundedCornerShape(10.dp))",
+            "Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(CountColumn).clearAndSetSemantics {})",
             "stringResource(R.string.stats_row, i + 1, title, playsNote(played.plays)), lengthWords(played.song.durationMs)",
         ).forEach { assertTrue(it, camp.contains(it)) }
-        assertTrue(Regex(Regex.escape("Text(played.song.artist.orEmpty(), ") + """[^\n]*weight\(1f[^\n]*\n\s*""" + Regex.escape("SongLength(played.song.durationMs, Modifier.padding(start = 8.dp))")).containsMatchIn(camp))
-        // Rows with words of their own clear what they show: the friend's and the song's columns and count.
-        assertEquals(3, Regex(Regex.escape("clearAndSetSemantics {}")).findAll(camp).count())
+        assertTrue(Regex(Regex.escape("Text(listOfNotNull(played.song.artist?.takeIf { it.isNotBlank() }, heardText(played.heardMs)).joinToString(\" · \"), ") + """[^\n]*weight\(1f[^\n]*\n\s*""" + Regex.escape("SongLength(played.song.durationMs, Modifier.padding(start = 8.dp))")).containsMatchIn(camp))
+        // Rows with words of their own clear what they show: a friend's rank, column and time, a song's rank, column and count.
+        assertEquals(6, Regex(Regex.escape("clearAndSetSemantics {}")).findAll(camp).count())
     }
 
     @Test

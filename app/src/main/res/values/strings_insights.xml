@@ -309,8 +309,21 @@
     <string name="insights_quiet_line">Not played for 60 days or more</string>
 
     <!-- Camp (KJB 4.4): the Camp log, kept on the phone only. -->
-    <string name="insights_camp_title">Camp</string>
-    <string name="insights_camp_line">Your Camps, kept on your phone only</string>
+    <string name="insights_camp_title">Your Camps</string>
+    <string name="insights_camp_line">Listening together with friends</string>
+    <string name="insights_listened_together">Listened together</string>
+    <plurals name="insights_in_camps">
+        <item quantity="one">in %1$s Camp</item>
+        <item quantity="other">in %1$s Camps</item>
+    </plurals>
+    <plurals name="insights_in_camps_with_friend">
+        <item quantity="one">in %1$s Camp with %2$s</item>
+        <item quantity="other">in %1$s Camps with %2$s</item>
+    </plurals>
+    <plurals name="insights_in_camps_with_friends">
+        <item quantity="one">in %1$s Camp with %2$s friends</item>
+        <item quantity="other">in %1$s Camps with %2$s friends</item>
+    </plurals>
     <plurals name="insights_camps_hosted">
         <item quantity="one">Camp you hosted</item>
         <item quantity="other">Camps you hosted</item>
@@ -319,25 +332,16 @@
         <item quantity="one">Camp you joined</item>
         <item quantity="other">Camps you joined</item>
     </plurals>
-    <string name="insights_camp_together">with friends in your Camps</string>
-    <string name="insights_camped_with">Camped with most</string>
-    <plurals name="insights_camped_with_line">
-        <item quantity="one">%1$s together, %2$s Camp</item>
-        <item quantity="other">%1$s together, %2$s Camps</item>
+    <string name="insights_most_time_with">Most time with</string>
+    <string name="insights_listened_with">Listened with</string>
+    <plurals name="insights_camps_together">
+        <item quantity="one">%1$s Camp together</item>
+        <item quantity="other">%1$s Camps together</item>
     </plurals>
-    <plurals name="insights_camped_with_words">
-        <item quantity="one">%1$s: %2$s together in %3$s Camp</item>
-        <item quantity="other">%1$s: %2$s together in %3$s Camps</item>
-    </plurals>
-    <plurals name="insights_reactions_sent">
-        <item quantity="one">reaction you sent</item>
-        <item quantity="other">reactions you sent</item>
-    </plurals>
-    <plurals name="insights_reactions_received">
-        <item quantity="one">reaction you got</item>
-        <item quantity="other">reactions you got</item>
-    </plurals>
-    <string name="insights_sent_most">You sent most</string>
+    <string name="insights_reactions">Reactions</string>
+    <string name="insights_you_sent">you sent</string>
+    <string name="insights_sent_most">Sent most</string>
+    <string name="insights_sent_one">You sent</string>
     <plurals name="insights_sent_times">
         <item quantity="one">%1$s, sent %2$s time</item>
         <item quantity="other">%1$s, sent %2$s times</item>

@@ -396,7 +396,7 @@ internal val PillNumber = body(12f, 16, 650)
 private val LegendValue = display(14, 18, weight = 700)
 
 /** Under this, [listenedText] rounds a time to 0 min. */
-private const val ROUNDS_TO_NOTHING_MS = 30_000L
+internal const val ROUNDS_TO_NOTHING_MS = 30_000L
 
 /** The smallest a counted number shrinks to with large text. */
 private val SMALLEST_NUMBER = 12.sp
