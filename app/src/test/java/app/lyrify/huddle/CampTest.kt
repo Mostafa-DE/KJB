@@ -1248,6 +1248,9 @@ class CampTest {
         /** How far the server's clock answers are off the server's clock the Camp runs on (another server's, one stepped). */
         var skewMs = 0L
 
+        /** How far this phone's own clock (a message's post time) is off the server's. */
+        var wallMs = 0L
+
         /** How long a post takes to go, and how much longer one to each friend (by id) takes (an answer that hangs). */
         var slowMs = 0L
         val slowTo = HashMap<String, Long>()
@@ -1269,7 +1272,7 @@ class CampTest {
             if (me().friends.none { it.id == friendId }) return null
             if (!online) return PostAnswer.NO_ANSWER
             // Its post time, on the phone's own clock (the server's here), as Huddle.post makes it, before it goes.
-            val at = server()
+            val at = server() + wallMs
             delay(slowMs + (slowTo[friendId] ?: 0))
             val message = make("m${ids++}", at)
             withContext(NonCancellable) { delay(sentMs) }
@@ -1471,7 +1474,7 @@ class CampTest {
     private val playing = CampNow(lantern, "h-lantern", 60_000, true, listOf(CampSong(bell, "h-bell"), CampSong(ferry, "h-ferry")))
 
     /** Wren hosts for [members] (each joined, its clock samples taking [rttMs] there and back), Kit and Auk listen; the clock samples taken. */
-    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "auk"), settings: CampSettings = CampSettings(), v43: Set<String> = emptySet(), rttMs: Long = 40): Net {
+    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "auk"), settings: CampSettings = CampSettings(), v43: Set<String> = emptySet(), rttMs: Long = 40, beforeJoins: (Net) -> Unit = {}): Net {
         val net = Net(this, listOf("wren") + members + listOfNotNull("rook".takeIf { "rook" !in members }), v43 = v43)
         members.forEach { net[it].link.rttMs = rttMs }
         net["wren"].player.now = playing
@@ -1479,6 +1482,7 @@ class CampTest {
         members.forEach { net[it].player.mine = mapOf("h-bell" to bellCopy) }
         assertTrue(net["wren"].camp.start(members.map { "f-$it" }, settings))
         runCurrent()
+        beforeJoins(net)
         members.forEach { member ->
             assertTrue(net[member].camp.join(camp(net)))
             advanceTimeBy(2_000)
@@ -4053,17 +4057,22 @@ class CampTest {
         val next = listOf(CampSong(ferry, "h-ferry"))
         // Its Next as its player takes it (CampPart): a start ahead of the tap by its state's coalescing and a lead.
         val tap = host.camp.serverNow()!!
-        val start = host.camp.startOf(1)!!
-        assertTrue("${start - tap}", start - tap in Camp.COALESCE_MS + 1..Camp.COALESCE_MS + 1_500)
-        assertEquals("asked again, the same", start, host.camp.startOf(1))
-        // Waiting for it: the bell from its start.
+        val first = host.camp.startOf(1)!!
+        assertTrue("${first - tap}", first - tap in Camp.COALESCE_MS + 1..Camp.COALESCE_MS + 1_500)
+        // Council round 3, Grok review: till its state is stamped it is as far ahead as it would be then, moving on.
+        advanceTimeBy(30)
+        assertEquals(first + 30, host.camp.startOf(1))
+        // Waiting for it: the bell from its start, a lead after its stamp, fixed then.
         host.player.now = CampNow(bell, "h-bell", 0, playing = true, next, move = 1)
         host.camp.changed()
         advanceTimeBy(Camp.COALESCE_MS)
         val sentAt = host.camp.serverNow()!!
         runCurrent()
         val move = net.states("kit").last()
+        val start = sentAt + first - tap - Camp.COALESCE_MS
         assertEquals(listOf("h-bell", 0L, true, start, sentAt), listOf(move.hash, move.positionMs, move.playing, move.startMs, move.serverMs))
+        advanceTimeBy(100)
+        assertEquals("asked later, the same", start, host.camp.startOf(1))
         assertEquals("the same start to each", start, net.states("auk").last().startMs)
         // Lead ruling (ss1): 50 ms before the start, the host's player already playing the bell (it plays a start's lead
         // before) and its move no longer waiting, a state (a member's change) still names the start and the bell's place
@@ -4227,6 +4236,49 @@ class CampTest {
         val told = net.heres("kit").size
         while (net.heres("kit").size == told) wait(1_000)
         assertEquals(300L + 240, net.heres("kit").last().leadMs)
+    }
+
+    @Test
+    fun `a host's own clock stepping on is a wait for one state only, and the states after it are times to come again (fx1, Grok review)`() = runTest {
+        // Grok review: a host's clock stepped by a time sync (or a new host's clock) read as a wait on every state after it.
+        val net = camped(v43 = setOf("wren", "kit", "auk"))
+        val host = net["wren"]
+        host.link.slowMs = 300
+        wait(31_000)
+        host.link.wallMs = 2_000
+        host.camp.changed(player = false)
+        wait(Camp.COALESCE_MS + 300)
+        host.link.slowMs = 900
+        host.camp.changed(player = false)
+        wait(Camp.COALESCE_MS + 900)
+        host.link.slowMs = 300
+        val told = net.heres("kit").size
+        while (net.heres("kit").size == told) wait(1_000)
+        assertEquals(900L + 240, net.heres("kit").last().leadMs)
+    }
+
+    @Test
+    fun `a member's first state, sent again after no answer, is no time to come either (fx1, Grok review)`() = runTest {
+        // Grok review: with no state before it, a join's first state that came half a second late counted that half second.
+        val net = camped(v43 = setOf("wren", "kit", "auk")) { it["wren"].link.failStates["f-kit"] = 1 }
+        assertEquals("sent again", 1, net["wren"].link.failed.count { it.first == "f-kit" })
+        assertNull(net.heres("kit").first().leadMs)
+    }
+
+    @Test
+    fun `a move's start is for the player that numbered it, and a player started again gets a new one (fx1, Grok review)`() = runTest {
+        // Grok review: a start was kept by move number for the Camp's life, so a new player's first move took a start long gone.
+        val net = camped()
+        val host = net["wren"]
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 10)
+        runCurrent()
+        assertNotNull(net.states("kit").last().startMs)
+        wait(5_000)
+        host.camp.attach(null)
+        host.camp.attach(host.player)
+        assertTrue(host.camp.startOf(1)!! > host.camp.serverNow()!!)
     }
 
     @Test

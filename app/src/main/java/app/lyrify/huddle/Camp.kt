@@ -1143,7 +1143,8 @@ class Camp(
     /**
      * The last [DELIVERIES] states' post time (their [Message.at], the host's own clock) less their stamp: one over a
      * [COALESCE_MS] more than the least waited on the host (sent again after no answer, rt1, or behind a post in flight),
-     * and its time is no network's (council round 3).
+     * and its time is no network's (council round 3); so does the first, with none to tell by. Two in a row that far over
+     * the least are the host's clock stepped (a time sync) or another host's: counted from them on (Grok review).
      */
     private val waits = ArrayDeque<Long>()
 
@@ -1293,6 +1294,8 @@ class Camp(
     /** The player while it runs, null once it stops: what a Camp reads and steers. */
     fun attach(player: CampPlayer?) {
         this.player = player
+        // A move's start is for the player that numbered it: one started again numbers its moves from 1 (Grok review).
+        if (player == null) scope.launch(start = CoroutineStart.UNDISPATCHED) { lock.withLock { startFor = null } }
         if (player != null) scope.launch { resolve() }
     }
 
@@ -1906,7 +1909,10 @@ class Camp(
             val serverNow = serverNow()
             val took = serverNow?.let { it - state.serverMs }?.takeIf { it in 0..STALL_MS }
             val waited = state.at - state.serverMs
-            val sentAgain = waits.minOrNull()?.let { waited - it > COALESCE_MS } == true
+            val least = waits.minOrNull()
+            val stepped = least != null && waited - least > COALESCE_MS && waits.last() - least > COALESCE_MS
+            if (stepped) waits.clear()
+            val sentAgain = least == null || !stepped && waited - least > COALESCE_MS
             waits += waited
             if (waits.size > DELIVERIES) waits.removeFirst()
             val late = took != null && !sentAgain && serverNow != null && state.playing && state.startMs?.let { it - serverNow < preparesMs && it != (real ?: v.state)?.startMs } == true && took > (deliveryMs ?: 0)
@@ -2235,8 +2241,8 @@ class Camp(
     /**
      * How far ahead a move starts (ss1): as long as its listening member slowest to get and play it says it takes (its
      * HERE's [Message.CampSignal.leadMs], of the last 2 HEREs' time; one older or none yet, 2 x this phone's clock round
-     * trip and its own time from a move to its sound) and a [COALESCE_MS] margin (in2-2: its word is its states' smoothed
-     * time to come, and one a little slower came too late), never less than this phone's own, at most [STALL_MS]: one later
+     * trip and its own time from a move to its sound) and a [COALESCE_MS] margin (in2-2: one a little slower than its word
+     * came too late; its word is its slowest time to come of its last HERE period, ruling 12), never less than this phone's own, at most [STALL_MS]: one later
      * still comes in at the live place. A member quiet for [QUIET_HERES] HEREs is away and counts for nothing. Under [lock].
      */
     private fun startLead(): Long {
