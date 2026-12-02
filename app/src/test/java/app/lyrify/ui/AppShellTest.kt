@@ -171,15 +171,18 @@ class AppShellTest {
             SideEffect { drawn += name to (icon != null) }
         }
         // The icon is drawn on another thread: the main looper runs until it is back.
-        fun until(done: () -> Boolean) = repeat(500) {
-            if (done()) return
-            Thread.sleep(10)
-            compose.waitForIdle()
+        fun until(done: () -> Boolean) {
+            repeat(500) {
+                if (done()) return
+                Thread.sleep(10)
+                compose.waitForIdle()
+            }
         }
         until { (own to true) in drawn }
         assertTrue("$drawn", (own to true) in drawn)
         compose.runOnUiThread { player = other }
         until { drawn.last() == other to false }
+        assertEquals("$drawn", other to false, drawn.last())
         assertEquals(emptyList<Pair<String, Boolean>>(), drawn.filter { (name, shown) -> name == other && shown })
     }
 
