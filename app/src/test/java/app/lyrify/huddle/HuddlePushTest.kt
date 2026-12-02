@@ -343,6 +343,25 @@ class HuddlePushTest {
     }
 
     @Test
+    fun `a new address from Firebase that huddle json could not keep is kept and told once it can be`() = runTest {
+        // Council c2 round 2 (Grok): onNewToken's address was written once, and a write that failed was never tried again.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        friends(wren, juniper)
+        backgroundScope.launch { wren.push.keepAddress() }
+        runCurrent()
+        wren.tokens.current = address(7)
+        wren.state.writable = false
+        wren.push.newToken(address(7))
+        runCurrent()
+        wren.state.writable = true
+        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        assertEquals(address(7), wren.state.now.push)
+        juniper.huddle.sync()
+        assertEquals(address(7), juniper.state.now.friends.single().push)
+    }
+
+    @Test
     fun `a friend asking for a song's file again shows on the songs channel while KJB is not in front`() = runTest {
         val wren = phone("Wren")
         val juniper = phone("Juniper")
