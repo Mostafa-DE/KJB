@@ -1888,11 +1888,12 @@ class Camp(
             // a quicker one moves it a part of the way. Only from a state that names no start, whose time is only its own;
             // one slower than [STALL_MS] (a mailbox let go after a doze) is no network's and counts for nothing. A move that
             // came with less time left than this phone takes to play it, after its start too (in2-2): the lead this member
-            // told was short, and the host hears at once of the time it took.
+            // told was short, and the host hears at once of the time it took, once for that start (Grok review: every state
+            // till then names it).
             val serverNow = serverNow()
             val took = serverNow?.let { it - state.serverMs }?.takeIf { it in 0..STALL_MS }
             if (took != null && state.startMs == null) deliveryMs = deliveryMs?.takeIf { it > took }?.let { seekLead(it, took, STALL_MS) } ?: took
-            if (took != null && serverNow != null && state.playing && state.startMs?.let { it - serverNow < preparesMs } == true && took > (deliveryMs ?: 0)) {
+            if (took != null && serverNow != null && state.playing && state.startMs?.let { it - serverNow < preparesMs && it != (real ?: v.state)?.startMs } == true && took > (deliveryMs ?: 0)) {
                 deliveryMs = took
                 if (v.phase == CampPhase.LISTENING && friend.level >= Messages.LYRICS_LEVEL) lateHere = told(v, toldGetting)
             }

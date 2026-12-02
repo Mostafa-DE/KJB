@@ -4170,14 +4170,24 @@ class CampTest {
         val told = net.heres("kit").size
         host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
         host.camp.changed()
-        advanceTimeBy(Camp.COALESCE_MS + 600)
+        advanceTimeBy(Camp.COALESCE_MS + 10)
         runCurrent()
-        val left = net.states("kit").last().startMs!! - net["kit"].camp.serverNow()!!
+        // Grok review: another state naming the same start, on its way slower still, tells nothing more of that start.
+        host.link.slowMs = 700
+        host.camp.changed(player = false)
+        advanceTimeBy(590)
+        runCurrent()
+        val left = net.states("kit").first { it.startMs != null }.startMs!! - net["kit"].camp.serverNow()!!
         assertTrue("it came before its start, under 240 ms: $left", left in 1 until 240)
         assertEquals(told + 1, net.heres("kit").size)
         assertEquals(600L + 240, net.heres("kit").last().leadMs)
+        advanceTimeBy(Camp.COALESCE_MS + 700)
+        runCurrent()
+        assertEquals(2, net.states("kit").count { it.startMs == net.states("kit").last { s -> s.startMs != null }.startMs })
+        assertEquals(told + 1, net.heres("kit").size)
         assertEquals("the next move waits for it", 600L + 240 + Camp.COALESCE_MS, host.camp.serverNow()!!.let { tap -> host.camp.startOf(2)!! - tap - Camp.COALESCE_MS })
         // One with that time left and more comes in time: nothing told.
+        host.link.slowMs = 600
         host.player.now = CampNow(ferry, "h-ferry", 0, playing = true, emptyList(), move = 2)
         host.camp.changed()
         advanceTimeBy(Camp.COALESCE_MS + 600)
