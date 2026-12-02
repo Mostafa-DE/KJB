@@ -2587,9 +2587,10 @@ class Camp(
                 if (v.phase != CampPhase.HOSTING || v.state?.ended == true) return
                 val serverNow = serverNow() ?: return
                 val base = v.state ?: return
-                // A read of the host's player that another move of its own overtook while its songs were hashed (GPT P1):
-                // never stamped nor sent; that move's own change goes right after it.
-                if (now != null && player?.waitingMove() != now.move) {
+                // A read of a move of the host's own that another move overtook, or that started, while its songs were hashed
+                // (GPT P1): never stamped nor sent; the change after it goes right after. A read of no move is never held
+                // back (one taken meanwhile sends its own change).
+                if (now?.move != null && player?.waitingMove() != now.move) {
                     again = true
                     moved = true
                     return
