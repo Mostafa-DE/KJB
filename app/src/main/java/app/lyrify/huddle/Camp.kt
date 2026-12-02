@@ -259,8 +259,13 @@ data class CampStep(
  * is the phone's monotonic clock in nanos. The service's main thread ([app.lyrify.player.CampPart]).
  */
 class CampFollower(private val ticks: () -> Long) {
-    /** The time each kind of move takes to play, measured ([ready]) and added to its target (camp-sync-audit.md 5). */
-    private val leads = CampSeek.entries.associateWithTo(EnumMap(CampSeek::class.java)) { SEEK_LEAD_MS }
+    /**
+     * The time each kind of move takes to play, measured ([ready]) and added to its target (camp-sync-audit.md 5). A held
+     * move's time to be ready ([CampSeek.PREPARE]) is the most a seek's lead goes till this phone timed a load ([prepared])
+     * or a put-on stands for one ([sounded]): a host puts no song on, and one slower to load than a seek's lead sounded late
+     * at each start (council round 5, Opus F1).
+     */
+    private val leads = CampSeek.entries.associateWithTo(EnumMap(CampSeek::class.java)) { if (it == CampSeek.PREPARE) SEEK_LEAD_MAX_MS else SEEK_LEAD_MS }
 
     /** The time a move of [kind] takes to play. */
     fun leadMs(kind: CampSeek): Long = leads.getValue(kind)
@@ -703,12 +708,13 @@ class CampFollower(private val ticks: () -> Long) {
     fun started() = sought(CampSeek.START)
 
     /**
-     * A move held for its start (ss1) was ready in [ms], put on or sought: its time moves [CampSeek.PREPARE]'s lead, at once
-     * when slower (council round 3), one over [STALL_MS] counted as that.
+     * A move held for its start (ss1) was ready in [ms], put on: its time moves [CampSeek.PREPARE]'s lead, at once when
+     * slower (council round 3) or the first this phone timed (what stood for it was no time of its own; council round 5),
+     * one over [STALL_MS] counted as that.
      */
     fun prepared(ms: Long) {
+        if (ms >= 0) leads[CampSeek.PREPARE] = ms.coerceAtMost(STALL_MS).let { if (!prepareTimed || it > leadMs(CampSeek.PREPARE)) it else seekLead(leadMs(CampSeek.PREPARE), it, STALL_MS) }
         if (ms >= 0) prepareTimed = true
-        if (ms >= 0) leads[CampSeek.PREPARE] = ms.coerceAtMost(STALL_MS).let { if (it > leadMs(CampSeek.PREPARE)) it else seekLead(leadMs(CampSeek.PREPARE), it, STALL_MS) }
     }
 
     /**
