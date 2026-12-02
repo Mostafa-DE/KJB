@@ -238,7 +238,7 @@ enum class SongOutcome {
     /**
      * The song's earlier write still waits for the start-up recovery (a backup not written back yet, or Undo not saved):
      * it is left alone until then. Also: this write could not be finished or checked now (a read that failed, a backup
-     * not written back, a rescan that did not name the song), so the start-up recovery settles it.
+     * not written back), so the start-up recovery settles it.
      */
     RECOVERY_PENDING,
 
@@ -249,8 +249,9 @@ enum class SongOutcome {
     SET_ASIDE,
 
     /**
-     * Written and verified, but its Undo record could not be saved ("Couldn't save Undo"): the journal intent and the
-     * backup stay, the song is left alone, and the start-up recovery saves the record.
+     * Written and verified, but its Undo record could not be saved, or was left unsaved as no rescan named the song
+     * ("Couldn't save Undo"): the journal intent and the backup stay, the song is left alone, and the start-up recovery
+     * saves the record.
      */
     UNDO_NOT_SAVED,
 
@@ -637,7 +638,8 @@ class SafeWriter(
             } catch (e: IOException) {
                 log("tags: the song could not be checked, its backup left for the start-up recovery (${e.javaClass.simpleName})")
                 pin = true
-                SongOutcome.RECOVERY_PENDING
+                // Written, verified and its History record saved: changed, whatever is left to settle.
+                if (outcome == SongOutcome.WRITTEN) outcome else SongOutcome.RECOVERY_PENDING
             }
 
             /** Nothing was written: [outcome], once the song is proven at its path as it was. */
@@ -746,8 +748,7 @@ class SafeWriter(
                             if (!journal.commit(intent)) log("tags: intent not committed")
                             yielding?.comeBack()
                             if (songs.scan(path) == song.mediaStoreId) return@use Step.WRITTEN
-                            log("tags: the rescan did not name the song, left for the start-up recovery")
-                            return@use Step.LEFT
+                            return@use Step.NOT_RESCANNED
                         }
                     }
                     putBack(open, openId, pathId, song, intent, backup)
@@ -777,6 +778,12 @@ class SafeWriter(
                     log("tags: backup left for the start-up recovery")
                     pin = true
                     return SongOutcome.RECOVERY_PENDING
+                }
+                Step.NOT_RESCANNED -> {
+                    // Changed: its History record is saved by the start-up recovery, or by the song's next edit.
+                    log("tags: the rescan did not name the song, its History record left for the start-up recovery")
+                    pin = true
+                    return SongOutcome.UNDO_NOT_SAVED
                 }
             }
 
@@ -841,9 +848,10 @@ class SafeWriter(
 
     /**
      * Where a write in place ended: [WRITTEN] and verified; the backup [RESTORED] over it; the song [REPLACED] by another
-     * file meanwhile; or [LEFT] for the start-up recovery (a read, an `lstat` or a put-back that failed).
+     * file meanwhile; [LEFT] for the start-up recovery (a read, an `lstat` or a put-back that failed); or written,
+     * verified and committed, but [NOT_RESCANNED]: no rescan named the song.
      */
-    private enum class Step { WRITTEN, RESTORED, REPLACED, LEFT }
+    private enum class Step { WRITTEN, RESTORED, REPLACED, LEFT, NOT_RESCANNED }
 
     /**
      * Writes the backup back, through [open], the descriptor the write went through, only while it is still the file
