@@ -2824,10 +2824,11 @@ class Camp(
                         knockUntil.values.removeAll { now >= it }
                         _view.update { it.copy(knocks = it.knocks.filter { knock -> knock.friendId in knockUntil }) }
                     }
-                    // The host's own player's start passed with its last state still naming it: the next goes now, from where that
-                    // player plays, so its members follow its sound, not the start's estimate of it (its start's lead), till a
-                    // heartbeat 15 s on (fx4, fx2-F2).
-                    val started = v.ownQueue && v.away == null && starting?.startMs?.let { at -> serverNow()?.let { it >= at } } == true
+                    // The host's own player's start and its settle passed with its last state still naming it: the next goes now,
+                    // from where that player plays, so its members follow its sound, not the start's estimate of it (its start's
+                    // lead), till a heartbeat 15 s on (fx4, fx2-F2). Not within the settle: the place read as its audio starts is
+                    // no move of the timeline, the states then name the start (fx6 item 4; in2 glue).
+                    val started = v.ownQueue && v.away == null && starting?.startMs?.let { at -> serverNow()?.let { it >= at + CampFollower.SETTLE_MS } } == true
                     beat = now - lastSent >= HEARTBEAT_MS || started
                     // A handed-over host's player, following its timeline, is held paused for everyone without a Pause of its own.
                     val still = player == null || playerPaused || pausedAll && v.away == null

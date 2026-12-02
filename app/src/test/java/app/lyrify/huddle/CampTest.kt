@@ -4478,7 +4478,7 @@ class CampTest {
     }
 
     @Test
-    fun `once a host's own move started, its next state goes within a second from where its player plays, not the start's estimate, with no change of its own (fx4, fx2-F2)`() = runTest {
+    fun `once a host's own move started and settled, its next state goes within a second from where its player plays, not the start's estimate, with no change of its own (fx4, fx2-F2, fx6 settle)`() = runTest {
         // fx2-F2: the host's player let go a start's lead before its start (an estimate, 120 ms till learnt) sounded 80 ms
         // early; the last state named the start, so its members followed the start and stayed 80 ms behind till the
         // heartbeat 15 s on.
@@ -4499,11 +4499,15 @@ class CampTest {
         runCurrent()
         assertEquals(start, net.states("kit").last().startMs)
         val told = net.states("kit").size
+        // Within the start's settle the place read as the host's audio starts is no move: nothing goes (fx6 item 4). The
+        // first tick after it sends where the player plays (in2 glue: fx4's tick waits for fx6's settle).
+        wait(start + CampFollower.SETTLE_MS - host.camp.serverNow()!! - 50)
+        assertEquals("none within the settle", told, net.states("kit").size)
         wait(1_100)
         val after = net.states("kit").drop(told)
-        assertEquals("one state after the start: $after", 1, after.size)
+        assertEquals("one state after the settle: $after", 1, after.size)
         val state = after.single()
-        assertTrue("after the start", state.serverMs >= start)
+        assertTrue("after the settle", state.serverMs >= start + CampFollower.SETTLE_MS)
         assertNull(state.startMs)
         assertTrue("from where its player plays: ${state.positionMs} vs ${state.serverMs - playedFrom}", abs(state.positionMs - (state.serverMs - playedFrom)) <= 20)
         wait(3_000)
