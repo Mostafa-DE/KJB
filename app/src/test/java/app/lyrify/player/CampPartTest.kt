@@ -832,6 +832,23 @@ class CampPartTest {
     }
 
     @Test
+    fun `a Pause for everyone while a start's fade is down pauses the player first, then sets the gain back, never a moment at full gain (fx2 item 6)`() = runTest {
+        // Council round 3 (Grok P3): the turn set the gain back to 1 before the pause, a blip of the music at full gain.
+        val loop = Loop(this)
+        val state = loop.state(positionMs = 10_000)
+        loop.follow(loop.view(state), 5_000)
+        val tap = loop.clock()
+        val seek = loop.state(positionMs = 30_000, atMs = tap, seq = 2).copy(startMs = Loop.SERVER + tap + 2_000)
+        loop.follow(loop.view(seek), 600)
+        assertTrue("fading: ${loop.engine.campGain}", loop.engine.campGain < 0.9f)
+        loop.slot.calls.clear()
+        loop.turn(loop.view(loop.state(positionMs = 30_000, atMs = loop.clock(), playing = false, seq = 3)))
+        val calls = loop.slot.calls.filter { it == "play false" || it.startsWith("volume") }
+        assertEquals(listOf("play false", "volume 1.0"), calls)
+        assertFalse(loop.engine.playWhenReady)
+    }
+
+    @Test
     fun `a host's own Next waits for its start, the old song fades out, the new one is held silent and starts at the start (in2, ss1 through the turn)`() = runTest {
         // ss1's host side, merged into cs1's turn: the gate takes the move, CampTurns decides it, CampHands makes it.
         val loop = Loop(this)

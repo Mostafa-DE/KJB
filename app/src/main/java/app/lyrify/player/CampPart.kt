@@ -620,6 +620,8 @@ internal class CampHands(
         } else if (moves.cancelFade) {
             fade?.cancel()
         }
+        // A pause goes before the gain comes back from a fade or a dip, never a moment heard at full gain (fx2 item 6).
+        if (moves.source != null && moves.step?.let { !it.held && campPlay(it, engine.playWhenReady, onQueueSong = false) == false } == true) engine.setPlayWhenReady(false)
         moves.gain?.let { engine.campGain = it }
         moves.hold?.let(engine::campHold)
         // The host's own move made now, silent and held for its start or as it is, its time to be ready measured.
