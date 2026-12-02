@@ -61,12 +61,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.shadows.ShadowSystemClock
+import java.io.File
 import java.time.Duration
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 
@@ -109,8 +114,11 @@ class CampSimTest {
     /** The phones' library: every tune. */
     private val library = Library.of(tunes.map { it.song }, Settings())
 
-    /** What a phone played at [atMs]: the song's hash and its place, or silence ([hash] null). */
-    private data class Heard(val atMs: Long, val hash: String?, val positionMs: Long)
+    /**
+     * What a phone played at [atMs]: the song's hash and its place, or silence ([hash] null); [gain], the volume of its
+     * loudest player playing (0 with none), heard only from half on (a fade's tail is silence here, its gain still told).
+     */
+    private data class Heard(val atMs: Long, val hash: String?, val positionMs: Long, val gain: Float)
 
     /** A Camp state sent to a phone: when it was posted, and when it came (one lost on the live link, on reconnect). */
     private class Sent(val postedAt: Long, val state: Message.CampState, var arrivedAt: Long? = null)
@@ -378,9 +386,10 @@ class CampSimTest {
             /** What the phone sounds: the loudest of its players playing, at half its volume or more (council round 4, fx6 item 5). */
             fun tick() {
                 slots.toList().forEach { it.advance() }
-                val loudest = slots.filter { !it.released && it.isPlaying && !it.stalling && it.volume >= 0.5f }.maxByOrNull { it.volume }
-                played += Heard(now, loudest?.uid?.let { tuneOf(it).hash }, loudest?.heardMs ?: slot.heardMs)
-                heard += played.getOrNull(played.size - 1 - (lateMs / TICK_MS).toInt())?.copy(atMs = now) ?: Heard(now, null, 0)
+                val loudest = slots.filter { !it.released && it.isPlaying && !it.stalling }.maxByOrNull { it.volume }
+                val sounds = loudest?.takeIf { it.volume >= 0.5f }
+                played += Heard(now, sounds?.uid?.let { tuneOf(it).hash }, sounds?.heardMs ?: slot.heardMs, loudest?.volume ?: 0f)
+                heard += played.getOrNull(played.size - 1 - (lateMs / TICK_MS).toInt())?.copy(atMs = now) ?: Heard(now, null, 0, 0f)
             }
 
             /** player/CampPart.kt's start, as it is but for the dispatcher (the test's) and the main thread's work before each turn. */
@@ -659,7 +668,7 @@ class CampSimTest {
      * join then (the others later, [joins]).
      */
     private fun TestScope.camp(queue: List<Tune>, startMs: Long, lines: Map<String, Line> = LINES, settleMs: Long = 12_000, lateMs: Map<String, Long> = emptyMap(), members: List<String> = listOf("kit", "auk"), loads: Map<String, Long> = LOADS, joined: (Sim) -> Unit = {}): Sim {
-        val sim = Sim(this, lines, mapOf("wren" to 3_600_000L, "kit" to 91_234_567L, "auk" to 7_654_321L), loads, RESUMES)
+        val sim = Sim(this, lines, mapOf("wren" to 3_600_000L, "kit" to 91_234_567L, "auk" to 7_654_321L), loads, RESUMES).also { ran = it }
         lateMs.forEach { (name, ms) -> sim[name].lateMs = ms }
         val host = sim["wren"]
         host.plays(queue, startMs)
@@ -678,6 +687,58 @@ class CampSimTest {
     private fun TestScope.joins(sim: Sim, name: String) {
         val campId = sim["wren"].camp.view.value.campId!!
         backgroundScope.launch { assertTrue(sim[name].camp.join(campId)) }
+    }
+
+    // Golden traces (tl0): what every phone heard in each scenario, for the Timeline lanes to keep (design-v10 section 11).
+
+    /** The scenario's phones ([camp]). */
+    private var ran: Sim? = null
+
+    /**
+     * Each scenario that passed is held to its golden trace, src/test/resources/camp-golden/<scenario>.txt, or writes it
+     * when there is none: per phone each song's start within [IN_STEP_MS] of the trace's, in time and place, and its place
+     * within [SEEK_OVER_MS] of the trace's wherever both play the same song. The Timeline lanes keep every trace but the
+     * differences the owner approved (camp-timeline/tl0-outcome-table.md); a trace that rightly changes is deleted and run
+     * again, so the change shows in its diff.
+     */
+    @get:Rule
+    val golden = object : TestWatcher() {
+        override fun succeeded(description: Description) {
+            val sim = ran ?: return
+            val file = File("src/test/resources/camp-golden/${description.methodName.replace(Regex("[^A-Za-z0-9]+"), "-").trim('-')}.txt")
+            if (!file.exists()) {
+                file.parentFile.mkdirs()
+                // One line a run, its first tick: a song played on from its place (within TRACE_SLACK_MS), or silence, at one
+                // gain in tenths.
+                file.writeText(
+                    sim.phones.values.joinToString("") { phone ->
+                        phone.heard.fold(mutableListOf<Heard>()) { runs, h ->
+                            val run = runs.lastOrNull()
+                            val on = run != null && run.hash == h.hash && (run.gain * 10).roundToInt() == (h.gain * 10).roundToInt() && (h.hash == null || abs(h.positionMs - run.positionMs - (h.atMs - run.atMs)) <= TRACE_SLACK_MS)
+                            if (!on) runs += h
+                            runs
+                        }.joinToString("") { "${phone.name} ${it.atMs} ${it.hash ?: "-"} ${it.positionMs} ${(it.gain * 10).roundToInt()}\n" }
+                    },
+                )
+                return
+            }
+            val traced = file.readLines().map { it.split(' ') }.groupBy({ it[0] }) { Heard(it[1].toLong(), it[2].takeIf { hash -> hash != "-" }, it[3].toLong(), it[4].toInt() / 10f) }
+            for (phone in sim.phones.values) {
+                val trace = traced.getValue(phone.name)
+                val starts = phone.heard.zipWithNext().filter { (a, b) -> b.hash != null && b.hash != a.hash }.map { it.second }
+                val traceStarts = trace.zipWithNext().filter { (a, b) -> b.hash != null && b.hash != a.hash }.map { it.second }
+                assertEquals("${phone.name}'s songs as the trace's", traceStarts.map { it.hash }, starts.map { it.hash })
+                for ((want, got) in traceStarts.zip(starts)) {
+                    assertTrue("${phone.name}'s start $got off the trace's $want", abs(got.atMs - want.atMs) <= IN_STEP_MS && abs(got.positionMs - want.positionMs) <= IN_STEP_MS)
+                }
+                var at = 0
+                for (h in phone.heard) {
+                    while (at + 1 < trace.size && trace[at + 1].atMs <= h.atMs) at++
+                    val run = trace[at]
+                    if (h.hash != null && h.hash == run.hash) assertTrue("${phone.name} at ${h.atMs}: ${h.positionMs} ms, the trace's ${run.positionMs + h.atMs - run.atMs} ms", abs(h.positionMs - run.positionMs - (h.atMs - run.atMs)) <= SEEK_OVER_MS)
+                }
+            }
+        }
     }
 
     // What a listener notices, from what each phone played.
@@ -2044,6 +2105,12 @@ class CampSimTest {
 
         /** In step: the drift loop leaves under 50 ms, and the clock's own error ((up - down) / 2 on each phone, 15 ms here) on top. */
         const val IN_STEP_MS: Long = 80
+
+        /** Over this off its timeline a member is out of step (the Camp's own SEEK_OVER_MS, huddle/Camp.kt): a golden trace's place bound. */
+        const val SEEK_OVER_MS: Long = 400
+
+        /** A golden trace's run goes on while the place played on is within this of its start's (a speed's slip, a tick's rounding). */
+        const val TRACE_SLACK_MS: Long = 20
 
         /** A place moved over this between two sounds is a jump heard. */
         const val JUMP_MS: Long = 30
