@@ -292,12 +292,11 @@ data class AdvancedSettings(
 enum class NotificationButtons { FAVOURITE, SHUFFLE_REPEAT }
 
 /**
- * Where the app reopens, how Settings' sections were left, and what the first run and its asks have shown. Library's own
- * tab is not kept here: it opens on [LibrarySettings.opensOn].
+ * How Settings' sections and the Favourites page were left, and what the first run and its asks have shown. The dock tab
+ * KJB reopens on is not kept here (app.lyrify.ui.StartCopy), nor is Library's own tab: it opens on
+ * [LibrarySettings.opensOn].
  */
 data class NavSettings(
-    /** The dock tab last open. */
-    val lastTab: DockTab = DockTab.LIBRARY,
     /** The Favourites page's tab last open. */
     val favouritesTab: FavouritesTab = FavouritesTab.SONGS,
     /** The first-run screen was finished with Continue, or skipped on a phone that already had both grants. */
@@ -590,7 +589,6 @@ object SettingsJson {
                 },
                 "nav" to settings.nav.let {
                     obj(
-                        "lastTab" to it.lastTab.name,
                         "favouritesTab" to it.favouritesTab.name,
                         "setupDone" to it.setupDone,
                         "tourSeen" to it.tourSeen,
@@ -734,7 +732,6 @@ object SettingsJson {
             } ?: d.advanced,
             nav = root.section("nav")?.let {
                 NavSettings(
-                    lastTab = it.choice("lastTab", d.nav.lastTab),
                     favouritesTab = it.choice("favouritesTab", d.nav.favouritesTab),
                     setupDone = it.flag("setupDone", d.nav.setupDone),
                     tourSeen = it.flag("tourSeen", d.nav.tourSeen),

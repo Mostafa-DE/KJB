@@ -585,13 +585,20 @@ sealed interface NightStatus {
     data class Waiting(val waiting: Int) : NightStatus
 
     data object AllDone : NightStatus
+
+    /** Ready, the songs waiting not counted yet (KJB just started): nothing is said about them until they are. */
+    data object Counting : NightStatus
 }
 
-/** The progress line from the switch, the models, the run in progress (if any), a [hold], the charger and the [waiting] songs. */
-fun nightStatus(enabled: Boolean, modelsReady: Boolean, progress: AiProgress?, hold: AiHold?, pluggedIn: Boolean, waiting: Int): NightStatus = when {
+/**
+ * The progress line from the switch, the models, the run in progress (if any), a [hold], the charger and the [waiting]
+ * songs (null: not counted yet).
+ */
+fun nightStatus(enabled: Boolean, modelsReady: Boolean, progress: AiProgress?, hold: AiHold?, pluggedIn: Boolean, waiting: Int?): NightStatus = when {
     !enabled -> NightStatus.Off
     progress != null -> if (progress.hot) NightStatus.Hot(progress.done, progress.total) else NightStatus.Working(progress.done, progress.total, progress.current)
     !modelsReady -> NightStatus.NeedsModels
+    waiting == null -> NightStatus.Counting
     waiting == 0 -> NightStatus.AllDone
     // Paused until something changes, plugged in or not.
     hold == AiHold.MODEL_FAILED -> NightStatus.Held(waiting, hold)

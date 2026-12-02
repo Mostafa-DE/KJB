@@ -318,7 +318,7 @@ class ThemeTokensTest {
         val activity = source("MainActivity.kt")
         val create = activity.substring(activity.indexOf("override fun onCreate("))
         assertTrue("the window is painted before setContent", create.indexOf("paintWindow(") in 0 until create.indexOf("setContent {"))
-        assertTrue(activity.contains("ThemeCopy.write("))
+        assertTrue(activity.contains("StartCopy.write(context, chosen)"))
     }
 
     /** Review F2, finding 6: a new theme redraws the home-screen widgets, which take the app's night mode when drawn. */

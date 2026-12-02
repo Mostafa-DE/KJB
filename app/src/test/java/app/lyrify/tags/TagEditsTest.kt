@@ -998,6 +998,30 @@ class TagEditsTest {
         assertEquals(4, bumped.size)
     }
 
+    @Test
+    fun `an Undo tapped while the start-up recovery saves its edit's last song gives that song's cover a new version too`() {
+        val front = TagPicture(byteArrayOf(1, 2, 3), "", FRONT_COVER, "image/jpeg")
+        val one = rig.song("Lamp Oil", 71)
+        val two = rig.song("Porch Wire", 72)
+        val lamp = libraryOf(one, "Lamp Oil", "Kit Calloway", "Harbour Glass", null)
+        val porch = libraryOf(two, "Porch Wire", "Kit Calloway", "Harbour Glass", null)
+        // The edit dies right after the second song's last byte: its History record is left for the start-up recovery.
+        rig.songs.scanned = { if (it == two.path) throw SimulatedKill() else rig.songs.ids[it] }
+        try {
+            write(TagEdits.songs(listOf(lamp, porch), TagForm.of(listOf(lamp, porch)), CoverEdit.Replace(front)), EditKind.SONG)
+        } catch (_: SimulatedKill) {
+        }
+        rig.songs.scanned = { rig.songs.ids[it] }
+        rig.restart()
+        val entry = rig.undo.memory().entries.single().id
+        rig.ready = { rig.recovery().recover() }
+
+        val bumped = mutableSetOf<String>()
+        runBlocking { undoEdit(rig.writer, rig.undo, FakeFavourites(emptyList()), null, entry) { bumped += it } }
+
+        assertEquals(setOf(one.path, two.path), bumped)
+    }
+
     // Favourites follow their albums and artists
 
     private val harbourSongs = listOf(

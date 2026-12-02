@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -45,6 +46,7 @@ import app.lyrify.R
 import app.lyrify.data.LedgerRepository
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LedgerStore
+import app.lyrify.data.LyricsStatus
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddlePush
 import app.lyrify.huddle.PhoneNotices
@@ -105,11 +107,15 @@ class MainActivity : ComponentActivity() {
         open(intent, fresh = savedInstanceState == null)
         // The stored AI switch is the truth: a schedule that got lost is made again.
         lifecycleScope.launch(logFailures) { AiLyrics.reconcile(applicationContext) }
+        // Huddle's graph (its files, the Camp, the notices) made now, off the main thread, where the first screen and the
+        // player's first connection would make it (area council u1); a process started for work in the background does
+        // not make it for this.
+        Lyrify.background.launch { HuddleGraph.huddle(applicationContext) }
         val ledger = LedgerRepository(this)
         val display = Lyrify.settings(this).settings.map { it.display }.distinctUntilChanged()
         // The window before the first frame: the last theme drawn (Pure black too), as the phone's dark setting is now,
         // from the small copy kept for it, read at once; settings.json takes over as soon as it is read.
-        val drawnBefore = ThemeCopy.read(this)
+        val drawnBefore = StartCopy.read(this)
         paintWindow(window, themeVariant(drawnBefore, resources.configuration.isNightModeActive))
         setContent {
             // Nothing is drawn until the stored theme is read (the app waits for the settings anyway): KJB's first frame
@@ -227,12 +233,13 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         AddonInstalls.installer(context).resume()
         // Downloads Android paused (its daily limit for long work) or KJB's process left go on.
         Downloads.resume(context)
-        // Friends' song files too: one whose save waited for All files access goes on now (fx8).
-        scope.launch { HuddleGraph.files(context).resume() }
+        // Friends' song files too: one whose save waited for All files access goes on now (fx8), off the main thread,
+        // which never waits for Huddle's graph to be made.
+        scope.launch(Dispatchers.IO) { HuddleGraph.files(context).resume() }
         onPauseOrDispose { }
     }
 
-    // Setup and the shell's last tab both come from the settings: wait for their first read.
+    // Setup comes from the settings: wait for their first read.
     val settings = store.settings.collectAsStateWithLifecycle(initialValue = null).value ?: return
     // Null until decided on opening; then the setup screen stays until Continue, and comes back without All files access.
     var setup by rememberSaveable { mutableStateOf<Boolean?>(null) }
@@ -295,9 +302,19 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         asking = false
         asks = asks.drop(1)
     }
-    val stored by ledger.ledger.collectAsStateWithLifecycle(initialValue = LedgerState())
-    // The lyrics screens, counts and the AI's never list a book's part (books/).
-    val state = remember(stored, library) { ledgerWithoutBooks(stored, (library as? LibraryState.Ready)?.library) }
+    // Null until the ledger's first read.
+    val stored by ledger.ledger.collectAsStateWithLifecycle(initialValue = null)
+    // The lyrics screens, counts and the AI's never list a book's part (books/). With the counts and the songs to check,
+    // worked out off the main thread, once per ledger write (one per song a sweep looks up) or library change (area
+    // council u1), as Library's Songs sort is; the last stay until then. Until the first read's are, the shell shows an
+    // empty ledger and counts no songs for the AI: an empty ledger's count would say "All done" (Grok on w1fix).
+    val withoutBooks = produceState<Triple<LedgerState, Map<LyricsStatus, Int>, Int>?>(null, stored, library) {
+        val read = stored ?: return@produceState
+        value = withContext(Dispatchers.Default) {
+            ledgerWithoutBooks(read, (library as? LibraryState.Ready)?.library).let { Triple(it, it.counts(), checkList(it).size) }
+        }
+    }.value
+    val (state, counts, checks) = withoutBooks ?: LedgerState().let { Triple(it, it.counts(), checkList(it).size) }
     val track by NowPlaying.track.collectAsStateWithLifecycle()
     val connected by NowPlaying.connected.collectAsStateWithLifecycle()
     // The AI add-on and its models, bound while KJB shows (on a phone the AI runs on only).
@@ -341,10 +358,13 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         TourHost {
             AppShell(
                 settings = settings,
-                // Started at once and not cancelled with the screen: the last tab is written as KJB leaves it (AppShell's
-                // LastTabAtStop), and a Back press ends the activity and its scope right after.
+                // Started at once and not cancelled with the screen: a Back press right after a change ends the activity
+                // and its scope.
                 onSettings = { change -> scope.launch(start = CoroutineStart.UNDISPATCHED) { withContext(NonCancellable) { if (!store.update(change)) toasts.say(resources, R.string.settings_not_saved) } } },
                 ledger = state,
+                counts = counts,
+                checks = checks,
+                ledgerRead = withoutBooks != null,
                 track = track,
                 connected = connected,
                 ai = AiState(
@@ -463,14 +483,14 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
 /**
  * The window under KJB's pages in [variant]'s page colour, and the system bars' icons in its ink, whatever the phone's
  * own theme: the bars stay readable with Light on a dark phone, and the window matches the page around a page moving.
- * The [chosen] theme is kept for the next start's window ([ThemeCopy]).
+ * The [chosen] theme is kept for the next start's window ([StartCopy]).
  */
 @Composable
 private fun ThemeWindow(variant: ThemeVariant, chosen: DisplaySettings) {
     val window = LocalActivity.current?.window ?: return
     val context = LocalContext.current
     SideEffect { paintWindow(window, variant) }
-    LaunchedEffect(chosen) { ThemeCopy.write(context, chosen) }
+    LaunchedEffect(chosen) { StartCopy.write(context, chosen) }
 }
 
 /** [window] in [variant]'s page colour, its system bars' icons in its ink. */
@@ -501,13 +521,16 @@ private fun NightMode(theme: ThemeChoice, before: ThemeChoice) {
 }
 
 /**
- * The theme last drawn, copied into a small preferences file beside settings.json: read before anything is drawn, it
- * paints the window of the next start, which settings.json (a DataStore, read off the main thread) cannot in time.
+ * What the next start opens on, copied into a small preferences file beside settings.json. The theme last drawn: read
+ * before anything is drawn, it paints the window of the next start, which settings.json (a DataStore, read off the main
+ * thread) cannot in time. The dock tab KJB was left on, kept only here: in settings.json, the tab written as KJB leaves
+ * the screen sent every screen new settings as it came back (area council u1, 2026-12-02).
  */
-private object ThemeCopy {
+internal object StartCopy {
     private const val FILE: String = "theme-copy"
     private const val THEME: String = "theme"
     private const val PURE_BLACK: String = "pureBlack"
+    private const val TAB: String = "lastTab"
 
     fun read(context: Context): DisplaySettings {
         // One small file, read once before the first frame, so the window is right from the start.
@@ -522,6 +545,16 @@ private object ThemeCopy {
 
     fun write(context: Context, display: DisplaySettings) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit { putString(THEME, display.theme.name).putBoolean(PURE_BLACK, display.pureBlack) }
+    }
+
+    /** The dock tab KJB was left on (a name this version does not know: Library), from the file [read] already loaded. */
+    fun tab(context: Context): DockTab {
+        val name = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(TAB, null)
+        return DockTab.entries.firstOrNull { it.name == name } ?: DockTab.LIBRARY
+    }
+
+    fun write(context: Context, tab: DockTab) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit { putString(TAB, tab.name) }
     }
 }
 

@@ -349,15 +349,16 @@ private fun PlayerChip(track: CurrentTrack?) {
 
 /**
  * The player's app icon at [size], drawn off the main thread (area council u1); null when the phone does not show KJB
- * that app, and until the first is drawn. Another app's icon takes the place of the last one once it is drawn.
+ * that app, and until it is drawn: another app's name never shows beside the last app's icon.
  */
 @Composable
 fun rememberAppIcon(packageName: String?, size: Dp = 16.dp): ImageBitmap? {
     val context = LocalContext.current
     val px = with(LocalDensity.current) { size.roundToPx() }
-    val icon by produceState<ImageBitmap?>(null, packageName, px) {
+    // Kept with the app it is of: a state keeps its last value until the new one is drawn.
+    val icon by produceState<Pair<String, ImageBitmap?>?>(null, packageName, px) {
         value = packageName?.let {
-            withContext(Dispatchers.IO) {
+            it to withContext(Dispatchers.IO) {
                 try {
                     context.packageManager.getApplicationIcon(it).toBitmap(px, px).asImageBitmap()
                 } catch (e: PackageManager.NameNotFoundException) {
@@ -366,7 +367,7 @@ fun rememberAppIcon(packageName: String?, size: Dp = 16.dp): ImageBitmap? {
             }
         }
     }
-    return icon
+    return icon?.takeIf { it.first == packageName }?.second
 }
 
 /** The queue as a sung line and "34/120"; paused shows a pause icon, "Paused" and a grey bar. */

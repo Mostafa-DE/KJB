@@ -1153,4 +1153,15 @@ class AiNightTest {
         assertEquals(NightStatus.Held(5, AiHold.MODEL_FAILED), nightStatus(true, true, null, AiHold.MODEL_FAILED, pluggedIn = false, waiting = 5))
         assertEquals(NightStatus.Waiting(5), nightStatus(true, true, null, null, pluggedIn = true, waiting = 5))
     }
+
+    @Test
+    fun `before the songs waiting are first counted the line says nothing about them, never All done`() {
+        val working = AiProgress(3, 41, "Song")
+        assertEquals(NightStatus.Counting, nightStatus(true, true, null, null, pluggedIn = true, waiting = null))
+        assertEquals(NightStatus.Counting, nightStatus(true, true, null, AiHold.DAILY_LIMIT, pluggedIn = false, waiting = null))
+        // What needs no count says so at once.
+        assertEquals(NightStatus.Off, nightStatus(false, true, null, null, pluggedIn = true, waiting = null))
+        assertEquals(NightStatus.NeedsModels, nightStatus(true, false, null, null, pluggedIn = true, waiting = null))
+        assertEquals(NightStatus.Working(3, 41, "Song"), nightStatus(true, true, working, null, pluggedIn = true, waiting = null))
+    }
 }
