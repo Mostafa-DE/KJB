@@ -342,18 +342,24 @@ object Messages {
     const val CAMP_ADD_MAX: Int = 10
 
     /**
-     * A Camp's reactions, the only ones sent or shown (4.3, rx1): a heart, fire, laughing, wow, clapping and rock on; then
-     * (4.4, rx2) a pig face, a pig, angry, a guitar, dancing, loudly crying, a tear, music notes, mind blown, heart hands,
-     * sleepy and cool. 4.3's six stay first: a 4.3 phone reads only those and leaves the others out (reactionsOf), so a
-     * friend on 4.3 just never sees the new ones.
+     * A Camp's reactions, the only ones sent, and shown with [CAMP_REACTIONS_RETIRED] (4.3, rx1): a heart, fire, laughing,
+     * wow, clapping and rock on; then (4.4, rx2) a pig face, a pig, angry, a guitar, dancing, loudly crying, a tear, a
+     * saxophone (rp1, the owner: brighter than the music notes first in its place), mind blown, heart hands, sleepy and
+     * cool. 4.3's six stay first: a 4.3 phone reads only those and leaves the others out (reactionsOf), so a friend on 4.3
+     * just never sees the new ones.
      */
     val CAMP_REACTIONS: List<String> = listOf(
         "\u2764\uFE0F", "\uD83D\uDD25", "\uD83D\uDE02", "\uD83D\uDE2E", "\uD83D\uDC4F", "\uD83E\uDD18",
-        "\uD83D\uDC37", "\uD83D\uDC16", "\uD83D\uDE21", "\uD83C\uDFB8", "\uD83D\uDC83", "\uD83D\uDE2D", "\uD83D\uDE22", "\uD83C\uDFB6",
+        "\uD83D\uDC37", "\uD83D\uDC16", "\uD83D\uDE21", "\uD83C\uDFB8", "\uD83D\uDC83", "\uD83D\uDE2D", "\uD83D\uDE22", "\uD83C\uDFB7",
         "\uD83E\uDD2F", "\uD83E\uDEF6", "\uD83D\uDE34", "\uD83D\uDE0E",
     )
 
-    val CAMP_REACTIONS_RETIRED: List<String> = emptyList()
+    /**
+     * Reactions no phone offers any more that still read and show (rp1): music notes, which 4.4 test builds sent before
+     * the owner swapped them for the saxophone. A friend's still floats up, as its plain emoji (ReactionEmoji in
+     * CampScreen.kt has no art for it).
+     */
+    val CAMP_REACTIONS_RETIRED: List<String> = listOf("\uD83C\uDFB6")
 
     /** The reactions a Camp's state or a member's reactions carry at most, the newest: a few seconds' worth of everyone's. */
     const val CAMP_REACTIONS_MAX: Int = 12
@@ -795,12 +801,12 @@ object Messages {
         },
     )
 
-    /** The reactions [json] holds that read, each with its id, one of [CAMP_REACTIONS] and its time; a sender that is not one reads as none. */
+    /** The reactions [json] holds that read, each with its id, one of [CAMP_REACTIONS] or [CAMP_REACTIONS_RETIRED] and its time; a sender that is not one reads as none. */
     private fun reactionsOf(json: JsonElement?): List<CampReaction> = (json as? JsonArray)?.mapNotNull { element ->
         val reaction = element as? JsonObject ?: return@mapNotNull null
         CampReaction(
             reaction.text(ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return@mapNotNull null,
-            reaction.text(EMOJI_KEY)?.takeIf { it in CAMP_REACTIONS } ?: return@mapNotNull null,
+            reaction.text(EMOJI_KEY)?.takeIf { it in CAMP_REACTIONS || it in CAMP_REACTIONS_RETIRED } ?: return@mapNotNull null,
             reaction.long(SERVER_MS_KEY) ?: return@mapNotNull null,
             reaction.text(SELF_KEY)?.takeIf(Invites.SELF::matches),
         )

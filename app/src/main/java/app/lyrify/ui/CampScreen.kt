@@ -936,7 +936,8 @@ internal fun CampReactionPicker(view: CampView, open: Boolean, more: Boolean, on
 /**
  * A reaction's [emoji] as Google's Noto Animated Emoji plays it (4.4, rx2; [REACTION_ART]), looping while it shows; the
  * pig face, which Noto does not animate, is its still Noto image bouncing (the owner's mockup). With animations removed,
- * or should its animation not load, the plain emoji, still. All keep their size at every font, like an icon, so none is
+ * should its animation not load, or for a reaction no phone offers any more ([Messages.CAMP_REACTIONS_RETIRED]), the plain
+ * emoji, still. All keep their size at every font, like an icon, so none is
  * cut by its cell. Decorative: its button or bubble says it.
  */
 @Composable
@@ -1274,7 +1275,7 @@ internal fun reactionArtRequest(context: Context, art: Int): ImageRequest =
 /** What TalkBack says for each of [Messages.CAMP_REACTIONS]. */
 internal val REACTION_WORDS: List<Int> = listOf(
     R.string.camp_react_love, R.string.camp_react_fire, R.string.camp_react_laugh, R.string.camp_react_wow, R.string.camp_react_clap, R.string.camp_react_rock,
-    R.string.camp_react_pig_face, R.string.camp_react_pig, R.string.camp_react_angry, R.string.camp_react_guitar, R.string.camp_react_dance, R.string.camp_react_cry, R.string.camp_react_tear, R.string.camp_react_notes,
+    R.string.camp_react_pig_face, R.string.camp_react_pig, R.string.camp_react_angry, R.string.camp_react_guitar, R.string.camp_react_dance, R.string.camp_react_cry, R.string.camp_react_tear, R.string.camp_react_sax,
     R.string.camp_react_mind_blown, R.string.camp_react_heart_hands, R.string.camp_react_sleepy, R.string.camp_react_cool,
 )
 
@@ -1286,7 +1287,7 @@ internal val REACTION_WORDS: List<Int> = listOf(
  */
 internal val REACTION_ART: List<Int> = listOf(
     R.raw.reaction_love, R.raw.reaction_fire, R.raw.reaction_laugh, R.raw.reaction_wow, R.raw.reaction_clap, R.raw.reaction_rock,
-    R.drawable.reaction_pig_face, R.raw.reaction_pig, R.raw.reaction_angry, R.raw.reaction_guitar, R.raw.reaction_dance, R.raw.reaction_cry, R.raw.reaction_tear, R.raw.reaction_notes,
+    R.drawable.reaction_pig_face, R.raw.reaction_pig, R.raw.reaction_angry, R.raw.reaction_guitar, R.raw.reaction_dance, R.raw.reaction_cry, R.raw.reaction_tear, R.raw.reaction_sax,
     R.raw.reaction_mindblown, R.raw.reaction_hearthands, R.raw.reaction_sleepy, R.raw.reaction_cool,
 )
 
