@@ -1246,8 +1246,10 @@ class CampTest {
         override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? {
             if (me().friends.none { it.id == friendId }) return null
             if (!online) return PostAnswer.NO_ANSWER
+            // Its post time, on the phone's own clock (the server's here), as Huddle.post makes it, before it goes.
+            val at = server()
             delay(slowMs + (slowTo[friendId] ?: 0))
-            val message = make("m${ids++}", 0)
+            val message = make("m${ids++}", at)
             withContext(NonCancellable) { delay(sentMs) }
             if (message is Message.CampState && (failStates[friendId] ?: 0) > 0) {
                 failStates[friendId] = failStates.getValue(friendId) - 1
@@ -4186,6 +4188,23 @@ class CampTest {
         assertEquals("h-lantern", net["auk"].view.state!!.hash)
         assertEquals(listOf("h-bell", "h-lantern"), net.states("auk").drop(before).take(2).map { it.hash })
         assertTrue(net.states("auk").map { it.seq }.zipWithNext().all { (a, b) -> a < b })
+    }
+
+    @Test
+    fun `a state the host sent again after no answer is no time to come, its wait for the resend not the network's (fx1, council round 3)`() = runTest {
+        // Council round 3: a state sent again half a second on counted that half second as its time to come.
+        val net = camped(v43 = setOf("wren", "kit", "auk"))
+        val host = net["wren"]
+        host.link.slowMs = 300
+        wait(31_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+        host.link.failStates["f-kit"] = 1
+        host.camp.changed(player = false)
+        wait(Camp.COALESCE_MS + 300 + 500 + 300)
+        assertEquals("sent again, it came", 1, net.states("kit").count { it.seq == host.link.failed.single().second.seq })
+        val told = net.heres("kit").size
+        while (net.heres("kit").size == told) wait(1_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
     }
 
     @Test

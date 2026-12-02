@@ -171,8 +171,10 @@ class CampSimTest {
             val link = object : CampLink {
                 override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? {
                     if (friends.none { it.id == friendId }) return null
+                    // Its post time on the phone's own clock, as Huddle.post makes it, before it goes.
+                    val at = boot()
                     delay(line.upMs + jitter(line.jitterMs) + (slowTo[friendId.removePrefix("f-")] ?: 0))
-                    val message = make("m-$name-${posts++}", 0)
+                    val message = make("m-$name-${posts++}", at)
                     val to = phones.getValue(friendId.removePrefix("f-"))
                     if (message is Message.CampState && (failStates[to.name] ?: 0) > 0) {
                         failStates[to.name] = failStates.getValue(to.name) - 1

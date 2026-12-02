@@ -1137,6 +1137,13 @@ class Camp(
     private val deliveryMs: Long? get() = deliveries.maxOfOrNull { it.second }
 
     /**
+     * The last [DELIVERIES] states' post time (their [Message.at], the host's own clock) less their stamp: one over a
+     * [COALESCE_MS] more than the least waited on the host (sent again after no answer, rt1, or behind a post in flight),
+     * and its time is no network's (council round 3).
+     */
+    private val waits = ArrayDeque<Long>()
+
+    /**
      * A host's move under way (ss1): the state that last named it, its song and its place at its start
      * ([Message.CampState.startMs]), till then ([sendState]); and the start of the host's own player's move it is
      * ([CampNow.move], [startOf]): the move's number to its start.
@@ -1888,14 +1895,18 @@ class Camp(
             lastHeard = nowMs()
             // Its time to come (ss1), the server's clock from the host's stamp as it went to now, kept with the others of the
             // last HERE period ([deliveries], ruling 12). Only from a state that names no start, whose time is only its own;
-            // one slower than [STALL_MS] (a mailbox let go after a doze) is no network's and counts for nothing. A move that
-            // came with less time left than this phone takes to play it, after its start too (in2-2): the lead this member
-            // told was short, and the host hears at once of the time it took, once for that start (Grok review: every state
-            // till then names it).
+            // one slower than [STALL_MS] (a mailbox let go after a doze), or one that waited on the host ([waits]), is no
+            // network's and counts for nothing. A move that came with less time left than this phone takes to play it, after
+            // its start too (in2-2): the lead this member told was short, and the host hears at once of the time it took,
+            // once for that start (Grok review: every state till then names it).
             val serverNow = serverNow()
             val took = serverNow?.let { it - state.serverMs }?.takeIf { it in 0..STALL_MS }
-            val late = took != null && serverNow != null && state.playing && state.startMs?.let { it - serverNow < preparesMs && it != (real ?: v.state)?.startMs } == true && took > (deliveryMs ?: 0)
-            if (took != null && (state.startMs == null || late)) {
+            val waited = state.at - state.serverMs
+            val sentAgain = waits.minOrNull()?.let { waited - it > COALESCE_MS } == true
+            waits += waited
+            if (waits.size > DELIVERIES) waits.removeFirst()
+            val late = took != null && !sentAgain && serverNow != null && state.playing && state.startMs?.let { it - serverNow < preparesMs && it != (real ?: v.state)?.startMs } == true && took > (deliveryMs ?: 0)
+            if (took != null && !sentAgain && (state.startMs == null || late)) {
                 deliveries += lastHeard to took
                 val period = maxOf(HERE_MS, (v.state?.members?.size ?: 1) * HERE_EACH_MS)
                 while (deliveries.size > DELIVERIES && lastHeard - deliveries.first().first > period) deliveries.removeFirst()
@@ -2796,6 +2807,7 @@ class Camp(
         toldGetting = null
         rejoinedAt = Long.MIN_VALUE / 2
         deliveries.clear()
+        waits.clear()
         starting = null
         startFor = null
         looked.clear()
