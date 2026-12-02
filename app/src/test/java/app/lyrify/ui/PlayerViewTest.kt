@@ -60,6 +60,12 @@ import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import java.time.Duration
 import kotlin.math.abs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -144,34 +150,43 @@ class PlayerViewTest {
 
     @Test
     fun anOlderTurnsWriteComingBackNeverTurnsTheCoverBackWhileANewerOneIsStillBeingWritten() {
-        // The lane's review (Grok, u2fix): turned to the lyrics, back and to the lyrics again while the settings were busy,
-        // the first write coming back let the second one turn the cover back.
+        // The lane's review (Grok, u2fix): turned to the lyrics and back while the settings were busy, the first write
+        // coming back turned the player to the lyrics again. Round 2 (Grok): driven by the settings' own file, as the
+        // player reads it; the shell's settings only give its first side.
         load()
         val store = Lyrify.settings(compose.activity)
-        var settings by mutableStateOf(Settings())
-        compose.setContent { Shell { PlayerView(settings) } }
-        val holding = CountDownLatch(1)
-        val held = CountDownLatch(1)
-        val writer = thread { runBlocking { store.update { holding.countDown(); held.await(); it } } }
-        assertTrue(holding.await(10, TimeUnit.SECONDS))
+        compose.setContent { Shell { PlayerView(Settings()) } }
+        val first = CountDownLatch(1)
+        val firstHeld = CountDownLatch(1)
+        val writer = thread { runBlocking { store.update { first.countDown(); firstHeld.await(); it } } }
+        assertTrue(first.await(10, TimeUnit.SECONDS))
         val cover = compose.activity.getString(R.string.player_cover, TITLE)
         val lyrics = compose.activity.getString(R.string.player_show_cover, TITLE)
+        // Another writer between the two turns' writes: the settings rest on the first turn's side until it lets go.
+        val second = CountDownLatch(1)
+        val secondHeld = CountDownLatch(1)
+        var between: Job? = null
         try {
-            for (side in listOf(cover, lyrics, cover)) {
-                compose.onNodeWithContentDescription(side).performClick()
-                compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
-            }
-            // Each change seen by the player before the next: written from the test's thread with no wait, the two were
-            // taken in one recomposition, the first never seen, and the test passed on the old code (round 2, item 9).
-            for (written in listOf(true, false)) {
-                settings = settings.copy(playerUi = settings.playerUi.copy(showLyrics = written))
-                compose.waitForIdle()
-                compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
-            }
-            compose.onNodeWithContentDescription(lyrics).assertExists()
+            compose.onNodeWithContentDescription(cover).performClick()
+            compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            compose.waitForIdle()
+            between = CoroutineScope(Dispatchers.IO).launch(start = CoroutineStart.UNDISPATCHED) { store.update { second.countDown(); secondHeld.await(); it } }
+            compose.onNodeWithContentDescription(lyrics).performClick()
+            compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            compose.waitForIdle()
+            firstHeld.countDown()
+            // The first turn's write (made on the main thread) is in the file once the writer after it runs.
+            compose.waitUntil(10_000) { second.count == 0L }
+            assertTrue(runBlocking { store.settings.first() }.playerUi.showLyrics)
+            compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription(cover).assertExists()
         } finally {
-            held.countDown()
+            firstHeld.countDown()
+            secondHeld.countDown()
             writer.join()
+            // Waited for with the main thread free: a turn's write queued before it runs its change there.
+            compose.waitUntil(10_000) { between?.isCompleted != false }
             val reset = thread { runBlocking { store.update { it.copy(playerUi = it.playerUi.copy(showLyrics = false)) } } }
             compose.waitUntil(10_000) { !reset.isAlive }
         }
