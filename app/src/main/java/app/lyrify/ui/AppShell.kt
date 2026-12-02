@@ -143,6 +143,8 @@ fun AppShell(
     settings: Settings,
     onSettings: ((Settings) -> Settings) -> Unit,
     ledger: LedgerState,
+    counts: Map<LyricsStatus, Int>,
+    checks: Int,
     track: CurrentTrack?,
     connected: Boolean,
     ai: AiState,
@@ -183,8 +185,6 @@ fun AppShell(
     val swipe = remember { BackSwipe() }
 
     val timing = PlainTiming.of(ai.supported, ai.enabled)
-    val counts = remember(ledger) { ledger.counts() }
-    val checks = remember(ledger) { checkList(ledger).size }
     val removal = rememberRemoval(ledger, track?.player, onRemove, toasts)
     // The queue sweep's progress changes once per song it looks up: the shell reads only whether it retries (Companion
     // Now reads the rest), so a step redraws nothing here (area council u1).

@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -296,8 +297,14 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         asks = asks.drop(1)
     }
     val stored by ledger.ledger.collectAsStateWithLifecycle(initialValue = LedgerState())
-    // The lyrics screens, counts and the AI's never list a book's part (books/).
-    val state = remember(stored, library) { ledgerWithoutBooks(stored, (library as? LibraryState.Ready)?.library) }
+    // The lyrics screens, counts and the AI's never list a book's part (books/). With the counts and the songs to check,
+    // worked out off the main thread, once per ledger write (one per song a sweep looks up) or library change (area
+    // council u1), as Library's Songs sort is; the last stay until then.
+    val (state, counts, checks) = produceState(LedgerState().let { Triple(it, it.counts(), checkList(it).size) }, stored, library) {
+        value = withContext(Dispatchers.Default) {
+            ledgerWithoutBooks(stored, (library as? LibraryState.Ready)?.library).let { Triple(it, it.counts(), checkList(it).size) }
+        }
+    }.value
     val track by NowPlaying.track.collectAsStateWithLifecycle()
     val connected by NowPlaying.connected.collectAsStateWithLifecycle()
     // The AI add-on and its models, bound while KJB shows (on a phone the AI runs on only).
@@ -345,6 +352,8 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
                 // and its scope.
                 onSettings = { change -> scope.launch(start = CoroutineStart.UNDISPATCHED) { withContext(NonCancellable) { if (!store.update(change)) toasts.say(resources, R.string.settings_not_saved) } } },
                 ledger = state,
+                counts = counts,
+                checks = checks,
                 track = track,
                 connected = connected,
                 ai = AiState(
