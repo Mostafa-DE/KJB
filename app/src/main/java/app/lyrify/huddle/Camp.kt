@@ -1275,6 +1275,16 @@ class Camp(
      */
     private var toldAt = Long.MIN_VALUE / 2
     private var toldGetting: String? = null
+
+    /** The lead ("l") this member's last HERE told its host (ss1), null before one told it. */
+    private var toldLeadMs: Long? = null
+
+    /**
+     * This member's lead for its HERE ("l", ss1): its states' delivery and its time from a move to its sound; with no
+     * delivery sample yet (the first states give none), 2 x its clock's round trip for it, as its host guesses one unheard
+     * ([startLead]), but with this phone's own time to its sound (finding fx6-F4).
+     */
+    private val leadMs: Long? get() = (deliveryMs ?: clock.rttMs?.let { 2 * it })?.plus(preparesMs)
     private var rejoinedAt = Long.MIN_VALUE / 2
 
     /** Hashes looked for (and asked for when missing), by a member. */
@@ -2792,7 +2802,8 @@ class Camp(
     private fun told(v: CampView, getting: String?): Message.CampSignal {
         toldAt = nowMs()
         toldGetting = getting
-        return Message.CampSignal("", 0, v.campId, CampSignalType.HERE, hash = getting, leadMs = deliveryMs?.let { it + preparesMs })
+        toldLeadMs = leadMs
+        return Message.CampSignal("", 0, v.campId, CampSignalType.HERE, hash = getting, leadMs = toldLeadMs)
     }
 
     /** One clock sample, true when kept; once the clock is [CampClock.settled] with a state here, a join is a listener. */
@@ -2876,7 +2887,10 @@ class Camp(
                     if (huddle.friends.firstOrNull { it.id == v.hostId }?.level?.let { it >= Messages.LYRICS_LEVEL } == true) {
                         val getting = missing.takeIf { v.phase == CampPhase.LISTENING }
                         val gap = maxOf(HERE_GAP_MS, (v.state?.members?.size ?: 1) * HERE_EACH_MS)
-                        if (now - toldAt >= maxOf(HERE_MS, gap) || getting != toldGetting && now - toldAt >= gap) {
+                        // Its lead up by more than a coalescing since its last HERE (a slow phone's first put-on timed, a slower
+                        // delivery): told at once, so its host's next start leaves it the time (finding fx6-F4).
+                        val slower = leadMs?.let { it > (toldLeadMs ?: 0) + COALESCE_MS } == true
+                        if (now - toldAt >= maxOf(HERE_MS, gap) || getting != toldGetting && now - toldAt >= gap || slower) {
                             hostId = v.hostId
                             here = told(v, getting)
                         }
@@ -3024,6 +3038,7 @@ class Camp(
         emptySince = null
         toldAt = Long.MIN_VALUE / 2
         toldGetting = null
+        toldLeadMs = null
         rejoinedAt = Long.MIN_VALUE / 2
         deliveries.clear()
         waits.clear()

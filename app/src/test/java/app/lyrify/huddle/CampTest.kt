@@ -4753,7 +4753,9 @@ class CampTest {
         // Grok review: with no state before it, a join's first state that came half a second late counted that half second.
         val net = camped(v43 = setOf("wren", "kit", "auk")) { it["wren"].link.failStates["f-kit"] = 1 }
         assertEquals("sent again", 1, net["wren"].link.failed.count { it.first == "f-kit" })
-        assertNull(net.heres("kit").first().leadMs)
+        // Its lead is its clock's round trip twice and its own time to its sound, no delivery yet (fx6-F4): never the half
+        // second the state waited counted as its time to come.
+        assertTrue("${net.heres("kit").first().leadMs}", net.heres("kit").first().leadMs!! < 500 + 240)
     }
 
     @Test
@@ -5188,6 +5190,24 @@ class CampTest {
         val told = older.heres("kit").size
         wait(92_000)
         assertEquals(told, older.heres("kit").size)
+    }
+
+    @Test
+    fun `a member whose time to its sound grows tells its host at once, not at its next HERE 30 s on (fx6-F4)`() = runTest {
+        // Finding fx6-F4 (council round 4): a slow phone's first put-on timed after its first HERE left its host starting the
+        // next move on its old word, too soon for it.
+        val net = camped(listOf("kit"), v43 = setOf("wren", "kit"))
+        wait(5_000)
+        val told = net.heres("kit").size
+        val was = net.heres("kit").last().leadMs!!
+        net["kit"].camp.prepares(240 + 400)
+        wait(1_500)
+        assertEquals("one HERE at once", told + 1, net.heres("kit").size)
+        assertTrue("its new time in it: ${net.heres("kit").last().leadMs} (was $was)", net.heres("kit").last().leadMs!! >= 240 + 400)
+        // Down again, or up by no more than a coalescing: nothing till the next one due.
+        net["kit"].camp.prepares(240 + 500)
+        wait(5_000)
+        assertEquals(told + 1, net.heres("kit").size)
     }
 
     @Test

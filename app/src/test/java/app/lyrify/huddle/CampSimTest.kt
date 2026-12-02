@@ -1121,7 +1121,6 @@ class CampSimTest {
         assertTrue("auk in step: ${offMs(sim["auk"], wren, auk.atMs + 6_000, auk.atMs + 8_000)} ms", offMs(sim["auk"], wren, auk.atMs + 6_000, auk.atMs + 8_000) <= IN_STEP_MS)
     }
 
-    @Ignore("finding fx6-F1 (realistic sim, fx6 item 5): PREPARE is learnt only from held starts, so kit (loads in 420 ms) is not ready for its first Next after its join; and its raised lead reaches the host only at its next HERE (fx6-F4): kit starts the bell 350 ms after the host, put on at the live place 381 ms in")
     @Test
     fun `a member who joined a moment ago starts the host's Next with the others (target)`() = runTest(timeout = 60.seconds) {
         // Council round 4 (fx6 item 5): Auk joins once Kit and Wren play on, plays the Camp's place a few seconds, and the
