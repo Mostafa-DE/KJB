@@ -362,6 +362,23 @@ class HuddlePushTest {
     }
 
     @Test
+    fun `an older address from Firebase written after the newer one gives way to the one Firebase has`() = runTest {
+        // Council c2 round 2 review (Grok): newToken writes outside addressing, so an older callback can land last.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        friends(wren, juniper)
+        backgroundScope.launch { wren.push.keepAddress() }
+        runCurrent()
+        val newer = checkNotNull(wren.tokens.current)
+        assertEquals(newer, wren.state.now.push)
+        wren.push.newToken(address(7))
+        runCurrent()
+        assertEquals(newer, wren.state.now.push)
+        juniper.huddle.sync()
+        assertEquals(newer, juniper.state.now.friends.single().push)
+    }
+
+    @Test
     fun `a friend asking for a song's file again shows on the songs channel while KJB is not in front`() = runTest {
         val wren = phone("Wren")
         val juniper = phone("Juniper")
