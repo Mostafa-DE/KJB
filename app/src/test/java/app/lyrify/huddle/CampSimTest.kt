@@ -1103,7 +1103,7 @@ class CampSimTest {
         assertTrue(offMs(sim["kit"], sim["auk"], added + 5_000, added + 15_000) <= 2 * IN_STEP_MS)
     }
 
-    @Ignore("finding fx2-F2 (still after fx1 round 2): the members' first put-on of the added song lands about 320 ms behind the host (kit Tin Roof 0.42 s at 30.96 s, the host 0.74 s), the put-on lead not learnt yet, and is over the 80 ms bound from 5 s on")
+    @Ignore("finding fx2-F2 (still after fx1 round 2 and fx3 item 9): the members' first put-on of the added song lands about 320 ms behind the host (kit Tin Roof 0.42 s at 30.96 s, the host 0.74 s), the put-on lead not learnt yet, and is over the 80 ms bound from 5 s on")
     @Test
     fun `songs added once the host's queue ran out play on the host too, in step with its members (target)`() = runTest(timeout = 60.seconds) {
         val (sim, added) = ranOut()

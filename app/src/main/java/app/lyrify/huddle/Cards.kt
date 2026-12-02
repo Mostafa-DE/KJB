@@ -550,6 +550,8 @@ object Messages {
                     CampSignalType.INVITE -> Message.CampSignal(
                         id, at, campId, type, song = song ?: return null, startedAt = signal.long(STARTED_KEY) ?: return null,
                         join = CampJoin.entries.firstOrNull { it.name.lowercase() == signal.text(JOIN_KEY) } ?: CampJoin.INVITE,
+                        // The new host's seq on its invite back to an old host (fx3 item 9); KJB 4.2.0 passes over it, as "j".
+                        seq = signal.long(SEQ_KEY)?.takeIf { it >= 0 },
                     )
                     CampSignalType.JOIN, CampSignalType.LEAVE, CampSignalType.STEP_OUT, CampSignalType.REJOIN, CampSignalType.END, CampSignalType.HAND_OVER, CampSignalType.NOT_IN ->
                         Message.CampSignal(id, at, campId, type)
