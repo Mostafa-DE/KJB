@@ -7,6 +7,7 @@ import app.lyrify.stats.Totals
 import app.lyrify.stats.fakeInsightsPage
 import app.lyrify.ui.InsightsCardKind.ALBUMS
 import app.lyrify.ui.InsightsCardKind.ARTISTS
+import app.lyrify.ui.InsightsCardKind.CAMP
 import app.lyrify.ui.InsightsCardKind.CLOCK
 import app.lyrify.ui.InsightsCardKind.DAYS
 import app.lyrify.ui.InsightsCardKind.EMPTY
@@ -60,7 +61,8 @@ class ListeningScreenTest {
     fun `every card shows in the mockup's order when the page has it`() {
         assertEquals(
             // Changed on purpose (IN3): Where you listen and Top playlists after your searches, as the mockup has them.
-            listOf(STORIES, TIME, FOR_YOU, DAYS, CLOCK, ARTISTS, SONGS, ALBUMS, TASTE, HOW, MOMENTS, FOUND, FRIENDS, LYRICS, SEARCHES, OUTPUTS, SPOKEN, LIBRARY, TRAITS, MILESTONES, PRIVATE),
+            // Camp (KJB 4.4, ci1) follows you and your friends.
+            listOf(STORIES, TIME, FOR_YOU, DAYS, CLOCK, ARTISTS, SONGS, ALBUMS, TASTE, HOW, MOMENTS, FOUND, FRIENDS, CAMP, LYRICS, SEARCHES, OUTPUTS, SPOKEN, LIBRARY, TRAITS, MILESTONES, PRIVATE),
             insightsCardsOf(fakeInsightsPage().cards),
         )
     }
@@ -70,17 +72,18 @@ class ListeningScreenTest {
         // Nothing heard: the empty state where your time goes, and the note; no stories, no For you.
         assertEquals(listOf(EMPTY, PRIVATE), insightsCardsOf(InsightsCards()))
         val full = fakeInsightsPage().cards
-        // A top list with no rows, no friends to match, nothing that read lyrics or hearted: none of their cards.
+        // A top list with no rows, no friends to match, no Camp, nothing that read lyrics or hearted: none of their cards.
         val thin = full.copy(
             artists = TopCard(emptyList(), compared = false),
             friends = full.friends?.copy(matches = emptyList()),
+            camp = null,
             lyrics = null,
             favourites = null,
             moments = emptyList(),
             traits = emptyList(),
         )
         val shown = insightsCardsOf(thin)
-        listOf(ARTISTS, FRIENDS, LYRICS, MOMENTS, TRAITS).forEach { assertFalse("$it", it in shown) }
+        listOf(ARTISTS, FRIENDS, CAMP, LYRICS, MOMENTS, TRAITS).forEach { assertFalse("$it", it in shown) }
         // New to you stands for comebacks or quiet favourites alone; read along for new favourites alone.
         assertTrue(FOUND in insightsCardsOf(full.copy(found = null, forgotten = emptyList())))
         assertTrue(LYRICS in insightsCardsOf(full.copy(lyrics = null)))

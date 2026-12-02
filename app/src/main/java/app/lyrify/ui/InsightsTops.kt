@@ -631,14 +631,14 @@ fun skipRatio(shuffled: Ends, inOrder: Ends): Float? {
 
 private val BigNumber = display(40, 44, -0.03, weight = 700)
 
-private val RankStyle = display(15, 15, weight = 700)
+internal val RankStyle = display(15, 15, weight = 700)
 
-private val CountStyle = display(15, 20, weight = 700)
+internal val CountStyle = display(15, 20, weight = 700)
 
-private val RowTitle = body(15f, 19, 600)
+internal val RowTitle = body(15f, 19, 600)
 
 /** The plays column of a top song's row: room for "1,048" and the short bar under it. */
-private val CountColumn = 56.dp
+internal val CountColumn = 56.dp
 
 /** The mockup's growing bars (growx): the top lists' race and Where you listen. */
 internal const val GROW_MS = 900

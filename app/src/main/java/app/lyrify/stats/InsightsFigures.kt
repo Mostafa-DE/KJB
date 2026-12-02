@@ -1,6 +1,7 @@
 package app.lyrify.stats
 
 import app.lyrify.audio.OutputKind
+import app.lyrify.huddle.Messages
 import app.lyrify.library.Album
 import app.lyrify.library.Library
 import app.lyrify.library.Playlist
@@ -85,6 +86,11 @@ private const val KEPT_PLAYS = 2
 private const val IN_SYNC_MS: Long = 3_600_000
 private const val BOTH_SHOWN = 3
 
+/** Camp: the friends camped with most, the emojis sent most and the songs played most that it shows. */
+private const val CAMP_FRIENDS_SHOWN = 3
+private const val CAMP_EMOJIS_SHOWN = 5
+private const val CAMP_SONGS_SHOWN = 3
+
 /** Milestones: the next one's month is given up to this many days ahead. */
 private const val MAX_AROUND_DAYS = 3_650.0
 private const val DAY_MS: Long = 86_400_000
@@ -143,6 +149,7 @@ internal class PageWork(
             comebacks = comebacksOf(),
             forgotten = if (period.going) forgottenOf(data, now, library, kinds) else emptyList(),
             friends = friendsOf(library),
+            camp = campOf(library),
             lyrics = lyricsOf(),
             favourites = favouritesOf(library),
             searches = searchesOf(),
@@ -305,6 +312,60 @@ internal class PageWork(
             },
             favourite = favourite?.let { (shared, song, plays) -> checkNotNull(names[shared.friend]).let { SentKept(it.id, it.name, song, plays) } },
         ).takeIf { it.matches.isNotEmpty() || it.sent + it.got > 0 }
+    }
+
+    /**
+     * Camp (KJB 4.4, ci1), from the Camps started in the period, each counted whole in the period it started (its time,
+     * reactions and songs after the period's end too): the Camps hosted and joined, the time a friend was in them with
+     * you and how many friends were, the [CAMP_FRIENDS_SHOWN] friends you camped with most by that time (past friends too;
+     * one no longer listed left out), the reactions you sent with the [CAMP_EMOJIS_SHOWN] emojis sent most (ties in the
+     * picker's order, one no phone offers any more after them), those you got, and the [CAMP_SONGS_SHOWN] songs Camps
+     * played most (by title and artist) with their time, each with the library's copy as Suggestions find a friend's song
+     * ([friendSong]); one left out of Insights is never named.
+     */
+    private fun campOf(library: Library): CampCard? {
+        val visits = sources.camps.visits.filter { period.bounds == null || it.startedAt in period.bounds }
+        if (visits.isEmpty()) return null
+        val names = sources.friends.associateBy { it.id }
+        // Each Camp's end here (its last look while it goes on): its reactions and songs go with it.
+        val ends = visits.associate { it.campId to (it.endedAt ?: it.lastSeen) }
+        val reactions = sources.camps.reactions.filter { it.campId in ends }
+        val sent = reactions.filter { it.sent }
+        val together = visits.flatMap { it.friends.entries }.groupBy({ it.key }, { it.value })
+            .mapNotNull { (friend, times) -> names[friend]?.let { Top(it, times.size, times.sum(), null) } }
+        val byName = library.songs.filter { !it.isPodcast }.groupBy { nameKey(it.title, it.artist) }
+        // A play lasts until the next song of its Camp or the Camp's end, never more than the song.
+        val played = sources.camps.songs.filter { it.campId in ends }.groupBy { it.campId }.flatMap { (camp, songs) ->
+            val inOrder = songs.sortedBy { it.at }
+            inOrder.mapIndexed { i, kept ->
+                val until = inOrder.getOrNull(i + 1)?.at ?: ends.getValue(camp)
+                val length = kept.song.durationMs.takeIf { it > 0 }
+                CampPlayed(kept.song, 1, (until - kept.at).coerceIn(0, length ?: Long.MAX_VALUE), friendSong(byName, kept.song.title, kept.song.artist, length))
+            }
+        }
+        return CampCard(
+            hosted = visits.count { it.hosted },
+            joined = visits.count { !it.hosted },
+            togetherMs = visits.sumOf { it.togetherMs },
+            withFriends = together.size,
+            friends = together.sortedWith(compareByDescending<Top<FriendName>> { it.heardMs }.thenBy { it.item.name }).take(CAMP_FRIENDS_SHOWN),
+            sent = sent.size,
+            emojis = sent.groupingBy { it.emoji }.eachCount().map { (emoji, times) -> WordCount(emoji, times) }
+                .sortedWith(compareByDescending<WordCount> { it.times }.thenBy { Messages.CAMP_REACTIONS.indexOf(it.word).takeIf { at -> at >= 0 } ?: Int.MAX_VALUE })
+                .take(CAMP_EMOJIS_SHOWN),
+            received = reactions.size - sent.size,
+            // One row a song, the library's own when any keep of it matched one (a phone's copy can differ by a few
+            // seconds), so a song left out of Insights is left out by every keep of it.
+            songs = leftIn(
+                played.groupBy { nameKey(it.song.title, it.song.artist) }.values.map { plays ->
+                    (plays.firstOrNull { it.inLibrary != null } ?: plays.first()).copy(plays = plays.size, heardMs = plays.sumOf { it.heardMs })
+                },
+                data.leftOut,
+                library,
+            ) { it.inLibrary?.ref }
+                .sortedWith(compareByDescending<CampPlayed> { it.plays }.thenBy { it.song.title })
+                .take(CAMP_SONGS_SHOWN),
+        )
     }
 
     /**
