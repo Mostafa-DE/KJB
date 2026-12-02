@@ -181,6 +181,29 @@ class JournalRecoveryTest {
     }
 
     @Test
+    fun `an edit that tries a write's History again is not a start - only starts count a record that can't be saved`() {
+        val song = rig.song("Paper Lantern", 41, fields)
+        // Written and verified, but the rescan did not name the song: left to settle at its next edit.
+        rig.songs.scanned = { null }
+        runBlocking { rig.writer.write(listOf(WriteJob(song, edit)), EditKind.SONG, "Paper Lantern") }
+        rig.songs.scanned = { rig.songs.ids[it] }
+        rig.folders.failing += rig.dirs.undo.parentFile
+
+        // As many edits in this process as the starts that settle it as "Undo not saved": it still waits for a start.
+        repeat(JournalRecovery.READ_TRIES) { attempt ->
+            val result = runBlocking { rig.writer.write(listOf(WriteJob(song, TagEdit(fields = mapOf("ALBUM" to listOf("Harbour Glass"))))), EditKind.SONG, "Paper Lantern") }
+            assertEquals("edit ${attempt + 1}", listOf(SongOutcome.RECOVERY_PENDING), (result as BatchResult.Done).songs.map { it.outcome })
+        }
+        assertEquals(0, rig.journal.pending().single().saveFailures)
+        assertFalse(File(rig.dirs.journal, WriteJournal.SET_ASIDE).exists())
+
+        rig.folders.failing.clear()
+        rig.restart()
+        assertEquals(Recovered(settled = 1), recover())
+        assertEquals(1, rig.undo.memory().entries.size)
+    }
+
+    @Test
     fun `an intent that can't be read is set aside, never acted on`() {
         val song = rig.song("Paper Lantern", 41, fields)
         val original = rig.bytes(song)
