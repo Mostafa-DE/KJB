@@ -366,8 +366,8 @@ internal fun YouAndFriends(friends: FriendsCard, settings: Settings) {
  * Your Camps (KJB 4.4, ci1; the Camp log, on this phone; the owner's approved mockup): the time friends were in your Camps
  * by a glowing ember, as You and your friends' hero; the Camps you hosted and joined; the friends you spent most time with
  * as Top artists' rows, each bar in the friend's own colour (one friend alone, without a rank or a bar); the reactions you
- * sent and got, with the emojis you sent most as still frames; and the songs Camps played most as Top songs' rows (one in
- * the library opens its song sheet; one that is not shows as the Camp told it, without a cover).
+ * sent and got, with the emojis you sent most as still frames; and the songs Camps played most as Top songs' rows, with the time
+ * they played rather than their length (one in the library opens its song sheet; one that is not shows as the Camp told it, without a cover).
  */
 @Composable
 internal fun CampTogether(camp: CampCard, settings: Settings, onSong: (SongRef) -> Unit) {
@@ -477,7 +477,7 @@ internal fun CampTogether(camp: CampCard, settings: Settings, onSong: (SongRef) 
                 camp.songs.forEachIndexed { i, played ->
                     val clock = LocalArrivalClock.current
                     val title = played.inLibrary?.let { displayTitle(it, settings.library) } ?: played.song.title
-                    val description = listOfNotNull(stringResource(R.string.stats_row, i + 1, title, playsNote(played.plays)), lengthWords(played.song.durationMs).ifEmpty { null }).joinToString(", ")
+                    val description = stringResource(R.string.stats_row, i + 1, title, playsNote(played.plays))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -492,10 +492,7 @@ internal fun CampTogether(camp: CampCard, settings: Settings, onSong: (SongRef) 
                         SongCover(played.inLibrary?.let { SongArt(it.path, it.ref.mediaStoreId) }, size = 44.dp, shape = RoundedCornerShape(10.dp))
                         Column(Modifier.weight(1f).clearAndSetSemantics {}) {
                             Text(title, style = RowTitle, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(listOfNotNull(played.song.artist?.takeIf { it.isNotBlank() }, heardText(played.heardMs)).joinToString(" · "), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                SongLength(played.song.durationMs, Modifier.padding(start = 8.dp))
-                            }
+                            Text(listOfNotNull(played.song.artist?.takeIf { it.isNotBlank() }, heardText(played.heardMs)).joinToString(" · "), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(CountColumn).clearAndSetSemantics {}) {
                             Text(formatCount(played.plays), style = CountStyle, color = colors.onSurface)
