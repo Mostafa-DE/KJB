@@ -397,16 +397,35 @@ class CampTest {
     }
 
     @Test
-    fun `a held move's time to be ready moves its lead, a slow one counted as at most 1_5 s (ss1)`() {
-        val follower = CampFollower { 0 }
+    fun `a held move's time to be ready and its start's time are taken at once when slower, then come back a part of the way, at most 1_5 s and 600 ms (ss1, council round 3)`() {
+        // Council round 3: from 120 ms, three tenths of the way at a time, a phone that takes 400 ms started late for many
+        // moves.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
         val first = follower.leadMs(CampSeek.PREPARE)
         follower.prepared(400)
-        assertEquals(seekLead(first, 400, 1_500), follower.leadMs(CampSeek.PREPARE))
-        val was = follower.leadMs(CampSeek.PREPARE)
+        assertEquals(400L, follower.leadMs(CampSeek.PREPARE))
+        follower.prepared(200)
+        assertEquals(seekLead(400, 200, 1_500), follower.leadMs(CampSeek.PREPARE))
         follower.prepared(9_000)
-        assertEquals(seekLead(was, 1_500, 1_500), follower.leadMs(CampSeek.PREPARE))
-        repeat(40) { follower.prepared(9_000) }
-        assertTrue(follower.leadMs(CampSeek.PREPARE) in 1_490..1_500)
+        assertEquals(1_500L, follower.leadMs(CampSeek.PREPARE))
+        // A start that took 300 ms to sound, then one of 100.
+        follower.started()
+        now = 300
+        follower.ready()
+        assertEquals(300L, follower.leadMs(CampSeek.START))
+        follower.started()
+        now = 400
+        follower.ready()
+        assertEquals(seekLead(300, 100), follower.leadMs(CampSeek.START))
+        follower.started()
+        now = 2_000
+        follower.ready()
+        assertEquals("a stall is no start's time", seekLead(300, 100), follower.leadMs(CampSeek.START))
+        follower.started()
+        now = 3_000
+        follower.ready()
+        assertEquals(600L, follower.leadMs(CampSeek.START))
         assertEquals("the other leads as they were", first, follower.leadMs(CampSeek.PUT_ON))
     }
 

@@ -344,7 +344,9 @@ class CampFollower(private val ticks: () -> Long) {
         measuring = null
         val took = playedAt - seekAt
         if (took < 0 || kind != CampSeek.ARRIVING && took > STALL_MS) return
-        leads[kind] = seekLead(leadMs(kind), took, if (kind == CampSeek.ARRIVING) ARRIVING_LEAD_MAX_MS else SEEK_LEAD_MAX_MS)
+        // A start slower than its lead is taken at once (council round 3: three tenths of the way a move, a slow phone
+        // started late for many moves), a quicker one a part of the way.
+        leads[kind] = if (kind == CampSeek.START && took > leadMs(kind)) minOf(took, SEEK_LEAD_MAX_MS) else seekLead(leadMs(kind), took, if (kind == CampSeek.ARRIVING) ARRIVING_LEAD_MAX_MS else SEEK_LEAD_MAX_MS)
     }
 
     /**
@@ -626,11 +628,11 @@ class CampFollower(private val ticks: () -> Long) {
     fun started() = sought(CampSeek.START)
 
     /**
-     * A move held for its start (ss1) was ready in [ms], put on or sought: its time moves [CampSeek.PREPARE]'s lead, one over
-     * [STALL_MS] counted as that.
+     * A move held for its start (ss1) was ready in [ms], put on or sought: its time moves [CampSeek.PREPARE]'s lead, at once
+     * when slower (council round 3), one over [STALL_MS] counted as that.
      */
     fun prepared(ms: Long) {
-        if (ms >= 0) leads[CampSeek.PREPARE] = seekLead(leadMs(CampSeek.PREPARE), ms.coerceAtMost(STALL_MS), STALL_MS)
+        if (ms >= 0) leads[CampSeek.PREPARE] = ms.coerceAtMost(STALL_MS).let { if (it > leadMs(CampSeek.PREPARE)) it else seekLead(leadMs(CampSeek.PREPARE), it, STALL_MS) }
     }
 
     /**
