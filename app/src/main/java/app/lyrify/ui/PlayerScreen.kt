@@ -699,6 +699,8 @@ fun PlayerView() {
     var campSheet by rememberSaveable(stateSaver = CampSheetSaver) { mutableStateOf<CampSheet?>(null) }
     // The Camp row's More: the player's "⋯" on this phone's own copy of what plays (fx5).
     var campMore by remember { mutableStateOf<SongRef?>(null) }
+    // The Camp's reaction picker, open or not: its button on the cover, the picker under it (CampScreen.kt).
+    var reacting by rememberSaveable { mutableStateOf(false) }
     val steer = rememberCampSteer(campView, ui) { campSheet = CampSheet.Next }
     val startsCamp = rememberHuddleState()?.friends?.isNotEmpty() == true && book == false && !inCamp && !campRejoin(campView)
     // Book mode (BooksScreen.kt): the chapter playing, and the chapter sheet.
@@ -768,18 +770,25 @@ fun PlayerView() {
                             onRoute = route,
                             modifier = Modifier.fillMaxSize(),
                         )
-                        if (inCamp) CampReactions(campView, Modifier.matchParentSize())
+                        if (inCamp) CampReactions(campView, reacting, { reacting = it }, Modifier.matchParentSize())
                     }
-                    TitleAndLinks(ui, settings.library, bookNow) { chapterSheet = true }
-                    // A friend playing this song, or its artist, now (Huddle).
-                    ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
-                    // Not in a Camp (fx5). Left out it takes no room, as for a song that is no suggestion out of a Camp, so
-                    // the cover and everything under it sit where they do for such a song (fx10).
-                    if (!inCamp) SuggestedLine(ui, settings.suggestions.showReasons)
-                    PlayerChips(ui, extras)
-                    Spacer(Modifier.height(LINKS_GAP))
-                    PartHandles(ui, extras)
-                    ProgressBar(ui, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
+                    // In a Camp, its reaction picker opens over the song's details, under the cover and away from Lyrics and
+                    // the react button, and never reaches Play's row (rp1).
+                    Box(Modifier.fillMaxWidth()) {
+                        Column {
+                            TitleAndLinks(ui, settings.library, bookNow) { chapterSheet = true }
+                            // A friend playing this song, or its artist, now (Huddle).
+                            ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
+                            // Not in a Camp (fx5). Left out it takes no room, as for a song that is no suggestion out of a Camp,
+                            // so the cover and everything under it sit where they do for such a song (fx10).
+                            if (!inCamp) SuggestedLine(ui, settings.suggestions.showReasons)
+                            PlayerChips(ui, extras)
+                            Spacer(Modifier.height(LINKS_GAP))
+                            PartHandles(ui, extras)
+                            ProgressBar(ui, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
+                        }
+                        if (inCamp && reacting) CampReactionPicker(campView, Modifier.matchParentSize())
+                    }
                     QueueSwipe(ui, settings.library, queue) {
                         MainRow(ui, settings, connection, bookNow, steer = steer)
                         if (inCamp) CampRow(campView, ui, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onMore = { campMore = it }, onEnd = { campSheet = CampSheet.End }) else SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })

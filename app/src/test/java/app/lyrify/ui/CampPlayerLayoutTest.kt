@@ -66,6 +66,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -834,10 +836,7 @@ class CampPlayerLayoutTest {
             Shell(1f) {
                 CompositionLocalProvider(LocalReducedMotion provides reduced) {
                     // The cover on a 360 dp phone: the player's 24 dp each side.
-                    Box(Modifier.size(312.dp).testTag(CAMP)) {
-                        Box(Modifier.fillMaxSize().clickable { flips++ })
-                        CampReactions(hosting, Modifier.matchParentSize())
-                    }
+                    CoverAndPicker(312.dp) { Box(Modifier.fillMaxSize().clickable { flips++ }) }
                 }
             }
         }
@@ -875,7 +874,7 @@ class CampPlayerLayoutTest {
         compose.mainClock.advanceTimeBy(1_000)
         assertTrue(bubbles().isEmpty())
         // React opens the picker (rx2, 4.4, the owner's layout B): this phone's six most sent (none yet: 4.3's six) and More,
-        // one row of seven 48 dp high across the cover, 44 dp wide where there is room (41.7 at a 312 dp cover).
+        // one row of seven 48 dp high under the cover (rp1), 44 dp wide where there is room (41.7 under a 312 dp cover).
         fun bounds(words: Int) = compose.onNodeWithContentDescription(compose.activity.getString(words)).assertHasClickAction().getBoundsInRoot()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react)).performClick()
         compose.mainClock.advanceTimeByFrame()
@@ -906,7 +905,7 @@ class CampPlayerLayoutTest {
         compose.mainClock.advanceTimeByFrame()
         repeat(12) { react(14 + it) }
         clear(2_500, listOf(R.string.camp_react_close, R.string.camp_react_fewer) + REACTION_WORDS)
-        // Above the picker, whose three rows now reach past the cover's middle.
+        // The cover, the picker open under it (rp1), still takes its tap.
         compose.onNodeWithTag(CAMP).performTouchInput { click(Offset(centerX, height / 4f)) }
         compose.mainClock.advanceTimeByFrame()
         assertEquals(1, flips)
@@ -914,18 +913,16 @@ class CampPlayerLayoutTest {
 
     @Test
     fun theEighteenReactionsAndFewerFitACoverOnTheNarrowestPhoneAtTwiceTheFontEachEmojiWholeAndNoneOverAnother() {
-        // rx2 (4.4): a 320 dp phone's cover, the player's 24 dp each side, at the largest font Android offers.
-        compose.setContent {
-            Shell(2f) {
-                Box(Modifier.size(272.dp).testTag(CAMP)) { CampReactions(hosting, Modifier.matchParentSize()) }
-            }
-        }
+        // rx2 (4.4): a 320 dp phone's cover, the player's 24 dp each side, at the largest font Android offers; the picker
+        // under it (rp1), as wide.
+        compose.setContent { Shell(2f) { CoverAndPicker(272.dp) } }
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react)).performClick()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react_more)).performClick()
         val cover = compose.onNodeWithTag(CAMP).getBoundsInRoot()
+        val picker = compose.onNodeWithTag(CAMP_PICKER_TAG).getBoundsInRoot()
         val emoji = (REACTION_WORDS + R.string.camp_react_fewer).map { words -> compose.onNodeWithContentDescription(compose.activity.getString(words)).assertHasClickAction().getBoundsInRoot() }
         emoji.forEachIndexed { n, button ->
-            assertTrue("${n + 1} at $button, in the cover $cover", button.left >= cover.left && button.right <= cover.right && button.top >= cover.top && button.bottom <= cover.bottom)
+            assertTrue("${n + 1} at $button, in the picker $picker under the cover $cover", button.left >= picker.left && button.right <= picker.right && button.top >= picker.top && button.bottom <= picker.bottom && picker.left >= cover.left && picker.right <= cover.right)
             // Seven columns across 252 dp: 36 dp each, so every cell holds its whole 32 dp emoji, never made smaller; 48 dp high.
             assertTrue("${n + 1}: ${button.right - button.left} wide", button.right - button.left >= 32.dp && button.bottom - button.top >= 48.dp)
         }
@@ -950,7 +947,7 @@ class CampPlayerLayoutTest {
         }
         try {
             sent(mapOf("🎶" to 5, "🐷" to 3, "🔥" to 3, "🎸" to 1))
-            compose.setContent { Shell(1f) { Box(Modifier.size(312.dp)) { CampReactions(hosting, Modifier.matchParentSize()) } } }
+            compose.setContent { Shell(1f) { CoverAndPicker(312.dp) } }
             compose.waitForIdle()
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
             // The most sent first, the fire before the pig face (both 3, the fire first in the list), the unsent after.
@@ -984,7 +981,7 @@ class CampPlayerLayoutTest {
         try {
             sent(mapOf("🎸" to 7, "🐷" to 2))
             val restoration = StateRestorationTester(compose)
-            restoration.setContent { Shell(1f) { Box(Modifier.size(312.dp)) { CampReactions(hosting, Modifier.matchParentSize()) } } }
+            restoration.setContent { Shell(1f) { CoverAndPicker(312.dp) } }
             compose.waitForIdle()
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
             assertTrue(left("🎸") < left("🐷") && left("🐷") < left("❤️"))
@@ -1365,6 +1362,22 @@ class CampPlayerLayoutTest {
         compose.onNodeWithText(lantern.title).performClick()
         compose.onNodeWithText("Copper Sky").performClick()
         compose.runOnIdle { assertEquals(listOf(2, 1), played) }
+    }
+
+    /**
+     * The Camp's reactions as the player lays them out (PlayerScreen.kt): the react button on a [side] dp [cover], the
+     * picker it opens under it, over 220 dp of the song's details.
+     */
+    @Composable
+    private fun CoverAndPicker(side: Dp, cover: @Composable () -> Unit = {}) {
+        var open by rememberSaveable { mutableStateOf(false) }
+        Column {
+            Box(Modifier.size(side).testTag(CAMP)) {
+                cover()
+                CampReactions(hosting, open, { open = it }, Modifier.matchParentSize())
+            }
+            Box(Modifier.size(side, 220.dp)) { if (open) CampReactionPicker(hosting, Modifier.matchParentSize()) }
+        }
     }
 
     private fun queuePane() = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, compose.activity.getString(R.string.queue_title)))
