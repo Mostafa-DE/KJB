@@ -412,6 +412,45 @@ class InsightsViewTest {
     }
 
     @Test
+    fun `Your Camps is the approved mockup's card, built from Insights' own parts, and says each figure, friend, emoji and song to TalkBack (read from the source)`() {
+        val camp = File("src/main/java/app/lyrify/ui/InsightsYou.kt").readText().substringAfter("internal fun CampTogether(").substringBefore("\n}\n")
+        listOf(
+            // The head, and the hero as You and your friends' with the ember disc and its gold fire; under half a minute never "0 min".
+            "CardHead(stringResource(R.string.insights_camp_title), R.drawable.ic_local_fire_department, stringResource(R.string.insights_camp_line))",
+            "Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = HuddleGold, modifier = Modifier.size(32.dp))",
+            // The words follow the total, not the count up: a total over half a minute never reads "<1 min" on its way up.
+            "Counted(camp.togetherMs, display(44, 46, -0.03, weight = 700), colors.onSurface) { if (camp.togetherMs in 1 until ROUNDS_TO_NOTHING_MS) AnnotatedString(heardText(camp.togetherMs)) else bigTime(it, unit) }",
+            // The line under it counts Camps: with one friend by name, with more by how many, with nobody without.
+            "alone != null -> boldIn(pluralStringResource(R.plurals.insights_in_camps_with_friend, camps, formatCount(camps), alone), alone)",
+            "camp.withFriends > 1 -> AnnotatedString(pluralStringResource(R.plurals.insights_in_camps_with_friends, camps, formatCount(camps), formatCount(camp.withFriends)))",
+            "else -> AnnotatedString(pluralStringResource(R.plurals.insights_in_camps, camps, formatCount(camps)))",
+            // The Camps, a 0 kept, in their single forms too (SmallFigure merges its number and label).
+            "pluralStringResource(R.plurals.insights_camps_hosted, camp.hosted)",
+            "pluralStringResource(R.plurals.insights_camps_joined, camp.joined)",
+            // Friends as Top artists' rows, each bar in the friend's own colour; one friend alone with no rank or bar.
+            "FriendFace(top.item.name, friendColor(top.item.id), 40.dp, ring = if (top.item.past) FaceRing.IDLE else FaceRing.NONE",
+            "drawRoundRect(friendColor(top.item.id), size = Size(size.width * share * grown, size.height), cornerRadius = CornerRadius(4.dp.toPx()))",
+            "if (single) R.string.insights_listened_with else R.string.insights_most_time_with",
+            "nav.open(Page.HuddleThread(top.item.id))",
+            // Reactions: the counts, then still 24 dp emojis in 32 dp chips, each said by its picker name and count.
+            "SmallFigure(camp.sent.toLong(), stringResource(R.string.insights_you_sent), Modifier.weight(1f))",
+            "SmallFigure(camp.received.toLong(), stringResource(R.string.insights_got), Modifier.weight(1f))",
+            "if (camp.emojis.size > 1) R.string.insights_sent_most else R.string.insights_sent_one",
+            "ReactionEmoji(sent.word, taps = 0, size = 24.dp)",
+            "REACTION_WORDS.getOrNull(Messages.CAMP_REACTIONS.indexOf(sent.word))",
+            // Songs as Top songs' rows: rank, real cover, artist and time, plays with their short bar; words as a top row's.
+            "SongCover(played.inLibrary?.let { SongArt(it.path, it.ref.mediaStoreId) }, size = 44.dp, shape = RoundedCornerShape(10.dp))",
+            "Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(CountColumn).clearAndSetSemantics {})",
+            "val description = stringResource(R.string.stats_row, i + 1, title, playsNote(played.plays))\n",
+        ).forEach { assertTrue(it, camp.contains(it)) }
+        // As the mockup: "artist · time" under the title and the plays on the right, without the song's length, shown or said.
+        assertTrue(camp.contains("Text(listOfNotNull(played.song.artist?.takeIf { it.isNotBlank() }, heardText(played.heardMs)).joinToString(\" · \"), "))
+        listOf("SongLength(", "lengthWords(").forEach { assertFalse(it, camp.contains(it)) }
+        // Rows with words of their own clear what they show: a friend's rank, column and time, a song's rank, column and count.
+        assertEquals(6, Regex(Regex.escape("clearAndSetSemantics {}")).findAll(camp).count())
+    }
+
+    @Test
     fun `the recap card opens the month's page, which plays the story from its top and reuses Insights' cards (read from the source)`() {
         val ui = File("src/main/java/app/lyrify/ui")
         // The card and its rule stay (opened or closed, it goes for good); a tap opens the page, not the story.

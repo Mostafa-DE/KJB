@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -951,18 +952,18 @@ internal fun CampReactionPicker(view: CampView, open: Boolean, more: Boolean, on
  * once each time [taps], its cell's taps so far, goes up (from its start again if it still plays), then still again. The
  * pig face, which Noto does not animate, is its still Noto image bouncing (the owner's mockup). With animations removed,
  * should its animation not load, or for a reaction no phone offers any more ([Messages.CAMP_REACTIONS_RETIRED]), the plain
- * emoji, still. All keep their size at every font, like an icon, so none is
+ * emoji, still. All keep their [size] (32 dp, or 24 dp in an Insights chip) at every font, like an icon, so none is
  * cut by its cell. Decorative: its button or bubble says it.
  */
 @OptIn(ExperimentalCoilApi::class)
 @Composable
-internal fun ReactionEmoji(emoji: String, taps: Int? = null) {
+internal fun ReactionEmoji(emoji: String, taps: Int? = null, size: Dp = 32.dp) {
     val art = REACTION_ART.getOrNull(Messages.CAMP_REACTIONS.indexOf(emoji))
     var failed by remember(emoji) { mutableStateOf(false) }
     when {
         art == null || failed || LocalReducedMotion.current -> {
             // An emoji draws its own colours: the ink is the Camp card's, as on its ground.
-            with(LocalDensity.current) { Text(emoji, fontSize = 26.dp.toSp(), lineHeight = 32.dp.toSp(), color = BrandLilac) }
+            with(LocalDensity.current) { Text(emoji, fontSize = (size - 6.dp).toSp(), lineHeight = size.toSp(), color = BrandLilac) }
         }
         art == R.drawable.reaction_pig_face -> {
             // Two hops with a tilt about its chin, then a moment still: every 1.6 s in a bubble, once a tap in the picker.
@@ -1001,7 +1002,7 @@ internal fun ReactionEmoji(emoji: String, taps: Int? = null) {
             Image(
                 painterResource(art),
                 contentDescription = null,
-                modifier = Modifier.size(32.dp).graphicsLayer {
+                modifier = Modifier.size(size).graphicsLayer {
                     transformOrigin = TransformOrigin(0.5f, 0.9f)
                     translationY = lift.value.dp.toPx()
                     rotationZ = tilt.value
@@ -1027,7 +1028,7 @@ internal fun ReactionEmoji(emoji: String, taps: Int? = null) {
                         }
                     },
                     contentDescription = null,
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(size),
                     onError = { failed = true },
                 )
             }

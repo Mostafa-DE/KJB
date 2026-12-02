@@ -25,6 +25,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.Crossfade
+import android.os.Build
 import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
@@ -94,6 +95,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -112,6 +114,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -178,6 +181,7 @@ import coil3.compose.AsyncImage
 import coil3.imageLoader
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
@@ -642,9 +646,12 @@ private class OwnPlayer(override val now: OwnNow?, private val connection: Playe
 @Composable
 internal fun rememberClock(running: Boolean, everyMs: Long = 250): Long = rememberClockState(running, everyMs).value
 
-/** [rememberClock] as a state, for a reader that draws: read in a draw lambda, a tick redraws without recomposing. */
+/**
+ * [rememberClock] as a state, for a reader that draws or derives: read in a draw lambda, a tick redraws without
+ * recomposing; read in a derivedStateOf, only a change of what it derives recomposes.
+ */
 @Composable
-private fun rememberClockState(running: Boolean, everyMs: Long = 250): State<Long> = produceState(SystemClock.elapsedRealtime(), running) {
+internal fun rememberClockState(running: Boolean, everyMs: Long = 250): State<Long> = produceState(SystemClock.elapsedRealtime(), running) {
     value = SystemClock.elapsedRealtime()
     while (running) {
         delay(everyMs)
@@ -654,21 +661,28 @@ private fun rememberClockState(running: Boolean, everyMs: Long = 250): State<Lon
 
 // The player
 
-/** The player, over everything; it closes itself when nothing is loaded, once the queues are read. */
+/**
+ * The player, over everything; it closes itself when nothing is loaded, once the queues are read. The shell's [settings],
+ * already read: its first frame is the player, never a blank page while they are read again (u2fix).
+ */
 @Composable
-fun PlayerView() {
+fun PlayerView(settings: Settings) {
     val nav = LocalNavigator.current
     val context = LocalContext.current
     val connection = remember(context) { PlayerGraph.connection(context) }
     val store = remember(context) { Lyrify.settings(context) }
-    val settings = store.settings.collectAsStateWithLifecycle(initialValue = null).value
     val ui = connection.ui.collectAsStateWithLifecycle().value
     // On a cold start the queues are read after the player opens: it waits for them, and closes only if nothing loads.
     LaunchedEffect(connection) {
         connection.awaitNothingLoaded()
         nav.close(FullScreen.Player)
     }
-    if (ui == null || settings == null) {
+    // Opened over a field with the keyboard up (Search, as a Camp's join or a tap that plays opens it): the field lets
+    // go, so the keyboard goes down and never covers the controls or the queue's handle (u2fix).
+    val focus = LocalFocusManager.current
+    val headed = LocalLayerHeaded.current
+    LaunchedEffect(headed) { if (headed) focus.clearFocus(force = true) }
+    if (ui == null) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
         return
     }
@@ -677,6 +691,18 @@ fun PlayerView() {
     val resources = LocalResources.current
     val close = { nav.close(FullScreen.Player) }
     var lyricsRoute by remember { mutableStateOf<PlayerRoute?>(null) }
+    // The side songs show, turned at once by a tap: the settings keep it in the background, never holding the turn up on
+    // the disk. They bring it back in step only once no turn's write is still running and they hold the side last asked
+    // for here, or the last write failed: the older side of a quick turn and back never shows again (u2fix).
+    var lyricsSide by rememberSaveable { mutableStateOf(settings.playerUi.showLyrics) }
+    var asked by remember { mutableStateOf<Boolean?>(null) }
+    var writing by remember { mutableIntStateOf(0) }
+    LaunchedEffect(settings.playerUi.showLyrics, asked, writing) {
+        if (writing == 0 && (asked == null || asked == settings.playerUi.showLyrics)) {
+            asked = null
+            lyricsSide = settings.playerUi.showLyrics
+        }
+    }
     val extras = rememberPlayerExtras()
     // A book's part, however it plays: its cover only, never the lyrics (LyricsViews.kt songLyrics), nor Share lyrics. Not
     // known yet while the library is read (null): no lyrics read, the flip as for a song.
@@ -708,10 +734,14 @@ fun PlayerView() {
     val bookNow = rememberBookNow(ui)
     var chapterSheet by remember { mutableStateOf(false) }
 
-    // "Tap the cover for lyrics", once, when the player first opens on the cover.
+    // "Tap the cover for lyrics", once, when the player first opens on the cover: once it has finished growing out of the
+    // Now bar, so neither the write coming back nor the toast lands in the middle of the transform (u2fix).
+    val container = LocalContainer.current
     LaunchedEffect(Unit) {
+        if (container != null) snapshotFlow { container.visibility.transition.run { currentState == targetState } }.first { it }
         val first = store.settings.first().playerUi
-        if (flipHintOnOpen(first, book != false)) {
+        // Already turned to the lyrics by a tap while it grew: the write may not be back yet, and the hint is not needed.
+        if (!lyricsSide && flipHintOnOpen(first, book != false)) {
             store.update { it.copy(playerUi = it.playerUi.copy(flipHintShown = true)) }
             toasts.show(Toast(resources.getString(R.string.player_flip_hint), R.drawable.ic_lyrics))
         }
@@ -720,83 +750,92 @@ fun PlayerView() {
     Box(Modifier.fillMaxSize()) {
         PlayerFrame(onClose = close) {
             Backdrop(ui.item.song.path, ui.song?.ref?.mediaStoreId)
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    // The queue over it (QueuePanel): the player shrinks back a little as it comes up, and TalkBack stays in it.
-                    .graphicsLayer {
-                        if (reduced) return@graphicsLayer
-                        val scale = 1f - QUEUE_BEHIND_SHRINK * queue.share
-                        scaleX = scale
-                        scaleY = scale
-                        transformOrigin = TransformOrigin(0.5f, 0f)
-                    }
-                    .then(if (queue.shown) Modifier.clearAndSetSemantics { } else Modifier)
-                    .statusBarsPadding()
-                    .navigationBarsPadding(),
-            ) {
-                if (inCamp) CampHeader(campView, onClose = close, onSettings = { campSheet = CampSheet.Settings }, onMembers = { campSheet = CampSheet.Members }) else PlayerTopBar(ui, shownTitle(ui, settings.library), lyricsShare, tone = makesTone(book), cut = cutsSong(ui.song, book), onClose = close, onRoute = route, onCamp = if (startsCamp) ({ campSheet = CampSheet.Start() }) else null)
-                CampBars()
-                Column(Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 4.dp)) {
-                    // In a Camp, its reactions float up from the song's details over the cover (CampScreen.kt).
-                    Box(Modifier.weight(1f)) {
-                        FlipArea(
-                            ui = ui,
-                            // The tour's Synced lyrics step turns the cover to the lyrics while it points at them; the side kept
-                            // stays as the user left it.
-                            showLyrics = showsLyrics(settings.playerUi, bookPart, touring = LocalTour.current?.state?.stop == TourStop.LYRICS),
-                            flips = !bookPart,
-                            onFlip = { lyrics ->
-                                if (lyrics) StatsGraph.interactions(context).lyrics(ui.item.song.path)
-                                scope.launch { store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) } }
+            UnderQueue(queue) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        // The queue over it (QueuePanel): the player shrinks back a little as it comes up.
+                        .graphicsLayer {
+                            if (reduced) return@graphicsLayer
+                            val scale = 1f - QUEUE_BEHIND_SHRINK * queue.share
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = TransformOrigin(0.5f, 0f)
+                        }
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
+                ) {
+                    if (inCamp) CampHeader(campView, onClose = close, onSettings = { campSheet = CampSheet.Settings }, onMembers = { campSheet = CampSheet.Members }) else PlayerTopBar(ui, shownTitle(ui, settings.library), lyricsShare, tone = makesTone(book), cut = cutsSong(ui.song, book), onClose = close, onRoute = route, onCamp = if (startsCamp) ({ campSheet = CampSheet.Start() }) else null)
+                    CampBars()
+                    Column(Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 4.dp)) {
+                        // In a Camp, its reactions float up from the song's details over the cover (CampScreen.kt).
+                        Box(Modifier.weight(1f)) {
+                            FlipArea(
+                                ui = ui,
+                                // The tour's Synced lyrics step turns the cover to the lyrics while it points at them; the side kept
+                                // stays as the user left it.
+                                showLyrics = showsLyrics(settings.playerUi.copy(showLyrics = lyricsSide), bookPart, touring = LocalTour.current?.state?.stop == TourStop.LYRICS),
+                                flips = !bookPart,
+                                onFlip = { lyrics ->
+                                    if (lyrics) StatsGraph.interactions(context).lyrics(ui.item.song.path)
+                                    if (!bookPart) {
+                                        lyricsSide = lyrics
+                                        asked = lyrics
+                                    }
+                                    writing++
+                                    scope.launch {
+                                        val written = store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) }
+                                        if (--writing == 0 && !written) asked = null
+                                    }
+                                },
+                                onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) },
+                                onPlay = connection::play,
+                                // In a book the swipe goes by chapter, as the buttons under it do.
+                                book = bookNow,
+                                onNext = {
+                                    when {
+                                        steer != null -> steer(CampAction.NEXT, null)
+                                        bookNow != null -> chapterStep(connection, ui, bookNow, forward = true)
+                                        else -> connection.next()
+                                    }
+                                },
+                                onPrevious = {
+                                    when {
+                                        steer != null -> steer(CampAction.PREVIOUS, null)
+                                        bookNow != null -> chapterStep(connection, ui, bookNow, forward = false)
+                                        else -> connection.previous()
+                                    }
+                                },
+                                onRoute = route,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            if (inCamp) CampReactions(campView, reacting, { reacting = it }, Modifier.matchParentSize())
+                        }
+                        // In a Camp, its reaction picker opens over the song's details, under the cover and away from Lyrics and
+                        // the react button, and never reaches Play's row; each line under it is hidden while it is open (rp1).
+                        CampDetails(
+                            campView.takeIf { inCamp },
+                            reacting,
+                            details = {
+                                TitleAndLinks(ui, settings.library, bookNow) { chapterSheet = true }
+                                // A friend playing this song, or its artist, now (Huddle).
+                                ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
+                                // Not in a Camp (fx5). Left out it takes no room, as for a song that is no suggestion out of a Camp,
+                                // so the cover and everything under it sit where they do for such a song (fx10).
+                                if (!inCamp) SuggestedLine(ui, settings.suggestions.showReasons)
+                                PlayerChips(ui, extras)
+                                Spacer(Modifier.height(LINKS_GAP))
                             },
-                            onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) },
-                            onPlay = connection::play,
-                            // In a book the swipe goes by chapter, as the buttons under it do.
-                            book = bookNow,
-                            onNext = {
-                                when {
-                                    steer != null -> steer(CampAction.NEXT, null)
-                                    bookNow != null -> chapterStep(connection, ui, bookNow, forward = true)
-                                    else -> connection.next()
-                                }
+                            // The part's handles go with the bar their stems reach into.
+                            seek = {
+                                PartHandles(ui, extras)
+                                ProgressBar(ui, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
                             },
-                            onPrevious = {
-                                when {
-                                    steer != null -> steer(CampAction.PREVIOUS, null)
-                                    bookNow != null -> chapterStep(connection, ui, bookNow, forward = false)
-                                    else -> connection.previous()
-                                }
-                            },
-                            onRoute = route,
-                            modifier = Modifier.fillMaxSize(),
                         )
-                        if (inCamp) CampReactions(campView, reacting, { reacting = it }, Modifier.matchParentSize())
-                    }
-                    // In a Camp, its reaction picker opens over the song's details, under the cover and away from Lyrics and
-                    // the react button, and never reaches Play's row; each line under it is hidden while it is open (rp1).
-                    CampDetails(
-                        campView.takeIf { inCamp },
-                        reacting,
-                        details = {
-                            TitleAndLinks(ui, settings.library, bookNow) { chapterSheet = true }
-                            // A friend playing this song, or its artist, now (Huddle).
-                            ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
-                            // Not in a Camp (fx5). Left out it takes no room, as for a song that is no suggestion out of a Camp,
-                            // so the cover and everything under it sit where they do for such a song (fx10).
-                            if (!inCamp) SuggestedLine(ui, settings.suggestions.showReasons)
-                            PlayerChips(ui, extras)
-                            Spacer(Modifier.height(LINKS_GAP))
-                        },
-                        // The part's handles go with the bar their stems reach into.
-                        seek = {
-                            PartHandles(ui, extras)
-                            ProgressBar(ui, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
-                        },
-                    )
-                    QueueSwipe(ui, settings.library, queue) {
-                        MainRow(ui, settings, connection, bookNow, steer = steer)
-                        if (inCamp) CampRow(campView, ui, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onMore = { campMore = it }, onEnd = { campSheet = CampSheet.End }) else SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
+                        QueueSwipe(ui, settings.library, queue) {
+                            MainRow(ui, settings, connection, bookNow, steer = steer)
+                            if (inCamp) CampRow(campView, ui, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onMore = { campMore = it }, onEnd = { campSheet = CampSheet.End }) else SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
+                        }
                     }
                 }
             }
@@ -902,12 +941,25 @@ internal fun QueueSwipe(ui: PlayerUi, names: LibrarySettings, queue: QueueDrag, 
  * bottom gesture area ([systemBottomTop]) never moves it (items 120 and 121), and TalkBack goes to its handle in a pane
  * named Queue with a dismiss. [content] fills it under its handle.
  */
+/**
+ * The player under the queue ([content]), out of TalkBack's tree while the queue shows over it, so TalkBack stays in the
+ * queue. Read here, in a scope of its own: the queue starting and ending recomposes this, never the whole player (u2fix).
+ */
+@Composable
+private fun UnderQueue(queue: QueueDrag, content: @Composable () -> Unit) {
+    Box(if (queue.shown) Modifier.clearAndSetSemantics { } else Modifier) { content() }
+}
+
 @Composable
 internal fun QueuePanel(queue: QueueDrag, content: @Composable () -> Unit) {
     // Open, it shows whole from under the status bar: from there to the window's foot is the way it goes shut.
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top)).padding(top = QUEUE_GAP).onSizeChanged { queue.anchor(it.height.toFloat()) })
     if (!queue.shown) return
     BackHandler(onBack = queue::close)
+    // Its sheet comes the frame after it shows: the frame a drag starts in moves the panel alone, never held up building
+    // the whole list (u2fix).
+    var filled by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { filled = true }
     val chrome = LocalChromeColors.current
     val colors = MaterialTheme.colorScheme
     val pane = stringResource(R.string.queue_title)
@@ -965,7 +1017,7 @@ internal fun QueuePanel(queue: QueueDrag, content: @Composable () -> Unit) {
                 .size(36.dp, 4.dp)
                 .background(colors.onSurfaceVariant.copy(alpha = 0.4f), CircleShape),
         )
-        CompositionLocalProvider(LocalContentColor provides colors.onSurface, content = content)
+        if (filled) CompositionLocalProvider(LocalContentColor provides colors.onSurface, content = content)
     }
 }
 
@@ -1262,7 +1314,8 @@ internal class QueueDrag(private val scope: CoroutineScope) : DownDrag() {
  * or dark. It cross-fades from song to song (a song read ahead shows at once) and to a cover Covers & tags changed; it
  * is drawn from a small image (the blur hides it) kept apart from the cover's own sizes ([backdropRequest]), and only
  * once the player has finished growing out of the Now bar, so the transform never re-blurs on every frame. By the
- * library's [mediaStoreId] when it has one.
+ * library's [mediaStoreId] when it has one. Android 11 has no blur: there it is a soft gradient from the primary
+ * container, as Companion Now's ([CoverBackdrop]), never the small cover sharp at the screen's width (u2fix).
  */
 @Composable
 internal fun Backdrop(path: String, mediaStoreId: Long?) {
@@ -1275,8 +1328,8 @@ internal fun Backdrop(path: String, mediaStoreId: Long?) {
     // Keyed by the cover's version too: a cover Covers & tags changed cross-fades in, never the old glow from memory. A
     // song whose small cover is in memory (read ahead before a skip, PW3) shows at once, as the player's cover does.
     val art = backdropArt(path, mediaStoreId)
-    Crossfade(art, Modifier.fillMaxWidth().fillMaxHeight(BACKDROP_SHARE).graphicsLayer { alpha = shown }, animationSpec = if (context.imageLoader.memoryCache?.get(backdropCoverKey(art)) != null) snap() else tween(if (reduced) Motion.REDUCED_MS else Motion.OPEN_MS), label = "backdrop") { cover ->
-        val request = remember(cover, context) { backdropRequest(context, cover) }
+    val colors = MaterialTheme.colorScheme
+    Crossfade(art.takeIf { Build.VERSION.SDK_INT >= Build.VERSION_CODES.S }, Modifier.fillMaxWidth().fillMaxHeight(BACKDROP_SHARE).graphicsLayer { alpha = shown }, animationSpec = if (context.imageLoader.memoryCache?.get(backdropCoverKey(art)) != null) snap() else tween(if (reduced) Motion.REDUCED_MS else Motion.OPEN_MS), label = "backdrop") { cover ->
         Box(
             Modifier
                 .fillMaxSize()
@@ -1289,19 +1342,24 @@ internal fun Backdrop(path: String, mediaStoreId: Long?) {
                     drawRect(Brush.verticalGradient(0f to Color.Black, 0.4f to Color.Black, 0.7f to Color.Black.copy(alpha = 0.55f), 0.88f to Color.Black.copy(alpha = 0.15f), 1f to Color.Transparent), blendMode = BlendMode.DstIn)
                 },
         ) {
-            AsyncImage(
-                model = request,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = 1.5f
-                        scaleY = 1.5f
-                    }
-                    .blur(46.dp, BlurredEdgeTreatment.Unbounded)
-                    .alpha(0.7f),
-            )
+            if (cover != null) {
+                val request = remember(cover, context) { backdropRequest(context, cover) }
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = 1.5f
+                            scaleY = 1.5f
+                        }
+                        .blur(46.dp, BlurredEdgeTreatment.Unbounded)
+                        .alpha(0.7f),
+                )
+            } else {
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(colors.primaryContainer, colors.surface))))
+            }
         }
     }
 }
@@ -1492,18 +1550,19 @@ private fun FlipArea(
     val fade = remember { Animatable(if (showLyrics) 1f else 0f) }
     LaunchedEffect(showLyrics, reduced) { fade.animateTo(if (showLyrics) 1f else 0f, tween(if (reduced) FADE_MS else 0)) }
     val density = LocalDensity.current.density
+    // Which faces are composed changes only at the turn's middle (and as the fade starts and ends): the angle and the fade
+    // themselves are read where they are drawn, so the turn recomposes nothing on its other frames (u2fix).
+    val lyricsShown by remember(reduced) { derivedStateOf { if (reduced) fade.value > 0.5f else turn.value > 90f } }
+    val backComposed by remember(reduced) { derivedStateOf { lyricsShown || reduced && fade.value > 0f } }
     BoxWithConstraints(modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
         val side = minOf(maxWidth - 8.dp, maxHeight - 8.dp, COVER_MAX).coerceAtLeast(72.dp)
         val area = maxWidth
-        val lyricsShown = if (reduced) fade.value > 0.5f else turn.value > 90f
-        val frontAlpha = if (reduced) 1f - fade.value else 1f
-        val backAlpha = if (reduced) fade.value else 1f
         if (!lyricsShown || reduced) {
             Box(
                 Modifier.size(side).graphicsLayer {
                     rotationY = if (reduced) 0f else turn.value
                     cameraDistance = CAMERA * density
-                    alpha = frontAlpha
+                    alpha = if (reduced) 1f - fade.value else 1f
                 },
             ) {
                 CoverFace(ui, side, area, enabled = !lyricsShown, onFlip = if (flips) { { onFlip(true) } } else null, onNext, onPrevious, book, onFlipBack = { onFlip(false) })
@@ -1511,12 +1570,12 @@ private fun FlipArea(
                 ui.song?.takeIf { book == null }?.let { CoverFriends(it.title, it.artist, Modifier.align(Alignment.BottomStart).offset((-12).dp, 12.dp)) }
             }
         }
-        if (lyricsShown || (reduced && fade.value > 0f)) {
+        if (backComposed) {
             Box(
                 Modifier.fillMaxSize().tourTarget(TourStop.LYRICS).graphicsLayer {
                     rotationY = if (reduced) 0f else turn.value - 180f
                     cameraDistance = CAMERA * density
-                    alpha = backAlpha
+                    alpha = if (reduced) fade.value else 1f
                 },
             ) { LyricsPanel(ui, enabled = lyricsShown, onFlipBack = { onFlip(false) }, onSeek = onSeek, onPlay = onPlay, onRoute = onRoute) }
         }
@@ -1764,7 +1823,7 @@ internal fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit,
     val lyrics = rememberSongLyrics(path, LocalLyrics.current.ledger.entries, book)
     // Quote's card, above the lyrics' kinds: it stays open with its song when the next one's lyrics are another kind.
     val quote = remember { mutableStateOf<Quote?>(null) }
-    val now = rememberClock(ui.playing)
+    val clock = rememberClockState(ui.playing)
     Column(
         Modifier
             .fillMaxSize()
@@ -1788,7 +1847,7 @@ internal fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit,
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (val shown = lyrics) {
-                is PanelLyrics.Synced -> SyncedLyrics(shown.lines, ui.positionAt(now), enabled, PanelLine, PanelFrame, ui = ui, entry = entry, quote = quote) { line ->
+                is PanelLyrics.Synced -> SyncedLyrics(shown.lines, { ui.positionAt(clock.value) }, enabled, PanelLine, PanelFrame, ui = ui, entry = entry, quote = quote) { line ->
                     val tap = lineTap(line, ui.playing)
                     onSeek(tap.seekMs)
                     if (tap.play) onPlay()
