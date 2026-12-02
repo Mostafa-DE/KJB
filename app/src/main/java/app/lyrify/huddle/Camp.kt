@@ -5,9 +5,8 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.CampSettings
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -2511,38 +2511,48 @@ class Camp(
         // Reactions only to a member at level 3: a 4.2 phone gets the same state without them. Each member's is made once,
         // so one that got no answer goes again as it was, its timeline's anchor and all (rt1).
         val made = to.keys.associateWith { friend -> { id: String, at: Long -> state.copy(id = id, at = at, reactions = reactions.takeIf { (levels[friend] ?: 0) >= Messages.LYRICS_LEVEL }.orEmpty()) } }
-        val answers = coroutineScope { to.map { (friend, posting) -> async { friend to posting.withLock { link.post(friend, make = made.getValue(friend)) } } }.map { it.await() } }
-        lock.withLock {
-            joined = joined.filterNot { member -> answers.any { (friend, answer) -> friend == member.friendId && answer == null } }
-            // A state that got no answer may never have reached the server (one that did is kept there for the member till a
-            // newer one): it goes again [RESEND_MS] on while it is the newest. A newer one takes its place; the member's leave
-            // or the Camp's end ([stop]) stops it. Never one refused: it would be again.
-            if (_view.value.state?.seq == state.seq) answers.forEach { (friend, answer) ->
-                resends.remove(friend)?.cancel()
-                if (answer == PostAnswer.NO_ANSWER) resends[friend] = scope.launch {
-                    for (wait in RESEND_MS) {
-                        delay(wait)
-                        // From the check to the answer: a newer state, its seq already higher, goes after it, never before.
-                        val again = to.getValue(friend).withLock {
-                            val go = lock.withLock {
-                                _view.value.let { it.phase == CampPhase.HOSTING && it.state?.seq == state.seq } && joined.any { it.friendId == friend } &&
-                                    resendRoom.getOrPut(friend) { Tokens(RESENDS, RESEND_ROOM_MS) }.take(nowMs())
+        // Each member's post on its own (council round 3: one member's answer taking 15 s held every later state back for
+        // everyone): in its order ([posting]), the newest only, one a newer state replaced while it waited not at all. This
+        // returns once all are on their way; End's waits for its posts, the last the members get.
+        val posts = to.map { (friend, posting) ->
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                val answer = posting.withLock {
+                    if (lock.withLock { _view.value.state?.seq } != state.seq) return@launch
+                    link.post(friend, make = made.getValue(friend))
+                }
+                lock.withLock {
+                    if (answer == null) joined = joined.filterNot { it.friendId == friend }
+                    // A state that got no answer may never have reached the server (one that did is kept there for the member
+                    // till a newer one): it goes again [RESEND_MS] on while it is the newest. A newer one takes its place; the
+                    // member's leave or the Camp's end ([stop]) stops it. Never one refused: it would be again.
+                    if (_view.value.state?.seq != state.seq) return@launch
+                    resends.remove(friend)?.cancel()
+                    if (answer == PostAnswer.NO_ANSWER) resends[friend] = scope.launch {
+                        for (wait in RESEND_MS) {
+                            delay(wait)
+                            // From the check to the answer: a newer state, its seq already higher, goes after it, never before.
+                            val again = posting.withLock {
+                                val go = lock.withLock {
+                                    _view.value.let { it.phase == CampPhase.HOSTING && it.state?.seq == state.seq } && joined.any { it.friendId == friend } &&
+                                        resendRoom.getOrPut(friend) { Tokens(RESENDS, RESEND_ROOM_MS) }.take(nowMs())
+                                }
+                                if (!go) return@launch
+                                link.post(friend, make = made.getValue(friend))
                             }
-                            if (!go) return@launch
-                            link.post(friend, make = made.getValue(friend))
-                        }
-                        when (again) {
-                            null -> {
-                                lock.withLock { joined = joined.filterNot { it.friendId == friend } }
-                                return@launch
+                            when (again) {
+                                null -> {
+                                    lock.withLock { joined = joined.filterNot { it.friendId == friend } }
+                                    return@launch
+                                }
+                                PostAnswer.NO_ANSWER -> Unit
+                                else -> return@launch
                             }
-                            PostAnswer.NO_ANSWER -> Unit
-                            else -> return@launch
                         }
                     }
                 }
             }
         }
+        if (ended) posts.joinAll()
         out.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, state.campId, CampSignalType.END) } }
     }
 

@@ -1226,8 +1226,9 @@ class CampTest {
         /** How far the server's clock answers are off the server's clock the Camp runs on (another server's, one stepped). */
         var skewMs = 0L
 
-        /** How long a post takes to go. */
+        /** How long a post takes to go, and how much longer one to each friend (by id) takes (an answer that hangs). */
         var slowMs = 0L
+        val slowTo = HashMap<String, Long>()
 
         /** How long a post takes once made: written to the network, a cancel no longer takes it back (rt1). */
         var sentMs = 0L
@@ -1245,7 +1246,7 @@ class CampTest {
         override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? {
             if (me().friends.none { it.id == friendId }) return null
             if (!online) return PostAnswer.NO_ANSWER
-            delay(slowMs)
+            delay(slowMs + (slowTo[friendId] ?: 0))
             val message = make("m${ids++}", 0)
             withContext(NonCancellable) { delay(sentMs) }
             if (message is Message.CampState && (failStates[friendId] ?: 0) > 0) {
@@ -4154,6 +4155,37 @@ class CampTest {
         assertEquals(told + 1, net.heres("kit").size)
         assertEquals(1_000L + 240, net.heres("kit").last().leadMs)
         assertEquals("the next move waits for it", 1_000L + 240 + Camp.COALESCE_MS, host.camp.serverNow()!!.let { tap -> host.camp.startOf(2)!! - tap - Camp.COALESCE_MS })
+    }
+
+    @Test
+    fun `a member whose posts hang holds no one else back, the host's next changes reach the others at once, and that member the newest after (fx1, council round 3)`() = runTest {
+        // Council round 3: the host's state waited for every member's post, so one member's answer taking 15 s (a socket's
+        // time out) held every later change back for everyone.
+        val net = camped()
+        val host = net["wren"]
+        host.link.slowTo["f-auk"] = 15_000
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")))
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 10)
+        runCurrent()
+        assertEquals("h-bell", net["kit"].view.state!!.hash)
+        host.player.now = CampNow(ferry, "h-ferry", 0, playing = true, emptyList())
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 10)
+        runCurrent()
+        assertEquals("the second change too", "h-ferry", net["kit"].view.state!!.hash)
+        host.player.now = CampNow(lantern, "h-lantern", 0, playing = true, emptyList())
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 10)
+        runCurrent()
+        assertEquals("h-lantern", net["kit"].view.state!!.hash)
+        // Auk's first post comes back 15 s on; then only the newest goes to it, in order, none in between.
+        val before = net.states("auk").size
+        advanceTimeBy(31_000)
+        runCurrent()
+        assertEquals("h-lantern", net["auk"].view.state!!.hash)
+        assertEquals(listOf("h-bell", "h-lantern"), net.states("auk").drop(before).take(2).map { it.hash })
+        assertTrue(net.states("auk").map { it.seq }.zipWithNext().all { (a, b) -> a < b })
     }
 
     @Test
