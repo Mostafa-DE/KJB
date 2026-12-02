@@ -126,6 +126,7 @@ import coil3.gif.repeatCount
 import coil3.gif.AnimatedImageDecoder
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import android.content.Context
 import kotlin.math.sin
 
@@ -900,8 +901,9 @@ internal fun CampReactionPicker(view: CampView, open: Boolean, more: Boolean, on
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 row.forEach { emoji ->
                     val label = stringResource(REACTION_WORDS[Messages.CAMP_REACTIONS.indexOf(emoji)])
-                    // Its taps so far: each plays its emoji once.
-                    var taps by remember { mutableIntStateOf(0) }
+                    // Its taps so far: each plays its emoji once. The emoji's own, not its place's: rows read again after a
+                    // picker restored open would hand them to another.
+                    var taps by remember(emoji) { mutableIntStateOf(0) }
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -1009,7 +1011,7 @@ internal fun ReactionEmoji(emoji: String, taps: Int? = null) {
         else -> {
             val context = LocalContext.current
             // The last of [taps] whose play came to its end, the one before stopped as a newer took its place included.
-            var played by remember { mutableIntStateOf(0) }
+            var played by remember(emoji) { mutableIntStateOf(0) }
             val playing = taps == null || taps > played
             // Coil's default asks again only when the art or its size changes, never for a play or the still frame.
             CompositionLocalProvider(LocalAsyncImageModelEqualityDelegate provides AsyncImageModelEqualityDelegate.AllProperties) {
@@ -1018,7 +1020,8 @@ internal fun ReactionEmoji(emoji: String, taps: Int? = null) {
                         when {
                             taps == null -> reactionArtRequest(context, art)
                             // Until each is drawn the one before stays: the still frame into the play, which starts on it, and back.
-                            playing -> reactionArtRequest(context, art).newBuilder().repeatCount(0).onAnimationEnd { played = maxOf(played, taps) }.useExistingImageAsPlaceholder(true).build()
+                            // A cut, not the loader's fade, which would blend the still frame into the play's first ones.
+                            playing -> reactionArtRequest(context, art).newBuilder().repeatCount(0).onAnimationEnd { played = maxOf(played, taps) }.useExistingImageAsPlaceholder(true).crossfade(false).build()
                             // Not animated, the app's loader draws a WebP's first frame.
                             else -> ImageRequest.Builder(context).data(art).useExistingImageAsPlaceholder(true).build()
                         }
