@@ -176,17 +176,8 @@ class TimelineCheckTest {
         var fates = truths + (by to expected.copy(target = if (expected.move) record.target else expected.target))
         // A move takes the one slot: the move held there is replaced (18.3).
         if (moved && expected.move) fates = fates.mapValues { (key, other) -> if (key != by && other.epoch == host && other.outcome == Outcome.HELD) other.copy(outcome = Outcome.REPLACED) else other }
-        // A REMOVE of the held target moves that hold on to the song after it, as a failed read would (13.1).
-        val slot = fates.entries.firstOrNull { it.value.epoch == host && it.value.outcome == Outcome.HELD && it.key != by }
-        if (truth.kind == Kind.REMOVE && slot != null && slot.value.target?.entryId == truth.x) {
-            val next = timeline.rebased(now).let { now -> now.entries.dropWhile { it.id != truth.x }.drop(1).firstOrNull { !it.gone } }
-            val outcome = when {
-                next == null -> Outcome.LAST
-                next.hash == null -> Outcome.HELD
-                else -> Outcome.APPLIED
-            }
-            fates = fates + (slot.key to slot.value.copy(outcome = outcome, target = next?.let { Start(it.id, tl.held?.place?.n ?: tl.pending?.n ?: 0) }))
-        }
+        // A REMOVE of the song a move waits on moves that move on to the song after it, as a failed read would (13.1).
+        if (truth.kind == Kind.REMOVE && expected.outcome != Outcome.GONE) fates = retargeted(fates, timeline.rebased(now), tl, truth.x, Outcome.LAST)
         return copy(timeline = tl, truths = fates, folds = folds + 1)
     }
 
@@ -211,7 +202,7 @@ class TimelineCheckTest {
         // Chained on a tap the host has no answer for (lost, or folded by a host before a hand-over), or one dropped (18.2).
         if (truth.a != null && (chained?.outcome == null || chained.epoch != host || chained.outcome.dropped)) return truth.copy(outcome = Outcome.CHAIN)
         val (base, baseMs) = when {
-            chained == null -> truth.face?.let { it.start to it.positionMs } ?: (null to 0L)
+            chained == null -> truth.face?.let { it.start to if (truth.kind == Kind.SEEK) truth.x else it.positionMs } ?: (null to 0L)
             chained.outcome == Outcome.HELD || chained.outcome == Outcome.APPLIED || chained.outcome == Outcome.DUPLICATE -> if (chained.target != null) chained.target to chained.targetMs else chained.base to chained.baseMs
             else -> chained.base to chained.baseMs
         }
@@ -231,7 +222,7 @@ class TimelineCheckTest {
         if (winner != null) return truth.copy(outcome = Outcome.DUPLICATE, base = base, baseMs = baseMs, target = winner.target, targetMs = winner.targetMs)
         if (chained == null && stale) return no(Outcome.STALE)
         val to = solo(tl.entries.filterNot { it.gone }, truth.kind, entry, baseMs) ?: return no(Outcome.LAST)
-        if (to.id == named?.entryId && named?.from == base) return no(Outcome.ALREADY_THERE)
+        if (to.id == named?.entryId && named.from == base) return no(Outcome.ALREADY_THERE)
         return truth.copy(outcome = if (to.hash == null) Outcome.HELD else Outcome.APPLIED, base = base, baseMs = baseMs, target = Start(to.id, 0), move = true)
     }
 
@@ -242,19 +233,38 @@ class TimelineCheckTest {
         return if (kind == Kind.NEXT) entries.getOrNull(at + if (ended) 2 else 1) else if (ended || positionMs > 3_000) entry else entries.getOrNull(at - 1) ?: entry
     }
 
-    /** The host's [command] that is no tap: a held move's fate follows it (18.3). */
+    /** The host's [command] that is no tap: a held move's fate follows it (18.3, 18.9). */
     private fun World.changed(command: Command): World {
         val before = timeline.rebased(now)
         val tl = timeline.apply(command, now, LEAD)
+        if (command is Command.Unreadable) return copy(timeline = tl, truths = retargeted(truths, before, tl, command.id, Outcome.READ_FAILED))
         val slot = truths.entries.firstOrNull { it.value.epoch == host && it.value.outcome == Outcome.HELD } ?: return copy(timeline = tl)
-        val target = slot.value.target?.entryId
         val outcome = when {
             command == Command.PauseAll && before.mode == Timeline.Mode.PLAYING && slot.value.kind != Kind.REMOVE -> Outcome.PAUSE_ALL
-            command is Command.Hashed && command.id == target -> Outcome.APPLIED
-            command is Command.Unreadable && command.id == target -> Outcome.READ_FAILED
+            command is Command.Hashed && command.id == slot.value.target?.entryId -> Outcome.APPLIED
             else -> return copy(timeline = tl)
         }
         return copy(timeline = tl, truths = truths + (slot.key to slot.value.copy(outcome = outcome)))
+    }
+
+    /**
+     * The move waiting on [id] in [before] (held, or a stamped start to another song) once [id] is removed or cannot be read
+     * (13.1, 18.9): on to the song after it from 0, held if that one is not read yet, its duplicates following it; with none
+     * after it the move ends, [why].
+     */
+    private fun World.retargeted(fates: Map<Tapped, Truth>, before: Timeline, tl: Timeline, id: Long, why: Outcome): Map<Tapped, Truth> {
+        val waiting = listOfNotNull(before.held?.place?.start, before.pending?.start).firstOrNull { it.entryId == id && it != before.current?.start } ?: return fates
+        val next = before.entries.dropWhile { it.id != id }.drop(1).firstOrNull { !it.gone }
+        val to = next?.let { song -> listOfNotNull(tl.held?.place, tl.pending, tl.current).firstOrNull { it.entryId == song.id }?.start }
+        if (next != null && to == null) broken("P2", "the move to ${title(id)} did not go on to ${title(next.id)} when ${title(id)} left")
+        return fates.mapValues { (_, truth) ->
+            when {
+                truth.epoch != host || truth.target != waiting -> truth
+                truth.move && (truth.outcome == Outcome.HELD || truth.outcome == Outcome.APPLIED) -> truth.copy(outcome = next?.let { if (it.hash == null) Outcome.HELD else Outcome.APPLIED } ?: why, target = to ?: waiting)
+                truth.outcome == Outcome.DUPLICATE -> truth.copy(target = to ?: waiting)
+                else -> truth
+            }
+        }
     }
 
     /** The host sends: every move folded and out of the slot is shown from this seq on. */
