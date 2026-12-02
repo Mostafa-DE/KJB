@@ -1159,8 +1159,17 @@ class Huddle(
                 var profile: Pair<Long, Message.Profile>? = null
                 for (one in box) {
                     val message = key?.let { HuddleCrypto.decode(one.data)?.let { data -> HuddleCrypto.open(key, data, friend.inBox.encodeToByteArray()) } }?.let(Messages::decode)
-                    // A now as of when the server got it: as old as the server says, whatever either phone's clock says.
-                    if (message == null) closed += one.seq else read += friend.id to ((message as? Message.Now)?.copy(at = one.at) ?: message)
+                    // A now as of when the server got it: as old as the server says, whatever either phone's clock says. A play
+                    // no later than that, so one read again (the live link hands it until it is kept) is dated the same.
+                    if (message == null) {
+                        closed += one.seq
+                    } else {
+                        read += friend.id to when (message) {
+                            is Message.Now -> message.copy(at = one.at)
+                            is Message.Play -> message.copy(at = minOf(message.at, one.at))
+                            else -> message
+                        }
+                    }
                     if (message !is Message.Play && message !is Message.Now && message !is Message.CampState && message !is Message.CampReact) acks = true
                     if (message is Message.Profile && message.id !in seen[friend.id].orEmpty()) profile = one.seq to message
                     // Their last word: what came after it is never read, so a past friend's history takes nothing new.

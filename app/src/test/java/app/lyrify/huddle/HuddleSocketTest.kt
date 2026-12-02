@@ -67,8 +67,8 @@ class HuddleSocketTest {
         histories.forEach(JdbcHuddleLog::close)
     }
 
-    private fun socket(times: SocketTimes = this.times, url: String = server.url("/ws").toString().replaceFirst("http", "ws")): HuddleSocket =
-        HuddleSocket(url, "KJB/test", scope, log = { logged += it }, clock = { now }, ticks = { ticks.addAndGet(1_000_000) }, jitter = { 1.0 }, times = times)
+    private fun socket(times: SocketTimes = this.times, url: String = server.url("/ws").toString().replaceFirst("http", "ws"), clock: () -> Long = { now }): HuddleSocket =
+        HuddleSocket(url, "KJB/test", scope, log = { logged += it }, clock = clock, ticks = { ticks.addAndGet(1_000_000) }, jitter = { 1.0 }, times = times)
 
     /** huddle-server's side of one socket: the frames the phone sent, in order, and what it says back. */
     private class Peer : WebSocketListener() {
@@ -573,7 +573,7 @@ class HuddleSocketTest {
         // Council c2 (Grok): KJB gone, the socket stays a minute and takes friends' news, and a sync then read by HTTP only.
         val http = FakeServer()
         val peer = peer()
-        val (wren, wrenState) = huddle(http, "Wren", socket())
+        val (wren, wrenState) = huddle(http, "Wren", socket(clock = System::currentTimeMillis))
         val (juniper, _) = huddle(http, "Juniper", null)
         val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
         assertTrue(wren.sync())
@@ -600,7 +600,7 @@ class HuddleSocketTest {
         // Council c2 (Grok): the socket counted it handed, and read the box again from the server, which let it go.
         val http = FakeServer()
         val peer = peer()
-        val socket = socket()
+        val socket = socket(clock = System::currentTimeMillis)
         val (wren, wrenState) = huddle(http, "Wren", socket)
         val history = histories.last()
         val (juniper, _) = huddle(http, "Juniper", null)
@@ -618,6 +618,33 @@ class HuddleSocketTest {
         history.failing = true
         assertFalse(wren.sync())
         history.failing = false
+        assertTrue(wren.sync())
+        assertEquals(listOf(lantern), wren.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
+    }
+
+    @Test
+    fun `a play from a clock ahead handed again after huddle json could not be written is kept once`() = runBlocking {
+        // Grok review (c2fix): dated by this read's time, the play handed again went in the history a second time.
+        val http = FakeServer()
+        val peer = peer()
+        val socket = socket(clock = System::currentTimeMillis)
+        val (wren, wrenState) = huddle(http, "Wren", socket)
+        val (juniper, _) = huddle(http, "Juniper", null)
+        val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
+        assertTrue(wren.sync())
+        val juniperOnWren = wrenState.now.friends.single()
+        socket.open()
+        val first = scope.async { socket.inbox(listOf(juniperOnWren.inBox), emptyMap(), 200) }
+        peer.next()
+        peer.say(ready)
+        peer.say("""{"t":"synced"}""")
+        first.await()
+        peer.say(sealed(juniperOnWren.inBox, 7, joined.friend, Message.Play("p1", System.currentTimeMillis() + 3_600_000, lantern)))
+        delay(200)
+        wrenState.writable = false
+        assertFalse(wren.sync())
+        wrenState.writable = true
+        delay(20)
         assertTrue(wren.sync())
         assertEquals(listOf(lantern), wren.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
     }
