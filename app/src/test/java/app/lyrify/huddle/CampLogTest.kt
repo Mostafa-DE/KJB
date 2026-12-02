@@ -283,6 +283,35 @@ class CampLogTest {
         assertEquals(listOf(CampVisit(CAMP, T0, hosted = false, endedAt = null, lastSeen = T0 + 720_000, togetherMs = 120_000, friends = mapOf(kit.id to 120_000L))), watched.log.campsSince(0)?.visits)
     }
 
+    @Test
+    fun `a song still playing after stepping out, the host away or a rejoin is kept once, a song played again after another kept again`() = runTest {
+        val watched = watched()
+        watched.views.value = hosting()
+        runCurrent()
+        after(10_000)
+        watched.views.value = hosting(away = StepOut.PAUSED)
+        after(10_000)
+        watched.views.value = hosting()
+        after(10_000)
+        watched.views.value = listening(phase = CampPhase.STEPPED_OUT)
+        after(10_000)
+        watched.views.value = listening()
+        after(10_000)
+        watched.views.value = listening(phase = CampPhase.LEFT)
+        after(10_000)
+        watched.views.value = listening()
+        after(10_000)
+        watched.views.value = hosting(song = bell, hash = "h-bell")
+        after(10_000)
+        watched.views.value = hosting()
+        runCurrent()
+
+        assertEquals(
+            listOf(KeptCampSong(CAMP, T0, "h-lantern", lantern), KeptCampSong(CAMP, T0 + 70_000, "h-bell", bell), KeptCampSong(CAMP, T0 + 80_000, "h-lantern", lantern)),
+            watched.log.campsSince(0)?.songs,
+        )
+    }
+
     private companion object {
         const val CAMP: String = "c-1"
         const val T0: Long = 1_800_000_000_000L

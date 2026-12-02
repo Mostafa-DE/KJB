@@ -142,13 +142,15 @@ internal fun campSeenOf(view: CampView, huddle: HuddleState): CampSeen? {
  * Keeps the Camp log ([log]) of the Camp this phone is in, from its [views] (Camp.view) and [reactions] (Camp.reactions:
  * this phone's own and those it hears), with you and your friends ([huddle]) to tell who is who. Each change of what the
  * log takes ([campSeenOf]) is a look, and while in a Camp one every [LOOK_MS]: the time since the last look goes to the
- * Camp and each friend in it then, a Camp left ends at the look that finds it gone, a new song is kept once. A reaction is
- * kept with the song playing as it came. First, a Camp a crash or a kill left going ends at its last look. Writes go one
+ * Camp and each friend in it then, a Camp left ends at the look that finds it gone, and a song is kept as it starts: once,
+ * never again for stepping out, the host away or a rejoin while it plays on. A reaction is kept with the song playing as
+ * it came. First, a Camp a crash or a kill left going ends at its last look. Writes go one
  * at a time, in order, off the flows ([InteractionLog]'s way), so a reaction never waits on plays.db.
  */
 fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow<HuddleState>, log: CampLog, scope: CoroutineScope, clock: () -> Long = System::currentTimeMillis) {
     val work = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     var seen: CampSeen? = null
+    var kept: KeptCampSong? = null
     var lookedAt = 0L
     var startedAt = 0L
     scope.launch {
@@ -181,7 +183,9 @@ fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow
                         if (!same) startedAt = now
                         val with = last?.together?.takeIf { same }.orEmpty()
                         log.keepCamp(CampVisit(next.campId, startedAt, next.hosts, null, now, if (with.isEmpty()) 0 else ms, with.associateWith { ms }))
-                        if (next.hash != null && next.song != null && (!same || next.hash != last?.hash)) log.keepCampSong(KeptCampSong(next.campId, now, next.hash, next.song))
+                        if (next.hash != null && next.song != null && (next.campId != kept?.campId || next.hash != kept?.hash)) {
+                            kept = KeptCampSong(next.campId, now, next.hash, next.song).also { log.keepCampSong(it) }
+                        }
                     }
                     seen = next
                     lookedAt = now

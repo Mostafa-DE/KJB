@@ -938,11 +938,11 @@ class InsightsPageTest {
     private fun visit(id: String, at: Long, hosted: Boolean, togetherMs: Long = 0, friends: Map<String, Long> = emptyMap()) =
         CampVisit(id, at, hosted, endedAt = at + togetherMs, lastSeen = at + togetherMs, togetherMs = togetherMs, friends = friends)
 
-    /** [count] reactions of [emoji] from [at], sent by you, else by the friend [from]. */
-    private fun reactions(emoji: String, count: Int, at: Long, from: String? = null) =
-        List(count) { KeptReaction("r-$emoji-$at-$it", "c1", at + it, emoji, sent = from == null, friend = from, hash = null) }
+    /** [count] reactions of [emoji] in the Camp [camp] from [at], sent by you, else by the friend [from]. */
+    private fun reactions(emoji: String, count: Int, at: Long, from: String? = null, camp: String = "c1") =
+        List(count) { KeptReaction("r-$emoji-$at-$it", camp, at + it, emoji, sent = from == null, friend = from, hash = null) }
 
-    private fun inCamp(song: Song, at: Long) = KeptCampSong("c1", at, "h-${song.title}", CardSong(song.title, song.artist, song.album, song.durationMs))
+    private fun inCamp(song: Song, at: Long, camp: String = "c1") = KeptCampSong(camp, at, "h-${song.title}", CardSong(song.title, song.artist, song.album, song.durationMs))
 
     private val nightSwim = CardSong("Night Swim", "Made-up Stranger", null, 200_000)
 
@@ -957,11 +957,14 @@ class InsightsPageTest {
             // Alone the whole time.
             visit("c4", nov(20), hosted = true),
         ),
-        reactions = reactions("\uD83D\uDD25", 3, oct(20)) + reactions("\uD83D\uDD25", 3, nov(3)) + reactions("\u2764\uFE0F", 3, nov(4)) + reactions("\uD83E\uDD18", 2, nov(5)) +
-            reactions("\uD83D\uDC4F", 1, nov(6)) + reactions("\uD83D\uDE2E", 1, nov(7)) + reactions("\uD83D\uDE02", 1, nov(8)) +
+        // October's Camp went on past midnight into November: all of it counts in October, the month it started.
+        reactions = reactions("\uD83D\uDD25", 3, oct(20), camp = "c0") + reactions("\uD83D\uDD25", 4, nov(1, "00:30"), camp = "c0") + reactions("\uD83D\uDD25", 3, nov(3)) + reactions("\u2764\uFE0F", 3, nov(4)) + reactions("\uD83E\uDD18", 2, nov(5)) +
+            // A reaction no phone offers any more never wins a tie over the picker's.
+            reactions("\uD83D\uDC4F", 1, nov(6)) + reactions("\uD83C\uDFB6", 1, nov(6, "13:00")) + reactions("\uD83D\uDE2E", 1, nov(7)) + reactions("\uD83D\uDE02", 1, nov(8)) +
             reactions("\uD83D\uDE02", 2, nov(9), from = "f-kit") + reactions("\u2764\uFE0F", 1, nov(9, "13:00"), from = null).map { it.copy(sent = false) },
-        songs = listOf(inCamp(harbour, oct(20)), inCamp(harbour, oct(20, "13:00"))) + List(3) { inCamp(harbour, nov(3) + it * MINUTE) } +
-            List(2) { inCamp(copper, nov(10) + it * MINUTE) } + List(2) { KeptCampSong("c2", nov(10, "14:00") + it, "h-night", nightSwim) } + inCamp(north, nov(12)),
+        songs = listOf(inCamp(harbour, oct(20), "c0"), inCamp(harbour, oct(20, "13:00"), "c0")) + List(3) { inCamp(north, nov(1, "00:30") + it * MINUTE, "c0") } +
+            List(3) { inCamp(harbour, nov(3) + it * MINUTE) } + List(2) { inCamp(copper, nov(10) + it * MINUTE, "c2") } +
+            List(2) { KeptCampSong("c2", nov(10, "14:00") + it, "h-night", nightSwim) } + inCamp(north, nov(12), "c3"),
     )
 
     @Test
@@ -979,7 +982,7 @@ class InsightsPageTest {
             listOf(WordCount("\u2764\uFE0F", 3), WordCount("\uD83D\uDD25", 3), WordCount("\uD83E\uDD18", 2), WordCount("\uD83D\uDE02", 1), WordCount("\uD83D\uDE2E", 1)),
             card.emojis,
         )
-        assertEquals(11 to 3, card.sent to card.received)
+        assertEquals(12 to 3, card.sent to card.received)
         // A song not in the library is named as the Camp told it, without a cover.
         assertEquals(listOf(CampPlayed(inCamp(harbour, 0).song, 3, harbour), CampPlayed(inCamp(copper, 0).song, 2, copper), CampPlayed(nightSwim, 2, null)), card.songs)
     }

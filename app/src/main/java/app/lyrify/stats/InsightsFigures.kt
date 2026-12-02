@@ -315,9 +315,10 @@ internal class PageWork(
     }
 
     /**
-     * Camp (KJB 4.4, ci1), from one Camp started in the period: the Camps hosted and joined, the time a friend was in them
-     * with you, the [CAMP_FRIENDS_SHOWN] friends you camped with most by that time (past friends too; one no longer listed
-     * left out), the reactions you sent with the [CAMP_EMOJIS_SHOWN] emojis sent most (ties in the picker's order), those
+     * Camp (KJB 4.4, ci1), from the Camps started in the period, each counted whole in the period it started (its time,
+     * reactions and songs after the period's end too): the Camps hosted and joined, the time a friend was in them with you, the [CAMP_FRIENDS_SHOWN] friends you camped with most by that time (past friends too; one no longer listed
+     * left out), the reactions you sent with the [CAMP_EMOJIS_SHOWN] emojis sent most (ties in the picker's order, one no
+     * phone offers any more after them), those
      * you got, and the [CAMP_SONGS_SHOWN] songs Camps played most (by title and artist), each with the library's copy as
      * Suggestions find a friend's song ([friendSong]); one left out of Insights is never named.
      */
@@ -325,10 +326,11 @@ internal class PageWork(
         val visits = sources.camps.visits.filter { period.bounds == null || it.startedAt in period.bounds }
         if (visits.isEmpty()) return null
         val names = sources.friends.associateBy { it.id }
-        val reactions = sources.camps.reactions.filter { period.bounds == null || it.at in period.bounds }
+        val started = visits.mapTo(HashSet()) { it.campId }
+        val reactions = sources.camps.reactions.filter { it.campId in started }
         val sent = reactions.filter { it.sent }
         val byName = library.songs.filter { !it.isPodcast }.groupBy { nameKey(it.title, it.artist) }
-        val played = sources.camps.songs.filter { period.bounds == null || it.at in period.bounds }
+        val played = sources.camps.songs.filter { it.campId in started }
             .map { kept -> CampPlayed(kept.song, 1, friendSong(byName, kept.song.title, kept.song.artist, kept.song.durationMs.takeIf { it > 0 })) }
         return CampCard(
             hosted = visits.count { it.hosted },
@@ -340,7 +342,7 @@ internal class PageWork(
                 .take(CAMP_FRIENDS_SHOWN),
             sent = sent.size,
             emojis = sent.groupingBy { it.emoji }.eachCount().map { (emoji, times) -> WordCount(emoji, times) }
-                .sortedWith(compareByDescending<WordCount> { it.times }.thenBy { Messages.CAMP_REACTIONS.indexOf(it.word) })
+                .sortedWith(compareByDescending<WordCount> { it.times }.thenBy { Messages.CAMP_REACTIONS.indexOf(it.word).takeIf { at -> at >= 0 } ?: Int.MAX_VALUE })
                 .take(CAMP_EMOJIS_SHOWN),
             received = reactions.size - sent.size,
             songs = leftIn(played, data.leftOut, library) { it.inLibrary?.ref }.groupBy { nameKey(it.song.title, it.song.artist) }.values

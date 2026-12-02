@@ -340,8 +340,8 @@ data class InSync(val friend: String, val name: String, val song: Song, val time
 data class SentKept(val friend: String, val name: String, val song: Song, val plays: Int)
 
 /**
- * Camp (KJB 4.4, ci1; the Camp log, on this phone): the Camps you [hosted] and [joined] that started in the period, the
- * time a friend was in them with you ([togetherMs]), the [friends] you camped with most (each row's plays the Camps
+ * Camp (KJB 4.4, ci1; the Camp log, on this phone): the Camps you [hosted] and [joined] that started in the period, each
+ * counted whole there, the time a friend was in them with you ([togetherMs]), the [friends] you camped with most (each row's plays the Camps
  * together, its time the time together), the reactions you [sent] and the [emojis] you sent most, the reactions you
  * [received], and the [songs] Camps played most with you in them.
  */
