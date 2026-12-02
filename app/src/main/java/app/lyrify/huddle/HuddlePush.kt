@@ -164,7 +164,8 @@ class HuddlePush(
     /**
      * Without an address ([HuddleState.push] null: none yet, or a friend who went knew it) Firebase's goes and a new one is
      * made, once Firebase runs; then, with friends, the address Firebase has now is told ([Huddle.setPush], nothing when
-     * it is the one told). False when the old address could not be deleted, or, with friends, Firebase gave none.
+     * it is the one told). False when the old address could not be deleted, or, with friends, Firebase gave none or it could
+     * not be written.
      */
     private suspend fun address(): Boolean = addressing.withLock {
         val state = huddle.state.first()
@@ -177,8 +178,7 @@ class HuddlePush(
             log("huddle push: no wake-up address (no_answer), tried again later")
             return@withLock false
         }
-        huddle.setPush(token)
-        true
+        huddle.setPush(token).also { kept -> if (!kept) log("huddle push: wake-up address not kept (not_written), tried again later") }
     }
 
     override suspend fun received(friend: Friend, message: Message) {

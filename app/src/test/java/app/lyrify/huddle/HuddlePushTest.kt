@@ -310,6 +310,23 @@ class HuddlePushTest {
     }
 
     @Test
+    fun `an address huddle json could not keep is asked again, so friends learn it without KJB being opened`() = runTest {
+        // Grok review (c2fix): a setPush that could not be written counted as done, and the keeper stopped.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        friends(wren, juniper)
+        wren.state.writable = false
+        backgroundScope.launch { wren.push.keepAddress() }
+        runCurrent()
+        assertNull(wren.state.now.push)
+        wren.state.writable = true
+        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        assertEquals("a new one, the old one deleted as none was kept", address(2), wren.state.now.push)
+        juniper.huddle.sync()
+        assertEquals(address(2), juniper.state.now.friends.single().push)
+    }
+
+    @Test
     fun `a new address from Firebase is kept and told on Huddle's own scope, never on Firebase's thread`() = runTest {
         // Council c2 (both reviewers): onNewToken waited on the server, holding the thread that also delivers wake-ups.
         val wren = phone("Wren")
