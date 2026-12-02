@@ -772,8 +772,11 @@ class JournalRecovery(
      */
     private fun settleThrough(intent: WriteIntent, expected: FileState, open: OpenSong, atOpen: FileId, id: Long, start: Boolean): Settled {
         if (open.holds(expected)) {
-            // The write finished; its History record may not have been saved.
-            if (intent.record != null && !undo.save(intent.record, intent.mediaStoreId)) return if (start) historyNotSaved(intent) else Settled.WAITING
+            // The write finished; its History record may not have been saved. Its edit and snapshot are saved under the
+            // song's row now: a rescan that gave the song a new MediaStore id keeps its Undo. An Undo's mark stays on the
+            // id its entry names.
+            val record = intent.record?.let { it.copy(edit = it.edit?.copy(mediaStoreId = id), snapshot = it.snapshot?.copy(mediaStoreId = id)) }
+            if (record != null && !undo.save(record, intent.mediaStoreId)) return if (start) historyNotSaved(intent) else Settled.WAITING
             return released(intent, expected, id, Settled.AS_IT_WAS)
         }
         // Written and verified, then changed by someone else: old bytes are never written over it.

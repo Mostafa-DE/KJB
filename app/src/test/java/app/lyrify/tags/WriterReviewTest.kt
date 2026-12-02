@@ -188,6 +188,39 @@ class WriterReviewTest {
     }
 
     @Test
+    fun `a write whose rescan gave the song a new MediaStore id keeps its Undo, settled at the next start or the next edit`() {
+        val song = rig.song("Paper Lantern", 41, fields)
+        val original = rig.bytes(song)
+        rig.songs.scanned = { rig.songs.ids[song.path] = 77; 77 }
+        assertEquals(SongOutcome.UNDO_NOT_SAVED, write(song))
+        rig.songs.scanned = { rig.songs.ids[it] }
+        rig.restart()
+        runBlocking { rig.recovery().recover() }
+
+        // Its record and its snapshot are under the song's row now: the Undo writes the song back as it was.
+        val entry = rig.undo.memory().entries.single()
+        assertEquals(listOf(77L), entry.songs.map { it.mediaStoreId })
+        assertEquals(listOf(77L), rig.undo.memory().snapshots.map { it.mediaStoreId })
+        val undone = runBlocking { rig.writer.undo(entry.id) } as BatchResult.Done
+        assertEquals(listOf(SongOutcome.WRITTEN), undone.songs.map { it.outcome })
+        assertArrayEquals(original, rig.bytes(song))
+
+        // In the same process: the song's next edit settles the first write under its new row, and its Undo takes the
+        // first edit's field back.
+        val second = rig.song("Tin Roof", 42, fields)
+        rig.songs.scanned = { rig.songs.ids[second.path] = 88; 88 }
+        assertEquals(SongOutcome.UNDO_NOT_SAVED, write(second))
+        rig.songs.scanned = { rig.songs.ids[it] }
+        rig.now += 60_000
+        assertEquals(SongOutcome.WRITTEN, write(SongTarget(second.path, 88), TagEdit(fields = mapOf("ALBUM" to listOf("Harbour Glass")))))
+        val first = rig.undo.memory().entries.filter { entry -> entry.songs.any { it.path == second.path } }.minBy { it.id }
+        assertEquals(listOf(88L), first.songs.map { it.mediaStoreId })
+        assertEquals(listOf(SongOutcome.WRITTEN), (runBlocking { rig.writer.undo(first.id) } as BatchResult.Done).songs.map { it.outcome })
+        assertEquals(listOf("paper lantern"), rig.fields(second)["TITLE"])
+        assertEquals(listOf("Harbour Glass"), rig.fields(second)["ALBUM"])
+    }
+
+    @Test
     fun `another file at the song's path is never written over - its intent is set aside`() {
         val song = rig.song("Paper Lantern", 41, fields)
         rig.songs.plans += WritePlan.KillAfter(3_000)
