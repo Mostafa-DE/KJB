@@ -38,7 +38,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -139,6 +138,12 @@ class HuddlePush(
             awaitCancellation()
         }.also { it.invokeOnCompletion { fronts.decrementAndGet() } }
     }
+
+    /**
+     * Firebase's new address for this phone ([HuddlePushService.onNewToken]): kept and told to every friend on this part's
+     * scope, so Firebase's thread, which also brings the wake-ups, never waits on the server (council c2).
+     */
+    fun newToken(token: String): Job = scope.launch { huddle.setPush(token) }
 
     /**
      * Keeps this phone's wake-up address made and told as Huddle's friends and address change; runs until cancelled. An
@@ -473,8 +478,8 @@ class HuddlePushService : FirebaseMessagingService() {
     // Deprecated by Firebase with the token itself; KJB keeps registration tokens (FirebaseTokens).
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onNewToken(token: String) {
-        // Firebase's worker thread, which may block.
-        runBlocking { HuddleGraph.huddle(applicationContext).setPush(token) }
+        // Firebase's worker thread, which also brings the wake-ups: the address is kept and told on Huddle's own scope.
+        HuddleGraph.push(applicationContext).newToken(token)
     }
 
     override fun onMessageReceived(message: RemoteMessage) {

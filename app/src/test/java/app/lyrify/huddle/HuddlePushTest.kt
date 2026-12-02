@@ -290,6 +290,22 @@ class HuddlePushTest {
     }
 
     @Test
+    fun `a new address from Firebase is kept and told on Huddle's own scope, never on Firebase's thread`() = runTest {
+        // Council c2 (both reviewers): onNewToken waited on the server, holding the thread that also delivers wake-ups.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        friends(wren, juniper)
+        wren.push.newToken(address(7))
+        runCurrent()
+        assertEquals(address(7), wren.state.now.push)
+        juniper.huddle.sync()
+        assertEquals(address(7), juniper.state.now.friends.single().push)
+        val service = java.io.File("src/main/java/app/lyrify/huddle/HuddlePush.kt").readText().substringAfter("override fun onNewToken(token: String) {").substringBefore("\n    }\n")
+        assertFalse(service, service.contains("runBlocking"))
+        assertTrue(service, service.contains("HuddleGraph.push(applicationContext).newToken(token)"))
+    }
+
+    @Test
     fun `a friend asking for a song's file again shows on the songs channel while KJB is not in front`() = runTest {
         val wren = phone("Wren")
         val juniper = phone("Juniper")
