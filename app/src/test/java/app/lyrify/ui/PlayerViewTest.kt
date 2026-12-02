@@ -3,6 +3,7 @@ package app.lyrify.ui
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -14,11 +15,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -165,6 +170,27 @@ class PlayerViewTest {
         assertEquals("slow and long", 2, opened)
     }
 
+    @Test
+    fun thePlayerOpenedOverAFieldWithTheKeyboardUpLetsTheFieldGoSoTheKeyboardGoesDown() {
+        // The council (u2): a Camp's join (or a tap that plays and opens) while Search's field held the keyboard left the
+        // keyboard over the player's controls and its queue's handle.
+        load()
+        var open by mutableStateOf(false)
+        compose.setContent {
+            Shell {
+                Box(Modifier.fillMaxSize()) {
+                    var words by remember { mutableStateOf("") }
+                    BasicTextField(words, { words = it }, Modifier.testTag(FIELD))
+                    if (open) PlayerView(Settings())
+                }
+            }
+        }
+        compose.onNodeWithTag(FIELD).performClick().assertIsFocused()
+        open = true
+        compose.waitForIdle()
+        compose.onNodeWithTag(FIELD).assertIsNotFocused()
+    }
+
     private fun SemanticsNodeInteraction.isNotDisplayedYet() = runCatching { assertExists() }.isFailure
 
     /**
@@ -215,6 +241,7 @@ class PlayerViewTest {
     private companion object {
         const val TITLE = "Amber Lantern.mp3"
         const val NEXT = "Birch Harbour.mp3"
+        const val FIELD = "field"
         // The turn ([Motion.FLIP_MS]) and a frame or two after it.
         const val FLIP_SETTLED_MS = 1_000L
     }

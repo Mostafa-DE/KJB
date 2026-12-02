@@ -113,6 +113,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -675,6 +676,11 @@ fun PlayerView(settings: Settings) {
         connection.awaitNothingLoaded()
         nav.close(FullScreen.Player)
     }
+    // Opened over a field with the keyboard up (Search, as a Camp's join or a tap that plays opens it): the field lets
+    // go, so the keyboard goes down and never covers the controls or the queue's handle (u2fix).
+    val focus = LocalFocusManager.current
+    val headed = LocalLayerHeaded.current
+    LaunchedEffect(headed) { if (headed) focus.clearFocus(force = true) }
     if (ui == null) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
         return
