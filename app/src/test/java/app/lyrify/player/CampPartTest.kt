@@ -1444,6 +1444,27 @@ class CampPartTest {
     }
 
     @Test
+    fun `the host's move into a song already buffered is no load and never moves its time to be ready, a cold one does (council round 6, Grok P2)`() = runTest {
+        // Grok round 6 (P2): a warm Next, ready in tens of ms, was taken at once as the host's time to be ready.
+        val loop = Loop(this)
+        val host = loop.hosting()
+        loop.slots.forEach { it.warmNextMs = 20 }
+        val warm = loop.clock() + 1_500
+        loop.startOf = { Loop.SERVER + warm }
+        loop.engine.seek(loop.engine.index + 1, 0)
+        loop.follow(host, 3_000)
+        assertEquals(1, loop.song)
+        assertEquals("a warm Next, no load", 600L, loop.follower.leadMs(CampSeek.PREPARE))
+        loop.slots.forEach { it.bufferMs = 300 }
+        val cold = loop.clock() + 1_500
+        loop.startOf = { Loop.SERVER + cold }
+        loop.engine.seek(3, 0)
+        loop.follow(host, 3_000)
+        assertEquals(3, loop.song)
+        assertTrue("a cold load is timed: ${loop.follower.leadMs(CampSeek.PREPARE)}", loop.follower.leadMs(CampSeek.PREPARE) in 300L..340L)
+    }
+
+    @Test
     fun `a host let go late at the live place times its start from its sound, never the seek made with it (council round 5, Grok P3)`() = runTest {
         // Grok round 5 (P3): the turn that lets a late hold go seeks to the live place too; the start's time to its sound
         // was looked for from there, the seek's own move of the place taken as its first sound.

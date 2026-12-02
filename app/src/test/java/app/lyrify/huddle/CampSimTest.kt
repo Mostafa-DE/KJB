@@ -169,6 +169,13 @@ class CampSimTest {
                     field = value
                     slots.forEach { it.bufferMs = value }
                 }
+
+            /** The song after the one playing already buffered from now on ([FakeSlot.warmNextMs]): a Next to it is ready this soon. */
+            var warmNextMs: Long? = null
+                set(value) {
+                    field = value
+                    slots.forEach { it.warmNextMs = value }
+                }
             private val friends = lines.keys.filter { it != name }.map { friendOf(it) }
             private val me = HuddleState(name = name, self = "s-$name", friends = friends)
             private var posts = 0
@@ -284,7 +291,7 @@ class CampSimTest {
             private fun tuneOf(uid: Long): Tune = core.book.value.queues.flatMap { it.items }.first { it.uid == uid }.song.let { ref -> tunes.first { it.ref == ref } }
 
             private val engine = CrossfadeEngine(
-                newSlot = { FakeSlot(slots.size, { now }, { uid -> tuneOf(uid).card.durationMs }, bufferMs = loadMs, seekMs = SEEK_MS, resumeMs = resumeMs).also { slots += it } },
+                newSlot = { FakeSlot(slots.size, { now }, { uid -> tuneOf(uid).card.durationMs }, bufferMs = loadMs, seekMs = SEEK_MS, resumeMs = resumeMs).also { it.warmNextMs = warmNextMs; slots += it } },
                 itemOf = { item -> MediaItem.Builder().setMediaId("${item.uid}").build() },
                 rules = object : FadeRules {
                     override fun mayFade(from: Long, to: Long): Boolean = false
@@ -1430,14 +1437,15 @@ class CampSimTest {
     fun `a host whose third load is slower than its first two is held till it is loaded and comes in at the live place, never pulling its members back (council round 6, Fable F1)`() = runTest(timeout = 60.seconds) {
         // Council round 6 (Fable F1): the host's move, made its learnt time to be ready before its time to play, was let go
         // then while it still loaded, and sounded late from its start; its next state pulled every member back to it.
-        val sim = camp(listOf(lanternTune, bellTune, ferryTune, tinTune), startMs = 30_000, loads = LOADS + ("wren" to 60L))
+        // Its quick loads slower than a seek's lead (120 ms untimed), so each one is timed as a load (Grok round 6).
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune, tinTune), startMs = 30_000, loads = LOADS + ("wren" to 150L))
         val wren = sim["wren"]
         sim.run(3_000)
         repeat(2) {
             wren.userNext()
             sim.run(8_000)
         }
-        wren.loadMs = 300
+        wren.loadMs = 400
         val tap = sim.now
         wren.userNext()
         sim.run(10_000)
@@ -1454,7 +1462,7 @@ class CampSimTest {
         sim.run(3_000)
         wren.userNext()
         sim.run(8_000)
-        wren.loadMs = 60
+        wren.loadMs = 150
         repeat(3) {
             if (it < 2) wren.userNext() else wren.userPick(0)
             sim.run(8_000)
@@ -1465,6 +1473,23 @@ class CampSimTest {
         sim.run(10_000)
         sim.story(tap - 500, tap + 3_000, "a host whose quick loads lowered its time to be ready makes a cold load")
         sim.assertHostLoadsLate("h-bell", tap)
+    }
+
+    @Test
+    fun `a host whose Next went into a song already buffered still starts its next cold tap on every phone together (council round 6, Grok P2)`() = runTest(timeout = 60.seconds) {
+        // Grok round 6 (P2): the warm Next was ready in tens of ms and taken at once as the host's time to be ready, so its
+        // next cold load was made that late before its start and the host sounded it after its members.
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune, tinTune), startMs = 30_000, loads = SLOW_HOST)
+        val wren = sim["wren"]
+        wren.warmNextMs = 20
+        sim.run(3_000)
+        wren.userNext()
+        sim.run(8_000)
+        val tap = sim.now
+        wren.userPick(3)
+        sim.run(10_000)
+        sim.story(tap - 500, tap + 3_000, "a host's cold tap after a warm Next")
+        sim.assertTogether("h-tin", tap)
     }
 
     /**
@@ -1617,7 +1642,7 @@ class CampSimTest {
      * its queue's first song, of [hash], starts it on every phone in the Camp together, within [IN_STEP_MS], in step on; a
      * member whose state came late on a lossy line ([lateFor]) at the live place.
      */
-    private fun Sim.assertSecondStart(hash: String) {
+    private fun Sim.assertSecondStart(hash: String): Map<String, Heard?> {
         run(5_000)
         val tap = now
         this["wren"].userPick(0)
@@ -1634,6 +1659,7 @@ class CampSimTest {
         for (name in names - "wren") {
             assertTrue("$name in step: ${offMs(this[name], this["wren"], tap + 2_000, tap + 6_000)} ms", offMs(this[name], this["wren"], tap + 2_000, tap + 6_000) <= IN_STEP_MS)
         }
+        return firsts(hash, tap)
     }
 
     /**
@@ -1662,7 +1688,11 @@ class CampSimTest {
         sim.run(10_000)
         sim.assertTogether("h-bell", tap, first = true)
         assertTrue("scheduled, never at once: ${sim.firsts("h-bell", tap)}", sim.firsts("h-bell", tap).getValue("wren")!!.atMs - tap >= 500)
-        sim.assertSecondStart("h-lantern")
+        val second = sim.assertSecondStart("h-lantern")
+        // Its START lead its first start's own time, at once (decision 31): its second start with its members', never ~56 ms
+        // before them.
+        val host = second.getValue("wren")!!.atMs
+        assertTrue("the host's second start with its members: $second", listOf("kit", "auk").all { abs(second.getValue(it)!!.atMs - host) <= SECOND_START_MS })
     }
     @Test
     fun `a host back to its music after a podcast starts it on every phone together (council round 4, item 1 regression)`() = runTest(timeout = 60.seconds) {
@@ -2022,6 +2052,9 @@ class CampSimTest {
          * much early. Its second start, timed, is within [IN_STEP_MS] ([assertSecondStart]). Resume for everyone's precedent.
          */
         const val HOST_FIRST_START_MS: Long = IN_STEP_MS + 120
+
+        /** The host's second start off each member's, its START lead timed by its first (decision 31): the clock's error, two ticks. */
+        const val SECOND_START_MS: Long = 30
 
         /** How far a host back from its own Pause onto another song lands off the Camp today: its put-on lead is untimed. */
         const val UNTIMED_PUT_ON_MS: Long = 120

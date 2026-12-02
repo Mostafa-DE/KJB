@@ -42,7 +42,8 @@ class LoadError : PlaybackException("unreadable", null, ERROR_CODE_IO_FILE_NOT_F
 /**
  * One ExoPlayer as the crossfade engine drives it, on virtual time: the songs it holds by uid, each [lengthOf] long as
  * decoded, [tagOf] long as the library says, and ending at [endOf] (a file shorter than it says); a load or a jump to
- * another song buffers for [bufferMs] first, a seek inside the song for [seekMs]; playing moves the position at its speed,
+ * another song buffers for [bufferMs] first (the song after the one playing for [warmNextMs] when set: read ahead, a warm
+ * seek), a seek inside the song for [seekMs]; playing moves the position at its speed,
  * once its audio started [resumeMs] after it began to play (an AudioTrack starting: silent, the place standing),
  * and the end of a song goes on as ExoPlayer does (the next song, Repeat one's lap, the end of the queue, or a pause at
  * the end when asked). It tells its listeners as GaplessEngine does, through Media3's ListenerSet: a change made while a
@@ -63,6 +64,9 @@ class FakeSlot(
     private val resumeMs: Long = 0,
 ) : FadeSlot {
     val calls = mutableListOf<String>()
+
+    /** The song after the one playing is already buffered (Media3 reads ahead into it): a jump to it is ready this soon. */
+    var warmNextMs: Long? = null
     private val listeners = mutableListOf<EngineListener>()
     var released: Boolean = false
         private set
@@ -290,13 +294,14 @@ class FakeSlot(
         if (index !in loaded.indices) return@changing
         val from = this.positionMs
         val other = index != this.index
+        val warm = warmNextMs?.takeIf { index == this.index + 1 && playbackState != Player.STATE_IDLE && playbackState != Player.STATE_ENDED }
         atItemEnd = false
         stalledUntil = Long.MIN_VALUE
         this.index = index
         anchor(positionMs)
         if (other || playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
             error = null
-            buffer()
+            buffer(warm ?: bufferMs)
         } else if (seekMs > 0) {
             buffer(seekMs)
         }
