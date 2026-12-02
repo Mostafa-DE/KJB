@@ -2275,8 +2275,19 @@ class Camp(
         v.ownQueue && v.away == null
     }
 
-    /** No song on the Camp's timeline now: its last song ended (the host's own queue's too, cs1 item 12), or none plays. */
-    private fun ranOut(): Boolean = _view.value.state?.let { state -> serverNow()?.let { campPlace(state, it) == null } } == true
+    /**
+     * No song on the Camp's timeline now: its last song ended (the host's own queue's too, cs1 item 12), or none plays. Songs
+     * added then start it again as Resume for everyone does (fx4, fx2-F2): playing, its start stamped a [startLead] ahead,
+     * which this host's own player holds for ([app.lyrify.player.campResume]) while its members put the song on, so every
+     * phone starts it at one time.
+     */
+    private suspend fun ranOut(): Boolean = lock.withLock {
+        val state = _view.value.state ?: return@withLock false
+        val serverNow = serverNow() ?: return@withLock false
+        (campPlace(state, serverNow) == null).also { ended ->
+            if (ended && state.playing) _view.update { it.copy(state = state.copy(serverMs = serverNow, startMs = serverNow + COALESCE_MS + startLead())) }
+        }
+    }
 
     /**
      * A handed-over host changes its timeline: [change] of it moved on to now, sent within [COALESCE_MS]. A move (another
@@ -2717,7 +2728,11 @@ class Camp(
                         knockUntil.values.removeAll { now >= it }
                         _view.update { it.copy(knocks = it.knocks.filter { knock -> knock.friendId in knockUntil }) }
                     }
-                    beat = now - lastSent >= HEARTBEAT_MS
+                    // The host's own player's start passed with its last state still naming it: the next goes now, from where that
+                    // player plays, so its members follow its sound, not the start's estimate of it (its start's lead), till a
+                    // heartbeat 15 s on (fx4, fx2-F2).
+                    val started = v.ownQueue && v.away == null && starting?.startMs?.let { at -> serverNow()?.let { it >= at } } == true
+                    beat = now - lastSent >= HEARTBEAT_MS || started
                     // A handed-over host's player, following its timeline, is held paused for everyone without a Pause of its own.
                     val still = player == null || playerPaused || pausedAll && v.away == null
                     emptySince = if (joined.isEmpty() && still) emptySince ?: boot else null

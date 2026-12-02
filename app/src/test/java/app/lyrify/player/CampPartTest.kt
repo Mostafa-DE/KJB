@@ -1088,6 +1088,54 @@ class CampPartTest {
     }
 
     @Test
+    fun `a song added once the host's queue ran out waits silent at its start for the Camp's start, then plays from there (fx4, fx2-F2)`() = runTest {
+        addedOnceRanOut(resumeFirst = false)
+    }
+
+    @Test
+    fun `a song added once the host's queue ran out is held for the Camp's start though the hold came before the player moved to it (fx4, Grok review)`() = runTest {
+        // In the service the queue's change reaches the engine after CampPart.playNext's campResume (Grok review): the hold
+        // is first taken on the parked song, then the gate takes the move to the added song.
+        addedOnceRanOut(resumeFirst = true)
+    }
+
+    /**
+     * The host's queue parked at its end, a song added as CampPart.playNext plays it: the jump to the song (queue index 2) and
+     * campResume on the Camp's timeline that ran out, stamped with its start ([resumeFirst]: campResume before the jump
+     * reaches the engine), then Play; heard first at the start, from its start.
+     */
+    private fun TestScope.addedOnceRanOut(resumeFirst: Boolean) {
+        val loop = Loop(this)
+        loop.hosting()
+        // The queue played out: parked, paused by KJB.
+        loop.engine.setPlayWhenReady(false)
+        runCurrent()
+        val tap = loop.clock()
+        val start = tap + 1_000
+        // The timeline ran out, stamped with its start again by the add (Camp.add).
+        val ranOut = loop.host(loop.state(atMs = tap).copy(song = null, hash = null, next = emptyList(), startMs = Loop.SERVER + start))
+        loop.gate(ranOut)
+        loop.startOf = { Loop.SERVER + start }
+        var number = 10L
+        if (resumeFirst) campResume(loop.engine, loop.turns, ranOut) { ++number }
+        loop.core.switch { book -> book.current?.let { book.jump(it.id, 2, loop.clock()) } }
+        if (!resumeFirst) campResume(loop.engine, loop.turns, ranOut) { ++number }
+        loop.engine.setPlayWhenReady(true)
+        assertEquals("the move waits for the added song", loop.core.book.value.current!!.items[2].uid, loop.turns.hostMove?.uid)
+        assertTrue("held for the start", loop.engine.campHolding)
+        loop.heard.clear()
+        // Its next state names the song from its start then.
+        loop.follow(loop.host(loop.state(song = 2, positionMs = 0, atMs = tap, seq = 2).copy(startMs = Loop.SERVER + start)), 2_500)
+        val first = loop.heard.firstOrNull()
+        assertNotNull("heard", first)
+        assertEquals("the added song", 2, first!!.second)
+        assertTrue("first heard at the Camp's start: ${first.first} vs $start", first.first in start - 150..start + 100)
+        assertEquals(2, loop.song)
+        assertTrue("from its start: ${loop.positionMs} vs ${loop.clock() - start}", abs(loop.positionMs - (loop.clock() - start)) <= 150)
+        assertFalse(loop.engine.campHolding)
+    }
+
+    @Test
     fun `the phone stays awake while a start holds its player, and may sleep once it plays (fx3 item 7)`() = runTest {
         // Council round 3 (Opus P3-4): held, the player is paused and lets its wake lock go, so with the screen off the
         // phone could sleep through the start.

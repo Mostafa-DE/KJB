@@ -995,12 +995,14 @@ class CampPart : ServicePart, CampPlayer {
     override fun playNext(songs: List<SongRef>, play: Boolean) {
         scope?.launch {
             PlayerGraph.connection(service).playNext(songs)
-            // The Camp's timeline ran out (cs1 item 12): the first of them that is music plays now in this queue, unless the
-            // player plays something; never as a book's part, which would leave the queue.
+            // The Camp's timeline ran out (cs1 item 12): the first of them that is music plays in this queue, unless the
+            // player plays something; never as a book's part, which would leave the queue. At the Camp's start, held till
+            // then, as Resume for everyone (fx4, fx2-F2).
             if (!play || service.playbackEngine.playWhenReady) return@launch
             val lib = ready() ?: return@launch
             val first = songs.firstOrNull { song -> lib.song(song.path)?.let(::music) == true } ?: return@launch
             core.switch { book -> book.current?.let { queue -> queue.items.indexOfFirst { it.song.path == first.path }.takeIf { it >= 0 }?.let { book.jump(queue.id, it, core.now()) } } }
+            turns?.let { campResume(service.playbackEngine, it, HuddleGraph.camp(service).view.value) { ++moveCount } }
             session.player.play()
         }
     }
