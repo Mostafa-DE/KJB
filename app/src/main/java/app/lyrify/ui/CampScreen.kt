@@ -778,7 +778,7 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
                     // Rows of seven cells, 44 by 48 dp (the owner's mockup), in the same columns: the first row's six and More,
                     // the other twelve six to a row under them, More's place left empty. Narrower only on a cover too narrow
                     // for seven, so each row always fits: 36 dp on the narrowest, still wider than the 32 dp emoji.
-                    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp).background(HuddleCardGround.copy(alpha = 0.9f), RoundedCornerShape(28.dp)).padding(vertical = 2.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp).testTag(CAMP_PICKER_TAG).background(HuddleCardGround.copy(alpha = 0.9f), RoundedCornerShape(28.dp)).padding(vertical = 2.dp)) {
                         (if (more) rows else rows.take(1)).forEachIndexed { n, row ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                                 row.forEach { emoji ->
@@ -865,6 +865,9 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
         }
     }
 }
+
+@Composable
+internal fun CampReactionPicker(view: CampView, modifier: Modifier) = Unit
 
 /**
  * A reaction's [emoji] as Google's Noto Animated Emoji plays it (4.4, rx2; [REACTION_ART]), looping while it shows; the
@@ -1175,6 +1178,9 @@ const val CAMP_FACES_TAG: String = "camp faces"
 
 /** A reaction's tag as it floats, for the tests (CampPlayerLayoutTest); TalkBack passes over it. */
 const val CAMP_REACTION_TAG: String = "camp reaction"
+
+/** The reaction picker's tag, for the tests (CampPlayerLayoutTest). */
+const val CAMP_PICKER_TAG: String = "camp reaction picker"
 
 /** A reaction rises and fades in [REACTION_MS], swaying [REACTION_SWAY] each way; with animations removed it shows [REACTION_STILL_MS]. */
 private const val REACTION_MS = 2_300

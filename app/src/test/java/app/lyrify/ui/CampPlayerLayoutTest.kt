@@ -66,6 +66,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.unit.dp
 import app.lyrify.Lyrify
 import app.lyrify.R
@@ -1021,6 +1024,101 @@ class CampPlayerLayoutTest {
         }
         val still = compose.onNodeWithTag(CAMP).getBoundsInRoot()
         assertTrue("${still.right - still.left} by ${still.bottom - still.top}", still.right - still.left <= 40.dp && still.bottom - still.top <= 40.dp)
+    }
+
+    @Test
+    fun thePickerOpensUnderTheCoverAwayFromLyricsTheReactButtonAndPlaysRowAt360() = pickerUnderTheCover()
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun thePickerOpensUnderTheCoverAwayFromLyricsTheReactButtonAndPlaysRowAt320() = pickerUnderTheCover()
+
+    /**
+     * rp1 (4.4; the owner on 4.3: the open row sat on the cover right above Lyrics and the X, so a tap for a reaction could
+     * hit Lyrics). In the real player of a Camp hosted here, the picker, its first row alone and all three rows, opens under
+     * the cover: its top at least 16 dp below the cover, Lyrics and the react button, over none of them, centred under the
+     * cover, every emoji whole inside it, and its foot at least 8 dp above Previous, Play and Next. The react button stays
+     * where it is. At font 1 and 2.
+     */
+    private fun pickerUnderTheCover() {
+        player()
+        camp(hosting)
+        val activity = compose.activity
+        val density = compose.density
+        fun bounds(words: String) = compose.onNodeWithContentDescription(words).getBoundsInRoot()
+        fun overlaps(a: DpRect, b: DpRect) = a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+        for (scale in listOf(1f, 2f)) {
+            fontScale = scale
+            compose.waitForIdle()
+            val react = bounds(activity.getString(R.string.camp_react))
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
+            for (more in listOf(false, true)) {
+                if (more) compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_more)).performClick()
+                compose.waitForIdle()
+                val picker = compose.onNodeWithTag(CAMP_PICKER_TAG).getBoundsInRoot()
+                val at = "at font $scale with ${if (more) "three rows" else "one row"}, the picker at $picker"
+                val close = bounds(activity.getString(R.string.camp_react_close))
+                assertEquals("$at: the react button stays where it was", react, close)
+                val cover = bounds(activity.getString(R.string.player_cover, TITLE))
+                val above = listOf("the cover" to cover, "Lyrics" to bounds(activity.getString(R.string.player_show_lyrics)), "the react button" to close)
+                above.forEach { (name, part) ->
+                    assertTrue("$at, $name at $part", picker.top >= part.bottom + 16.dp - 0.5.dp)
+                    assertFalse("$at, over $name at $part", overlaps(picker, part))
+                }
+                listOf(R.string.player_previous, R.string.player_play, R.string.player_next).map { bounds(activity.getString(it)) }.forEach { button ->
+                    assertTrue("$at, the transport row's $button", picker.bottom <= button.top - 8.dp + 0.5.dp)
+                    assertFalse("$at, over $button", overlaps(picker, button))
+                }
+                assertEquals("$at: centred under the cover at $cover", ((cover.left + cover.right) / 2).value, ((picker.left + picker.right) / 2).value, 1f)
+                // Each emoji and More or Fewer: whole inside the picker, 48 dp high, so no row is cut where there is little room.
+                val cells = (REACTION_WORDS + R.string.camp_react_more + R.string.camp_react_fewer).flatMap { compose.onAllNodesWithContentDescription(activity.getString(it)).fetchSemanticsNodes() }
+                    .map { node -> with(density) { node.boundsInRoot.let { DpRect(it.left.toDp(), it.top.toDp(), it.right.toDp(), it.bottom.toDp()) } } }
+                assertEquals(at, if (more) 19 else 7, cells.size)
+                cells.forEach { cell ->
+                    assertTrue("$at, $cell", cell.left >= picker.left - 0.5.dp && cell.right <= picker.right + 0.5.dp && cell.top >= picker.top - 0.5.dp && cell.bottom <= picker.bottom + 0.5.dp)
+                    assertTrue("$at, $cell", cell.bottom - cell.top >= 48.dp - 0.5.dp)
+                }
+            }
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_close)).performClick()
+            compose.waitForIdle()
+        }
+    }
+
+    @Test
+    fun aTouchAnywhereOnThePickerIsThePickersNothingUnderItIsTapped() {
+        // rp1 (4.4): the picker opens over the title and the artist, all three rows over the seek bar too. A finger between
+        // its round emoji or on its rim is the picker's, never the title's, a link's or the seek bar's under it.
+        var under = 0
+        compose.setContent {
+            Shell(1f) {
+                Box(Modifier.size(312.dp, 220.dp).testTag(CAMP)) {
+                    Box(Modifier.fillMaxSize().clickable { under++ })
+                    CampReactionPicker(hosting, Modifier.matchParentSize())
+                }
+            }
+        }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_react_more)).performClick()
+        compose.waitForIdle()
+        val box = compose.onNodeWithTag(CAMP).getBoundsInRoot()
+        val picker = compose.onNodeWithTag(CAMP_PICKER_TAG).getBoundsInRoot()
+        val first = compose.onNodeWithContentDescription(compose.activity.getString(REACTION_WORDS[0])).getBoundsInRoot()
+        val last = compose.onNodeWithContentDescription(compose.activity.getString(REACTION_WORDS.last())).getBoundsInRoot()
+        // In the box's own place: the picker's rim at its top and its foot, and the corners between round emoji, first and last.
+        val spots = listOf(
+            DpOffset((picker.left + picker.right) / 2, picker.top + 1.dp),
+            DpOffset((picker.left + picker.right) / 2, picker.bottom - 1.dp),
+            DpOffset(first.right, first.top + 1.dp),
+            DpOffset(last.left, last.bottom - 1.dp),
+        )
+        compose.onNodeWithTag(CAMP).performTouchInput {
+            spots.forEach { spot -> click(Offset((spot.x - box.left).toPx(), (spot.y - box.top).toPx())) }
+        }
+        compose.waitForIdle()
+        assertEquals("taps on the picker at $spots reached what is under it", 0, under)
+        // Outside it, above its top, the tap is the one under it.
+        compose.onNodeWithTag(CAMP).performTouchInput { click(Offset(centerX, ((picker.top - box.top) / 2).toPx())) }
+        compose.waitForIdle()
+        assertEquals(1, under)
     }
 
     @Test
