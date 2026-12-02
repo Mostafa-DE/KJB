@@ -903,10 +903,11 @@ private fun List<CampSong>.nth(hash: String, nth: Int): Int? = withIndex().filte
  * [readMs], when its place was read, on the phone's clock since boot (the Camp's [Camp.serverNow] runs on it), null when
  * not known; [buffering], its player waits for the song's data (a song still arriving); the song a [favourite] of this
  * phone's, as each next one tells ([CampSong.favourite]); a [move] of the host's own (ss1, its number), its song and its
- * place the move's while its player waits for its start ([Camp.startOf]), null for none; [held], its player is held by
+ * place the move's while its player waits for its start ([Camp.startOf]), null for none, and its song's uid in the
+ * player's queue ([moveUid], never sent); [held], its player is held by
  * the phone (a call), its place standing though it is still asked to play (cs1 item 15).
  */
-data class CampNow(val song: CardSong, val hash: String, val positionMs: Long, val playing: Boolean, val next: List<CampSong>, val readMs: Long? = null, val buffering: Boolean = false, val favourite: Boolean = false, val move: Long? = null, val held: Boolean = false)
+data class CampNow(val song: CardSong, val hash: String, val positionMs: Long, val playing: Boolean, val next: List<CampSong>, val readMs: Long? = null, val buffering: Boolean = false, val favourite: Boolean = false, val move: Long? = null, val held: Boolean = false, val moveUid: Long? = null)
 
 /** This phone's copies of a song: the [same] audio, or [other] tags-alike version (another hash). */
 data class CampCopy(val same: SongRef? = null, val other: SongRef? = null)
@@ -950,10 +951,11 @@ interface CampPlayer {
     fun playNext(songs: List<SongRef>, play: Boolean)
 
     /**
-     * The number of the host's own move waiting for its start now ([CampNow.move]; null for none): a read of [playing] made
-     * before another move was taken is out of date (council round 4, GPT P1).
+     * The number and song (uid) of the host's own move waiting for its start now ([CampNow.move], [CampNow.moveUid]; null
+     * for none): a read of [playing] made before another move was taken, or before its song was replaced, is out of date
+     * (council round 4, GPT P1, Grok F2).
      */
-    fun waitingMove(): Long?
+    fun waitingMove(): Pair<Long, Long?>?
 
     /** The host's player moves [ahead] songs on in its queue, to [positionMs]: back with its Camp after its own Pause. */
     fun jump(ahead: Int, positionMs: Long)
@@ -2600,10 +2602,11 @@ class Camp(
                 if (v.phase != CampPhase.HOSTING || v.state?.ended == true) return
                 val serverNow = serverNow() ?: return
                 val base = v.state ?: return
-                // A read of a move of the host's own that another move overtook, or that started, while its songs were hashed
-                // (GPT P1): never stamped nor sent; the change after it goes right after. A read of no move is never held
-                // back (one taken meanwhile sends its own change).
-                if (now?.move != null && player?.waitingMove() != now.move) {
+                // A read of a move of the host's own that another move overtook, that started, or whose song left the queue
+                // for the one after it (the same move, Grok F2), while its songs were hashed (GPT P1): never stamped nor
+                // sent; the change after it goes right after. A read of no move is never held back (one taken meanwhile
+                // sends its own change).
+                if (now?.move != null && player?.waitingMove() != now.move to now.moveUid) {
                     again = true
                     moved = true
                     return

@@ -1440,7 +1440,7 @@ class CampTest {
 
         private fun at(): CampNow? = now?.let { if (it.playing && !buffering && it.move == null && !held) it.copy(positionMs = it.positionMs + clock() - setAt) else it }
 
-        override fun waitingMove(): Long? = now?.move
+        override fun waitingMove(): Pair<Long, Long?>? = now?.let { now -> now.move?.let { it to now.moveUid } }
 
         /** The library read: till then no copy is known, found or not. */
         var libraryRead = true
@@ -4675,6 +4675,23 @@ class CampTest {
         val start = net.states("kit").last().startMs
         assertNotNull("its state names it", start)
         assertEquals(start, host.camp.startOf(1))
+    }
+
+    @Test
+    fun `a move of the host's own whose song is replaced while it is hashed is never stamped for the old song (council round 4, Grok F2)`() = runTest {
+        // Grok review F2: the move whose song left the queue keeps its number, and the read of the old song still in flight
+        // was stamped for it.
+        val net = camped()
+        val host = net["wren"]
+        host.player.hashMs = 1_000
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1, moveUid = 101)
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 500)
+        host.player.now = CampNow(ferry, "h-ferry", 0, playing = true, emptyList(), move = 1, moveUid = 102)
+        host.camp.changed()
+        wait(4_000)
+        val moves = net.states("kit").filter { it.startMs != null }
+        assertEquals("only the song now waiting is named: ${moves.map { it.hash }}", listOf("h-ferry"), moves.map { it.hash }.distinct())
     }
 
     @Test

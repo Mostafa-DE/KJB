@@ -1240,6 +1240,40 @@ class CampPartTest {
     }
 
     @Test
+    fun `a host's own move whose song leaves its queue before its player hears of it goes to the song after it there (council round 4, Grok item 7)`() {
+        // Grok round 4: the turn ran before the queue's change reached the player: the engine's song after the one playing
+        // was still the removed one, so the move was let go and the old song came back.
+        val songs = tones(3)
+        val queue = QueueBook().play(songs.map { it.ref }, 0, PLAYLIST, 1).book.current!!
+        val card = songs[0].let { CardSong(it.title, it.artist, it.album, it.durationMs) }
+        val state = Message.CampState("s1", 0, Loop.CAMP, 1, Loop.SERVER, 30_000, true, card, songs[0].path)
+        val view = CampView(phase = CampPhase.HOSTING, campId = Loop.CAMP, state = state, ownQueue = true)
+        val turns = CampTurns(CampFollower { 0 }, object : CampFiles {
+            override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
+
+            override fun room(size: Long): Boolean = true
+
+            override fun fetch(file: SongFile, how: CampFetch) {}
+
+            override fun playable(hash: String): SongRef? = null
+
+            override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = true
+
+            override fun played(hash: String) {}
+
+            override fun ended() {}
+        }, { _, _, _, _ -> null }, wanted = true)
+        val (a, b, c) = queue.items.map { it.uid }
+        val playing = CampPlayerNow(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST, false, false, true, false, 30_000, 1f, 60_000, false, queue, a, b, 1f, false, false)
+        assertTrue(turns.takes(view, b, 0, playWhenReady = true, left = false) { 1 })
+        turns.turn(view, Loop.SERVER, 0, playing, hostStartMs = Loop.SERVER + 1_500)
+        // B out of the book's queue; the engine still has it after A.
+        val without = queue.copy(items = queue.items.filterNot { it.uid == b })
+        turns.turn(view, Loop.SERVER + 100, 0, playing.copy(queue = without), hostStartMs = Loop.SERVER + 1_500)
+        assertEquals(HostMove(1, c, 0), turns.hostMove)
+    }
+
+    @Test
     fun `a host's own move whose song, the queue's last, leaves its queue is let go, and the song playing comes back up from its fade (council round 4, Grok)`() = runTest {
         val loop = Loop(this)
         val host = loop.hosting()

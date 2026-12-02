@@ -971,6 +971,7 @@ class CampPart : ServicePart, CampPlayer {
         var held = false
         var decodedMs = 0L
         var move: Long? = null
+        var moveUid: Long? = null
         val (song, next, place) = withContext(Dispatchers.Main.immediate) {
             val queue = core.book.value.current ?: return@withContext null
             // The host's own move waiting for its start (ss1): its song and its place then, as the Camp starts it. Playing,
@@ -988,6 +989,7 @@ class CampPart : ServicePart, CampPlayer {
             readMs = SystemClock.elapsedRealtime()
             buffering = engine.playbackState == Player.STATE_BUFFERING
             move = waiting?.takeIf { it.uid == item.uid }?.number
+            moveUid = waiting?.takeIf { it.uid == item.uid }?.uid
             held = engine.suppression != Player.PLAYBACK_SUPPRESSION_REASON_NONE
             if (engine.loaded.getOrNull(engine.index) == item.uid) decodedMs = engine.durationMs
             val next = queue.items.drop(at + 1).mapNotNull { lib.song(it.song.path) }.filter(::music).take(Messages.CAMP_NEXT_MAX)
@@ -996,10 +998,10 @@ class CampPart : ServicePart, CampPlayer {
         val hash = hashOf(song) ?: return null
         // This phone's favourites among them: the hearts in the Camp queue.
         val favourites = LibraryGraph.favourites(service).songs.first().mapTo(HashSet()) { it.path }
-        return CampNow(campCard(song, decodedMs), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it, favourite = s.path in favourites) } }, readMs, buffering, song.path in favourites, move, held)
+        return CampNow(campCard(song, decodedMs), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it, favourite = s.path in favourites) } }, readMs, buffering, song.path in favourites, move, held, moveUid)
     }
 
-    override fun waitingMove(): Long? = _waiting.value?.number
+    override fun waitingMove(): Pair<Long, Long?>? = _waiting.value?.let { it.number to it.uid }
 
     override suspend fun copy(song: CardSong, hash: String): CampCopy? {
         val lib = ready() ?: return null
