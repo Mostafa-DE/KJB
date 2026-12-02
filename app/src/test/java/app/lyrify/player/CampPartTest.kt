@@ -9,6 +9,7 @@ import app.lyrify.audio.FadeRig
 import app.lyrify.audio.FadeRules
 import app.lyrify.audio.FakeFocus
 import app.lyrify.audio.FakeSlot
+import app.lyrify.audio.PLAYLIST
 import app.lyrify.audio.tones
 import app.lyrify.huddle.CampFetch
 import app.lyrify.huddle.CampFiles
@@ -283,6 +284,12 @@ class CampPartTest {
             copies = songs.associate { it.path to it.ref }, lookedUp = songs.mapTo(HashSet()) { it.path },
         )
 
+        /** The host of [state]'s Camp, the Camp following its own queue. */
+        fun host(state: Message.CampState = state()) = CampView(
+            phase = CampPhase.HOSTING, campId = CAMP, state = state, ownQueue = true,
+            copies = songs.associate { it.path to it.ref }, lookedUp = songs.mapTo(HashSet()) { it.path },
+        )
+
         /** One turn now, at "My speaker is late" [lateMs]; the next turn's wake (ms). */
         fun turn(view: CampView, lateMs: Long = 0): Long = turns.turn(view, SERVER + clock(), lateMs).also { test.runCurrent() }
 
@@ -447,6 +454,39 @@ class CampPartTest {
         val seeks = loop.slot.calls.drop(before).filter { it.startsWith("seek") }.map { it.substringAfterLast(' ').toLong() }
         assertTrue("no seek to the old place: $seeks", seeks.isNotEmpty() && seeks.all { it >= 45_000 })
         loop.assertInStep(0, sought)
+    }
+
+    @Test
+    fun `a host on its own queue held by a call or paused by another app is away, and back at the Camp's place once it plays (cs1 item 15)`() = runTest {
+        // Council round 2 (Fable P1): neither was the host's Pause, so its Play, or the call's end, played on from where it
+        // stopped, and the Camp's state went back there for everyone.
+        val loop = Loop(this)
+        loop.core.switch { it.play(loop.songs.map { song -> song.ref }, 0, PLAYLIST, loop.clock()) }
+        loop.engine.setPlayWhenReady(true)
+        val host = loop.host()
+        loop.follow(host, 5_000)
+        // Its Play before the Camp went live.
+        loop.asked.clear()
+        loop.slot.hold(true)
+        loop.follow(host, 3_000)
+        assertEquals("away while the call holds it", listOf("paused"), loop.asked)
+        loop.slot.hold(false)
+        loop.follow(host, 1_000)
+        assertEquals("back once the call lets it go", listOf("paused", "played"), loop.asked)
+        loop.slot.focusLost()
+        loop.follow(host, 1_000)
+        assertEquals(listOf("paused", "played", "paused"), loop.asked)
+        loop.engine.setPlayWhenReady(true)
+        loop.follow(host, 1_000)
+        assertEquals(listOf("paused", "played", "paused", "played"), loop.asked)
+        // A Pause of its own during a call: away, and the call's end plays nothing.
+        loop.slot.hold(true)
+        loop.follow(host, 1_000)
+        loop.engine.setPlayWhenReady(false)
+        loop.follow(host, 1_000)
+        loop.slot.hold(false)
+        loop.follow(host, 1_000)
+        assertEquals(listOf("paused", "played", "paused", "played", "paused", "paused"), loop.asked)
     }
 
     private fun song(title: String, book: Boolean = false, podcast: Boolean = false) =

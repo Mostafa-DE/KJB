@@ -175,6 +175,9 @@ internal class CampTurns(
     private var followed = false
     private var hushed = false
 
+    /** A host's own queue was held by the phone (a call) at the last turn, the host away from its Camp for it (cs1 item 15). */
+    private var hostHeld = false
+
     /**
      * One turn for the Camp's [view] at [serverNow] (null while the clock is not settled), the output's "My speaker is late"
      * [lateMs]: the next turn this soon at the latest (ms).
@@ -185,13 +188,22 @@ internal class CampTurns(
         // this turn leaves the player as the user left it. A pause the player made itself at a song's end is the Camp's;
         // one for another app's sound holds the player till Play.
         val by = if (wants != wanted && !wants && !held) pausedBy(engine.pausedFor) else null
-        val ownPause = by == PausedBy.USER
+        // Another app's sound pausing a player off the timeline (a host's own queue) is its Pause too: away, the Camp plays
+        // on, and its Play brings it back at the Camp's place, never at the old one (cs1 item 15).
+        val ownPause = by == PausedBy.USER || by == PausedBy.PHONE && !view.follows
         if (wants != wanted) {
             // A queue played to its end off the Camp's timeline (a host's own): stopped, no Pause (cs1 item 12).
             if (wants) scope.launch { camp.played() } else if (ownPause) scope.launch { camp.paused() } else if (by == PausedBy.CAMP && !view.follows) scope.launch { camp.stopped() }
             wanted = wants
         }
-        heldByPhone = !wants && (heldByPhone || by == PausedBy.PHONE)
+        heldByPhone = !wants && (heldByPhone || by == PausedBy.PHONE && !ownPause)
+        // A host's own queue held by the phone (a call), still asked to play: away while held, as for its Pause, and back at
+        // the Camp's place once the call lets it go, never playing on from where the call held it (cs1 item 15).
+        val hostHeldNow = wants && view.phase == CampPhase.HOSTING && view.ownQueue && engine.suppression != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+        if (hostHeldNow != hostHeld) {
+            if (hostHeldNow) scope.launch { camp.paused() } else if (wants) scope.launch { camp.played() }
+            hostHeld = hostHeldNow
+        }
         val source = view.campId?.let { QueueSource(SourceKind.CAMP, it, view.hostName.orEmpty()) }
         val queue = core.book.value.current
         val onCamp = source != null && queue?.from(source) == true
@@ -423,6 +435,7 @@ class CampPart : ServicePart, CampPlayer {
         // take a while (camp-sync-audit.md 6), and a stalled host sends the timeline (7).
         var readMs = 0L
         var buffering = false
+        var held = false
         var decodedMs = 0L
         val (song, next, place) = withContext(Dispatchers.Main.immediate) {
             val queue = core.book.value.current ?: return@withContext null
@@ -432,6 +445,7 @@ class CampPart : ServicePart, CampPlayer {
             val positionMs = if (engine.loaded.getOrNull(engine.index) == item.uid) engine.positionMs else queue.positionMs
             readMs = SystemClock.elapsedRealtime()
             buffering = engine.playbackState == Player.STATE_BUFFERING
+            held = engine.suppression != Player.PLAYBACK_SUPPRESSION_REASON_NONE
             if (engine.loaded.getOrNull(engine.index) == item.uid) decodedMs = engine.durationMs
             val next = queue.items.drop(queue.index + 1).mapNotNull { lib.song(it.song.path) }.filter(::music).take(Messages.CAMP_NEXT_MAX)
             Triple(lib.song(item.song.path)?.takeIf(::music) ?: return@withContext null, next, positionMs to engine.playWhenReady)
@@ -439,7 +453,7 @@ class CampPart : ServicePart, CampPlayer {
         val hash = hashOf(song) ?: return null
         // This phone's favourites among them: the hearts in the Camp queue.
         val favourites = LibraryGraph.favourites(service).songs.first().mapTo(HashSet()) { it.path }
-        return CampNow(campCard(song, decodedMs), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it, favourite = s.path in favourites) } }, readMs, buffering, song.path in favourites)
+        return CampNow(campCard(song, decodedMs), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it, favourite = s.path in favourites) } }, readMs, buffering, song.path in favourites, held)
     }
 
     override suspend fun copy(song: CardSong, hash: String): CampCopy? {

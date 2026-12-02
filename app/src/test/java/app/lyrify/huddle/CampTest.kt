@@ -871,14 +871,21 @@ class CampTest {
         var buffering = false
         var reads = 0
 
+        /** Held by the phone (a call): its place stands from now, though it is still asked to play. */
+        var held = false
+            set(value) {
+                now = at()
+                field = value
+            }
+
         override suspend fun playing(): CampNow? {
             reads++
-            val now = at()?.copy(readMs = boot(), buffering = buffering)
+            val now = at()?.copy(readMs = boot(), buffering = buffering, held = held)
             if (hashMs > 0) delay(hashMs)
             return now
         }
 
-        private fun at(): CampNow? = now?.let { if (it.playing && !buffering) it.copy(positionMs = it.positionMs + clock() - setAt) else it }
+        private fun at(): CampNow? = now?.let { if (it.playing && !buffering && !held) it.copy(positionMs = it.positionMs + clock() - setAt) else it }
 
         /** The library read: till then no copy is known, found or not. */
         var libraryRead = true
@@ -2864,6 +2871,31 @@ class CampTest {
         val first = net.states("kit").first { it.hash == "h-bell" }
         assertTrue(first.playing)
         assertEquals("the host's own place in the bell", (currentTime - started).toDouble(), campPlace(first, SERVER + currentTime)!!.positionMs.toDouble(), 5.0)
+    }
+
+    @Test
+    fun `a host held by a call sends its timeline played on, never the place the call holds its player at (cs1 item 15)`() = runTest {
+        // Council round 2 (Fable P1): the host's state had no hold, so every heartbeat stamped the place the call froze as
+        // playing, and the members went back to it each time.
+        val net = camped(listOf("kit"))
+        val wren = net["wren"]
+        wren.player.now = playing
+        wren.camp.changed()
+        advanceTimeBy(1_000)
+        runCurrent()
+        val from = campPlace(wren.view.state!!, SERVER + currentTime)!!.positionMs
+        val heldAt = currentTime
+        wren.player.held = true
+        advanceTimeBy(Camp.HEARTBEAT_MS + 1_000)
+        runCurrent()
+        val heartbeat = net.states("kit").last()
+        assertTrue("a heartbeat while held", heartbeat.serverMs > SERVER + heldAt)
+        assertEquals("the timeline played on", (from + currentTime - heldAt).toDouble(), campPlace(heartbeat, SERVER + currentTime)!!.positionMs.toDouble(), 50.0)
+        // A change while held, the same.
+        wren.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 100)
+        runCurrent()
+        assertEquals((from + currentTime - heldAt).toDouble(), campPlace(net.states("kit").last(), SERVER + currentTime)!!.positionMs.toDouble(), 50.0)
     }
 
     @Test

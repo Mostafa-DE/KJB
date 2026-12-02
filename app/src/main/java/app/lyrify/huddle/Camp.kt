@@ -653,9 +653,10 @@ private fun List<CampSong>.nth(hash: String, nth: Int): Int? = withIndex().filte
  * What a host's player plays now, as its Camp's state tells it: the song and its hash, its place, and the next songs;
  * [readMs], when its place was read, on the phone's clock since boot (the Camp's [Camp.serverNow] runs on it), null when
  * not known; [buffering], its player waits for the song's data (a song still arriving); the song a [favourite] of this
- * phone's, as each next one tells ([CampSong.favourite]).
+ * phone's, as each next one tells ([CampSong.favourite]); [held], its player is held by the phone (a call), its place
+ * standing though it is still asked to play (cs1 item 15).
  */
-data class CampNow(val song: CardSong, val hash: String, val positionMs: Long, val playing: Boolean, val next: List<CampSong>, val readMs: Long? = null, val buffering: Boolean = false, val favourite: Boolean = false)
+data class CampNow(val song: CardSong, val hash: String, val positionMs: Long, val playing: Boolean, val next: List<CampSong>, val readMs: Long? = null, val buffering: Boolean = false, val favourite: Boolean = false, val held: Boolean = false)
 
 /** This phone's copies of a song: the [same] audio, or [other] tags-alike version (another hash). */
 data class CampCopy(val same: SongRef? = null, val other: SongRef? = null)
@@ -2074,7 +2075,8 @@ class Camp(
                     // A paused player not paused for everyone is the host's own Pause, heard soon ([paused]): the Camp plays
                     // on. A heartbeat while the host's player waits for its song's data (one still arriving): the timeline,
                     // not the stalled place, which would move everyone back by the stall; members still hear from the host.
-                    !own || now?.playing == false && !pausedAll || now?.buffering == true && !change && !ended -> base.rebased(serverNow).copy(playing = !pausedAll)
+                    // Held by the phone (a call), any state: the timeline, never the place the call holds it at (cs1 item 15).
+                    !own || now?.playing == false && !pausedAll || now?.held == true && !ended || now?.buffering == true && !change && !ended -> base.rebased(serverNow).copy(playing = !pausedAll)
                     now == null -> base.copy(song = null, hash = null, fileId = null, positionMs = 0, next = emptyList())
                     else -> {
                         // Each song of the host's own queue: a member's addition as their add told it, any other this
