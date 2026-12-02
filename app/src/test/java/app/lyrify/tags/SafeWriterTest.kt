@@ -371,7 +371,7 @@ class SafeWriterTest {
             val before = rig.bytes(song)
             rig.songs.scanned = { answer }
 
-            assertEquals("$answer", listOf(SongOutcome.RECOVERY_PENDING), outcomes(write(WriteJob(song, edit))))
+            assertEquals("$answer", listOf(SongOutcome.UNDO_NOT_SAVED), outcomes(write(WriteJob(song, edit))))
             rig.songs.scanned = { rig.songs.ids[it] }
             assertFalse("$answer", before.contentEquals(rig.bytes(song)))
             assertTrue("$answer", rig.journal.pending().single { it.path == song.path }.committed)

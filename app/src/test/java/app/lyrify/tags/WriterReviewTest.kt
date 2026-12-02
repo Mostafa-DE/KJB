@@ -165,7 +165,7 @@ class WriterReviewTest {
         // Closing the rw descriptor made MediaStore drop row 41 and index the path again as 77. The song reads back as
         // written, so nothing is put back: the start-up recovery settles it under its new id.
         rig.songs.scanned = { rig.songs.ids[song.path] = 77; 77 }
-        assertEquals(SongOutcome.RECOVERY_PENDING, write(song))
+        assertEquals(SongOutcome.UNDO_NOT_SAVED, write(song))
         val written = rig.bytes(song)
         assertEquals(1, rig.journal.pending().size)
         rig.restart()
@@ -401,7 +401,7 @@ class WriterReviewTest {
             null
         }
 
-        assertEquals(SongOutcome.RECOVERY_PENDING, write(song))
+        assertEquals(SongOutcome.UNDO_NOT_SAVED, write(song))
         rig.songs.scanned = { rig.songs.ids[it] }
         rig.restart()
         assertEquals(Recovered(setAside = 1), runBlocking { rig.recovery().recover() })
@@ -1490,7 +1490,7 @@ class WriterReviewTest {
     fun `a song whose rescan did not name it is settled at its next edit, without a restart`() {
         val song = rig.song("Paper Lantern", 41, fields)
         rig.songs.scanned = { null }
-        assertEquals(SongOutcome.RECOVERY_PENDING, write(song))
+        assertEquals(SongOutcome.UNDO_NOT_SAVED, write(song))
         rig.songs.scanned = { rig.songs.ids[it] }
         rig.now += 60_000
 
@@ -1509,7 +1509,7 @@ class WriterReviewTest {
     fun `a pinned song whose rescan still does not name it stays pinned, and its next edit writes nothing`() {
         val song = rig.song("Paper Lantern", 41, fields)
         rig.songs.scanned = { null }
-        assertEquals(SongOutcome.RECOVERY_PENDING, write(song))
+        assertEquals(SongOutcome.UNDO_NOT_SAVED, write(song))
         val written = rig.bytes(song)
         rig.now += 60_000
 
