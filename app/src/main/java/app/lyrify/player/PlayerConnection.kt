@@ -96,7 +96,9 @@ data class CampPicked(val songs: List<SongRef>, val start: Int, val source: Queu
 /**
  * What the screens show for KJB's own player: the queue playing from the model, the song from the library (else the tags
  * of the [opened] copy it is, by path), and the transport from the session's player while the screens are connected to it
- * ([transport] for that song), else the place saved ([place], or the queue's own). Null when nothing is loaded.
+ * ([transport] for that song), else the place saved ([place], or the queue's own). Null when nothing is loaded. While
+ * the transport is live the place saved every [PLACE_EVERY_MS] picks the song only: its position moves no field the
+ * screens show, so the player is not recomposed for it (u2fix).
  */
 fun playerUi(book: QueueBook, repeat: Repeat, place: PlaybackPlace?, transport: Transport, library: Library?, now: Long, opened: Map<String, Song> = emptyMap()): PlayerUi? {
     val queue = book.current ?: return null
@@ -108,7 +110,7 @@ fun playerUi(book: QueueBook, repeat: Repeat, place: PlaybackPlace?, transport: 
     val length = if (live && transport.durationMs > 0) transport.durationMs else (song ?: copy)?.durationMs ?: 0
     return PlayerUi(
         book = book,
-        queue = placed,
+        queue = if (live) placed.copy(positionMs = queue.positionMs, updatedAt = queue.updatedAt) else placed,
         item = item,
         song = song,
         playing = live && transport.playing,
