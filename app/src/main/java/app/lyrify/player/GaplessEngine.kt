@@ -182,9 +182,12 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
                 listeners.forEach { it.onPlayingChanged(isPlaying) }
             }
 
-            // Heard before onEvents, so the engine reads it with the pause.
+            // Heard before onEvents, so the engine reads it with the pause. The pause [pauseAtQueueEnd] made inside another
+            // of these callbacks is told only now, as a request: it is the queue's end all the same ([parking]).
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (!playWhenReady) pausedFor = reason
+                heardPlay = playWhenReady
+                if (!playWhenReady) pausedFor = if (parking) Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM else reason
+                parking = false
                 atItemEnd = !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
             }
 
@@ -281,6 +284,9 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
 
     override fun pauseAtQueueEnd() {
         player.playWhenReady = false
+        // Inside one of Media3's callbacks (the queue's end is told in one) the pause is not told yet: Media3 tells it
+        // once that callback returns, as a request (fx3 item 1, Opus P2-1).
+        parking = heardPlay
         pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
     }
 
@@ -324,6 +330,10 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
 
     override var pausedFor: Int = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
         private set
+
+    /** Whether the listener was last told the player plays when ready, and the queue's end paused it untold ([pauseAtQueueEnd]). */
+    private var heardPlay = false
+    private var parking = false
 
     override var atItemEnd: Boolean = false
         private set

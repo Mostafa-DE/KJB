@@ -214,6 +214,39 @@ class CampPartTest {
     }
 
     @Test
+    fun `the queue's end parked inside one of Media3's own callbacks still reads as the player's own pause, never the user's (fx3 item 1)`() {
+        // Council round 3 (Opus P2-1): the service parks the queue's end as ExoPlayer tells of it, inside its listener's
+        // callback. Media3 holds the Pause it makes there till that callback returns, then tells it as the user's, so a
+        // host whose queue ran out was stepped out of its Camp on a real phone. Here on a real ExoPlayer.
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val engine = GaplessEngine(context, { app.lyrify.settings.Settings() }, object : SongLevels {
+            override fun albumInOrder(mediaId: String): Boolean = false
+        }) { item -> MediaItem.Builder().setMediaId("${item.uid}").setUri("file:///nowhere/${item.uid}.mp3").build() }
+        try {
+            var parks = 0
+            engine.addListener(object : EngineListener {
+                override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
+                    parks++
+                    engine.pauseAtQueueEnd()
+                }
+            })
+            engine.setPlayWhenReady(true)
+            engine.load(listOf(Projected(1, tones(1).single())), 0, 0)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("parked inside the callback", 1, parks)
+            assertFalse(engine.playWhenReady)
+            assertEquals(PausedBy.CAMP, pausedBy(engine.pausedFor))
+            // The user's own Pause after it is the user's again.
+            engine.setPlayWhenReady(true)
+            engine.setPlayWhenReady(false)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(PausedBy.USER, pausedBy(engine.pausedFor))
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test
     fun `a player is at its song's end once it paused there by itself or ended, and no more once a song is put on`() {
         val end = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
         assertTrue(campEnded(Player.STATE_READY, atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 201_000, durationMs = 201_000))
