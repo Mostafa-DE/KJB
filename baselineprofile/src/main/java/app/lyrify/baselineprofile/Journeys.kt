@@ -20,6 +20,13 @@ import androidx.test.uiautomator.textAsString
 import dalvik.system.PathClassLoader
 
 /*
+ * The owner's rule for every run on their phone (2026-12-02): no global input and no media keys. No shell `input`
+ * (keyevent, tap, swipe), no KEYCODE_MEDIA_*, no pressKeyCode, no media-button broadcast: a key the bench app does not hold
+ * goes to another app, a media key to the last one that played, the owner's KJB (phone run 7). Back and Home are global
+ * keys too, so they go only through [press], which presses them only while the bench app is in front. Cleanup names only
+ * the test packages (app.lyrify.bench, app.lyrify.baselineprofile), never app.lyrify. ProfileKeysTest (app/src/test)
+ * fails the build on any of these in this module's sources.
+ *
  * KJB's main journeys, shared by the Baseline Profile generator and the benchmarks. They find their way by the words on
  * screen and what TalkBack reads, and by the test tags KJB gives UiAutomator as resource ids, never by layout. Compose
  * hands UiAutomator its unmerged tree: a button's words sit on a Text inside it, and a description sits on a node of its
@@ -90,7 +97,8 @@ private const val ANY_WORDS = "a"
  */
 fun MacrobenchmarkScope.startToLibrary() {
     allowAllFiles()
-    pressHome()
+    // From Home when a run left the bench app in front; anything else in front is left alone, and KJB starts over it.
+    press(GlobalKey.HOME)
     startActivityAndWait()
     find(timeoutMs = 15_000) { label(LIBRARY) || FIRST_RUN.any { label(it) } } ?: return skipped("neither Library nor the first run showed; in front: ${device.currentPackageName}")
     passFirstRun()
@@ -124,7 +132,7 @@ fun MacrobenchmarkScope.openAnAlbum() {
     // The album page has no tabs row; Back only once it shows, or Back would leave KJB.
     if (device.wait(Until.gone(By.text(ALBUMS)), 5_000) != true) return skipped("the album did not open")
     mainList()?.fling(Direction.DOWN)
-    pressBack()
+    press(GlobalKey.BACK)
     device.waitForIdle()
 }
 
@@ -197,7 +205,7 @@ fun MacrobenchmarkScope.usePlayer() {
             if (device.wait(Until.gone(By.descStartsWith(OPEN_QUEUE)), 3_000) == true) {
                 mainList(timeoutMs = 2_000)?.fling(Direction.DOWN)
                 // Back shuts the queue, not the player.
-                pressBack()
+                press(GlobalKey.BACK)
                 device.waitForIdle()
             } else {
                 skipped("the queue did not come up")
@@ -229,7 +237,7 @@ fun MacrobenchmarkScope.switchDock() {
 
 /** Home, then KJB again while it still runs: the warm resume people make many times a day, back where they left it. */
 fun MacrobenchmarkScope.homeAndBack() {
-    pressHome()
+    if (!press(GlobalKey.HOME)) return skipped("Home not pressed")
     startActivityAndWait()
     find(timeoutMs = 10_000) { label(LIBRARY) } ?: skipped("KJB did not come back to the Library")
 }
@@ -247,8 +255,27 @@ fun MacrobenchmarkScope.openTool(tool: String) {
     // Tools' own title goes with it; Back only once the page shows, or Back would leave KJB.
     if (device.wait(Until.gone(By.text(TOOLS)), 5_000) != true) return skipped("$tool did not open")
     mainList()?.fling(Direction.DOWN)
-    pressBack()
+    press(GlobalKey.BACK)
     device.waitForIdle()
+}
+
+/** The two global keys the journeys use; [press] is the only way to them. */
+enum class GlobalKey { BACK, HOME }
+
+/**
+ * Presses [key] only while the bench app is in front, and says whether it did: Back and Home are global keys, and in front
+ * of another app (the owner's KJB, opened by hand during a run) they would act on it. The one place in this module that
+ * presses them (ProfileKeysTest).
+ */
+fun MacrobenchmarkScope.press(key: GlobalKey): Boolean {
+    val front = device.currentPackageName
+    if (front != packageName) return false.also { Log.i(TAG, "$key not pressed: $front in front") }
+    when (key) {
+        GlobalKey.BACK -> device.pressBack()
+        GlobalKey.HOME -> device.pressHome()
+    }
+    device.waitForIdle()
+    return true
 }
 
 /**
@@ -391,7 +418,7 @@ private fun MacrobenchmarkScope.typeInSearch(words: String): Boolean {
 /** Closes the keyboard when it shows: a swipe over it would type, and Back with none open would leave the screen. */
 private fun MacrobenchmarkScope.hideKeyboard() {
     if (windows().any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }) {
-        pressBack()
+        press(GlobalKey.BACK)
         device.waitForIdle()
     }
 }

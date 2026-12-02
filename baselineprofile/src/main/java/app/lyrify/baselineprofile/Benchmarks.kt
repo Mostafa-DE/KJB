@@ -41,7 +41,7 @@ class StartupBenchmark {
         // The first run's setup screen is passed here, unmeasured, so every measured start opens the Library.
         setupBlock = {
             startToLibrary()
-            pressHome()
+            press(GlobalKey.HOME)
         },
     ) {
         startToLibrary()

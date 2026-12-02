@@ -437,6 +437,8 @@ baselineProfile {
 // machine), so two or three builds on one machine still fit. Not a cache input, so cached results stay shared.
 tasks.withType<Test>().configureEach {
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
+    // ProfileKeysTest reads :baselineprofile's sources: a change there runs the tests again instead of reusing a result.
+    inputs.dir(rootProject.file("baselineprofile/src/main")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("profileJourneys")
 }
 
 dependencies {
