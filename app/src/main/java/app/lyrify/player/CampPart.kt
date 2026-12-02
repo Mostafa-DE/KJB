@@ -265,7 +265,8 @@ enum class CampCall { PLAYED, PAUSED, STOPPED, STEP_OUT_OWN, STEP_OUT_HELD }
  * ([pausedFor]); a Pause that came while it waited at a song's end ([waitPause], cs1 item 19); held by the phone
  * ([suppressed]); playing, [buffering], its place, speed and decoded length, at its song's end by itself ([ended],
  * [campEnded]); the queue playing ([queue]), the uid of the song it is on ([uid]) and of the one it goes on to ([nextUid]);
- * the Camp's gain ([gain]) and whether a dip or a ramp of it is under way ([dipping]).
+ * the Camp's gain ([gain]) and whether a dip or a ramp of it is under way ([dipping]); held for a start ([holding],
+ * [CrossfadeEngine.campHolding]).
  */
 data class CampPlayerNow(
     val playWhenReady: Boolean,
@@ -283,6 +284,7 @@ data class CampPlayerNow(
     val nextUid: Long?,
     val gain: Float,
     val dipping: Boolean,
+    val holding: Boolean,
 )
 
 /**
@@ -496,11 +498,12 @@ class CampTurns(
         val cancelDip = step.play != null || step.seekTo != null || !step.playing || follower.moved || at.suppressed
         // Held for a start (ss1): silent till it plays, the player paused under a face that still reads playing.
         val gain = if (at.suppressed || step.held) 0f else if (!step.playing) 1f else now.gain
-        // Placed and playing, the gain comes back up (after a hush, a start's fade out cut short, or a dip cut short by a song
-        // put on: as it comes in over its fade, never at once on the song going out), unless a dip brings it up itself or the
-        // music fades out for a start.
+        // Placed and playing, the gain comes back up (after a hush, a start's fade out cut short before its hold, or a dip cut
+        // short by a song put on: as it comes in over its fade, never at once on the song going out), unless a dip brings it
+        // up itself or the music fades out for a start. A start let go from its hold plays at full gain from its first note,
+        // as the host's does (council round 3, fx2 item 1).
         val dipping = now.dipping && !cancelDip || step.play == null && step.seekTo != null && step.dip
-        val rampUp = step.playing && step.fadeOutMs == null && !at.suppressed && !follower.placing && gain < 1f && !dipping
+        val rampUp = step.playing && step.fadeOutMs == null && !at.suppressed && !follower.placing && gain < 1f && !dipping && !now.holding
         // Held for a start the player still reads as playing: no pause of the Camp's to tell apart from the user's.
         held = !step.playing && !step.held
         wasOnCamp = step.play != null || onCamp
@@ -580,6 +583,7 @@ internal class CampHands(
         nextUid = engine.loaded.getOrNull(engine.index + 1),
         gain = engine.campGain,
         dipping = dip?.isActive == true,
+        holding = engine.campHolding,
     )
 
     /** A turn's [moves] done ([CampMoves], in its order): the player's playWhenReady after them. */
@@ -649,8 +653,9 @@ internal class CampHands(
             val onQueueSong = core.book.value.current?.current?.uid == engine.loaded.getOrNull(engine.index)
             when {
                 step.held -> Unit
-                // A start (ss1): at full gain, as the player plays.
+                // A start (ss1): at full gain, as the player plays, no ramp left running (fx2 item 1).
                 engine.campHolding && step.playing -> if (onQueueSong) {
+                    dip?.cancel()
                     engine.campGain = 1f
                     engine.campHold(false)
                 }
