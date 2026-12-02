@@ -74,14 +74,42 @@ class CampPartTest {
     @Test
     fun `a player is at its song's end once it paused there by itself or ended, and no more once a song is put on`() {
         val end = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
-        assertTrue(campEnded(Player.STATE_READY, playWhenReady = false, pausedFor = end, positionMs = 201_000, durationMs = 201_000))
-        assertTrue("the queue's end", campEnded(Player.STATE_ENDED, playWhenReady = false, pausedFor = end, positionMs = 201_000, durationMs = 201_000))
+        assertTrue(campEnded(Player.STATE_READY, atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 201_000, durationMs = 201_000))
+        assertTrue("the queue's end", campEnded(Player.STATE_ENDED, atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 201_000, durationMs = 201_000))
         // The next song put on at the Camp's place, waiting to play: its pause is still the one at the song's end.
-        assertFalse(campEnded(Player.STATE_BUFFERING, playWhenReady = false, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
-        assertFalse(campEnded(Player.STATE_READY, playWhenReady = false, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
-        assertFalse("not known yet", campEnded(Player.STATE_BUFFERING, playWhenReady = false, pausedFor = end, positionMs = 0, durationMs = C.TIME_UNSET))
-        assertFalse("the user's Pause", campEnded(Player.STATE_READY, playWhenReady = false, pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST, positionMs = 201_000, durationMs = 201_000))
-        assertFalse(campEnded(Player.STATE_READY, playWhenReady = true, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
+        assertFalse(campEnded(Player.STATE_BUFFERING, atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
+        assertFalse(campEnded(Player.STATE_READY, atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
+        assertFalse("not known yet", campEnded(Player.STATE_BUFFERING, atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 0, durationMs = C.TIME_UNSET))
+        assertFalse("the user's Pause", campEnded(Player.STATE_READY, atItemEnd = false, playWhenReady = false, pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST, positionMs = 201_000, durationMs = 201_000))
+        assertFalse(campEnded(Player.STATE_READY, atItemEnd = false, playWhenReady = true, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
+    }
+
+    @Test
+    fun `a player is at its song's end from its own pause there till it moves, though its place reads short of the length (cs1 item 17)`() = runTest {
+        // Council round 2: the end was read from the place alone, and ExoPlayer's place at its pause at a song's end can
+        // read a moment short of the decoded length.
+        val end = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+        assertTrue(campEnded(Player.STATE_READY, atItemEnd = true, playWhenReady = false, pausedFor = end, positionMs = 200_960, durationMs = 201_000))
+        val rig = FadeRig(this, crossfadeSeconds = 0)
+        rig.engine.setPauseAtEndOfItems(true)
+        rig.runToLeft(100)
+        rig.run(300)
+        assertFalse(rig.engine.playWhenReady)
+        assertTrue("paused at its end", rig.engine.atItemEnd)
+        rig.engine.seek(0, 30_000)
+        assertFalse("a seek", rig.engine.atItemEnd)
+        rig.engine.setPlayWhenReady(true)
+        rig.runToLeft(100)
+        rig.run(300)
+        assertTrue(rig.engine.atItemEnd)
+        rig.engine.load(rig.uids.map { Projected(it, rig.songOf(it)) }, 1, 50_000)
+        assertFalse("a load", rig.engine.atItemEnd)
+        rig.engine.setPlayWhenReady(true)
+        rig.runToLeft(100)
+        rig.run(300)
+        assertTrue(rig.engine.atItemEnd)
+        rig.engine.setPlayWhenReady(true)
+        assertFalse("a Play", rig.engine.atItemEnd)
     }
 
     @Test

@@ -194,6 +194,12 @@ interface FadeSlot : PlaybackEngine {
     /** Whether it last paused itself at the end of its song ([setPauseAtEndOfItems]), not paused by the phone (headphones out). */
     val pausedAtEnd: Boolean get() = !playWhenReady && pausedFor == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
 
+    /**
+     * It paused itself at its song's end ([Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM]) and has not moved since:
+     * no seek, load, Play or song start (cs1 item 17). Its place can read a moment short of the song's length there.
+     */
+    val atItemEnd: Boolean
+
     /** Whether this player asks for audio focus itself (alone, crossfade off) or leaves it to the engine (two). */
     fun setFocusHandled(handled: Boolean)
 
@@ -437,6 +443,9 @@ class CrossfadeEngine(
      * its one player asking for focus itself, so its pause for another app's sound is told apart from the user's (CampPart).
      */
     val pausedFor: Int get() = active.pausedFor
+
+    /** The player playing last paused itself at its song's end and has not moved since ([FadeSlot.atItemEnd]). */
+    val atItemEnd: Boolean get() = active.atItemEnd
 
     /** Each song pauses at its end ([setPauseAtEndOfItems]). */
     private var pauseAtEnd: Boolean = false

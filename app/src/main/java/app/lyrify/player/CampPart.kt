@@ -84,11 +84,12 @@ fun campWakes(was: CampView, now: CampView): Boolean = now.state != was.state ||
 
 /**
  * Whether a following player stopped at its song's end by itself ([app.lyrify.huddle.CampAt.ended]): in [state] ended, or
- * paused there ([pausedFor], [PausedBy.CAMP]) and still there at [positionMs] of its [durationMs]. A song put on after that
- * pause is no end, though the pause's reason stays the player's own till it plays.
+ * paused there and not moved since ([atItemEnd], cs1 item 17), or, as a backup, paused there ([pausedFor],
+ * [PausedBy.CAMP]) and still there at [positionMs] of its [durationMs]. A song put on after that pause is no end, though
+ * the pause's reason stays the player's own till it plays.
  */
-fun campEnded(state: Int, playWhenReady: Boolean, pausedFor: Int, positionMs: Long, durationMs: Long): Boolean =
-    state == Player.STATE_ENDED || !playWhenReady && pausedBy(pausedFor) == PausedBy.CAMP && durationMs > 0 && positionMs >= durationMs
+fun campEnded(state: Int, atItemEnd: Boolean, playWhenReady: Boolean, pausedFor: Int, positionMs: Long, durationMs: Long): Boolean =
+    state == Player.STATE_ENDED || atItemEnd || !playWhenReady && pausedBy(pausedFor) == PausedBy.CAMP && durationMs > 0 && positionMs >= durationMs
 
 /**
  * [song] as a host's Camp state names it: as long as its player decoded it ([decodedMs]; 0 or less when not known yet), not
@@ -239,7 +240,7 @@ class CampPart : ServicePart, CampPlayer {
                                 engine.playbackParameters.speed,
                                 engine.suppression != Player.PLAYBACK_SUPPRESSION_REASON_NONE,
                                 engine.durationMs.coerceAtLeast(0),
-                                campEnded(engine.playbackState, engine.playWhenReady, engine.pausedFor, engine.positionMs, engine.durationMs),
+                                campEnded(engine.playbackState, engine.atItemEnd, engine.playWhenReady, engine.pausedFor, engine.positionMs, engine.durationMs),
                             )
                             val late = settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0
                             val step = follower.step(state, serverNow, late, at, { hash -> camp.view.value.copies[hash] ?: camp.files.playable(hash) }, camp.files::ready, { hash -> hash !in camp.view.value.lookedUp }) { song, left ->

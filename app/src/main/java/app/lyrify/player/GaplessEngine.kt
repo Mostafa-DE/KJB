@@ -165,6 +165,7 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                atItemEnd = false
                 val uid = mediaItem?.mediaId?.toLongOrNull() ?: return
                 val lap = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
                 val natural = lap || reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
@@ -184,6 +185,7 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
             // Heard before onEvents, so the engine reads it with the pause.
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!playWhenReady) pausedFor = reason
+                atItemEnd = !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -231,6 +233,7 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
             return
         }
         changeSongs { player.setMediaItems(items.map(itemOf), index, positionMs) }
+        atItemEnd = false
         player.prepare()
     }
 
@@ -261,6 +264,7 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
 
     override fun seek(index: Int, positionMs: Long) {
         if (index !in 0 until player.mediaItemCount) return
+        atItemEnd = false
         player.seekTo(index, positionMs)
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
     }
@@ -271,6 +275,7 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
 
     override fun setPlayWhenReady(play: Boolean) {
         if (play && player.playbackState == Player.STATE_IDLE) player.prepare()
+        if (play) atItemEnd = false
         player.playWhenReady = play
     }
 
@@ -318,6 +323,9 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
     }
 
     override var pausedFor: Int = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
+        private set
+
+    override var atItemEnd: Boolean = false
         private set
 
     override fun setFocusHandled(handled: Boolean) = player.setAudioAttributes(player.audioAttributes, handled)

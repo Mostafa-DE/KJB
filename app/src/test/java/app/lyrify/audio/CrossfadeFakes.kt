@@ -57,6 +57,8 @@ class FakeSlot(
         private set
     override var pausedFor: Int = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
         private set
+    override var atItemEnd: Boolean = false
+        private set
     var focusHandled: Boolean = true
         private set
     var sessionId: Int = 100 + number
@@ -138,6 +140,7 @@ class FakeSlot(
 
     private fun loadUids(uids: List<Long>, at: Int, positionMs: Long) = changing {
         loaded = uids
+        atItemEnd = false
         index = if (uids.isEmpty()) -1 else at
         error = null
         anchor(positionMs)
@@ -224,6 +227,7 @@ class FakeSlot(
         if (index !in loaded.indices) return@changing
         val from = this.positionMs
         val other = index != this.index
+        atItemEnd = false
         this.index = index
         anchor(positionMs)
         if (other || playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
@@ -247,6 +251,7 @@ class FakeSlot(
     override fun setPlayWhenReady(play: Boolean) = changing {
         calls += "play $play"
         pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
+        if (play) atItemEnd = false
         if (play && playbackState == Player.STATE_IDLE && loaded.isNotEmpty()) buffer()
         anchor(positionMs)
         playWhenReady = play
@@ -340,6 +345,7 @@ class FakeSlot(
                     anchor(length)
                     playWhenReady = false
                     pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+                    atItemEnd = true
                 }
                 repeat == Repeat.ONE -> {
                     anchor(over)
