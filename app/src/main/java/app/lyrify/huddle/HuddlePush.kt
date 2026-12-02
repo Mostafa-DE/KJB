@@ -141,9 +141,11 @@ class HuddlePush(
 
     /**
      * Firebase's new address for this phone ([HuddlePushService.onNewToken]): kept and told to every friend on this part's
-     * scope, so Firebase's thread, which also brings the wake-ups, never waits on the server (council c2).
+     * scope, so Firebase's thread, which also brings the wake-ups, never waits on the server (council c2). One huddle.json
+     * could not keep is tried again as [keepAddress] tries, with the address Firebase has then, so an older one never
+     * replaces a newer (council c2 round 2).
      */
-    fun newToken(token: String): Job = scope.launch { huddle.setPush(token) }
+    fun newToken(token: String): Job = scope.launch { if (!huddle.setPush(token)) untilAddressed() }
 
     /**
      * Keeps this phone's wake-up address made and told as Huddle's friends and address change; runs until cancelled. An
@@ -152,12 +154,15 @@ class HuddlePush(
      * friends learn the new one without KJB being opened.
      */
     suspend fun keepAddress() {
-        huddle.state.map { it.friends.isNotEmpty() to it.push }.distinctUntilChanged().collect {
-            var wait = RETRY_MS
-            while (!address()) {
-                delay(wait)
-                wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
-            }
+        huddle.state.map { it.friends.isNotEmpty() to it.push }.distinctUntilChanged().collect { untilAddressed() }
+    }
+
+    /** [address] until it is done, after [RETRY_MS], then twice as long each time up to [RETRY_MAX_MS]. */
+    private suspend fun untilAddressed() {
+        var wait = RETRY_MS
+        while (!address()) {
+            delay(wait)
+            wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
         }
     }
 

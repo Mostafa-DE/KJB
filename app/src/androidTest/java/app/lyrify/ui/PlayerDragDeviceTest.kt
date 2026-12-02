@@ -93,7 +93,7 @@ class PlayerDragDeviceTest {
                                 RoundButton(R.drawable.ic_skip_next_fill, NEXT, size = 56.dp) { taps++ }
                                 SeekJump(R.drawable.ic_forward_10, FORWARD) { jumps++ }
                             }
-                            ProgressBar(ui, onSeek = { seeks += it })
+                            ProgressBar(ui, onTop = true, onSeek = { seeks += it })
                             Box(Modifier.fillMaxWidth().weight(1f).testTag(LYRICS)) {
                                 // Before the first line: the list rests at its top.
                                 SyncedLyrics(lines, position = { 0L }, enabled = true, style = PanelLine, frame = PanelFrame, ui = null, entry = null, quote = remember { mutableStateOf(null) }) {}

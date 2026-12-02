@@ -764,7 +764,7 @@ fun FullLyricsView() {
             ToastSlot(Modifier.padding(horizontal = ScreenPadding, vertical = 4.dp))
             GlassSurface(null, RoundedCornerShape(28.dp), Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(start = 18.dp, end = 10.dp, top = 6.dp, bottom = 6.dp)) {
-                    Column(Modifier.weight(1f)) { ProgressBar(ui, onSeek = connection::seekTo) }
+                    Column(Modifier.weight(1f)) { ProgressBar(ui, onTop = nav.state.views.lastOrNull() == FullScreen.FullLyrics, onSeek = connection::seekTo) }
                     PlayPauseButton(ui.playing, connection::playPause)
                 }
             }

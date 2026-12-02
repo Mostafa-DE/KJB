@@ -1,27 +1,37 @@
 package app.lyrify.ui
 
 import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -30,6 +40,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.lyrify.Lyrify
 import app.lyrify.R
@@ -47,6 +58,14 @@ import coil3.compose.AsyncImagePreviewHandler
 import coil3.compose.LocalAsyncImagePreviewHandler
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
+import java.time.Duration
+import kotlin.math.abs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -131,31 +150,43 @@ class PlayerViewTest {
 
     @Test
     fun anOlderTurnsWriteComingBackNeverTurnsTheCoverBackWhileANewerOneIsStillBeingWritten() {
-        // The lane's review (Grok, u2fix): turned to the lyrics, back and to the lyrics again while the settings were busy,
-        // the first write coming back let the second one turn the cover back.
+        // The lane's review (Grok, u2fix): turned to the lyrics and back while the settings were busy, the first write
+        // coming back turned the player to the lyrics again. Round 2 (Grok): driven by the settings' own file, as the
+        // player reads it; the shell's settings only give its first side.
         load()
         val store = Lyrify.settings(compose.activity)
-        var settings by mutableStateOf(Settings())
-        compose.setContent { Shell { PlayerView(settings) } }
-        val holding = CountDownLatch(1)
-        val held = CountDownLatch(1)
-        val writer = thread { runBlocking { store.update { holding.countDown(); held.await(); it } } }
-        assertTrue(holding.await(10, TimeUnit.SECONDS))
+        compose.setContent { Shell { PlayerView(Settings()) } }
+        val first = CountDownLatch(1)
+        val firstHeld = CountDownLatch(1)
+        val writer = thread { runBlocking { store.update { first.countDown(); firstHeld.await(); it } } }
+        assertTrue(first.await(10, TimeUnit.SECONDS))
         val cover = compose.activity.getString(R.string.player_cover, TITLE)
         val lyrics = compose.activity.getString(R.string.player_show_cover, TITLE)
+        // Another writer between the two turns' writes: the settings rest on the first turn's side until it lets go.
+        val second = CountDownLatch(1)
+        val secondHeld = CountDownLatch(1)
+        var between: Job? = null
         try {
-            for (side in listOf(cover, lyrics, cover)) {
-                compose.onNodeWithContentDescription(side).performClick()
-                compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
-            }
-            for (written in listOf(true, false)) {
-                settings = settings.copy(playerUi = settings.playerUi.copy(showLyrics = written))
-                compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
-            }
-            compose.onNodeWithContentDescription(lyrics).assertExists()
+            compose.onNodeWithContentDescription(cover).performClick()
+            compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            compose.waitForIdle()
+            between = CoroutineScope(Dispatchers.IO).launch(start = CoroutineStart.UNDISPATCHED) { store.update { second.countDown(); secondHeld.await(); it } }
+            compose.onNodeWithContentDescription(lyrics).performClick()
+            compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            compose.waitForIdle()
+            firstHeld.countDown()
+            // The first turn's write (made on the main thread) is in the file once the writer after it runs.
+            compose.waitUntil(10_000) { second.count == 0L }
+            assertTrue(runBlocking { store.settings.first() }.playerUi.showLyrics)
+            compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription(cover).assertExists()
         } finally {
-            held.countDown()
+            firstHeld.countDown()
+            secondHeld.countDown()
             writer.join()
+            // Waited for with the main thread free: a turn's write queued before it runs its change there.
+            compose.waitUntil(10_000) { between?.isCompleted != false }
             val reset = thread { runBlocking { store.update { it.copy(playerUi = it.playerUi.copy(showLyrics = false)) } } }
             compose.waitUntil(10_000) { !reset.isAlive }
         }
@@ -206,6 +237,182 @@ class PlayerViewTest {
         bar.performTouchInput { swipe(center, center + Offset(200.dp.toPx(), -30.dp.toPx()), durationMillis = 30) }
         compose.waitForIdle()
         assertEquals("quick, sideways", 2, opened)
+        // Council u2, round 2 (Grok): the touch slop counts, so a slow drag opens at 36 dp, not at about 44.
+        swipe(40, 400)
+        assertEquals("slow, just past the distance", 3, opened)
+    }
+
+    @Test
+    fun inARightToLeftLayoutTheProgressFillAndKnobGrowTogetherAndATapAtAQuarterSeeksToAQuarter() {
+        // Council u2, round 2 (P2-1): with a right-to-left language set on the phone the layout mirrors, and the fill grew
+        // from the left while the knob came in from the right.
+        load()
+        val ui = PlayerGraph.connection(compose.activity).ui.value!!.copy(positionMs = 30_000, durationMs = 100_000)
+        var sought = -1L
+        var highlight = Color.Unspecified
+        compose.setContent {
+            Shell {
+                highlight = LocalBrandColors.current.highlight
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Column(Modifier.fillMaxWidth().testTag(BAR)) { ProgressBar(ui, onTop = true, onSeek = { sought = it }) }
+                }
+            }
+        }
+        val bar = compose.onNodeWithTag(BAR)
+        val shot = bar.captureToImage().asAndroidBitmap()
+        val middle = with(compose.density) { (TOUCH / 2).roundToPx() }
+        val lit = (0 until shot.width).filter { x -> Color(shot.getPixel(x, middle)).let { abs(it.red - highlight.red) + abs(it.green - highlight.green) + abs(it.blue - highlight.blue) < 0.05f } }
+        assertTrue("lit from ${lit.minOrNull()} to ${lit.maxOrNull()} of ${shot.width}", lit.isNotEmpty() && lit.max() < shot.width / 2)
+        bar.performTouchInput { click(Offset(width * 0.25f, middle.toFloat())) }
+        compose.waitForIdle()
+        assertEquals(25_000.0, sought.toDouble(), 100.0)
+    }
+
+    @Test
+    fun whileItPlaysTheProgressKnobGlidesBetweenTheHalfSecondsAndPausedItStaysStill() {
+        // Council u2, round 2 (P3-1): the fill and the knob moved on a half-second clock, a jump of several dp each time
+        // on a short clip. Here a 2 s clip, 100 ms on: a twentieth of the bar, short of the half-second tick.
+        load()
+        val clip = PlayerGraph.connection(compose.activity).ui.value!!.copy(positionMs = 0, at = SystemClock.elapsedRealtime(), durationMs = 2_000, playing = true)
+        var ui by mutableStateOf(clip)
+        var highlight = Color.Unspecified
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Shell {
+                highlight = LocalBrandColors.current.highlight
+                Column(Modifier.fillMaxWidth().testTag(BAR)) { ProgressBar(ui, onTop = true, onSeek = {}) }
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        // Where the bar's highlight ends, in px: the knob's right edge.
+        fun knob(): Int {
+            val shot = compose.onNodeWithTag(BAR).captureToImage().asAndroidBitmap()
+            val middle = with(compose.density) { (TOUCH / 2).roundToPx() }
+            return (0 until shot.width).last { x -> Color(shot.getPixel(x, middle)).let { abs(it.red - highlight.red) + abs(it.green - highlight.green) + abs(it.blue - highlight.blue) < 0.05f } }
+        }
+        fun later() {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+            repeat(6) { compose.mainClock.advanceTimeByFrame() }
+        }
+        val first = knob()
+        later()
+        val moved = knob()
+        assertTrue("from $first to $moved", moved - first > 20)
+        ui = ui.copy(playing = false, positionMs = ui.positionAt(SystemClock.elapsedRealtime()), at = SystemClock.elapsedRealtime())
+        compose.mainClock.advanceTimeByFrame()
+        val paused = knob()
+        later()
+        assertEquals(paused, knob())
+        // Not only still: the clock waits for no frame, so nothing is drawn again for it (round 2 review, Grok).
+        val recomposers = Recomposer.runningRecomposers.value
+        assertTrue("$recomposers", recomposers.isNotEmpty() && recomposers.none { it.hasPendingWork })
+    }
+
+    @Test
+    fun underAnotherViewThePlayingBarStepsTwiceASecondInsteadOfDrawingEveryFrame() {
+        // Council u2, round 2 (Grok): under Full lyrics or the equalizer the player's bar is not seen, yet it drew on every
+        // frame. It still moves on, so a back swipe's peek shows the player where the song is.
+        load()
+        val clip = PlayerGraph.connection(compose.activity).ui.value!!.copy(positionMs = 0, at = SystemClock.elapsedRealtime(), durationMs = 2_000, playing = true)
+        var highlight = Color.Unspecified
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Shell {
+                highlight = LocalBrandColors.current.highlight
+                Column(Modifier.fillMaxWidth().testTag(BAR)) { ProgressBar(clip, onTop = false, onSeek = {}) }
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        fun knob(): Int {
+            val shot = compose.onNodeWithTag(BAR).captureToImage().asAndroidBitmap()
+            val middle = with(compose.density) { (TOUCH / 2).roundToPx() }
+            return (0 until shot.width).last { x -> Color(shot.getPixel(x, middle)).let { abs(it.red - highlight.red) + abs(it.green - highlight.green) + abs(it.blue - highlight.blue) < 0.05f } }
+        }
+        fun later(ms: Long) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+            compose.mainClock.advanceTimeBy(ms)
+            compose.mainClock.advanceTimeByFrame()
+        }
+        val first = knob()
+        later(100)
+        assertEquals(first, knob())
+        later(500)
+        assertTrue("from $first to ${knob()}", knob() - first > 100)
+    }
+
+    @Test
+    fun aPlayingBarStillLetsTheScreenSettleForTests() {
+        // Council u2, round 2 (Grok): its every-frame clock never let a Compose or Espresso test go idle while a song played.
+        load()
+        val clip = PlayerGraph.connection(compose.activity).ui.value!!.copy(positionMs = 0, at = SystemClock.elapsedRealtime(), durationMs = 200_000, playing = true)
+        compose.setContent { Shell { ProgressBar(clip, onTop = true, onSeek = {}) } }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_position)).assertExists()
+    }
+
+    @Test
+    fun aSwipeOnTheNowBarStillOpensThePlayerWhenTheShellRecomposesUnderTheFinger() {
+        // Council u2, round 2 (Grok): each recomposition of the shell hands the bar a new onOpen, which restarted the
+        // gesture, so a swipe made while a friend started playing (or anything else changed) did nothing.
+        var opened: Int? = null
+        var shell by mutableIntStateOf(0)
+        compose.setContent {
+            Shell {
+                val generation = shell
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened = generation }, onPlayPause = null)
+                }
+            }
+        }
+        val bar = compose.onNodeWithContentDescription(compose.activity.getString(R.string.nowbar_open_player, "Paper Lantern"), substring = true)
+        bar.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -20.dp.toPx()))
+        }
+        shell = 1
+        compose.waitForIdle()
+        bar.performTouchInput {
+            moveBy(Offset(0f, -40.dp.toPx()))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun afterATurnsWriteRacesAnotherWriterThePlayerStillFollowsTheSettings() {
+        // Council u2, round 2 (P3-4): another writer's side landing after a turn's write left that turn's side asked for,
+        // and the player no longer followed the settings until the next tap or open.
+        load()
+        val store = Lyrify.settings(compose.activity)
+        compose.setContent { Shell { PlayerView(Settings()) } }
+        val cover = compose.activity.getString(R.string.player_cover, TITLE)
+        val lyrics = compose.activity.getString(R.string.player_show_cover, TITLE)
+        val holding = CountDownLatch(1)
+        val held = CountDownLatch(1)
+        val writer = thread { runBlocking { store.update { holding.countDown(); held.await(); it } } }
+        assertTrue(holding.await(10, TimeUnit.SECONDS))
+        fun side(lyricsOn: Boolean) = thread { runBlocking { store.update { it.copy(playerUi = it.playerUi.copy(showLyrics = lyricsOn)) } } }
+        try {
+            compose.onNodeWithContentDescription(cover).performClick()
+            compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            // Another writer, queued after the turn's write: the cover.
+            val other = side(false)
+            held.countDown()
+            writer.join()
+            compose.waitUntil(10_000) { !other.isAlive }
+            compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            compose.onNodeWithContentDescription(cover).assertExists()
+            // And a later change still turns it.
+            val later = side(true)
+            compose.waitUntil(10_000) { !later.isAlive }
+            compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+            compose.onNodeWithContentDescription(lyrics).assertExists()
+        } finally {
+            held.countDown()
+            val reset = side(false)
+            compose.waitUntil(10_000) { !reset.isAlive }
+        }
     }
 
     @Test
@@ -280,6 +487,7 @@ class PlayerViewTest {
         const val TITLE = "Amber Lantern.mp3"
         const val NEXT = "Birch Harbour.mp3"
         const val FIELD = "field"
+        const val BAR = "bar"
         // The turn ([Motion.FLIP_MS]) and a frame or two after it.
         const val FLIP_SETTLED_MS = 1_000L
     }

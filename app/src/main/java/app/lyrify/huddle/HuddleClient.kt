@@ -144,8 +144,14 @@ class HuddleClient(
         call("messages/ack", body(ACKS to acks))?.code == OK
     }
 
-    override suspend fun dropBoxes(boxes: List<String>): Boolean = boxes.distinct().chunked(MAX_IDS).all { chunk ->
-        call("mailboxes/delete", body(MAILBOXES to JsonArray(chunk.map(::JsonPrimitive))))?.code == OK
+    override suspend fun dropBoxes(boxes: List<String>): PostAnswer {
+        val answers = boxes.distinct().chunked(MAX_IDS).map { chunk -> call("mailboxes/delete", body(MAILBOXES to JsonArray(chunk.map(::JsonPrimitive))))?.code }
+        return when {
+            // A request the server cannot take is refused for good, as a send's (council c2 round 2): never asked again.
+            answers.all { it == OK } -> PostAnswer.POSTED
+            answers.all { it == OK || it in REFUSALS } -> PostAnswer.REFUSED
+            else -> PostAnswer.NO_ANSWER
+        }
     }
 
     override suspend fun serverClock(): ClockSample? {
