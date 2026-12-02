@@ -1202,6 +1202,22 @@ class HuddleTest {
     }
 
     @Test
+    fun `a now names the open Camp only to a friend whose KJB can join it, never to one before 4_4 (ss1)`() = runTest {
+        // Opus review (ss1): a 4.3 friend saw Join on the face of a friend in a 4.4 Camp and heard "Not now".
+        val camp = "Y2FtcC1vbmUtMTIzNDU2Nw"
+        val (wren, _) = phone("Wren")
+        val (juniper, juniperState) = phone("Juniper", openCamp = { camp })
+        val (juniperOnWren, _) = friends(wren, juniper)
+        juniperState.change { it.copy(friends = it.friends.map { friend -> friend.copy(level = Messages.LYRICS_LEVEL) }) }
+        juniper.listening(NowState.PLAYING, 0, now + testScheduler.currentTime) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        wren.sync()
+        val told = wren.state.first().live.getValue(juniperOnWren.id)
+        assertEquals(NowState.PLAYING, told.state)
+        assertNull(told.openCamp)
+    }
+
+    @Test
     fun `a friend's playing began and last played as their KJB tells, and last played is kept on the phone across a restart`() = runTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, _) = phone("Juniper", ahead = -4_000)
@@ -2868,7 +2884,7 @@ class HuddleTest {
     }
 
     @Test
-    fun `friends of a 4_2 phone learn at its first sync on 4_3 that it reads a song file's lyrics, once`() = runTest {
+    fun `friends of a 4_2 phone learn at its first sync on a newer KJB what it speaks, once`() = runTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, juniperState) = phone("Juniper")
         friends(wren, juniper)
@@ -2877,10 +2893,10 @@ class HuddleTest {
         juniperState.change { it.copy(friends = it.friends.map { friend -> friend.copy(level = Messages.FILE_LEVEL) }) }
         wren.sync()
         juniper.sync()
-        assertEquals(Messages.LYRICS_LEVEL, juniperState.now.friends.single().level)
+        assertEquals(Messages.LEVEL, juniperState.now.friends.single().level)
         // Juniper's answer, and Wren's to it: Wren had Juniper at 4.2 too.
         wren.sync()
-        assertEquals(Messages.LYRICS_LEVEL, wrenState.now.friends.single().level)
+        assertEquals(Messages.LEVEL, wrenState.now.friends.single().level)
         juniper.sync()
         val sends = server.requests.count { it == "send" }
         wren.sync()

@@ -125,6 +125,27 @@ class CampPartTest {
     }
 
     @Test
+    fun `the host's own move fades out what plays till its time to be ready, is made then, held, and plays a start's lead before its start (ss1)`() {
+        // The owner's option C (ss1): the host's player never moves at the tap, so the old song's tail never comes back.
+        val move = HostMove(1, uid = 7, positionMs = 30_000)
+        // Its start at 10 s on the Camp's clock; a start takes 100 ms to sound, a move 200 ms to be ready.
+        fun step(at: HostMove = move, now: Long, goes: Boolean = true, ended: Boolean = false) = campHostStep(at, 10_000, now, goes, ended, 100, 200)
+        assertEquals(CampStep(fadeOutMs = 1_700, wakeMs = 1_700), step(now = 8_000))
+        assertEquals("ready: made, silent and held", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 200), step(now = 9_700))
+        assertEquals("woken late for it: made, held, playing at once", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 0), step(now = 10_050))
+        // Its song at its end before then (it pauses there, never going on into its next song): made at once.
+        assertEquals(CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 1_900), step(now = 8_000, ended = true))
+        val made = move.copy(made = true)
+        assertEquals(CampStep(playing = false, held = true, wakeMs = 100), step(made, now = 9_800))
+        assertEquals("a start's lead before its start: it plays", CampStep(), step(made, now = 9_900))
+        assertEquals(CampStep(), step(made, now = 10_400))
+        // Paused for everyone, the host's own Pause or away, before or after it was made: made now, as it is.
+        assertEquals(CampStep(seekTo = 30_000), step(now = 8_000, goes = false))
+        assertEquals(CampStep(seekTo = 30_000), step(made, now = 9_800, goes = false))
+        assertEquals("no clock: at once, as before 4.4", CampStep(seekTo = 30_000), campHostStep(move, null, 8_000, true, false, 100, 200))
+    }
+
+    @Test
     fun `only the user's own Pause steps a following phone out, the player's pause at a song's end goes on, another app's sound holds it`() {
         // Camp sync (cs1 item 2): KJB 4.3 took every pause it did not make itself for the user's, so a song's end, or
         // another app's music, stepped the member out of the Camp.

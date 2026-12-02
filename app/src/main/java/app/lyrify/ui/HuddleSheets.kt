@@ -87,6 +87,7 @@ import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SendAnswer
 import app.lyrify.huddle.Sent
+import app.lyrify.huddle.campJoins
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
@@ -870,13 +871,19 @@ internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
-            // Their open Camp, or the one they are in (cj1): Join or Ask to join, as the Library card's Join does.
+            // Their open Camp, or the one they are in (cj1): Join or Ask to join, as the Library card's Join does; with its
+            // host on a KJB before 4.4, "Needs KJB 4.4" (ss1).
             campJoinable(campView, friend, state.live[friend.id]?.openCamp, now)?.let { invite ->
-                CampCardRow(stringResource(R.string.camp_queue, invite.hostName), invite.song, stringResource(if (invite.join == CampJoin.ASK) R.string.camp_join_ask else R.string.camp_join), Modifier) {
-                    close()
-                    // On the activity's scope: the join outlives the sheet.
-                    lifecycle.launch {
-                        if (camp.join(invite.campId)) onPlayer() else toasts.show(Toast(resources.getString(R.string.camp_not_joined), R.drawable.ic_error, Tone.ERROR))
+                val joins = campJoins(invite, state)
+                CampCardRow(stringResource(R.string.camp_queue, invite.hostName), invite.song, stringResource(if (!joins) R.string.camp_host_old else if (invite.join == CampJoin.ASK) R.string.camp_join_ask else R.string.camp_join), Modifier) {
+                    if (!joins) {
+                        lifecycle.launch { toasts.show(Toast(resources.getString(R.string.camp_host_newer, invite.hostName), R.drawable.ic_error, Tone.ERROR)) }
+                    } else {
+                        close()
+                        // On the activity's scope: the join outlives the sheet.
+                        lifecycle.launch {
+                            if (camp.join(invite.campId)) onPlayer() else toasts.show(Toast(resources.getString(R.string.camp_not_joined), R.drawable.ic_error, Tone.ERROR))
+                        }
                     }
                 }
             }
@@ -993,13 +1000,13 @@ internal fun FriendMenuSheet(friend: Friend, onPage: ((Page) -> Unit)?, onCamp: 
             }
         }
         ActionRow(R.drawable.ic_send, stringResource(R.string.huddle_send_song_to, name)) { onSheet(HuddleSheet.SendTo(friend.id)) }
-        // The Camp's start sheet with them ticked (fx16); a KJB before 4.2 cannot join, as the start sheet says too.
+        // The Camp's start sheet with them ticked (fx16); a KJB before 4.4 cannot join (ss1), as the start sheet says too.
         onCamp?.let { camp ->
             ActionRow(
                 R.drawable.ic_local_fire_department,
                 stringResource(R.string.camp_start_with, name),
-                supporting = stringResource(R.string.camp_invite_old).takeIf { friend.level < Messages.FILE_LEVEL },
-                enabled = friend.level >= Messages.FILE_LEVEL,
+                supporting = stringResource(R.string.camp_invite_newer).takeIf { friend.level < Messages.CAMP_LEVEL },
+                enabled = friend.level >= Messages.CAMP_LEVEL,
             ) {
                 onSheet(null)
                 camp()

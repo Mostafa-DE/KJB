@@ -200,7 +200,9 @@ sealed interface Message {
      * new host has the queue (spec Amendments 1 and 2). Who controls, whether members add songs ([membersAdd]), the host
      * sends songs members lack ([autoSend]) and lets them keep those songs ([membersKeep]; else temporary copies, fx14), its
      * [members], and [ended] once it is over. To a member at [Messages.LYRICS_LEVEL], the [reactions] of the last moments
-     * (4.3), everyone's; to any other, none. Who can [join] (4.3, cm1; a KJB before passes over it).
+     * (4.3), everyone's; to any other, none. Who can [join] (4.3, cm1; a KJB before passes over it). A move of the host's
+     * (another song, a seek) starts on every phone at [startMs] on the server's clock (4.4, ss1): its [positionMs] is the
+     * place then, and [serverMs] is still when the state went; null for a state whose place is at [serverMs].
      */
     data class CampState(
         override val id: String,
@@ -224,6 +226,7 @@ sealed interface Message {
         val ended: Boolean = false,
         val join: CampJoin = CampJoin.INVITE,
         val reactions: List<CampReaction> = emptyList(),
+        val startMs: Long? = null,
     ) : Message
 
     /**
@@ -241,7 +244,9 @@ sealed interface Message {
      * [Messages.CAMP_ADD_MAX] (4.3, ma1: only to a host at [Messages.LYRICS_LEVEL], as a KJB before reads one song an ADD);
      * a NEED's [hash]; a CONTROL's [action] and [positionMs];
      * a RESEND's [fileId], [song] and [hash]; a WANT's, a NOT_HERE's and a NOT_NOW's [song]; a HERE's [hash], the song
-     * the member is getting, if any; an INVITE's [join], who can join its Camp (4.3, cm1: one of [CampJoin.ASK] or
+     * the member is getting, if any, and its [leadMs] (4.4, ss1): how long a move of the host's takes to reach the member
+     * and start on its phone (its states' delivery and its player's put-on time), for how far ahead the host starts its
+     * moves; an INVITE's [join], who can join its Camp (4.3, cm1: one of [CampJoin.ASK] or
      * [CampJoin.FREE] is to every friend, not by name; a KJB before passes over it); a PICK's [hash] and [nth], how many
      * of the next songs after it are of that hash too (4.3, pk1: the same song may come twice). One without the extras its
      * type takes does not open.
@@ -262,6 +267,7 @@ sealed interface Message {
         val favourite: Boolean = false,
         val nth: Int? = null,
         val songs: List<CampSong> = emptyList(),
+        val leadMs: Long? = null,
     ) : Message
 }
 
@@ -295,9 +301,9 @@ class NowCover(val jpeg: ByteArray) {
  * "h", "w", "f"), "y" who controls or the signal's type, "d" members add, "u" the host sends songs, "k" members keep them
  * (fx14), "m" members ("n" name, "e" state, "w" who, "o" getting the song, 4.3), "z" ended, "a" a control's action, "f" an
  * add's favourite (4.3), "n" how many of a pick's song come after it (4.3, pk1), "x" a state's or a member's reactions ("i" id, "e" emoji, "r" time, "w" who; 4.3, kind "react"
- * for a member's). A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e"
- * expiry, "k" key, "w" token, "c" the Camp; its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the
- * AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not
+ * for a member's), "l" a HERE's lead (4.4, ss1), "st" when a state's move starts on every phone (4.4, ss1; "r" stays when it went).
+ * A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e" expiry, "k" key, "w"
+ * token, "c" the Camp; its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not
  * know is passed over.
  */
 object Messages {
@@ -312,15 +318,23 @@ object Messages {
 
     /**
      * What this KJB speaks, told in its profile, invite link and join ([Message.Profile.level]): 2 from KJB 4.2 (song
-     * files, Camp, [FILE_LEVEL]), 3 from 4.3 (a song file's synced lyrics, [LYRICS_LEVEL]). A friend's KJB tells its own.
+     * files, Camp, [FILE_LEVEL]), 3 from 4.3 (a song file's synced lyrics, [LYRICS_LEVEL]), 4 from 4.4 (a Camp's moves
+     * start at one time on every phone, [CAMP_LEVEL]). A friend's KJB tells its own.
      */
-    const val LEVEL: Int = 3
+    const val LEVEL: Int = 4
 
     /** A friend's KJB at this level or more gets a song's file and Camp invites: KJB 4.2. */
     const val FILE_LEVEL: Int = 2
 
     /** A friend's KJB at this level or more gets a song file's synced lyrics with it ([Message.Share.lyrics]): KJB 4.3. */
     const val LYRICS_LEVEL: Int = 3
+
+    /**
+     * A Camp's phones are all at this level (KJB 4.4, ss1): each song change and seek its host makes starts on every one of
+     * them at one time on the Camp's clock ([Message.CampState.startMs]). A host at it invites, lets in and
+     * keeps only friends at it; a phone at it joins only a host at it ([campJoins]). Below it a friend reads "Needs KJB 4.4".
+     */
+    const val CAMP_LEVEL: Int = 4
 
     /**
      * The longest synced lyrics a song's file carries, in bytes of UTF-8 as sent and once rendered ([lyrics]): 16 KiB, five
@@ -515,6 +529,7 @@ object Messages {
                     // Who can join as a newer KJB tells it: those its host invites, as far as this one knows.
                     join = CampJoin.entries.firstOrNull { it.name.lowercase() == camp.text(JOIN_KEY) } ?: CampJoin.INVITE,
                     reactions = reactionsOf(camp[REACTIONS_KEY]),
+                    startMs = camp.long(START_KEY),
                 )
             }
             // A member's reactions to its host (4.3): a kind 4.2 does not know, never sent to it.
@@ -556,7 +571,7 @@ object Messages {
                         fileId = signal.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null,
                     )
                     CampSignalType.WANT, CampSignalType.NOT_HERE, CampSignalType.NOT_NOW -> Message.CampSignal(id, at, null, type, song = song ?: return null)
-                    CampSignalType.HERE -> Message.CampSignal(id, at, campId, type, hash = hash)
+                    CampSignalType.HERE -> Message.CampSignal(id, at, campId, type, hash = hash, leadMs = signal.long(LEAD_KEY)?.takeIf { it >= 0 })
                     CampSignalType.PICK -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null, nth = signal.long(NTH_KEY)?.takeIf { it in 0 until CAMP_NEXT_MAX }?.toInt() ?: return null)
                 }
             }
@@ -701,6 +716,7 @@ object Messages {
                                 if (message.ended) put(ENDED_KEY, JsonPrimitive(true))
                                 if (message.join != CampJoin.INVITE) put(JOIN_KEY, JsonPrimitive(message.join.name.lowercase()))
                                 if (message.reactions.isNotEmpty()) put(REACTIONS_KEY, reactionsJson(message.reactions))
+                                message.startMs?.let { put(START_KEY, JsonPrimitive(it)) }
                             },
                         ),
                     )
@@ -723,6 +739,7 @@ object Messages {
                                 if (message.join != CampJoin.INVITE) put(JOIN_KEY, JsonPrimitive(message.join.name.lowercase()))
                                 if (message.favourite) put(FAVOURITE_KEY, JsonPrimitive(true))
                                 message.nth?.let { put(NTH_KEY, JsonPrimitive(it)) }
+                                message.leadMs?.let { put(LEAD_KEY, JsonPrimitive(it)) }
                                 if (message.songs.isNotEmpty()) put(NEXT_KEY, JsonArray(message.songs.take(CAMP_ADD_MAX).map(::campSongJson)))
                             },
                         ),
@@ -872,6 +889,9 @@ object Messages {
     private const val CAMP_ID_KEY = "c"
     private const val SEQ_KEY = "o"
     private const val SERVER_MS_KEY = "r"
+
+    /** A Camp state's start (4.4, ss1): two letters, as every one letter is another key's somewhere. */
+    private const val START_KEY = "st"
     private const val STARTED_KEY = "r"
     private const val PLAYING_KEY = "b"
     private const val HASH_KEY = "h"
@@ -891,6 +911,7 @@ object Messages {
     private const val EMOJI_KEY = "e"
     private const val ACTION_KEY = "a"
     private const val NTH_KEY = "n"
+    private const val LEAD_KEY = "l"
     private const val FILE_KEY = "f"
     private const val EXT_KEY = "x"
     private const val HOST_KEY = "o"
