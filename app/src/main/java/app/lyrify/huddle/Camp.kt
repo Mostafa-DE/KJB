@@ -1755,12 +1755,18 @@ class Camp(
         }
     }
 
-    /** "Resume for everyone": the timeline starts again from its place, now. */
+    /**
+     * "Resume for everyone": the timeline starts again from its place, a [startLead] ahead, at one time on every phone as a
+     * move does (ss1; fx3 item 3): this phone's own queue's player holds till then (CampPart's), or its timeline names it.
+     */
     suspend fun resumeForEveryone() {
         if (_view.value.phase != CampPhase.HOSTING) return control(CampAction.PLAY)
         val own = lock.withLock {
             pausedAll = false
             resample()
+            val serverNow = serverNow()
+            val paused = _view.value.state?.takeIf { !it.playing }
+            if (serverNow != null && paused != null) _view.update { it.copy(state = paused.copy(playing = true, serverMs = serverNow, startMs = serverNow + COALESCE_MS + startLead())) }
             _view.value.ownQueue && _view.value.away == null
         }
         if (own) player?.control(CampAction.PLAY, null)

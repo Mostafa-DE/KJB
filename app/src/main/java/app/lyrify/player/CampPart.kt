@@ -174,8 +174,15 @@ fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolea
     }
 }
 
-/** Resume for everyone on the host's own queue (fx3 item 3). */
-fun campResume(engine: CrossfadeEngine, turns: CampTurns, view: CampView, number: () -> Long) = Unit
+/**
+ * Resume for everyone on the host's own queue (fx3 item 3, Opus P2-6): its song, paused at its place, starts there on every
+ * phone at one time ([app.lyrify.huddle.Camp.startOf]) as a move does ([CampTurns.takes]), the player held silent till then
+ * ([CrossfadeEngine.campHold]); a move the Camp does not take plays at once.
+ */
+fun campResume(engine: CrossfadeEngine, turns: CampTurns, view: CampView, number: () -> Long) {
+    val uid = engine.loaded.getOrNull(engine.index) ?: return
+    if (turns.takes(view, uid, engine.positionMs, playWhenReady = true, left = false, number)) engine.campHold(true)
+}
 
 /** A dip looks this often whether the player plays again after its seek. */
 private const val DIP_LOOK_MS: Long = 10
