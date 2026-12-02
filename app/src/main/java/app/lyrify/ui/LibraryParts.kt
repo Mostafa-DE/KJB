@@ -18,7 +18,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import app.lyrify.library.SongRef
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -684,8 +684,11 @@ fun SongLength(ms: Long, modifier: Modifier = Modifier, color: Color = MaterialT
 @Composable
 fun lengthWords(ms: Long): String = spokenLength(ms).map { (words, count) -> pluralStringResource(words, count, count) }.joinToString(" ")
 
-/** The path of the song KJB's own player has loaded; the shell provides it, so its row shows it playing. */
-val LocalPlayingPath = staticCompositionLocalOf<String?> { null }
+/**
+ * The path of the song KJB's own player has loaded; the shell provides it, so its row shows it playing. A song change
+ * redraws the rows that read it, not the whole shell under it (area council u1).
+ */
+val LocalPlayingPath = compositionLocalOf<String?> { null }
 
 /** A selected row's fill: the brand's container at 62% (.srow.sel). */
 private const val SELECTED_ALPHA = 0.62f
