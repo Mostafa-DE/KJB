@@ -25,8 +25,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -102,9 +104,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -116,10 +116,17 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.sp
 import app.lyrify.huddle.CampReaction
+import coil3.annotation.ExperimentalCoilApi
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImageModelEqualityDelegate
+import coil3.compose.LocalAsyncImageModelEqualityDelegate
+import coil3.compose.useExistingImageAsPlaceholder
+import coil3.gif.onAnimationEnd
+import coil3.gif.repeatCount
 import coil3.gif.AnimatedImageDecoder
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import android.content.Context
 import kotlin.math.sin
 
@@ -863,9 +870,9 @@ internal fun CampDetails(view: CampView?, open: Boolean, details: @Composable ()
  * ([campReactionRows], as they were when it opened) and, with [more], the other twelve in two rows of six under them, in
  * its columns ([onMore] for More or Fewer); each a tap to send. The player lays it over the song's details ([CampDetails]),
  * 10 dp in at each side, as on the cover. A touch anywhere on it is its own, between its round emoji too, never what is
- * under it. Each emoji plays its Noto art ([ReactionEmoji]); TalkBack reads each button by name. Composed for the whole
- * Camp and shown while [open], so the settings and the Huddle are read before it opens: it opens on this phone's own
- * order. Nothing for a Camp that does not react ([campReacts]).
+ * under it. Each emoji holds still on its Noto art's first frame and plays it once a tap ([ReactionEmoji]); TalkBack
+ * reads each button by name. Composed for the whole Camp and shown while [open], so the settings and the Huddle are read
+ * before it opens: it opens on this phone's own order. Nothing for a Camp that does not react ([campReacts]).
  */
 @Composable
 internal fun CampReactionPicker(view: CampView, open: Boolean, more: Boolean, onMore: (Boolean) -> Unit, modifier: Modifier) {
@@ -894,6 +901,9 @@ internal fun CampReactionPicker(view: CampView, open: Boolean, more: Boolean, on
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 row.forEach { emoji ->
                     val label = stringResource(REACTION_WORDS[Messages.CAMP_REACTIONS.indexOf(emoji)])
+                    // Its taps so far: each plays its emoji once. The emoji's own, not its place's: rows read again after a
+                    // picker restored open would hand them to another.
+                    var taps by remember(emoji) { mutableIntStateOf(0) }
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -901,6 +911,7 @@ internal fun CampReactionPicker(view: CampView, open: Boolean, more: Boolean, on
                             .size(44.dp, 48.dp)
                             .clip(CircleShape)
                             .clickable(role = Role.Button) {
+                                taps++
                                 scope.launch {
                                     // Each one sent counts on this phone alone, for the first row the next time it opens.
                                     if (camp.react(emoji)) store.update { it.copy(camp = it.camp.copy(reactionsSent = it.camp.reactionsSent + (emoji to (it.camp.reactionsSent[emoji] ?: 0) + 1))) }
@@ -910,7 +921,7 @@ internal fun CampReactionPicker(view: CampView, open: Boolean, more: Boolean, on
                                 contentDescription = label
                                 role = Role.Button
                             },
-                    ) { ReactionEmoji(emoji) }
+                    ) { ReactionEmoji(emoji, taps) }
                 }
                 if (n == 0) {
                     val label = stringResource(if (more) R.string.camp_react_fewer else R.string.camp_react_more)
@@ -935,14 +946,17 @@ internal fun CampReactionPicker(view: CampView, open: Boolean, more: Boolean, on
 }
 
 /**
- * A reaction's [emoji] as Google's Noto Animated Emoji plays it (4.4, rx2; [REACTION_ART]), looping while it shows; the
+ * A reaction's [emoji] as Google's Noto Animated Emoji plays it (4.4, rx2; [REACTION_ART]): in a bubble, looping while it
+ * shows; in the picker (4.4, rp2, the owner: hold still, animate only when tapped), still on its first frame, playing
+ * once each time [taps], its cell's taps so far, goes up (from its start again if it still plays), then still again. The
  * pig face, which Noto does not animate, is its still Noto image bouncing (the owner's mockup). With animations removed,
  * should its animation not load, or for a reaction no phone offers any more ([Messages.CAMP_REACTIONS_RETIRED]), the plain
  * emoji, still. All keep their size at every font, like an icon, so none is
  * cut by its cell. Decorative: its button or bubble says it.
  */
+@OptIn(ExperimentalCoilApi::class)
 @Composable
-internal fun ReactionEmoji(emoji: String) {
+internal fun ReactionEmoji(emoji: String, taps: Int? = null) {
     val art = REACTION_ART.getOrNull(Messages.CAMP_REACTIONS.indexOf(emoji))
     var failed by remember(emoji) { mutableStateOf(false) }
     when {
@@ -951,39 +965,39 @@ internal fun ReactionEmoji(emoji: String) {
             with(LocalDensity.current) { Text(emoji, fontSize = 26.dp.toSp(), lineHeight = 32.dp.toSp(), color = BrandLilac) }
         }
         art == R.drawable.reaction_pig_face -> {
-            // Two hops with a tilt about its chin, then a moment still, every 1.6 s.
-            val bounce = rememberInfiniteTransition(label = "pig face")
+            // Two hops with a tilt about its chin, then a moment still: every 1.6 s in a bubble, once a tap in the picker.
             // In dp up, and in degrees.
-            val lift = bounce.animateFloat(
-                0f,
-                0f,
-                infiniteRepeatable(
-                    keyframes {
-                        durationMillis = PIG_FACE_MS
-                        0f at 0 using FastOutSlowInEasing
-                        -3f at 320 using FastOutSlowInEasing
-                        0f at 640 using FastOutSlowInEasing
-                        -2f at 960 using FastOutSlowInEasing
-                        0f at 1_280 using FastOutSlowInEasing
-                    },
-                ),
-                label = "lift",
-            )
-            val tilt = bounce.animateFloat(
-                0f,
-                0f,
-                infiniteRepeatable(
-                    keyframes {
-                        durationMillis = PIG_FACE_MS
-                        0f at 0 using FastOutSlowInEasing
-                        -6f at 320 using FastOutSlowInEasing
-                        5f at 640 using FastOutSlowInEasing
-                        -3f at 960 using FastOutSlowInEasing
-                        2f at 1_280 using FastOutSlowInEasing
-                    },
-                ),
-                label = "tilt",
-            )
+            val lift = remember { Animatable(0f) }
+            val tilt = remember { Animatable(0f) }
+            LaunchedEffect(taps) {
+                if (taps == 0) return@LaunchedEffect
+                launch {
+                    lift.animateTo(
+                        0f,
+                        keyframes {
+                            durationMillis = PIG_FACE_MS
+                            0f at 0 using FastOutSlowInEasing
+                            -3f at 320 using FastOutSlowInEasing
+                            0f at 640 using FastOutSlowInEasing
+                            -2f at 960 using FastOutSlowInEasing
+                            0f at 1_280 using FastOutSlowInEasing
+                        }.let { if (taps == null) infiniteRepeatable(it) else it },
+                    )
+                }
+                launch {
+                    tilt.animateTo(
+                        0f,
+                        keyframes {
+                            durationMillis = PIG_FACE_MS
+                            0f at 0 using FastOutSlowInEasing
+                            -6f at 320 using FastOutSlowInEasing
+                            5f at 640 using FastOutSlowInEasing
+                            -3f at 960 using FastOutSlowInEasing
+                            2f at 1_280 using FastOutSlowInEasing
+                        }.let { if (taps == null) infiniteRepeatable(it) else it },
+                    )
+                }
+            }
             Image(
                 painterResource(art),
                 contentDescription = null,
@@ -996,7 +1010,27 @@ internal fun ReactionEmoji(emoji: String) {
         }
         else -> {
             val context = LocalContext.current
-            AsyncImage(remember(art, context) { reactionArtRequest(context, art) }, contentDescription = null, modifier = Modifier.size(32.dp), onError = { failed = true })
+            // The last of [taps] whose play came to its end, the one before stopped as a newer took its place included.
+            var played by remember(emoji) { mutableIntStateOf(0) }
+            val playing = taps == null || taps > played
+            // Coil's default asks again only when the art or its size changes, never for a play or the still frame.
+            CompositionLocalProvider(LocalAsyncImageModelEqualityDelegate provides AsyncImageModelEqualityDelegate.AllProperties) {
+                AsyncImage(
+                    remember(art, context, taps, playing) {
+                        when {
+                            taps == null -> reactionArtRequest(context, art)
+                            // Until each is drawn the one before stays: the still frame into the play, which starts on it, and back.
+                            // A cut, not the loader's fade, which would blend the still frame into the play's first ones.
+                            playing -> reactionArtRequest(context, art).newBuilder().repeatCount(0).onAnimationEnd { played = maxOf(played, taps) }.useExistingImageAsPlaceholder(true).crossfade(false).build()
+                            // Not animated, the app's loader draws a WebP's first frame.
+                            else -> ImageRequest.Builder(context).data(art).useExistingImageAsPlaceholder(true).build()
+                        }
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.size(32.dp),
+                    onError = { failed = true },
+                )
+            }
         }
     }
 }
