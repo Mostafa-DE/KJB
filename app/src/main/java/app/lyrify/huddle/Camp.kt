@@ -504,9 +504,12 @@ class CampFollower(private val ticks: () -> Long) {
             when {
                 // Held at its place (a seek that did not land on the ms too): it waits, then plays once, measured as a start. One
                 // paused a little off it (its pause for everyone heard a moment late) is sought there first, once (fx3 item 3).
+                // Still loading at its time to play (its start came with less time than its load, in2-2 11a), it is not let
+                // go: held, looked at again a frame on, then played on or put at the live place past the start (below), never
+                // heard from its held place late (council round 5, the member's twin of Opus F1).
                 onIt && !at.playing && abs(at.positionMs - target) <= SEEK_OVER_MS && (abs(at.positionMs - target) <= SPEED_FROM_MS || heldFor == start to target) -> {
                     heldFor = start to target
-                    if (goMs > 0) return CampStep(playing = false, next = next, done = done, wakeMs = goMs, held = true)
+                    if (goMs > 0 || at.buffering) return CampStep(playing = false, next = next, done = done, wakeMs = if (goMs > 0) goMs else DIP_FRAME_MS, held = true)
                     if (measuring != CampSeek.START) {
                         sought(CampSeek.START)
                         putOn = place.hash
@@ -553,6 +556,9 @@ class CampFollower(private val ticks: () -> Long) {
         // again; its put-on still on its way, it waits for it, held.
         if (heldFor != null && !at.playing && !at.suppressed && !at.ended) {
             if (!onIt && putting) return CampStep(playing = false, next = next, done = done, held = true)
+            // Still loading: held, looked at again a frame on, so a load ready a moment late plays on and a later one is sought
+            // to the live place, never let go to be heard from its held place late (council round 5).
+            if (onIt && at.buffering) return CampStep(playing = false, next = next, done = done, wakeMs = DIP_FRAME_MS, held = true)
             if (onIt) {
                 heldFor = null
                 if (abs(at.positionMs - aim) <= SPEED_FROM_MS) {
