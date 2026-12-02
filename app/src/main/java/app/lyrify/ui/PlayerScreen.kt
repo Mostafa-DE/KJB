@@ -31,6 +31,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxScope
@@ -180,6 +181,7 @@ import app.lyrify.tags.CoverVersions
 import coil3.compose.AsyncImage
 import coil3.imageLoader
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
@@ -648,16 +650,21 @@ internal fun rememberClock(running: Boolean, everyMs: Long = 250): Long = rememb
 
 /**
  * [rememberClock] as a state, for a reader that draws or derives: read in a draw lambda, a tick redraws without
- * recomposing; read in a derivedStateOf, only a change of what it derives recomposes.
+ * recomposing; read in a derivedStateOf, only a change of what it derives recomposes. [EVERY_FRAME] ticks on each frame,
+ * for a reader that draws something moving smoothly.
  */
 @Composable
-internal fun rememberClockState(running: Boolean, everyMs: Long = 250): State<Long> = produceState(SystemClock.elapsedRealtime(), running) {
+internal fun rememberClockState(running: Boolean, everyMs: Long = 250): State<Long> = produceState(SystemClock.elapsedRealtime(), running, everyMs) {
     value = SystemClock.elapsedRealtime()
     while (running) {
-        delay(everyMs)
+        // A frame wait that never ends while it plays: a Compose or Espresso test lets it go, so the screen can settle.
+        if (everyMs == EVERY_FRAME) withInfiniteAnimationFrameMillis {} else delay(everyMs)
         value = SystemClock.elapsedRealtime()
     }
 }
+
+/** [rememberClockState]'s tick on every frame the screen draws. */
+internal const val EVERY_FRAME = 0L
 
 // The player
 
@@ -692,16 +699,13 @@ fun PlayerView(settings: Settings) {
     val close = { nav.close(FullScreen.Player) }
     var lyricsRoute by remember { mutableStateOf<PlayerRoute?>(null) }
     // The side songs show, turned at once by a tap: the settings keep it in the background, never holding the turn up on
-    // the disk. They bring it back in step only once no turn's write is still running and they hold the side last asked
-    // for here, or the last write failed: the older side of a quick turn and back never shows again (u2fix).
+    // the disk. While a turn's write runs they are not followed, so the older side of a quick turn and back never shows
+    // again; once none runs they are read from the store as they are now, whoever wrote them (a failed write too), and
+    // followed (u2fix, round 2).
     var lyricsSide by rememberSaveable { mutableStateOf(settings.playerUi.showLyrics) }
-    var asked by remember { mutableStateOf<Boolean?>(null) }
     var writing by remember { mutableIntStateOf(0) }
-    LaunchedEffect(settings.playerUi.showLyrics, asked, writing) {
-        if (writing == 0 && (asked == null || asked == settings.playerUi.showLyrics)) {
-            asked = null
-            lyricsSide = settings.playerUi.showLyrics
-        }
+    LaunchedEffect(store) {
+        snapshotFlow { writing == 0 }.collectLatest { idle -> if (idle) store.settings.collect { lyricsSide = it.playerUi.showLyrics } }
     }
     val extras = rememberPlayerExtras()
     // A book's part, however it plays: its cover only, never the lyrics (LyricsViews.kt songLyrics), nor Share lyrics. Not
@@ -737,11 +741,13 @@ fun PlayerView(settings: Settings) {
     // "Tap the cover for lyrics", once, when the player first opens on the cover: once it has finished growing out of the
     // Now bar, so neither the write coming back nor the toast lands in the middle of the transform (u2fix).
     val container = LocalContainer.current
+    // Whether it is a book's part as known once it has grown: a cold open reads the library meanwhile (round 2).
+    val bookOnceGrown by rememberUpdatedState(book)
     LaunchedEffect(Unit) {
         if (container != null) snapshotFlow { container.visibility.transition.run { currentState == targetState } }.first { it }
         val first = store.settings.first().playerUi
         // Already turned to the lyrics by a tap while it grew: the write may not be back yet, and the hint is not needed.
-        if (!lyricsSide && flipHintOnOpen(first, book != false)) {
+        if (!lyricsSide && flipHintOnOpen(first, bookOnceGrown != false)) {
             store.update { it.copy(playerUi = it.playerUi.copy(flipHintShown = true)) }
             toasts.show(Toast(resources.getString(R.string.player_flip_hint), R.drawable.ic_lyrics))
         }
@@ -778,14 +784,11 @@ fun PlayerView(settings: Settings) {
                                 flips = !bookPart,
                                 onFlip = { lyrics ->
                                     if (lyrics) StatsGraph.interactions(context).lyrics(ui.item.song.path)
-                                    if (!bookPart) {
-                                        lyricsSide = lyrics
-                                        asked = lyrics
-                                    }
+                                    if (!bookPart) lyricsSide = lyrics
                                     writing++
                                     scope.launch {
-                                        val written = store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) }
-                                        if (--writing == 0 && !written) asked = null
+                                        store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) }
+                                        writing--
                                     }
                                 },
                                 onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) },
@@ -829,7 +832,7 @@ fun PlayerView(settings: Settings) {
                             // The part's handles go with the bar their stems reach into.
                             seek = {
                                 PartHandles(ui, extras)
-                                ProgressBar(ui, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
+                                ProgressBar(ui, onTop = nav.state.views.lastOrNull() == FullScreen.Player, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
                             },
                         )
                         QueueSwipe(ui, settings.library, queue) {
@@ -932,6 +935,15 @@ internal fun QueueSwipe(ui: PlayerUi, names: LibrarySettings, queue: QueueDrag, 
 }
 
 /**
+ * The player under the queue ([content]), out of TalkBack's tree while the queue shows over it, so TalkBack stays in the
+ * queue. Read here, in a scope of its own: the queue starting and ending recomposes this, never the whole player (u2fix).
+ */
+@Composable
+private fun UnderQueue(queue: QueueDrag, content: @Composable () -> Unit) {
+    Box(if (queue.shown) Modifier.clearAndSetSemantics { } else Modifier) { content() }
+}
+
+/**
  * The queue over the player ([QueueDrag], user feedback 2026-11-26 item 134; mockup player/preview-player-queue-v1.html,
  * .qpanel): a panel from under the status bar to above the navigation bar, 8 dp in, that follows the finger up from the
  * player's bottom part ([QueueSwipe]) and down from its top or its list at its top, over the player dimmed behind it.
@@ -941,15 +953,6 @@ internal fun QueueSwipe(ui: PlayerUi, names: LibrarySettings, queue: QueueDrag, 
  * bottom gesture area ([systemBottomTop]) never moves it (items 120 and 121), and TalkBack goes to its handle in a pane
  * named Queue with a dismiss. [content] fills it under its handle.
  */
-/**
- * The player under the queue ([content]), out of TalkBack's tree while the queue shows over it, so TalkBack stays in the
- * queue. Read here, in a scope of its own: the queue starting and ending recomposes this, never the whole player (u2fix).
- */
-@Composable
-private fun UnderQueue(queue: QueueDrag, content: @Composable () -> Unit) {
-    Box(if (queue.shown) Modifier.clearAndSetSemantics { } else Modifier) { content() }
-}
-
 @Composable
 internal fun QueuePanel(queue: QueueDrag, content: @Composable () -> Unit) {
     // Open, it shows whole from under the status bar: from there to the window's foot is the way it goes shut.
