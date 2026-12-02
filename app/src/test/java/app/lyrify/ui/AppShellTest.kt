@@ -18,11 +18,14 @@ import androidx.lifecycle.Lifecycle
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 /**
  * The shell's kept roots and the tab it opens on next time (area council u1, 2026-12-02): a dock destination's root
@@ -89,6 +92,28 @@ class AppShellTest {
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         assertEquals(1, writes)
         assertEquals(DockTab.PLAYLISTS, stored.nav.lastTab)
+    }
+
+    @Test
+    fun aSettingsWriteAskedForAsKjbLeavesTheScreenIsNotDroppedWithTheActivity() {
+        // The last tab is written at onStop, and a Back press ends the activity right after: its composition's scope is
+        // cancelled before a dispatched launch would run, and DataStore runs the change in the caller's job (u1fix review).
+        val app = File("src/main/java/app/lyrify/ui/MainActivity.kt").readText()
+        val write = "onSettings = { change -> scope.launch(start = CoroutineStart.UNDISPATCHED) { withContext(NonCancellable) {"
+        assertTrue(write, write in app)
+    }
+
+    @Test
+    fun theAiCountsAreCountedOnceAtTheStartThenOnlyWhereTheyShow() {
+        // Counted once at the start as before (no "All done" the first time Tools or the AI page opens), then only where
+        // they show or the dock's dot needs them, never in MainActivity (area council u1, item 9).
+        val shell = File("src/main/java/app/lyrify/ui/AppShell.kt").readText()
+        listOf(
+            "val aiCounted = state.aiWaitingShows || ai.hold == AiHold.NOT_ALLOWED",
+            "produceState<Pair<Int, Int>?>(null, ledger, ai.enabled, aiCounted) {",
+            "if (ai.enabled && (aiCounted || value == null)) {",
+        ).forEach { assertTrue(it, it in shell) }
+        assertFalse("AiQueue.of" in File("src/main/java/app/lyrify/ui/MainActivity.kt").readText())
     }
 
     /** The shell's page layer and its Back, each root counting each time it is built and let go of. */

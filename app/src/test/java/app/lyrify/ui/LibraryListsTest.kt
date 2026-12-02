@@ -234,7 +234,7 @@ class LibraryListsTest {
         listOf(
             "val shown = LocalLayerHeaded.current",
             "(null, library, ledger, settings, plays, shown) {",
-            "if (!shown || inputs == sortedFor.value) return@produceState",
+            "if (!shown || sortedFor.value?.zip(inputs)?.all { (kept, now) -> kept === now } == true) return@produceState",
             "sortedFor.value = inputs",
         ).forEach { assertTrue(it, songsTab.contains(it)) }
     }

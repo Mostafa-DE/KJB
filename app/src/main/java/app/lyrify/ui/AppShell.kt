@@ -202,17 +202,17 @@ fun AppShell(
     )
     // Songs waiting for the AI need a look at their files: off the main thread, while the AI is on, and only where they
     // show (Tools' AI row, the AI page, Companion Now's tile) or the dock's dot needs them (the AI held as not allowed).
-    // A ledger write during a sweep looks at no file meanwhile; the last counts stay until a new count as they show
-    // again (area council u1).
+    // They are counted once at the start too, so the first look shows no "All done" before them. A ledger write during
+    // a sweep looks at no file meanwhile; the last counts stay until a new count as they show again (area council u1).
     val aiCounted = state.aiWaitingShows || ai.hold == AiHold.NOT_ALLOWED
-    val aiCounts by produceState(0 to 0, ledger, ai.enabled, aiCounted) {
-        if (ai.enabled && aiCounted) {
+    val aiCounts = produceState<Pair<Int, Int>?>(null, ledger, ai.enabled, aiCounted) {
+        if (ai.enabled && (aiCounted || value == null)) {
             value = withContext(Dispatchers.IO) {
                 val at = System.currentTimeMillis()
                 AiQueue.of(ledger, at, ::audioWithoutLyrics).size to AiQueue.doneSince(ledger, at - DAY_MS)
             }
         }
-    }
+    }.value ?: (0 to 0)
     val dupes by rememberDuplicates().state.collectAsStateWithLifecycle()
     val tones by remember(context) { ToneListStore.of(context).state }.collectAsStateWithLifecycle(TonesState())
     // Bookmarks' count once they are read: a place kept as music plays changes no count, so it redraws nothing here.

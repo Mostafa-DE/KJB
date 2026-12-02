@@ -69,7 +69,9 @@ import app.lyrify.settings.DockTab
 import app.lyrify.settings.ThemeChoice
 import app.lyrify.update.Updates
 import app.lyrify.widget.Widgets
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
@@ -339,7 +341,9 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         TourHost {
             AppShell(
                 settings = settings,
-                onSettings = { change -> scope.launch { if (!store.update(change)) toasts.say(resources, R.string.settings_not_saved) } },
+                // Started at once and not cancelled with the screen: the last tab is written as KJB leaves it (AppShell's
+                // LastTabAtStop), and a Back press ends the activity and its scope right after.
+                onSettings = { change -> scope.launch(start = CoroutineStart.UNDISPATCHED) { withContext(NonCancellable) { if (!store.update(change)) toasts.say(resources, R.string.settings_not_saved) } } },
                 ledger = state,
                 track = track,
                 connected = connected,
