@@ -516,8 +516,11 @@ class CampSimTest {
             /** The user's Play. */
             fun play() = engine.setPlayWhenReady(true)
 
-            /** The user's Next: the session's seek to the next song from its start. */
-            fun tapNext() = engine.seek(engine.index + 1, 0)
+            /**
+             * The user's Next: the session's seek to the next song from its start, counted from the host's own move waiting
+             * for its start, as the session shows that song (LyrifyPlayer's campWaiting, fx3 item 2).
+             */
+            fun tapNext() = engine.seek((turns?.hostMove?.let { move -> engine.loaded.indexOf(move.uid).takeIf { it >= 0 } } ?: engine.index) + 1, 0)
 
             /** The user's tap on the row at [index] of the queue playing: the session's seek to its song, from its start. */
             fun pick(index: Int) = engine.seek(index, 0)
@@ -1812,6 +1815,48 @@ class CampSimTest {
         sim.assertTogether("h-ferry", tap, first = true)
         sim.assertSecondStart("h-lantern")
     }
+    // Round 7 (Fable, tl0 step 4): a second move while a member holds the first one's song for its start
+
+    @Test
+    fun `a host's second Next while a member still loads the first one's song held never lets that song be heard, the second starts on every phone together (round 7, Fable)`() = runTest(timeout = 60.seconds) {
+        // Fable round 7 (P2): a member holds the bell silent for the first Next's start, still loading it (Kit's load
+        // 400 ms), when the second Next's state comes; its step fades out what plays, and that fade's step let the hold go
+        // (CampPart.kt:806-813; heldFor cleared at the song change, Camp.kt:442-457): the bell was heard, a burst of the
+        // song no start named. Fable's two Nexts ~350 ms apart; in this sim the second state comes inside the members'
+        // loads of the bell (put on held ~0.85 s after the tap, its start 1.35 s after) for a second Next 0.9 s on.
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000, loads = LOADS + ("kit" to 400L))
+        val wren = sim["wren"]
+        sim.run(3_000)
+        val tap = sim.now
+        wren.tapNext()
+        sim.run(900)
+        wren.tapNext()
+        sim.run(10_000)
+        sim.story(tap - 500, tap + 4_000, "two host Nexts 0.9 s apart, kit's load 400 ms")
+        assertTrue("no phone plays the first Next's song: ${sim.firsts("h-bell", tap)}", !sim.anyPlayed("h-bell", tap, tap + 10_000))
+        sim.assertTogether("h-ferry", tap, first = true)
+    }
+
+    @Test
+    fun `a host's Next 10 s into the song its Next before started fades out on every phone, never a cut (round 7, Fable guard)`() = runTest(timeout = 60.seconds) {
+        // The guard of the fix above: a member's hold kept across a song change only while it still holds a start silent; one
+        // whose start sounded fades out for the next move as before.
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000, loads = LOADS + ("kit" to 400L))
+        val wren = sim["wren"]
+        sim.run(3_000)
+        wren.tapNext()
+        sim.run(10_000)
+        val tap = sim.now
+        wren.tapNext()
+        sim.run(10_000)
+        sim.story(tap - 500, tap + 4_000, "a Next 10 s into the song the Next before started")
+        sim.assertTogether("h-ferry", tap)
+        for (phone in sim.phones.values) {
+            val start = sim.firsts("h-ferry", tap).getValue(phone.name)!!
+            assertTrue("${phone.name}: the bell fades out before the ferry starts, never cut: ${phone.span(tap, start.atMs).map { it.gain }.distinct()}", phone.span(tap, start.atMs).any { it.hash == "h-bell" && it.gain in 0.5f..0.9f })
+        }
+    }
+
     @Test
     fun `a host's song removed while its tap's songs are read is never played, the song after it is (council round 4, Grok F2)`() = runTest(timeout = 60.seconds) {
         // Grok review F2: the read of the removed song still in flight was stamped for the move, which kept its number.
