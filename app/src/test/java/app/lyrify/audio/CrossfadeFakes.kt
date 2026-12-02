@@ -60,7 +60,7 @@ class FakeSlot(
     private val tagOf: (Long) -> Long = lengthOf,
     private val endOf: (Long) -> Long = lengthOf,
     var bufferMs: Long = BUFFER_MS,
-    private val seekMs: Long = 0,
+    var seekMs: Long = 0,
     private val resumeMs: Long = 0,
 ) : FadeSlot {
     val calls = mutableListOf<String>()

@@ -178,6 +178,13 @@ class CampSimTest {
                     slots.forEach { it.bufferMs = value }
                 }
 
+            /** How long this phone's player takes to seek inside its song, from now on (a part of the file not buffered, a slow disk). */
+            var seekMs: Long = SEEK_MS
+                set(value) {
+                    field = value
+                    slots.forEach { it.seekMs = value }
+                }
+
             /** The song after the one playing already buffered from now on ([FakeSlot.warmNextMs]): a Next to it is ready this soon. */
             var warmNextMs: Long? = null
                 set(value) {
@@ -299,7 +306,7 @@ class CampSimTest {
             private fun tuneOf(uid: Long): Tune = core.book.value.queues.flatMap { it.items }.first { it.uid == uid }.song.let { ref -> tunes.first { it.ref == ref } }
 
             private val engine = CrossfadeEngine(
-                newSlot = { FakeSlot(slots.size, { now }, { uid -> tuneOf(uid).card.durationMs }, bufferMs = loadMs, seekMs = SEEK_MS, resumeMs = resumeMs).also { it.warmNextMs = warmNextMs; slots += it } },
+                newSlot = { FakeSlot(slots.size, { now }, { uid -> tuneOf(uid).card.durationMs }, bufferMs = loadMs, seekMs = seekMs, resumeMs = resumeMs).also { it.warmNextMs = warmNextMs; slots += it } },
                 itemOf = { item -> MediaItem.Builder().setMediaId("${item.uid}").build() },
                 rules = object : FadeRules {
                     override fun mayFade(from: Long, to: Long): Boolean = false
@@ -522,6 +529,9 @@ class CampSimTest {
              */
             fun tapNext() = engine.seek((turns?.hostMove?.let { move -> engine.loaded.indexOf(move.uid).takeIf { it >= 0 } } ?: engine.index) + 1, 0)
 
+            /** The user's drag of the seek bar to [positionMs] in the song playing: the session's seek in it. */
+            fun scrub(positionMs: Long) = engine.seek(engine.index, positionMs)
+
             /** The user's tap on the row at [index] of the queue playing: the session's seek to its song, from its start. */
             fun pick(index: Int) = engine.seek(index, 0)
 
@@ -623,8 +633,8 @@ class CampSimTest {
                         }
                         CampAction.PAUSE -> pause()
                         CampAction.NEXT -> tapNext()
-                        CampAction.PREVIOUS -> engine.seek(engine.index, 0)
-                        CampAction.SEEK -> positionMs?.let { engine.seek(engine.index, it) }
+                        CampAction.PREVIOUS -> scrub(0)
+                        CampAction.SEEK -> positionMs?.let { scrub(it) }
                     }
                 }
             }
@@ -2051,6 +2061,31 @@ class CampSimTest {
             assertTrue("$name in step: ${offMs(sim[name], wren, tap + 3_000, tap + 10_000)} ms", offMs(sim[name], wren, tap + 3_000, tap + 10_000) <= IN_STEP_MS + 120)
             assertTrue(!sim[name].steppedOut(0))
         }
+    }
+
+    @Test
+    fun `a member whose seek is slower than its time to be ready joins a host's scrub at the live place, never late from its held place (Grok round 7, G7)`() = runTest(timeout = 60.seconds) {
+        // Grok round 7 (G7): a quick load lowered kit's time to be ready, so a scrub had it seek a short lead before its
+        // start; its seek into a part of the song not read yet took longer, and it was let go still loading: it sounded
+        // from its held place late, behind the others till its drift sought it on. The next seek near there is quick again.
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000, loads = LOADS + ("kit" to 150L))
+        val wren = sim["wren"]
+        val kit = sim["kit"]
+        sim.run(3_000)
+        wren.tapNext()
+        sim.run(8_000)
+        kit.seekMs = 300
+        val tap = sim.now
+        val place = 60_000L
+        wren.scrub(place)
+        while (abs(kit.heard.last().positionMs - place) > SEEK_OVER_MS) sim.run(TICK_MS)
+        kit.seekMs = SEEK_MS
+        sim.run(10_000)
+        sim.story(tap - 500, tap + 3_000, "a host's scrub, a member's seek slower than its time to be ready")
+        val first = kit.span(tap, tap + 10_000).first { it.hash == "h-bell" && it.positionMs >= place - SEEK_OVER_MS }
+        val live = sim["auk"].at(first.atMs)!!
+        assertTrue("kit joins at the live place: ${first.positionMs} ms, auk ${live.positionMs} ms", live.hash == "h-bell" && abs(first.positionMs - live.positionMs) <= IN_STEP_MS)
+        assertTrue("kit in step: ${offMs(kit, sim["auk"], first.atMs, first.atMs + 3_000)} ms", offMs(kit, sim["auk"], first.atMs, first.atMs + 3_000) <= IN_STEP_MS)
     }
 
     // 8. The same song queued twice in a row
