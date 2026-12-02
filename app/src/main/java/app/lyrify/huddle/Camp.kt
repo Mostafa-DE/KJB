@@ -604,8 +604,9 @@ class CampFollower(private val ticks: () -> Long) {
         }
         val kind = if (arriving) CampSeek.ARRIVING else CampSeek.IN_SONG
         val d = at.positionMs - aim
-        // In step near its song's end, the Camp's next song queued after it: the player runs on into it, gapless.
-        val runsOn = abs(d) < SPEED_FROM_MS && next != null && at.nextPath == next.path && left <= BOUNDARY_MS
+        // In step near its song's end, the Camp's next song queued after it: the player runs on into it, gapless. Only when its
+        // file ends where the Camp's song does: one that ends sooner waits there for the timeline (cs1 item 19).
+        val runsOn = abs(d) < SPEED_FROM_MS && next != null && at.nextPath == next.path && left <= RUN_ON_FROM_MS && abs(at.durationMs - place.song.durationMs) < SPEED_FROM_MS
         // Back in the Camp: placed at once, as a dip (silent already when CampPart kept the music down for it).
         if (placeNow && !at.buffering) {
             placeNow = false
@@ -727,6 +728,16 @@ class CampFollower(private val ticks: () -> Long) {
 
         /** How near a song's end the player and the timeline may be on either side of it. */
         private const val BOUNDARY_MS: Long = 1_500
+
+        /**
+         * In step this near its song's end, the player runs on into the Camp's next song ([CampStep.runsOn]). ExoPlayer reads
+         * a song's last samples ahead of playing them (its audio sink's buffer, Media3's PCM one up to 750 ms, and its
+         * decoder's): a pause at the end set while it does flushes the player (ExoPlayerImplInternal
+         * .setPauseAtEndOfWindowInternal), and one let go after it read the end leaves the change no gapless one (the stream
+         * set final, maybeUpdateReadingPeriod). Several steps before then, so a step that finds the player a moment off, or
+         * one late, still decides in time (council round 4, Fable P3-8, fx6 item 4).
+         */
+        private const val RUN_ON_FROM_MS: Long = 5_000
 
         /** A song left counts as played once the song after it is this far in. */
         private const val DONE_AFTER_MS: Long = 2_000

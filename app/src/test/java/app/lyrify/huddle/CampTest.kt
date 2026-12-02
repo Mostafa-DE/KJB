@@ -1040,6 +1040,10 @@ class CampTest {
         fun step(follower: CampFollower, positionMs: Long, nextPath: String? = bellCopy.path) =
             follower.step(state(positionMs = 200_000, serverMs = SERVER + 5_000), SERVER + 5_000, 0, at(lanternCopy.path, positionMs, durationMs = 201_000, nextPath = nextPath), copies::get) { _, _ -> null }
         assertTrue("in step", step(settled(), 200_020).runsOn)
+        // Decided seconds before the song's end, well before ExoPlayer reads its last samples, so the pause at the end is let
+        // go before then (council round 4, Fable P3-8, fx6 item 4: let go after, the change is no gapless one).
+        val ahead = settled().step(state(positionMs = 197_000, serverMs = SERVER + 5_000), SERVER + 5_000, 0, at(lanternCopy.path, 197_020, durationMs = 201_000, nextPath = bellCopy.path), copies::get) { _, _ -> null }
+        assertTrue("4 s before its end", ahead.runsOn)
         assertFalse("out of step: it pauses at its end", step(settled(), 200_120).runsOn)
         assertFalse("another song queued next", step(settled(), 200_020, fillerSong.path).runsOn)
         val early = settled()

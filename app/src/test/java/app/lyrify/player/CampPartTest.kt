@@ -297,8 +297,9 @@ class CampPartTest {
             later = { task -> scope.launch { task() } },
         )
 
-        /** Each ExoPlayer's own thread. */
-        private val loopers get() = slots.map { slot -> shadowOf((GaplessEngine::class.java.getDeclaredField("player").apply { isAccessible = true }.get(slot) as androidx.media3.exoplayer.ExoPlayer).playbackLooper) }
+        /** Each player's ExoPlayer, and its own thread. */
+        val exos get() = slots.map { slot -> GaplessEngine::class.java.getDeclaredField("player").apply { isAccessible = true }.get(slot) as androidx.media3.exoplayer.ExoPlayer }
+        private val loopers get() = exos.map { shadowOf(it.playbackLooper) }
 
         /** [ms] of virtual time, 10 ms at a time: each player's thread, then the main thread. */
         fun step(ms: Long) = repeat((ms / 10).toInt()) {
@@ -309,13 +310,13 @@ class CampPartTest {
 
         /** Till the player playing is ready: Media3's loader reads the file in real time, the virtual clock standing. */
         fun ready() {
-            repeat(500) {
+            repeat(3_000) {
                 if (engine.playbackState == Player.STATE_READY) return
                 loopers.forEach { it.idle() }
                 shadowOf(Looper.getMainLooper()).idle()
                 Thread.sleep(10)
             }
-            error("never ready: ${engine.error}")
+            error("never ready: state ${engine.playbackState}, ${engine.error}")
         }
 
         fun release() {
@@ -381,6 +382,44 @@ class CampPartTest {
             assertTrue("the start's lead moved by its time to its first sound, $heardAfter ms: ${follower.leadMs(CampSeek.START)}", follower.leadMs(CampSeek.START) in moved(heardAfter)..moved(heardAfter + 10))
         } finally {
             real.release()
+        }
+    }
+
+    @Test
+    fun `a pause at a song's end let go once a real ExoPlayer read that song to its end makes the change no gapless one, let go before it is (fx6 item 4, P3-8)`() {
+        // Council round 4 (Fable P3-8): the run-on into the Camp's next song lets the pause at the end go. ExoPlayer reads a
+        // song's last samples ahead of playing them; with the pause on it marks the song's stream final then
+        // (ExoPlayerImplInternal.maybeUpdateReadingPeriod), and a stream final cannot be followed by the next song's: the
+        // audio renderer plays out, is disabled and enabled again (RendererHolder.replaceStreamsOrDisableRendererForTransition),
+        // a gap. Robolectric's AudioTrack takes a short song whole, so here the song's end is read as soon as it is ready.
+        for (lateRelease in listOf(true, false)) {
+            val real = RealPlayer()
+            try {
+                real.engine.setPauseAtEndOfItems(true)
+                if (!lateRelease) real.engine.setPauseAtEndOfItems(false)
+                real.engine.load(listOf(Projected(1, tones(2)[0]), Projected(2, tones(2)[1])), 0, 0)
+                var disabled = 0
+                real.exos.single().addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+                    override fun onAudioDisabled(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderCounters: androidx.media3.exoplayer.DecoderCounters) {
+                        disabled++
+                    }
+                })
+                val started = mutableListOf<Pair<Long, Boolean>>()
+                real.engine.addListener(object : EngineListener {
+                    override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
+                        started += uid to natural
+                    }
+                })
+                real.ready()
+                real.engine.setPlayWhenReady(true)
+                real.step(500)
+                if (lateRelease) real.engine.setPauseAtEndOfItems(false)
+                real.step(4_000)
+                assertEquals("late $lateRelease: the next song went on by itself", listOf(2L to true), started)
+                assertEquals("late $lateRelease: the audio renderer went off and on again between the songs", if (lateRelease) 1 else 0, disabled)
+            } finally {
+                real.release()
+            }
         }
     }
 
