@@ -454,10 +454,12 @@ class CampFollower(private val ticks: () -> Long) {
             calmSince = null
             putOn = null
             slipAt = null
-            // Still held silent for a start it never let go (its song put on held, maybe still loading): the hold stands for
-            // the new song too, which is put on held at once, never let go by a fade out first (round 7, Fable). Playing,
-            // as today ([ready] clears it once a start sounds): the next move fades out what plays.
-            if (at.playing) heldFor = null
+            // Still held silent for a start it never let go (its song put on held, maybe still loading), and the new song
+            // starts ahead too: the hold stands for it, put on held at once, never let go by a fade out first (round 7,
+            // Fable). Playing, as today ([ready] clears it once a start sounds), the next move fades out what plays; and a
+            // song with no start ahead (the start long gone, the phone back from away) is put on to play, never held
+            // (Grok review of tl0).
+            if (at.playing || state.startMs?.let { it > serverNow } != true) heldFor = null
         }
         val done = leaving.firstOrNull()?.takeIf { place.positionMs >= DONE_AFTER_MS }?.also { leaving -= it }
         val copy = copyOf(place.hash)
@@ -520,6 +522,9 @@ class CampFollower(private val ticks: () -> Long) {
                 // own move ([app.lyrify.player.campHostStep]): till [PREPARE_LOOK_MS] past its time to play (Grok round 7).
                 // Ready over [SPEED_FROM_MS] late, it is sought to the live place below, never let go from here late.
                 onIt && !at.playing && abs(at.positionMs - target) <= SEEK_OVER_MS && (abs(at.positionMs - target) <= SPEED_FROM_MS || heldFor == start to target) -> {
+                    // A hold for another start: a start measured before it (let go, never sounded) is none of its own (Grok
+                    // review of tl0).
+                    if (heldFor?.first != start) measuring = null
                     heldFor = start to target
                     if (goMs > 0 || at.buffering && (putting || goMs > -PREPARE_LOOK_MS)) return CampStep(playing = false, next = next, done = done, wakeMs = if (goMs > 0) goMs else DIP_FRAME_MS, held = true)
                     if (goMs >= -SPEED_FROM_MS) {
@@ -585,8 +590,9 @@ class CampFollower(private val ticks: () -> Long) {
                     return CampStep(next = next, done = done)
                 }
                 sought(CampSeek.IN_SONG)
-                // Never before the song's start, as the dip above (council round 5, Grok P3), nor past its end (Grok round 7).
-                return CampStep(seekTo = (aim + leadMs(CampSeek.IN_SONG) + leadMs(CampSeek.START)).coerceAtMost(place.song.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE).coerceAtLeast(0), next = next, done = done)
+                // Never before the song's start, as the dip above (council round 5, Grok P3), nor past its end (Grok round 7):
+                // as long as its player read it, else as the timeline says.
+                return CampStep(seekTo = (aim + leadMs(CampSeek.IN_SONG) + leadMs(CampSeek.START)).coerceAtMost((at.durationMs.takeIf { it > 0 } ?: place.song.durationMs).takeIf { it > 0 } ?: Long.MAX_VALUE).coerceAtLeast(0), next = next, done = done)
             }
         }
         // A song's end (cs1 item 1): no song starts by itself. The player at its song's end with the timeline still in it

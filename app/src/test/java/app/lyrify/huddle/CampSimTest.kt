@@ -709,8 +709,9 @@ class CampSimTest {
 
     /**
      * Each scenario that passed is held to its golden trace, src/test/resources/camp-golden/<scenario>.txt, or writes it
-     * when there is none: per phone each song's start within [IN_STEP_MS] of the trace's, in time and place, and its place
-     * within [SEEK_OVER_MS] of the trace's wherever both play the same song. The Timeline lanes keep every trace but the
+     * when there is none: per phone each song's start within [IN_STEP_MS] of the trace's, in time and place, each song's end
+     * faded or cut as the trace's, and its place within [SEEK_OVER_MS] of the trace's wherever both play the same song. The
+     * traces' folder must be there (a run from another working directory writes none; Grok review of tl0). The Timeline lanes keep every trace but the
      * differences the owner approved (camp-timeline/tl0-outcome-table.md); a trace that rightly changes is deleted and run
      * again, so the change shows in its diff.
      */
@@ -719,8 +720,8 @@ class CampSimTest {
         override fun succeeded(description: Description) {
             val sim = ran ?: return
             val file = File("src/test/resources/camp-golden/${description.methodName.replace(Regex("[^A-Za-z0-9]+"), "-").trim('-')}.txt")
+            assertTrue("the golden traces at ${file.parentFile.absolutePath}", file.parentFile.isDirectory)
             if (!file.exists()) {
-                file.parentFile.mkdirs()
                 // One line a run, its first tick: a song played on from its place (within TRACE_SLACK_MS), or silence, at one
                 // gain in tenths.
                 file.writeText(
@@ -744,6 +745,9 @@ class CampSimTest {
                 for ((want, got) in traceStarts.zip(starts)) {
                     assertTrue("${phone.name}'s start $got off the trace's $want", abs(got.atMs - want.atMs) <= IN_STEP_MS && abs(got.positionMs - want.positionMs) <= IN_STEP_MS)
                 }
+                // Each song heard last under full gain (a fade, a dip) or at it (a cut, a song's end), as the trace's (Grok review
+                // of tl0: a fade that became a cut kept every start and place).
+                assertEquals("${phone.name}'s songs end faded (true) or at full gain, as the trace's", trace.zipWithNext().filter { (a, b) -> a.hash != null && b.hash != a.hash }.map { it.first.gain < 1f }, phone.heard.zipWithNext().filter { (a, b) -> a.hash != null && b.hash != a.hash }.map { (it.first.gain * 10).roundToInt() < 10 })
                 var at = 0
                 for (h in phone.heard) {
                     while (at + 1 < trace.size && trace[at + 1].atMs <= h.atMs) at++
