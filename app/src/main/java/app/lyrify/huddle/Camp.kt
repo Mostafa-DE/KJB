@@ -448,8 +448,9 @@ class CampFollower(private val ticks: () -> Long) {
             val prepareMs = goMs - leadMs(if (arriving) CampSeek.ARRIVING else CampSeek.PREPARE)
             fillingFor = null
             when {
-                // Held at its place (a seek that did not land on the ms too): it waits, then plays once, measured as a start.
-                onIt && !at.playing && abs(at.positionMs - target) <= SEEK_OVER_MS -> {
+                // Held at its place (a seek that did not land on the ms too): it waits, then plays once, measured as a start. One
+                // paused a little off it (its pause for everyone heard a moment late) is sought there first, once (fx3 item 3).
+                onIt && !at.playing && abs(at.positionMs - target) <= SEEK_OVER_MS && (abs(at.positionMs - target) <= SPEED_FROM_MS || heldFor == place.hash) -> {
                     heldFor = place.hash
                     if (goMs > 0) return CampStep(playing = false, next = next, done = done, wakeMs = goMs, held = true)
                     if (measuring != CampSeek.START) {
