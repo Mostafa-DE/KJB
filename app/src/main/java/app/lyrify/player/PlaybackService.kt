@@ -264,7 +264,7 @@ class PlaybackService : MediaLibraryService() {
         // equalizer is read; turned back on only at a song start (OffloadGate).
         scope.launch {
             val live = LiveEq.of(this@PlaybackService)
-            combine(settings, live.profiles, live.sound) { now, profiles, eq -> offloadWanted(now, eq.takeIf { profiles != null }) }
+            combine(settings, live.profiles, live.sound, CampPart.live) { now, profiles, eq, camp -> offloadWanted(now, eq.takeIf { profiles != null }, camp) }
                 .distinctUntilChanged()
                 .collect(offload::wanted)
         }

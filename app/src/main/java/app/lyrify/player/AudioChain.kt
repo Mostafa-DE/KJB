@@ -47,7 +47,7 @@ object AudioChain {
 fun offloadAllowed(advanced: AdvancedSettings, processing: Boolean): Boolean = advanced.audioOffload && !processing
 
 /** Whether offload may run now: [offloadAllowed], once the equalizer's profiles are read ([eq] is null until then). */
-fun offloadWanted(settings: Settings, eq: EqSound?): Boolean = eq != null && offloadAllowed(settings.advanced, AudioChain.processing(settings, eq))
+fun offloadWanted(settings: Settings, eq: EqSound?, camp: Boolean): Boolean = eq != null && offloadAllowed(settings.advanced, AudioChain.processing(settings, eq))
 
 /**
  * Audio offload as the engine applies it ([apply]), so the chain never drops out mid-song: off at once whenever some
