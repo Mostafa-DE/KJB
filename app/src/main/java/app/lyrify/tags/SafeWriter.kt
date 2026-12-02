@@ -2,6 +2,7 @@ package app.lyrify.tags
 
 import android.content.ContentUris
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import android.media.MediaScannerConnection
 import android.os.Environment
 import android.os.ParcelFileDescriptor
@@ -123,13 +124,21 @@ class PhoneSongFiles(context: Context) : SongFiles {
         cursor.use { if (it.moveToFirst()) it.getLong(0) else null }
     }
 
-    /** [ask] of MediaStore, a refusal (SecurityException) or a bad question (IllegalArgumentException) thrown as an IOException. */
+    /**
+     * [ask] of MediaStore, a refusal (SecurityException), a bad question (IllegalArgumentException) or a database or
+     * cursor that failed (SQLiteException, IllegalStateException) thrown as an IOException: a read that failed, which
+     * the start-up recovery counts, never an exception that stops it with later songs still held.
+     */
     private fun <T> asked(ask: () -> T): T = try {
         ask()
     } catch (e: SecurityException) {
         throw IOException("MediaStore refused", e)
     } catch (e: IllegalArgumentException) {
         throw IOException("MediaStore could not be asked", e)
+    } catch (e: SQLiteException) {
+        throw IOException("MediaStore could not be read", e)
+    } catch (e: IllegalStateException) {
+        throw IOException("MediaStore could not be read", e)
     }
 
     override fun openToRead(path: String): OpenSong {
