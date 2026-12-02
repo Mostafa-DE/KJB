@@ -188,15 +188,19 @@ data class HostMove(val number: Long, val uid: Long, val positionMs: Long, val m
  * where the Camp is by the time it sounds, the seek made ready ([inSongLeadMs], [CampSeek.IN_SONG]) and then heard from its
  * hold ([startLeadMs]; council round 4, Grok, fx6 item 6), and played, so the host never
  * plays behind its members, its next state pulling them back (fx3 item 5, GPT P2); not made yet, it is made held first, so
- * the old song never comes back up (Grok review). Its output's "My speaker is late" ([lateMs]): each time that much
- * earlier, a seek let go late that much further on, so the host's speaker sounds its start with its members' (council
- * round 4, Opus P2).
+ * the old song never comes back up (Grok review). Made and its song still [loading] at a start's lead before its start (a
+ * load slower than its learnt time to be ready): still held, looked at again a frame on, so a load ready a moment late
+ * plays on and a later one goes to the live place as above, never heard late from its held place (council round 6, Opus
+ * F2, Fable F1); at most [CampFollower.PREPARE_LOOK_MS] past it, then as before, never held for good. Its output's "My
+ * speaker is late" ([lateMs]): each time that much earlier, a seek let go late that much further on, so the host's speaker
+ * sounds its start with its members' (council round 4, Opus P2).
  */
 fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolean, ended: Boolean, loading: Boolean, startLeadMs: Long, prepareLeadMs: Long, inSongLeadMs: Long, lateMs: Long): CampStep {
     if (startsAt == null || serverNow == null || !goes) return CampStep(seekTo = move.positionMs)
     val go = startsAt - startLeadMs - lateMs - serverNow
     val ready = go - prepareLeadMs
     return when {
+        move.made && loading && go > -CampFollower.PREPARE_LOOK_MS -> CampStep(playing = false, held = true, wakeMs = if (go > 0) go else DIP_LOOK_MS)
         go < -SPEED_FROM_MS && move.made -> CampStep(seekTo = move.positionMs + serverNow - startsAt + inSongLeadMs + startLeadMs + lateMs)
         !move.made && ready > 0 && !ended -> CampStep(fadeOutMs = ready, wakeMs = ready)
         !move.made -> CampStep(seekTo = move.positionMs, playing = false, held = true, wakeMs = go.coerceAtLeast(0))

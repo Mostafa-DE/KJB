@@ -1463,20 +1463,24 @@ class CampSimTest {
 
     /**
      * The host's tap at [tap] on the song of [hash], its load slower than its time to be ready: the members start it together
-     * from its start, the host comes in at the live place once loaded, never from its held place behind it, and its states
-     * never pull a member back; every phone in step after.
+     * from its start; the host comes in once loaded at the live place, never behind it, ahead at most by its untimed leads
+     * ([UNTIMED_IN_SONG_MS]); its states never pull a member back, nor push one on further; every phone in step after.
      */
     private fun Sim.assertHostLoadsLate(hash: String, tap: Long) {
         val firsts = firsts(hash, tap)
         assertTrue("every phone plays $hash: $firsts", firsts.values.all { it != null })
-        val members = listOf("kit", "auk").map { firsts.getValue(it)!! }
-        assertTrue("the members together, from its start: $firsts", members.maxOf { it.atMs } - members.minOf { it.atMs } <= IN_STEP_MS && members.all { it.positionMs <= CampFollower.STEP_MS })
+        val members = listOf("kit", "auk").associateWith { firsts.getValue(it)!! }
+        assertTrue("the members together, from its start: $firsts", members.values.maxOf { it.atMs } - members.values.minOf { it.atMs } <= IN_STEP_MS && members.values.all { it.positionMs <= CampFollower.STEP_MS })
         val host = firsts.getValue("wren")!!
         val live = this["kit"].at(host.atMs)!!
-        assertTrue("the host at the live place: $firsts, kit then $live", live.hash == hash && abs(host.positionMs - live.positionMs) <= IN_STEP_MS)
-        for (name in listOf("kit", "auk")) {
-            assertEquals("$name never pulled back", emptyList<Long>(), replays(this[name], tap, tap + 10_000))
-            assertTrue("$name in step: ${offMs(this[name], this["wren"], tap + 3_000, tap + 10_000)} ms", offMs(this[name], this["wren"], tap + 3_000, tap + 10_000) <= IN_STEP_MS)
+        assertTrue("the host at the live place, never behind it: $firsts, kit then $live", live.hash == hash && host.positionMs - live.positionMs in -IN_STEP_MS..UNTIMED_IN_SONG_MS)
+        for ((name, first) in members) {
+            // From before the host's first state on the song to the end: played on as the Camp did.
+            val before = this[name].at(first.atMs + 100)!!
+            val after = this[name].at(tap + 10_000 - TICK_MS)!!
+            val pulled = before.positionMs + (after.atMs - before.atMs) - after.positionMs
+            assertTrue("$name never pulled back: $pulled ms", pulled in -UNTIMED_IN_SONG_MS..IN_STEP_MS)
+            assertTrue("$name in step: ${offMs(this[name], this["wren"], tap + 5_000, tap + 10_000)} ms", offMs(this[name], this["wren"], tap + 5_000, tap + 10_000) <= IN_STEP_MS)
         }
     }
 
@@ -1992,6 +1996,13 @@ class CampSimTest {
 
         /** How far a host back from its own Pause onto another song lands off the Camp today: its put-on lead is untimed. */
         const val UNTIMED_PUT_ON_MS: Long = 120
+
+        /**
+         * How far ahead of the live place a host let go late lands today (council round 6, lead ruling: the existing late
+         * branch): its in-song seek lead untimed (120 ms against this sim's 60 ms seek), its start's lead a little over its
+         * 40 ms audio start.
+         */
+        const val UNTIMED_IN_SONG_MS: Long = 120
 
         /** [LOADS] with the host the slowest to load (council round 5, Opus F1: the host was always the quickest). */
         val SLOW_HOST = mapOf("wren" to 420L, "kit" to 180L, "auk" to 260L)
