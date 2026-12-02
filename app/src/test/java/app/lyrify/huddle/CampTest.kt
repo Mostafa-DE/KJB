@@ -921,6 +921,32 @@ class CampTest {
     }
 
     @Test
+    fun `the same song queued next to itself waits at its end till the aim is at the repeat, then is sought to its start in the song it has, nothing put on (in2-1)`() {
+        // in2's simulation (in2-1): at the repeat the player, on the same file, was put on again with a load's lead and
+        // landed 0.12 s ahead of the Camp. The lead's ruling: the natural continuation (cs1 item 16), no load and no lead.
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        val twice = state(positionMs = 200_700, next = listOf(CampSong(lantern, "h-lantern"), CampSong(bell, "h-bell")))
+        // The player at the lantern's end by itself, nothing after it: the Camp's queue holds no file twice in a row.
+        val ended = at(lanternCopy.path, 201_000, playing = false, durationMs = 201_000, ended = true)
+        val follower = CampFollower { 0 }
+        val seekLead = follower.leadMs(CampSeek.IN_SONG)
+        fun step(serverMs: Long, lateMs: Long = 0, follower: CampFollower = CampFollower { 0 }) = follower.step(twice, SERVER + serverMs, lateMs, ended, copies::get) { _, _ -> null }
+        // It waits at the end, woken as the aim gets to the repeat's start: "My speaker is late" 120 ms, that much sooner.
+        assertEquals(CampStep(playing = false, next = lanternCopy, wakeMs = 300), step(0, follower = follower))
+        assertEquals(CampStep(playing = false, next = lanternCopy, wakeMs = 180), step(0, lateMs = 120))
+        // There: sought to the repeat's start a seek's lead on and played, the bell queued after it.
+        assertEquals(CampStep(seekTo = seekLead, next = bellCopy), step(300, follower = follower))
+        assertEquals("the speaker late, the place still at the lantern's end", CampStep(seekTo = seekLead, next = lanternCopy), step(180, lateMs = 120))
+        assertEquals(CampStep(seekTo = 200 + seekLead, next = bellCopy), step(500))
+        // Woken late, over 400 ms past the repeat's start: put on at the live place, as for another song.
+        val late = CampFollower { 0 }
+        assertEquals(CampStep(play = lanternCopy, seekTo = 600 + late.leadMs(CampSeek.PUT_ON), next = bellCopy), step(900, follower = late))
+        // Another song before the lantern on the timeline (the host's Previous to its start is cs1's): put on, as before.
+        val other = state(positionMs = 187_000, song = bell, next = listOf(CampSong(lantern, "h-lantern"))).copy(hash = "h-bell")
+        assertEquals(lanternCopy, CampFollower { 0 }.step(other, SERVER + 600, 0, ended, copies::get) { _, _ -> null }.play)
+    }
+
+    @Test
     fun `a player waiting at its song's end plays that song again when the timeline goes back in it or plays it again`() {
         // Grok review (cs1 item 1): the wait at a song's end held for as long as the timeline was in that song, so a
         // Previous to its start, a seek back or the same song next stayed silent for the whole song.

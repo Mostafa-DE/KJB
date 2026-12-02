@@ -519,6 +519,21 @@ class CampFollower(private val ticks: () -> Long) {
             }
             if (!onIt && at.nextPath == copy.path && aim <= SEEK_OVER_MS) return CampStep(next = copy, done = done)
         }
+        // The same song queued next to itself (in2-1, the lead's ruling): the Camp's queue never holds one file twice in a
+        // row ([app.lyrify.player.QueueBook.campNext]), so the player ends the song with none after it. That is the natural
+        // continuation all the same: it waits at the end till the aim is at the repeat's start ("My speaker is late" that
+        // much sooner), then is sought there in the song it has, a seek's lead on, and plays: no load, no load's lead.
+        // Woken over [SEEK_OVER_MS] past that start, it is put on as below.
+        val repeatMs = when {
+            next?.path == copy.path -> aim - place.song.durationMs
+            place.index > 0 && (if (place.index == 1) state.hash else state.next[place.index - 2].hash) == place.hash -> aim
+            else -> null
+        }
+        if (onIt && at.ended && repeatMs != null && place.song.durationMs > 0 && repeatMs <= SEEK_OVER_MS) {
+            if (repeatMs < 0) return CampStep(playing = false, next = next, done = done, wakeMs = -repeatMs)
+            sought(CampSeek.IN_SONG)
+            return CampStep(seekTo = repeatMs + leadMs(CampSeek.IN_SONG), next = next, done = done)
+        }
         // Gone on that way with the aim past the song's end while the place is still in it ("My speaker is late"): the next
         // song plays on, the one after it queued.
         if (!onIt && next != null && (at.path == next.path || at.path == nextPath) && place.song.durationMs > 0 && aim >= place.song.durationMs) {

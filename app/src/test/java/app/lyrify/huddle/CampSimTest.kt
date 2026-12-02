@@ -1003,7 +1003,6 @@ class CampSimTest {
         return sim to change
     }
 
-    @Ignore("finding in2-1: the same file queued twice, a member is put on again at the repeat with a load's lead (onIt skips cs1 item 16's play-on), lands about 0.12 s ahead and is still 93 ms off 5 s later")
     @Test
     fun `the same song queued twice in a row plays twice on every member, its second start the Camp's`() = runTest(timeout = 60.seconds) {
         val (sim, change) = sameTwice()
