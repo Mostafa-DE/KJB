@@ -953,24 +953,24 @@ class CampPlayerLayoutTest {
             assertTrue(emoji.toString(), row.zipWithNext().all { (left, right) -> right.left >= left.right })
         }
         try {
-            sent(mapOf("🎶" to 5, "🐷" to 3, "🔥" to 3, "🎸" to 1))
+            sent(mapOf("🎷" to 5, "🐷" to 3, "🔥" to 3, "🎸" to 1))
             compose.setContent { Shell(1f) { CoverAndPicker(312.dp) } }
             compose.waitForIdle()
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
             // The most sent first, the fire before the pig face (both 3, the fire first in the list), the unsent after.
-            inOneRow(listOf("🎶", "🔥", "🐷", "🎸", "❤️", "😂"))
+            inOneRow(listOf("🎷", "🔥", "🐷", "🎸", "❤️", "😂"))
             compose.onNodeWithContentDescription(words("🐖")).assertDoesNotExist()
             // Sent meanwhile, the pig now leads; the open row stays as it opened.
-            sent(mapOf("🐖" to 9, "🎶" to 5))
+            sent(mapOf("🐖" to 9, "🎷" to 5))
             compose.waitForIdle()
-            inOneRow(listOf("🎶", "🔥", "🐷", "🎸", "❤️", "😂"))
+            inOneRow(listOf("🎷", "🔥", "🐷", "🎸", "❤️", "😂"))
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_more)).performClick()
             inOneRow(listOf("😮", "👏", "🤘", "🐖", "😡", "💃"))
             inOneRow(listOf("😭", "😢", "🤯", "🫶", "😴", "😎"))
             // Closed and opened again: the new order, and the others hidden until More.
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_close)).performClick()
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
-            inOneRow(listOf("🐖", "🎶", "❤️", "🔥", "😂", "😮"))
+            inOneRow(listOf("🐖", "🎷", "❤️", "🔥", "😂", "😮"))
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_more)).assertExists()
             compose.onNodeWithContentDescription(words("🐷")).assertDoesNotExist()
         } finally {

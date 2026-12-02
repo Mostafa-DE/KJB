@@ -311,7 +311,7 @@ class CampScreenTest {
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("if (inCamp) CampReactions("))
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
-        for (words in listOf(">React<", ">Close reactions<", ">Love<", ">Fire<", ">Laugh<", ">Wow<", ">Clap<", ">Rock on<", ">Pig face<", ">Pig<", ">Angry<", ">Guitar<", ">Dance<", ">Cry<", ">Tear<", ">Music notes<", ">Mind blown<", ">Heart hands<", ">Sleepy<", ">Cool<", ">More reactions<", ">Fewer reactions<")) {
+        for (words in listOf(">React<", ">Close reactions<", ">Love<", ">Fire<", ">Laugh<", ">Wow<", ">Clap<", ">Rock on<", ">Pig face<", ">Pig<", ">Angry<", ">Guitar<", ">Dance<", ">Cry<", ">Tear<", ">Saxophone<", ">Mind blown<", ">Heart hands<", ">Sleepy<", ">Cool<", ">More reactions<", ">Fewer reactions<")) {
             assertTrue(words, words in strings)
         }
     }
@@ -353,8 +353,8 @@ class CampScreenTest {
         assertEquals(Messages.CAMP_REACTIONS.chunked(6), campReactionRows(emptyMap()))
         // The most sent first; the fire and the pig face tie at 3, so the fire, first in the list, goes first; the unsent
         // fill the row in the list's order. A count of an emoji KJB does not have changes nothing.
-        val rows = campReactionRows(mapOf("🎶" to 5, "🐷" to 3, "🔥" to 3, "🎸" to 1, "🦄" to 50))
-        assertEquals(listOf("🎶", "🔥", "🐷", "🎸", "❤️", "😂"), rows[0])
+        val rows = campReactionRows(mapOf("🎷" to 5, "🐷" to 3, "🔥" to 3, "🎸" to 1, "🦄" to 50))
+        assertEquals(listOf("🎷", "🔥", "🐷", "🎸", "❤️", "😂"), rows[0])
         assertEquals(listOf(listOf("😮", "👏", "🤘", "🐖", "😡", "💃"), listOf("😭", "😢", "🤯", "🫶", "😴", "😎")), rows.drop(1))
     }
 

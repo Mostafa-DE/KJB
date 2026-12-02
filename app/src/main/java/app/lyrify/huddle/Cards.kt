@@ -353,6 +353,8 @@ object Messages {
         "\uD83E\uDD2F", "\uD83E\uDEF6", "\uD83D\uDE34", "\uD83D\uDE0E",
     )
 
+    val CAMP_REACTIONS_RETIRED: List<String> = emptyList()
+
     /** The reactions a Camp's state or a member's reactions carry at most, the newest: a few seconds' worth of everyone's. */
     const val CAMP_REACTIONS_MAX: Int = 12
 
