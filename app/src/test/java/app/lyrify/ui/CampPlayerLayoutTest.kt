@@ -1097,6 +1097,43 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun whileThePickerIsOpenTalkBackPassesOverTheDetailsUnderIt() {
+        // Grok's review of rp1: the title, links and seek bar under the open picker stayed in TalkBack's order, before it.
+        player()
+        val activity = compose.activity
+        camp(hosting)
+        val position = activity.getString(R.string.player_position)
+        compose.onNodeWithText(TITLE).assertExists()
+        compose.onNodeWithContentDescription(position).assertExists()
+        compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
+        compose.onNodeWithText(TITLE).assertDoesNotExist()
+        compose.onNodeWithContentDescription(position).assertDoesNotExist()
+        compose.onNodeWithContentDescription(activity.getString(REACTION_WORDS[0])).assertHasClickAction()
+        compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_close)).performClick()
+        compose.onNodeWithText(TITLE).assertExists()
+        compose.onNodeWithContentDescription(position).assertExists()
+    }
+
+    @Test
+    fun thePickerShowsThisPhonesSixMostSentFromTheFrameItOpens() {
+        // Grok's review of rp1: composed only while open, the picker read the settings anew at each open, and its first
+        // frames showed a new phone's six.
+        val activity = compose.activity
+        fun sent(counts: Map<String, Int>) = runBlocking { Lyrify.settings(activity).update { it.copy(camp = it.camp.copy(reactionsSent = counts)) } }
+        try {
+            sent(mapOf("🎸" to 7))
+            compose.setContent { Shell(1f) { CoverAndPicker(312.dp) } }
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
+            compose.mainClock.advanceTimeByFrame()
+            compose.onNodeWithContentDescription(activity.getString(REACTION_WORDS[Messages.CAMP_REACTIONS.indexOf("🎸")])).assertExists()
+        } finally {
+            sent(emptyMap())
+        }
+    }
+
+    @Test
     fun aTouchAnywhereOnThePickerIsThePickersNothingUnderItIsTapped() {
         // rp1 (4.4): the picker opens over the title and the artist, all three rows over the seek bar too. A finger between
         // its round emoji or on its rim is the picker's, never the title's, a link's or the seek bar's under it.
