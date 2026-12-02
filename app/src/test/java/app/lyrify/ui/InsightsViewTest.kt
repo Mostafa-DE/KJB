@@ -441,9 +441,11 @@ class InsightsViewTest {
             // Songs as Top songs' rows: rank, real cover, artist and time, plays with their short bar; words as a top row's.
             "SongCover(played.inLibrary?.let { SongArt(it.path, it.ref.mediaStoreId) }, size = 44.dp, shape = RoundedCornerShape(10.dp))",
             "Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(CountColumn).clearAndSetSemantics {})",
-            "stringResource(R.string.stats_row, i + 1, title, playsNote(played.plays)), lengthWords(played.song.durationMs)",
+            "val description = stringResource(R.string.stats_row, i + 1, title, playsNote(played.plays))\n",
         ).forEach { assertTrue(it, camp.contains(it)) }
-        assertTrue(Regex(Regex.escape("Text(listOfNotNull(played.song.artist?.takeIf { it.isNotBlank() }, heardText(played.heardMs)).joinToString(\" · \"), ") + """[^\n]*weight\(1f[^\n]*\n\s*""" + Regex.escape("SongLength(played.song.durationMs, Modifier.padding(start = 8.dp))")).containsMatchIn(camp))
+        // As the mockup: "artist · time" under the title and the plays on the right, without the song's length, shown or said.
+        assertTrue(camp.contains("Text(listOfNotNull(played.song.artist?.takeIf { it.isNotBlank() }, heardText(played.heardMs)).joinToString(\" · \"), "))
+        listOf("SongLength(", "lengthWords(").forEach { assertFalse(it, camp.contains(it)) }
         // Rows with words of their own clear what they show: a friend's rank, column and time, a song's rank, column and count.
         assertEquals(6, Regex(Regex.escape("clearAndSetSemantics {}")).findAll(camp).count())
     }
