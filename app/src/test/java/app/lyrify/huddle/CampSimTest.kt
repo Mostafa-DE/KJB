@@ -49,8 +49,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -95,6 +95,9 @@ class CampSimTest {
 
     /** What a phone played at [atMs]: the song's hash and its place, or silence ([hash] null). */
     private data class Heard(val atMs: Long, val hash: String?, val positionMs: Long)
+
+    /** A Camp state sent to a phone: when it was posted, and when it came (one lost on the live link, on reconnect). */
+    private class Sent(val postedAt: Long, val state: Message.CampState, var arrivedAt: Long? = null)
 
     /**
      * A phone's network to the server: [upMs] there and [downMs] back, each plus up to [jitterMs] at random; [lossPct] of
@@ -152,6 +155,12 @@ class CampSimTest {
              * server, so the friend never gets it ([PostAnswer.NO_ANSWER]).
              */
             val failStates = HashMap<String, Int>()
+
+            /** The next Camp states this phone sends to each friend (by name) that are lost on that friend's live link, as [Line.lossPct]'s are. */
+            val loseStates = HashMap<String, Int>()
+
+            /** Each Camp state sent to this phone, as [Sent]. */
+            val sentHere = mutableListOf<Sent>()
             val link = object : CampLink {
                 override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? {
                     if (friends.none { it.id == friendId }) return null
@@ -162,9 +171,13 @@ class CampSimTest {
                         failStates[to.name] = failStates.getValue(to.name) - 1
                         return PostAnswer.NO_ANSWER
                     }
-                    val reconnect = if (message is Message.CampState && lost(to.line)) RECONNECT_MS + jitter(RECONNECT_MS) else 0
+                    val forced = message is Message.CampState && (loseStates[to.name] ?: 0) > 0
+                    if (forced) loseStates[to.name] = loseStates.getValue(to.name) - 1
+                    val sent = (message as? Message.CampState)?.let { Sent(now, it).also { sent -> to.sentHere += sent } }
+                    val reconnect = if (message is Message.CampState && (forced || lost(to.line))) RECONNECT_MS + jitter(RECONNECT_MS) else 0
                     scope.backgroundScope.launch {
                         delay(to.line.downMs + jitter(to.line.jitterMs) + reconnect)
+                        sent?.arrivedAt = now
                         to.camp.received(to.friends.first { it.id == "f-$name" }, message)
                     }
                     return PostAnswer.POSTED
@@ -847,11 +860,12 @@ class CampSimTest {
      * Kit and Auk on 300 to 1500 ms through the server and back (150 to 750 ms each way), 15 percent of the states to them
      * lost on their live links and fetched again as they come back; the host taps Next after a minute.
      */
-    private fun TestScope.slowNet(): Triple<Sim, Long, Long> {
-        val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000, lines = LINES + mapOf("kit" to slow, "auk" to slow), settleMs = 20_000)
+    private fun TestScope.slowNet(line: Line = slow, beforeNext: (Sim) -> Unit = {}): Triple<Sim, Long, Long> {
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000, lines = LINES + mapOf("kit" to line, "auk" to line), settleMs = 20_000)
         val from = sim.now
         sim.run(60_000)
         val next = sim.now
+        beforeNext(sim)
         sim["wren"].userNext()
         sim.run(30_000)
         sim.story(next - 500, next + 4_000, "slow network, host's Next")
@@ -874,18 +888,54 @@ class CampSimTest {
         }
     }
 
-    @Ignore("finding in2-2: on 150-750 ms links the start's lead (a member's last HERE, its smoothed delivery) is shorter than the Next's delivery: auk gets it 111 ms before the start and kit after it (lost, reconnect), both join at the live place 0.2 and 0.6 s after the host")
+    // Finding in2-2, split as the lead ruled (v44-lead-decisions.md 11): a member whose Next came late, lost and come again
+    // later or come with less time left than its player takes to play it (11a), cannot start with the others (nobody waits
+    // for it), so it joins at the live place; the others start together.
+
     @Test
-    fun `on a slow network the host's Next starts the new song on every phone together, after a short fade, never twice (target)`() = runTest(timeout = 60.seconds) {
-        val (sim, _, next) = slowNet()
+    fun `on a slow network that delivers every state the host's Next starts the new song on every phone together, after a short fade, never twice (target)`() = runTest(timeout = 60.seconds) {
+        val (sim, _, next) = slowNet(slow.copy(lossPct = 0))
         val starts = sim.phones.values.associate { phone -> phone.name to phone.span(next, next + 10_000).first { it.hash == "h-bell" } }
-        val firstStart = starts.values.minOf { it.atMs }
-        val lastStart = starts.values.maxOf { it.atMs }
-        assertTrue("every phone starts the bell within a step of each other: $starts", lastStart - firstStart <= CampFollower.STEP_MS)
+        val host = starts.getValue("wren")
         for (phone in sim.phones.values) {
             val start = starts.getValue(phone.name)
+            assertTrue("${phone.name} starts the bell within $IN_STEP_MS ms of the host: $starts", abs(start.atMs - host.atMs) <= IN_STEP_MS)
             assertTrue("${phone.name} hears the bell's start: ${start.positionMs} ms", start.positionMs <= CampFollower.STEP_MS)
             assertTrue("${phone.name}: the old song ends in a short fade, silence at most $FADE_WAIT_MS ms", phone.span(next, start.atMs).count { it.hash == null } * TICK_MS <= FADE_WAIT_MS)
+            assertTrue("${phone.name}: no old song after the bell starts", phone.span(start.atMs, next + 10_000).none { it.hash == "h-lantern" })
+            assertEquals("${phone.name}: the bell's place heard once", emptyList<Long>(), replays(phone, next, next + 30_000))
+        }
+    }
+
+    @Test
+    fun `on a slow network that loses states a member whose Next came late joins the new song at the live place within the resend window, the others together (target)`() = runTest(timeout = 60.seconds) {
+        val (sim, _, next) = slowNet { it["wren"].loseStates["kit"] = 1 }
+        val wren = sim["wren"]
+        // A member whose Next came late: the first of its states naming the Next's start came (one lost on its live link
+        // comes on reconnect, kit's and any the network lost) with less time left than the member's player takes from a
+        // move to its sound, as it last told its Camp.
+        val late = sim.phones.values.filter { phone ->
+            val start = phone.sentHere.firstOrNull { it.postedAt >= next && it.state.startMs != null }?.state?.startMs ?: return@filter false
+            val came = phone.sentHere.filter { it.state.startMs == start }.minOf { it.arrivedAt!! }
+            val prepares = phone.steps.lastOrNull { it.first <= came }?.second?.prepares
+            assertNotNull("${phone.name} told its Camp its time to play", prepares)
+            start - (SERVER + came) < prepares!!
+        }.map { it.name }
+        assertTrue("kit's state was lost: $late", "kit" in late)
+        val starts = sim.phones.values.associate { phone -> phone.name to phone.span(next, next + 10_000).first { it.hash == "h-bell" } }
+        val host = starts.getValue("wren")
+        println("  late: $late, starts: $starts")
+        for (phone in sim.phones.values) {
+            val start = starts.getValue(phone.name)
+            if (phone.name in late) {
+                assertTrue("${phone.name} joins the bell within $RESEND_WINDOW_MS ms of the host: $starts", start.atMs - host.atMs in 0..RESEND_WINDOW_MS)
+                val live = wren.at(start.atMs)!!
+                assertTrue("${phone.name} joins at the live place: ${start.positionMs} ms, the host ${live.positionMs} ms", live.hash == "h-bell" && abs(start.positionMs - live.positionMs) <= IN_STEP_MS)
+            } else {
+                assertTrue("${phone.name} starts the bell within $IN_STEP_MS ms of the host: $starts", abs(start.atMs - host.atMs) <= IN_STEP_MS)
+                assertTrue("${phone.name} hears the bell's start: ${start.positionMs} ms", start.positionMs <= CampFollower.STEP_MS)
+                assertTrue("${phone.name}: the old song ends in a short fade, silence at most $FADE_WAIT_MS ms", phone.span(next, start.atMs).count { it.hash == null } * TICK_MS <= FADE_WAIT_MS)
+            }
             assertTrue("${phone.name}: no old song after the bell starts", phone.span(start.atMs, next + 10_000).none { it.hash == "h-lantern" })
             assertEquals("${phone.name}: the bell's place heard once", emptyList<Long>(), replays(phone, next, next + 30_000))
         }
@@ -1003,7 +1053,6 @@ class CampSimTest {
         return sim to change
     }
 
-    @Ignore("finding in2-1: the same file queued twice, a member is put on again at the repeat with a load's lead (onIt skips cs1 item 16's play-on), lands about 0.12 s ahead and is still 93 ms off 5 s later")
     @Test
     fun `the same song queued twice in a row plays twice on every member, its second start the Camp's`() = runTest(timeout = 60.seconds) {
         val (sim, change) = sameTwice()
@@ -1082,6 +1131,13 @@ class CampSimTest {
 
         /** A tapped change with scheduled starts (ss1, option C): the old song fades out over the wait, 1 to 1.6 s, then T. */
         const val FADE_WAIT_MS: Long = 2_000
+
+        /**
+         * A Next whose state was lost on a member's live link: it comes on reconnect ([RECONNECT_MS] to twice that) and its way
+         * down (up to 750 ms here), as one with no answer comes again within rt1's resends (0.5, 1, 2 s): that member joins
+         * the new song this soon after the host.
+         */
+        const val RESEND_WINDOW_MS: Long = 2_500
 
         /** A join whose answering state got no answer, after the other member's (rt1): the state again half a second on, and a load. */
         const val LOST_JOIN_MS: Long = 1_500

@@ -921,6 +921,35 @@ class CampTest {
     }
 
     @Test
+    fun `the same song queued next to itself waits at its end till the aim is at the repeat, then is sought to its start in the song it has, nothing put on (in2-1)`() {
+        // in2's simulation (in2-1): at the repeat the player, on the same file, was put on again with a load's lead and
+        // landed 0.12 s ahead of the Camp. The lead's ruling: the natural continuation (cs1 item 16), no load and no lead.
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        val twice = state(positionMs = 200_700, next = listOf(CampSong(lantern, "h-lantern"), CampSong(bell, "h-bell")))
+        // The player at the lantern's end by itself, nothing after it: the Camp's queue holds no file twice in a row.
+        val ended = at(lanternCopy.path, 201_000, playing = false, durationMs = 201_000, ended = true)
+        val follower = CampFollower { 0 }
+        val seekLead = follower.leadMs(CampSeek.IN_SONG)
+        fun step(serverMs: Long, lateMs: Long = 0, follower: CampFollower = CampFollower { 0 }) = follower.step(twice, SERVER + serverMs, lateMs, ended, copies::get) { _, _ -> null }
+        // It waits at the end, woken as the aim gets to the repeat's start: "My speaker is late" 120 ms, that much sooner.
+        assertEquals(CampStep(playing = false, next = lanternCopy, wakeMs = 300), step(0, follower = follower))
+        assertEquals(CampStep(playing = false, next = lanternCopy, wakeMs = 180), step(0, lateMs = 120))
+        // There: sought to the repeat's start a seek's lead on and played, the bell queued after it.
+        assertEquals(CampStep(seekTo = seekLead, next = bellCopy), step(300, follower = follower))
+        assertEquals("the speaker late, the place still at the lantern's end", CampStep(seekTo = seekLead, next = lanternCopy), step(180, lateMs = 120))
+        assertEquals(CampStep(seekTo = 200 + seekLead, next = bellCopy), step(500))
+        // Woken late, over 400 ms past the repeat's start: put on at the live place, as for another song.
+        val late = CampFollower { 0 }
+        assertEquals(CampStep(play = lanternCopy, seekTo = 600 + late.leadMs(CampSeek.PUT_ON), next = bellCopy), step(900, follower = late))
+        // The timeline gone back far in the song (a seek) while the player waits at its end: put on there, no wait.
+        val back = CampFollower { 0 }.step(twice.copy(positionMs = 90_000, seq = 2), SERVER, 0, ended, copies::get) { _, _ -> null }
+        assertEquals(CampStep(play = lanternCopy, seekTo = 90_000 + late.leadMs(CampSeek.PUT_ON), next = lanternCopy), back)
+        // Another song before the lantern on the timeline (the host's Previous to its start is cs1's): put on, as before.
+        val other = state(positionMs = 187_000, song = bell, next = listOf(CampSong(lantern, "h-lantern"))).copy(hash = "h-bell")
+        assertEquals(lanternCopy, CampFollower { 0 }.step(other, SERVER + 600, 0, ended, copies::get) { _, _ -> null }.play)
+    }
+
+    @Test
     fun `a player waiting at its song's end plays that song again when the timeline goes back in it or plays it again`() {
         // Grok review (cs1 item 1): the wait at a song's end held for as long as the timeline was in that song, so a
         // Previous to its start, a seek back or the same song next stayed silent for the whole song.
@@ -4064,7 +4093,7 @@ class CampTest {
     }
 
     @Test
-    fun `a move starts as far ahead as the listening member slowest to get and play it says, the host's own time at least, at most 1_5 s, and a quiet member's word drops out (ss1)`() = runTest {
+    fun `a move starts as far ahead as the listening member slowest to get and play it says and a coalescing's margin, the host's own time at least, at most 1_5 s, and a quiet member's word drops out (ss1, in2-2)`() = runTest {
         val net = camped(v43 = setOf("wren", "kit", "auk"))
         val host = net["wren"]
         // The host's states take 300 ms to reach each member; each one's player, till it measures, takes 2 x 120 ms from a
@@ -4075,11 +4104,13 @@ class CampTest {
         suspend fun lead(): Long = host.camp.serverNow()!!.let { tap -> host.camp.startOf(++moves)!! - tap - Camp.COALESCE_MS }
         wait(31_000)
         assertEquals(300L + 240, net.heres("kit").last().leadMs)
-        assertEquals(300L + 240, lead())
+        // in2's simulation (in2-2): a member's word is its states' smoothed time to come, and one a little slower than that
+        // came after the start; a coalescing's time more leaves room for it.
+        assertEquals(300L + 240 + Camp.COALESCE_MS, lead())
         // Auk's player takes 900 ms: its next HERE says so, and the next move waits for it; past 1.5 s it waits no more.
         net["auk"].camp.prepares(900)
         wait(31_000)
-        assertEquals(300L + 900, lead())
+        assertEquals(300L + 900 + Camp.COALESCE_MS, lead())
         net["auk"].camp.prepares(2_000)
         wait(31_000)
         assertEquals(1_500L, lead())
@@ -4093,7 +4124,7 @@ class CampTest {
         wait(50_000)
         assertEquals(1_500L, lead())
         wait(20_000)
-        assertEquals(2 * 40L + 700, lead())
+        assertEquals(2 * 40L + 700 + Camp.COALESCE_MS, lead())
         wait(25_000)
         assertEquals(700L, lead())
     }
@@ -4122,7 +4153,46 @@ class CampTest {
         assertTrue(net.states("kit").last().startMs!! < net["kit"].camp.serverNow()!!)
         assertEquals(told + 1, net.heres("kit").size)
         assertEquals(1_000L + 240, net.heres("kit").last().leadMs)
-        assertEquals("the next move waits for it", 1_000L + 240, host.camp.serverNow()!!.let { tap -> host.camp.startOf(2)!! - tap - Camp.COALESCE_MS })
+        assertEquals("the next move waits for it", 1_000L + 240 + Camp.COALESCE_MS, host.camp.serverNow()!!.let { tap -> host.camp.startOf(2)!! - tap - Camp.COALESCE_MS })
+    }
+
+    @Test
+    fun `a move that comes before its start but with less time left than the member's own to play it is late too, and told to the host at once (in2-2)`() = runTest {
+        // in2's simulation (in2-2): a Next came 111 ms before its start, too late for the member's player, and only a move
+        // past its start was told, so the host's next move was as short.
+        val net = camped(v43 = setOf("wren", "kit", "auk"))
+        val host = net["wren"]
+        host.link.slowMs = 300
+        wait(31_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+        // The move starts 540 + 150 ms after its send and takes 600 ms: it comes 90 ms before its start, under Kit's 240.
+        host.link.slowMs = 600
+        val told = net.heres("kit").size
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 10)
+        runCurrent()
+        // Grok review: another state naming the same start, on its way slower still, tells nothing more of that start.
+        host.link.slowMs = 700
+        host.camp.changed(player = false)
+        advanceTimeBy(590)
+        runCurrent()
+        val left = net.states("kit").first { it.startMs != null }.startMs!! - net["kit"].camp.serverNow()!!
+        assertTrue("it came before its start, under 240 ms: $left", left in 1 until 240)
+        assertEquals(told + 1, net.heres("kit").size)
+        assertEquals(600L + 240, net.heres("kit").last().leadMs)
+        advanceTimeBy(Camp.COALESCE_MS + 700)
+        runCurrent()
+        assertEquals(2, net.states("kit").count { it.startMs == net.states("kit").last { s -> s.startMs != null }.startMs })
+        assertEquals(told + 1, net.heres("kit").size)
+        assertEquals("the next move waits for it", 600L + 240 + Camp.COALESCE_MS, host.camp.serverNow()!!.let { tap -> host.camp.startOf(2)!! - tap - Camp.COALESCE_MS })
+        // One with that time left and more comes in time: nothing told.
+        host.link.slowMs = 600
+        host.player.now = CampNow(ferry, "h-ferry", 0, playing = true, emptyList(), move = 2)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 600)
+        runCurrent()
+        assertEquals(told + 1, net.heres("kit").size)
     }
 
     @Test
