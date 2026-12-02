@@ -1008,16 +1008,7 @@ class CampSimTest {
     fun `on a slow network that loses states a member whose Next came late joins the new song at the live place within the resend window, the others together (target)`() = runTest(timeout = 60.seconds) {
         val (sim, _, next) = slowNet { it["wren"].loseStates["kit"] = 1 }
         val wren = sim["wren"]
-        // A member whose Next came late: the first of its states naming the Next's start came (one lost on its live link
-        // comes on reconnect, kit's and any the network lost) with less time left than the member's player takes from a
-        // move to its sound, as it last told its Camp.
-        val late = sim.phones.values.filter { phone ->
-            val start = phone.sentHere.firstOrNull { it.postedAt >= next && it.state.startMs != null }?.state?.startMs ?: return@filter false
-            val came = phone.sentHere.filter { it.state.startMs == start }.minOf { it.arrivedAt!! }
-            val prepares = phone.steps.lastOrNull { it.first <= came }?.second?.prepares
-            assertNotNull("${phone.name} told its Camp its time to play", prepares)
-            start - (SERVER + came) < prepares!!
-        }.map { it.name }
+        val late = sim.lateFor(next)
         assertTrue("kit's state was lost: $late", "kit" in late)
         val starts = sim.phones.values.associate { phone -> phone.name to phone.span(next, next + 10_000).first { it.hash == "h-bell" } }
         val host = starts.getValue("wren")
@@ -1447,8 +1438,22 @@ class CampSimTest {
     }
 
     /**
+     * The members whose move after [fromMs] came late (in2-2, v44-lead-decisions.md 11a): the first of their states naming its
+     * start came (one lost on its live link comes on reconnect, and any the network lost) with less time left than the
+     * member's player takes from a move to its sound, as it last told its Camp. They join at the live place.
+     */
+    private fun Sim.lateFor(fromMs: Long): List<String> = phones.values.filter { phone ->
+        val start = phone.sentHere.firstOrNull { it.postedAt >= fromMs && it.state.startMs != null }?.state?.startMs ?: return@filter false
+        val came = phone.sentHere.filter { it.state.startMs == start }.minOf { it.arrivedAt!! }
+        val prepares = phone.steps.lastOrNull { it.first <= came }?.second?.prepares
+        assertNotNull("${phone.name} told its Camp its time to play", prepares)
+        start - (SERVER + came) < prepares!!
+    }.map { it.name }
+
+    /**
      * The host's second tapped start in its Camp, 5 s on, its START lead timed by its first (lead ruling, fx7): its tap on
-     * its queue's first song, of [hash], starts it on every phone in the Camp together, within [IN_STEP_MS], in step on.
+     * its queue's first song, of [hash], starts it on every phone in the Camp together, within [IN_STEP_MS], in step on; a
+     * member whose state came late on a lossy line ([lateFor]) at the live place.
      */
     private fun Sim.assertSecondStart(hash: String) {
         run(5_000)
@@ -1457,7 +1462,13 @@ class CampSimTest {
         run(10_000)
         story(tap - 500, tap + 3_000, "the host's second start")
         val names = phones.filterValues { it.camp.view.value.phase in setOf(CampPhase.LISTENING, CampPhase.HOSTING) }.keys
-        assertTogether(hash, tap, names = names)
+        val late = lateFor(tap)
+        assertTogether(hash, tap, names = names - late.toSet())
+        for (name in late) {
+            val first = this[name].span(tap, tap + 10_000).first { it.hash == hash }
+            val live = this["wren"].at(first.atMs)!!
+            assertTrue("$name, late, joins at the live place: ${first.positionMs} ms, the host ${live.positionMs} ms", live.hash == hash && abs(first.positionMs - live.positionMs) <= IN_STEP_MS)
+        }
         for (name in names - "wren") {
             assertTrue("$name in step: ${offMs(this[name], this["wren"], tap + 2_000, tap + 6_000)} ms", offMs(this[name], this["wren"], tap + 2_000, tap + 6_000) <= IN_STEP_MS)
         }
