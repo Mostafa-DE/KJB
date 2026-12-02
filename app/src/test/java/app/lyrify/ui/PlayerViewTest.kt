@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -350,6 +351,29 @@ class PlayerViewTest {
         compose.setContent { Shell { ProgressBar(clip, onTop = true, onSeek = {}) } }
         compose.waitForIdle()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_position)).assertExists()
+    }
+
+    @Test
+    fun aPlayingSongMovesItsBarAboutAPixelAtATimeNotOnEveryFrame() {
+        // Council u2, round 3 (P2): the glide ticked on every frame (60 to 120 a second), though on a 3:20 song the
+        // knob moves a pixel about every 200 ms. Every tick is a state written and a bar drawn again.
+        load()
+        val song = PlayerGraph.connection(compose.activity).ui.value!!.copy(positionMs = 0, at = SystemClock.elapsedRealtime(), durationMs = 200_000, playing = true)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { Shell { Column(Modifier.fillMaxWidth()) { ProgressBar(song, onTop = true, onSeek = {}) } } }
+        compose.mainClock.advanceTimeByFrame()
+        var ticks = 0
+        val watching = Snapshot.registerApplyObserver { changed, _ -> if (changed.isNotEmpty()) ticks++ }
+        // A second of frames at 60 Hz.
+        try {
+            repeat(60) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+                compose.mainClock.advanceTimeByFrame()
+            }
+        } finally {
+            watching.dispose()
+        }
+        assertTrue("$ticks ticks in a second", ticks in 3..8)
     }
 
     @Test

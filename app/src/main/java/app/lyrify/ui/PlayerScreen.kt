@@ -653,8 +653,8 @@ internal fun rememberClock(running: Boolean, everyMs: Long = 250): Long = rememb
 
 /**
  * [rememberClock] as a state, for a reader that draws or derives: read in a draw lambda, a tick redraws without
- * recomposing; read in a derivedStateOf, only a change of what it derives recomposes. [EVERY_FRAME] ticks on each frame,
- * for a reader that draws something moving smoothly.
+ * recomposing; read in a derivedStateOf, only a change of what it derives recomposes. Each tick lands on the frame after
+ * [everyMs], so a reader that draws moves as the screen draws.
  */
 @Composable
 internal fun rememberClockState(running: Boolean, everyMs: Long = 250): State<Long> {
@@ -665,17 +665,15 @@ internal fun rememberClockState(running: Boolean, everyMs: Long = 250): State<Lo
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             value = SystemClock.elapsedRealtime()
             while (running) {
+                delay(everyMs)
                 // A frame wait that never ends while it plays: a Compose or Espresso test lets it go, so the screen can
-                // settle.
-                if (everyMs == EVERY_FRAME) withInfiniteAnimationFrameMillis {} else delay(everyMs)
+                // settle even on a short clip's 16 ms tick.
+                withInfiniteAnimationFrameMillis {}
                 value = SystemClock.elapsedRealtime()
             }
         }
     }
 }
-
-/** [rememberClockState]'s tick on every frame the screen draws. */
-internal const val EVERY_FRAME = 0L
 
 // The player
 
