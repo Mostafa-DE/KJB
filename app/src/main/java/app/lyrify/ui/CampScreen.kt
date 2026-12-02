@@ -843,7 +843,8 @@ internal fun CampReactionPicker(view: CampView, modifier: Modifier) {
             .padding(start = 10.dp, top = 16.dp, end = 10.dp)
             .wrapContentHeight(Alignment.Top)
             .testTag(CAMP_PICKER_TAG)
-            .background(HuddleCardGround.copy(alpha = 0.9f), RoundedCornerShape(28.dp))
+            // Solid: over the title and links, words under it would show through.
+            .background(HuddleCardGround, RoundedCornerShape(28.dp))
             .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false) } }
             .padding(vertical = 2.dp),
     ) {
