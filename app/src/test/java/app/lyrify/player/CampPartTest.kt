@@ -1802,7 +1802,10 @@ class CampPartTest {
         // while paused onto it): the bell, there.
         assertEquals("on the Camp's song already", 2, campRejoinAt(queue(songs, index = 2), 1, "h-bell", "h-ferry", hashOf))
         assertNull("another song the host chose while paused leads", campRejoinAt(queue(songs, index = 1), 1, "h-bell", "h-ferry", hashOf))
-        assertNull("the Camp's song never after it", campRejoinAt(queue(songs), 1, "h-moss", "h-ferry", hashOf))
+        assertNull("the Camp's song nowhere in the queue", campRejoinAt(queue(songs), 1, "h-moss", "h-ferry", hashOf))
+        // The Camp's song dragged above the paused one while paused (Grok review of fx8, F2): the nearest before it.
+        val dragged = listOf(songs[2], songs[0], songs[1], songs[3])
+        assertEquals("a song dragged before the one paused on", 0, campRejoinAt(queue(dragged, index = 1), 1, "h-bell", "h-ferry", hashOf))
         assertNull("a song never read", campRejoinAt(queue(songs), 1, "h-bell", "h-ferry") { item -> hashOf(item).takeIf { it != "h-ferry" } })
         // Found within the songs the state named after the one paused on, the Camp's next songs on.
         val long = listOf(song("Night Ferry")) + (1..Messages.CAMP_NEXT_MAX).map { song("Gale $it") } + song("Brass Bell")

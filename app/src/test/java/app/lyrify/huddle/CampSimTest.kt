@@ -506,6 +506,12 @@ class CampSimTest {
                 core.change { it.removeUids(queue.id, setOf(queue.items[index].uid)) }
             }
 
+            /** The user drags the song at [from] of the queue playing to [to] (the song playing stays current). */
+            fun userMove(from: Int, to: Int) {
+                val queue = core.book.value.current ?: return
+                core.change { it.move(queue.id, from, to) }
+            }
+
             /** Another app takes the audio focus for a while (a call, a voice note): Media3 suppresses playback, playWhenReady stays. */
             fun held(on: Boolean) = slot.hold(on)
 
@@ -1508,6 +1514,28 @@ class CampSimTest {
         assertTrue("the paused ferry on the host a moment: ${wren.span(back, back + 10_000).count { it.hash == "h-ferry" } * TICK_MS} ms", wren.span(back, back + 10_000).count { it.hash == "h-ferry" } * TICK_MS <= 200)
         assertTrue("no member hears the ferry again", listOf("kit", "auk").none { name -> sim[name].span(back, back + 10_000).any { it.hash == "h-ferry" } })
         assertTrue("no phone plays the song put next", !sim.anyPlayed("h-lantern", back, back + 10_000))
+    }
+
+    @Test
+    fun `a host that drags the Camp's song above the one it paused on plays the Camp's song at the live place, every phone with it (Grok review of fx8, F2)`() = runTest(timeout = 60.seconds) {
+        // Grok review of fx8 (F2): the Camp's song moved before the paused one, its Play looked for it only after that one,
+        // missed it, and resumed the ferry where it paused, pulling the whole Camp back to it.
+        val sim = camp(listOf(ferryTune, bellTune, tinTune), startMs = 215_000)
+        val wren = sim["wren"]
+        sim.run(2_000)
+        wren.userPause()
+        sim.run(15_000)
+        assertEquals(StepOut.PAUSED, wren.camp.view.value.away)
+        assertEquals("the Camp moved on", "h-bell", sim["kit"].at(sim.now - TICK_MS)?.hash)
+        wren.userMove(1, 0)
+        sim.run(1_000)
+        val back = sim.now
+        val before = sim["kit"].at(back - TICK_MS)!!
+        wren.userPlay()
+        sim.run(10_000)
+        sim.story(back - 500, back + 4_000, "the host drags the Camp's song above the paused one, then plays")
+        sim.assertBackLive("h-bell", back, before, UNTIMED_PUT_ON_MS)
+        assertTrue("no member hears the ferry again", listOf("kit", "auk").none { name -> sim[name].span(back, back + 10_000).any { it.hash == "h-ferry" } })
     }
 
     @Test
