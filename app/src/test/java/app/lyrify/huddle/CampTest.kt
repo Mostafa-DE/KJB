@@ -550,9 +550,13 @@ class CampTest {
         now = 9_000
         step(state(positionMs = 151_450, serverMs = SERVER + 9_000, seq = 5), 9_000, 151_450)
         assertFalse(follower.moved)
-        // Another song moves it.
-        follower.step(state(positionMs = 0, serverMs = SERVER + 9_000, seq = 6, song = bell, next = emptyList()).copy(hash = "h-bell"), SERVER + 9_000, 0, at(lanternCopy.path, 151_450), copies::get) { _, _ -> null }
+        // Another song moves it; that song is placed by its own start (a put-on, or played on in step), so nothing waits
+        // to be placed that would keep a dip cut short from coming back up (Grok review, round 2).
+        // Here the lantern has under a second left: it plays out first.
+        val playsOut = follower.step(state(positionMs = 0, serverMs = SERVER + 9_000, seq = 6, song = bell, next = emptyList()).copy(hash = "h-bell"), SERVER + 9_000, 0, at(lanternCopy.path, 200_200, durationMs = 201_000), copies::get) { _, _ -> null }
+        assertEquals(CampStep(next = bellCopy), playsOut)
         assertTrue(follower.moved)
+        assertFalse(follower.placing)
     }
 
     @Test

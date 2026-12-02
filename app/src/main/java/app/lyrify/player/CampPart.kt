@@ -135,8 +135,11 @@ interface CampSide {
     val files: CampFiles
 }
 
-/** What a turn of a live Camp's loop asks of the Camp ([CampMoves.calls]): Play, the user's own Pause, a queue run out, a step out to their own music. */
-enum class CampCall { PLAYED, PAUSED, STOPPED, STEP_OUT_OWN }
+/**
+ * What a turn of a live Camp's loop asks of the Camp ([CampMoves.calls]): Play, the user's own Pause, a queue run out, a
+ * step out to their own music, or away for a call (no Pause of theirs: the empty Camp's 15 minutes do not count it).
+ */
+enum class CampCall { PLAYED, PAUSED, STOPPED, STEP_OUT_OWN, STEP_OUT_HELD }
 
 /**
  * A following phone's player as one turn of a live Camp's loop reads it ([CampTurns.turn]; [CampHands.now] in the app, a
@@ -214,8 +217,13 @@ class CampTurns(
     private var followed = false
     private var hushed = false
 
-    /** A host's own queue was held by the phone (a call) at the last turn, the host away from its Camp for it (cs1 item 15). */
+    /**
+     * A host's own queue was held by the phone (a call) at the last turn, the host away from its Camp for it (cs1 item 15);
+     * and [hostQuiet], it stays silent from then till its Rejoin took it to the Camp's place, so the place the call held it
+     * at is never heard (Grok review, round 2).
+     */
     private var hostHeld = false
+    private var hostQuiet = false
 
     /**
      * One turn for the Camp's [view] at [serverNow] (null while the clock is not settled), the output's "My speaker is late"
@@ -242,9 +250,11 @@ class CampTurns(
         // the Camp's place once the call lets it go, never playing on from where the call held it (cs1 item 15).
         val hostHeldNow = wants && view.phase == CampPhase.HOSTING && view.ownQueue && now.suppressed
         if (hostHeldNow != hostHeld) {
-            if (hostHeldNow) calls += CampCall.PAUSED else if (wants) calls += CampCall.PLAYED
+            if (hostHeldNow) calls += CampCall.STEP_OUT_HELD else if (wants) calls += CampCall.PLAYED
             hostHeld = hostHeldNow
         }
+        val wasQuiet = hostQuiet
+        hostQuiet = hostHeldNow || hostQuiet && wants && view.away != null
         val source = view.campId?.let { QueueSource(SourceKind.CAMP, it, view.hostName.orEmpty()) }
         val onCamp = source != null && now.queue?.from(source) == true
         val ownQueue = view.follows && wasOnCamp && !onCamp
@@ -257,8 +267,10 @@ class CampTurns(
             hushed = onCamp && if (wants) hushed && view.away == StepOut.PAUSED else ownPause || heldByPhone || view.away == StepOut.PAUSED
             held = false
             wasOnCamp = onCamp
+            // Back at the Camp's place after a call: heard again, coming up.
+            val back = wasQuiet && !hostQuiet && wants && !hushed
             // The host plays its own queue at 1; one away plays at their own speeds.
-            return CampMoves(calls = calls, speed = if (view.away != null) null else Speed(), cancelDip = true, gain = if (hushed) 0f else 1f)
+            return CampMoves(calls = calls, speed = if (view.away != null) null else Speed(), cancelDip = !back, gain = if (hushed || hostQuiet) 0f else 1f.takeIf { !back }, rampUp = back)
         }
         // Back in the timeline: the follower's next step places the player at once.
         if (!followed) follower.back()
@@ -365,6 +377,7 @@ internal class CampHands(
                     CampCall.PAUSED -> camp.paused()
                     CampCall.STOPPED -> camp.stopped()
                     CampCall.STEP_OUT_OWN -> camp.stepOut(StepOut.OWN)
+                    CampCall.STEP_OUT_HELD -> camp.stepOut(StepOut.PAUSED)
                 }
             }
         }
@@ -389,7 +402,9 @@ internal class CampHands(
                 }
                 step.seekTo != null -> engine.seek(engine.index, step.seekTo)
             }
-            if (moves.rampUp) dip = scope.launch { campRamp({ engine.campGain = it }, up = true, CampFollower.DIP_IN_MS, engine.campGain) }
+        }
+        if (moves.rampUp) dip = scope.launch { campRamp({ engine.campGain = it }, up = true, CampFollower.DIP_IN_MS, engine.campGain) }
+        if (step != null && source != null) {
             // The Camp's next song right after the song playing, and no other ([QueueBook.campNext]).
             if (step.play == null) {
                 core.book.value.let { book -> book.current?.takeIf { it.from(source) && book.campNext(it.id, step.next) != null } }?.let { ours -> core.change { book -> book.campNext(ours.id, step.next) ?: book } }

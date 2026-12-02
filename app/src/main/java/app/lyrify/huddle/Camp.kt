@@ -304,11 +304,12 @@ class CampFollower(private val ticks: () -> Long) {
         // A call over: the player plays on from where the call held it.
         if (wasHeld && !at.suppressed) placeNow = true
         wasHeld = at.suppressed
-        // The timeline moved: a dip on its way, and its time to play, are for an old place.
+        // The timeline moved: a dip on its way, and its time to play, are for an old place. A jump in the song places the
+        // player at once; another song is placed by its own start (a put-on, or played on in step).
         moved = lastHash != null && (place.hash != lastHash || state.playing && startedAt?.let { abs(place.startedAt - it) > SEEK_OVER_MS } == true)
         startedAt = place.startedAt.takeIf { state.playing }
         if (moved) {
-            placeNow = true
+            if (place.hash == lastHash) placeNow = true
             checking = false
             measuring = null
             slipAt = null
@@ -464,8 +465,8 @@ class CampFollower(private val ticks: () -> Long) {
 
     /**
      * The last step found the timeline moved: another song, or over [SEEK_OVER_MS] in it while it plays (a host's seek, a
-     * member's control). A dip on its way is for an old place (CampPart lets it go), and the player is placed at once
-     * (cs1 item 18).
+     * member's control). A dip on its way is for an old place (CampPart lets it go), and after a jump in the song the player
+     * is placed at once (cs1 item 18).
      */
     var moved: Boolean = false
         private set

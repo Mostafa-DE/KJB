@@ -507,29 +507,39 @@ class CampPartTest {
         loop.core.switch { it.play(loop.songs.map { song -> song.ref }, 0, PLAYLIST, loop.clock()) }
         loop.engine.setPlayWhenReady(true)
         val host = loop.host()
+        val away = host.copy(away = StepOut.PAUSED)
         loop.follow(host, 5_000)
         // Its Play before the Camp went live.
         loop.asked.clear()
         loop.slot.hold(true)
-        loop.follow(host, 3_000)
-        assertEquals("away while the call holds it", listOf("paused"), loop.asked)
-        loop.slot.hold(false)
         loop.follow(host, 1_000)
-        assertEquals("back once the call lets it go", listOf("paused", "played"), loop.asked)
+        // Away for the call, no Pause of its own: the empty Camp's 15 minutes do not count a call (Grok review, round 2).
+        assertEquals("away while the call holds it", listOf("step out PAUSED"), loop.asked)
+        assertEquals("silent while held", 0f, loop.engine.campGain)
+        loop.follow(away, 2_000)
+        // The call's end: the player plays on from where the call held it, silent till its Rejoin took it to the Camp's
+        // place (Grok review, round 2: heard at the frozen place).
+        loop.slot.hold(false)
+        loop.follow(away, 1_000)
+        assertEquals("back once the call lets it go", listOf("step out PAUSED", "played"), loop.asked)
+        assertTrue(loop.engine.isPlaying)
+        assertEquals("silent till back", 0f, loop.engine.campGain)
+        loop.follow(host, 1_000)
+        assertEquals("heard once back", 1f, loop.engine.campGain)
         loop.slot.focusLost()
         loop.follow(host, 1_000)
-        assertEquals(listOf("paused", "played", "paused"), loop.asked)
+        assertEquals(listOf("step out PAUSED", "played", "paused"), loop.asked)
         loop.engine.setPlayWhenReady(true)
         loop.follow(host, 1_000)
-        assertEquals(listOf("paused", "played", "paused", "played"), loop.asked)
+        assertEquals(listOf("step out PAUSED", "played", "paused", "played"), loop.asked)
         // A Pause of its own during a call: away, and the call's end plays nothing.
         loop.slot.hold(true)
         loop.follow(host, 1_000)
         loop.engine.setPlayWhenReady(false)
-        loop.follow(host, 1_000)
+        loop.follow(away, 1_000)
         loop.slot.hold(false)
-        loop.follow(host, 1_000)
-        assertEquals(listOf("paused", "played", "paused", "played", "paused", "paused"), loop.asked)
+        loop.follow(away, 1_000)
+        assertEquals(listOf("step out PAUSED", "played", "paused", "played", "step out PAUSED", "paused"), loop.asked)
     }
 
     @Test
