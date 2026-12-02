@@ -57,6 +57,8 @@ class FakeSlot(
         private set
     override var pausedFor: Int = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
         private set
+    override var atItemEnd: Boolean = false
+        private set
     var focusHandled: Boolean = true
         private set
     var sessionId: Int = 100 + number
@@ -115,7 +117,10 @@ class FakeSlot(
     private var since: Long = 0
     private var readyAt: Long = 0
 
-    override val isPlaying: Boolean get() = playWhenReady && playbackState == Player.STATE_READY
+    /** Held by the phone ([hold]: a call), still asked to play: it plays on from there once let go, as ExoPlayer does. */
+    var held: Boolean = false
+        private set
+    override val isPlaying: Boolean get() = playWhenReady && playbackState == Player.STATE_READY && !held
     override val positionMs: Long get() = if (isPlaying) base + ((clock() - since) * playbackParameters.speed).toLong() else base
     /** Kept until its songs change, as GaplessEngine keeps them. */
     private var kept: Pair<List<Long>, List<MediaItem>>? = null
@@ -123,7 +128,7 @@ class FakeSlot(
         get() = kept?.takeIf { it.first === loaded }?.second
             ?: loaded.map { uid -> MediaItem.Builder().setMediaId("$uid").setMediaMetadata(MediaMetadata.Builder().setDurationMs(tagOf(uid)).build()).build() }.also { kept = loaded to it }
     override val isLoading: Boolean get() = playbackState == Player.STATE_BUFFERING
-    override val suppression: Int get() = Player.PLAYBACK_SUPPRESSION_REASON_NONE
+    override val suppression: Int get() = if (held) Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS else Player.PLAYBACK_SUPPRESSION_REASON_NONE
     override val audioSessionId: Int get() = sessionId
     override val bufferedMs: Long get() = positionMs
     override val durationMs: Long get() = loaded.getOrNull(index)?.let(lengthOf) ?: C.TIME_UNSET
@@ -138,6 +143,7 @@ class FakeSlot(
 
     private fun loadUids(uids: List<Long>, at: Int, positionMs: Long) = changing {
         loaded = uids
+        atItemEnd = false
         index = if (uids.isEmpty()) -1 else at
         error = null
         anchor(positionMs)
@@ -175,6 +181,16 @@ class FakeSlot(
         anchor(positionMs)
         playWhenReady = false
         pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
+    }
+
+    /** A call: the phone holds the player ([on]), and lets it go after. */
+    fun hold(on: Boolean) = changing { held = on }
+
+    /** Another app plays: the player pauses itself for it, as ExoPlayer does on losing audio focus for good. */
+    fun focusLost() = changing {
+        anchor(positionMs)
+        playWhenReady = false
+        pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
     }
 
     /**
@@ -224,6 +240,7 @@ class FakeSlot(
         if (index !in loaded.indices) return@changing
         val from = this.positionMs
         val other = index != this.index
+        atItemEnd = false
         this.index = index
         anchor(positionMs)
         if (other || playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
@@ -239,9 +256,21 @@ class FakeSlot(
         playbackParameters = parameters
     }
 
+    override fun pauseAtQueueEnd() {
+        if (playWhenReady) setPlayWhenReady(false)
+        pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+    }
+
     override fun setPlayWhenReady(play: Boolean) = changing {
         calls += "play $play"
         pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
+        // Played after its own pause at a song's end, it goes on to the next song from its start, as ExoPlayer does.
+        if (play && atItemEnd && index < loaded.lastIndex) {
+            index++
+            anchor(0)
+            emit { it.onSongStarted(loaded[index], lap = false, natural = true) }
+        }
+        if (play) atItemEnd = false
         if (play && playbackState == Player.STATE_IDLE && loaded.isNotEmpty()) buffer()
         anchor(positionMs)
         playWhenReady = play
@@ -335,6 +364,7 @@ class FakeSlot(
                     anchor(length)
                     playWhenReady = false
                     pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+                    atItemEnd = true
                 }
                 repeat == Repeat.ONE -> {
                     anchor(over)

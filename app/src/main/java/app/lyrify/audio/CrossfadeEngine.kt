@@ -194,6 +194,12 @@ interface FadeSlot : PlaybackEngine {
     /** Whether it last paused itself at the end of its song ([setPauseAtEndOfItems]), not paused by the phone (headphones out). */
     val pausedAtEnd: Boolean get() = !playWhenReady && pausedFor == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
 
+    /**
+     * It paused itself at its song's end ([Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM]) and has not moved since:
+     * no seek, load, Play or song start (cs1 item 17). Its place can read a moment short of the song's length there.
+     */
+    val atItemEnd: Boolean
+
     /** Whether this player asks for audio focus itself (alone, crossfade off) or leaves it to the engine (two). */
     fun setFocusHandled(handled: Boolean)
 
@@ -440,6 +446,9 @@ class CrossfadeEngine(
      */
     val pausedFor: Int get() = active.pausedFor
 
+    /** The player playing last paused itself at its song's end and has not moved since ([FadeSlot.atItemEnd]). */
+    val atItemEnd: Boolean get() = active.atItemEnd
+
     /** Each song pauses at its end ([setPauseAtEndOfItems]). */
     private var pauseAtEnd: Boolean = false
 
@@ -487,6 +496,18 @@ class CrossfadeEngine(
      * start; false, the engine moves now.
      */
     var campMoves: ((uid: Long, positionMs: Long) -> Boolean)? = null
+
+    /**
+     * A live Camp's follower waits at a song's end for the timeline (player/CampPart.kt; cs1 item 19): while the player is
+     * still there ([atItemEnd]), a Play would start the next song before the timeline gets there, so it waits too, and a
+     * Pause is the user's own ([takeWaitPause]). Once anything moved it (a song of the user's own picked), Play plays.
+     */
+    var campWaits: Boolean = false
+
+    /** A Pause came while [campWaits] held the player (the user's own): true once, then false till another. */
+    fun takeWaitPause(): Boolean = waitPaused.also { waitPaused = false }
+
+    private var waitPaused = false
 
     /** A live Camp's own gain over both players (its dips, player/CampPart.kt), apart from the sleep timer's [volume]. */
     var campGain: Float = 1f
@@ -657,7 +678,16 @@ class CrossfadeEngine(
         look()
     }
 
+    override fun pauseAtQueueEnd() {
+        setPlayWhenReady(false)
+        active.pauseAtQueueEnd()
+    }
+
     override fun setPlayWhenReady(play: Boolean) {
+        if (campWaits && atItemEnd) {
+            if (!play) waitPaused = true
+            return
+        }
         if (!on) {
             if (campHolding) {
                 if (play) return

@@ -370,7 +370,7 @@ class CampSimTest {
                             var wakeMs = CampFollower.STEP_MS
                             if (view.follows && !ownPause && !heldByPhone && !ownQueue && state != null && source != null && serverNow != null) {
                                 pauseAtEnd = onCamp
-                                val at = CampAt(item?.song?.path?.takeIf { onCamp }, reportedMs(), isPlaying, buffering, speed, suppressed, durationMs, campEnded(playbackState, playWhenReady, pausedFor, pos.toLong(), durationMs))
+                                val at = CampAt(item?.song?.path?.takeIf { onCamp }, reportedMs(), isPlaying, buffering, speed, suppressed, durationMs, campEnded(playbackState, false, playWhenReady, pausedFor, pos.toLong(), durationMs))
                                 val step = follower.step(state, serverNow, 0, at, { hash -> camp.view.value.copies[hash] }, pending = { hash -> hash !in camp.view.value.lookedUp }) { _, _ -> null }
                                 steps += now to step
                                 if (view.phase == CampPhase.HOSTING && at.durationMs > 0) follower.onSong?.let { hash -> scope.backgroundScope.launch { camp.decoded(hash, at.durationMs) } }
@@ -505,7 +505,7 @@ class CampSimTest {
                 }
             }
 
-            override fun playNext(songs: List<SongRef>) {
+            override fun playNext(songs: List<SongRef>, play: Boolean) {
                 book = book.playNext(songs, OWN, now)?.book ?: book
                 hostMoved()
             }
