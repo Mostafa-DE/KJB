@@ -366,9 +366,12 @@ class CampTest {
         assertEquals(CampStep(next = bellCopy), step(at(lanternCopy.path, 0, playing = false)))
         now = 1_000 - start + 40
         assertEquals(CampStep(next = bellCopy), step(at(lanternCopy.path, 0, playing = false)))
-        now = 1_000 - start + 60
+        // A turn past the start, the player still starting, is no start again (council round 3): its time is from the first.
+        now = 1_020
+        assertEquals(CampStep(next = bellCopy), step(at(lanternCopy.path, 0, playing = false)))
+        now = 1_060
         follower.ready()
-        assertEquals(seekLead(start, 60), follower.leadMs(CampSeek.START))
+        assertEquals(start + 60, follower.leadMs(CampSeek.START))
     }
 
     @Test
@@ -398,16 +401,35 @@ class CampTest {
     }
 
     @Test
-    fun `a held move's time to be ready moves its lead, a slow one counted as at most 1_5 s (ss1)`() {
-        val follower = CampFollower { 0 }
+    fun `a held move's time to be ready and its start's time are taken at once when slower, then come back a part of the way, at most 1_5 s and 600 ms (ss1, council round 3)`() {
+        // Council round 3: from 120 ms, three tenths of the way at a time, a phone that takes 400 ms started late for many
+        // moves.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
         val first = follower.leadMs(CampSeek.PREPARE)
         follower.prepared(400)
-        assertEquals(seekLead(first, 400, 1_500), follower.leadMs(CampSeek.PREPARE))
-        val was = follower.leadMs(CampSeek.PREPARE)
+        assertEquals(400L, follower.leadMs(CampSeek.PREPARE))
+        follower.prepared(200)
+        assertEquals(seekLead(400, 200, 1_500), follower.leadMs(CampSeek.PREPARE))
         follower.prepared(9_000)
-        assertEquals(seekLead(was, 1_500, 1_500), follower.leadMs(CampSeek.PREPARE))
-        repeat(40) { follower.prepared(9_000) }
-        assertTrue(follower.leadMs(CampSeek.PREPARE) in 1_490..1_500)
+        assertEquals(1_500L, follower.leadMs(CampSeek.PREPARE))
+        // A start that took 300 ms to sound, then one of 100.
+        follower.started()
+        now = 300
+        follower.ready()
+        assertEquals(300L, follower.leadMs(CampSeek.START))
+        follower.started()
+        now = 400
+        follower.ready()
+        assertEquals(seekLead(300, 100), follower.leadMs(CampSeek.START))
+        follower.started()
+        now = 2_000
+        follower.ready()
+        assertEquals("a stall is no start's time", seekLead(300, 100), follower.leadMs(CampSeek.START))
+        follower.started()
+        now = 3_000
+        follower.ready()
+        assertEquals(600L, follower.leadMs(CampSeek.START))
         assertEquals("the other leads as they were", first, follower.leadMs(CampSeek.PUT_ON))
     }
 
@@ -1317,8 +1339,12 @@ class CampTest {
         /** How far the server's clock answers are off the server's clock the Camp runs on (another server's, one stepped). */
         var skewMs = 0L
 
-        /** How long a post takes to go. */
+        /** How far this phone's own clock (a message's post time) is off the server's. */
+        var wallMs = 0L
+
+        /** How long a post takes to go, and how much longer one to each friend (by id) takes (an answer that hangs). */
         var slowMs = 0L
+        val slowTo = HashMap<String, Long>()
 
         /** How long a post takes once made: written to the network, a cancel no longer takes it back (rt1). */
         var sentMs = 0L
@@ -1336,8 +1362,10 @@ class CampTest {
         override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? {
             if (me().friends.none { it.id == friendId }) return null
             if (!online) return PostAnswer.NO_ANSWER
-            delay(slowMs)
-            val message = make("m${ids++}", 0)
+            // Its post time, on the phone's own clock (the server's here), as Huddle.post makes it, before it goes.
+            val at = server() + wallMs
+            delay(slowMs + (slowTo[friendId] ?: 0))
+            val message = make("m${ids++}", at)
             withContext(NonCancellable) { delay(sentMs) }
             if (message is Message.CampState && (failStates[friendId] ?: 0) > 0) {
                 failStates[friendId] = failStates.getValue(friendId) - 1
@@ -1537,7 +1565,7 @@ class CampTest {
     private val playing = CampNow(lantern, "h-lantern", 60_000, true, listOf(CampSong(bell, "h-bell"), CampSong(ferry, "h-ferry")))
 
     /** Wren hosts for [members] (each joined, its clock samples taking [rttMs] there and back), Kit and Auk listen; the clock samples taken. */
-    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "auk"), settings: CampSettings = CampSettings(), v43: Set<String> = emptySet(), rttMs: Long = 40): Net {
+    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "auk"), settings: CampSettings = CampSettings(), v43: Set<String> = emptySet(), rttMs: Long = 40, beforeJoins: (Net) -> Unit = {}): Net {
         val net = Net(this, listOf("wren") + members + listOfNotNull("rook".takeIf { "rook" !in members }), v43 = v43)
         members.forEach { net[it].link.rttMs = rttMs }
         net["wren"].player.now = playing
@@ -1545,6 +1573,7 @@ class CampTest {
         members.forEach { net[it].player.mine = mapOf("h-bell" to bellCopy) }
         assertTrue(net["wren"].camp.start(members.map { "f-$it" }, settings))
         runCurrent()
+        beforeJoins(net)
         members.forEach { member ->
             assertTrue(net[member].camp.join(camp(net)))
             advanceTimeBy(2_000)
@@ -4208,17 +4237,22 @@ class CampTest {
         val next = listOf(CampSong(ferry, "h-ferry"))
         // Its Next as its player takes it (CampPart): a start ahead of the tap by its state's coalescing and a lead.
         val tap = host.camp.serverNow()!!
-        val start = host.camp.startOf(1)!!
-        assertTrue("${start - tap}", start - tap in Camp.COALESCE_MS + 1..Camp.COALESCE_MS + 1_500)
-        assertEquals("asked again, the same", start, host.camp.startOf(1))
-        // Waiting for it: the bell from its start.
+        val first = host.camp.startOf(1)!!
+        assertTrue("${first - tap}", first - tap in Camp.COALESCE_MS + 1..Camp.COALESCE_MS + 1_500)
+        // Council round 3, Grok review: till its state is stamped it is as far ahead as it would be then, moving on.
+        advanceTimeBy(30)
+        assertEquals(first + 30, host.camp.startOf(1))
+        // Waiting for it: the bell from its start, a lead after its stamp, fixed then.
         host.player.now = CampNow(bell, "h-bell", 0, playing = true, next, move = 1)
         host.camp.changed()
         advanceTimeBy(Camp.COALESCE_MS)
         val sentAt = host.camp.serverNow()!!
         runCurrent()
         val move = net.states("kit").last()
+        val start = sentAt + first - tap - Camp.COALESCE_MS
         assertEquals(listOf("h-bell", 0L, true, start, sentAt), listOf(move.hash, move.positionMs, move.playing, move.startMs, move.serverMs))
+        advanceTimeBy(100)
+        assertEquals("asked later, the same", start, host.camp.startOf(1))
         assertEquals("the same start to each", start, net.states("auk").last().startMs)
         // Lead ruling (ss1): 50 ms before the start, the host's player already playing the bell (it plays a start's lead
         // before) and its move no longer waiting, a state (a member's change) still names the start and the bell's place
@@ -4334,6 +4368,121 @@ class CampTest {
         assertEquals(told + 1, net.heres("kit").size)
         assertEquals(1_000L + 240, net.heres("kit").last().leadMs)
         assertEquals("the next move waits for it", 1_000L + 240 + Camp.COALESCE_MS, host.camp.serverNow()!!.let { tap -> host.camp.startOf(2)!! - tap - Camp.COALESCE_MS })
+    }
+
+    @Test
+    fun `a member whose posts hang holds no one else back, the host's next changes reach the others at once, and that member the newest after (fx1, council round 3)`() = runTest {
+        // Council round 3: the host's state waited for every member's post, so one member's answer taking 15 s (a socket's
+        // time out) held every later change back for everyone.
+        val net = camped()
+        val host = net["wren"]
+        host.link.slowTo["f-auk"] = 15_000
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")))
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 10)
+        runCurrent()
+        assertEquals("h-bell", net["kit"].view.state!!.hash)
+        host.player.now = CampNow(ferry, "h-ferry", 0, playing = true, emptyList())
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 10)
+        runCurrent()
+        assertEquals("the second change too", "h-ferry", net["kit"].view.state!!.hash)
+        host.player.now = CampNow(lantern, "h-lantern", 0, playing = true, emptyList())
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 10)
+        runCurrent()
+        assertEquals("h-lantern", net["kit"].view.state!!.hash)
+        // Auk's first post comes back 15 s on; then only the newest goes to it, in order, none in between.
+        val before = net.states("auk").size
+        advanceTimeBy(31_000)
+        runCurrent()
+        assertEquals("h-lantern", net["auk"].view.state!!.hash)
+        assertEquals(listOf("h-bell", "h-lantern"), net.states("auk").drop(before).take(2).map { it.hash })
+        assertTrue(net.states("auk").map { it.seq }.zipWithNext().all { (a, b) -> a < b })
+    }
+
+    @Test
+    fun `a state the host sent again after no answer is no time to come, its wait for the resend not the network's (fx1, council round 3)`() = runTest {
+        // Council round 3: a state sent again half a second on counted that half second as its time to come.
+        val net = camped(v43 = setOf("wren", "kit", "auk"))
+        val host = net["wren"]
+        host.link.slowMs = 300
+        wait(31_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+        host.link.failStates["f-kit"] = 1
+        host.camp.changed(player = false)
+        wait(Camp.COALESCE_MS + 300 + 500 + 300)
+        assertEquals("sent again, it came", 1, net.states("kit").count { it.seq == host.link.failed.single().second.seq })
+        val told = net.heres("kit").size
+        while (net.heres("kit").size == told) wait(1_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+    }
+
+    @Test
+    fun `a host's own clock stepping on is a wait for one state only, and the states after it are times to come again (fx1, Grok review)`() = runTest {
+        // Grok review: a host's clock stepped by a time sync (or a new host's clock) read as a wait on every state after it.
+        val net = camped(v43 = setOf("wren", "kit", "auk"))
+        val host = net["wren"]
+        host.link.slowMs = 300
+        wait(31_000)
+        host.link.wallMs = 2_000
+        host.camp.changed(player = false)
+        wait(Camp.COALESCE_MS + 300)
+        host.link.slowMs = 900
+        host.camp.changed(player = false)
+        wait(Camp.COALESCE_MS + 900)
+        host.link.slowMs = 300
+        val told = net.heres("kit").size
+        while (net.heres("kit").size == told) wait(1_000)
+        assertEquals(900L + 240, net.heres("kit").last().leadMs)
+    }
+
+    @Test
+    fun `a member's first state, sent again after no answer, is no time to come either (fx1, Grok review)`() = runTest {
+        // Grok review: with no state before it, a join's first state that came half a second late counted that half second.
+        val net = camped(v43 = setOf("wren", "kit", "auk")) { it["wren"].link.failStates["f-kit"] = 1 }
+        assertEquals("sent again", 1, net["wren"].link.failed.count { it.first == "f-kit" })
+        assertNull(net.heres("kit").first().leadMs)
+    }
+
+    @Test
+    fun `a move's start is for the player that numbered it, and a player started again gets a new one (fx1, Grok review)`() = runTest {
+        // Grok review: a start was kept by move number for the Camp's life, so a new player's first move took a start long gone.
+        val net = camped()
+        val host = net["wren"]
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 10)
+        runCurrent()
+        assertNotNull(net.states("kit").last().startMs)
+        wait(5_000)
+        host.camp.attach(null)
+        host.camp.attach(host.player)
+        assertTrue(host.camp.startOf(1)!! > host.camp.serverNow()!!)
+    }
+
+    @Test
+    fun `a member's lead is the slowest time to come of its states over its last HERE period, its last 5 at least, and its own time to play (ruling 12)`() = runTest {
+        // fx1's sim data (in2-2): on a jittery link one state can come 400 ms slower than a smoothed lead says, after it.
+        val net = camped(v43 = setOf("wren", "kit", "auk"))
+        val host = net["wren"]
+        host.link.slowMs = 300
+        wait(31_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+        // One state takes 900 ms, the ones after it 300 again: the next HERE says 900.
+        host.link.slowMs = 900
+        host.camp.changed(player = false)
+        wait(Camp.COALESCE_MS + 900)
+        host.link.slowMs = 300
+        val told = net.heres("kit").size
+        while (net.heres("kit").size == told) wait(1_000)
+        assertEquals(900L + 240, net.heres("kit").last().leadMs)
+        // A HERE on, one of its last 5, it still counts; past its period and with 5 states after it (a heartbeat each 15 s),
+        // it counts no more.
+        while (net.heres("kit").size < told + 2) wait(1_000)
+        assertEquals(900L + 240, net.heres("kit").last().leadMs)
+        while (net.heres("kit").size < told + 4) wait(1_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
     }
 
     @Test
