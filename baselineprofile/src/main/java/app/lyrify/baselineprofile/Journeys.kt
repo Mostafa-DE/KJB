@@ -20,8 +20,9 @@ import dalvik.system.PathClassLoader
 /*
  * KJB's main journeys, shared by the Baseline Profile generator and the benchmarks. They find their way by the words on
  * screen and what TalkBack reads, and by the test tags KJB gives UiAutomator as resource ids, never by layout. Compose
- * hands UiAutomator its unmerged tree: a button's words sit on a Text inside it unless the button carries them itself as
- * a description, so a match is tapped where it is, and the tap lands on the button around it. A journey whose screen is
+ * hands UiAutomator its unmerged tree: a button's words sit on a Text inside it, and a description sits on a node of its
+ * own beside the clickable one, the same size and not clickable itself (the phone's UI dump, 2026-12-02). So a match is
+ * never asked to be clickable: it is tapped where it is, and the tap lands on the button under it. A journey whose screen is
  * missing (a tab the user hid, nothing to play) is skipped with a log line, never failed.
  *
  * The app is app.lyrify.bench: a release build with data of its own, beside the user's KJB, fenced like KJB dev
@@ -286,12 +287,15 @@ private fun MacrobenchmarkScope.passFirstRun() {
 
 /**
  * Taps a dock item, closing the keyboard first so the tap lands on KJB. The item's description is its name, then any dot
- * it shows ("Tools, Something needs you", dockItemName in ui/Chrome.kt).
+ * it shows ("Tools, Something needs you", dockItemName in ui/Chrome.kt), on a node beside the clickable one; the item
+ * shown has no clickable node at all (a selected tab), and a tap on it shows its root again. By description only, never
+ * a page's title or a Library tab (both are text), and the lowest match on screen, the dock.
  */
 private fun MacrobenchmarkScope.goTo(dockItem: String) {
     hideKeyboard()
-    find { isClickable && (label(dockItem) || contentDescription?.startsWith("$dockItem, ") == true) }?.click()
-        ?: return skipped("no $dockItem in the dock")
+    val isItem: AccessibilityNodeInfo.() -> Boolean = { contentDescription?.toString().let { it == dockItem || it?.startsWith("$dockItem, ") == true } }
+    val item = onAppElements(timeoutMs = 5_000, block = isItem).maxByOrNull { it.visibleBounds.top } ?: return skipped("no $dockItem in the dock")
+    item.click()
     device.waitForIdle()
 }
 
