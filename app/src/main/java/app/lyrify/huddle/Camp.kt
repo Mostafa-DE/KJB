@@ -1192,6 +1192,13 @@ class Camp(
     private var starting: Message.CampState? = null
     private var startFor: Pair<Long, Long>? = null
 
+    /**
+     * The host's own player's move first asked for ([startOf]) and when (ms): one no state named within [STALL_MS] (a song
+     * the Camp cannot name, its audio unread) moves at once, never silent for good under a face that reads playing
+     * (council round 4, P1).
+     */
+    private var askedFor: Pair<Long, Long>? = null
+
     /** The host's state when it went away: its player's song is its first. */
     private var awayFrom: Message.CampState? = null
 
@@ -1331,7 +1338,12 @@ class Camp(
     fun attach(player: CampPlayer?) {
         this.player = player
         // A move's start is for the player that numbered it: one started again numbers its moves from 1 (Grok review).
-        if (player == null) scope.launch(start = CoroutineStart.UNDISPATCHED) { lock.withLock { startFor = null } }
+        if (player == null) scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            lock.withLock {
+                startFor = null
+                askedFor = null
+            }
+        }
         if (player != null) scope.launch { resolve() }
     }
 
@@ -2305,9 +2317,16 @@ class Camp(
      * [startLead] after the state that names it was stamped, fixed then ([sendState]), so nothing on the host before the
      * stamp (its coalescing, its song's audio hashed) takes from the members' time (council round 3). Till then it is
      * as far ahead as it would be stamped now, always ahead, so the host's player is never let go before. Null without
-     * the server's clock: it moves at once, as before 4.4.
+     * the server's clock, and for a move no state named within [STALL_MS] of its first ask ([askedFor]): it moves at once,
+     * as before 4.4.
      */
-    suspend fun startOf(move: Long): Long? = lock.withLock { serverNow()?.let { now -> startFor?.takeIf { it.first == move }?.second ?: (now + COALESCE_MS + startLead()) } }
+    suspend fun startOf(move: Long): Long? = lock.withLock {
+        val now = serverNow() ?: return@withLock null
+        startFor?.takeIf { it.first == move }?.second ?: run {
+            val asked = askedFor?.takeIf { it.first == move } ?: (move to nowMs()).also { askedFor = it }
+            (now + COALESCE_MS + startLead()).takeIf { nowMs() - asked.second < STALL_MS }
+        }
+    }
 
     /** The start of the host's own move [move] ([startOf]): the one it has, or a [startLead] after [stamp], fixed. Under [lock]. */
     private fun startOf(move: Long, stamp: Long): Long = startFor?.takeIf { it.first == move }?.second ?: (stamp + startLead()).also { startFor = move to it }
@@ -2905,6 +2924,7 @@ class Camp(
         waits.clear()
         starting = null
         startFor = null
+        askedFor = null
         tookOver = false
         looked.clear()
         sentFiles.clear()

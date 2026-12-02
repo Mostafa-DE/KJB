@@ -880,14 +880,18 @@ class CampPart : ServicePart, CampPlayer {
                 }
                 val hands = CampHands(engine, core, side, follower, this@launch, { campCrossfadeMs(settings.value.audio.crossfadeSeconds) }, make, { held -> if (held) holdAwake.acquire(HOLD_AWAKE_MS) else if (holdAwake.isHeld) holdAwake.release() }, { _speed.value = it }) { _following.value = it }
                 val turns = CampTurns(follower, camp.files, ::fillerFor, engine.playWhenReady) { _waiting.value = it }.also { this@CampPart.turns = it }
-                // A move of the host's own player while its Camp plays (ss1): it waits for its start ([HostMove]), the music
-                // fading out meanwhile, never a sound of it before then. Not the Camp's own jump back, nor this part's own move.
+                // A move of the host's own player to the Camp's music while its Camp plays (ss1): it waits for its start
+                // ([HostMove]), the music fading out meanwhile, never a sound of it before then. Not the Camp's own jump back,
+                // nor this part's own move.
                 engine.campMoves = { uid, positionMs ->
                     val jumped = uid == campJump
                     campJump = null
                     // The song playing taken out of the queue: the queue's move off it to one of its songs.
                     val left = uid in engine.loaded && core.book.value.current?.items?.none { it.uid == engine.loaded.getOrNull(engine.index) } == true
-                    (!jumped && !moving && turns.takes(camp.view.value, uid, positionMs, engine.playWhenReady, left) { ++moveCount }).also { takes ->
+                    // Only a move to the Camp's music (council round 4, P1): its state could never name a podcast, a book's
+                    // part or a file not in the library, so its start would never come; those move at once, as in 4.3.
+                    val music = core.book.value.current?.let { queue -> ready()?.let { lib -> campMusic(queue, lib, uid) } } != null
+                    (!jumped && !moving && music && turns.takes(camp.view.value, uid, positionMs, engine.playWhenReady, left) { ++moveCount }).also { takes ->
                         if (takes) {
                             hostMoved()
                             stirred.value++

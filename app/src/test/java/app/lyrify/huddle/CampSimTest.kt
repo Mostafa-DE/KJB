@@ -416,7 +416,8 @@ class CampSimTest {
                             val jumped = uid == campJump
                             campJump = null
                             val left = uid in engine.loaded && core.book.value.current?.items?.none { it.uid == engine.loaded.getOrNull(engine.index) } == true
-                            (!jumped && !moving && turns.takes(camp.view.value, uid, positionMs, engine.playWhenReady, left) { ++moveCount }).also { takes ->
+                            val music = core.book.value.current?.let { queue -> CampPart.campMusic(queue, library, uid) } != null
+                            (!jumped && !moving && music && turns.takes(camp.view.value, uid, positionMs, engine.playWhenReady, left) { ++moveCount }).also { takes ->
                                 if (takes) {
                                     hostMoved()
                                     stirred.value++
