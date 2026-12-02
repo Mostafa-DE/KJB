@@ -279,6 +279,30 @@ class CrossfadeEngineTest {
     }
 
     @Test
+    fun `a player sounds a moment after it begins to play, its place standing till then, after a Pause and after a load alike`() {
+        // Council round 3 (fx2 7b): an AudioTrack starts tens of ms after Play; the fake played from the very ms.
+        var now = 0L
+        val slot = FakeSlot(0, { now }, { 180_000L }, resumeMs = 40)
+        slot.load(listOf(Projected(1, tones(1)[0])), 0, 10_000)
+        slot.setPlayWhenReady(true)
+        now = FakeSlot.BUFFER_MS
+        slot.advance()
+        assertTrue(slot.isPlaying && slot.stalling)
+        now += 40
+        assertEquals(10_000, slot.positionMs)
+        assertFalse(slot.stalling)
+        now += 100
+        assertEquals(10_100, slot.positionMs)
+        slot.setPlayWhenReady(false)
+        slot.setPlayWhenReady(true)
+        now += 30
+        assertEquals(10_100, slot.heardMs)
+        assertTrue(slot.stalling)
+        now += 20
+        assertEquals(10_110, slot.heardMs)
+    }
+
+    @Test
     fun `in a live Camp the Camp's song comes in over the music played meanwhile with the fade asked for, once and only soon after`() = runTest {
         val rig = FadeRig(this, crossfadeSeconds = 0)
         rig.engine.handFadeMs = SHORT_FADE_MS
@@ -1757,10 +1781,12 @@ class CrossfadeEngineTest {
         runCurrent()
         // The loop's end lies past the song's end, so the song plays out and the next one starts.
         extras.change { it.copy(part = AbPart(rig.songs[0].path, 50_000, 65_000)) }
-        rig.run(60_000 + 100)
+        // From A (the part's place at once) to the song's end, 10 s once it buffered, then back at A once it buffered there
+        // (a buffer's time is no time played).
+        rig.run(FakeSlot.BUFFER_MS + 10_000 + FakeSlot.BUFFER_MS + 100)
         assertEquals(rig.start(0), rig.heard.starts.last())
         assertEquals(0, rig.engine.index)
-        assertTrue(rig.engine.positionMs in 50_000L..50_200L)
+        assertTrue("${rig.engine.positionMs}", rig.engine.positionMs in 50_000L..50_200L)
         // Back on the player it played on, at full volume: no fade in.
         assertEquals(rig.uids[0], rig.made(0).uid)
         assertEquals(1f, rig.made(0).volume, 0f)

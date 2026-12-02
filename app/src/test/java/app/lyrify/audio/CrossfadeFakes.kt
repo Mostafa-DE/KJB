@@ -22,14 +22,19 @@ import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import kotlin.coroutines.CoroutineContext
 
 /** A file that could not be read, as the player reports it. Made without the phone's clock. */
 class LoadError : PlaybackException("unreadable", null, ERROR_CODE_IO_FILE_NOT_FOUND, Bundle.EMPTY, 0)
@@ -38,6 +43,7 @@ class LoadError : PlaybackException("unreadable", null, ERROR_CODE_IO_FILE_NOT_F
  * One ExoPlayer as the crossfade engine drives it, on virtual time: the songs it holds by uid, each [lengthOf] long as
  * decoded, [tagOf] long as the library says, and ending at [endOf] (a file shorter than it says); a load or a jump to
  * another song buffers for [bufferMs] first, a seek inside the song for [seekMs]; playing moves the position at its speed,
+ * once its audio started [resumeMs] after it began to play (an AudioTrack starting: silent, the place standing),
  * and the end of a song goes on as ExoPlayer does (the next song, Repeat one's lap, the end of the queue, or a pause at
  * the end when asked). It tells its listeners as GaplessEngine does, through Media3's ListenerSet: a change made while a
  * listener hears another is told once every listener heard that one, its play-when-ready reason ([pausedFor],
@@ -54,6 +60,7 @@ class FakeSlot(
     private val endOf: (Long) -> Long = lengthOf,
     private val bufferMs: Long = BUFFER_MS,
     private val seekMs: Long = 0,
+    private val resumeMs: Long = 0,
     private val toldLater: Boolean = true,
 ) : FadeSlot {
     val calls = mutableListOf<String>()
@@ -429,9 +436,13 @@ class FakeSlot(
         }
     }
 
+    /** The place set from now ([anchored]: how many times). */
+    private var anchored = 0
+
     private fun anchor(positionMs: Long) {
         base = positionMs
         since = clock()
+        anchored++
     }
 
     private fun buffer(ms: Long = bufferMs) {
@@ -448,6 +459,10 @@ class FakeSlot(
         if (released) return
         val wasPlaying = isPlaying
         val was = playWhenReady to reason
+        // The place heard goes on from where it was as the player starts or stops playing, unless the change moved it: a
+        // buffer's time is no time played, nor is a call's.
+        val heard = heardMs
+        val moves = anchored
         change()
         val play = playWhenReady
         val why = reason
@@ -458,7 +473,8 @@ class FakeSlot(
             }
         }
         if (isPlaying != wasPlaying) {
-            anchor(heardMs)
+            if (anchored == moves) anchor(heard)
+            if (isPlaying) stalledUntil = maxOf(stalledUntil, clock() + resumeMs)
             val playing = isPlaying
             emit { it.onPlayingChanged(playing) }
         }
@@ -498,6 +514,18 @@ class FakeSlot(
         /** How near its end a song's last samples are read, about Media3's longest audio track buffer (750 ms). */
         const val READ_AHEAD_MS: Long = 750
     }
+}
+
+/**
+ * The main thread a live Camp's loop runs on ([app.lyrify.player.CampFront], mt1), on virtual time: a coroutine started or
+ * woken there runs at once, up to its first wait, as on the main thread (a fade's first step set as the turn asks for it,
+ * a turn woken by the player's event run inside that event); its waits on [dispatcher]'s virtual time.
+ */
+@kotlin.OptIn(InternalCoroutinesApi::class)
+class MainFront(private val dispatcher: TestDispatcher) : CoroutineDispatcher(), Delay by dispatcher {
+    override fun isDispatchNeeded(context: CoroutineContext): Boolean = false
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) = dispatcher.dispatch(context, block)
 }
 
 /** Audio focus as Media3's AudioFocusManager gives it, by hand: granted unless [deny]; a call, ducking and losses on cue. */
@@ -676,8 +704,11 @@ class FadeRig(
         scope.runCurrent()
     }
 
-    /** Runs until the song playing is [ms] of time from its end, at its speed. */
-    fun runToLeft(ms: Long) = run(((engine.durationMs - engine.positionMs) / engine.playbackParameters.speed).toLong() - ms)
+    /** Runs until the song playing is [ms] of time from its end, at its speed, once it plays (a buffer's time is no time played). */
+    fun runToLeft(ms: Long) {
+        while (engine.playWhenReady && engine.isLoading) run(STEP_MS)
+        run(((engine.durationMs - engine.positionMs) / engine.playbackParameters.speed).toLong() - ms)
+    }
 
     /** "start <uid>" as [Heard] notes it, for song [n] of the queue (from 0). */
     fun start(n: Int, natural: Boolean = false, lap: Boolean = false): String =
