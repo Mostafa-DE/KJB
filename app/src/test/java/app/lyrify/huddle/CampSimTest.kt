@@ -49,6 +49,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -911,13 +912,15 @@ class CampSimTest {
     fun `on a slow network that loses states a member whose Next came late joins the new song at the live place within the resend window, the others together (target)`() = runTest(timeout = 60.seconds) {
         val (sim, _, next) = slowNet { it["wren"].loseStates["kit"] = 1 }
         val wren = sim["wren"]
-        // Each member's first state naming the Next's start: lost on its live link (kit's, and any the network lost), or
-        // come with less time left than the member's player takes from a move to its sound, as it last told its Camp.
+        // A member whose Next came late: the first of its states naming the Next's start came (one lost on its live link
+        // comes on reconnect, kit's and any the network lost) with less time left than the member's player takes from a
+        // move to its sound, as it last told its Camp.
         val late = sim.phones.values.filter { phone ->
-            val sent = phone.sentHere.firstOrNull { it.postedAt >= next && it.state.startMs != null } ?: return@filter false
-            val came = sent.arrivedAt!!
-            val prepares = phone.steps.last { it.first <= came }.second.prepares!!
-            sent.lost || sent.state.startMs!! - (SERVER + came) < prepares
+            val start = phone.sentHere.firstOrNull { it.postedAt >= next && it.state.startMs != null }?.state?.startMs ?: return@filter false
+            val came = phone.sentHere.filter { it.state.startMs == start }.minOf { it.arrivedAt!! }
+            val prepares = phone.steps.lastOrNull { it.first <= came }?.second?.prepares
+            assertNotNull("${phone.name} told its Camp its time to play", prepares)
+            start - (SERVER + came) < prepares!!
         }.map { it.name }
         assertTrue("kit's state was lost: $late", "kit" in late)
         val starts = sim.phones.values.associate { phone -> phone.name to phone.span(next, next + 10_000).first { it.hash == "h-bell" } }
