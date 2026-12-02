@@ -1893,6 +1893,7 @@ class Camp(
                 starting = null
                 startFor = null
                 pausedAll = false
+                awayFrom = null
                 _view.update { it.copy(knocks = emptyList(), asking = null) }
                 log("camp: its host plays on, listening")
             }
@@ -1915,7 +1916,8 @@ class Camp(
                 if (v.phase == CampPhase.LISTENING && friend.level >= Messages.LYRICS_LEVEL) lateHere = told(v, toldGetting)
             }
             if ((real ?: v.state)?.playing == false && state.playing) resample()
-            val phase = if (back || v.phase == CampPhase.JOINING && clock.settled) CampPhase.LISTENING else v.phase
+            // Back from hosting while away (its own Pause, its own music): stepped out, its Play or Rejoin brings it in (Grok review).
+            val phase = if (back && v.away != null) CampPhase.STEPPED_OUT else if (back || v.phase == CampPhase.JOINING && clock.settled) CampPhase.LISTENING else v.phase
             // Kept without its reactions: they float once, and a member who comes to host never sends them on.
             val bare = state.copy(reactions = emptyList())
             val shown = if (real != null && v.state != null) shown(bare, v.state) else bare
@@ -2701,7 +2703,8 @@ class Camp(
         if (take) {
             val ask = lock.withLock { (boot - serverHeardAt > SERVER_HEARD_MS && boot - serverAskedAt >= SERVER_HEARD_MS).also { if (it) serverAskedAt = boot } }
             if (ask) sample()
-            if (lock.withLock { bootMs() - serverHeardAt <= SERVER_HEARD_MS }) takeOver()
+            // Its host heard meanwhile, while the server was asked: no take-over (Grok review).
+            if (lock.withLock { bootMs() - serverHeardAt <= SERVER_HEARD_MS && nowMs() - lastHeard >= HAND_OVER_MS }) takeOver()
         }
         // Members' ADDs held for this host's library (cs2 item 2), the first first, in the order they came.
         while (_view.value.phase == CampPhase.HOSTING) {

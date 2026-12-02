@@ -156,17 +156,18 @@ data class HostMove(val number: Long, val uid: Long, val positionMs: Long, val m
  * ([startLeadMs], [CampSeek.START]) before the start; then, silent, the move is made ([CampStep.seekTo]), held for its start
  * ([CampStep.held]); a start's lead before the start it plays (the step plays, nothing else). Its song at its [ended]
  * first: made at once, held. Without the Camp's clock, or as the Camp no longer [goes] (paused for everyone, the host's
- * own Pause, the host away): made now as it is, not held. [CampStep.wakeMs], its next look at the latest. Looked at over
- * [SPEED_FROM_MS] past a start's lead before its start (a long task on the main thread over it): made where the Camp is by
- * the time it sounds after a seek ([inSongLeadMs], [CampSeek.IN_SONG]) and played, so the host never plays behind its members,
- * its next state pulling them back (fx3 item 5, GPT P2).
+ * own Pause, the host away): made now as it is, not held. [CampStep.wakeMs], its next look at the latest. Made and looked
+ * at over [SPEED_FROM_MS] past a start's lead before its start (a long task on the main thread over it): sought, still held,
+ * where the Camp is by the time it sounds after a seek ([inSongLeadMs], [CampSeek.IN_SONG]) and played, so the host never
+ * plays behind its members, its next state pulling them back (fx3 item 5, GPT P2); not made yet, it is made held first, so
+ * the old song never comes back up (Grok review).
  */
 fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolean, ended: Boolean, startLeadMs: Long, prepareLeadMs: Long, inSongLeadMs: Long): CampStep {
     if (startsAt == null || serverNow == null || !goes) return CampStep(seekTo = move.positionMs)
     val go = startsAt - startLeadMs - serverNow
     val ready = go - prepareLeadMs
     return when {
-        go < -SPEED_FROM_MS -> CampStep(seekTo = move.positionMs + serverNow - startsAt + inSongLeadMs)
+        go < -SPEED_FROM_MS && move.made -> CampStep(seekTo = move.positionMs + serverNow - startsAt + inSongLeadMs)
         !move.made && ready > 0 && !ended -> CampStep(fadeOutMs = ready, wakeMs = ready)
         !move.made -> CampStep(seekTo = move.positionMs, playing = false, held = true, wakeMs = go.coerceAtLeast(0))
         go > 0 -> CampStep(playing = false, held = true, wakeMs = go)
@@ -180,7 +181,8 @@ fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolea
  * ([CrossfadeEngine.campHold]); a move the Camp does not take plays at once.
  */
 fun campResume(engine: CrossfadeEngine, turns: CampTurns, view: CampView, number: () -> Long) {
-    val uid = engine.loaded.getOrNull(engine.index) ?: return
+    // Only a resume, its start stamped ([app.lyrify.huddle.Camp.resumeForEveryone]): the Camp's first Play has none (Grok review).
+    val uid = engine.loaded.getOrNull(engine.index)?.takeIf { view.state?.startMs != null } ?: return
     if (turns.takes(view, uid, engine.positionMs, playWhenReady = true, left = false, number)) engine.campHold(true)
 }
 
