@@ -214,7 +214,7 @@ class CampPartTest {
         // The owner's option C (ss1): the host's player never moves at the tap, so the old song's tail never comes back.
         val move = HostMove(1, uid = 7, positionMs = 30_000)
         // Its start at 10 s on the Camp's clock; a start takes 100 ms to sound, a move 200 ms to be ready.
-        fun step(at: HostMove = move, now: Long, goes: Boolean = true, ended: Boolean = false, lateMs: Long = 0) = campHostStep(at, 10_000, now, goes, ended, 100, 200, 120, lateMs)
+        fun step(at: HostMove = move, now: Long, goes: Boolean = true, ended: Boolean = false, lateMs: Long = 0) = campHostStep(at, 10_000, now, goes, ended, false, 100, 200, 120, lateMs)
         assertEquals(CampStep(fadeOutMs = 1_700, wakeMs = 1_700), step(now = 8_000))
         assertEquals("ready: made, silent and held", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 200), step(now = 9_700))
         assertEquals("woken a moment late for it: made, held, playing at once", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 0), step(now = 9_920))
@@ -233,7 +233,7 @@ class CampPartTest {
         // Paused for everyone, the host's own Pause or away, before or after it was made: made now, as it is.
         assertEquals(CampStep(seekTo = 30_000), step(now = 8_000, goes = false))
         assertEquals(CampStep(seekTo = 30_000), step(made, now = 9_800, goes = false))
-        assertEquals("no clock: at once, as before 4.4", CampStep(seekTo = 30_000), campHostStep(move, null, 8_000, true, false, 100, 200, 120, 0))
+        assertEquals("no clock: at once, as before 4.4", CampStep(seekTo = 30_000), campHostStep(move, null, 8_000, true, false, false, 100, 200, 120, 0))
         // The host's own "My speaker is late", 50 ms (council round 4, Opus P2): everything that much earlier, so it is heard at
         // its start; let go late, that much further on.
         assertEquals(CampStep(fadeOutMs = 1_650, wakeMs = 1_650), step(now = 8_000, lateMs = 50))
@@ -241,6 +241,23 @@ class CampPartTest {
         assertEquals(CampStep(playing = false, held = true, wakeMs = 50), step(made, now = 9_800, lateMs = 50))
         assertEquals(CampStep(), step(made, now = 9_850, lateMs = 50))
         assertEquals(CampStep(seekTo = 30_670), step(made, now = 10_400, lateMs = 50))
+    }
+
+    @Test
+    fun `the host's move made and still loading at its time to play stays held, looked at a frame on, and once loaded goes to the live place (council round 6, Opus F2, Fable F1)`() {
+        // Council round 6: a load slower than the host's learnt time to be ready was let go at its time to play while it still
+        // loaded, and sounded late from its held place; the host's next state pulled every member back to it.
+        val made = HostMove(1, uid = 7, positionMs = 30_000, made = true)
+        // Its start at 10 s on the Camp's clock, its time to play 100 ms before it.
+        fun step(now: Long, loading: Boolean) = campHostStep(made, 10_000, now, true, false, loading, 100, 200, 120, 0)
+        assertEquals("loading before its time to play: held till then", CampStep(playing = false, held = true, wakeMs = 100), step(9_800, loading = true))
+        assertEquals("still loading at its time to play: held, a frame on", CampStep(playing = false, held = true, wakeMs = 10), step(9_900, loading = true))
+        assertEquals(CampStep(playing = false, held = true, wakeMs = 10), step(10_200, loading = true))
+        assertEquals("loaded a moment late: plays on from where it is", CampStep(), step(9_940, loading = false))
+        assertEquals("loaded late: at the live place, as one let go late", CampStep(seekTo = 30_420), step(10_200, loading = false))
+        // Bounded: still loading a stall's time past its time to play, it goes as before, never held for good.
+        assertEquals(CampStep(playing = false, held = true, wakeMs = 10), step(11_390, loading = true))
+        assertEquals(CampStep(seekTo = 31_630), step(11_410, loading = true))
     }
 
     @Test
@@ -456,10 +473,9 @@ class CampPartTest {
             }
             assertTrue("its place moved later: $heardAfter ms", heardAfter in 10..990)
             real.step(50)
-            // A slower start is taken at once, a quicker one moves the lead a part of the way (council round 3); the loop's
-            // look at the place may come a look (10 ms) after Media3's news of it reached the main thread.
-            fun moved(ms: Long) = if (ms > lead) ms else app.lyrify.huddle.seekLead(lead, ms)
-            assertTrue("the start's lead moved by its time to its first sound, $heardAfter ms: ${follower.leadMs(CampSeek.START)}", follower.leadMs(CampSeek.START) in moved(heardAfter)..moved(heardAfter + 10))
+            // The phone's own first start is taken at once (decision 31); the loop's look at the place may come a look (10 ms)
+            // after Media3's news of it reached the main thread.
+            assertTrue("the start's lead is its time to its first sound, $heardAfter ms: ${follower.leadMs(CampSeek.START)}", follower.leadMs(CampSeek.START) in heardAfter..heardAfter + 10)
             assertTrue("moved at all (Grok review): ${follower.leadMs(CampSeek.START)}", follower.leadMs(CampSeek.START) != lead)
         } finally {
             real.release()
@@ -1134,7 +1150,8 @@ class CampPartTest {
             ShadowSystemClock.advanceBy(Duration.ofMillis(10))
             loop.run(10)
         }
-        assertTrue("timed to its sound, its audio ${Loop.RESUME_MS} ms after it plays: ${loop.follower.leadMs(CampSeek.START)}", loop.follower.leadMs(CampSeek.START) >= app.lyrify.huddle.seekLead(lead, Loop.RESUME_MS))
+        // The phone's own first start, its time taken at once (decision 31), never moved a part of the way from the default.
+        assertTrue("timed to its sound, its audio ${Loop.RESUME_MS} ms after it plays: ${loop.follower.leadMs(CampSeek.START)}", loop.follower.leadMs(CampSeek.START) in Loop.RESUME_MS until app.lyrify.huddle.seekLead(lead, Loop.RESUME_MS))
     }
 
     @Test
@@ -1424,6 +1441,35 @@ class CampPartTest {
         assertEquals(1, loop.song)
         assertFalse(loop.engine.campHolding)
         assertTrue("at the live place: ${loop.positionMs} vs ${loop.clock() - start}", abs(loop.positionMs - (loop.clock() - start)) <= 200)
+    }
+
+    @Test
+    fun `the host's move into a song already buffered is no load and never moves its time to be ready, a cold one does (council round 6, Grok P2)`() = runTest {
+        // Grok round 6 (P2): a warm Next, ready in tens of ms, was taken at once as the host's time to be ready.
+        val loop = Loop(this)
+        val host = loop.hosting()
+        loop.slots.forEach { it.warmNextMs = 20 }
+        val warm = loop.clock() + 1_500
+        loop.startOf = { Loop.SERVER + warm }
+        loop.engine.seek(loop.engine.index + 1, 0)
+        loop.follow(host, 3_000)
+        assertEquals(1, loop.song)
+        assertEquals("a warm Next, no load", 600L, loop.follower.leadMs(CampSeek.PREPARE))
+        loop.slots.forEach { it.bufferMs = 300 }
+        val cold = loop.clock() + 1_500
+        loop.startOf = { Loop.SERVER + cold }
+        loop.engine.seek(3, 0)
+        loop.follow(host, 3_000)
+        assertEquals(3, loop.song)
+        assertTrue("a cold load is timed: ${loop.follower.leadMs(CampSeek.PREPARE)}", loop.follower.leadMs(CampSeek.PREPARE) in 300L..340L)
+        // A quick cold load, under a seek's untimed lead (120 ms) but no read ahead, is a load too (Grok review of fx8, round 2).
+        loop.slots.forEach { it.bufferMs = 80 }
+        val quick = loop.clock() + 1_500
+        loop.startOf = { Loop.SERVER + quick }
+        loop.engine.seek(0, 0)
+        loop.follow(host, 3_000)
+        assertEquals(0, loop.song)
+        assertTrue("a quick cold load is timed: ${loop.follower.leadMs(CampSeek.PREPARE)}", loop.follower.leadMs(CampSeek.PREPARE) < 300L)
     }
 
     @Test
@@ -1767,12 +1813,34 @@ class CampPartTest {
         val songs = listOf(song("Night Ferry"), song("Brass Bell"), song("Tin Roof"))
         val hashes = mapOf("Night Ferry" to "h-ferry", "Brass Bell" to "h-bell", "Tin Roof" to "h-tin")
         val hashOf = { item: QueueItem -> songs.first { it.ref == item.song }.let { hashes[it.title] } }
-        assertEquals("the Camp's song where it was", 0, campRejoinAt(queue(songs), 0, "h-ferry", hashOf))
-        assertEquals("the Camp moved on a song", 1, campRejoinAt(queue(songs), 1, "h-bell", hashOf))
-        assertNull("a song tapped while paused: its own place, the Camp's song not there", campRejoinAt(queue(songs, index = 2), 0, "h-ferry", hashOf))
-        assertNull("Next while paused, the Camp moved on too", campRejoinAt(queue(songs, index = 1), 1, "h-bell", hashOf))
-        assertNull("past the queue's end", campRejoinAt(queue(songs, index = 2), 1, "h-bell", hashOf))
-        assertNull("a song not read yet", campRejoinAt(queue(songs), 0, "h-ferry") { null })
+        assertEquals("the Camp's song where it was", 0, campRejoinAt(queue(songs), 0, "h-ferry", "h-ferry", hashOf))
+        assertEquals("the Camp moved on a song", 1, campRejoinAt(queue(songs), 1, "h-bell", "h-ferry", hashOf))
+        assertNull("a song tapped while paused: its own place, the Camp's song not there", campRejoinAt(queue(songs, index = 2), 0, "h-ferry", "h-ferry", hashOf))
+        assertNull("past the queue's end", campRejoinAt(queue(songs, index = 2), 1, "h-moss", "h-tin", hashOf))
+        assertNull("a song not read yet", campRejoinAt(queue(songs), 0, "h-ferry", "h-ferry") { null })
+    }
+
+    @Test
+    fun `a host back from its own Pause finds the Camp's song by its hash, after a queue edit or a song change of its own player (council round 6, Opus F1)`() {
+        val songs = listOf(song("Night Ferry"), song("Tin Roof"), song("Brass Bell"), song("Paper Lantern"))
+        val hashes = mapOf("Night Ferry" to "h-ferry", "Brass Bell" to "h-bell", "Tin Roof" to "h-tin", "Paper Lantern" to "h-lantern")
+        val hashOf = { item: QueueItem -> songs.first { it.ref == item.song }.let { hashes[it.title] } }
+        // Paused on the ferry, the Camp moved on to the bell, and the host put Tin Roof next: the bell, past it.
+        assertEquals("a song put next while paused", 2, campRejoinAt(queue(songs), 1, "h-bell", "h-ferry", hashOf))
+        // Its player went on to the bell by itself just before the Pause, the state still the ferry's (or the host's own Next
+        // while paused onto it): the bell, there.
+        assertEquals("on the Camp's song already", 2, campRejoinAt(queue(songs, index = 2), 1, "h-bell", "h-ferry", hashOf))
+        assertNull("another song the host chose while paused leads", campRejoinAt(queue(songs, index = 1), 1, "h-bell", "h-ferry", hashOf))
+        assertNull("the Camp's song nowhere in the queue", campRejoinAt(queue(songs), 1, "h-moss", "h-ferry", hashOf))
+        // The Camp's song dragged above the paused one while paused (Grok review of fx8, F2): the nearest before it.
+        val dragged = listOf(songs[2], songs[0], songs[1], songs[3])
+        assertEquals("a song dragged before the one paused on", 0, campRejoinAt(queue(dragged, index = 1), 1, "h-bell", "h-ferry", hashOf))
+        assertNull("a song never read", campRejoinAt(queue(songs), 1, "h-bell", "h-ferry") { item -> hashOf(item).takeIf { it != "h-ferry" } })
+        // Found within the songs the state named after the one paused on, the Camp's next songs on.
+        val long = listOf(song("Night Ferry")) + (1..Messages.CAMP_NEXT_MAX).map { song("Gale $it") } + song("Brass Bell")
+        val longOf = { item: QueueItem -> long.first { it.ref == item.song }.title.let { hashes[it] ?: "h-$it" } }
+        assertEquals(Messages.CAMP_NEXT_MAX + 1, campRejoinAt(queue(long), 1, "h-bell", "h-ferry", longOf))
+        assertNull("past them", campRejoinAt(queue(long), 0, "h-bell", "h-ferry", longOf))
     }
 
     @Test

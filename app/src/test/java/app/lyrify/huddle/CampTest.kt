@@ -465,6 +465,26 @@ class CampTest {
     }
 
     @Test
+    fun `a phone's first own start is taken at once as its start's lead, a put-on's stand-in too, then a part of the way (decision 31)`() {
+        // fx7's finding: the host's first start moved its untimed START lead (120) only three tenths of the way to its 40 ms,
+        // so its second start was let go ~56 ms early.
+        val host = CampFollower { 0 }
+        host.started()
+        host.sounded(CampSeek.START, 0, 40)
+        assertEquals("its own first, at once", 40L, host.leadMs(CampSeek.START))
+        host.started()
+        host.sounded(CampSeek.START, 0, 20)
+        assertEquals(seekLead(40, 20), host.leadMs(CampSeek.START))
+        // A member's put-on stood in for it: its own first start replaces that at once too.
+        val member = CampFollower { 0 }
+        member.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)::get) { _, _ -> null }
+        member.sounded(CampSeek.PUT_ON, 420, 110)
+        member.started()
+        member.sounded(CampSeek.START, 0, 60)
+        assertEquals(60L, member.leadMs(CampSeek.START))
+    }
+
+    @Test
     fun `a song put on held for a start and still loading at its time to play waits held, and once ready past the start is sought to the live place (council round 5, the member's twin of Opus F1)`() {
         // Council round 5: a member whose start came with less time than its load (in2-2, 11a) put its song on held, and at
         // its time to play let it go still loading, so it was heard from its held place once loaded, 325 ms behind.
@@ -1614,6 +1634,7 @@ class CampTest {
         val controls = mutableListOf<Pair<CampAction, Long?>>()
         val playedNext = mutableListOf<SongRef>()
         val jumps = mutableListOf<Triple<Int, Long, String>>()
+        val pausedOns = mutableListOf<String?>()
         val picks = mutableListOf<Pair<String, Int>>()
         var hashMs = 0L
         var buffering = false
@@ -1679,8 +1700,9 @@ class CampTest {
             }
         }
 
-        override fun jump(ahead: Int, positionMs: Long, hash: String) {
+        override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) {
             jumps += Triple(ahead, positionMs, hash)
+            pausedOns += pausedOn
         }
 
         /** Its next song of [hash] with [nth] more of it after it plays from its start, as a tap on its row does; the songs before it passed. */
@@ -2611,6 +2633,7 @@ class CampTest {
         assertEquals(1, ahead)
         assertTrue(positionMs in 19_000..20_000)
         assertEquals("only onto the Camp's song (council round 5, Fable P1)", "h-bell", hash)
+        assertEquals("found from the song it paused on (council round 6)", "h-lantern", host.player.pausedOns.single())
     }
 
     @Test

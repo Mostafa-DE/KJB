@@ -377,7 +377,8 @@ class CampFollower(private val ticks: () -> Long) {
      * put-on's whole time moves [CampSeek.PUT_ON]'s (finding fx6-F2), and till this phone timed its own, its load is its
      * [CampSeek.PREPARE] (a load is a load, finding fx6-F1) and its sound its [CampSeek.START] (finding fx6-F3), so its
      * first start ahead after a join is on time. Each at once when slower (council round 3: three tenths of the way a move, a
-     * slow phone was late for many moves; fx6 item 7), a quicker one a part of the way. Only a move still timed: none once
+     * slow phone was late for many moves; fx6 item 7) or the phone's own first start (decision 31), a quicker one a part of
+     * the way. Only a move still timed: none once
      * the timeline or the output moved meanwhile ([moved], [rerouted]; Grok review, fx6), and only of the kind [timed]: a
      * hold let go that was no start never stands for a put-on never heard (Grok review round 2).
      */
@@ -388,8 +389,11 @@ class CampFollower(private val ticks: () -> Long) {
             leads[lead] = if (ms > leadMs(lead)) minOf(ms, SEEK_LEAD_MAX_MS) else seekLead(leadMs(lead), ms)
         }
         if (kind == CampSeek.START) {
+            // Its own first at once: what stood for it (the default, a put-on's) was no start of its own (decision 31, as
+            // [prepared] takes its first).
+            if (!startTimed) leads[CampSeek.START] = soundMs.coerceAtMost(SEEK_LEAD_MAX_MS) else take(CampSeek.START, soundMs)
             startTimed = true
-            return take(CampSeek.START, soundMs)
+            return
         }
         take(CampSeek.PUT_ON, readyMs + soundMs)
         if (!prepareTimed) leads[CampSeek.PREPARE] = readyMs.coerceAtMost(STALL_MS)
@@ -1036,9 +1040,10 @@ interface CampPlayer {
 
     /**
      * The host's player moves [ahead] songs on in its queue, to [positionMs]: back with its Camp after its own Pause, only
-     * onto the Camp's song ([hash]; [app.lyrify.player.campRejoinAt]).
+     * onto the Camp's song ([hash]; [app.lyrify.player.campRejoinAt]), found by its hash from the song it paused on
+     * ([pausedOn], the hash its Camp's state named then; council round 6).
      */
-    fun jump(ahead: Int, positionMs: Long, hash: String)
+    fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?)
 
     /** The host's queue plays now its next song of [hash] with [nth] more of it after it, as a tap on its row does (pk1). */
     fun pick(hash: String, nth: Int)
@@ -1684,14 +1689,15 @@ class Camp(
             // player follows the timeline from now on.
             val now = v.state?.takeIf { hosting && v.ownQueue }?.let { state -> serverNow()?.let { campPlace(state, it) } }
             val ahead = now?.let { place -> awayFrom?.let { listOfNotNull(it.hash) + it.next.map { song -> song.hash } }.orEmpty().indexOf(place.hash) }
+            val pausedOn = awayFrom?.hash
             awayFrom = null
             if (ahead == -1) _view.update { it.copy(ownQueue = false) }
             // The Camp plays this phone's player from now on: an old Pause of its own is over.
             if (_view.value.follows) playerPaused = false
-            Triple(v.campId!!, if (hosting) joined.map { it.friendId } else listOf(v.hostId!!), now?.let { place -> ahead?.takeIf { it >= 0 }?.let { it to place } })
+            Triple(v.campId!!, if (hosting) joined.map { it.friendId } else listOf(v.hostId!!), now?.let { place -> ahead?.takeIf { it >= 0 }?.let { Triple(it, place, pausedOn) } })
         }
-        place?.let { (ahead, now) ->
-            player?.jump(ahead, now.positionMs, now.hash)
+        place?.let { (ahead, now, pausedOn) ->
+            player?.jump(ahead, now.positionMs, now.hash, pausedOn)
             if (pausedAll) player?.control(CampAction.PAUSE, null)
         }
         told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.REJOIN) } }

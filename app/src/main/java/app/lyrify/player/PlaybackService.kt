@@ -261,10 +261,10 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         // Offload only while no stage changes the sound (levelling, the equalizer of the output playing), once the
-        // equalizer is read; turned back on only at a song start (OffloadGate).
+        // equalizer is read, and no Camp is live; turned back on only at a song start (OffloadGate).
         scope.launch {
             val live = LiveEq.of(this@PlaybackService)
-            combine(settings, live.profiles, live.sound) { now, profiles, eq -> offloadWanted(now, eq.takeIf { profiles != null }) }
+            combine(settings, live.profiles, live.sound, CampPart.live) { now, profiles, eq, camp -> offloadWanted(now, eq.takeIf { profiles != null }, camp) }
                 .distinctUntilChanged()
                 .collect(offload::wanted)
         }
