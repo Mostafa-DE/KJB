@@ -272,6 +272,31 @@ class PlayerViewTest {
     }
 
     @Test
+    fun inARightToLeftLayoutThePlayButtonsKeepTheirOrderWithPreviousOnTheLeft() {
+        // Council u2, round 3: media controls stay left to right in every language, as the progress bar above them does
+        // (Material's rule for playback), but the row mirrored, so Previous and the jump back sat on the right.
+        load()
+        val connection = PlayerGraph.connection(compose.activity)
+        val ui = connection.ui.value!!
+        val settings = Settings()
+        compose.setContent {
+            Shell { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { MainRow(ui, settings, connection) } }
+        }
+        val resources = compose.activity.resources
+        val back = settings.playback.skipBackSeconds
+        val forward = settings.playback.skipForwardSeconds
+        val order = listOf(
+            resources.getQuantityString(R.plurals.player_back_seconds, back, back),
+            compose.activity.getString(R.string.player_previous),
+            compose.activity.getString(R.string.player_play),
+            compose.activity.getString(R.string.player_next),
+            resources.getQuantityString(R.plurals.player_forward_seconds, forward, forward),
+        )
+        val xs = order.map { compose.onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot.center.x }
+        assertEquals(order.toString(), xs.sorted(), xs)
+    }
+
+    @Test
     fun whileItPlaysTheProgressKnobGlidesBetweenTheHalfSecondsAndPausedItStaysStill() {
         // Council u2, round 2 (P3-1): the fill and the knob moved on a half-second clock, a jump of several dp each time
         // on a short clip. Here a 2 s clip, 100 ms on: a twentieth of the bar, short of the half-second tick.

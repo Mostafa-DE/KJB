@@ -237,36 +237,40 @@ internal fun MainRow(ui: PlayerUi, settings: Settings, connection: PlayerConnect
     val back = if (book != null) BOOK_SKIP_S else settings.playback.skipBackSeconds
     val forward = if (book != null) BOOK_SKIP_S else settings.playback.skipForwardSeconds
     val icons = stepIcons(book != null)
-    Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        SeekJump(seekIcon(back = true, back), pluralStringResource(R.plurals.player_back_seconds, back, back)) {
-            if (steer != null) steer(CampAction.SEEK, (ui.positionAt(SystemClock.elapsedRealtime()) - back * 1_000L).coerceAtLeast(0)) else connection.seekBy(-back * 1_000L)
-        }
-        if (book != null) {
-            RoundButton(icons.first, stringResource(R.string.book_previous_chapter), size = 56.dp, iconSize = 38.dp) { chapterStep(connection, ui, book, forward = false) }
-        } else {
-            RoundButton(icons.first, stringResource(R.string.player_previous), size = 56.dp, iconSize = 38.dp) { if (steer != null) steer(CampAction.PREVIOUS, null) else connection.previous() }
-        }
-        val chrome = LocalChromeColors.current
-        val label = stringResource(if (ui.playing) R.string.player_pause else R.string.player_play)
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(76.dp)
-                .shadow(12.dp, CircleShape, ambientColor = chrome.shadowStrong, spotColor = chrome.shadowStrong)
-                .clip(CircleShape)
-                .background(chrome.action, CircleShape)
-                .clickable(interactionSource = null, indication = PressIndication(tint = chrome.onAction), role = Role.Button, onClick = connection::playPause)
-                .semantics { contentDescription = label },
-        ) {
-            PlayPauseIcon(ui.playing, tint = chrome.onAction, modifier = Modifier.size(40.dp))
-        }
-        if (book != null) {
-            RoundButton(icons.second, stringResource(R.string.book_next_chapter), size = 56.dp, iconSize = 38.dp) { chapterStep(connection, ui, book, forward = true) }
-        } else {
-            RoundButton(icons.second, stringResource(R.string.player_next), size = 56.dp, iconSize = 38.dp) { if (steer != null) steer(CampAction.NEXT, null) else connection.next() }
-        }
-        SeekJump(seekIcon(back = false, forward), pluralStringResource(R.plurals.player_forward_seconds, forward, forward)) {
-            if (steer != null) steer(CampAction.SEEK, ui.positionAt(SystemClock.elapsedRealtime()) + forward * 1_000L) else connection.seekBy(forward * 1_000L)
+    // Left to right in every language, as the progress bar above it and Material's playback controls are: back, Previous,
+    // Play, Next, forward (council u2, round 3).
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            SeekJump(seekIcon(back = true, back), pluralStringResource(R.plurals.player_back_seconds, back, back)) {
+                if (steer != null) steer(CampAction.SEEK, (ui.positionAt(SystemClock.elapsedRealtime()) - back * 1_000L).coerceAtLeast(0)) else connection.seekBy(-back * 1_000L)
+            }
+            if (book != null) {
+                RoundButton(icons.first, stringResource(R.string.book_previous_chapter), size = 56.dp, iconSize = 38.dp) { chapterStep(connection, ui, book, forward = false) }
+            } else {
+                RoundButton(icons.first, stringResource(R.string.player_previous), size = 56.dp, iconSize = 38.dp) { if (steer != null) steer(CampAction.PREVIOUS, null) else connection.previous() }
+            }
+            val chrome = LocalChromeColors.current
+            val label = stringResource(if (ui.playing) R.string.player_pause else R.string.player_play)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(76.dp)
+                    .shadow(12.dp, CircleShape, ambientColor = chrome.shadowStrong, spotColor = chrome.shadowStrong)
+                    .clip(CircleShape)
+                    .background(chrome.action, CircleShape)
+                    .clickable(interactionSource = null, indication = PressIndication(tint = chrome.onAction), role = Role.Button, onClick = connection::playPause)
+                    .semantics { contentDescription = label },
+            ) {
+                PlayPauseIcon(ui.playing, tint = chrome.onAction, modifier = Modifier.size(40.dp))
+            }
+            if (book != null) {
+                RoundButton(icons.second, stringResource(R.string.book_next_chapter), size = 56.dp, iconSize = 38.dp) { chapterStep(connection, ui, book, forward = true) }
+            } else {
+                RoundButton(icons.second, stringResource(R.string.player_next), size = 56.dp, iconSize = 38.dp) { if (steer != null) steer(CampAction.NEXT, null) else connection.next() }
+            }
+            SeekJump(seekIcon(back = false, forward), pluralStringResource(R.plurals.player_forward_seconds, forward, forward)) {
+                if (steer != null) steer(CampAction.SEEK, ui.positionAt(SystemClock.elapsedRealtime()) + forward * 1_000L) else connection.seekBy(forward * 1_000L)
+            }
         }
     }
 }
