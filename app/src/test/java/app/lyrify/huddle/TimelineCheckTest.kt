@@ -404,7 +404,8 @@ class TimelineCheckTest {
         val (soloId, soloMs) = when (truth.kind) {
             Kind.NEXT, Kind.PREVIOUS -> soloSong?.let { solo(room.songs, truth.kind == Kind.NEXT, it, solo!!.second) }?.id to 0L
             Kind.SKIP -> room.live(truth.face?.start?.entryId)?.let { solo(room.songs, true, it, 0) }?.id to 0L
-            Kind.SEEK -> soloSong?.id to truth.x
+            // Dragged on the song's bar, which ends 1 ms before the song does (section 3).
+            Kind.SEEK -> soloSong?.id to truth.x.coerceIn(0, (soloSong?.ms ?: 1) - 1)
             Kind.PICK, Kind.PLAY_NOW -> truth.x to 0L
             Kind.REMOVE, Kind.PAUSE, Kind.PLAY -> null to 0L
         }
