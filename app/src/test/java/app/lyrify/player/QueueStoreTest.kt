@@ -508,6 +508,23 @@ class QueueStoreTest {
         assertEquals(0L, core.book.value.current!!.positionMs)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `Repeat set writes the player's own place, not the queue's last save`() = runTest {
+        val files = Files()
+        val core = PlayerCore(files, backgroundScope, wall = { currentTime })
+        runCurrent()
+        core.switch { it.play(album, 0, albumSource, currentTime) }
+        runCurrent()
+        val third = core.book.value.current!!.items[2].uid
+        core.follow { PlayerAt(third, 31_000) }
+        advanceTimeBy(4_000)
+        core.setRepeat(Repeat.ALL)
+        runCurrent()
+
+        assertEquals(PlaybackPlace(core.book.value.currentId, third, 31_000, Repeat.ALL, at = 4_000), files.place)
+    }
+
     // A cold start: the player screen opens before the queues are read
 
     @OptIn(ExperimentalCoroutinesApi::class)

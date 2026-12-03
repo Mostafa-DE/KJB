@@ -222,7 +222,9 @@ class PlayerCore(
     fun setRepeat(repeat: Repeat) {
         _repeat.value = repeat
         val book = _book.value
-        val place = live.value ?: book.current?.let { PlaybackPlace(it.id, it.current?.uid, it.positionMs) } ?: PlaybackPlace(null, null, 0)
+        // The player's own place first: the one saved last, or the book's, may be 10 s old, and this one is written as now.
+        val place = player?.invoke()?.let { PlaybackPlace(book.currentId, it.uid, it.positionMs) } ?: live.value
+            ?: book.current?.let { PlaybackPlace(it.id, it.current?.uid, it.positionMs) } ?: return
         savePlace(place.uid ?: return, place.positionMs, place.queueId)
     }
 
