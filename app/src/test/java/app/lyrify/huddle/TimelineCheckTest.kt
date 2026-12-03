@@ -519,7 +519,8 @@ class TimelineCheckTest {
         val stale = base != named?.start && base != named?.from
         if (truth.kind == Kind.SEEK) {
             if (stale && truth.a == null && truth.seen < logFrom) return judgedAs(Outcome.STALE, base, baseMs)
-            if (room.out || base != named?.start) return judgedAs(Outcome.NOT_NAMED, base, baseMs)
+            // Run out, only a song added and held there is named to seek (P3); the ended one never replays (18.15).
+            if (base != named?.start || room.out && room.held == null) return judgedAs(Outcome.NOT_NAMED, base, baseMs)
             // Where it was dragged, on its song's bar (a bar ends 1 ms before the song does, section 3), at the same start.
             val x = truth.x.coerceIn(0, song.ms - 1)
             val held = room.held
@@ -1037,8 +1038,11 @@ class TimelineCheckTest {
     fun `the host's edits racing taps break no promise`() = exhaustive(Profile("edits", setOf(3L), setOf(WREN, KIT), setOf(Kind.NEXT), setOf(Doing.SEND, Doing.PLAY_NEXT, Doing.MOVE_NEXT, Doing.END_NOW, Doing.HASH_READY, Doing.BOUNDARY)))
 
     @Test
-    fun `run out, then adds, a play now and taps break no promise`() = exhaustive(
-        Profile("run out", emptySet(), setOf(ROOK, WREN), setOf(Kind.NEXT, Kind.PREVIOUS, Kind.PICK), setOf(Doing.SEND, Doing.PLAY_NEXT, Doing.PLAY_NOW, Doing.HASH_READY, Doing.BOUNDARY), playing = SONGS.lastIndex),
+    fun `run out, then adds, a play now, reads, removes and taps break no promise`() = exhaustive(
+        Profile(
+            "run out", emptySet(), setOf(ROOK, WREN), setOf(Kind.NEXT, Kind.PREVIOUS, Kind.SEEK, Kind.PICK, Kind.REMOVE),
+            setOf(Doing.SEND, Doing.PLAY_NEXT, Doing.PLAY_NOW, Doing.HASH_READY, Doing.HASH_FAILS, Doing.REMOVE_HELD, Doing.BOUNDARY), playing = SONGS.lastIndex,
+        ),
     )
 
     @Test

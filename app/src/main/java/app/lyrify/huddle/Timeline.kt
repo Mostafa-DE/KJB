@@ -355,7 +355,8 @@ data class Timeline(
                 val stale = base != named?.start && base != named?.from
                 if (command.action == CampAction.SEEK) {
                     if (command.a == null && command.o < logFrom && stale) return no(Outcome.STALE)
-                    if (mode == Mode.RAN_OUT || base != named?.start) return no(Outcome.NOT_NAMED)
+                    // Run out, only a song added and held there is named to seek (P3); the ended one never replays (18.15).
+                    if (base != named?.start || mode == Mode.RAN_OUT && held == null) return no(Outcome.NOT_NAMED)
                     val lengthMs = entry.card.durationMs
                     val x = if (lengthMs > 0) command.positionMs.coerceIn(0, lengthMs - 1) else command.positionMs.coerceAtLeast(0)
                     return seeked(x, serverNow, stamp).logged(Outcome.APPLIED, base, baseMs, base, x)

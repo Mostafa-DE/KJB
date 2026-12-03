@@ -354,6 +354,11 @@ class TimelineTest {
         assertEquals(listOf(Outcome.HELD), now.outcomes)
         assertEquals(Mode.RAN_OUT, now.mode)
         assertEquals(Place(6, 6, 0, 10 * SONG_MS), now.held)
+        // Its scrub seeks that hold, the named start, though the room is still run out (P3; Grok r6).
+        val seeked = now.tap(CampAction.SEEK, 10 * SONG_MS + 100, c = Start(6, 6), positionMs = 5_000, a = 1)
+        assertEquals(listOf(Outcome.HELD, Outcome.APPLIED), seeked.outcomes)
+        assertEquals(Place(6, 6, 5_000, 10 * SONG_MS), seeked.held)
+        assertEquals(Mode.RAN_OUT, seeked.mode)
     }
 
     @Test
