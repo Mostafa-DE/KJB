@@ -68,7 +68,11 @@ data class Timeline(
     /** A tap of [phone]'s, its [t]th (18.2). */
     data class Tapped(val phone: String, val t: Long)
 
-    /** What came of a tap (17.3, 18.3): held or applied, a no-op with its reason, or dropped with its reason. */
+    /**
+     * What came of a tap (17.3, 18.3): held or applied, a no-op with its reason, or dropped with its reason. A tap that rode a
+     * start (a scrub of it) takes the fate of that start, even after it moved the room, and a move a remove ends with nothing
+     * after it keeps LAST (P7; 18.13 Q3, 18.26 item 3).
+     */
     enum class Outcome {
         HELD, APPLIED,
         DUPLICATE, NOT_NAMED, ALREADY_THERE, GONE, STALE, NOT_ALLOWED, LAST,
