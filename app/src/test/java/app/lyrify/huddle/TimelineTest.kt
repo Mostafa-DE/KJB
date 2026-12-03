@@ -828,13 +828,24 @@ class TimelineTest {
         assertEquals(listOf(Outcome.STALE, Outcome.CHAIN), two.outcomes)
         assertEquals(Start(3, 3), two.current?.start)
         assertNull(two.pending)
-        // Chained on a GONE, NOT_NAMED or LAST tap: CHAIN.
+        // Chained on a GONE or NOT_NAMED tap from a start the room left: CHAIN.
         val gone = camp().remove(1, 5_000).tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0).tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0, a = 1)
         assertEquals(listOf(Outcome.APPLIED, Outcome.GONE, Outcome.CHAIN), gone.outcomes)
         val unnamed = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000).tap(CampAction.SEEK, 5_100, WREN, c = Start(1, 1), positionMs = 9_000, o = 0).tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0, a = 1)
         assertEquals(listOf(Outcome.HELD, Outcome.NOT_NAMED, Outcome.CHAIN), unnamed.outcomes)
+        // Chained on a LAST tap while the room still names its base: on from there at that tap's place, as on a phone alone (18.20 item 1, council r4 Opus trace A).
         val last = camp().rebased(81_000).tap(CampAction.NEXT, 81_000, KIT, o = 0).tap(CampAction.PREVIOUS, 81_000, KIT, o = 0, a = 1)
-        assertEquals(listOf(Outcome.LAST, Outcome.CHAIN), last.outcomes)
+        assertEquals(listOf(Outcome.LAST, Outcome.APPLIED), last.outcomes)
+        assertEquals(Place(4, 6, 0, 81_450), last.pending)
+        // Run out the same: Previous past 3 s of the ended song plays it again (17.3).
+        val out = camp().rebased(110_000).tap(CampAction.NEXT, 110_000, KIT, o = 0).tap(CampAction.PREVIOUS, 110_000, KIT, o = 0, a = 1)
+        assertEquals(listOf(Outcome.LAST, Outcome.APPLIED), out.outcomes)
+        assertEquals(Place(5, 6, 0, 110_450), out.pending)
+        // Its own Next shown, then LAST from Ember, then Previous once Ember sounds: back to Driftwood (council r4 Opus trace B).
+        val shown = camp().rebased(61_000).tap(CampAction.NEXT, 61_000, KIT, o = 0).sent().tap(CampAction.NEXT, 61_100, KIT, o = 0, a = 1)
+            .rebased(62_000).tap(CampAction.PREVIOUS, 62_000, KIT, a = 2)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.LAST, Outcome.APPLIED), shown.outcomes)
+        assertEquals(Place(4, 6, 0, 62_450), shown.pending)
     }
 
     @Test
@@ -1002,6 +1013,10 @@ class TimelineTest {
             val chained = paused.rebased(20_000).tap(CampAction.NEXT, 20_000, WREN, c = Start(2, 2), o = 0, a = 1)
             assertEquals("$action", listOf(Outcome.NOT_ALLOWED, Outcome.CHAIN), chained.outcomes)
             assertNull("$action", chained.pending)
+            // The room still on its base: a chained Next goes on from there, a NOT_ALLOWED tap a no-op like any (18.20 items 1-2).
+            val stayed = paused.tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0, a = 1)
+            assertEquals("$action", listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), stayed.outcomes)
+            assertEquals("$action", Place(2, 2, 0, 5_550), stayed.pending)
         }
     }
 
