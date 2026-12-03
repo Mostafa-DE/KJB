@@ -340,7 +340,9 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
     val settings = ui.settings.library
     val change = rememberSettingsChange()
     val plays = rememberPlays(settings.songSort.needsPlays)
-    val now = remember(library) { System.currentTimeMillis() }
+    // Today and This week turn with the day in an app kept running, as Insights' days do.
+    val today = rememberToday()
+    val now = remember(library, today) { System.currentTimeMillis() }
     // A sort by plays waits for them: never shown first in the order of a list without any. Its headings and the index
     // strip's stops are worked out with it, off the main thread too (PW1). Only while Library shows: kept behind another
     // dock destination or a page, or under a full-screen view (the player, Companion Now), a ledger write (one per song a
@@ -355,18 +357,19 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
     val shown = LocalLayerHeaded.current && uncovered
     val sortedFor = remember { Kept<List<Any?>?>(null) }
     val inOrder = remember { Kept<Pair<List<Any?>, List<Song>>?>(null) }
-    val listed by produceState<Triple<List<Song>, List<Triple<ListSection, Int, List<Song>>>, ListIndex>?>(null, library, settings, plays, shown) {
+    val listed by produceState<Triple<List<Song>, List<Triple<ListSection, Int, List<Song>>>, ListIndex>?>(null, library, settings, plays, shown, now) {
         val known = plays ?: return@produceState
         if (!shown) return@produceState
         snapshotFlow { ui.ledger.takeIf { settings.songFilter != LyricsFilter.ALL } }.collectLatest { ledger ->
-            val inputs = listOf(library, ledger, settings, known)
+            val inputs = listOf(library, ledger, settings, known, today)
             if (sortedFor.value?.zip(inputs)?.all { (kept, now) -> kept === now } == true) return@collectLatest
             val order = listOf(library, settings, known)
             val before = value
+            val sameDay = sortedFor.value?.last() === today
             val (all, next) = withContext(Dispatchers.Default) {
                 val all = inOrder.value?.takeIf { it.first == order }?.second ?: sortSongs(library.songs, settings.songSort, settings, settings.songReversed, known)
                 val songs = songsTab(library.songs, { ledger?.entries?.get(it.path)?.status }, settings, known, sorted = all)
-                if (songs == before?.first) return@withContext all to before
+                if (songs == before?.first && sameDay) return@withContext all to before
                 val sections = sectionsOf(songs, settings, now, ZoneId.systemDefault(), known)
                 val heads = sections.filter { it.first != ListSection.None }.mapTo(HashSet()) { it.second }
                 all to Triple(songs, sections, listIndex(songs, headed = { it in heads }) { songIndexKey(it, settings.songSort, settings) })

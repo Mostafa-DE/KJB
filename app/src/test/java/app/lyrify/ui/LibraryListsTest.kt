@@ -244,7 +244,7 @@ class LibraryListsTest {
             "val uncovered by remember(nav) { derivedStateOf { nav.state.views.isEmpty() } }",
             "val shown = LocalLayerHeaded.current && uncovered",
             "val keys = remember(sections) { sections.map { songRowKeys(it.third) } }",
-            "(null, library, settings, plays, shown) {",
+            "(null, library, settings, plays, shown, now) {",
             "if (sortedFor.value?.zip(inputs)?.all { (kept, now) -> kept === now } == true) return@collectLatest",
             "sortedFor.value = inputs",
         ).forEach { assertTrue(it, songsTab.contains(it)) }
@@ -253,7 +253,7 @@ class LibraryListsTest {
         listOf(
             "snapshotFlow { ui.ledger.takeIf { settings.songFilter != LyricsFilter.ALL } }.collectLatest { ledger ->",
             "val all = inOrder.value?.takeIf { it.first == order }?.second ?: sortSongs(library.songs, settings.songSort, settings, settings.songReversed, known)",
-            "if (songs == before?.first) return@withContext all to before",
+            "if (songs == before?.first && sameDay) return@withContext all to before",
         ).forEach { assertTrue(it, songsTab.contains(it)) }
         // Only the open sort sheet reads it, for its counts.
         assertFalse(songsTab.substringBefore("if (sorting) {").contains("val ledger = ui.ledger"))
@@ -265,6 +265,20 @@ class LibraryListsTest {
             "value = withContext(Dispatchers.Default) {",
         ).forEach { assertTrue(it, page.contains(it)) }
         assertFalse(page.contains("ui.ledger,"))
+    }
+
+    @Test
+    fun `the Songs tab's Today and This week headings turn with the day in an app kept running`() {
+        // Kept from the library's change alone, the headings said yesterday's Today until the library changed again
+        // (area council u4, P3-10). The day comes from the phone's clock, as Insights' does, and a list whose songs are
+        // the same is headed again when the day has turned.
+        val songsTab = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun SongsTab(").substringBefore("\n}\n")
+        listOf(
+            "val today = rememberToday()",
+            "val now = remember(library, today) { System.currentTimeMillis() }",
+            "val inputs = listOf(library, ledger, settings, known, today)",
+            "val sameDay = sortedFor.value?.last() === today",
+        ).forEach { assertTrue(it, songsTab.contains(it)) }
     }
 
     private companion object {
