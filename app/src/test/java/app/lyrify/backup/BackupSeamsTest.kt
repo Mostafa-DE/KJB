@@ -335,6 +335,17 @@ class BackupSeamsTest {
     }
 
     @Test
+    fun `a covers and tags file set aside with none in its place keeps them out only while its note is there`() {
+        // Set aside by KJB 4.3, or its fresh file could not be written: no note, or one Start fresh cleared.
+        File(folder.root, "covers-tags.json.unreadable").writeText("{ not covers")
+        val store = CoversTagsStore(File(folder.root, "covers-tags.json"))
+
+        assertEquals(CoversTagsMemory(), store.load())
+        assertTrue(store.readable)
+        assertFalse(StartedOver(folder.root, CoversTagsStore.NOTE).pending)
+    }
+
+    @Test
     fun `names kept apart from a corrupt file leave a note and start over on disk, so Start fresh sticks`() = runBlocking {
         val file = File(folder.root, "same-names.json").apply { writeText("{ not pairs") }
         val note = StartedOver(folder.root, KeptApart.NOTE)

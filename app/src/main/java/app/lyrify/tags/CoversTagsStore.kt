@@ -101,16 +101,15 @@ class CoversTagsStore(private val file: File, private val log: (String) -> Unit 
     private val checks = File(file.parentFile, CHECKS)
 
     /**
-     * Whether `covers-tags.json` was read, or there never was one: false while it cannot be, or once one that could not
-     * was set aside, until a save writes a new one, so a backup leaves it out rather than keep none.
+     * Whether `covers-tags.json` was read, or there is none: false while it cannot be, until a save writes over it, so a
+     * backup leaves it out rather than keep none. One set aside keeps them out through its [StartedOver] note only.
      */
     @Volatile
     var readable: Boolean = false
         private set
 
     fun load(): CoversTagsMemory {
-        // None, or one that could not be read set aside since (until a save writes a new one).
-        readable = !file.isFile && !File(file.path + UndoStore.ASIDE).isFile
+        readable = !file.isFile
         if (!file.isFile) return CoversTagsMemory()
         val text = try {
             file.readText()
