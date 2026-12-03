@@ -39,6 +39,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.R
+import app.lyrify.backup.AppBackupStores
 import app.lyrify.backup.AutoBackupWorker
 import app.lyrify.backup.BackupBundle
 import app.lyrify.backup.BackupContents
@@ -297,9 +298,9 @@ fun rememberBackupActions(setAutomatic: (Boolean) -> Unit): BackupActions {
             startFresh = {
                 scope.launch {
                     // Finished even if Settings closes meanwhile, as a backup's write is.
-                    val notes = withContext(Dispatchers.IO + NonCancellable) { StartedOver.all(app.filesDir).onEach { it.clear() } }
-                    Log.i(LOG_TAG, "backup: started fresh, ${notes.size} notes cleared")
-                    lost.value = notes.any { it.pending }
+                    val left = withContext(Dispatchers.IO + NonCancellable) { AppBackupStores(app).startFresh() }
+                    Log.i(LOG_TAG, "backup: started fresh, ${left.size} notes kept, their stores still unread")
+                    lost.value = left.isNotEmpty()
                 }
             },
         )

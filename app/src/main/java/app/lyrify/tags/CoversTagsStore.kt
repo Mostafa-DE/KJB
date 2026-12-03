@@ -102,8 +102,8 @@ class CoversTagsStore(private val file: File, private val log: (String) -> Unit 
 
     /**
      * Whether `covers-tags.json` was read, or there is none: false while it cannot be, until a save writes over it, so a
-     * backup leaves it out rather than keep none. One set aside keeps them out through its [StartedOver] note, or, when no
-     * note could be made, by this staying false.
+     * backup leaves it out rather than keep none. One set aside keeps them out through its [StartedOver] note only: one from
+     * before KJB 4.4 has none, an old copy and not a loss.
      */
     @Volatile
     var readable: Boolean = false
@@ -111,20 +111,7 @@ class CoversTagsStore(private val file: File, private val log: (String) -> Unit 
 
     fun load(): CoversTagsMemory {
         readable = !file.isFile
-        if (!file.isFile) {
-            // One set aside with none in its place (by KJB 4.3, or the fresh file below could not be written) started
-            // over the same way: the note first, then a fresh file.
-            if (File(file.path + UndoStore.ASIDE).isFile) {
-                try {
-                    StartedOver(file.absoluteFile.parentFile ?: throw IOException("no folder"), NOTE).mark()
-                    save(CoversTagsMemory())
-                } catch (e: IOException) {
-                    log("tags: covers-tags.json set aside, no note made (${e.javaClass.simpleName})")
-                    readable = false
-                }
-            }
-            return CoversTagsMemory()
-        }
+        if (!file.isFile) return CoversTagsMemory()
         val text = try {
             file.readText()
         } catch (e: IOException) {
