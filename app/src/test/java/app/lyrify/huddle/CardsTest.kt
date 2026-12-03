@@ -957,6 +957,28 @@ class CardsTest {
     }
 
     @Test
+    fun `a state's start goes as "st", "r" stays when it went, and a state without one reads as before (ss1)`() {
+        // Lead ruling (ss1): the start has its own key; "r" stays the send time, for a member's delivery and guess checks.
+        val moving = camp.copy(startMs = 1_700_000_001_400)
+        assertEquals(moving, Messages.decode(Messages.encode(moving)))
+        val json = Messages.encode(moving).decodeToString()
+        assertTrue(json.contains("\"st\":1700000001400"))
+        assertTrue(json.contains("\"r\":1700000000250"))
+        assertFalse("none for a state with no start", Messages.encode(camp).decodeToString().contains("\"st\""))
+        assertNull((Messages.decode(Messages.encode(camp)) as Message.CampState).startMs)
+    }
+
+    @Test
+    fun `a member's here tells its lead as "l", a 4_4 host reads it, and a here without one reads as before (ss1)`() {
+        val here = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.HERE, hash = "audio-mp3:" + "a1".repeat(32), leadMs = 420)
+        assertEquals(here, Messages.decode(Messages.encode(here)))
+        assertTrue(Messages.encode(here).decodeToString().contains("\"l\":420"))
+        val head = """{"v":1,"i":"m1","t":1,"k":"signal","q":"""
+        assertNull("none before 4.4", (Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"here"}}""")) as Message.CampSignal).leadMs)
+        assertNull("one that is not a time reads as none", (Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"here","l":-5}}""")) as Message.CampSignal).leadMs)
+    }
+
+    @Test
     fun `who can join goes in the Camp's state and its invites, a Not now to an ask opens, and a KJB 4_2 reads them as before (cm1)`() {
         for (join in CampJoin.entries) {
             assertEquals(join, (Messages.decode(Messages.encode(camp.copy(join = join))) as Message.CampState).join)
@@ -974,6 +996,13 @@ class CardsTest {
         assertEquals(CampJoin.FREE, open.join)
         val unknown = Messages.decode(boxed(head + """{"y":"invite","c":"Y2FtcC1vbmUtMTIzNDU2Nw","s":{"t":"Paper Lantern","a":"Juniper Vale","d":214000},"r":5,"j":"later"}}""")) as Message.CampSignal
         assertEquals("a mode of a newer KJB is an invite", CampJoin.INVITE, unknown.join)
+    }
+
+    @Test
+    fun `the invite back to an old host names the new host's seq, and an invite without one reads as before (fx3 item 9)`() {
+        val invite = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.INVITE, song = lantern, startedAt = 5, seq = 42)
+        assertEquals(invite, Messages.decode(Messages.encode(invite)))
+        assertNull((Messages.decode(Messages.encode(invite.copy(seq = null))) as Message.CampSignal).seq)
     }
 
     @Test

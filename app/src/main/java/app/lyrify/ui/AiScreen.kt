@@ -344,6 +344,7 @@ private fun installGlance(install: InstallState): AiGlance? = when (install) {
             when (install.reason) {
                 InstallFailure.NOT_PUBLISHED -> R.string.ai_addon_failed_not_published
                 InstallFailure.NETWORK -> R.string.ai_addon_failed_network
+                InstallFailure.NO_ROOM -> R.string.tags_no_space
                 InstallFailure.DOWNLOAD -> R.string.ai_addon_failed_download
                 InstallFailure.NOT_KJBS -> R.string.ai_addon_failed_not_kjbs
                 InstallFailure.INSTALL -> R.string.ai_addon_failed_install

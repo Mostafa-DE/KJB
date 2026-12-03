@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -57,7 +58,7 @@ class SongRowsTest {
                 plays += start
             }
         }
-        val ui = LibraryUi(LibraryState.Ready(library), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+        val ui = LibraryUi(LibraryState.Ready(library), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
         return PageSongs(ui, songs, QueueSource(SourceKind.SONGS, "songs", "Songs"), SongSheets(), selection, onSelection, playback, "Songs")
     }
 

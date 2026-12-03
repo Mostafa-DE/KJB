@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import android.os.Looper
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.AnimatedImageDrawable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.geometry.Offset
 import coil3.BitmapImage
 import coil3.DrawableImage
@@ -1697,7 +1698,7 @@ class CampPlayerLayoutTest {
     private fun Shell(fontScale: Float, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
         val lyrics = LyricsUi(LedgerState(), PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalToasts provides toasts, LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides toasts, LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
             // The shell's double taps, whose favourite a Camp's Save hands its love to (fx14).
             CompositionLocalProvider(LocalDoubleTaps provides rememberDoubleTaps()) {
                 LyrifyTheme(content = content)

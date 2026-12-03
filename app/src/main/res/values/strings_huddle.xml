@@ -355,6 +355,8 @@
     <!-- The host's sync pill: "Live · 3 in sync". -->
     <string name="camp_sync_live" tools:ignore="PluralsCandidate">Live · %1$d in Camp</string>
     <string name="camp_sync_in">In sync</string>
+    <!-- ss1: a song change or seek waits a moment so every phone starts it at the same time. -->
+    <string name="camp_sync_starting">Starting together</string>
     <string name="camp_sync_joining">Joining</string>
     <string name="camp_sync_asking">Asking %1$s to let you in</string>
     <string name="camp_sync_paused_here">Paused here</string>
@@ -402,7 +404,12 @@
     <string name="camp_invite_count">%1$d of 10 people</string>
     <string name="camp_invite_text">Up to 10 people, you included. Each gets a notification.</string>
     <string name="camp_invite_old">Needs KJB 4.2</string>
-    <string name="camp_invite_none">None of your friends can join a Camp yet: their KJB needs version 4.2.</string>
+    <!-- ss1: a Camp's phones all start each song together, which KJB 4.4 does; a friend before it cannot join, nor host for you. -->
+    <string name="camp_invite_newer">Needs KJB 4.4</string>
+    <string name="camp_host_newer">%1$s needs KJB 4.4 to Camp with you</string>
+    <!-- ss1: on a 4.4 phone, the button of a Camp whose host is on a KJB before 4.4: the host is the one who needs it. -->
+    <string name="camp_host_old">Host needs KJB 4.4</string>
+    <string name="camp_invite_none">None of your friends can join a Camp yet: their KJB needs version 4.4.</string>
     <!-- cm1: who can join a Camp, chosen by its host. -->
     <string name="camp_join_who">Who can join</string>
     <string name="camp_join_invite">Invite only</string>

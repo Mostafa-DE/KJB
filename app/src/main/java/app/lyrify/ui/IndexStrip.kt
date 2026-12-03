@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -378,7 +379,10 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
     val stripWords = stringResource(R.string.index_strip)
     val density = LocalDensity.current
     val current by remember(index, strip, after) { derivedStateOf { index.stop(listItem(strip.first(), strip.total(), after, index.size)) } }
-    var held by remember(index) { mutableStateOf<Int?>(null) }
+    // A slide goes on through a new index of the same stops (Songs works its index out again on a ledger write or a play
+    // logged), as the handle's drag does; it reads the newest.
+    val latest by rememberUpdatedState(index)
+    var held by remember(count) { mutableStateOf<Int?>(null) }
     var fingerY by remember { mutableFloatStateOf(0f) }
     val jumps = remember(strip) { Channel<Int>(Channel.CONFLATED) }
     LaunchedEffect(jumps) { for (item in jumps) strip.scrollTo(item) }
@@ -410,7 +414,7 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
     // It takes touches and keeps Back off for as long as it is drawn, through its fade too.
     val drawn by remember(shows) { derivedStateOf { shows || alpha.value > 0f } }
     fun jump(stop: Int) {
-        index.stops[stop].item?.let { jumps.trySend(jumpItem(strip.total(), after, index.size, it)) }
+        latest.stops[stop].item?.let { jumps.trySend(jumpItem(strip.total(), after, latest.size, it)) }
     }
     // Read here, so TalkBack's words follow the list.
     val shownFirst = current
@@ -428,7 +432,7 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
                     if (!drawn) {
                         Modifier
                     } else {
-                        Modifier.pointerInput(index, strip, after) {
+                        Modifier.pointerInput(strip, after, count) {
                             awaitEachGesture {
                                 val down = awaitFirstDown()
                                 down.consume()
@@ -437,7 +441,7 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
                                     val stop = stopAt(y - STRIP_PAD.toPx(), size.height - STRIP_PAD.toPx() * 2, count)
                                     held = stop
                                     fingerY = y
-                                    val land = landing(index.stops, stop)
+                                    val land = landing(latest.stops, stop)
                                     if (land != landed) {
                                         if (landed >= 0) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                         landed = land

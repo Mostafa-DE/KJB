@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
+import android.os.StatFs
 import android.util.Log
 import androidx.core.content.edit
 import app.lyrify.BuildConfig
@@ -546,7 +547,8 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
     private val root = File(context.cacheDir, FOLDER)
     private val folder = File(root, apk.sha256)
     private val spec = ModelSpec(APK, apk.url, apk.sha256, apk.bytes)
-    private val store = ModelStore(folder, listOf(spec), folder)
+    // Room for the APK twice: the install session copies it.
+    private val store = ModelStore(folder, listOf(spec), folder, spareBytes = apk.bytes)
     private val file: File get() = store.file(spec)
 
     override suspend fun download(progress: suspend (Long, Long) -> Unit): Download {
@@ -569,6 +571,9 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
 
     override suspend fun install(): InstallOutcome = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
+        InstallReceiver.abandonLeftBehind(installer, context.packageName)
+        // The session copies the file: with no room for it, Android's own storage failure, before a session is made.
+        if (StatFs(folder.path).availableBytes < file.length()) return@withContext InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE_STORAGE)
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
             setSize(file.length())

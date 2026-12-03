@@ -106,10 +106,17 @@ class WireTest {
 
     @Test
     fun `a download's end goes over, and one that cannot be read is a stop to try again`() {
-        for (end in listOf(Download.Done, Download.Interrupted("connection closed at 10 of 20 bytes"), Download.Failed("checksum mismatch"))) {
-            assertEquals(end, Wire.download(Wire.encode(end)))
-        }
+        val ends = listOf(
+            Download.Done,
+            Download.Interrupted("connection closed at 10 of 20 bytes"),
+            Download.Interrupted("not enough free space", noRoom = true),
+            Download.Failed("checksum mismatch"),
+        )
+        for (end in ends) assertEquals(end, Wire.download(Wire.encode(end)))
         assertTrue(Wire.download("{") is Download.Interrupted)
+        // An add-on from before "no room" was told apart, and a stop that is not for room, read the same both ways.
+        assertEquals(Download.Interrupted("busy"), Wire.download("""{"type":"interrupted","reason":"busy"}"""))
+        assertEquals("""{"type":"interrupted","reason":"busy"}""", Wire.encode(Download.Interrupted("busy")))
     }
 
     @Test
