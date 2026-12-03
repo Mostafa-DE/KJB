@@ -27,6 +27,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -356,13 +357,15 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
     /**
      * Starts getting the add-on, unless that is under way. A try just cancelled may still be ending (a blocking read or
      * check): this one starts once it has, so the two never write the same part, and its last Idle never hides this one.
+     * The wait goes on through a Cancel, so a try cancelled while it waits still holds the next one back until that ends.
      */
     @Synchronized
     fun start() {
         if (work?.isActive == true) return
         val before = work
         work = scope.launch {
-            before?.join()
+            withContext(NonCancellable) { before?.join() }
+            currentCoroutineContext().ensureActive()
             run()
         }
     }

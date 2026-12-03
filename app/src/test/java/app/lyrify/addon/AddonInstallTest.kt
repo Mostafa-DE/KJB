@@ -292,6 +292,29 @@ class AddonInstallTest {
     }
 
     @Test
+    fun `Cancel and Get twice while the first try still ends keeps one try at a time`() = runTest {
+        // Grok's review of c6fix: the second Cancel hit only the waiter, and the third Get ran beside the first try.
+        val read = CompletableDeferred<Unit>()
+        phone.blockingRead = read
+        val installer = installer()
+        installer.start()
+        runCurrent()
+
+        installer.cancel()
+        installer.start()
+        runCurrent()
+        installer.cancel()
+        installer.start()
+        runCurrent()
+        assertEquals("one download at a time on the part", listOf("download"), phone.calls)
+
+        read.complete(Unit)
+        runCurrent()
+        assertEquals(InstallState.NeedsPermission, installer.state.value)
+        assertEquals("the first try and the last, not the one cancelled while it waited", 2, phone.calls.count { it == "download" })
+    }
+
+    @Test
     fun `Android never answering does not hang the page, after a while the install is abandoned as a failure`() = runTest {
         phone.allowed = true
         val installer = installer()
