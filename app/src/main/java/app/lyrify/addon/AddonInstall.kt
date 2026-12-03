@@ -315,6 +315,10 @@ internal fun noRoomFor(context: Context, folder: File, bytes: Long): Boolean = r
     storage.getAllocatableBytes(storage.getUuidForPath(folder)) < bytes
 }.getOrDefault(false)
 
+/** A full disk, by what Android's write says (ENOSPC), as the Downloads add-on reads it (dl-addon DlRuns.noRoom). */
+internal fun fullDisk(e: Throwable): Boolean =
+    generateSequence(e) { it.cause }.any { cause -> cause.message?.let { "ENOSPC" in it || "No space left" in it } == true }
+
 private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
 private const val HASH_BUFFER_BYTES = 1024 * 1024
@@ -582,7 +586,7 @@ internal class AndroidInstallPort(private val context: Context, private val addo
         } catch (e: IOException) {
             Log.w(LOG_TAG, "${addon.label}: install not written (${e.javaClass.simpleName})")
             runCatching { installer.abandonSession(session) }
-            InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE)
+            InstallOutcome.Failed(if (fullDisk(e)) PackageInstaller.STATUS_FAILURE_STORAGE else PackageInstaller.STATUS_FAILURE)
         } catch (e: SecurityException) {
             Log.w(LOG_TAG, "${addon.label}: install refused (${e.javaClass.simpleName})")
             runCatching { installer.abandonSession(session) }

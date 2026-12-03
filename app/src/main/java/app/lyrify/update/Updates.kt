@@ -22,6 +22,7 @@ import app.lyrify.addon.KjbAddon
 import app.lyrify.addon.KjbAddons
 import app.lyrify.addon.archiveSigning
 import app.lyrify.addon.copyVerified
+import app.lyrify.addon.fullDisk
 import app.lyrify.addon.noRoomFor
 import app.lyrify.addon.signed
 import app.lyrify.addon.signedByPin
@@ -622,7 +623,7 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
         } catch (e: IOException) {
             Log.w(LOG_TAG, "update: install not written (${e.javaClass.simpleName})")
             runCatching { installer.abandonSession(session) }
-            InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE)
+            InstallOutcome.Failed(if (fullDisk(e)) PackageInstaller.STATUS_FAILURE_STORAGE else PackageInstaller.STATUS_FAILURE)
         } catch (e: SecurityException) {
             Log.w(LOG_TAG, "update: install refused (${e.javaClass.simpleName})")
             runCatching { installer.abandonSession(session) }

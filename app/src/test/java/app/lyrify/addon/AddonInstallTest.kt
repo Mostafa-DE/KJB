@@ -24,6 +24,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 
 /** Get AI: the add-on's APK downloaded, checked and installed, against a fake phone. */
@@ -375,6 +376,14 @@ class AddonInstallTest {
         read.complete(Unit)
         runCurrent()
         assertEquals("download", next.calls.firstOrNull())
+    }
+
+    @Test
+    fun `a copy into the install that hits a full disk is told apart from other write failures`() {
+        assertTrue(fullDisk(IOException("write failed: ENOSPC (No space left on device)")))
+        assertTrue(fullDisk(IOException("install not written", IOException("No space left on device"))))
+        assertFalse(fullDisk(IOException("write failed: EIO (I/O error)")))
+        assertFalse(fullDisk(IOException()))
     }
 
     @Test
