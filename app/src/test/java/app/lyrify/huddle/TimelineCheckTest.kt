@@ -337,29 +337,34 @@ class TimelineCheckTest {
         val t = phone.count + 1
         val by = Tapped(name, t)
         val seen = phone.got?.state?.seq ?: 0
+        val a = unanswered(name)
         val x = when (kind) {
             Kind.SEEK -> if ((face?.positionMs ?: 0) > 3_000) 1_000L else 5_000L
             Kind.NEXT, Kind.PREVIOUS, Kind.SKIP, Kind.PAUSE, Kind.PLAY -> 0L
             else -> id!!
         }
         val command = when (kind) {
-            Kind.NEXT -> Command.Tap(by, phone.waiting, CampAction.NEXT, seen, face?.start, face?.positionMs ?: 0)
-            Kind.PREVIOUS -> Command.Tap(by, phone.waiting, CampAction.PREVIOUS, seen, face?.start, face?.positionMs ?: 0)
-            Kind.SEEK -> Command.Tap(by, phone.waiting, CampAction.SEEK, seen, face?.start, x)
-            Kind.PICK -> Command.Pick(by, phone.waiting, x, PICK_MS)
-            Kind.REMOVE -> Command.Remove(by, phone.waiting, x)
-            Kind.PLAY_NOW -> Command.PlayNow(by, phone.waiting, listOf(Entry(0, FERN)))
-            Kind.SKIP -> Command.Skip(by, phone.waiting.takeIf { name == host }, face!!.start)
-            Kind.PAUSE -> Command.Tap(by, phone.waiting, CampAction.PAUSE, seen, face?.start, face?.positionMs ?: 0)
-            Kind.PLAY -> Command.Tap(by, phone.waiting, CampAction.PLAY, seen, face?.start, face?.positionMs ?: 0)
+            Kind.NEXT -> Command.Tap(by, a, CampAction.NEXT, seen, face?.start, face?.positionMs ?: 0)
+            Kind.PREVIOUS -> Command.Tap(by, a, CampAction.PREVIOUS, seen, face?.start, face?.positionMs ?: 0)
+            Kind.SEEK -> Command.Tap(by, a, CampAction.SEEK, seen, face?.start, x)
+            Kind.PICK -> Command.Pick(by, a, x, PICK_MS)
+            Kind.REMOVE -> Command.Remove(by, a, x)
+            Kind.PLAY_NOW -> Command.PlayNow(by, a, listOf(Entry(0, FERN)))
+            Kind.SKIP -> Command.Skip(by, a.takeIf { name == host }, face!!.start)
+            Kind.PAUSE -> Command.Tap(by, a, CampAction.PAUSE, seen, face?.start, face?.positionMs ?: 0)
+            Kind.PLAY -> Command.Tap(by, a, CampAction.PLAY, seen, face?.start, face?.positionMs ?: 0)
         }
-        // A member's ask is no tap and waits on nothing; the host's Skip is a host tap with its `t` and `a` (18.11, 18.19 item 2).
+        // A member's ask is no tap and waits on nothing; the host's Skip is a host tap with its `t` and `a` (18.11, 18.19 item 2). The host's `a` is never kept on its phone ([unanswered]).
         val asks = kind == Kind.SKIP && name != host
-        val made = copy(phones = phones + (name to phone.copy(count = t, waiting = if (asks) phone.waiting else t)), truths = truths + (by to Truth(kind, face, seen, phone.waiting.takeUnless { asks }, x)))
-        if (name != host) return made.copy(up = up + (name to up[name].orEmpty() + Post(phone.host, command, by)))
-        // The host's `a` follows its own `k` right after each of its folds, kept only while that `k` is HELD (18.19 item 2, 18.20 item 7).
-        return made.folded(command, by).let { it.copy(phones = it.phones + (name to it.phones.getValue(name).copy(waiting = if (it.answers()[name]?.outcome == Outcome.HELD) t else null))) }
+        val made = copy(phones = phones + (name to phone.copy(count = t, waiting = if (asks || name == host) phone.waiting else t)), truths = truths + (by to Truth(kind, face, seen, a.takeUnless { asks }, x)))
+        return if (name == host) made.folded(command, by) else made.copy(up = up + (name to up[name].orEmpty() + Post(phone.host, command, by)))
     }
+
+    /**
+     * [name]'s tap still unanswered: a member's last tap till a send answers it; the host's own latest while its `k` is HELD, which a read, a replace or a
+     * retarget ends as surely as a fold (18.19 item 2, 18.20 item 7).
+     */
+    private fun World.unanswered(name: String): Long? = if (name == host) answers()[name]?.takeIf { it.outcome == Outcome.HELD }?.t else phones.getValue(name).waiting
 
     /** [name]'s first tap on its way reaches its host; one it sent to a host that left is lost, or [forwarded] to the new host. */
     private fun World.posted(name: String, again: Boolean, forwarded: Boolean): World {
@@ -1022,7 +1027,7 @@ class TimelineCheckTest {
                 Kind.PLAY -> if (event.phone == host) "plays again on its own phone, at the live place" else "plays again, its older KJB sending a PLAY CONTROL"
                 else -> "taps ${event.kind.name.lowercase()}"
             }
-            "${event.phone.cap()} $what, showing $face (state ${phone.got?.state?.seq}${phone.waiting?.let { ", tap $it unanswered" } ?: ""})"
+            "${event.phone.cap()} $what, showing $face (state ${phone.got?.state?.seq}${unanswered(event.phone)?.let { ", tap $it unanswered" } ?: ""})"
         }
         is Event.Deliver -> down.getValue(event.from to event.to).first().let { sent ->
             val said = "state ${sent.state.seq} (${title(sent.c)}#${sent.cn} at ${sent.state.positionMs} ms${if (sent.state.startMs != null) ", starts at ${sent.state.startMs}" else ""}, k ${sent.k[event.to]})"
