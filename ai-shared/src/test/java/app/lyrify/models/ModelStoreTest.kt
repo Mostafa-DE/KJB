@@ -699,9 +699,18 @@ class ModelStoreTest {
         val base = start()
         files["/first.bin"] = first
 
-        assertTrue(download(base, free = 1_000) is Download.Interrupted)
+        val end = download(base, free = 1_000)
 
+        assertTrue("$end", end is Download.Interrupted && end.noRoom)
         assertEquals(emptyList<String>(), requests)
+    }
+
+    @Test
+    fun `a store with a spare of its own (an APK's) needs that much room beyond its files, not the models' spare`() {
+        val list = specs("http://127.0.0.1:1")
+
+        assertEquals(list.sumOf { it.bytes } + 69, ModelStore(models, list, cache, spareBytes = 69).bytesNeeded())
+        assertEquals(list.sumOf { it.bytes } + ModelStore.SPARE_BYTES, store().bytesNeeded())
     }
 
     // Archives (AI Hub's Whisper zip)

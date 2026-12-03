@@ -405,11 +405,13 @@ private fun Banner(@DrawableRes icon: Int, text: String, action: String?, onActi
 
 /**
  * The add-on card's sentence when getting the add-on failed: a KJB built with no add-on to download says so, as the AI
- * page does (asking for the connection would send the user looking for a fault that is not there), else the connection.
+ * page does (asking for the connection would send the user looking for a fault that is not there), and so does a phone
+ * without room for it; else the connection.
  */
 @StringRes
 internal fun addonFailedText(reason: InstallFailure): Int = when (reason) {
     InstallFailure.NOT_PUBLISHED -> R.string.dl_addon_not_published
+    InstallFailure.NO_ROOM -> R.string.tags_no_space
     InstallFailure.NETWORK, InstallFailure.DOWNLOAD, InstallFailure.NOT_KJBS, InstallFailure.INSTALL -> R.string.dl_addon_failed
 }
 

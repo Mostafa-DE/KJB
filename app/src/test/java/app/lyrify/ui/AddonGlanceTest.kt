@@ -135,6 +135,7 @@ class AddonGlanceTest {
         val reasons = mapOf(
             InstallFailure.NOT_PUBLISHED to R.string.ai_addon_failed_not_published,
             InstallFailure.NETWORK to R.string.ai_addon_failed_network,
+            InstallFailure.NO_ROOM to R.string.tags_no_space,
             InstallFailure.DOWNLOAD to R.string.ai_addon_failed_download,
             InstallFailure.NOT_KJBS to R.string.ai_addon_failed_not_kjbs,
             InstallFailure.INSTALL to R.string.ai_addon_failed_install,

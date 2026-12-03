@@ -4,12 +4,14 @@ import android.content.pm.PackageInstaller
 import app.lyrify.models.Download
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,17 +35,30 @@ class AddonInstallTest {
         var allowed = false
         var outcome = CompletableDeferred<InstallOutcome>()
         var downloadWaits: CompletableDeferred<Unit>? = null
+
+        /** The next download's network read, blocking: it does not notice Cancel until it returns. */
+        var blockingRead: CompletableDeferred<Unit>? = null
         var onDisk = false
+
+        /** What happens while the file is checked (a blocking hash that does not notice cancelling): the user's Cancel, say. */
+        var duringVerify: () -> Unit = {}
 
         override suspend fun download(progress: suspend (Long, Long) -> Unit): Download {
             calls += "download"
             this.progress.forEach { progress(it, 69) }
+            blockingRead?.let { read ->
+                blockingRead = null
+                withContext(NonCancellable) { read.await() }
+            }
             downloadWaits?.await()
             if (downloaded == Download.Done) onDisk = true
             return downloaded
         }
 
-        override fun verified(): Boolean = verified.also { calls += "verify" }
+        override fun verified(): Boolean = verified.also {
+            calls += "verify"
+            duringVerify()
+        }
 
         override fun discard() {
             calls += "discard"
@@ -142,6 +157,19 @@ class AddonInstallTest {
     }
 
     @Test
+    fun `a download without room on the phone is its own failure, not the network's, and the part stays`() = runTest {
+        phone.downloaded = Download.Interrupted("not enough free space", noRoom = true)
+        val installer = installer()
+
+        installer.start()
+        runCurrent()
+
+        assertEquals(InstallState.Failed(InstallFailure.NO_ROOM), installer.state.value)
+        assertFalse("discard" in phone.calls)
+        assertEquals(1, failures)
+    }
+
+    @Test
     fun `a file that is not the pinned one is a failure, and nothing is installed`() = runTest {
         phone.downloaded = Download.Failed("checksum mismatch, download deleted")
         val installer = installer()
@@ -219,6 +247,85 @@ class AddonInstallTest {
         runCurrent()
 
         assertEquals(InstallState.Idle, installer.state.value)
+    }
+
+    @Test
+    fun `Cancel while the file is checked goes back to the start, the check's end asks for nothing`() = runTest {
+        val installer = installer()
+        phone.duringVerify = { installer.cancel() }
+
+        installer.start()
+        runCurrent()
+
+        assertEquals(InstallState.Idle, installer.state.value)
+    }
+
+    @Test
+    fun `Cancel while a file that is not KJB's is checked counts no failed try`() = runTest {
+        phone.verified = false
+        val installer = installer()
+        phone.duringVerify = { installer.cancel() }
+
+        installer.start()
+        runCurrent()
+
+        assertEquals(InstallState.Idle, installer.state.value)
+        assertEquals(0, failures)
+    }
+
+    @Test
+    fun `Cancel then Get again waits for the old try to end, and the old one's end never hides the new one`() = runTest {
+        val read = CompletableDeferred<Unit>()
+        phone.blockingRead = read
+        val installer = installer()
+        installer.start()
+        runCurrent()
+
+        installer.cancel()
+        installer.start()
+        runCurrent()
+        assertEquals("one download at a time on the part", listOf("download"), phone.calls)
+
+        read.complete(Unit)
+        runCurrent()
+        assertEquals(InstallState.NeedsPermission, installer.state.value)
+    }
+
+    @Test
+    fun `Cancel and Get twice while the first try still ends keeps one try at a time`() = runTest {
+        // Grok's review of c6fix: the second Cancel hit only the waiter, and the third Get ran beside the first try.
+        val read = CompletableDeferred<Unit>()
+        phone.blockingRead = read
+        val installer = installer()
+        installer.start()
+        runCurrent()
+
+        installer.cancel()
+        installer.start()
+        runCurrent()
+        installer.cancel()
+        installer.start()
+        runCurrent()
+        assertEquals("one download at a time on the part", listOf("download"), phone.calls)
+
+        read.complete(Unit)
+        runCurrent()
+        assertEquals(InstallState.NeedsPermission, installer.state.value)
+        assertEquals("the first try and the last, not the one cancelled while it waited", 2, phone.calls.count { it == "download" })
+    }
+
+    @Test
+    fun `no room for the install's own copy, the file already here, says no room too`() = runTest {
+        // Grok's review of c6fix: a file from before skips the download's room check, the install still copies it.
+        phone.allowed = true
+        val installer = installer()
+        installer.start()
+        runCurrent()
+
+        phone.outcome.complete(InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE_STORAGE))
+        runCurrent()
+
+        assertEquals(InstallState.Failed(InstallFailure.NO_ROOM), installer.state.value)
     }
 
     @Test
