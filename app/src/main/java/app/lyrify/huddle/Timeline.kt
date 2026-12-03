@@ -310,18 +310,24 @@ data class Timeline(
                 // The host's gate at the fold (18.11): a tap it does not let in changes nothing, and no pause or play is for everyone (18.14).
                 if (!command.allowed || command.action == CampAction.PAUSE || command.action == CampAction.PLAY) return logged(Outcome.NOT_ALLOWED, command.c, command.positionMs)
                 // A tap made before its phone's tap [Command.Tapping.a] was answered goes on from that tap's record (18.2): where it,
-                // or the winner it lost to, moved the room; for one that changed nothing (ALREADY_THERE, STALE), the start the room
-                // names now if it came from that tap's base to where it would have led (18.16). Else it is dropped and never pulls
-                // the room back.
+                // or the winner it lost to, moved the room; for one that changed nothing, the start the room names now if it came
+                // from that tap's base to where it would have led (18.16), else if it is this phone's own move, held, stamped or
+                // playing unseen: what that phone's face shows (18.19 item 1); from its beginning as every chained base (18.2). Else
+                // it is dropped and never pulls the room back.
                 val record = command.a?.let { a -> taps.lastOrNull { it.by == Tapped(command.by.phone, a) } }
                 val (base, baseMs) = when {
                     command.a == null -> command.c to command.positionMs
-                    record == null -> return logged(Outcome.CHAIN, null, 0)
+                    record == null || record.outcome.dropped -> return logged(Outcome.CHAIN, null, 0)
                     record.outcome == Outcome.HELD || record.outcome == Outcome.APPLIED || record.outcome == Outcome.DUPLICATE ->
                         (record.target ?: record.base) to if (record.target != null) record.targetMs else record.baseMs
-                    record.outcome == Outcome.ALREADY_THERE || record.outcome == Outcome.STALE ->
-                        record.base?.let { reached(command.by.phone, it, record.toward) }?.to(0L) ?: return logged(Outcome.CHAIN, null, 0)
-                    else -> return logged(Outcome.CHAIN, null, 0)
+                    else -> record.base?.let { reached(command.by.phone, it, record.toward) }?.to(0L)
+                        ?: named?.takeIf { place ->
+                            taps.any {
+                                it.by.phone == command.by.phone && it.move && (it.outcome == Outcome.HELD || it.outcome == Outcome.APPLIED) && it.target == place.start &&
+                                    (held != null || pending != null || (it.shownAt ?: Long.MAX_VALUE) > command.o)
+                            }
+                        }?.start?.to(0L)
+                        ?: return logged(Outcome.CHAIN, null, 0)
                 }
                 fun no(outcome: Outcome) = logged(outcome, base, baseMs)
                 if (base == null) return no(Outcome.GONE)

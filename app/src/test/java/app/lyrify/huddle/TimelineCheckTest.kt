@@ -383,6 +383,10 @@ class TimelineCheckTest {
         val judged = copy(room = before).judged(truth, by)
         val expected = judged.truths.getValue(by)
         val record = tl.taps.lastOrNull { it.by == by } ?: broken("P7", "${say(by)} left no answer: a tap silently lost")
+        // A tap chained on one of its phone's that did nothing is never dropped as CHAIN while the room names that phone's own move, which its face shows (18.19 item 1);
+        // one chained on a tap dropped or never folded here (a lost post) is (18.2).
+        val earlier = truth.a?.let { truths[Tapped(by.phone, it)] }?.takeIf { it.epoch == host && it.outcome?.let { outcome -> outcome.noOp && outcome != Outcome.DUPLICATE } == true }
+        if (record.outcome == Outcome.CHAIN && earlier != null && copy(room = before).own(by.phone, truth.seen) != null) broken("P2", "${say(by)} was CHAIN while the room names ${by.phone.cap()}'s own move")
         if (record.outcome != expected.outcome) broken(promiseOf(expected.outcome!!), "${say(by)} was ${record.outcome}, the trace says ${expected.outcome}")
         val moved = expected.outcome == Outcome.HELD || expected.outcome == Outcome.APPLIED
         // A no-op or a drop changes nothing in the room (P7, 18.11, 18.14).
@@ -417,8 +421,11 @@ class TimelineCheckTest {
         val named = room.named
         val namedMs = named?.let { room.ms(it, now) } ?: 0
         val earlier = truth.a?.let { truths[Tapped(by.phone, it)] }
-        // P2's solo player, a plain list player fed this phone's taps only: on from where its tap before left it while that one was unanswered, else from its face.
-        val solo = if (truth.a != null) earlier?.soloId?.let { it to earlier.soloMs } else truth.face?.let { it.start.entryId to it.positionMs }
+        // After a tap of its own that did nothing, this phone's own move the room names, what its face shows (18.19 item 1).
+        val owned = earlier?.outcome?.takeIf { it.noOp && it != Outcome.DUPLICATE && earlier.epoch == host }?.let { own(by.phone, truth.seen) }
+        // P2's solo player, a plain list player fed this phone's taps only: on from where its tap before left it while that one was unanswered (on its own move the room
+        // names after one that did nothing, as a phone alone stays where it was), else from its face.
+        val solo = if (truth.a != null) owned?.let { it.entryId to 0L } ?: earlier?.soloId?.let { it to earlier.soloMs } else truth.face?.let { it.start.entryId to it.positionMs }
         val soloSong = room.live(solo?.first)
         val (soloId, soloMs) = when (truth.kind) {
             Kind.NEXT, Kind.PREVIOUS -> soloSong?.let { solo(room.songs, truth.kind == Kind.NEXT, it, solo!!.second) }?.id to 0L
@@ -489,11 +496,11 @@ class TimelineCheckTest {
             earlier?.outcome == null || earlier.epoch != host || earlier.outcome.dropped -> return judgedAs(Outcome.CHAIN, null, 0)
             earlier.outcome == Outcome.HELD || earlier.outcome == Outcome.APPLIED || earlier.outcome == Outcome.DUPLICATE ->
                 if (earlier.target != null) earlier.target to earlier.targetMs else earlier.base to earlier.baseMs
-            // One that did nothing: on from the start the room names, from its beginning, only if a walk or another phone's same move took the room there from that tap's base (18.16);
-            // never after a SEEK, which no other phone's move makes (17.3, 18.18 item 5).
+            // One that did nothing: on from the start the room names, from its beginning, if a walk or another phone's same move took the room there from that tap's base (18.16),
+            // never after a SEEK, which no other phone's move makes (17.3, 18.18 item 5); else from this phone's own move the room names, what its face shows, from its beginning (18.19 item 1).
             earlier.kind != Kind.SEEK && (earlier.outcome == Outcome.ALREADY_THERE || earlier.outcome == Outcome.STALE) && named != null && named.start.entryId == earlier.soloId &&
                 (named.from == earlier.base || truths.any { (key, other) -> key.phone != by.phone && other.epoch == host && other.move && other.base == earlier.base && other.target == named.start }) -> named.start to 0L
-            else -> return judgedAs(Outcome.CHAIN, null, 0)
+            else -> owned?.to(0L) ?: return judgedAs(Outcome.CHAIN, null, 0)
         }
         if (base == null) return judgedAs(Outcome.GONE, null, 0)
         val song = room.live(base.entryId) ?: return judgedAs(Outcome.GONE, base, baseMs)
@@ -567,6 +574,14 @@ class TimelineCheckTest {
             truth.move && (truth.outcome == Outcome.HELD || truth.outcome == Outcome.APPLIED) -> truth.copy(outcome = outcome, target = to ?: start, soloId = to?.entryId ?: truth.soloId, soloMs = if (to != null) 0 else truth.soloMs)
             truth.outcome == Outcome.DUPLICATE -> truth.copy(target = to ?: start, soloId = to?.entryId ?: truth.soloId, soloMs = if (to != null) 0 else truth.soloMs)
             else -> truth
+        }
+    }
+
+    /** The start the room names when it is [phone]'s own move: held, stamped, or sounding and not seen by seq [seen] (18.19 item 1). */
+    private fun World.own(phone: String, seen: Long): Start? = room.named?.start?.takeIf { start ->
+        truths.any { (key, truth) ->
+            key.phone == phone && truth.epoch == host && truth.move && (truth.outcome == Outcome.HELD || truth.outcome == Outcome.APPLIED) && truth.target == start &&
+                (room.held != null || room.waiting != null || (truth.shownAt ?: Long.MAX_VALUE) > seen)
         }
     }
 
@@ -1029,11 +1044,13 @@ class TimelineCheckTest {
         var four = 0
         var chain = 0
         var short = 0
+        var out = 0
         for (seed in 0 until traces) {
             val random = Random(seed)
             val profile = EVERYTHING.copy(cold = (1L..SONGS.size).filter { it > 1 && random.nextInt(3) == 0 }.toSet())
             var world = profile.start()
             val trace = mutableListOf<Event>()
+            var ranOut = false
             try {
                 repeat(TRACE_EVENTS) {
                     val events = world.enabled(profile)
@@ -1041,7 +1058,9 @@ class TimelineCheckTest {
                     val event = events.random(random)
                     trace += event
                     world = world.step(event)
+                    if (world.timeline.mode == Timeline.Mode.RAN_OUT) ranOut = true
                 }
+                if (ranOut) out++
                 world.settledRoom()
                 val taps = trace.count { it is Event.Tap }
                 if (taps >= 3) three++
@@ -1053,7 +1072,7 @@ class TimelineCheckTest {
                 if (found.size >= FOUND_MAX) break
             }
         }
-        println("random: $traces traces of $TRACE_EVENTS events in ${(System.nanoTime() - began) / 1_000_000} ms, $three with 3 taps or more, $four with 4 or more, $chain with $TAPS_MAX from one phone, $short with a short step")
+        println("random: $traces traces of $TRACE_EVENTS events in ${(System.nanoTime() - began) / 1_000_000} ms, $three with 3 taps or more, $four with 4 or more, $chain with $TAPS_MAX from one phone, $short with a short step, $out that ran out")
         assertEquals("", found.joinToString("\n\n"))
     }
 

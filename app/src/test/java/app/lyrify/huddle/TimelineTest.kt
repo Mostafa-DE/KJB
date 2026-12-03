@@ -793,6 +793,18 @@ class TimelineTest {
     }
 
     @Test
+    fun `a tap chained on one that did nothing while that phone's own move is named goes on from that move, what its face shows (18_19 item 1, council r3 Opus F1)`() {
+        // Rook picks Ember, not read yet; its Next from there is LAST; its Previous goes back from Ember to Driftwood, as on a phone alone.
+        val host = camp(cold = setOf(5)).pick(5, 5_000).tap(CampAction.NEXT, 5_100, a = 1).tap(CampAction.PREVIOUS, 5_200, a = 2)
+        assertEquals(listOf(Outcome.REPLACED, Outcome.LAST, Outcome.APPLIED), host.outcomes)
+        assertEquals(Place(4, 3, 0, 5_650), host.pending)
+        // Kit on Driftwood: Next onto Ember, held; Next again, LAST; Previous back to Driftwood.
+        val member = camp(cold = setOf(5)).rebased(60_000).tap(CampAction.NEXT, 60_000, KIT, o = 0).tap(CampAction.NEXT, 60_100, KIT, o = 0, a = 1).tap(CampAction.PREVIOUS, 60_200, KIT, o = 0, a = 2)
+        assertEquals(listOf(Outcome.REPLACED, Outcome.LAST, Outcome.APPLIED), member.outcomes)
+        assertEquals(Place(4, 6, 0, 60_650), member.pending)
+    }
+
+    @Test
     fun `the duplicate check runs before any staleness check, and a chained tap is stale too once the room left its base, so it never pulls the room back (18_16 items 1 and 2, Grok review)`() {
         // Below the log's start yet covered by a move still in the log: DUPLICATE, never STALE.
         val log = camp().tap(CampAction.NEXT, 1_000, WREN, c = Start(1, 1), o = 0).tap(CampAction.SEEK, 1_500, positionMs = 2_000).tap(CampAction.SEEK, 1_600, positionMs = 3_000).sent()
@@ -907,10 +919,14 @@ class TimelineTest {
         val moved = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).sent().skip(Start(1, 1), 6_000).tap(CampAction.NEXT, 6_000, c = Start(1, 1), o = 0, a = 1)
         assertEquals(listOf(Outcome.APPLIED, Outcome.STALE, Outcome.APPLIED), moved.outcomes)
         assertEquals(Place(3, 3, 0, 6_450), moved.pending)
-        // A pick took the room elsewhere: CHAIN, the picked song plays.
-        val picked = camp().pick(4, 5_000).sent().skip(Start(1, 1), 6_000).tap(CampAction.NEXT, 6_000, c = Start(1, 1), o = 0, a = 2)
+        // Wren's pick took the room elsewhere: CHAIN, the picked song plays.
+        val picked = camp().does(Command.Pick(Tapped(WREN, 1), null, 4), 5_000).sent().skip(Start(1, 1), 6_000).tap(CampAction.NEXT, 6_000, c = Start(1, 1), o = 0, a = 1)
         assertEquals(listOf(Outcome.APPLIED, Outcome.STALE, Outcome.CHAIN), picked.outcomes)
         assertEquals(Start(4, 2), picked.current?.start)
+        // The host's own held Next names Birch: its Next chained on the stale Skip goes on from Birch, what its face shows (18.19 item 1, council r3 Opus F1 trace C).
+        val own = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000).skip(Start(1, 1), 5_100).tap(CampAction.NEXT, 5_200, o = 0, a = 2)
+        assertEquals(listOf(Outcome.REPLACED, Outcome.STALE, Outcome.APPLIED), own.outcomes)
+        assertEquals(Place(3, 3, 0, 5_650), own.pending)
         // Judged when the chained tap folds, not when the Skip did: the host's held pick named Ember then, yet it could not be
         // read, and the room walked on from Alder to Birch meanwhile, so the chained Next goes on to Cedar (checker seed 11054).
         val dropped = camp(cold = setOf(5)).pick(5, 5_000).skip(Start(1, 1), 5_100).does(Command.Unreadable(5), 30_000).tap(CampAction.NEXT, 30_000, c = Start(1, 1), o = 0, a = 2)
