@@ -386,6 +386,18 @@ class TimelineTest {
     }
 
     @Test
+    fun `removing the song playing while a picked song waits in the held slot lists no next songs till the waiting song starts, so no phone walks on alone (18_16 item 4, council F3)`() {
+        val removed = camp(cold = setOf(4)).pick(4, 5_000).remove(1, 5_100)
+        assertEquals(Place(4, 2, 0, 5_000), removed.held)
+        for (t in listOf(5_100L, 25_000L)) {
+            assertEquals("$t", emptyList<CampSong>(), removed.wire(t).state.next)
+            assertEquals("$t", emptyList<Long>(), removed.wire(t).ids)
+        }
+        val read = removed.does(Command.Hashed(4, "h-4"), 26_000)
+        assertEquals(listOf(5L), read.wire(26_450).ids)
+    }
+
+    @Test
     fun `removing the song playing behind a waiting start leaves the start`() {
         val waiting = camp().tap(CampAction.NEXT, 5_000).remove(1, 5_100)
         assertEquals(Place(2, 2, 0, 5_450), waiting.pending)

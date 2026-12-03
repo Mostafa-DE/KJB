@@ -197,7 +197,8 @@ data class Timeline(
         val positionMs = now.msOf(place, serverNow)
         // A removed song sounds on only while it runs behind a move held (14.3); else it stands at its end like a boundary wait.
         val ended = now.mode == Mode.RAN_OUT || entry.gone && (now.mode != Mode.PLAYING || now.held == null || place.atMs > serverNow) || entry.card.durationMs in 1..positionMs
-        val window = if (ended) emptyList() else now.entries.dropWhile { it.id != entry.id }.drop(1).filterNot { it.gone }.takeWhile { it.hash != null }.take(Messages.CAMP_NEXT_MAX)
+        // A removed song lists no next songs: a move waits in the held slot, and no phone walks on alone into a song the host has not started (13.5, 18.16).
+        val window = if (ended || entry.gone) emptyList() else now.entries.dropWhile { it.id != entry.id }.drop(1).filterNot { it.gone }.takeWhile { it.hash != null }.take(Messages.CAMP_NEXT_MAX)
         val state = stopped.copy(
             startMs = place.atMs.takeIf { now.mode == Mode.PLAYING && it > serverNow },
             positionMs = if (ended) entry.card.durationMs else positionMs,
