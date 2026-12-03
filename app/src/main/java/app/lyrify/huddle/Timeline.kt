@@ -286,7 +286,7 @@ data class Timeline(
             is Command.Pick -> {
                 if (!command.allowed) return logged(Outcome.NOT_ALLOWED)
                 val entry = live(command.id) ?: return logged(Outcome.GONE)
-                movedTo(entry, command.positionMs, serverNow, stamp).logged(entry.outcome, target = Start(entry.id, starts + 1), move = true)
+                movedTo(entry, command.positionMs, serverNow, stamp).logged(entry.outcome, target = Start(entry.id, starts + 1), targetMs = command.positionMs, move = true)
             }
             is Command.PlayNow -> {
                 val (added, first) = added(command.songs, next = true)
@@ -331,7 +331,7 @@ data class Timeline(
                 // A tap made before its phone's tap [Command.Tapping.a] was answered goes on from that tap's record (18.2): where it,
                 // or the winner it lost to, moved the room; for one that changed nothing, the start the room names now if it came
                 // from that tap's base to where it would have led (18.16), else if it is this phone's own move, held, stamped or
-                // playing unseen: what that phone's face shows (18.19 item 1); from its beginning as every chained base (18.2). Else
+                // playing unseen: what that phone's face shows (18.19 item 1), at that move's target as a chain on the move itself (item 6). Else
                 // it is dropped and never pulls the room back.
                 val record = command.a?.let { a -> taps.lastOrNull { it.by == Tapped(command.by.phone, a) } }
                 val (base, baseMs) = when {
@@ -340,12 +340,12 @@ data class Timeline(
                     record.outcome == Outcome.HELD || record.outcome == Outcome.APPLIED || record.outcome == Outcome.DUPLICATE ->
                         (record.target ?: record.base) to if (record.target != null) record.targetMs else record.baseMs
                     else -> record.base?.let { reached(command.by.phone, it, record.toward) }?.to(0L)
-                        ?: named?.takeIf { place ->
-                            taps.any {
+                        ?: named?.let { place ->
+                            taps.lastOrNull {
                                 it.by.phone == command.by.phone && it.move && (it.outcome == Outcome.HELD || it.outcome == Outcome.APPLIED) && it.target == place.start &&
                                     (held != null || pending != null || (it.shownAt ?: Long.MAX_VALUE) > command.o)
                             }
-                        }?.start?.to(0L)
+                        }?.let { it.target to it.targetMs }
                         ?: return logged(Outcome.CHAIN, null, 0)
                 }
                 fun no(outcome: Outcome) = logged(outcome, base, baseMs)
@@ -487,8 +487,8 @@ data class Timeline(
         taps = taps.map {
             when {
                 it.target != start -> it
-                it.move && (it.outcome == Outcome.HELD || it.outcome == Outcome.APPLIED) -> it.copy(outcome = outcome, target = to ?: start)
-                it.outcome == Outcome.DUPLICATE -> it.copy(target = to ?: start)
+                it.move && (it.outcome == Outcome.HELD || it.outcome == Outcome.APPLIED) -> it.copy(outcome = outcome, target = to ?: start, targetMs = if (to != null) 0 else it.targetMs)
+                it.outcome == Outcome.DUPLICATE -> it.copy(target = to ?: start, targetMs = if (to != null) 0 else it.targetMs)
                 else -> it
             }
         },

@@ -424,11 +424,11 @@ class TimelineCheckTest {
         val named = room.named
         val namedMs = named?.let { room.ms(it, now) } ?: 0
         val earlier = truth.a?.let { truths[Tapped(by.phone, it)] }
-        // After a tap of its own that did nothing, this phone's own move the room names, what its face shows (18.19 item 1).
+        // After a tap of its own that did nothing, this phone's own move the room names, what its face shows, at its target (18.19 items 1 and 6).
         val owned = earlier?.outcome?.takeIf { it.noOp && it != Outcome.DUPLICATE && earlier.epoch == host }?.let { own(by.phone, truth.seen) }
         // P2's solo player, a plain list player fed this phone's taps only: on from where its tap before left it while that one was unanswered (on its own move the room
         // names after one that did nothing, as a phone alone stays where it was), else from its face.
-        val solo = if (truth.a != null) owned?.let { it.entryId to 0L } ?: earlier?.soloId?.let { it to earlier.soloMs } else truth.face?.let { it.start.entryId to it.positionMs }
+        val solo = if (truth.a != null) owned?.let { it.target!!.entryId to it.targetMs } ?: earlier?.soloId?.let { it to earlier.soloMs } else truth.face?.let { it.start.entryId to it.positionMs }
         val soloSong = room.live(solo?.first)
         val (soloId, soloMs) = when (truth.kind) {
             Kind.NEXT, Kind.PREVIOUS -> soloSong?.let { solo(room.songs, truth.kind == Kind.NEXT, it, solo!!.second) }?.id to 0L
@@ -511,7 +511,7 @@ class TimelineCheckTest {
             // never after a SEEK, which no other phone's move makes (17.3, 18.18 item 5); else from this phone's own move the room names, what its face shows, from its beginning (18.19 item 1).
             earlier.kind != Kind.SEEK && (earlier.outcome == Outcome.ALREADY_THERE || earlier.outcome == Outcome.STALE) && named != null && named.start.entryId == earlier.soloId &&
                 (named.from == earlier.base || truths.any { (key, other) -> key.phone != by.phone && other.epoch == host && other.move && other.base == earlier.base && other.target == named.start }) -> named.start to 0L
-            else -> owned?.to(0L) ?: return judgedAs(Outcome.CHAIN, null, 0)
+            else -> owned?.let { it.target to it.targetMs } ?: return judgedAs(Outcome.CHAIN, null, 0)
         }
         if (base == null) return judgedAs(Outcome.GONE, null, 0)
         val song = room.live(base.entryId) ?: return judgedAs(Outcome.GONE, base, baseMs)
@@ -583,18 +583,18 @@ class TimelineCheckTest {
     private fun World.fated(start: Start, outcome: Outcome, to: Start?): Map<Tapped, Truth> = truths.mapValues { (_, truth) ->
         when {
             truth.epoch != host || truth.target != start -> truth
-            truth.move && (truth.outcome == Outcome.HELD || truth.outcome == Outcome.APPLIED) -> truth.copy(outcome = outcome, target = to ?: start, soloId = to?.entryId ?: truth.soloId, soloMs = if (to != null) 0 else truth.soloMs)
-            truth.outcome == Outcome.DUPLICATE -> truth.copy(target = to ?: start, soloId = to?.entryId ?: truth.soloId, soloMs = if (to != null) 0 else truth.soloMs)
+            truth.move && (truth.outcome == Outcome.HELD || truth.outcome == Outcome.APPLIED) -> truth.copy(outcome = outcome, target = to ?: start, targetMs = if (to != null) 0 else truth.targetMs, soloId = to?.entryId ?: truth.soloId, soloMs = if (to != null) 0 else truth.soloMs)
+            truth.outcome == Outcome.DUPLICATE -> truth.copy(target = to ?: start, targetMs = if (to != null) 0 else truth.targetMs, soloId = to?.entryId ?: truth.soloId, soloMs = if (to != null) 0 else truth.soloMs)
             else -> truth
         }
     }
 
-    /** The start the room names when it is [phone]'s own move: held, stamped, or sounding and not seen by seq [seen] (18.19 item 1). */
-    private fun World.own(phone: String, seen: Long): Start? = room.named?.start?.takeIf { start ->
-        truths.any { (key, truth) ->
+    /** [phone]'s own move the room names: held, stamped, or sounding and not seen by seq [seen] (18.19 item 1), its last such truth. */
+    private fun World.own(phone: String, seen: Long): Truth? = room.named?.start?.let { start ->
+        truths.entries.lastOrNull { (key, truth) ->
             key.phone == phone && truth.epoch == host && truth.move && (truth.outcome == Outcome.HELD || truth.outcome == Outcome.APPLIED) && truth.target == start &&
                 (room.held != null || room.waiting != null || (truth.shownAt ?: Long.MAX_VALUE) > seen)
-        }
+        }?.value
     }
 
     /** P1 by the trace: the first move from [base] folded by this host, of a phone other than [by]'s, that phone [by] had not seen by seq [seen]. */

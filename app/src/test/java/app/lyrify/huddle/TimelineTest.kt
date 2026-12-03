@@ -847,6 +847,14 @@ class TimelineTest {
         val member = camp(cold = setOf(5)).rebased(60_000).tap(CampAction.NEXT, 60_000, KIT, o = 0).tap(CampAction.NEXT, 60_100, KIT, o = 0, a = 1).tap(CampAction.PREVIOUS, 60_200, KIT, o = 0, a = 2)
         assertEquals(listOf(Outcome.REPLACED, Outcome.LAST, Outcome.APPLIED), member.outcomes)
         assertEquals(Place(4, 6, 0, 60_650), member.pending)
+        // From where that move is, its target's position as for a chain on the move itself (18.19 item 6): picked at 15 s, Previous restarts Ember.
+        val late = camp(cold = setOf(5)).pick(5, 5_000, positionMs = 15_000).tap(CampAction.NEXT, 5_100, a = 1).tap(CampAction.PREVIOUS, 5_200, a = 2)
+        assertEquals(listOf(Outcome.REPLACED, Outcome.LAST, Outcome.HELD), late.outcomes)
+        assertEquals(Place(5, 3, 0, 5_200), late.held)
+        // A pick held at 15 s that a retarget sends on to the song after it lands at 0, and a tap chained on it goes on from there (18.9).
+        val sent = camp(cold = setOf(2)).pick(2, 5_000, positionMs = 15_000).does(Command.Unreadable(2), 5_100)
+        assertEquals(Start(3, 3), sent.taps.single().target)
+        assertEquals(0L, sent.taps.single().targetMs)
     }
 
     @Test
