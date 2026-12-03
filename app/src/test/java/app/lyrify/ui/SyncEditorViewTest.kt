@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -59,7 +61,7 @@ import java.time.Duration
 
 /**
  * The sync editor on screen (u5fix): Stamp takes the time as the finger lands, the lines fit at text twice the size, and
- * the playhead survives a turn of the phone. A made-up song of 3:20 whose `.lrc` holds
+ * the playhead and Fix text survive a turn of the phone. A made-up song of 3:20 whose `.lrc` holds
  * plain lines, played by Robolectric's MediaPlayer, in a made-up library. Made-up names and lines only.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -195,5 +197,19 @@ class SyncEditorViewTest {
         ready()
         val position = compose.onNodeWithContentDescription(words(R.string.player_position)).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         assertEquals("1:00 / 3:20", position)
+    }
+
+    @Test
+    fun theFixTextDialogAndTheWordsTypedInItSurviveATurnOfThePhone() {
+        val restoration = StateRestorationTester(compose)
+        open(restoration = restoration)
+        compose.onNodeWithText(words(R.string.sync_fix)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).performTextReplacement("Paper lanterns rising")
+        compose.waitForIdle()
+        restoration.emulateSavedInstanceStateRestore()
+        ready()
+        compose.onNodeWithText(words(R.string.sync_fix_title)).assertExists()
+        compose.onNodeWithText("Paper lanterns rising").assertExists()
     }
 }

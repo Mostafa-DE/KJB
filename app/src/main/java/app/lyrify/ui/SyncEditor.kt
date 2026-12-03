@@ -308,8 +308,9 @@ fun SyncEditorView(view: FullScreen.SyncEditor) {
     var edit by rememberSaveable(view, stateSaver = EDIT_SAVER) { mutableStateOf(null) }
     var nothing by remember { mutableStateOf(false) }
     var previewing by remember { mutableStateOf(false) }
-    var fixing by remember { mutableStateOf<Int?>(null) }
-    var leaving by remember { mutableStateOf(false) }
+    // Open dialogs, kept across a turn of the phone with the words typed in Fix text.
+    var fixing by rememberSaveable { mutableStateOf<Int?>(null) }
+    var leaving by rememberSaveable { mutableStateOf(false) }
     // Kept across a turn of the phone and the app's death: a Save under way is not started twice, the song not again.
     var saving by rememberSaveable { mutableStateOf(false) }
     val resumedSave = remember { saving }
