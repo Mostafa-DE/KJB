@@ -354,10 +354,18 @@ internal fun PackageManager.archiveSigning(file: File): ApkSigning? {
  * The APK is checked twice before Android sees it: the download against the pinned size and SHA-256, then the file's
  * package and signing certificate. What fails a check is deleted; a download that stops keeps its part.
  */
-class AddonInstaller(private val port: InstallPort, private val pinned: Boolean, private val scope: CoroutineScope, private val onFailed: () -> Unit = {}) {
+class AddonInstaller(
+    private val port: InstallPort,
+    private val pinned: Boolean,
+    private val scope: CoroutineScope,
+    private val onFailed: () -> Unit = {},
+    /** The installer this one replaces (another release's, cancelled): its try ends before this one's first starts. */
+    private var after: AddonInstaller? = null,
+) {
     private val _state = MutableStateFlow<InstallState>(InstallState.Idle)
     val state: StateFlow<InstallState> = _state.asStateFlow()
 
+    @Volatile
     private var work: Job? = null
 
     companion object {
@@ -376,7 +384,8 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
     @Synchronized
     fun start() {
         if (work?.isActive == true) return
-        val before = work
+        val before = work ?: after?.work
+        after = null
         work = scope.launch {
             withContext(NonCancellable) { before?.join() }
             currentCoroutineContext().ensureActive()

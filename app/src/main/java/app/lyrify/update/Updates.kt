@@ -175,15 +175,16 @@ fun verifiedUpdate(file: File, sha256: String, own: ApkSigning, archive: (File) 
 
 /**
  * One update install at a time: the one for [key] (a release's APK), the same while it is asked for again; another
- * release's cancels the one before ([cancel]), so two never share the download folder.
+ * release's cancels the one before ([cancel]) and is made with it ([make]), to start once its try has ended, so two never
+ * share the download folder.
  */
-internal class SingleInstall<K : Any, T : Any>(private val make: (K) -> T, private val cancel: (T) -> Unit) {
+internal class SingleInstall<K : Any, T : Any>(private val make: (K, T?) -> T, private val cancel: (T) -> Unit) {
     private var current: Pair<K, T>? = null
 
     @Synchronized
     fun get(key: K): T {
-        current?.let { (held, installer) -> if (held == key) return installer else cancel(installer) }
-        return make(key).also { current = key to it }
+        val before = current?.let { (held, installer) -> if (held == key) return installer else installer.also(cancel) }
+        return make(key, before).also { current = key to it }
     }
 }
 
@@ -664,7 +665,9 @@ object Updates {
         val app = context.applicationContext
         val one = installs ?: synchronized(this) {
             installs ?: SingleInstall<Pair<String, ReleaseApk>, AddonInstaller>(
-                make = { (release, file) -> AddonInstaller(SelfInstallPort(app, file), pinned = true, scope, onFailed = { checker(app).failed(release) }) },
+                make = { (release, file), before ->
+                    AddonInstaller(SelfInstallPort(app, file), pinned = true, scope, onFailed = { checker(app).failed(release) }, after = before)
+                },
                 cancel = AddonInstaller::cancel,
             ).also { installs = it }
         }

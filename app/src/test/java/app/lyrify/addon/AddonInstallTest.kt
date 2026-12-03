@@ -357,6 +357,27 @@ class AddonInstallTest {
     }
 
     @Test
+    fun `an installer that replaces a cancelled one starts once the old try has ended, never beside it`() = runTest {
+        // Grok's council round 2: the update sheet's next release deleted the folder the old try still read.
+        val read = CompletableDeferred<Unit>()
+        phone.blockingRead = read
+        val old = installer()
+        old.start()
+        runCurrent()
+        old.cancel()
+
+        val next = FakePhone().apply { allowed = true }
+        val installer = AddonInstaller(next, pinned = true, backgroundScope, after = old)
+        installer.start()
+        runCurrent()
+        assertEquals(emptyList<String>(), next.calls)
+
+        read.complete(Unit)
+        runCurrent()
+        assertEquals("download", next.calls.firstOrNull())
+    }
+
+    @Test
     fun `Android never answering does not hang the page, after a while the install is abandoned as a failure`() = runTest {
         phone.allowed = true
         val installer = installer()
