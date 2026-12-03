@@ -226,9 +226,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             val state = view.state
             CampSettingsSheet(
                 hosting = view.phase == CampPhase.HOSTING,
-                controls = campTap(view, huddle.self) != CampTap.ASK,
                 who = stringResource(campControlWords(view, huddle.self)),
-                playing = state?.playing != false,
                 rules = CampSettings(state?.control ?: read.camp.control, state?.membersAdd ?: read.camp.membersAdd, state?.autoSend ?: read.camp.autoSend, state?.membersKeep ?: read.camp.membersKeep, join = state?.join ?: read.camp.join),
                 lateMs = read.camp.lateMs[output.id] ?: 0,
                 keep = view.keep ?: read.camp.keep,
@@ -244,7 +242,6 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                     scope.launch { store.update { it.copy(camp = it.camp.copy(keep = keep)) } }
                 },
                 onLate = { ms -> scope.launch { store.update { it.copy(camp = it.camp.copy(lateMs = it.camp.lateMs + (output.id to ms))) } } },
-                onPauseAll = { pause -> scope.launch { if (pause) camp.pauseForEveryone() else camp.resumeForEveryone() } },
                 onLeave = {
                     if (view.phase == CampPhase.HOSTING) {
                         onSheet(CampSheet.Leave)
@@ -544,8 +541,7 @@ private fun CampInviteTile(friend: Friend, on: Boolean, line: String?, modifier:
 }
 
 /**
- * Camp settings (flow 3): Pause or Resume for everyone for whoever [controls] ([playing] says which), "My speaker is late"
- * (0 to 500 ms in 10 ms steps, this phone's output's own, [lateMs]), and for the host Who controls and the switches
+ * Camp settings (flow 3): "My speaker is late" (0 to 500 ms in 10 ms steps, this phone's output's own, [lateMs]), and for the host Who controls and the switches
  * ([rules], changed while the Camp runs; Friends can keep the songs while it sends them, fx14), then Leave and End the
  * Camp; for a member, while the host sends songs, whether it [keep]s them ([onKeep], from the next song), or that the host
  * ([hostName]) keeps them temporary, then Leave the Camp.
@@ -553,9 +549,7 @@ private fun CampInviteTile(friend: Friend, on: Boolean, line: String?, modifier:
 @Composable
 internal fun CampSettingsSheet(
     hosting: Boolean,
-    controls: Boolean,
     who: String,
-    playing: Boolean,
     rules: CampSettings,
     lateMs: Int,
     keep: Boolean,
@@ -563,7 +557,6 @@ internal fun CampSettingsSheet(
     onRules: (CampSettings) -> Unit,
     onKeep: (Boolean) -> Unit,
     onLate: (Int) -> Unit,
-    onPauseAll: (Boolean) -> Unit,
     onLeave: () -> Unit,
     onEnd: () -> Unit,
     onDismiss: () -> Unit,
@@ -576,15 +569,6 @@ internal fun CampSettingsSheet(
         // Who can change songs, as the header says (fx5, item 11).
         Text(who, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
         Text(stringResource(if (hosting) R.string.camp_settings_host else R.string.camp_settings_member), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-        if (controls) {
-            LyrifyButton(
-                stringResource(if (playing) R.string.camp_pause_all else R.string.camp_resume_all),
-                onClick = { onPauseAll(playing) },
-                modifier = Modifier.fillMaxWidth(),
-                kind = ButtonKind.SECONDARY,
-                icon = if (playing) R.drawable.ic_pause_fill else R.drawable.ic_play_arrow_fill,
-            )
-        }
         val title = stringResource(R.string.camp_late)
         val value = stringResource(R.string.camp_late_ms, late)
         Column {

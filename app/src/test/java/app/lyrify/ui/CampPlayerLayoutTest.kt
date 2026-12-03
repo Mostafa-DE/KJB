@@ -566,7 +566,7 @@ class CampPlayerLayoutTest {
         var kept: Boolean? = null
         compose.setContent {
             Shell(1f) {
-                CampSettingsSheet(false, controls = false, who = compose.activity.getString(R.string.camp_control_host), playing = true, rules = CampSettings(membersKeep = allowed), lateMs = 0, keep = true, hostName = "Kit", onRules = {}, onKeep = { kept = it }, onLate = {}, onPauseAll = {}, onLeave = {}, onEnd = {}, onDismiss = {})
+                CampSettingsSheet(false, who = compose.activity.getString(R.string.camp_control_host), rules = CampSettings(membersKeep = allowed), lateMs = 0, keep = true, hostName = "Kit", onRules = {}, onKeep = { kept = it }, onLate = {}, onLeave = {}, onEnd = {}, onDismiss = {})
             }
         }
         val activity = compose.activity
@@ -606,7 +606,7 @@ class CampPlayerLayoutTest {
         compose.setContent {
             Shell(1f) {
                 if (settings) {
-                    CampSettingsSheet(true, controls = true, who = compose.activity.getString(R.string.camp_control_you), playing = true, rules = rules, lateMs = 0, keep = true, hostName = "", onRules = { changed = it }, onKeep = {}, onLate = {}, onPauseAll = {}, onLeave = {}, onEnd = {}, onDismiss = {})
+                    CampSettingsSheet(true, who = compose.activity.getString(R.string.camp_control_you), rules = rules, lateMs = 0, keep = true, hostName = "", onRules = { changed = it }, onKeep = {}, onLate = {}, onLeave = {}, onEnd = {}, onDismiss = {})
                 } else {
                     StartCampSheet(listOf(friend), emptyList(), "Paper Lantern", CampSettings(membersKeep = false), null, onDismiss = {}) { _, picked -> started = picked }
                 }

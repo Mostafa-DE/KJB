@@ -491,8 +491,6 @@
     <!-- Camp settings. -->
     <string name="camp_settings_host">Yours to change while the Camp runs.</string>
     <string name="camp_settings_member">Just for your phone.</string>
-    <string name="camp_pause_all">Pause for everyone</string>
-    <string name="camp_resume_all">Resume for everyone</string>
     <string name="camp_late">My speaker is late</string>
     <!-- "120 ms". -->
     <string name="camp_late_ms">%1$d ms</string>

@@ -169,17 +169,14 @@ class CampScreenDeviceTest {
     }
 
     @Test
-    fun campSettingsGiveTheHostPauseForEveryoneTheSpeakerSliderWhoControlsAndLeaveAndEnd() {
+    fun campSettingsGiveTheHostTheSpeakerSliderWhoControlsAndLeaveAndEndAndNoPauseForEveryone() {
         var rules: CampSettings? = null
-        var paused: Boolean? = null
         var ended = 0
         compose.setContent {
             Shell(2f) {
                 CampSettingsSheet(
                     hosting = true,
-                    controls = true,
                     who = context.getString(R.string.camp_control_you),
-                    playing = true,
                     rules = CampSettings(),
                     lateMs = 120,
                     keep = true,
@@ -187,7 +184,6 @@ class CampScreenDeviceTest {
                     onRules = { rules = it },
                     onKeep = {},
                     onLate = {},
-                    onPauseAll = { paused = it },
                     onLeave = {},
                     onEnd = { ended++ },
                     onDismiss = {},
@@ -196,11 +192,9 @@ class CampScreenDeviceTest {
         }
         compose.onNodeWithText(context.getString(R.string.camp_late_ms, 120)).assertExists()
         compose.onNodeWithContentDescription(context.getString(R.string.camp_late)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.camp_pause_all)).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_everyone)).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_end_camp)).performClick()
         compose.runOnIdle {
-            assertEquals(true, paused)
             assertEquals(CampControl.EVERYONE, rules?.control)
             assertEquals(1, ended)
         }
@@ -211,11 +205,10 @@ class CampScreenDeviceTest {
         var left = 0
         compose.setContent {
             Shell(1f) {
-                CampSettingsSheet(false, controls = false, who = context.getString(R.string.camp_control_host), playing = true, rules = CampSettings(), lateMs = 0, keep = true, hostName = "Kit", onRules = {}, onKeep = {}, onLate = {}, onPauseAll = {}, onLeave = { left++ }, onEnd = {}, onDismiss = {})
+                CampSettingsSheet(false, who = context.getString(R.string.camp_control_host), rules = CampSettings(), lateMs = 0, keep = true, hostName = "Kit", onRules = {}, onKeep = {}, onLate = {}, onLeave = { left++ }, onEnd = {}, onDismiss = {})
             }
         }
         compose.onNodeWithText(context.getString(R.string.camp_settings_member)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.camp_pause_all)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.camp_who_controls)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.camp_leave_camp)).performClick()
         compose.runOnIdle { assertEquals(1, left) }
