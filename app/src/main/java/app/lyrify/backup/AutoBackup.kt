@@ -57,6 +57,7 @@ import app.lyrify.settings.SettingsRepository
 import app.lyrify.settings.SettingsSerializer
 import app.lyrify.stats.Interaction
 import app.lyrify.stats.LoggedPlay
+import app.lyrify.stats.PlaysSchema
 import app.lyrify.stats.StatsGraph
 import app.lyrify.tags.AlbumRecord
 import app.lyrify.tags.CoversTagsMemory
@@ -190,9 +191,10 @@ class AppBackupStores(context: Context) : BackupStores {
         core.stored && core.edit { change(it) to Unit } != null
     }
 
-    override suspend fun plays(): List<LoggedPlay>? = StatsGraph.log(app).all()
+    /** None while `plays.db` started over (its [StartedOver] note), as [ledger]; the interactions are kept with them. */
+    override suspend fun plays(): List<LoggedPlay>? = StatsGraph.log(app).all()?.takeUnless { startedOver(PlaysSchema.NAME) }
 
-    override suspend fun interactions(): List<Interaction>? = StatsGraph.log(app).interactions()
+    override suspend fun interactions(): List<Interaction>? = StatsGraph.log(app).interactions()?.takeUnless { startedOver(PlaysSchema.NAME) }
 
     override suspend fun addPlays(plays: List<LoggedPlay>, interactions: List<Interaction>): Boolean = StatsGraph.log(app).putAll(plays, interactions)
 
@@ -219,7 +221,10 @@ class AppBackupStores(context: Context) : BackupStores {
         return withContext(Dispatchers.Main) { extras.edit { change(it) to Unit } != null }
     }
 
-    override suspend fun equalizer(): EqProfiles = withContext(Dispatchers.IO) { EqProfilesStore.of(app).load() }
+    /** None while `eq-profiles.json` cannot be read or started over, as [ledger]: never every output Flat in its place. */
+    override suspend fun equalizer(): EqProfiles? = withContext(Dispatchers.IO) {
+        EqProfilesStore.of(app).let { store -> store.load().takeIf { store.readable && !startedOver(EqProfilesStore.NOTE) } }
+    }
 
     override suspend fun replaceEqualizer(profiles: EqProfiles): Boolean = withContext(Dispatchers.IO) { EqProfilesStore.of(app).save(profiles) }
 
@@ -311,7 +316,8 @@ class AppBackupStores(context: Context) : BackupStores {
         store.readable
     }
 
-    override suspend fun bookPlays(): List<LoggedPlay>? = StatsGraph.bookLog(app).all()
+    /** None while `book-plays.db` started over, as [plays]. */
+    override suspend fun bookPlays(): List<LoggedPlay>? = StatsGraph.bookLog(app).all()?.takeUnless { startedOver(StatsGraph.BOOK_PLAYS) }
 
     override suspend fun addBookPlays(plays: List<LoggedPlay>): Boolean = StatsGraph.bookLog(app).putAll(plays)
 

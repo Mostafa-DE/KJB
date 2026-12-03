@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import androidx.core.database.sqlite.transaction
 import app.lyrify.audio.OutputKind
+import app.lyrify.data.StartedOver
 import app.lyrify.library.SongRef
 import app.lyrify.player.QueuesJson
 import app.lyrify.player.SourceKind
@@ -15,6 +16,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 /**
  * Where plays are kept: `plays.db`, one row per play. Safe from any thread; a failure is false or an empty answer,
@@ -565,7 +567,7 @@ object PlaysSchema {
  * ([keepAside]) and a new one started, never deleted, so the plays can still be rescued.
  */
 class PlaysDb(context: Context, name: String? = PlaysSchema.NAME, clock: () -> Long = System::currentTimeMillis, log: (String) -> Unit = {}) :
-    SQLiteOpenHelper(context, name, null, PlaysSchema.VERSION, KeepAside(clock, log)) {
+    SQLiteOpenHelper(context, name, null, PlaysSchema.VERSION, KeepAside(clock, log, name?.let { StartedOver(context.filesDir, it) })) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
@@ -583,7 +585,7 @@ class PlaysDb(context: Context, name: String? = PlaysSchema.NAME, clock: () -> L
         buildSet { while (rows.moveToNext()) add(rows.getString(name)) }
     }
 
-    private class KeepAside(private val clock: () -> Long, private val log: (String) -> Unit) : DatabaseErrorHandler {
+    private class KeepAside(private val clock: () -> Long, private val log: (String) -> Unit, private val note: StartedOver?) : DatabaseErrorHandler {
         override fun onCorruption(db: SQLiteDatabase) {
             // A file that is no database at all is found while SQLiteDatabase.open() is still opening it: the database is
             // not open yet, and open() starts again on a new file once this returns. Closing it then dropped its last
@@ -591,7 +593,7 @@ class PlaysDb(context: Context, name: String? = PlaysSchema.NAME, clock: () -> L
             if (db.isOpen) runCatching { db.close() }
             val file = File(db.path)
             if (!file.exists()) return
-            val kept = keepAside(file, clock()) != null
+            val kept = keepAside(file, clock(), note ?: return) != null
             log(if (kept) "plays: plays.db unreadable, kept aside" else "plays: plays.db unreadable, could not be kept aside")
         }
     }
@@ -600,10 +602,16 @@ class PlaysDb(context: Context, name: String? = PlaysSchema.NAME, clock: () -> L
 /**
  * Moves [file], an unreadable `plays.db`, aside with its journal files as `plays-unreadable-<now>.db` (and `-wal`, `-shm`,
  * `-journal`) beside it, so the next open starts a new file. Never deletes, and never overwrites: when a name is taken,
- * the next millisecond's is used. Null when there is no file, or it could not be moved.
+ * the next millisecond's is used. Its [note] is left first, so backups keep the ones that still hold the plays. Null
+ * when there is no file, or the note could not be made or the file moved.
  */
-fun keepAside(file: File, now: Long): File? {
+fun keepAside(file: File, now: Long, note: StartedOver): File? {
     if (!file.exists()) return null
+    try {
+        note.mark()
+    } catch (_: IOException) {
+        return null
+    }
     val ends = listOf("", "-wal", "-shm", "-journal")
     val dir = file.absoluteFile.parentFile
     val aside = generateSequence(now) { it + 1 }.map { File(dir, "plays-unreadable-$it.db") }.first { taken -> ends.none { File(taken.path + it).exists() } }

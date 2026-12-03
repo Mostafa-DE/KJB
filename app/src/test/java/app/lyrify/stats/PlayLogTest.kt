@@ -1,5 +1,6 @@
 package app.lyrify.stats
 
+import app.lyrify.data.StartedOver
 import app.lyrify.library.SongRef
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
@@ -177,8 +178,8 @@ class PlayLogTest {
         File(dir, "plays.db-shm").writeBytes(byteArrayOf(3))
         File(dir, "other.db").writeBytes(byteArrayOf(4))
 
-        assertEquals(File(dir, "plays-unreadable-$NOW.db"), keepAside(file, NOW))
-        assertEquals(listOf("other.db", "plays-unreadable-$NOW.db", "plays-unreadable-$NOW.db-shm", "plays-unreadable-$NOW.db-wal"), dir.list()?.sorted())
+        assertEquals(File(dir, "plays-unreadable-$NOW.db"), keepAside(file, NOW, StartedOver(folder.newFolder("files"), PlaysSchema.NAME)))
+        assertEquals(listOf("files", "other.db", "plays-unreadable-$NOW.db", "plays-unreadable-$NOW.db-shm", "plays-unreadable-$NOW.db-wal"), dir.list()?.sorted())
         assertArrayEquals(JUNK, File(dir, "plays-unreadable-$NOW.db").readBytes())
         assertArrayEquals(byteArrayOf(1, 2), File(dir, "plays-unreadable-$NOW.db-wal").readBytes())
     }
@@ -190,7 +191,7 @@ class PlayLogTest {
         File(dir, "plays-unreadable-${NOW + 1}.db-wal").writeBytes(byteArrayOf(8))
         val file = File(dir, PlaysSchema.NAME).apply { writeBytes(JUNK) }
 
-        assertEquals(File(dir, "plays-unreadable-${NOW + 2}.db"), keepAside(file, NOW))
+        assertEquals(File(dir, "plays-unreadable-${NOW + 2}.db"), keepAside(file, NOW, StartedOver(folder.newFolder("files"), PlaysSchema.NAME)))
         assertArrayEquals(byteArrayOf(9), File(dir, "plays-unreadable-$NOW.db").readBytes())
         assertArrayEquals(byteArrayOf(8), File(dir, "plays-unreadable-${NOW + 1}.db-wal").readBytes())
         assertArrayEquals(JUNK, File(dir, "plays-unreadable-${NOW + 2}.db").readBytes())
@@ -199,8 +200,29 @@ class PlayLogTest {
 
     @Test
     fun `with no file there, nothing is kept aside`() {
-        assertNull(keepAside(File(folder.root, PlaysSchema.NAME), NOW))
+        val note = StartedOver(folder.root, PlaysSchema.NAME)
+        assertNull(keepAside(File(folder.root, PlaysSchema.NAME), NOW, note))
         assertEquals(emptyList<String>(), folder.root.list()?.toList())
+        assertFalse(note.pending)
+    }
+
+    @Test
+    fun `a file kept aside leaves the log's started-over note, so backups keep the ones that still hold its plays`() {
+        val dir = folder.newFolder("databases")
+        val file = File(dir, "book-plays.db").apply { writeBytes(JUNK) }
+        val note = StartedOver(folder.newFolder("files"), "book-plays.db")
+
+        assertEquals(File(dir, "plays-unreadable-$NOW.db"), keepAside(file, NOW, note))
+        assertTrue(note.pending)
+    }
+
+    @Test
+    fun `a note that cannot be made keeps nothing aside, and the file stays as it is`() {
+        val file = File(folder.root, PlaysSchema.NAME).apply { writeBytes(JUNK) }
+        val noFolder = File(folder.root, "not-a-folder").apply { writeText("") }
+
+        assertNull(keepAside(file, NOW, StartedOver(noFolder, PlaysSchema.NAME)))
+        assertArrayEquals(JUNK, file.readBytes())
     }
 
     private companion object {

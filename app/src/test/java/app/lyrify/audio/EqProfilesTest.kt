@@ -2,6 +2,7 @@ package app.lyrify.audio
 
 import android.content.Context
 import android.content.ContextWrapper
+import app.lyrify.data.StartedOver
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -221,6 +222,33 @@ class EqProfilesTest {
         assertEquals("Pebble Buds", File(folder.root, "eq-profiles-corrupt-1762700000000.json").readText())
         assertFalse(logs.joinToString().contains("Pebble"))
         assertTrue(logs.isNotEmpty())
+    }
+
+    @Test
+    fun `a file that is not profiles leaves the equalizer's started-over note, and a save keeps it`() {
+        val file = File(folder.root, "eq-profiles.json").apply { writeText("Pebble Buds") }
+        val store = store(file)
+        val note = StartedOver(folder.root, EqProfilesStore.NOTE)
+
+        assertEquals(EqProfiles(), store.load())
+        assertTrue(note.pending)
+        assertTrue(store.readable)
+        assertTrue(store.save(profiles))
+        assertTrue(note.pending)
+    }
+
+    @Test
+    fun `a file that cannot be read is not readable for a backup, and no file is`() {
+        val store = store()
+        assertEquals(EqProfiles(), store.load())
+        assertTrue(store.readable)
+        val file = File(folder.root, "eq-profiles.json").apply { writeText("{}") }
+        file.setReadable(false)
+        assumeTrue(!file.canRead())
+
+        assertEquals(EqProfiles(), store.load())
+        assertFalse(store.readable)
+        assertEquals("{}", file.apply { setReadable(true) }.readText())
     }
 
     @Test
