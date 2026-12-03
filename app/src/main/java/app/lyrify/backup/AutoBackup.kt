@@ -217,22 +217,8 @@ class AppBackupStores(context: Context) : BackupStores {
         extras.state.value.takeIf { extras.readable && !startedOver(SongStateSerializer.NOTE) }
     }
 
-    /**
-     * [change] worked out off the main thread (a restore's merge of up to a thousand bookmarks copies the song state's
-     * maps over and over), then put in on it unless the state changed meanwhile, when it is worked out again; after
-     * [MERGE_TRIES] such changes, on the main thread. False while `song-state.json` could not be read (nothing is stored),
-     * or when it was not written: the restore waits for the file, as [updateQueues].
-     */
-    override suspend fun updateSongState(change: (SongState) -> SongState): Boolean {
-        val extras = withContext(Dispatchers.Main) { PlayerExtras.of(app).also { extras -> extras.ready.first { it } } }
-        if (!extras.readable) return false
-        for (attempt in 1..MERGE_TRIES) {
-            val before = extras.state.value
-            val after = withContext(Dispatchers.Default) { change(before) }
-            if (withContext(Dispatchers.Main) { extras.edit { now -> (after to Unit).takeIf { now === before } } } != null) return extras.writeNow()
-        }
-        return withContext(Dispatchers.Main) { extras.edit { change(it) to Unit } != null } && extras.writeNow()
-    }
+    /** The merge off the main thread ([PlayerExtras.changeNow]); false while `song-state.json` could not be read, or was not written, as [updateQueues]. */
+    override suspend fun updateSongState(change: (SongState) -> SongState): Boolean = withContext(Dispatchers.Main) { PlayerExtras.of(app).changeNow(MERGE_TRIES, change = change) }
 
     /** None while `eq-profiles.json` cannot be read or started over, as [ledger]: never every output Flat in its place. */
     override suspend fun equalizer(): EqProfiles? = withContext(Dispatchers.IO) {

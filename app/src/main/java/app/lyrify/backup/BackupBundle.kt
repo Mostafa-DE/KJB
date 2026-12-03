@@ -216,6 +216,11 @@ data class BackupContents(
      * passphrase when sealed, as it is when plain; null for none.
      */
     val huddle: String? = null,
+    /**
+     * The manifest names a Huddle part this version left out ([huddle] null): a newer form, or one that is not what it
+     * says. Its history, which `plays.db` holds with the plays, does not come back.
+     */
+    val huddleSkipped: Boolean = false,
     /** Sections a newer KJB wrote in a form this version cannot read: skipped, and the summary says so. */
     val tooNew: List<Section> = emptyList(),
     /** How many sections this version does not know at all (a newer KJB's): skipped. */
@@ -535,12 +540,14 @@ object BackupBundle {
         val huddleRead = (manifest[HUDDLE_KEY] as? JsonObject)?.int(VERSION_KEY) in 1..HUDDLE_VERSION
         // Named in a form this version reads, it must be there, as a listed section must: a zip cut just before it reads whole.
         if (huddleRead && HUDDLE !in files) return notABackup
+        // Opened only with its passphrase, at the restore: here only that it is what it says. One of another form is left out.
+        val huddle = files[HUDDLE]?.decodeToString()?.takeIf { huddleRead && jsonObject(it) != null }
         var contents = BackupContents(
             createdAt = manifest.long(CREATED_AT_KEY) ?: 0,
             appVersion = manifest.text(APP_VERSION_KEY).orEmpty(),
             songs = songs,
-            // Opened only with its passphrase, at the restore: here only that it is what it says. One of another form is left out.
-            huddle = files[HUDDLE]?.decodeToString()?.takeIf { huddleRead && jsonObject(it) != null },
+            huddle = huddle,
+            huddleSkipped = HUDDLE_KEY in manifest && huddle == null,
         )
         val tooNew = mutableListOf<Section>()
         var unknown = 0

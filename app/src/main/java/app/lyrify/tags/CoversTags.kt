@@ -849,7 +849,7 @@ class CoversTags(
      * its apply's, so a second restore adds none); their Undo stays on the old phone. The flags set when either says so.
      * False when not stored.
      */
-    suspend fun restoreSettled(albums: List<AlbumRecord>, checkedOnce: Boolean, noted: Boolean): Boolean = commit { memory ->
+    suspend fun restoreSettled(albums: List<AlbumRecord>, checkedOnce: Boolean, noted: Boolean): Boolean = commit(takeBack = true) { memory ->
         val known = memory.albums.map { it.id }.toSet()
         memory.copy(albums = memory.albums + albums.filterNot { it.id in known }, checkedOnce = memory.checkedOnce || checkedOnce, noted = memory.noted || noted)
     }
@@ -1123,12 +1123,18 @@ class CoversTags(
         keep(albumId)
     }
 
-    /** Changes the memory and stores it; the state has the change even when it could not be stored. */
-    private suspend fun commit(change: (CoversTagsMemory) -> CoversTagsMemory): Boolean = saving.withLock {
+    /**
+     * Changes the memory and stores it; the state has the change even when it could not be stored, unless [takeBack] (a
+     * restore's, reported not restored then) and nothing changed it since, so a later save never stores it.
+     */
+    private suspend fun commit(takeBack: Boolean = false, change: (CoversTagsMemory) -> CoversTagsMemory): Boolean = saving.withLock {
         loading.join()
-        val memory = change(_state.value.memory)
+        val before = _state.value.memory
+        val memory = change(before)
         _state.update { it.copy(memory = memory) }
-        withContext(io) { store.save(memory) }
+        withContext(io) { store.save(memory) }.also { saved ->
+            if (!saved && takeBack) _state.update { state -> if (state.memory === memory) state.copy(memory = before) else state }
+        }
     }
 
     companion object {

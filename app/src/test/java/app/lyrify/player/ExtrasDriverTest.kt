@@ -122,6 +122,20 @@ class ExtrasDriverTest {
     }
 
     @Test
+    fun `a restore's song state that could not be written is taken back, so a later write never stores it unreported`() = runTest {
+        val storage = MemoryStorage().apply { writes = false }
+        val extras = PlayerExtras(storage, backgroundScope)
+        runCurrent()
+
+        assertFalse(extras.changeNow(3, StandardTestDispatcher(testScheduler)) { it.copy(places = mapOf(long.song.path to 60_000L)) })
+        assertEquals(SongState(), extras.state.value)
+        storage.writes = true
+        extras.edit { it.copy(places = it.places + (short.song.path to 30_000L)) to Unit }
+        runCurrent()
+        assertEquals(mapOf(short.song.path to 30_000L), storage.stored.places)
+    }
+
+    @Test
     fun `a restore's song state is written at once, and says when every write fails, so its note stays`() = runTest {
         val storage = MemoryStorage().apply { writes = false }
         val extras = PlayerExtras(storage, backgroundScope)

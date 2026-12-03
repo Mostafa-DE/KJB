@@ -39,6 +39,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.SongResolver
 import app.lyrify.player.Repeat
 import app.lyrify.tags.CoversTagsMemory
+import app.lyrify.tags.FileMark
 import app.lyrify.tones.TonesState
 import app.lyrify.library.song
 import app.lyrify.player.Bookmark
@@ -70,6 +71,9 @@ class BackupRestoreTest {
     private var ids = 0
     private val newId = { "new${++ids}" }
     private val all = Section.entries.toSet()
+
+    /** The songs' files on this phone, so Covers & tags can mark the albums it restores. */
+    private val files = BackupFixtures.library.associate { it.path to FileMark(it.path, it.sizeBytes, T0) }
 
     private fun plan(library: List<Song> = BackupFixtures.library, contents: BackupContents = contents()) = RestorePlan(contents, library)
 
@@ -591,7 +595,7 @@ class BackupRestoreTest {
 
     @Test
     fun `a section that fails leaves its store as it was, the others are restored, and the result names it`() {
-        val stores = MemoryStores(failing = mutableSetOf(Section.PLAYS, Section.QUEUES))
+        val stores = MemoryStores(failing = mutableSetOf(Section.PLAYS, Section.QUEUES), files = files)
 
         val result = restore(stores)
 
@@ -616,6 +620,25 @@ class BackupRestoreTest {
 
         assertEquals(songs + Section.SETTINGS, result.restored.toSet())
         assertEquals(listOf(Section.SETTINGS), stores.restored)
+    }
+
+    @Test
+    fun `covers and duplicates keep their note until every album and group of them came back`() {
+        val units = setOf(Section.DUPLICATES, Section.COVERS)
+        val part = MemoryStores(files = files)
+
+        // Paper Lantern not here: Harbour Glass and the pair it is in stay out, Night Ferry and the other group come back.
+        val result = restore(part, library = BackupFixtures.library - lantern, chosen = units)
+
+        assertEquals(units, result.restored.toSet())
+        assertEquals(emptyList<Section>(), part.restored)
+        // Every song here, but one no longer a file: its album stays out.
+        val unmarked = MemoryStores(files = files - bell.path)
+        restore(unmarked, chosen = units)
+        assertEquals(listOf(Section.DUPLICATES), unmarked.restored)
+        val whole = MemoryStores(files = files)
+        restore(whole, chosen = units)
+        assertEquals(units, whole.restored.toSet())
     }
 
     @Test
@@ -648,7 +671,7 @@ class BackupRestoreTest {
         // An automatic backup made while the playlists and the equalizer were left out (not read, or started over).
         val zip = BackupFixtures.zip(BackupFixtures.snapshot.copy(playlists = null, equalizer = null))
         val contents = (BackupBundle.read(zip.inputStream()) as BackupRead.Read).contents
-        val stores = MemoryStores(playlists = BackupFixtures.playlists, equalizer = BackupFixtures.equalizer)
+        val stores = MemoryStores(playlists = BackupFixtures.playlists, equalizer = BackupFixtures.equalizer, files = files)
 
         val result = runBlocking { plan(contents = contents).apply(all, stores, newId) }
 
