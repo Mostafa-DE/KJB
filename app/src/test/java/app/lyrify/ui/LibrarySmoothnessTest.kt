@@ -286,6 +286,38 @@ class LibrarySmoothnessTest {
     }
 
     @Test
+    fun underAShowFilterASweepsWritesNeverHoldBackTheSongsOrAChangeOfFilter() {
+        // Council round 2 (Opus P2-A): under a Show filter the songs were sorted where each ledger write restarted the
+        // work, so a sweep writing faster than 7,000 songs sort kept the tab empty, and then on its old filter.
+        val many = (1..7_000).map { made("Kit made-up song $it") }
+        val written = mutableStateOf(LedgerState().put(synced(many[0])).put(synced(many[1])).put(synced(many[2]).copy(status = LyricsStatus.PLAIN_ONLY)), referentialEqualityPolicy())
+        val activity = compose.activity
+        val before = runBlocking { Lyrify.settings(activity).settings.first() }.library.songFilter
+        useLibrary(many)
+        // A sweep: a new ledger every few milliseconds.
+        fun sweepUntil(shown: List<String>) {
+            val until = System.currentTimeMillis() + 10_000
+            while (rows() != shown && System.currentTimeMillis() < until) {
+                compose.runOnUiThread { written.value = written.value.copy() }
+                compose.mainClock.advanceTimeByFrame()
+                Thread.sleep(5)
+            }
+            assertEquals(shown, rows())
+        }
+        try {
+            runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(library = it.library.copy(songFilter = LyricsFilter.SYNCED)) }) }
+            compose.mainClock.autoAdvance = false
+            compose.setContent { Shell(written) { LibraryPage() } }
+            sweepUntil(listOf("Kit made-up song 1", "Kit made-up song 2"))
+            runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(library = it.library.copy(songFilter = LyricsFilter.PLAIN)) }) }
+            sweepUntil(listOf("Kit made-up song 3"))
+        } finally {
+            compose.mainClock.autoAdvance = true
+            runBlocking { Lyrify.settings(activity).update { it.copy(library = it.library.copy(songFilter = before)) } }
+        }
+    }
+
+    @Test
     fun aSlowReadOfTheCardsFriendsSentNeverHoldsLibrarysSongsBack() {
         // The lead's condition (2026-12-04): what leads the list is read from the phone only, and a piece slow to read at
         // a cold start (here the cards friends sent, held behind the history's move) is left out until it is read.

@@ -361,7 +361,8 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
     // the main thread on every write while Library shows). Its focus, Back and TalkBack follow the page layer as before.
     // The ledger is read only under a "Show" filter, here and not by the tab, and a write filters the library's sort
     // kept from before ([songsTab]): it sorts nothing, and leaves the list as it was unless its songs changed (area
-    // council u4).
+    // council u4). That sort is made before any write is read, so a sweep's writes never restart it, and kept by what
+    // the order reads: a change of "Show" filter only filters it.
     val nav = LocalNavigator.current
     val uncovered by remember(nav) { derivedStateOf { nav.state.views.isEmpty() } }
     val shown = LocalLayerHeaded.current && uncovered
@@ -370,25 +371,24 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
     val listed by produceState<Triple<List<Song>, List<Triple<ListSection, Int, List<Song>>>, ListIndex>?>(null, library, settings, plays, shown, now) {
         val known = plays ?: return@produceState
         if (!shown) return@produceState
+        // No sort reads the ledger or the filter (sortSongs takes neither); one that did would key on it here.
+        val sorting = settings.copy(songFilter = LyricsFilter.ALL)
+        val all = inOrder.value?.takeIf { (by, _) -> by[0] === library && by[1] == sorting && by[2] === known }?.second
+            ?: withContext(Dispatchers.Default) { sortSongs(library.songs, settings.songSort, settings, settings.songReversed, known) }.also { inOrder.value = listOf(library, sorting, known) to it }
         // Each write told apart by which ledger it is ([Kept]), never by its entries, which would walk every song's.
         snapshotFlow { Kept(if (settings.songFilter != LyricsFilter.ALL) ui.ledger else null) }.collectLatest { kept ->
             val ledger = kept.value
             val inputs = listOf(library, ledger, settings, known, today)
             if (sortedFor.value?.zip(inputs)?.all { (kept, now) -> kept === now } == true) return@collectLatest
-            // No sort reads the ledger (sortSongs takes none); one that did would keep it here, and only filters skip a sort.
-            val order = listOf(library, settings, known)
             val before = value
             val sameDay = sortedFor.value?.last() === today
-            val (all, next) = withContext(Dispatchers.Default) {
-                val all = inOrder.value?.takeIf { it.first == order }?.second ?: sortSongs(library.songs, settings.songSort, settings, settings.songReversed, known)
+            value = withContext(Dispatchers.Default) {
                 val songs = songsTab(library.songs, { ledger?.entries?.get(it.path)?.status }, settings, known, sorted = all)
-                if (songs == before?.first && sameDay) return@withContext all to before
+                if (songs == before?.first && sameDay) return@withContext before
                 val sections = sectionsOf(songs, settings, now, ZoneId.systemDefault(), known)
                 val heads = sections.filter { it.first != ListSection.None }.mapTo(HashSet()) { it.second }
-                all to Triple(songs, sections, listIndex(songs, headed = { it in heads }) { songIndexKey(it, settings.songSort, settings) })
+                Triple(songs, sections, listIndex(songs, headed = { it in heads }) { songIndexKey(it, settings.songSort, settings) })
             }
-            inOrder.value = order to all
-            value = next
             sortedFor.value = inputs
         }
     }
