@@ -2023,6 +2023,54 @@ class SongFilesTest {
     }
 
     @Test
+    fun `another version landing while a friend's song comes is asked about first, and Get it then saves theirs`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(62).nextBytes(300_000), backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        assertEquals(FileStage.WAITING, files.incoming.value.getValue(fileId).stage)
+        // Another version of the song lands meanwhile: nothing saved without a yes (c5, rule B).
+        receiver.phone.library += receiver.song(Random(63).nextBytes(290_000), at = "Music/Rips/Paper Lantern.mp3")
+
+        assertEquals(FileStep.FAILED, files.receive(fileId))
+        assertEquals(FileStage.OTHER_COPY, files.incoming.value.getValue(fileId).stage)
+        assertTrue(receiver.phone.saves.isEmpty())
+        assertTrue("the server keeps it for Get it", server.calls.none { it == "ack $fileId" })
+        files.download(fileId)
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        assertEquals(1, receiver.phone.saves.size)
+        assertEquals(FileStage.SAVED, files.incoming.value.getValue(fileId).stage)
+    }
+
+    @Test
+    fun `a Camp song kept on its own with another version here lands as its temporary copy, and Save asks first`() = runBlocking {
+        // c5, rule B (lead): the Camp keeps playing it, nothing goes into the kjb folder without a yes.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val (kept) = campFiles(server, scope, 64)
+            val receiver = Side("receiver", server, listOf(juniper))
+            receiver.phone.library += receiver.song(Random(65).nextBytes(290_000), at = "Music/Rips/Paper Lantern.mp3")
+            val files = receiver.files(scope, windowRecords = 8)
+            files.received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = kept)))
+            files.fetch(kept, CampFetch.KEEP)
+            withTimeout(5_000) {
+                while (files.incoming.value[kept.fileId]?.stage != FileStage.SAVED) kotlinx.coroutines.delay(10)
+            }
+            assertTrue("kept for the Camp only", files.incoming.value.getValue(kept.fileId).temporary)
+            assertTrue("nothing in the kjb folder", receiver.phone.saves.isEmpty())
+            assertNotNull("the Camp still plays it", files.playable(kept.hash))
+
+            assertEquals(KeepAnswer.OTHER_COPY, files.keep(kept.fileId))
+            assertEquals(KeepAnswer.SAVED, files.keep(kept.fileId, other = true))
+            assertEquals(1, receiver.phone.saves.size)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `two sends of one song at once make one file on the server, the second granted it`() = runBlocking {
         val server = FakeFiles { 1_000L }
         val sender = Side("sender", server, listOf(wren, juniper))
