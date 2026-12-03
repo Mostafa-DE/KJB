@@ -606,6 +606,18 @@ class BackupRestoreTest {
     }
 
     @Test
+    fun `a section that brings none of its songs back keeps its note, so the backups that hold them stay`() {
+        val stores = MemoryStores()
+        val songs = setOf(Section.QUEUES, Section.PLAYS, Section.LYRICS, Section.BOOKS)
+
+        // The card out, or the music not copied yet: none of the backup's songs is on this phone.
+        val result = restore(stores, library = emptyList(), chosen = songs + Section.SETTINGS)
+
+        assertEquals(songs + Section.SETTINGS, result.restored.toSet())
+        assertEquals(listOf(Section.SETTINGS), stores.restored)
+    }
+
+    @Test
     fun `a section a newer KJB wrote, or the backup lacks, is never restored`() {
         val stores = MemoryStores()
         val contents = contents().copy(plays = null, tooNew = listOf(Section.PLAYS), equalizer = null)

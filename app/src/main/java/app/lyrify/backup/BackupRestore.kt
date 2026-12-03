@@ -262,7 +262,9 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
             } else {
                 restored += section
                 counts[section] = count
-                stores.restored(section)
+                // Its note goes only when it brought something back (a row, or a song of it found here), or names no
+                // song: one restored with its songs missing (the card out) keeps it, so the backups that hold them stay.
+                if (count > 0 || paths(section).let { paths -> paths.isEmpty() || paths.any { it in found } }) stores.restored(section)
             }
         }
         val notFound = missing(chosen).size
