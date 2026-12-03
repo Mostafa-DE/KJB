@@ -265,10 +265,15 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
                 counts[section] = count
                 // Its note goes only when a song of it is found here (a tone's, the song it was cut from), or it names
                 // none: one restored with its songs missing (the card out) keeps it, so the backups that hold them stay.
-                // The plays' note is plays.db's, Huddle's history's too: it goes once that came back as well, or the
-                // backup holds no Huddle.
-                val songs = if (section == Section.TONES) contents.tones.orEmpty().map { it.songPath } else paths(section)
-                if ((songs.isEmpty() || songs.any { it in found }) && (section != Section.PLAYS || huddleBack || contents.huddle == null)) {
+                // A group or an album comes back only with every song of it here, so Duplicates and Covers keep theirs
+                // until each one did. The plays' note is plays.db's, Huddle's history's too: it goes once that came back
+                // as well, or the backup holds no Huddle.
+                val back = when (prepared) {
+                    is Prepared.Duplicates -> prepared.choices.let { it.notDuplicates.size + it.reviewed.size } == contents.duplicates?.let { it.notDuplicates.size + it.reviewed.size }
+                    is Prepared.Covers -> count == contents.covers?.albums?.size
+                    else -> (if (section == Section.TONES) contents.tones.orEmpty().map { it.songPath } else paths(section)).let { songs -> songs.isEmpty() || songs.any { it in found } }
+                }
+                if (back && (section != Section.PLAYS || huddleBack || contents.huddle == null)) {
                     stores.restored(section)
                 }
             }
