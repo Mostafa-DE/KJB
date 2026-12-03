@@ -888,16 +888,19 @@ class TimelineCheckTest {
 
     /**
      * What [name]'s screen shows as it taps: a member's, the last send run forward, or while its tap waits that tap's guess run on, never past its song's end as
-     * its last send gives it (18.21 item 6); the host's, the room as it would send it now (17.3, 18.20 item 7), or its own move held, which no send carries, at its
-     * place: its guess ("Skipping...", 18.5, 18.18 item 3). A start of its own stamped runs on as the room's does.
+     * its last send gives it (18.21 item 6), standing at its place once `k` says it is HELD, as a held move stands silent (13.1, 18.22 item 2); the host's, the room
+     * as it would send it now (17.3, 18.20 item 7), or its own move held, which no send carries, at its place: its guess ("Skipping...", 18.5, 18.18 item 3). A
+     * start of its own stamped runs on as the room's does.
      */
     private fun World.shows(name: String): Face? {
         if (name != host) {
             val phone = phones.getValue(name)
-            val tap = phone.waiting?.let { truths.getValue(Tapped(name, it)) } ?: return phone.face(now)
+            val waiting = phone.waiting ?: return phone.face(now)
+            val tap = truths.getValue(Tapped(name, waiting))
+            val held = phone.got?.k?.get(name)?.let { it.outcome == Outcome.HELD && it.t >= waiting } == true
             return tap.guess?.let { guess ->
                 val ms = phone.got?.let { sent -> (listOfNotNull(sent.c) + sent.ids).zip(listOfNotNull(sent.state.song) + sent.state.next.map { it.song }).firstOrNull { it.first == guess.start.entryId } }
-                Face(guess.start, (guess.positionMs + now - tap.at).coerceAtMost(ms?.second?.durationMs ?: Long.MAX_VALUE))
+                Face(guess.start, if (held) guess.positionMs else (guess.positionMs + now - tap.at).coerceAtMost(ms?.second?.durationMs ?: Long.MAX_VALUE))
             }
         }
         val room = room.at(now)
@@ -1128,6 +1131,19 @@ class TimelineCheckTest {
 
     @Test
     fun `taps and pauses onto a song still being read break no promise`() = exhaustive(Profile("cold", setOf(2L), setOf(ROOK, WREN), setOf(Kind.NEXT, Kind.PREVIOUS, Kind.SEEK, Kind.PAUSE, Kind.PLAY), setOf(Doing.SEND, Doing.HASH_READY, Doing.HASH_FAILS, Doing.PLAYING_FAILS, Doing.REMOVE_HELD, Doing.BOUNDARY)))
+
+    @Test
+    fun `a held move's face stands still for the host and a member alike, so their Previous past the end of the song before goes back alike (18_22 item 2, council r6 Opus F2)`() {
+        // Next onto cold Birch, held; past the end of Alder, Previous: the host's at once, the member's once its post comes and a send told it HELD.
+        val cold = Profile("cold", setOf(2L), setOf(ROOK, WREN), setOf(Kind.NEXT, Kind.PREVIOUS), setOf(Doing.SEND, Doing.BOUNDARY)).start()
+        val host = listOf(Event.Tap(ROOK, Kind.NEXT), Event.Host(Doing.BOUNDARY), Event.Tap(ROOK, Kind.PREVIOUS))
+        val member = listOf(
+            Event.Tap(WREN, Kind.NEXT), Event.Post(WREN), Event.Host(Doing.SEND), Event.Deliver(ROOK, WREN), Event.Host(Doing.BOUNDARY), Event.Tap(WREN, Kind.PREVIOUS), Event.Post(WREN),
+        )
+        val (byHost, byMember) = listOf(host, member).map { events -> events.fold(cold) { world, event -> world.step(event) }.let { it.timeline.rebased(it.now).named?.entryId } }
+        assertEquals(1L, byHost)
+        assertEquals(byHost, byMember)
+    }
 
     @Test
     fun `picks, removes and a playNow racing taps break no promise`() = exhaustive(Profile("picks", setOf(3L), setOf(WREN, KIT), setOf(Kind.PICK, Kind.REMOVE), setOf(Doing.SEND, Doing.PLAY_NOW, Doing.HASH_READY, Doing.NEAR_END, Doing.BOUNDARY)))
