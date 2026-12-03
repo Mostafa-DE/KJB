@@ -2,18 +2,25 @@ package app.lyrify.addon
 
 import android.content.Context
 import android.content.pm.PackageInstaller
+import android.os.storage.StorageManager
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import java.io.File
+import java.io.IOException
+import java.util.UUID
 
-/** Install sessions on the phone's installer (Robolectric's), as KJB leaves them behind or waits on them. */
+/** What an install asks of the phone (Robolectric's): its installer's sessions, as KJB leaves them or waits on them, and room. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class InstallReceiverTest {
-    private val installer: PackageInstaller = ApplicationProvider.getApplicationContext<Context>().packageManager.packageInstaller
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val installer: PackageInstaller = context.packageManager.packageInstaller
 
     private fun session(packageName: String): Int =
         installer.createSession(PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply { setAppPackageName(packageName) })
@@ -33,8 +40,32 @@ class InstallReceiverTest {
         }
     }
 
+    @Test
+    @Config(shadows = [InstallerRoom::class])
+    fun `room is the installer's own measure, reserve taken off, and a folder Android cannot measure leaves it to Android`() {
+        InstallerRoom.allocatable = 100L * 1024 * 1024
+
+        assertEquals(false, noRoomFor(context, context.cacheDir, 99L * 1024 * 1024))
+        assertEquals(true, noRoomFor(context, context.cacheDir, 101L * 1024 * 1024))
+        assertEquals(false, noRoomFor(context, File(context.cacheDir, "gone/kjb-update"), 101L * 1024 * 1024))
+    }
+
     private companion object {
         val ADDON = KjbAddons.AI.packageName
         val DOWNLOADS = KjbAddons.DOWNLOADS.packageName
+    }
+}
+
+/** Android's StorageManager with a made-up allocatable room: Robolectric's own cannot measure a path. */
+@Implements(StorageManager::class)
+class InstallerRoom {
+    @Implementation
+    fun getUuidForPath(path: File): UUID = if (path.exists()) StorageManager.UUID_DEFAULT else throw IOException("not mounted")
+
+    @Implementation
+    fun getAllocatableBytes(@Suppress("UNUSED_PARAMETER") uuid: UUID): Long = allocatable
+
+    companion object {
+        var allocatable = 0L
     }
 }

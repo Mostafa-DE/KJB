@@ -10,7 +10,7 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.StatFs
+import android.os.storage.StorageManager
 import android.provider.Settings
 import android.util.Log
 import app.lyrify.LOG_TAG
@@ -302,6 +302,15 @@ fun verifiedAddon(file: File, addon: KjbAddon, archive: (File) -> ApkSigning?): 
     return apk.packageName == addon.packageName && signedByPin(addon, apk.signers)
 }
 
+/**
+ * [bytes] do not fit on [folder]'s volume by the measure Android's installer uses for a session (getAllocatableBytes:
+ * free space less the phone's low-storage reserve, plus cache it may clear). False when Android cannot tell: it decides.
+ */
+internal fun noRoomFor(context: Context, folder: File, bytes: Long): Boolean = runCatching {
+    val storage = context.getSystemService(StorageManager::class.java)
+    storage.getAllocatableBytes(storage.getUuidForPath(folder)) < bytes
+}.getOrDefault(false)
+
 private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
 private const val HASH_BUFFER_BYTES = 1024 * 1024
@@ -504,8 +513,7 @@ internal class AndroidInstallPort(private val context: Context, private val addo
     override suspend fun install(): InstallOutcome = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
         InstallReceiver.abandonLeftBehind(installer, addon.packageName)
-        // The session copies the file: with no room for it, Android's own storage failure, before a session is made.
-        if (StatFs(folder.path).availableBytes < apk.length()) return@withContext InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE_STORAGE)
+        if (noRoomFor(context, folder, apk.length())) return@withContext InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE_STORAGE)
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(addon.packageName)
             setSize(apk.length())
@@ -517,7 +525,7 @@ internal class AndroidInstallPort(private val context: Context, private val addo
             installer.createSession(params)
         } catch (e: IOException) {
             Log.w(LOG_TAG, "${addon.label}: no install session (${e.javaClass.simpleName})")
-            return@withContext InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE)
+            return@withContext InstallOutcome.Failed(if (noRoomFor(context, folder, apk.length())) PackageInstaller.STATUS_FAILURE_STORAGE else PackageInstaller.STATUS_FAILURE)
         }
         val outcome = InstallReceiver.expect(session, InstallTarget.Addon(addon))
         try {
