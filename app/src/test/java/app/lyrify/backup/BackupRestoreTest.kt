@@ -617,6 +617,22 @@ class BackupRestoreTest {
     }
 
     @Test
+    fun `a backup saved without a section restores what it has and leaves that store, and its note, on the phone as they are`() {
+        // An automatic backup made while the playlists and the equalizer were left out (not read, or started over).
+        val zip = BackupFixtures.zip(BackupFixtures.snapshot.copy(playlists = null, equalizer = null))
+        val contents = (BackupBundle.read(zip.inputStream()) as BackupRead.Read).contents
+        val stores = MemoryStores(playlists = BackupFixtures.playlists, equalizer = BackupFixtures.equalizer)
+
+        val result = runBlocking { plan(contents = contents).apply(all, stores, newId) }
+
+        assertEquals(contents.sections, result.restored)
+        assertEquals(emptyList<Section>(), result.failed)
+        assertEquals(BackupFixtures.playlists, stores.playlists)
+        assertEquals(BackupFixtures.equalizer, stores.equalizer)
+        assertEquals(contents.sections, stores.restored)
+    }
+
+    @Test
     fun `a backup is read from every store, a store that cannot be read left out`() = runBlocking {
         val stores = MemoryStores(
             BackupFixtures.playlists, BackupFixtures.queues, FakePlayLog(BackupFixtures.plays), BackupFixtures.songState, BackupFixtures.equalizer, BackupFixtures.ledger, BackupFixtures.settings,
