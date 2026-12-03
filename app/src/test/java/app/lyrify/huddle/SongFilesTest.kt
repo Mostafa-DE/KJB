@@ -2,6 +2,7 @@ package app.lyrify.huddle
 
 import android.content.ContextWrapper
 import app.lyrify.data.LyricsStatus
+import app.lyrify.downloads.DownloadFolders
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibrarySource
@@ -1824,6 +1825,38 @@ class SongFilesTest {
     }
 
     @Test
+    fun `KJB stopped as a song is moved into the kjb folder leaves neither a second copy nor an empty one`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val receiver = Side("receiver", server, listOf(juniper))
+        val saved = File(receiver.root, "saved")
+        val files = receiver.files(backgroundScope)
+
+        // Stopped with the song moved there, before the book was written once more: the next start keeps that copy.
+        val (moved, movedCard) = sent(server, Random(50).nextBytes(250_000), backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, movedCard))
+        receiver.phone.afterMove = { throw IllegalStateException("stopped") }
+        assertTrue(runCatching { files.receive(moved) }.isFailure)
+        receiver.phone.afterMove = {}
+        val again = receiver.files(backgroundScope)
+        assertEquals(FileStep.DONE, again.receive(moved))
+        assertEquals("one copy", 1, saved.listFiles().orEmpty().size)
+        assertEquals(saved.listFiles()!!.single().path, again.incoming.value.getValue(moved).saved)
+
+        // Stopped with its name taken, the song not there yet: that name is the song's, no empty file stays.
+        saved.deleteRecursively()
+        val (named, namedCard) = sent(server, Random(51).nextBytes(250_000), backgroundScope)
+        again.received(juniper, Message.Share("m2", 3_000, namedCard))
+        receiver.phone.beforeMove = { throw IllegalStateException("stopped") }
+        assertTrue(runCatching { again.receive(named) }.isFailure)
+        receiver.phone.beforeMove = {}
+        val third = receiver.files(backgroundScope)
+        assertEquals(FileStep.DONE, third.receive(named))
+        val left = saved.listFiles().orEmpty()
+        assertEquals("one copy, none empty", listOf(250_000L), left.map { it.length() })
+        assertEquals(left.single().path, third.incoming.value.getValue(named).saved)
+    }
+
+    @Test
     fun `two sends of one song at once make one file on the server, the second granted it`() = runBlocking {
         val server = FakeFiles { 1_000L }
         val sender = Side("sender", server, listOf(wren, juniper))
@@ -2040,6 +2073,10 @@ class SongFilesTest {
         /** Heard as each song is saved, its path written down: a full disk, or KJB stopped there (u6). */
         var afterSave: () -> Unit = {}
 
+        /** Heard in each save with its name taken, the song not moved there yet, then with it moved: KJB stopped there (c5). */
+        var beforeMove: () -> Unit = {}
+        var afterMove: () -> Unit = {}
+
         /** Heard as each song goes to the pipeline: what the book says of it then. */
         var onLyrics: () -> Unit = {}
 
@@ -2050,10 +2087,16 @@ class SongFilesTest {
 
         override suspend fun hash(path: String, size: Long): String? = if (hashFails) null else if (wrongHash) "test:other" else File(path).takeIf { it.length() == size }?.readBytes()?.let(::hashOf)
 
-        override suspend fun save(part: File, song: CardSong, ext: String, moved: suspend (String) -> Boolean): String? {
+        override suspend fun save(part: File, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? {
             if (saveFails) return null
-            val to = File(savedIn!!.apply { mkdirs() }, "${song.artist} - ${song.title}.$ext")
+            val folder = savedIn!!.apply { mkdirs() }
+            // As PhoneFiles does: a path written down holding no song taken again, else the first free name, taken by creating it.
+            val to = at?.let(::File)?.takeIf { it.parentFile == folder && it.length() == 0L } ?: DownloadFolders.free(folder, "${song.artist} - ${song.title}.$ext")
+            if (!chosen(to.path)) return null
+            to.createNewFile()
+            beforeMove()
             part.copyTo(to, overwrite = true)
+            afterMove()
             if (!moved(to.path)) return null.also { to.delete() }
             saves += to.path
             afterSave()

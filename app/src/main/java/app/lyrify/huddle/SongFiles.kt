@@ -213,9 +213,11 @@ interface FilePhone {
 
     /**
      * [part] copied into the kjb folder ([SongFiles.kjbFolder]) as "<Artist> - <Title>.<ext>": its path; null when not saved.
+     * [chosen] hears that path before anything goes there (c5): false, not written down, saves nothing. [at], a path
+     * written down so by a run stopped part way, is taken again while it holds no song: never a second copy, nor an empty one.
      * [moved] hears that path as soon as the copy is there, before the scan (u6): false, not written down, takes it back.
      */
-    suspend fun save(part: File, song: CardSong, ext: String, moved: suspend (String) -> Boolean): String?
+    suspend fun save(part: File, song: CardSong, ext: String, at: String? = null, chosen: suspend (String) -> Boolean = { true }, moved: suspend (String) -> Boolean = { true }): String?
 
     /** Whether a song of [size] bytes fits on the disk, with room to spare. */
     fun room(size: Long): Boolean
@@ -1163,7 +1165,8 @@ class SongFiles(
             val now = book().incoming.firstOrNull { it.fileId == entry.fileId } ?: return FileStep.FAILED.also { arrivals.remove(entry.fileId)?.delete() }
             // Saved by a run stopped before the book said so (its path written down as it landed, u6): that copy, never a second.
             val kept = now.saved?.takeIf { !now.temporary && phone.hash(it, now.file.size) == now.file.hash }
-            val had = if (now.temporary || kept != null) null else alreadyHere(now.song, now.file)?.path
+            // One stopped part way goes on at the name it took (c5), never at a second one.
+            val had = if (now.temporary || now.saved != null) null else alreadyHere(now.song, now.file)?.path
             val saved = if (now.temporary) {
                 withContext(Dispatchers.IO) {
                     try {
@@ -1183,7 +1186,7 @@ class SongFiles(
                 // The same audio landed meanwhile (a friend's copy of it saved first, u6): nothing saved, as [received] does.
                 // A friend's lyrics before the book says the song is here: the Camp then plays it, and the queue's lookup
                 // must not write LRCLIB's first (Grok review).
-                had ?: (kept ?: phone.save(part, entry.song, entry.file.ext) { path -> change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(saved = path) else it }) } != null })
+                had ?: (kept ?: phone.save(part, entry.song, entry.file.ext, at = now.saved, chosen = { path -> change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(saved = path) else it }) } != null }))
                     ?.also { if (now.lyrics != null) phone.lyrics(it, now.song, now.lyrics) }
             } ?: return FileStep.RETRY
             // The token stays till its ack went: the next run sends it again.
@@ -1774,20 +1777,24 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
         hasher.full(AudioFile(id = 0, path = path, displayName = File(path).name, title = "", durationMs = 0, size = size))
     }
 
-    override suspend fun save(part: File, song: CardSong, ext: String, moved: suspend (String) -> Boolean): String? = withContext(Dispatchers.IO) {
+    override suspend fun save(part: File, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? = withContext(Dispatchers.IO) {
         if (!Environment.isExternalStorageManager()) return@withContext null
         // A build that changes only its test folder keeps the same folders inside it, as Downloads does.
         val root = Environment.getExternalStorageDirectory().path.let { if (Lyrify.writes.testFolderOnly) "$it/${SharedWrites.TEST_FOLDER}" else it }
         val folder = SongFiles.kjbFolder(File(root))
         val name = listOfNotNull(song.artist, song.title.takeIf(String::isNotBlank)).joinToString(" - ").ifEmpty { context.getString(R.string.huddle_file_name) }
-        val target = DownloadFolders.free(folder, DownloadFolders.safeName("$name.$ext", ext))
+        // Written down by a run stopped before its song was there (c5): only ever the empty name it took, or none.
+        val again = at?.let(::File)?.takeIf { it.parentFile == folder && it.length() == 0L }
+        val target = again ?: DownloadFolders.free(folder, DownloadFolders.safeName("$name.$ext", ext))
         val hidden = File(folder, ".${target.name}.part")
         if (!Lyrify.writes.allows(SharedWrite.RECEIVED_SAVE, target.path) || !Lyrify.writes.allows(SharedWrite.RECEIVED_SAVE, hidden.path)) return@withContext null
+        // Written down before the name is taken: a run stopped from here on finds it ([at]).
+        if (!chosen(target.path)) return@withContext null
         try {
             folder.mkdirs()
             Files.copy(part.toPath(), hidden.toPath(), StandardCopyOption.REPLACE_EXISTING)
             // The name is taken by creating it, so nothing is ever replaced.
-            Files.createFile(target.toPath())
+            if (again == null || !target.exists()) Files.createFile(target.toPath())
             try {
                 Files.move(hidden.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             } catch (e: IOException) {
