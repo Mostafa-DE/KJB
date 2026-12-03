@@ -434,6 +434,28 @@ class BackupRestoreTest {
         assertEquals(BackupFixtures.plays.size, stores.log.plays.size)
     }
 
+    @Test
+    fun `a second restore once more songs are found adds them to what the first one made, never a second copy`() {
+        // The phone's own Road trip, so the backup's comes back as Road trip (restored); a saved queue of two songs.
+        val stores = MemoryStores(PlaylistsState(listOf(Playlist("mine", "Road trip", listOf(water.ref), createdAt = T0 - 1))))
+        val ferry = Queue("q2", QueueSource(SourceKind.ARTIST, "artist:Mira Solen", "Mira Solen"), listOf(QueueItem(3, water.ref, 0), QueueItem(6, bell.ref, 1)), name = "Ferry songs", updatedAt = T0 + 1)
+        val queues = BackupFixtures.queues.copy(queues = BackupFixtures.queues.queues.map { if (it.id == "q2") ferry else it }, nextUid = 7)
+        val backup = contents(BackupFixtures.zip(BackupFixtures.snapshot.copy(queues = queues)))
+        val chosen = setOf(Section.PLAYLISTS, Section.QUEUES)
+        // Tide Bell not found yet: the new phone was still reading its songs.
+        runBlocking { RestorePlan(backup, BackupFixtures.library - bell).apply(chosen, stores, newId) }
+        assertEquals(listOf(lantern.ref, lantern.ref), stores.playlists.playlists.single { it.name == "Road trip (restored)" }.songs)
+
+        runBlocking { RestorePlan(backup, BackupFixtures.library).apply(chosen, stores, newId) }
+
+        assertEquals(listOf("Road trip", "Road trip (restored)", "Night drive"), stores.playlists.playlists.map { it.name })
+        assertEquals(listOf(lantern.ref, bell.ref, lantern.ref), stores.playlists.playlists[1].songs)
+        assertEquals(1, stores.playlists.favouriteCollections.count { it.kind == CollectionKind.PLAYLIST })
+        assertEquals(listOf(listOf(water.path, bell.path)), stores.queues.saved.mapNotNull(stores.queues::queue).map { queue -> queue.items.map { it.song.path } })
+        val uids = stores.queues.queues.flatMap { queue -> queue.items.map { it.uid } }
+        assertEquals(uids.size, uids.distinct().size)
+    }
+
     // A new phone
 
     @Test

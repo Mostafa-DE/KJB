@@ -582,10 +582,11 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         const val RESTORED: String = " (restored)"
 
         /**
-         * [now] with the backup's playlists and Favourites added. A playlist already there (every song of the backup's in
-         * it, under its name or its restored name) is not added again: it takes the backup's order, the songs only the
-         * phone has after them in theirs ([backupFirst]). One whose name is taken gets [RESTORED] (then " (2)"...). A
-         * playlist keeps its id unless the phone uses it, so a favourite playlist stays one. Favourite songs take the
+         * [now] with the backup's playlists and Favourites added. A playlist already there (the one of its id, which a
+         * restore keeps, so the copy an earlier restore made of fewer songs found; else every song of the backup's in it,
+         * under its name or its restored name) is not added again: it takes the backup's songs in their order, the songs
+         * only the phone has after them in theirs ([backupFirst]). One whose name is taken gets [RESTORED] (then " (2)"...).
+         * A playlist keeps its id unless the phone uses it, so a favourite playlist stays one. Favourite songs take the
          * backup's order the same way, those not there yet with them, each with the earlier of its dates (a favourite
          * since then); collections not there yet go after the phone's own; a favourite playlist follows its playlist's id.
          */
@@ -593,7 +594,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
             var state = now
             val ids = mutableMapOf<String, String>()
             restored.playlists.forEach { playlist ->
-                val there = state.playlists.firstOrNull { sameName(it.name, playlist.name) && holds(it.songs, playlist.songs) }
+                val there = state.playlists.firstOrNull { it.id == playlist.id } ?: state.playlists.firstOrNull { sameName(it.name, playlist.name) && holds(it.songs, playlist.songs) }
                 if (there != null) {
                     ids[playlist.id] = there.id
                     state = state.put(there.copy(songs = backupFirst(there.songs, playlist.songs)))
@@ -649,16 +650,30 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
          * [now] with the backup's queues ([restored], matched to this phone). On a phone with no queue at all it is the
          * backup's book as it was: the one playing playing again, at its song and second, Recent and Saved in their
          * order, the same ids. Else they are added after the phone's own with new ids and uids from its counters: a
-         * saved queue is never lost (added unless the phone saves one with the same songs in the same order); the one
-         * playing plays again when the phone plays none, else it goes first among the recent ones; a recent queue is
-         * added while Recent has room for it and its songs ([recentKept]), unless a queue there or one restored has its
-         * songs. A pinned saved queue added stays pinned, after the phone's own pins.
+         * saved queue is never lost (added unless the phone saves one with the same songs in the same order); one the
+         * phone saves under its name with some of its songs, in its order (an earlier restore's, of the songs found
+         * then), takes its songs instead, unless it is playing; the one playing plays again when the phone plays none,
+         * else it goes first among the recent ones; a recent queue is added while Recent has room for it and its songs
+         * ([recentKept]), unless a queue there or one restored has its songs. A pinned saved queue added stays pinned,
+         * after the phone's own pins.
          */
         internal fun mergeQueues(now: QueueBook, restored: QueueBook): QueueBook {
             if (now.queues.isEmpty()) return restored.copy(jumps = now.jumps, nextId = maxOf(restored.nextId, now.nextId), nextUid = maxOf(restored.nextUid, now.nextUid))
             fun songs(queue: Queue) = queue.items.map { it.song.path }
-            val savedHere = now.saved.mapNotNull(now::queue).map(::songs).toMutableSet()
-            val toSaved = restored.saved.mapNotNull(restored::queue).filter { savedHere.add(songs(it)) }
+            val savedNow = now.saved.mapNotNull(now::queue)
+            val savedHere = savedNow.map(::songs).toMutableSet()
+            // The phone's saved queues an earlier restore made with fewer of their songs, by id, with the backup's.
+            val grown = LinkedHashMap<String, Queue>()
+            val toSaved = restored.saved.mapNotNull(restored::queue).filter { queue ->
+                if (!savedHere.add(songs(queue))) return@filter false
+                val earlier = savedNow.firstOrNull { saved ->
+                    // Its songs all in the backup's queue, in their order.
+                    val rest = songs(queue).iterator()
+                    saved.name == queue.name && saved.id != now.currentId && saved.id !in grown && songs(saved).all { song -> rest.asSequence().any { it == song } }
+                }
+                earlier?.let { grown[it.id] = queue }
+                earlier == null
+            }
             val seen = (now.queues + toSaved).map(::songs).toMutableSet()
             val current = restored.current
             val playing = current?.takeIf { now.currentId == null }?.let { queue ->
@@ -668,15 +683,17 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
             val recentHere = now.recent.mapNotNull(now::queue)
             val toRecent = recentKept(recentHere + recent.filter { seen.add(songs(it)) }) { it.items.size }.drop(recentHere.size)
             val adding = (listOfNotNull(playing?.takeIf { it.id !in restored.saved }) + toRecent + toSaved)
-            if (adding.isEmpty()) return now
+            if (adding.isEmpty() && grown.isEmpty()) return now
             var nextId = now.nextId
             var nextUid = now.nextUid
-            val made = adding.associate { queue ->
+            fun renumbered(queue: Queue, id: String): Queue {
                 val uids = queue.items.associate { it.uid to nextUid++ }
-                queue.id to queue.copy(id = "q${nextId++}", items = queue.items.map { it.copy(uid = uids.getValue(it.uid)) }, unshuffled = queue.unshuffled?.mapNotNull(uids::get))
+                return queue.copy(id = id, items = queue.items.map { it.copy(uid = uids.getValue(it.uid)) }, unshuffled = queue.unshuffled?.mapNotNull(uids::get))
             }
+            val made = adding.associate { queue -> queue.id to renumbered(queue, "q${nextId++}") }
+            val regrown = grown.mapValues { (id, queue) -> renumbered(queue, id) }
             return now.copy(
-                queues = now.queues + made.values,
+                queues = now.queues.map { regrown[it.id] ?: it } + made.values,
                 currentId = playing?.let { made.getValue(it.id).id } ?: now.currentId,
                 recent = now.recent + toRecent.map { made.getValue(it.id).id },
                 saved = now.saved + toSaved.map { made.getValue(it.id).id },
