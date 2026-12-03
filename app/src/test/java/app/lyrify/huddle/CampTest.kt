@@ -5313,6 +5313,121 @@ class CampTest {
         assertEquals(2, net.signals(CampSignalType.CONTROL, to = "wren").size)
     }
 
+    // A member reads a Timeline host's answers (4.4, tl2a, design-v11 17.3, 18.3, 18.10, 18.22 item 2)
+
+    /** Kit's last state from Wren as a Timeline host sends it, past Wren's own heartbeats: entry ids, a start number, a rev, and Kit's last answer [k]. */
+    private fun Net.timelined(n: Int, k: Timeline.Answer? = null): Message.CampState {
+        val last = states("kit").last()
+        return last.copy(id = "tl-$n", seq = last.seq + 100L * n, rev = n.toLong(), c = 1, cn = 1, k = k, next = last.next.mapIndexed { i, song -> song.copy(id = i + 2L) })
+    }
+
+    @Test
+    fun `a member's Next a Timeline host holds stands at the song's start past every wait, and the state takes over once it applies (tl2a)`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        net["wren"].link.online = false
+        kit.camp.received(friendOf("wren"), net.timelined(1))
+        kit.camp.control(CampAction.NEXT)
+        runCurrent()
+        assertEquals("h-bell", kit.view.state!!.hash)
+        advanceTimeBy(1_500)
+        kit.camp.received(friendOf("wren"), net.timelined(2, Timeline.Answer(Long.MAX_VALUE, Timeline.Outcome.HELD)))
+        advanceTimeBy(Camp.HASH_STUCK_MS)
+        runCurrent()
+        val place = campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!
+        assertEquals("the guess holds", "h-bell", place.hash)
+        assertEquals("standing at its start, as a held move stands silent", 0L, place.positionMs)
+        val applied = net.timelined(3, Timeline.Answer(Long.MAX_VALUE, Timeline.Outcome.APPLIED)).copy(song = bell, hash = "h-bell", positionMs = 0, c = 2, cn = 2)
+        kit.camp.received(friendOf("wren"), applied)
+        assertEquals(applied, kit.view.state)
+        assertNull(kit.view.real)
+    }
+
+    @Test
+    fun `a member's Next a Timeline host answers with a no-op or a drop snaps back at once (tl2a)`() = runTest {
+        for (outcome in listOf(Timeline.Outcome.NOT_ALLOWED, Timeline.Outcome.GONE, Timeline.Outcome.CHAIN)) {
+            val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+            val kit = net["kit"]
+            net["wren"].link.online = false
+            kit.camp.received(friendOf("wren"), net.timelined(1))
+            kit.camp.control(CampAction.NEXT)
+            runCurrent()
+            val answer = net.timelined(2, Timeline.Answer(Long.MAX_VALUE, outcome))
+            kit.camp.received(friendOf("wren"), answer)
+            assertEquals("$outcome", answer, kit.view.state)
+            assertNull(kit.view.real)
+        }
+    }
+
+    @Test
+    fun `with no answer yet from a Timeline host a member's guess runs on through its states, and goes only after the longest hold (tl2a)`() = runTest {
+        // 17.3: no state sent GUESS_ANSWER_MS later drops it any more; a missing outcome is given up after HASH_STUCK_MS + GUESS_MS.
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        net["wren"].link.online = false
+        kit.camp.received(friendOf("wren"), net.timelined(1))
+        kit.camp.control(CampAction.NEXT)
+        runCurrent()
+        advanceTimeBy(1_500)
+        // An answer to an earlier tap of Kit's, none to this one.
+        val later = net.timelined(2, Timeline.Answer(1, Timeline.Outcome.APPLIED))
+        kit.camp.received(friendOf("wren"), later)
+        advanceTimeBy(Camp.HASH_STUCK_MS + Camp.GUESS_MS - 1_600)
+        runCurrent()
+        val place = campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!
+        assertEquals("h-bell", place.hash)
+        assertTrue("running on: ${place.positionMs}", place.positionMs > Camp.HASH_STUCK_MS)
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals("given up", later, kit.view.state)
+    }
+
+    @Test
+    fun `a new host's first state ends a member's guess at once, never after a wait (18_3, tl2a)`() = runTest {
+        val net = camped(members = listOf("kit", "auk"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        net["wren"].link.online = false
+        val last = net.states("kit").last()
+        kit.camp.control(CampAction.NEXT)
+        runCurrent()
+        assertEquals("h-bell", kit.view.state!!.hash)
+        // Auk's first state as the new host, its place from before the Next: no answer to it can come from Auk.
+        val handed = last.copy(id = "auk-1", seq = last.seq + 10)
+        kit.camp.received(friendOf("auk"), handed)
+        assertEquals(handed, kit.view.state)
+        assertNull(kit.view.real)
+    }
+
+    @Test
+    fun `an ended state drops a member's guess, and nothing rolls back after it (tl2a)`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        net["wren"].link.online = false
+        kit.camp.received(friendOf("wren"), net.timelined(1))
+        kit.camp.control(CampAction.NEXT)
+        runCurrent()
+        val ended = net.timelined(2, Timeline.Answer(Long.MAX_VALUE, Timeline.Outcome.HELD)).copy(ended = true)
+        kit.camp.received(friendOf("wren"), ended)
+        advanceTimeBy(Camp.HASH_STUCK_MS + Camp.GUESS_MS)
+        runCurrent()
+        assertEquals(CampPhase.ENDED, kit.view.phase)
+        assertEquals(ended, kit.view.state)
+        assertNull(kit.view.real)
+    }
+
+    @Test
+    fun `a state run forward names the entry and the start it walked into, one start a walk (17_1, tl2a)`() {
+        val state = Message.CampState(
+            "m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", seq = 3, serverMs = 0, positionMs = 0, playing = true, song = lantern, hash = "h-lantern",
+            next = listOf(CampSong(bell, "h-bell", id = 8), CampSong(ferry, "h-ferry", id = 9)), c = 7, cn = 4,
+        )
+        val walked = state.rebased(lantern.durationMs + bell.durationMs + 1_000)
+        assertEquals(listOf(9L, 6L), listOf(walked.c, walked.cn))
+        assertEquals(listOf(7L, 4L), state.rebased(1_000).let { listOf(it.c, it.cn) })
+        // A founding host's state has none, run forward or not.
+        assertEquals(listOf(null, null), state.copy(c = null, cn = null, next = state.next.map { it.copy(id = null) }).rebased(lantern.durationMs + 1_000).let { listOf(it.c, it.cn) })
+    }
+
     // Who is in the Camp (cm1)
 
     /** [name] as the host's last state lists them. */

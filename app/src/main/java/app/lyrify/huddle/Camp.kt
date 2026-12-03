@@ -58,14 +58,16 @@ fun campPlace(state: Message.CampState, serverNow: Long): CampPlace? {
 /**
  * This state moved on to [serverNow]: the song playing then at its place ([campPlace]), who added it as its next song told
  * ([CampSong.by]), with the songs after it; no song past the last. A start still ahead (ss1) stays as it is, its time too.
+ * A Timeline host's entry and start number go on with it, one start a natural walk (17.1).
  */
 fun Message.CampState.rebased(serverNow: Long): Message.CampState {
     if (startMs?.let { serverNow < it } == true) return this
-    val place = campPlace(this, serverNow) ?: return copy(serverMs = serverNow, startMs = null, positionMs = 0, song = null, hash = null, fileId = null, next = emptyList())
+    val place = campPlace(this, serverNow) ?: return copy(serverMs = serverNow, startMs = null, positionMs = 0, song = null, hash = null, fileId = null, next = emptyList(), c = null, cn = null)
     val told = next.getOrNull(place.index - 1)
     return copy(
         serverMs = serverNow, startMs = null, positionMs = place.positionMs, song = place.song, hash = place.hash, fileId = fileId.takeIf { place.index == 0 },
         by = if (told == null) by else told.by, favourite = told?.favourite ?: favourite, next = next.drop(place.index),
+        c = if (told == null) c else told.id, cn = cn?.plus(place.index),
     )
 }
 
@@ -969,9 +971,9 @@ fun campAddsMany(view: CampView, huddle: HuddleState): Boolean =
  */
 fun campJoins(invite: CampInvite, huddle: HuddleState): Boolean = huddle.friends.any { it.id == invite.hostId && it.level >= Messages.CAMP_LEVEL }
 
-/** This state with the song [at] of its next songs playing from its start, the ones before it passed over; null without one. */
+/** This state with the song [at] of its next songs playing from its start, the ones before it passed over; null without one. A start of no number (18.5). */
 private fun Message.CampState.playingNext(at: Int): Message.CampState? =
-    next.getOrNull(at)?.let { copy(song = it.song, hash = it.hash, by = it.by, favourite = it.favourite, fileId = null, positionMs = 0, next = next.drop(at + 1)) }
+    next.getOrNull(at)?.let { copy(song = it.song, hash = it.hash, by = it.by, favourite = it.favourite, fileId = null, positionMs = 0, next = next.drop(at + 1), c = it.id, cn = null) }
 
 /**
  * Where the one of these songs of [hash] with [nth] more of it after it is among them (0 the last; counted from the end, as
@@ -1259,6 +1261,15 @@ class Camp(
         set(value) = _view.update { it.copy(real = value) }
     private var guessedAt = 0L
     private var guessing: Job? = null
+
+    /**
+     * This phone's taps (18.2): the last one's counter, one counter for every Camp, at least the server's clock so a KJB
+     * started again goes on above its taps before; the one a Timeline host has not answered yet ([waitingT], till its `k`
+     * says other than HELD, a new host's first state, or [HASH_STUCK_MS] and [GUESS_MS]) and its tap before ([waitingA]).
+     */
+    private var tapped = 0L
+    private var waitingT: Long? = null
+    private var waitingA: Long? = null
 
     /** When (ms) this phone last played a song of the Camp queue now ([pick]). */
     private var pickedAt = Long.MIN_VALUE / 2
@@ -1841,11 +1852,20 @@ class Camp(
      */
     private suspend fun ask(v: CampView, change: (Message.CampState) -> Message.CampState?, make: (id: String, at: Long) -> Message): Boolean {
         val host = v.hostId ?: return false
+        val before = lock.withLock {
+            tapped = maxOf(tapped + 1, serverNow() ?: 0)
+            waitingA = waitingT
+            waitingT = tapped
+            waitingA
+        }
         val guessed = guess(change)
         val answer = link.post(host, make = make)
         val sent = answer == PostAnswer.POSTED || answer == PostAnswer.WAKE_GONE
-        // Not sent, the guess goes now; sent, its answer takes the host's own time from now, not from the tap (cs1 item 6).
-        if (guessed != null) lock.withLock { if (guessedAt == guessed && real != null) if (sent) awaitAnswer() else rollBack() }
+        lock.withLock {
+            // Not sent, nothing waits on it; the guess goes now. Sent, its answer takes the host's own time from now, not from the tap (cs1 item 6).
+            if (!sent && waitingT == tapped) waitingT = before
+            if (guessed != null && guessedAt == guessed && real != null) if (sent) awaitAnswer() else rollBack()
+        }
         return sent
     }
 
@@ -1861,7 +1881,8 @@ class Camp(
         if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return@withLock null
         val shown = v.state ?: return@withLock null
         val serverNow = serverNow() ?: return@withLock null
-        val now = shown.rebased(serverNow).takeIf { it.song != null } ?: return@withLock null
+        // A guess standing ([shown]) goes on from where it stands.
+        val now = (if (shown.startMs == STANDS) shown.copy(serverMs = serverNow, startMs = null) else shown.rebased(serverNow)).takeIf { it.song != null } ?: return@withLock null
         val guess = change(now)
         if (guess == null) {
             rollBack()
@@ -1877,13 +1898,21 @@ class Camp(
         serverNow
     }
 
-    /** The guess showing rolls back after [GUESS_MS] unless the host's answer comes first ([shown]). Under [lock]. */
+    /**
+     * The guess showing rolls back after [GUESS_MS] unless the host's answer comes first ([shown]); a Timeline host's, after
+     * [HASH_STUCK_MS] more, as its tap may wait that long held (17.3), and then the tap is given up. Under [lock].
+     */
     private fun awaitAnswer() {
         guessing?.cancel()
         guessing = scope.launch {
-            delay(GUESS_MS)
+            delay(if (real?.rev != null) HASH_STUCK_MS + GUESS_MS else GUESS_MS)
             // Only the wait for the guess showing: one a newer guess cancelled as it left its delay rolls nothing back.
-            lock.withLock { if (guessing == coroutineContext[Job]) rollBack() }
+            lock.withLock {
+                if (guessing == coroutineContext[Job]) {
+                    rollBack()
+                    waitingT = null
+                }
+            }
         }
     }
 
@@ -1898,9 +1927,21 @@ class Camp(
     /**
      * What a member shows for the host's [state] while a guess shows: the state, once it has the guess (same song, playing
      * or not, within [GUESS_NEAR_MS]) or the host sent it [GUESS_ANSWER_MS] after the guess (its answer, whatever it says);
-     * else, an older state still on its way, the guess, with that state's seq. Under [lock].
+     * else, an older state still on its way, the guess, with that state's seq. A Timeline host's by its answer ([waitingT]). Under [lock].
      */
     private fun shown(state: Message.CampState, guess: Message.CampState): Message.CampState {
+        // A Timeline host's state answers by `k` (17.3, 18.22 item 2): the guess shows while its tap waits, standing once
+        // held, and goes once answered.
+        if (state.rev != null) {
+            val tap = waitingT
+            if (tap == null) {
+                rollBack()
+                return state
+            }
+            real = state
+            val held = state.k?.let { it.outcome == Timeline.Outcome.HELD && it.t >= (waitingA ?: tap) } == true
+            return guess.copy(seq = state.seq, control = state.control, membersAdd = state.membersAdd, autoSend = state.autoSend, membersKeep = state.membersKeep, members = state.members, join = state.join, reactions = state.reactions, startMs = if (held) STANDS else guess.startMs)
+        }
         val serverNow = serverNow() ?: state.serverMs
         val (said, guessed) = campPlace(state, serverNow) to campPlace(guess, serverNow)
         val was = real?.let { campPlace(it, serverNow) }
@@ -2082,6 +2123,7 @@ class Camp(
                 log("camp: its host plays on, listening")
             }
             if (state.ended) {
+                waitingT = null
                 stop()
                 files.ended()
                 _view.update { it.copy(phase = CampPhase.ENDED, state = state.copy(reactions = emptyList()), waiting = false, invites = it.invites.filterNot { invite -> invite.campId == state.campId }) }
@@ -2116,6 +2158,12 @@ class Camp(
             if ((real ?: v.state)?.playing == false && state.playing) resample()
             // Back from hosting while away (its own Pause, its own music): stepped out, its Play or Rejoin brings it in (Grok review).
             val phase = if (back && v.away != null) CampPhase.STEPPED_OUT else if (back || v.phase == CampPhase.JOINING && clock.settled) CampPhase.LISTENING else v.phase
+            // A new host's first state ends every tap still waiting (18.3): no answer to it can come; a Timeline host's `k` answers one.
+            if (v.hostId != friend.id) {
+                waitingT = null
+                rollBack()
+            }
+            if (state.rev != null && state.k?.let { it.t >= (waitingT ?: Long.MAX_VALUE) && it.outcome != Timeline.Outcome.HELD } == true) waitingT = null
             // Kept without its reactions: they float once, and a member who comes to host never sends them on.
             val bare = state.copy(reactions = emptyList())
             val shown = if (real != null && v.state != null) shown(bare, v.state) else bare
@@ -2640,6 +2688,7 @@ class Camp(
         var told: CardSong? = null
         val (oldHost, opening, own) = lock.withLock {
             rollBack()
+            waitingT = null
             val v = _view.value
             val base = v.state ?: return
             if (v.phase !in MEMBER) return
@@ -3110,6 +3159,12 @@ class Camp(
         private const val GUESS_ANSWER_MS: Long = 1_000
         private const val GUESS_NEAR_MS: Long = 2_000
         internal const val PREVIOUS_RESTARTS_MS: Long = 3_000
+
+        /** A song's read that runs this long is stuck (design 4, 17.3): a member under a Timeline host gives a tap up this long and [GUESS_MS] after it got there. */
+        const val HASH_STUCK_MS: Long = 10_000
+
+        /** The start of a guess standing at its place ([shown]): a held move's, to come once it is read. */
+        private const val STANDS = Long.MAX_VALUE
 
         /** A tap on a song of the Camp queue this soon after the last is a double tap's second ([pick]). */
         private const val PICK_GAP_MS: Long = 1_000
