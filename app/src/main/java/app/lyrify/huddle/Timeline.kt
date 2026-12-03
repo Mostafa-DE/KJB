@@ -290,7 +290,14 @@ data class Timeline(
                 val current = current
                 // A move waiting on the song (held, or a start stamped to it, never a seek of the song playing) goes on to the song after it (18.9).
                 val waited = held?.takeIf { it.entryId == entry.id } ?: pending?.takeIf { it.entryId == entry.id && it.start != current?.start }
-                if (waited != null) return retargeted(waited, Outcome.LAST, serverNow, stamp).without(entry.id).logged(Outcome.APPLIED)
+                if (waited != null) {
+                    val moved = retargeted(waited, Outcome.LAST, serverNow, stamp).without(entry.id)
+                    // A move waiting (the held one, or a tap's start) sent on to a new start: the remove is a move there, a tap chained on it based there (18.19 item 3).
+                    // One that ended the move, or a walk sent on, is no move.
+                    val move = waited === held || taps.any { it.move && it.target == waited.start }
+                    val landed = listOfNotNull(moved.held, moved.pending).firstOrNull { move && moved.starts > starts && it.n == moved.starts }
+                    return landed?.let { moved.logged(if (it === moved.held) Outcome.HELD else Outcome.APPLIED, target = it.start, move = true) } ?: moved.logged(Outcome.APPLIED)
+                }
                 // Any other song, or the song playing behind a move (it sounds on behind a held one, 14.3), a seek of it stamped dropped with it.
                 if (current?.entryId != entry.id || held != null || pending?.let { it.start != current.start } == true || mode == Mode.RAN_OUT) {
                     return without(entry.id).copy(pending = pending?.takeUnless { it.entryId == entry.id }).logged(Outcome.APPLIED)

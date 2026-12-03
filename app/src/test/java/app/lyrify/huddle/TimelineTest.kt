@@ -539,13 +539,31 @@ class TimelineTest {
     }
 
     @Test
-    fun `removing a held target moves the hold on to the song after it, and with none after it ends the move, LAST`() {
+    fun `removing a held target moves the hold on to the song after it, the remove a held move there too (18_19 item 3), and with none after it ends the move, LAST`() {
         val on = camp(cold = setOf(2, 3)).tap(CampAction.NEXT, 5_000).remove(2, 6_000)
         assertEquals(Place(3, 3, 0, 6_000), on.held)
-        assertEquals(listOf(Outcome.HELD, Outcome.APPLIED), on.outcomes)
+        assertEquals(listOf(Outcome.HELD, Outcome.HELD), on.outcomes)
         val none = camp(cold = setOf(5)).pick(5, 5_000).remove(5, 6_000)
         assertNull(none.held)
         assertEquals(listOf(Outcome.LAST, Outcome.APPLIED), none.outcomes)
+    }
+
+    @Test
+    fun `a remove that sends a waiting move on is a move to where it landed, so its phone's Next chained on it goes one song past the retarget (18_19 item 3, council r3 Grok P1)`() {
+        val stamped = camp().tap(CampAction.NEXT, 5_000).remove(2, 5_100)
+        assertEquals(Start(3, 3), stamped.taps.last().target)
+        val next = stamped.tap(CampAction.NEXT, 5_200, a = 2)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED, Outcome.APPLIED), next.outcomes)
+        assertEquals(Place(4, 4, 0, 5_650), next.pending)
+        // A cold hold: the remove holds the move on Cedar, and the chained Next goes on to Driftwood.
+        val held = camp(cold = setOf(2, 3)).tap(CampAction.NEXT, 5_000).remove(2, 5_100).tap(CampAction.NEXT, 5_200, a = 2)
+        assertEquals(listOf(Outcome.REPLACED, Outcome.REPLACED, Outcome.APPLIED), held.outcomes)
+        assertEquals(Place(4, 4, 0, 5_650), held.pending)
+        // A walk stamped behind Rook's held pick is no move: removing its song sends the walk on and the remove stays no move (checker seed 7240).
+        val walk = camp(cold = setOf(5)).pick(5, 5_000).does(Command.Length(1, 1), 5_100).remove(2, 5_200)
+        assertEquals(listOf(Outcome.HELD, Outcome.APPLIED), walk.outcomes)
+        assertNull(walk.taps.last().target)
+        assertEquals(Start(5, 2), walk.held?.start)
     }
 
     @Test
