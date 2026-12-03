@@ -369,8 +369,9 @@ class BackupDocuments(private val resolver: ContentResolver, private val writes:
 
     /**
      * Writes [bytes] into [document], made in the save dialog or picked there to be replaced; false when refused or
-     * failed. One the dialog made is deleted when it cannot be written. One that held a file (up to [KEPT_BYTES]) gets it
-     * back: its bytes are read first and put back, as the dialog gives no folder to write a new file in and swap.
+     * failed. One the dialog made (empty) is deleted when it cannot be written. One that held a file (up to [KEPT_BYTES])
+     * gets it back: its bytes are read first and put back, as the dialog gives no folder to write a new file in and swap.
+     * One bigger, or not read, is never deleted.
      */
     fun write(document: Uri, bytes: ByteArray): Boolean {
         val path = documentPath(document)
@@ -392,7 +393,7 @@ class BackupDocuments(private val resolver: ContentResolver, private val writes:
             null
         }
         if (writeBytes(document, bytes)) return true
-        if (before == null || before.isEmpty()) delete(document, path) else if (writeBytes(document, before)) log("backup: file picked put back as it was")
+        if (before?.isEmpty() == true) delete(document, path) else if (before != null && writeBytes(document, before)) log("backup: file picked put back as it was")
         return false
     }
 

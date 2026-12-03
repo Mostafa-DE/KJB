@@ -114,6 +114,17 @@ class BackupDocumentsTest {
         assertEquals(emptyList<Uri>(), documents.deleted)
     }
 
+    @Test
+    fun `a backup picked to be replaced, too big to keep aside, is never deleted when the new one cannot be written`() {
+        // Past the 32 MB kept to put back.
+        documents.files[picked] = ByteArray(32 * 1024 * 1024 + 1) { 7 }
+        documents.space = 0
+
+        assertFalse(write(NEW))
+
+        assertEquals(emptyList<Uri>(), documents.deleted)
+    }
+
     private companion object {
         const val AUTHORITY: String = "com.android.externalstorage.documents"
         val OLD: ByteArray = ByteArray(1_000) { 7 }
