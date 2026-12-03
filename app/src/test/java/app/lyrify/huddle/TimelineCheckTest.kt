@@ -52,7 +52,7 @@ class TimelineCheckTest {
     private enum class Kind(val own: Boolean = false) { NEXT, PREVIOUS, SEEK, PICK, REMOVE, PLAY_NOW, SKIP, PAUSE(own = true), PLAY(own = true) }
 
     /** What a host does, or what happens to the room, apart from a member's tap and the network; HOST_ONLY and LET_WREN flip the host's gate (18.11). */
-    private enum class Doing { PLAY_NOW, PLAY_NEXT, MOVE_NEXT, REMOVE_HELD, END_NOW, SHUFFLE, UNSHUFFLE, HASH_READY, HASH_FAILS, HOST_ONLY, LET_WREN, SEND, HAND_OVER, SHORT, LONG, NEAR_END, BOUNDARY }
+    private enum class Doing { PLAY_NOW, PLAY_NEXT, MOVE_NEXT, REMOVE_HELD, END_NOW, SHUFFLE, UNSHUFFLE, HASH_READY, HASH_FAILS, PLAYING_FAILS, HOST_ONLY, LET_WREN, SEND, HAND_OVER, SHORT, LONG, NEAR_END, BOUNDARY }
 
     private sealed interface Event {
         data class Tap(val phone: String, val kind: Kind) : Event
@@ -302,7 +302,7 @@ class TimelineCheckTest {
                 room.held?.takeIf { it.start.entryId == id }?.let { read.copy(truths = fated(it.start, Outcome.APPLIED, null)) } ?: read
             }
         }
-        Doing.HASH_FAILS -> failing()!!.let { id ->
+        Doing.HASH_FAILS, Doing.PLAYING_FAILS -> failing(doing)!!.let { id ->
             changed(Command.Unreadable(id)) {
                 // A move waiting on a song that cannot be read moves on to the song after it (18.9); the song sounding ends now as a remove of it does (section 4, 18.20 item 6); the song leaves.
                 room.waitingOn(id)?.let { waited -> retargeted(waited, Outcome.READ_FAILED).let { it.copy(room = it.room.without(id)) } }
@@ -823,7 +823,7 @@ class TimelineCheckTest {
                 Doing.SHUFFLE -> !room.out
                 Doing.UNSHUFFLE -> room.unshuffled != null
                 Doing.HASH_READY -> unhashed() != null
-                Doing.HASH_FAILS -> failing() != null
+                Doing.HASH_FAILS, Doing.PLAYING_FAILS -> failing(doing) != null
                 Doing.HAND_OVER -> host == ROOK && phones.getValue(WREN).got != null
                 Doing.LET_WREN -> host != WREN
                 Doing.SHORT, Doing.LONG -> now < TIME_MAX
@@ -850,8 +850,12 @@ class TimelineCheckTest {
     /** The song a read would start on, in the oracle's room: the held target, else the first song still unread. */
     private fun World.unhashed(): Long? = room.at(now).let { room -> room.held?.start?.entryId?.takeIf { room.song(it)?.read == false } ?: room.songs.firstOrNull { !it.read && !it.gone }?.id }
 
-    /** The song whose read fails next: one not read yet, else the song sounding, which may still fail (18.20 item 6). */
-    private fun World.failing(): Long? = unhashed() ?: room.at(now).let { room -> room.on?.start?.entryId?.takeIf { !room.out && room.live(it) != null } }
+    /**
+     * The song whose read fails next: for HASH_FAILS one not read yet; for PLAYING_FAILS the song sounding, which may still fail, while other songs are unread
+     * or a move is held too (18.20 item 6, 18.21 item 5).
+     */
+    private fun World.failing(doing: Doing): Long? =
+        if (doing == Doing.HASH_FAILS) unhashed() else room.at(now).let { room -> room.on?.start?.entryId?.takeIf { !room.out && room.live(it) != null } }
 
     private fun World.nextAfterCursor(): Long? = room.at(now).let { room ->
         val cursor = room.sent?.start?.entryId ?: return null
@@ -1047,7 +1051,7 @@ class TimelineCheckTest {
             Doing.NEAR_END -> "to 500 ms before ${title(room.at(now).sent?.start?.entryId)} ends"
             Doing.BOUNDARY -> "past the end of ${title(room.at(now).sent?.start?.entryId)}"
             Doing.HASH_READY -> "${title(unhashed())} is read"
-            Doing.HASH_FAILS -> "${title(failing())} cannot be read"
+            Doing.HASH_FAILS, Doing.PLAYING_FAILS -> "${title(failing(event.doing))} cannot be read"
             Doing.PLAY_NEXT -> "${host.cap()} adds Gorse with Play next (unread)"
             Doing.MOVE_NEXT -> "${host.cap()} moves ${title(nextAfterCursor())} to the end"
             Doing.SHUFFLE -> "${host.cap()} shuffles the songs to come (seed $now)"
@@ -1097,7 +1101,7 @@ class TimelineCheckTest {
     fun `the host and a member tapping, a resend, break no promise`() = exhaustive(Profile("host and member", setOf(3L), setOf(ROOK, WREN), setOf(Kind.NEXT, Kind.PREVIOUS, Kind.SEEK), setOf(Doing.SEND, Doing.SHORT, Doing.LONG, Doing.BOUNDARY), resends = true))
 
     @Test
-    fun `taps and pauses onto a song still being read break no promise`() = exhaustive(Profile("cold", setOf(2L), setOf(ROOK, WREN), setOf(Kind.NEXT, Kind.PREVIOUS, Kind.SEEK, Kind.PAUSE, Kind.PLAY), setOf(Doing.SEND, Doing.HASH_READY, Doing.HASH_FAILS, Doing.REMOVE_HELD, Doing.BOUNDARY)))
+    fun `taps and pauses onto a song still being read break no promise`() = exhaustive(Profile("cold", setOf(2L), setOf(ROOK, WREN), setOf(Kind.NEXT, Kind.PREVIOUS, Kind.SEEK, Kind.PAUSE, Kind.PLAY), setOf(Doing.SEND, Doing.HASH_READY, Doing.HASH_FAILS, Doing.PLAYING_FAILS, Doing.REMOVE_HELD, Doing.BOUNDARY)))
 
     @Test
     fun `picks, removes and a playNow racing taps break no promise`() = exhaustive(Profile("picks", setOf(3L), setOf(WREN, KIT), setOf(Kind.PICK, Kind.REMOVE), setOf(Doing.SEND, Doing.PLAY_NOW, Doing.HASH_READY, Doing.NEAR_END, Doing.BOUNDARY)))
@@ -1204,10 +1208,10 @@ class TimelineCheckTest {
          * and [DOINGS_MAX].
          */
         const val SEARCH_TAPS = 2
-        val SEARCH_MAX = mapOf(Doing.SEND to 2, Doing.SHORT to 0, Doing.LONG to 2, Doing.NEAR_END to 1, Doing.BOUNDARY to 1, Doing.HASH_FAILS to 1, Doing.HOST_ONLY to 1, Doing.LET_WREN to 1)
+        val SEARCH_MAX = mapOf(Doing.SEND to 2, Doing.SHORT to 0, Doing.LONG to 2, Doing.NEAR_END to 1, Doing.BOUNDARY to 1, Doing.HASH_FAILS to 1, Doing.PLAYING_FAILS to 1, Doing.HOST_ONLY to 1, Doing.LET_WREN to 1)
 
         val DOINGS_MAX = mapOf(
-            Doing.PLAY_NOW to 1, Doing.PLAY_NEXT to 1, Doing.MOVE_NEXT to 1, Doing.REMOVE_HELD to 1, Doing.END_NOW to 1, Doing.SHUFFLE to 2, Doing.UNSHUFFLE to 1, Doing.HASH_FAILS to 2,
+            Doing.PLAY_NOW to 1, Doing.PLAY_NEXT to 1, Doing.MOVE_NEXT to 1, Doing.REMOVE_HELD to 1, Doing.END_NOW to 1, Doing.SHUFFLE to 2, Doing.UNSHUFFLE to 1, Doing.HASH_FAILS to 2, Doing.PLAYING_FAILS to 1,
             Doing.HOST_ONLY to 2, Doing.LET_WREN to 2, Doing.HAND_OVER to 1,
         )
 
