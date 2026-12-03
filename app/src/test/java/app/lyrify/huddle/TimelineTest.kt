@@ -873,6 +873,38 @@ class TimelineTest {
     }
 
     @Test
+    fun `a refused tap resolves its base from its tap before it first, and is logged there (18_21 item 1, council r5 Grok P1)`() {
+        // Wren's Next onto Ember, stamped; then Wren's Previous, refused, made before the answer: its base is Ember#5 from 0, where its Next went, not the send's Driftwood.
+        val refused = camp().rebased(60_000).tap(CampAction.NEXT, 60_000, WREN, c = Start(4, 4), o = 0)
+            .tap(CampAction.PREVIOUS, 60_100, WREN, c = Start(4, 4), positionMs = 1_100, o = 0, a = 1, allowed = false)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.NOT_ALLOWED), refused.outcomes)
+        assertEquals(Start(5, 5) to 0L, refused.taps.last().let { it.base to it.baseMs })
+        // A scrub made after its own scrub, refused: on the same start, at the guess its face shows, and a Previous chained on it from 9.2 s restarts Driftwood.
+        val scrubs = camp().rebased(60_000).tap(CampAction.SEEK, 60_000, WREN, c = Start(4, 4), positionMs = 9_000, o = 0)
+            .tap(CampAction.NEXT, 60_100, WREN, c = Start(4, 4), positionMs = 9_100, o = 0, a = 1, allowed = false)
+        assertEquals(Start(4, 4) to 9_100L, scrubs.taps.last().let { it.base to it.baseMs })
+        val back = scrubs.tap(CampAction.PREVIOUS, 60_200, WREN, c = Start(4, 4), positionMs = 9_200, o = 0, a = 2)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.NOT_ALLOWED, Outcome.APPLIED), back.outcomes)
+        assertEquals(Place(4, 5, 0, 60_650), back.pending)
+    }
+
+    @Test
+    fun `a chained tap is at its own place when its face shows the base start, else at its tap before's, and a scrub that did nothing records its drag (18_21 item 2, council r5 Opus F1, Grok P3)`() {
+        // Kit's Next 2.6 s into Ember is LAST; its Previous made at 3.4 s, before the answer, restarts Ember as on a phone alone.
+        val straddle = camp().rebased(81_600).tap(CampAction.NEXT, 81_600, KIT, c = Start(5, 5), o = 0)
+            .tap(CampAction.PREVIOUS, 82_400, KIT, c = Start(5, 5), positionMs = 3_400, o = 0, a = 1)
+        assertEquals(listOf(Outcome.LAST, Outcome.APPLIED), straddle.outcomes)
+        assertEquals(Place(5, 6, 0, 82_850), straddle.pending)
+        // Wren's Next 5 s into Ember is LAST; Ember ends; Wren's scrub to 1 s, chained on it, is NOT_NAMED and records its drag, so its Previous from 1.1 s goes back.
+        val scrub = camp().rebased(84_000).tap(CampAction.NEXT, 84_000, WREN, c = Start(5, 5), o = 0).rebased(100_000)
+            .tap(CampAction.SEEK, 100_000, WREN, c = Start(5, 5), positionMs = 1_000, o = 0, a = 1)
+        assertEquals(listOf(Outcome.LAST, Outcome.NOT_NAMED), scrub.outcomes)
+        assertEquals(Start(5, 5) to 1_000L, scrub.taps.last().let { it.base to it.baseMs })
+        val back = scrub.tap(CampAction.PREVIOUS, 100_100, WREN, c = null, o = 0, a = 2)
+        assertEquals(Place(4, 6, 0, 100_550), back.pending)
+    }
+
+    @Test
     fun `a tap chained on one that did nothing goes on from the start the room names while a walk from that tap's base brought it there, else CHAIN, never back (18_16 item 1, council F1)`() {
         // A fast double Next in Alder's last moment, both arriving as Birch starts: two skips, as on a phone alone.
         val walked = camp().rebased(19_100).tap(CampAction.NEXT, 19_100, KIT, c = Start(1, 1), positionMs = 18_800, o = 0)

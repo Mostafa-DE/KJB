@@ -80,7 +80,7 @@ class TimelineCheckTest {
 
     /**
      * What the trace says of one tap (C1): its [kind], what its phone showed ([face]) and the seq it had [seen] when it
-     * tapped, its tap still unanswered then ([a]), and [x], a SEEK's drag or a PICK's or REMOVE's entry. Once its host folds
+     * tapped [at], its tap still unanswered then ([a]), and [x], a SEEK's drag or a PICK's or REMOVE's entry. Once its host folds
      * it ([epoch]): the [outcome] the promises call for, the [base] it is judged from, its [target], whether it is a user
      * [move], its fold [order], the first send that showed it ([shownAt]), and the song its phone's solo player is on after
      * it ([soloId] at [soloMs], P2).
@@ -91,6 +91,7 @@ class TimelineCheckTest {
         val seen: Long,
         val a: Long?,
         val x: Long,
+        val at: Long,
         val outcome: Outcome? = null,
         val base: Start? = null,
         val baseMs: Long = 0,
@@ -356,7 +357,7 @@ class TimelineCheckTest {
         }
         // A member's ask is no tap and waits on nothing; the host's Skip is a host tap with its `t` and `a` (18.11, 18.19 item 2). The host's `a` is never kept on its phone ([unanswered]).
         val asks = kind == Kind.SKIP && name != host
-        val made = copy(phones = phones + (name to phone.copy(count = t, waiting = if (asks || name == host) phone.waiting else t)), truths = truths + (by to Truth(kind, face, seen, a.takeUnless { asks }, x)))
+        val made = copy(phones = phones + (name to phone.copy(count = t, waiting = if (asks || name == host) phone.waiting else t)), truths = truths + (by to Truth(kind, face, seen, a.takeUnless { asks }, x, now)))
         return if (name == host) made.folded(command, by) else made.copy(up = up + (name to up[name].orEmpty() + Post(phone.host, command, by)))
     }
 
@@ -458,8 +459,12 @@ class TimelineCheckTest {
             noOp.base?.takeIf { !missing && it == named?.start }?.let { it to noOp.baseMs } ?: own(by.phone, truth.seen)?.let { it.target!! to it.targetMs }
         }
         // P2's solo player, a plain list player fed this phone's taps only: on from where its tap before left it while that one was unanswered (where its face shows
-        // after one that did nothing, as a phone alone stays where it was), else from its face.
-        val solo = if (truth.a != null) stood?.let { it.first.entryId to it.second } ?: earlier?.soloId?.let { it to earlier.soloMs } else truth.face?.let { it.start.entryId to it.positionMs }
+        // after one that did nothing, as a phone alone stays where it was), at its face's place when its face shows that song (18.21 item 2), else from its face.
+        val solo = if (truth.a != null) {
+            (stood?.let { it.first.entryId to it.second } ?: earlier?.soloId?.let { it to earlier.soloMs })?.let { (id, ms) -> id to (truth.face?.takeIf { it.start.entryId == id }?.positionMs ?: ms) }
+        } else {
+            truth.face?.let { it.start.entryId to it.positionMs }
+        }
         val soloSong = room.live(solo?.first)
         val (soloId, soloMs) = when (truth.kind) {
             // Run out on a song removed, a phone alone goes on from the last song still in its list, at its end (17.3 nit 12, 18.21 item 4).
@@ -487,16 +492,8 @@ class TimelineCheckTest {
             return copy(truths = truths + (by to judged), folds = folds + 1)
         }
 
-        // A PAUSE or PLAY CONTROL is never let in, there is no pause for everyone (18.14); a control, pick or remove the host's gate does not let in now changes nothing
-        // (18.11, 18.20 items 3 and 8), based where any tap of its kind is: a control on its face (a SEEK at its drag), a pick or a remove on the start named at
-        // the fold (18.5). A tap chained on it goes on from there while the room still names it (18.20 items 1 and 2).
-        if (truth.kind.own || truth.kind != Kind.PLAY_NOW && !lets(by.phone)) {
-            return if (truth.kind == Kind.PICK || truth.kind == Kind.REMOVE) {
-                judgedAs(Outcome.NOT_ALLOWED, named?.start, namedMs)
-            } else {
-                judgedAs(Outcome.NOT_ALLOWED, truth.face?.start, if (truth.kind == Kind.SEEK) truth.x else truth.face?.positionMs ?: 0)
-            }
-        }
+        // A pick or a remove the host's gate does not let in now changes nothing (18.11, 18.20 items 3 and 8), based on the start named at the fold (18.5).
+        if ((truth.kind == Kind.PICK || truth.kind == Kind.REMOVE) && !lets(by.phone)) return judgedAs(Outcome.NOT_ALLOWED, named?.start, namedMs)
         when (truth.kind) {
             Kind.SKIP -> {
                 // The host's Skip: a duplicate of another phone's move from the start asked about not shown yet (18.18 item 4); else
@@ -540,8 +537,8 @@ class TimelineCheckTest {
             else -> Unit
         }
         // A tap made before its phone saw the one before it answered goes on from that one's fate (18.2, 18.16).
-        val (base, baseMs) = when {
-            truth.a == null -> truth.face?.start to if (truth.kind == Kind.SEEK) truth.x else truth.face?.positionMs ?: 0
+        val (base, recordedMs) = when {
+            truth.a == null -> truth.face?.start to (truth.face?.positionMs ?: 0)
             earlier?.outcome == null || earlier.epoch != host -> stood ?: return judgedAs(Outcome.CHAIN, null, 0)
             earlier.outcome.dropped -> return judgedAs(Outcome.CHAIN, null, 0)
             earlier.outcome == Outcome.HELD || earlier.outcome == Outcome.APPLIED || earlier.outcome == Outcome.DUPLICATE ->
@@ -552,6 +549,11 @@ class TimelineCheckTest {
                 (named.from == earlier.base || truths.any { (key, other) -> key.phone != by.phone && other.epoch == host && other.move && other.base == earlier.base && other.target == named.start }) -> named.start to 0L
             else -> stood ?: return judgedAs(Outcome.CHAIN, null, 0)
         }
+        // At its own place when its face shows that very start, else where tap `a` left it; a scrub at its drag (18.21 item 2, 18.20 item 10).
+        val baseMs = if (truth.kind == Kind.SEEK) truth.x else truth.face?.takeIf { it.start == base }?.positionMs ?: recordedMs
+        // A control the host's gate does not let in, and a PAUSE or PLAY CONTROL never let in (no pause for everyone, 18.14), changes nothing, logged where its
+        // base resolved (18.11, 18.21 item 1); a tap chained on it goes on from there while the room still names it (18.20 items 1 and 2).
+        if (truth.kind.own || !lets(by.phone)) return judgedAs(Outcome.NOT_ALLOWED, base, baseMs)
         if (base == null) return judgedAs(Outcome.GONE, null, 0)
         // Run out on a song removed, a Next or Previous from it goes on from the last song still in the Camp, at its end (17.3 nit 12, 18.21 item 4).
         val out = room.songs.lastOrNull { !it.gone }?.takeIf { room.out && base == named?.start && truth.kind != Kind.SEEK && room.live(base.entryId) == null }
@@ -842,7 +844,7 @@ class TimelineCheckTest {
         return when (kind) {
             Kind.PICK -> if (name == host) room.songs.lastOrNull { !it.gone }?.id else phone.got?.ids?.lastOrNull()
             Kind.REMOVE -> phone.face(now)?.start?.entryId
-            Kind.SKIP -> phone.face(now)?.start?.entryId?.takeIf { name != host }
+            Kind.SKIP -> shows(name)?.start?.entryId?.takeIf { name != host }
             else -> null
         }
     }
@@ -869,11 +871,23 @@ class TimelineCheckTest {
     }
 
     /**
-     * What [name]'s screen shows as it taps: a member's, the last send run forward; the host's, the room as it would send it now (17.3, 18.20 item 7), or its
-     * own move held, which no send carries, at its place: its guess ("Skipping...", 18.5, 18.18 item 3). A start of its own stamped runs on as the room's does.
+     * What [name]'s screen shows as it taps: a member's, the last send run forward, or while taps of its wait the guess of its latest one that moves its screen
+     * (18.21 item 2): a scrub on the start its face showed, run on from the drag, and a move on a start it cannot number (nothing), a pause or play none; the
+     * host's, the room as it would send it now (17.3, 18.20 item 7), or its own move held, which no send carries, at its place: its guess ("Skipping...", 18.5,
+     * 18.18 item 3). A start of its own stamped runs on as the room's does.
      */
     private fun World.shows(name: String): Face? {
-        if (name != host) return phones.getValue(name).face(now)
+        if (name != host) {
+            val phone = phones.getValue(name)
+            val answered = phone.got?.k?.get(name)?.takeIf { it.outcome != Outcome.HELD }?.t ?: 0
+            val tap = generateSequence(phone.waiting) { t -> truths.getValue(Tapped(name, t)).let { tap -> tap.a.takeIf { tap.kind.own } } }
+                .takeWhile { it > answered }.map { truths.getValue(Tapped(name, it)) }.firstOrNull { !it.kind.own }
+            return when (tap?.kind) {
+                null -> phone.face(now)
+                Kind.SEEK -> tap.face?.let { Face(it.start, (tap.x + now - tap.at).coerceAtMost(room.song(it.start.entryId)?.ms ?: Long.MAX_VALUE)) }
+                else -> null
+            }
+        }
         val room = room.at(now)
         return room.held?.takeIf { held -> truths.any { (by, truth) -> by.phone == host && truth.epoch == host && truth.move && truth.outcome == Outcome.HELD && truth.target == held.start } }
             ?.let { Face(it.start, it.positionMs) } ?: room.heard(now)
@@ -1118,7 +1132,7 @@ class TimelineCheckTest {
     )
 
     @Test
-    fun `the host's gate turned off and on, and asks to skip, racing taps break no promise`() = exhaustive(Profile("gate", setOf(2L), setOf(WREN, KIT), setOf(Kind.NEXT, Kind.PICK, Kind.REMOVE, Kind.SKIP), setOf(Doing.SEND, Doing.HOST_ONLY, Doing.LET_WREN, Doing.HASH_READY, Doing.BOUNDARY)))
+    fun `the host's gate turned off and on, and asks to skip, racing taps break no promise`() = exhaustive(Profile("gate", setOf(2L), setOf(WREN, KIT), setOf(Kind.NEXT, Kind.SEEK, Kind.PICK, Kind.REMOVE, Kind.SKIP), setOf(Doing.SEND, Doing.HOST_ONLY, Doing.LET_WREN, Doing.HASH_READY, Doing.BOUNDARY)))
 
     @Test
     fun `up to three taps with short steps, any of a chained pair and another phone's tap, a tap and its resend, a revoke race, break no promise`() = exhaustive(

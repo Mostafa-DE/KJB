@@ -330,8 +330,6 @@ data class Timeline(
                 tapped(Command.Tap(command.by, null, CampAction.NEXT, seq, command.asked, 0), serverNow, stamp)
             }
             is Command.Tap -> {
-                // The host's gate at the fold (18.11): a tap it does not let in changes nothing, and no pause or play is for everyone (18.14).
-                if (!command.allowed || command.action == CampAction.PAUSE || command.action == CampAction.PLAY) return logged(Outcome.NOT_ALLOWED, command.c, command.positionMs)
                 // A tap made before its phone's tap [Command.Tapping.a] was answered goes on from that tap's record (18.2): where it,
                 // or the winner it lost to, moved the room; for one that changed nothing, the start the room names now if it came
                 // from that tap's base to where it would have led (18.16); else where that phone's face shows: that tap's base at its
@@ -340,7 +338,7 @@ data class Timeline(
                 // too for a tap with no record here (a lost post, a hand-over, 18.20 item 4). Else it is dropped and never pulls the
                 // room back.
                 val record = command.a?.let { a -> taps.lastOrNull { it.by == Tapped(command.by.phone, a) } }
-                val (base, baseMs) = when {
+                val (base, recordedMs) = when {
                     command.a == null -> command.c to command.positionMs
                     record?.outcome?.dropped == true -> return logged(Outcome.CHAIN, null, 0)
                     record != null && (record.outcome == Outcome.HELD || record.outcome == Outcome.APPLIED || record.outcome == Outcome.DUPLICATE) ->
@@ -355,7 +353,11 @@ data class Timeline(
                         }?.let { it.target to it.targetMs }
                         ?: return logged(Outcome.CHAIN, null, 0)
                 }
+                // At its own place when its face shows that very start, as a phone alone runs on; else at the place tap `a` left it. A scrub is at its drag (18.21 item 2, 18.20 item 10).
+                val baseMs = if (command.action == CampAction.SEEK || base == command.c) command.positionMs else recordedMs
                 fun no(outcome: Outcome) = logged(outcome, base, baseMs)
+                // The host's gate at the fold, once its base is resolved (18.11, 18.21 item 1): a tap it does not let in changes nothing, and no pause or play is for everyone (18.14).
+                if (!command.allowed || command.action == CampAction.PAUSE || command.action == CampAction.PLAY) return no(Outcome.NOT_ALLOWED)
                 if (base == null) return no(Outcome.GONE)
                 // Run out on a song removed, a Next or Previous from it goes on from the last song still in the Camp, at its end (17.3 nit 12, 18.21 item 4).
                 val out = entries.lastOrNull { !it.gone }?.takeIf { mode == Mode.RAN_OUT && base == named?.start && command.action != CampAction.SEEK && live(base.entryId) == null }
