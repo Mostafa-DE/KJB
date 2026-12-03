@@ -783,7 +783,8 @@ class TimelineTest {
 
     @Test
     fun `the host's scrub chained to its own held Next seeks the held song (18_2 over 16_5)`() {
-        val scrub = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000).tap(CampAction.SEEK, 5_100, c = Start(1, 1), positionMs = 9_000, a = 1)
+        // Its face shows the Birch it holds, whose bar it drags (18.5, 18.22 item 1).
+        val scrub = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000).tap(CampAction.SEEK, 5_100, c = Start(2, 2), positionMs = 9_000, a = 1)
         assertEquals(listOf(Outcome.HELD, Outcome.APPLIED), scrub.outcomes)
         assertEquals(Place(2, 2, 9_000, 5_000), scrub.held)
     }
@@ -904,6 +905,22 @@ class TimelineTest {
         assertEquals(Start(5, 5) to 1_000L, scrub.taps.last().let { it.base to it.baseMs })
         val back = scrub.tap(CampAction.PREVIOUS, 100_100, WREN, c = null, o = 0, a = 2)
         assertEquals(Place(4, 6, 0, 100_550), back.pending)
+    }
+
+    @Test
+    fun `a SEEK chained on a move that went to another song than the one dragged is NOT_NAMED, on that move's start at its drag (18_22 item 1, council r6 Opus F1)`() {
+        // Wren's Next onto cold Birch is held, Birch cannot be read and the move goes on to Cedar; Wren drags its guessed Birch's bar: Cedar never jumps.
+        val retargeted = camp(cold = setOf(2)).tap(CampAction.NEXT, 1_000, WREN, c = Start(1, 1), o = 0).does(Command.Unreadable(2), 2_000)
+        val scrub = retargeted.tap(CampAction.SEEK, 2_100, WREN, c = Start(2, 0), positionMs = 5_000, o = 0, a = 1)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.NOT_NAMED), scrub.outcomes)
+        assertEquals(Start(3, 3) to 5_000L, scrub.taps.last().let { it.base to it.baseMs })
+        assertEquals(retargeted.pending, scrub.pending)
+        // Kit's Previous restarts Alder; Wren's Next from it, unseen, is its DUPLICATE; Wren's lyric tap on its guessed Birch leaves Alder where it is.
+        val duplicate = camp().tap(CampAction.PREVIOUS, 1_000, KIT, c = Start(1, 1), o = 0).tap(CampAction.NEXT, 1_100, WREN, c = Start(1, 1), o = 0)
+        val lyric = duplicate.tap(CampAction.SEEK, 1_200, WREN, c = Start(2, 0), positionMs = 8_000, o = 0, a = 1)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE, Outcome.NOT_NAMED), lyric.outcomes)
+        assertEquals(Start(1, 2) to 8_000L, lyric.taps.last().let { it.base to it.baseMs })
+        assertEquals(duplicate.pending, lyric.pending)
     }
 
     @Test

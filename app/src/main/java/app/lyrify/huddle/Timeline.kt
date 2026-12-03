@@ -368,8 +368,9 @@ data class Timeline(
                 val stale = base != named?.start && base != named?.from
                 if (command.action == CampAction.SEEK) {
                     if (command.a == null && command.o < logFrom && stale) return no(Outcome.STALE)
-                    // Run out, only a song added and held there is named to seek (P3); the ended one never replays (18.15).
-                    if (base != named?.start || mode == Mode.RAN_OUT && held == null) return no(Outcome.NOT_NAMED)
+                    // Only the song whose bar was dragged seeks (P3): chained on a move that went to another song, it is not named (18.22 item 1). Run out, only
+                    // a song added and held there is named to seek; the ended one never replays (18.15).
+                    if (base != named?.start || base.entryId != command.c?.entryId || mode == Mode.RAN_OUT && held == null) return no(Outcome.NOT_NAMED)
                     val x = entry.bar(command.positionMs)
                     return seeked(x, serverNow, stamp).logged(Outcome.APPLIED, base, baseMs, base, x)
                 }

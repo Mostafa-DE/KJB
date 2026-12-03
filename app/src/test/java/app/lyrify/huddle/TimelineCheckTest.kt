@@ -441,6 +441,8 @@ class TimelineCheckTest {
         }
         val named = tl.rebased(now).let { it.named?.entryId to it.namedMs(now) }
         if (moved && truth.kind == Kind.SEEK && named.second != expected.targetMs) broken("P3", "${say(by)} did not land at ${expected.targetMs} ms")
+        // A scrub moves only the song whose bar was dragged (P3, 18.22 item 1).
+        if (moved && truth.kind == Kind.SEEK && named.first != truth.face?.start?.entryId) broken("P3", "${say(by)} moved ${title(named.first)}, not the song dragged")
         // P2 on every tap: one that moved the room or found it already there leaves it on the song the phone's solo player is on; any other has its true reason, checked above.
         if ((moved && (expected.move || truth.kind == Kind.SEEK) || expected.outcome == Outcome.ALREADY_THERE) && named.first != expected.soloId) {
             broken("P2", "${say(by)} left the room on ${title(named.first)}, a phone alone is on ${title(expected.soloId)}")
@@ -576,8 +578,8 @@ class TimelineCheckTest {
         val stale = base != named?.start && base != named?.from
         if (truth.kind == Kind.SEEK) {
             if (stale && truth.a == null && truth.seen < logFrom) return judgedAs(Outcome.STALE, base, baseMs)
-            // Run out, only a song added and held there is named to seek (P3); the ended one never replays (18.15).
-            if (base != named?.start || room.out && room.held == null) return judgedAs(Outcome.NOT_NAMED, base, baseMs)
+            // Only the song whose bar was dragged seeks (P3, 18.22 item 1). Run out, only a song added and held there is named to seek; the ended one never replays (18.15).
+            if (base != named?.start || base.entryId != truth.face?.start?.entryId || room.out && room.held == null) return judgedAs(Outcome.NOT_NAMED, base, baseMs)
             // Where it was dragged, on its song's bar (a bar ends 1 ms before the song does, section 3), at the same start.
             val x = truth.x.coerceIn(0, song.ms - 1)
             val held = room.held
