@@ -5,11 +5,9 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -139,18 +137,18 @@ class SongMenuSheetTest {
         // u5fix: from Library or Search, a song with no lyrics had a sentence and no action; Search myself was only on the
         // player. Each status that leaves the song without lyrics KJB can find by itself offers it, and no other does.
         val searches = listOf(LyricsStatus.NOT_FOUND, LyricsStatus.UNIDENTIFIED, LyricsStatus.DURATION_MISMATCH, LyricsStatus.AI_FAILED, LyricsStatus.AI_REJECTED, LyricsStatus.REMOVED)
-        var status by mutableStateOf(LyricsStatus.SYNCED)
+        fun withStatus(status: LyricsStatus) = LedgerState(entries = mapOf(bell.path to LedgerEntry(bell.path, "Tide Bell", "Kit Calloway", durationMs = 200_000, status = status, updatedAt = 1)))
+        val ledger = mutableStateOf(withStatus(LyricsStatus.SYNCED))
         val sheets = SongSheets(OpenSheet.Lyrics(bell.ref))
         compose.setContent {
-            val ledger = LedgerState(entries = mapOf(bell.path to LedgerEntry(bell.path, "Tide Bell", "Kit Calloway", durationMs = 200_000, status = status, updatedAt = 1)))
-            Shell { SongSheetsHost(sheets, LibraryUi(ui.state, ui.settings, ui.playlists, queues = emptyList(), ledger = ledger)) }
+            Shell { SongSheetsHost(sheets, LibraryUi(ui.state, ui.settings, ui.playlists, queues = emptyList(), ledgerState = ledger)) }
         }
         LyricsStatus.entries.forEach { each ->
-            compose.runOnIdle { status = each }
+            compose.runOnIdle { ledger.value = withStatus(each) }
             compose.waitForIdle()
             compose.onAllNodesWithText(text(R.string.check_search_myself)).assertCountEquals(if (each in searches) 1 else 0)
         }
-        compose.runOnIdle { status = LyricsStatus.NOT_FOUND }
+        compose.runOnIdle { ledger.value = withStatus(LyricsStatus.NOT_FOUND) }
         compose.onNodeWithText(text(R.string.check_search_myself)).performClick()
         compose.waitForIdle()
         // Search myself for the song, its title in the field.
