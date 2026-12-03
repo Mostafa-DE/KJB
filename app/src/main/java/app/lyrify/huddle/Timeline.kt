@@ -298,9 +298,11 @@ data class Timeline(
                 val cut = without(entry.id).copy(starts = start.n, pending = null)
                 (if (next.hash == null) cut.copy(held = start) else cut.began(start, stamp)).logged(next.outcome, target = start.start, move = true)
             }
-            // Ask to skip is no tap; the host's Skip is its own Next from the start asked about, from its beginning, while the
-            // room still sends that start, stamped or sounding (18.11, 18.16 item 3).
+            // Ask to skip is no tap; the host's Skip is a duplicate of another phone's move from the start asked about not shown
+            // yet (18.18 item 4), else its own Next from that start, from its beginning, while the room still sends it, stamped or
+            // sounding (18.11, 18.16 item 3, 18.17).
             is Command.Skip -> {
+                winner(command.by.phone, command.asked, seq)?.let { return logged(Outcome.DUPLICATE, command.asked, 0, it.target, it.targetMs) }
                 if (command.asked != (pending ?: current)?.start) return logged(Outcome.STALE, command.asked, 0, toward = live(command.asked.entryId)?.let { solo(it, CampAction.NEXT, 0) }?.id)
                 tapped(Command.Tap(command.by, null, CampAction.NEXT, seq, command.asked, 0), serverNow, stamp)
             }
@@ -333,9 +335,8 @@ data class Timeline(
                     val x = if (lengthMs > 0) command.positionMs.coerceIn(0, lengthMs - 1) else command.positionMs.coerceAtLeast(0)
                     return seeked(x, serverNow, stamp).logged(Outcome.APPLIED, base, baseMs, base, x)
                 }
-                // P1: the first move from this start by another phone, one this phone had not seen yet, wins, before any staleness (18.16).
-                taps.firstOrNull { it.by.phone != command.by.phone && it.move && it.base == base && (it.outcome == Outcome.HELD || it.outcome == Outcome.APPLIED) && (it.shownAt ?: Long.MAX_VALUE) > command.o }
-                    ?.let { return logged(Outcome.DUPLICATE, base, baseMs, it.target, it.targetMs) }
+                // P1, before any staleness (18.16).
+                winner(command.by.phone, base, command.o)?.let { return logged(Outcome.DUPLICATE, base, baseMs, it.target, it.targetMs) }
                 val solo = solo(entry, command.action, baseMs)
                 if (stale) return logged(Outcome.STALE, base, baseMs, toward = solo?.id)
                 val to = solo ?: return no(Outcome.LAST)
@@ -345,6 +346,10 @@ data class Timeline(
             }
         }
     }
+
+    /** P1: the first move from [base] by another phone than [phone], one it had not seen by seq [o], wins. */
+    private fun winner(phone: String, base: Start, o: Long): Record? =
+        taps.firstOrNull { it.by.phone != phone && it.move && it.base == base && (it.outcome == Outcome.HELD || it.outcome == Outcome.APPLIED) && (it.shownAt ?: Long.MAX_VALUE) > o }
 
     /** The start the room names if it is song [to]'s and came from [base], walked or by another phone's same move than [phone]'s (P4, 18.16): where a tap on [base] toward [to] already is. */
     private fun reached(phone: String, base: Start, to: Long?): Start? =

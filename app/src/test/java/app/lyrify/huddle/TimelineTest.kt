@@ -855,16 +855,18 @@ class TimelineTest {
     }
 
     @Test
-    fun `the host's Skip answer is its Next from the start the room sends, from its beginning, and STALE once the room names a later start, never judged on the host's current (18_11, 18_16 item 3)`() {
+    fun `the host's Skip answer is a duplicate of another phone's move from the asked start not shown yet, else its Next from the start the room sends, from its beginning, and STALE once the room names a later start (18_11, 18_16 item 3, 18_18 item 4)`() {
         fun Timeline.skip(asked: Start, serverNow: Long) = does(Command.Skip(by(), null, asked), serverNow)
         val alone = camp().skip(Start(1, 1), 5_000)
         assertEquals(listOf(Outcome.APPLIED), alone.outcomes)
         assertEquals(Place(2, 2, 0, 5_450), alone.pending)
-        // Another phone's move from the asked start is already stamped: the room names a later start.
+        // Another phone's move from the asked start, not shown yet, answered the ask first: DUPLICATE onto its target.
         val waiting = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).skip(Start(1, 1), 5_100)
-        assertEquals(listOf(Outcome.APPLIED, Outcome.STALE), waiting.outcomes)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE), waiting.outcomes)
+        assertEquals(Start(2, 2), waiting.taps.last().target)
         assertEquals(Place(2, 2, 0, 5_450), waiting.pending)
-        val late = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).skip(Start(1, 1), 6_000)
+        // Shown and begun: the room names a later start.
+        val late = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).sent().skip(Start(1, 1), 6_000)
         assertEquals(listOf(Outcome.APPLIED, Outcome.STALE), late.outcomes)
         assertEquals(Place(2, 2, 0, 5_450), late.current)
         assertNull(late.pending)
@@ -876,6 +878,17 @@ class TimelineTest {
         val wait = camp(cold = setOf(2)).skip(Start(1, 1), 22_000)
         assertEquals(listOf(Outcome.HELD), wait.outcomes)
         assertEquals(Start(2, 2), wait.held?.start)
+    }
+
+    @Test
+    fun `a Skip that duplicates another phone's move follows its retarget, so the host's Next chained on it goes one song past the retarget (18_18 item 4, council r2 Grok P2)`() {
+        val skipped = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).does(Command.Skip(Tapped(ROOK, 1), null, Start(1, 1)), 5_100)
+        // Kit removes Birch, the start waiting: Wren's move, and the Skip with it, go on to Cedar (18.9).
+        val retargeted = skipped.does(Command.Remove(Tapped(KIT, 1), null, 2), 5_200)
+        assertEquals(Start(3, 3), retargeted.taps.first { it.by == Tapped(ROOK, 1) }.target)
+        val next = retargeted.tap(CampAction.NEXT, 5_300, c = Start(1, 1), o = 0, a = 1)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE, Outcome.APPLIED, Outcome.APPLIED), next.outcomes)
+        assertEquals(Place(4, 4, 0, 5_750), next.pending)
     }
 
     @Test

@@ -427,8 +427,10 @@ class TimelineCheckTest {
         if (truth.kind.own || truth.kind != Kind.REMOVE && truth.kind != Kind.PLAY_NOW && !lets(by.phone)) return judgedAs(Outcome.NOT_ALLOWED, truth.face?.start, truth.face?.positionMs ?: 0)
         when (truth.kind) {
             Kind.SKIP -> {
-                // The host's Skip: its own Next from the start asked about, from its beginning, while the room still sends that start; else STALE (18.11, 18.16).
+                // The host's Skip: a duplicate of another phone's move from the start asked about not shown yet (18.18 item 4); else
+                // its own Next from that start, from its beginning, while the room still sends it; else STALE (18.11, 18.16, 18.17).
                 val asked = truth.face!!.start
+                winner(by, asked, seq)?.let { return judgedAs(Outcome.DUPLICATE, asked, 0, it.target, it.targetMs) }
                 if (room.sent?.start != asked) return judgedAs(Outcome.STALE, asked, 0)
                 val next = judged(truth.copy(kind = Kind.NEXT, face = Face(asked, 0), seen = seq), by)
                 return next.copy(truths = next.truths + (by to next.truths.getValue(by).copy(kind = Kind.SKIP)))
@@ -491,10 +493,7 @@ class TimelineCheckTest {
             return copy(room = seeked).judgedAs(Outcome.APPLIED, base, baseMs, base, x)
         }
         // The first move from the same start by another phone, which this one could not have seen yet, wins (P1); before any staleness (18.16).
-        val winner = truths.entries.filter { (key, other) ->
-            key.phone != by.phone && other.epoch == host && other.move && other.base == base && (other.outcome == Outcome.HELD || other.outcome == Outcome.APPLIED) && (other.shownAt ?: Long.MAX_VALUE) > truth.seen
-        }.minByOrNull { it.value.order }?.value
-        if (winner != null) return judgedAs(Outcome.DUPLICATE, base, baseMs, winner.target, winner.targetMs)
+        winner(by, base, truth.seen)?.let { return judgedAs(Outcome.DUPLICATE, base, baseMs, it.target, it.targetMs) }
         if (stale) return judgedAs(Outcome.STALE, base, baseMs)
         val to = solo(room.songs, truth.kind == Kind.NEXT, song, baseMs) ?: return judgedAs(Outcome.LAST, base, baseMs)
         // P4: where the room already is, walked there from this tap's base.
@@ -549,6 +548,11 @@ class TimelineCheckTest {
             else -> truth
         }
     }
+
+    /** P1 by the trace: the first move from [base] folded by this host, of a phone other than [by]'s, that phone [by] had not seen by seq [seen]. */
+    private fun World.winner(by: Tapped, base: Start, seen: Long): Truth? = truths.entries.filter { (key, other) ->
+        key.phone != by.phone && other.epoch == host && other.move && other.base == base && (other.outcome == Outcome.HELD || other.outcome == Outcome.APPLIED) && (other.shownAt ?: Long.MAX_VALUE) > seen
+    }.minByOrNull { it.value.order }?.value
 
     /** Whether the host's gate lets [name]'s control or pick in now: always its own, else today's [campControls] (18.11). */
     private fun World.lets(name: String): Boolean =
