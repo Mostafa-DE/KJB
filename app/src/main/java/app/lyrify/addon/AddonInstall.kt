@@ -35,6 +35,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -106,8 +107,11 @@ interface InstallPort {
     /** Android lets KJB install apps ("Install unknown apps" on for KJB). */
     fun canInstall(): Boolean
 
-    /** Installs the downloaded APK and waits for Android's installer; cancelled, the install is abandoned. */
-    suspend fun install(): InstallOutcome
+    /**
+     * Installs the downloaded APK and waits for Android's installer; cancelled, the install is abandoned. The session is
+     * committed only when [mayCommit] says so (the try was not cancelled); once it is, only Android's dialog stops it.
+     */
+    suspend fun install(mayCommit: () -> Boolean): InstallOutcome
 }
 
 /**
@@ -397,9 +401,13 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
         if (port.canInstall()) start() else if (back) onFailed()
     }
 
-    /** Cancel: stops the download (what it got stays) or abandons the install; back to the start. */
+    /** This try's install is committed: from then on only Android's dialog stops it, Cancel no longer does. */
+    private var committed = false
+
+    /** Cancel: stops the download (what it got stays) or abandons the install before its commit; back to the start. */
     @Synchronized
     fun cancel() {
+        if (committed) return
         atSwitch = false
         work?.cancel()
         _state.value = InstallState.Idle
@@ -411,6 +419,8 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
         } catch (e: CancellationException) {
             _state.value = InstallState.Idle
             throw e
+        } finally {
+            synchronized(this) { committed = false }
         }
     }
 
@@ -434,7 +444,10 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
         if (!port.canInstall()) return InstallState.NeedsPermission
         _state.value = InstallState.Installing
         // Past the timeout the install is cancelled, which abandons Android's session.
-        return when (val outcome = withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { port.install() }) {
+        return when (val outcome = withTimeoutOrNull(CONFIRM_TIMEOUT_MS) {
+            val attempt = currentCoroutineContext().job
+            port.install { synchronized(this@AddonInstaller) { attempt.isActive.also { committed = it } } }
+        }) {
             null -> InstallState.Failed(InstallFailure.INSTALL)
             InstallOutcome.Installed -> {
                 port.discard()
@@ -510,7 +523,7 @@ internal class AndroidInstallPort(private val context: Context, private val addo
 
     override fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
-    override suspend fun install(): InstallOutcome = withContext(Dispatchers.IO) {
+    override suspend fun install(mayCommit: () -> Boolean): InstallOutcome = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
         InstallReceiver.abandonLeftBehind(installer, addon.packageName)
         if (noRoomFor(context, folder, apk.length())) return@withContext InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE_STORAGE)
@@ -534,7 +547,7 @@ internal class AndroidInstallPort(private val context: Context, private val addo
                 val copied = open.openWrite(INSTALL_NAME, 0, apk.length()).use { out ->
                     apk.inputStream().use { copyVerified(it, out, addon.apk.sha256, addon.apk.bytes) }.also { if (it) open.fsync(out) }
                 }
-                if (copied) {
+                if (copied && mayCommit()) {
                     val status = Intent(context, InstallReceiver::class.java).putExtra(InstallReceiver.EXTRA_SESSION, session)
                     // Mutable: the installer adds its status. Explicit, to KJB's own receiver, which is not exported.
                     val pending = PendingIntent.getBroadcast(context, session, status, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
@@ -544,6 +557,8 @@ internal class AndroidInstallPort(private val context: Context, private val addo
                 }
                 copied
             }
+            // Not committed because Cancel came during the copy: abandoned above, this try ends.
+            currentCoroutineContext().ensureActive()
             if (whole) {
                 outcome.await()
             } else {

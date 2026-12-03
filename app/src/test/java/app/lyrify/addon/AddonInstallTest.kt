@@ -5,6 +5,8 @@ import app.lyrify.models.Download
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -67,8 +69,17 @@ class AddonInstallTest {
 
         override fun canInstall(): Boolean = allowed
 
-        override suspend fun install(): InstallOutcome {
+        /** What happens while the file is copied into the session, before its commit: the user's Cancel, say. */
+        var duringCopy: () -> Unit = {}
+
+        override suspend fun install(mayCommit: () -> Boolean): InstallOutcome {
             calls += "install"
+            duringCopy()
+            if (!mayCommit()) {
+                calls += "abandon"
+                currentCoroutineContext().ensureActive()
+            }
+            calls += "commit"
             return outcome.await()
         }
     }
@@ -125,7 +136,7 @@ class AddonInstallTest {
         runCurrent()
 
         assertEquals(InstallState.Idle, installer.state.value)
-        assertEquals(listOf("download", "verify", "download", "verify", "install", "discard"), phone.calls)
+        assertEquals(listOf("download", "verify", "download", "verify", "install", "commit", "discard"), phone.calls)
     }
 
     @Test
@@ -237,7 +248,20 @@ class AddonInstallTest {
     }
 
     @Test
-    fun `Cancel while Android asks to confirm goes back to the start`() = runTest {
+    fun `Cancel while the file is copied into the install never commits it, and goes back to the start`() = runTest {
+        phone.allowed = true
+        val installer = installer()
+        phone.duringCopy = { installer.cancel() }
+
+        installer.start()
+        runCurrent()
+
+        assertEquals(InstallState.Idle, installer.state.value)
+        assertTrue(phone.calls.toString(), "abandon" in phone.calls && "commit" !in phone.calls)
+    }
+
+    @Test
+    fun `once the install is committed Cancel waits for Android's answer, which alone ends it`() = runTest {
         phone.allowed = true
         val installer = installer()
         installer.start()
@@ -245,8 +269,12 @@ class AddonInstallTest {
 
         installer.cancel()
         runCurrent()
+        assertEquals(InstallState.Installing, installer.state.value)
 
+        phone.outcome.complete(InstallOutcome.Installed)
+        runCurrent()
         assertEquals(InstallState.Idle, installer.state.value)
+        assertTrue("installed, its file deleted", "discard" in phone.calls)
     }
 
     @Test
@@ -372,11 +400,11 @@ class AddonInstallTest {
         phone.outcome.complete(InstallOutcome.Aborted)
         runCurrent()
         phone.outcome = CompletableDeferred()
+        phone.duringCopy = { installer.cancel() }
         installer.start()
         runCurrent()
-        installer.cancel()
-        runCurrent()
-        assertEquals("the user's own Cancel, in the dialog or on the page", 4, failures)
+        phone.duringCopy = {}
+        assertEquals("the user's own Cancel", 4, failures)
 
         installer.start()
         runCurrent()

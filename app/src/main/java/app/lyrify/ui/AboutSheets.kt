@@ -175,7 +175,7 @@ internal fun InstallLine(install: InstallState) {
     Text(line, style = MaterialTheme.typography.bodyMedium, color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
 }
 
-/** An install's button: Update ([onStart]; Try again after a failure), Cancel it while it runs, or open the phone's install switch. */
+/** An install's button: Update ([onStart]; Try again after a failure), Cancel it while it downloads, or open the phone's install switch. */
 @Composable
 private fun InstallButtons(
     install: InstallState,
@@ -192,8 +192,10 @@ private fun InstallButtons(
             LyrifyButton(stringResource(R.string.update_open_settings), onClick = onOpenSettings, modifier = modifier, compact = compact)
             LyrifyButton(stringResource(R.string.update_cancel), onClick = onCancel, kind = ButtonKind.GHOST, modifier = modifier, compact = compact)
         }
-        is InstallState.Downloading, InstallState.Installing ->
+        is InstallState.Downloading ->
             LyrifyButton(stringResource(R.string.update_cancel), onClick = onCancel, kind = ButtonKind.SECONDARY, modifier = modifier, compact = compact)
+        // Android's own dialog is the one way to stop a committed install.
+        InstallState.Installing -> Unit
     }
 }
 

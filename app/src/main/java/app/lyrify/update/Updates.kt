@@ -38,7 +38,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -569,7 +571,7 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
 
     override fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
-    override suspend fun install(): InstallOutcome = withContext(Dispatchers.IO) {
+    override suspend fun install(mayCommit: () -> Boolean): InstallOutcome = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
         InstallReceiver.abandonLeftBehind(installer, context.packageName)
         if (noRoomFor(context, folder, file.length())) return@withContext InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE_STORAGE)
@@ -593,7 +595,7 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
                 val copied = open.openWrite(INSTALL_NAME, 0, file.length()).use { out ->
                     file.inputStream().use { copyVerified(it, out, apk.sha256, apk.bytes) }.also { if (it) open.fsync(out) }
                 }
-                if (copied) {
+                if (copied && mayCommit()) {
                     val status = Intent(context, InstallReceiver::class.java).putExtra(InstallReceiver.EXTRA_SESSION, session)
                     // Mutable: the installer adds its status. Explicit, to KJB's own receiver, which is not exported.
                     val pending = PendingIntent.getBroadcast(context, session, status, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
@@ -603,6 +605,8 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
                 }
                 copied
             }
+            // Not committed because Cancel came during the copy: abandoned above, this try ends.
+            currentCoroutineContext().ensureActive()
             if (whole) {
                 outcome.await()
             } else {
