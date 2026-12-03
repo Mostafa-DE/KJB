@@ -132,7 +132,8 @@ data class Timeline(
 
         data class PlayNow(override val by: Tapped, override val a: Long?, val songs: List<Entry>) : Tapping
 
-        data class Remove(override val by: Tapped, override val a: Long?, val id: Long) : Tapping
+        /** A remove of entry [id]; [allowed] as a [Tap]'s, for every remove: the song playing or any other (18.20 items 3 and 8). */
+        data class Remove(override val by: Tapped, override val a: Long?, val id: Long, val allowed: Boolean = true) : Tapping
 
         /** [songs] (the timeline gives their ids) after the cursor's earlier Play next ones ([next]), else at the end before Autoplay's. */
         data class Add(val songs: List<Entry>, val next: Boolean) : Command
@@ -300,6 +301,8 @@ data class Timeline(
                 added.movedTo(entry, 0, serverNow, stamp).logged(entry.outcome, target = Start(entry.id, added.starts + 1), move = true)
             }
             is Command.Remove -> {
+                // The host's gate for every remove: of the song playing a move as a Next is, of any other a queue edit no member makes unless let control (18.20 items 3 and 8).
+                if (!command.allowed) return logged(Outcome.NOT_ALLOWED)
                 val entry = live(command.id) ?: return logged(Outcome.GONE)
                 val current = current
                 // A move waiting on the song goes on to the song after it (18.9).

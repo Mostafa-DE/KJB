@@ -385,6 +385,7 @@ class TimelineCheckTest {
         val gated = when (command) {
             is Command.Tap -> command.copy(allowed = lets(by.phone))
             is Command.Pick -> command.copy(allowed = lets(by.phone))
+            is Command.Remove -> command.copy(allowed = lets(by.phone))
             else -> command
         }
         val tl = timeline.apply(gated, now, LEAD)
@@ -479,10 +480,10 @@ class TimelineCheckTest {
             return copy(truths = truths + (by to judged), folds = folds + 1)
         }
 
-        // A PAUSE or PLAY CONTROL is never let in, there is no pause for everyone (18.14); a control or pick the host's gate does not let in now changes nothing (18.11),
-        // based where any tap of its kind is: a control on its face, a pick on the start named at the fold (18.5).
-        if (truth.kind.own || truth.kind != Kind.REMOVE && truth.kind != Kind.PLAY_NOW && !lets(by.phone)) {
-            return if (truth.kind == Kind.PICK) judgedAs(Outcome.NOT_ALLOWED, named?.start, namedMs) else judgedAs(Outcome.NOT_ALLOWED, truth.face?.start, truth.face?.positionMs ?: 0)
+        // A PAUSE or PLAY CONTROL is never let in, there is no pause for everyone (18.14); a control, pick or remove the host's gate does not let in now changes nothing
+        // (18.11, 18.20 items 3 and 8), based where any tap of its kind is: a control on its face, a pick or a remove on the start named at the fold (18.5).
+        if (truth.kind.own || truth.kind != Kind.PLAY_NOW && !lets(by.phone)) {
+            return if (truth.kind == Kind.PICK || truth.kind == Kind.REMOVE) judgedAs(Outcome.NOT_ALLOWED, named?.start, namedMs) else judgedAs(Outcome.NOT_ALLOWED, truth.face?.start, truth.face?.positionMs ?: 0)
         }
         when (truth.kind) {
             Kind.SKIP -> {
@@ -639,7 +640,7 @@ class TimelineCheckTest {
         key.phone != by.phone && other.epoch == host && other.move && other.base == base && (other.outcome == Outcome.HELD || other.outcome == Outcome.APPLIED) && (other.shownAt ?: Long.MAX_VALUE) > seen
     }.minByOrNull { it.value.order }?.value
 
-    /** Whether the host's gate lets [name]'s control or pick in now: always its own, else today's [campControls] (18.11). */
+    /** Whether the host's gate lets [name]'s control, pick or remove in now: always its own, else today's [campControls] (18.11). */
     private fun World.lets(name: String): Boolean =
         name == host || campControls(TEMPLATE.copy(control = control, members = controls.map { CampMember(it, CampMemberState.LISTENING, self = it, controls = true) }), name)
 
@@ -1095,7 +1096,7 @@ class TimelineCheckTest {
     )
 
     @Test
-    fun `the host's gate turned off and on, and asks to skip, racing taps break no promise`() = exhaustive(Profile("gate", setOf(2L), setOf(WREN, KIT), setOf(Kind.NEXT, Kind.PICK, Kind.SKIP), setOf(Doing.SEND, Doing.HOST_ONLY, Doing.LET_WREN, Doing.HASH_READY, Doing.BOUNDARY)))
+    fun `the host's gate turned off and on, and asks to skip, racing taps break no promise`() = exhaustive(Profile("gate", setOf(2L), setOf(WREN, KIT), setOf(Kind.NEXT, Kind.PICK, Kind.REMOVE, Kind.SKIP), setOf(Doing.SEND, Doing.HOST_ONLY, Doing.LET_WREN, Doing.HASH_READY, Doing.BOUNDARY)))
 
     @Test
     fun `up to three taps with short steps, any of a chained pair and another phone's tap, a tap and its resend, a revoke race, break no promise`() = exhaustive(

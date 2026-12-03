@@ -974,6 +974,20 @@ class TimelineTest {
     }
 
     @Test
+    fun `a member's remove the host's gate does not let in is NOT_ALLOWED from the start the room names, the song playing, the held move's or any other, and one it lets in applies (18_20 items 3 and 8)`() {
+        fun Timeline.out(id: Long, allowed: Boolean) = does(Command.Remove(Tapped(WREN, 1), null, id, allowed), 5_000)
+        val held = camp(cold = setOf(2)).tap(CampAction.NEXT, 4_000)
+        for (room in listOf(camp(), held)) for (id in listOf(1L, 2L, 4L)) {
+            val refused = room.out(id, allowed = false)
+            assertEquals(Outcome.NOT_ALLOWED, refused.taps.last().outcome)
+            assertEquals(room.rebased(5_000).named?.start, refused.taps.last().base)
+            assertEquals(room.wire(5_000), refused.wire(5_000).copy(k = room.wire(5_000).k))
+        }
+        assertEquals(listOf(Outcome.APPLIED), camp().out(1, allowed = true).outcomes)
+        assertEquals(listOf(1L, 2L, 3L, 5L), camp().out(4, allowed = true).ids)
+    }
+
+    @Test
     fun `a NOT_ALLOWED tap is no P1 winner, a tap chained on it is dropped (CHAIN), and a move held before control was turned off still runs (18_11, 18_16)`() {
         val other = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0, allowed = false).tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0)
         assertEquals(listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), other.outcomes)
