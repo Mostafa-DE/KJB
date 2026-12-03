@@ -439,7 +439,9 @@ class PlaybackService : MediaLibraryService() {
             PlayerGraph.audioSessionId = engine.audioSessionId
             tracker.position(engine.positionMs, playing)
             this@PlaybackService.playing.value = playing
-            if (!playing) core.flush()
+            // A real pause only: a skip stops playing for a moment too (the next song loading), and a run of skips is two
+            // writes of the queues, not one each (PlayerCore.keep).
+            if (!playing && !engine.playWhenReady) core.flush()
         }
 
         override fun onSeeked(fromMs: Long, toMs: Long) = tracker.seeked(fromMs, toMs)
