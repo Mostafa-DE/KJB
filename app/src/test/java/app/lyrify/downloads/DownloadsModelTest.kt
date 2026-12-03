@@ -116,6 +116,10 @@ class DownloadsModelTest {
         assertEquals("AC_DC - Live_ Paper.mp3", DownloadFolders.safeName("AC/DC - Live: Paper.mp3", "mp3"))
         assertEquals("_.hidden.mp4", DownloadFolders.safeName("../.hidden.mp4", "mp4"))
         assertEquals("download.m4a", DownloadFolders.safeName("   .m4a", "m4a"))
+        // Counted as the disk counts a name, in UTF-8 bytes, with room for " (99)" and a hidden ".part" (c5); never half a character.
+        assertEquals("\uD83C\uDFB5".repeat(50) + ".mp3", DownloadFolders.safeName("\uD83C\uDFB5".repeat(100) + ".mp3", "mp3"))
+        val long = DownloadFolders.safeName("\u7D19".repeat(200) + ".opus", "opus")
+        assertTrue(".${long.substringBeforeLast('.')} (99).opus.part".toByteArray().size <= 255)
         val folder = temp.newFolder("Music", "KJB Downloads")
         folder.resolve("Paper Lantern.mp3").writeText("x")
         folder.resolve("Paper Lantern (2).mp3").writeText("x")
