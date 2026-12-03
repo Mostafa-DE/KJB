@@ -224,6 +224,10 @@ class QueueStoreTest {
         assertEquals(listOf(1L, 3L, 4L), queue.items.map { it.uid })
         assertEquals(3L, queue.current!!.uid)
         assertEquals(61_000L, queue.positionMs)
+        // A dropped entry names its song by uid first: its path may be an earlier song's.
+        val twice = """{"schemaVersion":1,"current":"q1","queues":[{"id":"q1","source":{"kind":"ALBUM","key":"album:lantern","name":"Paper Lantern"},""" +
+            """"index":2,"items":[${item(10, "b")},${item(20, "a")},${item(20, "b")}]}]}"""
+        assertEquals(20L, QueuesJson.decode(twice)!!.current!!.current!!.uid)
     }
 
     @Test
