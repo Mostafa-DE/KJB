@@ -829,6 +829,10 @@ class TimelineCheckTest {
             if (truth.epoch != host || truth.outcome == null) return@forEach
             val record = timeline.taps.lastOrNull { it.by == by } ?: broken("P7", "the answer to ${say(by)} is gone")
             if (record.outcome != truth.outcome) broken(promiseOf(truth.outcome), "${say(by)} is ${record.outcome} now, the trace says ${truth.outcome}")
+            // And every field a tap chained on it reads, as a retarget or a ride since its fold left it (18.25 item 4).
+            if (record.target != truth.target || record.targetMs != truth.targetMs || record.move != truth.move) {
+                broken(promiseOf(truth.outcome), "${say(by)} goes to ${title(record.target?.entryId)}#${record.target?.n} at ${record.targetMs} ms (move ${record.move}) now, the trace says ${title(truth.target?.entryId)}#${truth.target?.n} at ${truth.targetMs} ms (move ${truth.move})")
+            }
         }
         val told = Named(tl.named?.start, tl.named?.from, tl.named?.fromOut == true, tl.namedMs(now), (tl.pending ?: tl.current)?.start, tl.mode == Timeline.Mode.RAN_OUT, tl.entries.filterNot { it.gone }.map { it.id to (it.hash != null) })
         val mine = Named(room.named?.start, room.named?.from, room.named?.fromOut == true, room.named?.let { room.ms(it, now) } ?: 0, room.sent?.start, room.out, room.songs.filterNot { it.gone }.map { it.id to it.read })
