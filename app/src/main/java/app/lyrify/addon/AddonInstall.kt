@@ -10,6 +10,7 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
 import android.provider.Settings
 import android.util.Log
 import app.lyrify.LOG_TAG
@@ -424,7 +425,7 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
         if (!port.canInstall()) return InstallState.NeedsPermission
         _state.value = InstallState.Installing
         // Past the timeout the install is cancelled, which abandons Android's session.
-        return when (withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { port.install() }) {
+        return when (val outcome = withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { port.install() }) {
             null -> InstallState.Failed(InstallFailure.INSTALL)
             InstallOutcome.Installed -> {
                 port.discard()
@@ -432,7 +433,9 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
             }
             // The user said no: the file stays for the next try.
             InstallOutcome.Aborted -> InstallState.Idle
-            is InstallOutcome.Failed -> InstallState.Failed(InstallFailure.INSTALL)
+            // No room for the install's own copy (a file from before skipped the download's room check).
+            is InstallOutcome.Failed ->
+                InstallState.Failed(if (outcome.status == PackageInstaller.STATUS_FAILURE_STORAGE) InstallFailure.NO_ROOM else InstallFailure.INSTALL)
         }
     }
 }
@@ -501,6 +504,8 @@ internal class AndroidInstallPort(private val context: Context, private val addo
     override suspend fun install(): InstallOutcome = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
         InstallReceiver.abandonLeftBehind(installer, addon.packageName)
+        // The session copies the file: with no room for it, Android's own storage failure, before a session is made.
+        if (StatFs(folder.path).availableBytes < apk.length()) return@withContext InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE_STORAGE)
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(addon.packageName)
             setSize(apk.length())

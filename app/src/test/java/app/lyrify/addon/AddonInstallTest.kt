@@ -315,6 +315,20 @@ class AddonInstallTest {
     }
 
     @Test
+    fun `no room for the install's own copy, the file already here, says no room too`() = runTest {
+        // Grok's review of c6fix: a file from before skips the download's room check, the install still copies it.
+        phone.allowed = true
+        val installer = installer()
+        installer.start()
+        runCurrent()
+
+        phone.outcome.complete(InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE_STORAGE))
+        runCurrent()
+
+        assertEquals(InstallState.Failed(InstallFailure.NO_ROOM), installer.state.value)
+    }
+
+    @Test
     fun `Android never answering does not hang the page, after a while the install is abandoned as a failure`() = runTest {
         phone.allowed = true
         val installer = installer()
