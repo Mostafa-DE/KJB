@@ -2071,6 +2071,127 @@ class SongFilesTest {
     }
 
     @Test
+    fun `Get it to a Camp song's question while it still comes saves theirs once it lands, never as its temporary copy (Grok review)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val (file) = campFiles(server, scope, 66)
+            val receiver = Side("receiver", server, listOf(juniper))
+            receiver.phone.library += receiver.song(Random(67).nextBytes(290_000), at = "Music/Rips/Paper Lantern.mp3")
+            val files = receiver.files(scope, windowRecords = 8)
+            files.received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = file)))
+            server.getsLeft = 0
+            files.fetch(file, CampFetch.TEMPORARY)
+            withTimeout(5_000) {
+                while (files.incoming.value[file.fileId] == null) kotlinx.coroutines.delay(10)
+            }
+            kotlinx.coroutines.delay(300)
+            assertEquals(KeepAnswer.OTHER_COPY, files.keep(file.fileId))
+            assertEquals(KeepAnswer.SAVED, files.keep(file.fileId, other = true))
+            server.getsLeft = Int.MAX_VALUE
+
+            assertEquals(FileStep.DONE, files.receive(file.fileId))
+            assertFalse(files.incoming.value.getValue(file.fileId).temporary)
+            assertEquals(1, receiver.phone.saves.size)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a Camp Save whose last book write fails once the song is kept still says saved (Grok review)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val (file) = campFiles(server, scope, 68)
+            val receiver = Side("receiver", server, listOf(juniper))
+            val files = receiver.files(scope, windowRecords = 8)
+            // With the friend's lyrics, which the Save hands on and lets go.
+            files.received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = file), lyrics))
+            files.fetch(file, CampFetch.TEMPORARY)
+            withTimeout(5_000) {
+                while (files.incoming.value[file.fileId]?.stage != FileStage.SAVED) kotlinx.coroutines.delay(10)
+            }
+            // Written down as kept, then the disk is full.
+            receiver.phone.afterSave = { receiver.full(true) }
+            assertEquals(KeepAnswer.SAVED, files.keep(file.fileId))
+            receiver.phone.afterSave = {}
+            receiver.full(false)
+            assertFalse(files.incoming.value.getValue(file.fileId).temporary)
+            assertEquals(receiver.phone.saves.single(), files.incoming.value.getValue(file.fileId).saved)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a Camp card that could not go and could not be kept for the upload is no send (Grok review)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val files = sender.files(backgroundScope)
+        val song = sender.song(Random(69).nextBytes(100_000))
+        sender.phone.library += song
+        sender.friends.delivers = false
+        sender.friends.onSend = { sender.full(true) }
+        assertFalse(files.send(song.ref, listOf(wren.id), "k".repeat(22)))
+        sender.full(false)
+    }
+
+    @Test
+    fun `a song that lands while the library cannot be read waits for it, so the same audio is never saved twice (Grok review)`() = runTest {
+        val bytes = Random(70).nextBytes(200_000)
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, bytes, backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        receiver.phone.library += receiver.song(bytes, at = "Music/Rips/Paper Lantern.mp3")
+        receiver.phone.unreadable = true
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+
+        assertEquals(FileStep.RETRY, files.receive(fileId))
+        assertTrue(receiver.phone.saves.isEmpty())
+        receiver.phone.unreadable = false
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        assertTrue(receiver.phone.saves.isEmpty())
+        assertTrue(files.incoming.value.getValue(fileId).had)
+    }
+
+    @Test
+    fun `a song all here asked about first keeps its part past a restart and the server's end, so Get it lands it (Grok review)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(71).nextBytes(300_000), backgroundScope)
+        var now = 2_000L
+        val receiver = Side("receiver", server, listOf(juniper), clock = { now })
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        receiver.phone.library += receiver.song(Random(72).nextBytes(290_000), at = "Music/Rips/Paper Lantern.mp3")
+        assertEquals(FileStep.FAILED, files.receive(fileId))
+        server.expire()
+        now = card.file!!.expiresAt + 1
+
+        val again = receiver.files(backgroundScope)
+        again.start()
+        assertEquals(FileStage.OTHER_COPY, again.incoming.value.getValue(fileId).stage)
+        again.download(fileId)
+        assertEquals(FileStep.DONE, again.receive(fileId))
+        assertEquals(1, receiver.phone.saves.size)
+    }
+
+    @Test
+    fun `songs of the card's title and artist are read at most so many, nearest first (Grok review)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(73).nextBytes(200_000), backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        // Ten other versions of the song, each a second or more off: none of the same length.
+        receiver.phone.library += (0 until 10).map { receiver.song(Random(80 + it).nextBytes(1_000), at = "Music/Live/Paper Lantern $it.mp3").copy(durationMs = lantern.durationMs + 1_000 + it * 100) }
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        assertEquals(FileStage.OTHER_COPY, files.incoming.value.getValue(fileId).stage)
+        assertTrue(receiver.phone.hashed.distinct().size <= 8)
+        assertTrue("the nearest read", "Music/Live/Paper Lantern 0.mp3" in receiver.phone.hashed.joinToString())
+    }
+
+    @Test
     fun `two sends of one song at once make one file on the server, the second granted it`() = runBlocking {
         val server = FakeFiles { 1_000L }
         val sender = Side("sender", server, listOf(wren, juniper))
@@ -2267,7 +2388,11 @@ class SongFilesTest {
         /** False: no card goes, as when the outbox could not be written (c5). */
         var delivers = true
 
+        /** Heard as each card is handed over, before it goes or not. */
+        var onSend: () -> Unit = {}
+
         override suspend fun send(friendId: String, card: Card, lyrics: CardLyrics?): Boolean {
+            onSend()
             if (!delivers) return false
             cards += friendId to card
             this.lyrics += friendId to lyrics

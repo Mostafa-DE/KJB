@@ -747,8 +747,9 @@ class SongFiles(
      */
     suspend fun start() {
         val now = clock()
-        // All here, its save not gone yet (c5): never expired, as it needs nothing of the server but its ack.
-        val here = withContext(Dispatchers.IO) { book().incoming.filter { it.stage in UNDER_WAY && !it.temporary && arrival(it).complete }.mapTo(HashSet()) { it.fileId } }
+        // All here, its save not gone yet or asked about first (c5): never expired nor deleted, as it needs nothing of the
+        // server but its ack.
+        val here = withContext(Dispatchers.IO) { book().incoming.filter { (it.stage in UNDER_WAY || it.stage == FileStage.OTHER_COPY) && !it.temporary && arrival(it).complete }.mapTo(HashSet()) { it.fileId } }
         // A book not read or not written stops here: its parts stay, and what is under way goes on at the next start (fx17).
         val book = change { book ->
             book.copy(
@@ -759,7 +760,7 @@ class SongFiles(
                 asks = book.asks.filter { now - it.at < KEEP_MS },
             )
         } ?: return
-        val live = book.incoming.filter { it.stage in UNDER_WAY }.mapTo(HashSet()) { it.fileId }
+        val live = book.incoming.filter { it.stage in UNDER_WAY }.mapTo(HashSet()) { it.fileId } + here
         withContext(Dispatchers.IO) {
             dir.listFiles().orEmpty().filter { it.name.substringBefore('.') !in live }.forEach { it.delete() }
             temporaryDir.listFiles().orEmpty().forEach { it.delete() }
@@ -828,9 +829,10 @@ class SongFiles(
                     links[made.file] = made.urls
                     // A Camp's card goes now: the member streams while the host uploads. One that could not go waits with the upload (c5).
                     val unsent = mine.filter { it.campId != null && !friends.send(it.friendId, cardOf(sent, it), it.lyrics) }
-                    if (unsent.isNotEmpty()) change { book -> book.copy(sent = book.sent.map { if (it.fileId == made.file) it.copy(waiting = it.waiting + unsent) else it }) }
+                    val kept = unsent.isEmpty() || change { book -> book.copy(sent = book.sent.map { if (it.fileId == made.file) it.copy(waiting = it.waiting + unsent) else it }) } != null
                     phone.sendLater(made.file)
-                    SendAnswer.SENT
+                    // Neither gone nor kept for the upload (Grok review): no send, so the Camp sends it again.
+                    if (kept) SendAnswer.SENT else SendAnswer.NO_ANSWER
                 }
             }
         }
@@ -1093,7 +1095,8 @@ class SongFiles(
      * This phone's copy of a friend's song file [file], the song [song] (u6), of the few songs that may be it only: a song
      * file received before with its audio hash, the library's songs of its format within [SAME_LENGTH_MS] whatever their
      * tags (a rip named otherwise, nearest first, [SAME_LENGTH_MAX] at most), then its songs of its title and artist
-     * within 2 s (another version of it, when none has that hash) and its [CardMatcher] match. Null for none, or with a
+     * within 2 s (another version of it, when none has that hash; nearest first, as many at most) and its [CardMatcher]
+     * match. Null for none, or with a
      * library that cannot be read and none received.
      */
     private suspend fun alreadyHere(song: CardSong, file: SongFile): Copy? {
@@ -1105,8 +1108,8 @@ class SongFiles(
             Triple(
                 songs.filter { it.path.substringAfterLast('.', "").equals(file.ext, ignoreCase = true) && abs(it.durationMs - song.durationMs) <= SAME_LENGTH_MS }
                     .sortedBy { abs(it.durationMs - song.durationMs) }.take(SAME_LENGTH_MAX),
-                songs.filter { title.isNotEmpty() && abs(it.durationMs - song.durationMs) <= SongMatcher.LENGTH_TOLERANCE_MS && TrackNames.normalize(it.title) == title && TrackNames.normalize(it.artist.orEmpty()) == TrackNames.normalize(song.artist.orEmpty()) } +
-                    listOfNotNull((match as? Match.Found)?.song),
+                songs.filter { title.isNotEmpty() && abs(it.durationMs - song.durationMs) <= SongMatcher.LENGTH_TOLERANCE_MS && TrackNames.normalize(it.title) == title && TrackNames.normalize(it.artist.orEmpty()) == TrackNames.normalize(song.artist.orEmpty()) }
+                    .sortedBy { abs(it.durationMs - song.durationMs) }.take(SAME_LENGTH_MAX) + listOfNotNull((match as? Match.Found)?.song),
                 (match as? Match.Maybe)?.song,
             )
         }
@@ -1192,6 +1195,8 @@ class SongFiles(
             val now = book().incoming.firstOrNull { it.fileId == entry.fileId } ?: return FileStep.FAILED.also { arrivals.remove(entry.fileId)?.delete() }
             // Saved by a run stopped before the book said so (its path written down as it landed, u6): that copy, never a second.
             val kept = now.saved?.takeIf { !now.temporary && phone.hash(it, now.file.size) == now.file.hash }
+            // A library not read says nothing of a copy here (Grok review): tried again, never saved on a guess.
+            if (!now.temporary && now.saved == null && phone.songs() == null) return FileStep.RETRY
             // One stopped part way goes on at the name it took (c5), never at a second one.
             val copy = if (now.temporary || now.saved != null) null else alreadyHere(now.song, now.file)
             val had = copy?.path
@@ -1544,14 +1549,17 @@ class SongFiles(
         val saved = when {
             !here -> entry.saved
             copy?.path != null -> copy.path
-            // Written down as it lands (Grok review, u6): not written, it goes, and Save again is one copy.
+            // Written down whole as it lands (Grok review, u6, c5): not written, it goes, and Save again is one copy.
             else -> phone.save(File(entry.saved ?: return KeepAnswer.NOT_SAVED), entry.song, entry.file.ext) { path ->
                 if (entry.lyrics != null) phone.lyrics(path, entry.song, entry.lyrics)
-                change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = path) else it }) } != null
+                change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = path, lyrics = null, had = false) else it }) } != null
             } ?: return KeepAnswer.NOT_SAVED
         }
-        // Not kept: still the temporary copy, its file too (Grok review).
-        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = saved, lyrics = it.lyrics.takeUnless { here }, had = here && copy?.path != null) else it }) } ?: return KeepAnswer.NOT_SAVED
+        // Not kept: still the temporary copy, its file too (Grok review). One still coming keeps the yes to theirs, so it
+        // lands kept ([finish], c5).
+        if (!here || copy?.path != null) {
+            change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = saved, lyrics = it.lyrics.takeUnless { here }, had = here, yes = it.yes || other) else it }) } ?: return KeepAnswer.NOT_SAVED
+        }
         if (here) {
             withContext(Dispatchers.IO) { entry.saved?.let { temporary -> listOfNotNull(temporary, LrcFormat.sidecarPath(temporary)).forEach { File(it).delete() } } }
             if (entry.lyrics == null && copy?.path == null) saved?.let { scope.launch { phone.lyrics(it, entry.song, null) } }
