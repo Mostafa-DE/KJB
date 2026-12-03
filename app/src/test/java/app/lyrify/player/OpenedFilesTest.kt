@@ -1,11 +1,21 @@
 package app.lyrify.player
 
+import android.content.Context
+import android.content.ContextWrapper
 import android.database.Cursor
 import android.provider.OpenableColumns
 import app.lyrify.auto.DEFAULT_COVER
 import app.lyrify.auto.coverPath
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -207,6 +217,49 @@ class OpenedFilesTest {
         )
         assertEquals(emptyList<String>(), staleBatches(listOf("1000"), emptyList(), root))
         assertEquals("another folder's path holds nothing", listOf("1000", "2000"), staleBatches(batches, listOf("/data/other/1000/0/a.mp3", "${root}x/1000/0/a.mp3"), root))
+    }
+
+    /**
+     * Earbuds connecting after the phone ended KJB start the playback service before the queues are read: the copies the
+     * queue playing, Recent and Saved hold all stay, and only a batch none holds goes once they are read.
+     */
+    @Test
+    fun `a cold start sweeps no copy a queue holds, not even before the queues are read`() = runBlocking {
+        val cache = temp.newFolder("cache")
+        val context = object : ContextWrapper(null) {
+            override fun getApplicationContext(): Context = this
+
+            override fun getCacheDir(): File = cache
+        }
+        val root = File(cache, "opened")
+        // A folder per open; the copies themselves are left out, so no tags are read here.
+        val batches = listOf("1000", "2000", "3000", "4000", "5000").onEach { File(root, "$it/0").mkdirs() }
+        fun open(book: QueueBook, batch: String) =
+            book.play(listOf(SongRef("${root.path}/$batch/0/Paper Lantern $batch.mp3")), 0, QueueSource(SourceKind.ALBUM, "album:$batch", batch), now = batch.toLong()).book
+        // 1000 Saved, 2000 in Recent, 3000 playing, 4000 in no queue, 5000 the newest open.
+        val opened = open(open(QueueBook(), "1000"), "2000")
+        val stored = open(opened.keep(opened.recent.single()), "3000")
+        val read = CompletableDeferred<Unit>()
+        val storage = object : QueueStorage {
+            override suspend fun load(): Pair<QueueBook, Repeat> = read.await().let { stored to Repeat.OFF }
+
+            override suspend fun saveBook(book: QueueBook) = Unit
+
+            override suspend fun savePlace(place: PlaybackPlace) = Unit
+        }
+        val life = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            OpenedFiles.watch(context, PlayerCore(storage, life, wall = { 0 }), life)
+            // Many times what a sweep takes: the empty book before the read holds no copy.
+            delay(300)
+            assertEquals(batches, root.list()!!.sorted())
+
+            read.complete(Unit)
+            withTimeout(5_000) { while (File(root, "4000").exists()) delay(10) }
+            assertEquals(listOf("1000", "2000", "3000", "5000"), root.list()!!.sorted())
+        } finally {
+            life.cancel()
+        }
     }
 
     /**
