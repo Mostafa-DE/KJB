@@ -19,13 +19,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
+import app.lyrify.R
+import app.lyrify.data.LedgerState
 import app.lyrify.library.Library
+import app.lyrify.library.SongRef
 import app.lyrify.library.song
+import app.lyrify.lyrics.LrcFormat
 import app.lyrify.lyrics.LrcLine
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueBook
@@ -34,20 +39,24 @@ import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Transport
 import app.lyrify.player.playerUi
+import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import kotlin.math.abs
 
 /**
  * The synced lines following the song on screen (u5fix): where the line playing is in the first frames after the lines
- * open, the wait after words were selected, and the line playing changing as its line starts. Made-up names and lines only.
+ * open, the wait after words were selected, the line playing changing as its line starts, and a song change. Made-up names and lines only.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
@@ -159,6 +168,47 @@ class LyricsFollowTest {
             compose.mainClock.currentTime - start - time
         }
         assertTrue("late by $late ms", late.all { it <= 80 })
+    }
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    /** Whether a node shows [words], in part. */
+    private fun shows(words: String) = compose.onAllNodesWithText(words, substring = true).fetchSemanticsNodes().isNotEmpty()
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSongChangeNeverShowsTheOldSongsLinesWithTheNextSongPlaying() {
+        // Two made-up songs, each with a minute of synced lines, in a made-up library.
+        val songs = listOf("Paper Lantern" to "Paper lanterns over the bay", "Brass Bell" to "A brass bell rings at noon").map { (title, words) ->
+            val path = File(folder.root, "$title.mp3").apply { writeBytes(ByteArray(16)) }.path
+            File(LrcFormat.sidecarPath(path)!!).writeText((0 until 60).joinToString("") { "[00:${"%02d".format(it)}.00]$words $it\n" })
+            song("Music/Made up/$title.mp3", title = title).copy(ref = SongRef(path))
+        }
+        val library = Library.of(songs, Settings())
+        fun ui(at: Int) = playerUi(QueueBook().play(songs.map { it.ref }, at, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book, Repeat.OFF, place = null, Transport(), library = library, now = 0)!!
+        var playing by mutableStateOf(ui(0))
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+            val lyrics = LyricsUi(LedgerState(), PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
+            CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalToasts provides remember { ToastState() }) {
+                LyrifyTheme { LyricsPanel(playing, enabled = true, onFlipBack = {}, onSeek = {}, onPlay = {}, onRoute = {}) }
+            }
+        }
+        compose.waitUntil(5_000) { shows("Paper lanterns over the bay 0") }
+        // The next song, a frame at a time until its lines show (its file read meanwhile): never the first song's on the way,
+        // from the frame the panel shows the next song (its cover chip's label).
+        val next = compose.activity.getString(R.string.player_show_cover, "Brass Bell")
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { playing = ui(1) }
+        var frames = 0
+        do {
+            compose.mainClock.advanceTimeByFrame()
+            Thread.sleep(5)
+            frames++
+            val shown = compose.onAllNodesWithContentDescription(next).fetchSemanticsNodes().isNotEmpty()
+            assertFalse("frame $frames: the first song's lines with the next one playing", shown && shows("Paper lanterns over the bay"))
+        } while (!shows("A brass bell rings at noon 0") && frames < 500)
+        assertTrue("the next song's lines never showed", shows("A brass bell rings at noon 0"))
     }
 
     private companion object {

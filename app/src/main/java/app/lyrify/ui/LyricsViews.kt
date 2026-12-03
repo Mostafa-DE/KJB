@@ -54,6 +54,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.produceState
@@ -269,7 +270,7 @@ suspend fun songLyrics(
 /**
  * The lyrics of the song at [path] as the views show them ([songLyrics]): its `.lrc` read off the main thread, again
  * whenever its ledger entry ([entries]) changes; without a file, the plain lyrics LRCLIB has for it; for a [book]'s part,
- * none. Null while reading, and while it is not known whether it is a book ([knownBookPart]).
+ * none. Null while reading a song's first time, and while it is not known whether it is a book ([knownBookPart]).
  */
 @Composable
 fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? {
@@ -281,10 +282,11 @@ fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Bo
     val file = if (camp) incoming[path.substringAfter("://")] else null
     val own = file?.takeIf { it.stage == FileStage.SAVED }?.saved ?: path
     val entry = entries[own]
-    val lyrics by produceState<PanelLyrics?>(null, own, entry?.status, entry?.updatedAt, book) {
-        value = withContext(Dispatchers.IO) { songLyrics(own, entry, book, lrc = { readLrc(it) }, plain = { plainText(context, it) }, looked = !camp || (file?.temporary == false && own != path)) }
+    // With the song they were read for: the next song's are null until read, never the old song's lines (u5fix).
+    val read by produceState<Pair<String, PanelLyrics?>?>(null, own, entry?.status, entry?.updatedAt, book) {
+        value = own to withContext(Dispatchers.IO) { songLyrics(own, entry, book, lrc = { readLrc(it) }, plain = { plainText(context, it) }, looked = !camp || (file?.temporary == false && own != path)) }
     }
-    return lyrics
+    return read?.takeIf { it.first == own }?.second
 }
 
 /** The "Aa" choices, as stored. */
@@ -755,10 +757,13 @@ fun FullLyricsView() {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val padding = PaddingValues(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 120.dp)
                 when (lyrics) {
-                    is PanelLyrics.Synced -> SyncedLyrics(lyrics.lines, ui::positionAt, ui.playing, enabled = true, FullLine, FullFrame, ui = ui, entry = LocalLyrics.current.ledger.entries[path], quote = quote) { line ->
-                        val tap = lineTap(line, ui.playing)
-                        connection.seekTo(tap.seekMs)
-                        if (tap.play) connection.play()
+                    // Each song's own lines, follow and place: never the old song's laid against the next one's clock.
+                    is PanelLyrics.Synced -> key(path) {
+                        SyncedLyrics(lyrics.lines, ui::positionAt, ui.playing, enabled = true, FullLine, FullFrame, ui = ui, entry = LocalLyrics.current.ledger.entries[path], quote = quote) { line ->
+                            val tap = lineTap(line, ui.playing)
+                            connection.seekTo(tap.seekMs)
+                            if (tap.play) connection.play()
+                        }
                     }
                     is PanelLyrics.Plain -> StillLyrics(lyrics.lines, FullStill, padding, ui, LocalLyrics.current.ledger.entries[path], quote)
                     PanelLyrics.Finding -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
