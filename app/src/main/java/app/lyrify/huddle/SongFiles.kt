@@ -25,6 +25,7 @@ import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.backup.SongMatcher
+import app.lyrify.cut.CutFormats
 import app.lyrify.data.LedgerRepository
 import app.lyrify.data.SharedWrite
 import app.lyrify.data.SharedWrites
@@ -720,7 +721,7 @@ class SongFiles(
     /** A Camp's temporary copies (fx14): the app's own folder beside [dir], never the library's or the kjb folder. */
     private val temporaryDir = File(dir.parentFile, "camp")
 
-    /** One fetch per file at a time. */
+    /** One fetch per file at a time, and one of Get it and No thanks ([download], [decline], c5). */
     private val pulling = ConcurrentHashMap<String, Mutex>()
 
     /** One send per song's audio at a time (u6): a second waits, then finds the first's file in the book and is granted it. */
@@ -788,9 +789,9 @@ class SongFiles(
 
     private suspend fun send(path: String, song: CardSong, all: List<Friend>, note: String?, campId: String?): SendAnswer {
         val card = Card(CardKind.SONG, listOf(song), note = clip(note, Messages.NOTE_MAX))
-        // An older KJB reads no file: the song's card alone.
-        all.filter { it.level < Messages.FILE_LEVEL }.forEach { friends.send(it.id, card) }
-        val takers = all.filter { it.level >= Messages.FILE_LEVEL }
+        // An older KJB reads no file, nor any KJB one of a format it cannot play (its card drops it, c5): the song's card alone.
+        all.filter { it.level < Messages.FILE_LEVEL || !CutFormats.reads(path) }.forEach { friends.send(it.id, card) }
+        val takers = all.filter { it.level >= Messages.FILE_LEVEL && CutFormats.reads(path) }
         if (takers.isEmpty()) return SendAnswer.SENT
         val file = File(path)
         val (size, modifiedAt) = withContext(Dispatchers.IO) { file.length() to file.lastModified() }
@@ -823,8 +824,9 @@ class SongFiles(
                         return SendAnswer.NO_ANSWER
                     }
                     links[made.file] = made.urls
-                    // A Camp's card goes now: the member streams while the host uploads.
-                    mine.filter { it.campId != null }.forEach { friends.send(it.friendId, cardOf(sent, it), it.lyrics) }
+                    // A Camp's card goes now: the member streams while the host uploads. One that could not go waits with the upload (c5).
+                    val unsent = mine.filter { it.campId != null && !friends.send(it.friendId, cardOf(sent, it), it.lyrics) }
+                    if (unsent.isNotEmpty()) change { book -> book.copy(sent = book.sent.map { if (it.fileId == made.file) it.copy(waiting = it.waiting + unsent) else it }) }
                     phone.sendLater(made.file)
                     SendAnswer.SENT
                 }
@@ -961,14 +963,19 @@ class SongFiles(
         return HuddleCrypto.encode(digest.digest()) to sealed.toByteArray()
     }
 
-    /** The cards waiting for [fileId]'s upload, sent; done once each went (or its friend is gone). */
+    /** The cards waiting for [fileId]'s upload, sent; done once each went (or its friend is gone), else tried again. */
     private suspend fun cards(fileId: String): FileStep {
         val sent = book().sent.firstOrNull { it.fileId == fileId } ?: return FileStep.FAILED
+        var left = false
         for (card in sent.waiting) {
-            friends.send(card.friendId, cardOf(sent, card), card.lyrics)
+            // Not sent to a friend still here, their outbox not written (c5): it waits for the next run.
+            if (!friends.send(card.friendId, cardOf(sent, card), card.lyrics) && friends.friends().any { it.id == card.friendId }) {
+                left = true
+                continue
+            }
             change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId) it.copy(waiting = it.waiting - card) else it }) }
         }
-        return FileStep.DONE
+        return if (left) FileStep.RETRY else FileStep.DONE
     }
 
     /** A file sent forgotten: its owner and key dropped, so it is never granted again. */
@@ -1023,7 +1030,11 @@ class SongFiles(
                     }
                     book.copy(incoming = book.incoming.filterNot { it.fileId == file.fileId } + IncomingFile(file.fileId, friend.id, song, file, next, saved = copy?.path, at = clock(), lyrics = message.lyrics.takeIf { copy?.path == null }, had = copy?.path != null), wants = wants)
                 } ?: return // Not kept: nothing to fetch (Grok review).
-                if (added && (next == FileStage.WAITING || next == FileStage.SAVED)) phone.receiveLater(file.fileId, phone.wifiOnly())
+                if (added && next == FileStage.WAITING) phone.receiveLater(file.fileId, phone.wifiOnly())
+                // The same audio here: acknowledged now, so the server lets it go (c5); a job, on any network, only when that got no answer.
+                if (added && next == FileStage.SAVED && (!server.ackFile(file.fileId, file.token) || change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == file.fileId) it.copy(file = it.file.copy(token = null)) else it }) } == null)) {
+                    phone.receiveLater(file.fileId, false)
+                }
             }
             is Message.CampSignal -> {
                 // A Camp's signals are the Camp's.
@@ -1248,13 +1259,13 @@ class SongFiles(
             FileLinks.Gone -> return Pulled.GONE
             FileLinks.NoAnswer -> return Pulled.RETRY
         }
-        if (links.size != file.size || links.parts != file.parts || links.urls.size != file.parts) return Pulled.BROKEN
         var refused = 0
         // A kept song's parts not uploaded yet are waited for only so long with none coming (c5): then its job's backoff.
         var stalled = 0L
         // A window goes on till the Camp lets it go ([played]): a seek back fetches the records it let go again.
         while (!arrival.keep || !arrival.complete) {
-            if (arrival.failed) return Pulled.BROKEN
+            // The links asked again too (c5): never another file's, nor one short.
+            if (arrival.failed || links.size != file.size || links.parts != file.parts || links.urls.size != file.parts) return Pulled.BROKEN
             // Read before asking, so a move in between is not missed.
             val seen = arrival.moved.value
             val first = arrival.next()
@@ -1378,9 +1389,12 @@ class SongFiles(
      * has another version of the song ([FileStage.OTHER_COPY], u6): fetched now, on Wi-Fi only as set.
      */
     suspend fun download(fileId: String) {
-        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && (it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY)) it.copy(stage = FileStage.WAITING) else it }) }
-        // Off the main thread, which Download calls this on: WorkManager's look-up waits for its database (fx17).
-        if (book().incoming.any { it.fileId == fileId && it.stage == FileStage.WAITING }) withContext(Dispatchers.IO) { phone.receiveLater(fileId, phone.wifiOnly()) }
+        // One at a time with No thanks ([decline], c5): the one tapped first is the answer.
+        pulling.getOrPut(fileId) { Mutex() }.withLock {
+            change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && (it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY)) it.copy(stage = FileStage.WAITING) else it }) }
+            // Off the main thread, which Download calls this on: WorkManager's look-up waits for its database (fx17).
+            if (book().incoming.any { it.fileId == fileId && it.stage == FileStage.WAITING }) withContext(Dispatchers.IO) { phone.receiveLater(fileId, phone.wifiOnly()) }
+        }
     }
 
     /**
@@ -1412,12 +1426,12 @@ class SongFiles(
      * No thanks, for a song's file asked about as this phone has another version of the song ([FileStage.OTHER_COPY], u6):
      * the server lets it go, and its card asks no more. False, still asked, when the server could not be reached.
      */
-    suspend fun decline(fileId: String): Boolean {
-        val entry = book().incoming.firstOrNull { it.fileId == fileId && it.stage == FileStage.OTHER_COPY } ?: return true
+    suspend fun decline(fileId: String): Boolean = pulling.getOrPut(fileId) { Mutex() }.withLock {
+        // Get it first: theirs comes, and the server is told nothing. Get it tapped meanwhile waits for this ([download], c5).
+        val entry = book().incoming.firstOrNull { it.fileId == fileId && it.stage == FileStage.OTHER_COPY } ?: return@withLock true
         val token = entry.file.token?.takeIf { entry.file.expiresAt > clock() }
-        if (token != null && !server.ackFile(fileId, token)) return false
-        // Get it meanwhile (Grok review): theirs still comes.
-        return change { book -> book.copy(incoming = book.incoming.filterNot { it.fileId == fileId && it.stage == FileStage.OTHER_COPY }) } != null
+        if (token != null && !server.ackFile(fileId, token)) return@withLock false
+        change { book -> book.copy(incoming = book.incoming.filterNot { it.fileId == fileId && it.stage == FileStage.OTHER_COPY }) } != null
     }
 
     /** Settings' Wi-Fi only switched to [on]: the downloads still to come wait for it, or not, from now on. */

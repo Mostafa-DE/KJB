@@ -371,7 +371,7 @@ internal fun AcceptInviteSheet(link: String, onDismiss: () -> Unit, onPlay: (Str
                     if (found != null && it.kind == CardKind.SONG) HaveChip(found, Modifier.padding(top = 4.dp))
                 }
             }
-            it.note?.let { note -> Fact(R.drawable.ic_notes, stringResource(R.string.huddle_note_quoted, note)) }
+            it.note?.let { note -> Fact(R.drawable.ic_notes, stringResource(R.string.huddle_note_quoted, note), maxLines = 4) }
         }
         // What joining means gives way to the answer, so it shows above the buttons on a narrow phone with a large font.
         if (failed == null) {

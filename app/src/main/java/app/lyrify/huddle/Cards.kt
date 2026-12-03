@@ -636,7 +636,8 @@ object Messages {
                 campId = file.text(CAMP_ID_KEY)?.takeIf(RANDOM_ID::matches),
             )
         }
-        return Card(kind, songs, json.text(NAME_KEY)?.let(::shown), json.text(NOTE_KEY)?.let(::shown), file)
+        // Clipped as KJB sends them (c5), whatever came.
+        return Card(kind, songs, json.text(NAME_KEY)?.let { clip(shown(it), TEXT_MAX) }, json.text(NOTE_KEY)?.let { clip(shown(it), NOTE_MAX) }, file)
     }
 
     private fun json(message: Message): ByteArray = JsonObject(
@@ -790,9 +791,9 @@ object Messages {
     }
 
     private fun songOf(json: JsonObject): CardSong? = CardSong(
-        json.text(TITLE_KEY)?.let(::shown) ?: return null,
-        json.text(ARTIST_KEY)?.let(::shown),
-        json.text(ALBUM_KEY)?.let(::shown),
+        json.text(TITLE_KEY)?.let { clip(shown(it), TEXT_MAX).orEmpty() } ?: return null,
+        json.text(ARTIST_KEY)?.let { clip(shown(it), TEXT_MAX) },
+        json.text(ALBUM_KEY)?.let { clip(shown(it), TEXT_MAX) },
         json.long(LENGTH_KEY)?.takeIf { it >= 0 } ?: return null,
     )
 

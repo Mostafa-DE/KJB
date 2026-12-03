@@ -836,15 +836,15 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 
 /** An icon and a short text: the song sheet's facts, the AI download sheet, the first run's privacy line. */
 @Composable
-fun Fact(@DrawableRes icon: Int, text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.bodyMedium, middleEllipsis: Boolean = false) {
+fun Fact(@DrawableRes icon: Int, text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.bodyMedium, middleEllipsis: Boolean = false, maxLines: Int = Int.MAX_VALUE) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = modifier.fillMaxWidth()) {
         Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
         Text(
             text,
             style = style,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = if (middleEllipsis) 1 else Int.MAX_VALUE,
-            overflow = if (middleEllipsis) TextOverflow.MiddleEllipsis else TextOverflow.Clip,
+            maxLines = if (middleEllipsis) 1 else maxLines,
+            overflow = if (middleEllipsis) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
         )
     }
 }
