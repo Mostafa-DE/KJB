@@ -1,7 +1,10 @@
 package app.lyrify.ui
 
+import android.os.SystemClock
 import android.text.Selection
 import android.text.Spannable
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -18,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -56,7 +60,8 @@ import kotlin.math.abs
 
 /**
  * The synced lines following the song on screen (u5fix): where the line playing is in the first frames after the lines
- * open, the wait after words were selected, the line playing changing as its line starts, and a song change. Made-up names and lines only.
+ * open, the wait after words were selected or a touch with no finger (TalkBack's), the line playing changing as its line
+ * starts, and a song change. Made-up names and lines only.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
@@ -168,6 +173,49 @@ class LyricsFollowTest {
             compose.mainClock.currentTime - start - time
         }
         assertTrue("late by $late ms", late.all { it <= 80 })
+    }
+
+    /**
+     * The lines, line 10 playing at the anchor, after a [touch] that is no finger on them: the song going on a line
+     * leaves them where they are, as after any touch, never following at once.
+     */
+    private fun stayAfter(touch: () -> Unit) {
+        var position by mutableLongStateOf(40_500L)
+        compose.setContent {
+            LyrifyTheme {
+                Box(Modifier.fillMaxWidth().height(600.dp).testTag("lines")) {
+                    SyncedLyrics(lines, { position }, playing = false, enabled = true, PanelLine, PanelFrame, ui = null, entry = null, quote = remember { mutableStateOf(null) }) {}
+                }
+            }
+        }
+        compose.waitForIdle()
+        touch()
+        compose.waitForIdle()
+        val rest = middleOf("Lantern line 10")!!
+        compose.runOnIdle { position = 44_500L }
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals("the lines followed the song at once", rest, middleOf("Lantern line 10") ?: Float.NaN, 2f)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun talkBacksExploreByTouchOnTheLinesHoldsThemAsAFingerDoes() = stayAfter {
+        // A finger exploring the screen with TalkBack on: hover events of a finger, never a press.
+        val at = compose.onNodeWithTag("lines").fetchSemanticsNode().boundsInWindow.center
+        compose.runOnUiThread {
+            listOf(MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE).forEach { action ->
+                val finger = MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_FINGER }
+                val place = MotionEvent.PointerCoords().apply { x = at.x; y = at.y }
+                val event = MotionEvent.obtain(0, SystemClock.uptimeMillis(), action, 1, arrayOf(finger), arrayOf(place), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+                compose.activity.window.decorView.dispatchGenericMotionEvent(event)
+                event.recycle()
+            }
+        }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aScrollOfTheLinesWithNoFingerOnThemLeavesThemAloneAsAFingersDoes() = stayAfter {
+        // TalkBack's scroll: the list's own scroll action, no finger on it.
+        compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 150f) }
     }
 
     @get:Rule

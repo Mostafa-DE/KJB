@@ -2,6 +2,8 @@ package app.lyrify.ui
 
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.material3.ColorScheme
@@ -62,6 +64,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -384,8 +387,8 @@ fun followed(follow: LyricsFollow, from: LinePlace, to: Int, lines: List<LrcLine
  * the line playing is lit whole by its colour, as Samsung Music does (lines sharing its time with it), never word by
  * word; word times in the file are not shown. Each line fades to its colour. The list follows the song with a smooth
  * scroll that keeps the line playing at the frame's anchor ([followLine]): after a seek or a tap on a line at once, but
- * never while a finger is on it, and for [LEAVE_ALONE_MS] after the user scrolls ([LyricsFollow]). With reduced motion
- * the list moves at once and the colours switch. With the song [ui] plays (the player, full lyrics; null on the lock
+ * never while a finger is on it, and for [LEAVE_ALONE_MS] after the user scrolls ([LyricsFollow]); TalkBack's exploring
+ * finger and its scrolls count as a touch. With reduced motion the list moves at once and the colours switch. With the song [ui] plays (the player, full lyrics; null on the lock
  * screen, where nothing is selected), a hold on a line selects its words: the lines become text in place ([SelectableLyrics], [entry] for Copy all lyrics),
  * the word held selected with your phone's text menu, still until nothing is selected; a tap still goes to a line.
  */
@@ -430,6 +433,8 @@ fun SyncedLyrics(
     val last = remember { Kept(LinePlace(lines, at)) }
     // Whether a tap on a line seeks, decided as each finger touches ([lineTapSeeks]).
     val taps = remember { Kept(true) }
+    // Whether the list scrolls by the lines' own follow ([followLine]): any other scroll is the user's.
+    val following = remember { Kept(false) }
     // Where the last finger landed on the lines, for the word a hold selects; null once it lifts.
     val landed = remember { Kept<Offset?>(null) }
     // The line held to select its words; null while the lines follow the song. The next song's lines end it
@@ -496,8 +501,22 @@ fun SyncedLyrics(
             // A finger still on the list: its release starts the wait again.
             // A finger still on the list: its lift starts the wait again.
             if (!follow.follows(SystemClock.elapsedRealtime())) return@LaunchedEffect
-            followLine(LazyLines(list), at, padTop, viewport, frame.anchor, smooth = !reduced && !opening.value)
+            following.value = true
+            try {
+                followLine(LazyLines(list), at, padTop, viewport, frame.anchor, smooth = !reduced && !opening.value)
+            } finally {
+                following.value = false
+            }
             opening.value = false
+        }
+        // A scroll with no finger on the list that is not its follow (TalkBack's) is a touch, as it starts and as it ends.
+        LaunchedEffect(list) {
+            var theirs = false
+            snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
+                if (scrolling) theirs = !following.value && !follow.held
+                if (theirs) follow = follow.touched(SystemClock.elapsedRealtime())
+                if (!scrolling) theirs = false
+            }
         }
         val fade = with(density) { LYRICS_FADE.toPx() }
         LazyColumn(
@@ -515,7 +534,9 @@ fun SyncedLyrics(
                             if (event.changes.any { it.changedToDownIgnoreConsumed() }) {
                                 taps.value = lineTapSeeks(event.changes.count { it.pressed }, list.isScrollInProgress)
                             }
-                            val pressed = event.changes.any { it.pressed }
+                            // A finger exploring the screen with TalkBack, hovering, holds them too.
+                            val hovering = (event.type == PointerEventType.Enter || event.type == PointerEventType.Move) && event.changes.any { it.type == PointerType.Touch }
+                            val pressed = hovering || event.changes.any { it.pressed }
                             if (pressed != follow.held) follow = if (pressed) follow.down(SystemClock.elapsedRealtime()) else follow.up(SystemClock.elapsedRealtime())
                             if (!pressed) {
                                 // Once the lift's tap, if any, is done: TalkBack's taps come without a finger.
