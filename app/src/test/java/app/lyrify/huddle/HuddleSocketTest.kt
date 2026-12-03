@@ -635,11 +635,12 @@ class HuddleSocketTest {
     }
 
     @Test
-    fun `a play pushed while the socket lingers and the read held when KJB left still waits is kept at once, not after that wait`() = runBlocking {
-        // Council c2 round 3 (Grok): one read at a time now, so the linger keep must never sit behind the held read's 25 s.
+    fun `a play pushed while the socket lingers is kept at once, even while a sync that read after KJB left is under way`() = runBlocking {
+        // Grok review (c2fix round 3): one read at a time, and the front's sync still in its invites or outbox when KJB left
+        // then held an HTTP read 25 s that never sees what the socket took, so the linger keep waited behind it.
         val http = FakeServer()
         val peer = peer()
-        val (wren, wrenState) = huddle(http, "Wren", socket(clock = System::currentTimeMillis))
+        val (wren, wrenState) = huddle(http, "Wren", socket(times.copy(lingerMs = 20_000), clock = System::currentTimeMillis))
         val history = histories.last()
         val (juniper, _) = huddle(http, "Juniper", null)
         val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
@@ -651,7 +652,14 @@ class HuddleSocketTest {
         peer.say("""{"t":"synced"}""")
         front.cancel()
         delay(100)
-        peer.say(sealed(juniperOnWren.inBox, 5, joined.friend, Message.Play("p1", System.currentTimeMillis(), lantern)))
+        // The read held when KJB left answers with Juniper's now, then the sync that was not reading yet reads.
+        peer.say(sealed(juniperOnWren.inBox, 5, joined.friend, Message.Now("n1", now, bell, NowState.PLAYING, 0)))
+        withTimeout(5_000) {
+            while (wren.state.first().live.isEmpty()) delay(20)
+        }
+        scope.launch { wren.sync(Huddle.WAIT_MS) }
+        delay(200)
+        peer.say(sealed(juniperOnWren.inBox, 6, joined.friend, Message.Play("p1", System.currentTimeMillis(), lantern)))
         withTimeoutOrNull(3_000) {
             while (history.plays(juniperOnWren.id, 0, 10).isNullOrEmpty()) delay(20)
         }

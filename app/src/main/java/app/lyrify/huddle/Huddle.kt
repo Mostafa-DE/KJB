@@ -1168,8 +1168,9 @@ class Huddle(
             if (friends.isEmpty()) return true
             val boxes = friends.map { it.inBox }
             // Held outside [one]: a card, a play or a now of yours goes meanwhile, and Undo answers at once. By HTTP, with what
-            // the live link took that is not kept yet ([HuddleSocket.waiting]): a play the server let go as it pushed it.
-            val posted = socket?.inbox(boxes, readTo, waitMs) ?: server.inbox(boxes, readTo, waitMs)?.let { read ->
+            // the live link took that is not kept yet ([HuddleSocket.waiting]): a play the server let go as it pushed it. Not
+            // held once KJB left the link: the linger keep waits behind this read.
+            val posted = socket?.inbox(boxes, readTo, waitMs) ?: server.inbox(boxes, readTo, if (socket?.wanted == false) 0 else waitMs)?.let { read ->
                 val took = socket?.waiting(boxes, readTo).orEmpty()
                 (read.keys + took.keys).associateWith { box -> (read[box].orEmpty() + took[box].orEmpty()).distinctBy { it.seq } }
             } ?: run {
