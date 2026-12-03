@@ -191,7 +191,7 @@ class PlaybackService : MediaLibraryService() {
         engine = CrossfadeEngine(
             newSlot = { GaplessEngine(this, settings::value, levels, ::mediaItem) },
             itemOf = ::mediaItem,
-            rules = QueueFadeRules(core, PlayerExtras.of(this), settings::value) { bookSpeed() },
+            rules = QueueFadeRules(core, PlayerExtras.of(this), settings::value, bookSpeed = { bookSpeed() }, campSpeed = { CampPart.speed.value }),
             focusOf = { control -> MediaFocus(this, mainLooper, control) },
             scope = scope,
             clock = SystemClock::elapsedRealtime,
@@ -205,7 +205,7 @@ class PlaybackService : MediaLibraryService() {
             engine.setPlayWhenReady(false)
             parts.forEach(ServicePart::queueStopped)
         }
-        player = LyrifyPlayer(mainLooper, engine, core, skips = ::skips, sync = ::sync, beforeSeek = ::heardSoFar)
+        player = LyrifyPlayer(mainLooper, engine, core, skips = ::skips, sync = ::sync, beforeSeek = ::heardSoFar) { CampPart.waiting.value }
         engine.addListener(Follower())
         core.follow { engine.loaded.getOrNull(engine.index)?.let { PlayerAt(it, engine.positionMs) } }
         thumbnails = ThumbnailLoader(this)
@@ -249,20 +249,22 @@ class PlaybackService : MediaLibraryService() {
                 .collect { engine.setRepeat(it); player.changed() }
         }
         // A live Camp plays without Crossfade (CampPart), each change by hand to another song (Next, Previous, a song
-        // picked, the Camp's own song put on) over the short fade.
+        // picked, the Camp's own song put on) over the short fade, and holds the Wi-Fi awake with the screen off: its
+        // states and clock samples keep coming.
         scope.launch {
             combine(settings, CampPart.live) { now, camp -> now to camp }.collect { (now, camp) ->
                 engine.setCrossfade(if (camp) 0 else now.audio.crossfadeSeconds)
                 engine.handFadeMs = if (camp) SHORT_FADE_MS else 0
+                engine.setWakeMode(if (camp) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
                 engine.setGapless(now.advanced.gaplessPlayback)
                 player.changed()
             }
         }
         // Offload only while no stage changes the sound (levelling, the equalizer of the output playing), once the
-        // equalizer is read; turned back on only at a song start (OffloadGate).
+        // equalizer is read, and no Camp is live; turned back on only at a song start (OffloadGate).
         scope.launch {
             val live = LiveEq.of(this@PlaybackService)
-            combine(settings, live.profiles, live.sound) { now, profiles, eq -> offloadWanted(now, eq.takeIf { profiles != null }) }
+            combine(settings, live.profiles, live.sound, CampPart.live) { now, profiles, eq, camp -> offloadWanted(now, eq.takeIf { profiles != null }, camp) }
                 .distinctUntilChanged()
                 .collect(offload::wanted)
         }
@@ -446,13 +448,12 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onSeeked(fromMs: Long, toMs: Long) = tracker.seeked(fromMs, toMs)
 
-        /** The queue ended with Repeat off: KJB waits at its first song, paused. */
+        /** The queue ended with Repeat off: KJB waits at its first song, paused; a live Camp's follower goes on from there ([parkAtEnd]). */
         override fun onEnded() {
             // An emptied player (the queue's last song removed) also ends: that play stopped where it was.
             if (engine.loaded.isEmpty()) return tracker.end(PlayEnd.STOPPED)
             tracker.end(PlayEnd.FINISHED)
-            engine.setPlayWhenReady(false)
-            engine.seek(0, 0)
+            parkAtEnd(engine, CampPart.following.value)
         }
 
         /**

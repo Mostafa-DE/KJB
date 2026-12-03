@@ -1,5 +1,6 @@
 package app.lyrify.audio
 
+import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -13,10 +14,13 @@ import app.lyrify.player.ExtrasSaid
 import app.lyrify.player.FakeExtrasPort
 import app.lyrify.player.POSITION_EVERY_MS
 import app.lyrify.player.PlayTracker
+import app.lyrify.player.PlaybackPlace
+import app.lyrify.player.PlayerCore
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.Playing
 import app.lyrify.player.Projected
 import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueStorage
 import app.lyrify.player.Repeat
 import app.lyrify.player.SleepDriver
 import app.lyrify.player.SleepTimer
@@ -28,6 +32,7 @@ import app.lyrify.player.sessionView
 import app.lyrify.player.sleepAfter
 import app.lyrify.player.sleepFadeVolume
 import app.lyrify.settings.RememberPlace
+import app.lyrify.settings.Settings
 import app.lyrify.stats.FakePlayLog
 import app.lyrify.stats.PlayCounter
 import app.lyrify.stats.PlayEnd
@@ -36,6 +41,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -105,6 +111,59 @@ class CrossfadeEngineTest {
     }
 
     @Test
+    fun `a live Camp's held start pauses the player silent yet reads as playing, a Play keeps it, a Pause ends it, and it plays when let go (ss1)`() = runTest {
+        // The owner (ss1): no "Paused" in the notification for the second a move waits for its start.
+        val rig = FadeRig(this, crossfadeSeconds = 0)
+        rig.engine.handFadeMs = SHORT_FADE_MS
+        rig.run(10_000)
+        val player = rig.made(0)
+        rig.engine.campHold(true)
+        rig.run(10)
+        assertFalse(player.playWhenReady)
+        assertFalse(rig.engine.isPlaying)
+        assertTrue("it reads as playing", rig.engine.playWhenReady)
+        // Its move made meanwhile: a plain move, no fade by hand, so the song going out never comes back at the start.
+        rig.engine.seek(1, 0)
+        assertEquals(listOf(player), rig.live)
+        assertEquals(1, rig.engine.index)
+        rig.engine.setPlayWhenReady(true)
+        rig.run(FakeSlot.BUFFER_MS + 50)
+        assertFalse("a Play while it holds plays nothing yet", player.playWhenReady)
+        rig.engine.campHold(false)
+        rig.run(FakeSlot.BUFFER_MS + 50)
+        assertTrue(rig.engine.isPlaying)
+        assertFalse(rig.engine.campHolding)
+        // A Pause while it holds is a real one: the hold ends, and letting it go plays nothing.
+        rig.engine.campHold(true)
+        rig.engine.setPlayWhenReady(false)
+        assertFalse(rig.engine.playWhenReady)
+        assertFalse(rig.engine.campHolding)
+        rig.engine.campHold(false)
+        rig.run(100)
+        assertFalse(player.playWhenReady)
+    }
+
+    @Test
+    fun `a live Camp's host takes each move of its own player before the engine moves, and the engine moves only when it does not (ss1)`() = runTest {
+        val rig = FadeRig(this, crossfadeSeconds = 0)
+        rig.engine.handFadeMs = SHORT_FADE_MS
+        rig.run(10_000)
+        val asked = mutableListOf<Pair<Long, Long>>()
+        var takes = true
+        rig.engine.campMoves = { uid, positionMs -> takes.also { asked += uid to positionMs } }
+        rig.engine.seek(2, 0)
+        rig.engine.seek(0, 42_000)
+        assertEquals(listOf(rig.uids[2] to 0L, rig.uids[0] to 42_000L), asked)
+        assertEquals("taken: the engine stays", 0, rig.engine.index)
+        assertEquals(listOf(rig.made(0)), rig.live)
+        assertTrue(rig.engine.positionMs < 42_000)
+        takes = false
+        rig.engine.seek(1, 0)
+        assertEquals(1, rig.engine.index)
+        rig.engine.campMoves = null
+    }
+
+    @Test
     fun `in a live Camp a Next by hand fades over 300 ms with Crossfade off, the song coming in taking the queue and the focus`() = runTest {
         val rig = FadeRig(this, crossfadeSeconds = 0)
         rig.engine.handFadeMs = SHORT_FADE_MS
@@ -135,6 +194,161 @@ class CrossfadeEngineTest {
         rig.engine.handFadeMs = 0
         rig.engine.seek(3, 0)
         assertEquals(listOf(coming), rig.live)
+    }
+
+    @Test
+    fun `while a Camp is live every player holds the Wi-Fi awake too, each one coming in by hand as well, and lets it go after`() = runTest {
+        // cs1 item 9: with the screen off a Camp's player held only the CPU awake, and the Wi-Fi slept under the Camp's
+        // states and clock samples.
+        val rig = FadeRig(this, crossfadeSeconds = 0)
+        rig.engine.handFadeMs = SHORT_FADE_MS
+        rig.engine.setWakeMode(C.WAKE_MODE_NETWORK)
+        rig.run(10_000)
+        assertEquals(C.WAKE_MODE_NETWORK, rig.made(0).wakeMode)
+        rig.engine.seek(1, 0)
+        val (_, coming) = rig.two(rig.live)
+        assertEquals(C.WAKE_MODE_NETWORK, coming.wakeMode)
+        rig.run(FakeSlot.BUFFER_MS + SHORT_FADE_MS + 50)
+        rig.engine.setWakeMode(C.WAKE_MODE_LOCAL)
+        assertEquals(C.WAKE_MODE_LOCAL, coming.wakeMode)
+        rig.engine.seek(2, 0)
+        assertEquals(C.WAKE_MODE_LOCAL, rig.two(rig.live).second.wakeMode)
+    }
+
+    @Test
+    fun `while a live Camp's follower drives it each song pauses at its end, the one playing and each one coming in by hand`() = runTest {
+        // Camp sync (cs1 item 1): with Crossfade off a song's end went on to the next song by itself, from its start,
+        // before the follower put it on at the Camp's place: a flash of its start, or of a song the Camp no longer plays.
+        val rig = FadeRig(this, crossfadeSeconds = 0)
+        rig.engine.handFadeMs = SHORT_FADE_MS
+        rig.engine.setPauseAtEndOfItems(true)
+        rig.run(10_000)
+        rig.engine.seek(1, 0)
+        rig.two(rig.live)
+        rig.run(FakeSlot.BUFFER_MS + SHORT_FADE_MS + 50)
+        rig.runToLeft(-500)
+        assertEquals("no song started by itself", listOf(rig.start(0), rig.start(1)), rig.heard.starts)
+        assertEquals(1, rig.engine.index)
+        assertFalse(rig.engine.playWhenReady)
+        assertEquals(Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM, rig.engine.pausedFor)
+        // Followed no more: songs go on by themselves again.
+        rig.engine.setPauseAtEndOfItems(false)
+        rig.engine.seek(2, 0)
+        rig.engine.setPlayWhenReady(true)
+        rig.run(1_000)
+        rig.runToLeft(-500)
+        assertEquals(rig.start(3, natural = true), rig.heard.starts.last())
+    }
+
+    @Test
+    fun `a pause made as a listener hears of a change reads paused at once, and the listeners hear of it only after that change, its reason last, as Media3 tells them`() = runTest {
+        // Council round 3 (fx2 7a): Media3's ListenerSet holds a change made inside a listener's callback till every listener
+        // heard the event, so a later listener still hears the seek before the pause, and the pause's own reason (the
+        // user's, as setPlayWhenReady gives it) is noted after the queue's end: it overwrote a reason set right after the
+        // call, as PlaybackService's park at the queue's end does (Opus P2-1); the engine keeps it the queue's end (fx3 item 1).
+        val rig = FadeRig(this, crossfadeSeconds = 0)
+        val read = mutableListOf<String>()
+        rig.engine.addListener(object : EngineListener {
+            override fun onSeeked(fromMs: Long, toMs: Long) {
+                rig.engine.setPlayWhenReady(false)
+            }
+
+            override fun onEnded() {
+                rig.engine.pauseAtQueueEnd()
+                read += "paused ${!rig.engine.playWhenReady}"
+            }
+        })
+        rig.engine.addListener(object : EngineListener {
+            override fun onSeeked(fromMs: Long, toMs: Long) {
+                read += "seek heard after ${rig.heard.events.last()}"
+            }
+        })
+        rig.run(1_000)
+        rig.engine.seek(0, 20_000)
+        assertEquals(listOf("seek heard after seeked 20000"), read)
+        assertEquals(listOf("seeked 20000", "playing false"), rig.heard.events.takeLast(2))
+        rig.engine.seek(3, 50_000)
+        rig.engine.setPlayWhenReady(true)
+        rig.run(11_000)
+        assertEquals("paused true", read.last())
+        assertEquals(Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM, rig.engine.pausedFor)
+        // Not inside a callback, the reason set after the call stands.
+        rig.engine.setPlayWhenReady(true)
+        rig.engine.pauseAtQueueEnd()
+        assertEquals(Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM, rig.engine.pausedFor)
+    }
+
+    @Test
+    fun `a song change made as a listener hears of a change is told later with the song it went to then, though the songs held changed since, as Media3 tells it`() {
+        // Finding fx2-F1 (cx1): Media3 hands a song change's media item to its event as the change is made (ExoPlayerImpl),
+        // so the engine reshaping what a player holds in the same callback never changes the song told. The fake read the
+        // song as it told it, and so told one song too far.
+        val slot = FakeSlot(0, { 0L }, { 180_000L })
+        slot.load(tones(3).mapIndexed { at, song -> Projected(at + 1L, song) }, 0, 0)
+        val heard = mutableListOf<String>()
+        slot.addListener(object : EngineListener {
+            override fun onError(error: PlaybackException, next: Int) {
+                heard += "error"
+                slot.seek(1, 0)
+                slot.apply(Edit.Remove(0))
+                slot.seek(1, 0)
+            }
+
+            override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
+                heard += "start $uid, now on ${slot.uid}"
+            }
+        })
+        slot.fail()
+        // Each move names its own song, though the player is on the last one by the time either is told.
+        assertEquals(listOf("error", "start 2, now on 3", "start 3, now on 3"), heard)
+    }
+
+    @Test
+    fun `a player that fails tells the song after it as ExoPlayer's next does - round to the first with Repeat all, none after the last otherwise`() {
+        // Grok review (cx1): GaplessEngine reads player.nextMediaItemIndex, which goes round with Repeat all; Repeat one
+        // moves on as Repeat off does (Media3 navigates it so).
+        fun nextOn(repeat: Repeat, at: Int): Int {
+            val slot = FakeSlot(0, { 0L }, { 180_000L })
+            slot.load(tones(3).mapIndexed { place, song -> Projected(place + 1L, song) }, at, 0)
+            slot.setRepeat(repeat)
+            var told = Int.MIN_VALUE
+            slot.addListener(object : EngineListener {
+                override fun onError(error: PlaybackException, next: Int) {
+                    told = next
+                }
+            })
+            slot.fail()
+            return told
+        }
+        assertEquals(0, nextOn(Repeat.ALL, at = 2))
+        assertEquals(2, nextOn(Repeat.ALL, at = 1))
+        assertEquals(C.INDEX_UNSET, nextOn(Repeat.OFF, at = 2))
+        assertEquals(C.INDEX_UNSET, nextOn(Repeat.ONE, at = 2))
+        assertEquals(1, nextOn(Repeat.ONE, at = 0))
+    }
+
+    @Test
+    fun `a player sounds a moment after it begins to play, its place standing till then, after a Pause and after a load alike`() {
+        // Council round 3 (fx2 7b): an AudioTrack starts tens of ms after Play; the fake played from the very ms.
+        var now = 0L
+        val slot = FakeSlot(0, { now }, { 180_000L }, resumeMs = 40)
+        slot.load(listOf(Projected(1, tones(1)[0])), 0, 10_000)
+        slot.setPlayWhenReady(true)
+        now = FakeSlot.BUFFER_MS
+        slot.advance()
+        assertTrue(slot.isPlaying && slot.stalling)
+        now += 40
+        assertEquals(10_000, slot.positionMs)
+        assertFalse(slot.stalling)
+        now += 100
+        assertEquals(10_100, slot.positionMs)
+        slot.setPlayWhenReady(false)
+        slot.setPlayWhenReady(true)
+        now += 30
+        assertEquals(10_100, slot.heardMs)
+        assertTrue(slot.stalling)
+        now += 20
+        assertEquals(10_110, slot.heardMs)
     }
 
     @Test
@@ -723,6 +937,32 @@ class CrossfadeEngineTest {
         })
         backgroundScope.launch { driver.run() }
         return extras
+    }
+
+    @Test
+    fun `in a live Camp a song coming in by hand takes the Camp's speed, never its own saved one or its book's`() = runTest {
+        // cs1 item 10 (Codex #8): a hand fade's player came in at the song's saved speed while the Camp played at 1, and the
+        // speeds applied after never changed, so the member drifted and was sought.
+        val storage = object : QueueStorage {
+            override suspend fun load(): Pair<QueueBook, Repeat> = QueueBook() to Repeat.OFF
+
+            override suspend fun saveBook(book: QueueBook): Boolean = true
+
+            override suspend fun savePlace(place: PlaybackPlace) = Unit
+        }
+        val core = PlayerCore(storage, backgroundScope, wall = { currentTime })
+        runCurrent()
+        val songs = tones(2)
+        core.switch { it.play(songs.map { song -> song.ref }, 0, PLAYLIST, currentTime) }
+        val saved = core.book.value.current!!.items[1].uid
+        val extras = PlayerExtras(MemorySongState(SongState(speeds = mapOf(songs[1].path to Speed(1.5f)))), backgroundScope)
+        runCurrent()
+        var camp: Speed? = Speed(0.98f)
+        val rules = QueueFadeRules(core, extras, { Settings() }, bookSpeed = { Speed(1.25f) }, campSpeed = { camp })
+        assertEquals(PlaybackParameters(0.98f), rules.parametersOf(saved))
+        camp = null
+        assertEquals("a book's own, out of a Camp", PlaybackParameters(1.25f), rules.parametersOf(saved))
+        assertEquals("the song's own", PlaybackParameters(1.5f), QueueFadeRules(core, extras, { Settings() }).parametersOf(saved))
     }
 
     @Test
@@ -1588,10 +1828,12 @@ class CrossfadeEngineTest {
         runCurrent()
         // The loop's end lies past the song's end, so the song plays out and the next one starts.
         extras.change { it.copy(part = AbPart(rig.songs[0].path, 50_000, 65_000)) }
-        rig.run(60_000 + 100)
+        // From A (the part's place at once) to the song's end, 10 s once it buffered, then back at A once it buffered there
+        // (a buffer's time is no time played).
+        rig.run(FakeSlot.BUFFER_MS + 10_000 + FakeSlot.BUFFER_MS + 100)
         assertEquals(rig.start(0), rig.heard.starts.last())
         assertEquals(0, rig.engine.index)
-        assertTrue(rig.engine.positionMs in 50_000L..50_200L)
+        assertTrue("${rig.engine.positionMs}", rig.engine.positionMs in 50_000L..50_200L)
         // Back on the player it played on, at full volume: no fade in.
         assertEquals(rig.uids[0], rig.made(0).uid)
         assertEquals(1f, rig.made(0).volume, 0f)

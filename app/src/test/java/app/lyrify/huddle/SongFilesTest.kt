@@ -14,6 +14,7 @@ import app.lyrify.ui.PanelLyrics
 import app.lyrify.ui.readLrc
 import app.lyrify.ui.songLyrics
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,6 +25,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
@@ -904,6 +906,48 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a streamed song the Camp moved past is let go off the caller's thread, once no reader can find it (cs2 item 3)`() = runBlocking {
+        // Council round 2: the follower's step, on the main thread, closed the stream itself.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val sender = Side("sender", server, listOf(wren))
+            val song = sender.song(Random(23).nextBytes(Messages.FILE_PART_BYTES.toInt() + 99))
+            sender.phone.library += song
+            sender.files(scope).send(song.ref, listOf(wren.id), campId = "k".repeat(22))
+            val file = sender.friends.cards.single().second.file!!
+            sender.files(scope).upload(file.fileId)
+
+            val receiver = Side("receiver", server, listOf(juniper))
+            receiver.phone.room = false
+            val io = StandardTestDispatcher()
+            val files = receiver.files(scope, windowRecords = 8, io = io)
+            files.fetch(file, CampFetch.STREAM)
+            withTimeout(5_000) {
+                while (files.playable(file.hash) == null) kotlinx.coroutines.delay(10)
+            }
+            val source = files.source(file.fileId) as Arrival
+            val read = ByteArray(1_000)
+            fun first() = try {
+                source.read(0, read, 0, read.size)
+            } catch (_: IOException) {
+                -1
+            }
+            assertEquals(read.size, first())
+
+            files.played(file.hash)
+            assertNull("no reader finds it from now", files.playable(file.hash))
+            assertNull(files.source(file.fileId))
+            assertTrue("its fetch and its readers stop at once", source.failed)
+            assertEquals("not closed on the caller's thread", read.size, first())
+            io.scheduler.advanceUntilIdle()
+            assertEquals("closed off it: nothing read after", -1, first())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `a Camp song streamed through the cache goes on after the network was gone a while`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
@@ -1434,6 +1478,23 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a window let go takes no record a fetch still under way brings, so nothing reads it after (cs2 item 3, Grok review)`() {
+        // Grok review: a pull still under way put a record back into a window closed off the caller's thread.
+        val bytes = Random(33).nextBytes(4 * FileSeal.RECORD_BYTES)
+        val arrival = Arrival(File(folder.newFolder("let-go"), "x.mp3"), bytes.size.toLong(), keep = false, waitMs = 100)
+        arrival.failed = true
+        arrival.close()
+        arrival.put(0, bytes.copyOfRange(0, FileSeal.RECORD_BYTES))
+        assertFalse(arrival.has(0))
+        val read = try {
+            arrival.read(0, ByteArray(10), 0, 10)
+        } catch (_: IOException) {
+            -1
+        }
+        assertEquals(-1, read)
+    }
+
+    @Test
     fun `while the player reads a song still arriving a fetch takes 4 records at most, so a record it waits for never waits behind a part`() {
         // Camp sync audit, issue 1: a record the player waited for came only after a whole 1 MiB GET under way.
         val arrival = Arrival(File(folder.newFolder("runs"), "x.mp3"), 40L * FileSeal.RECORD_BYTES, keep = true, waitMs = 1_000)
@@ -1934,7 +1995,7 @@ class SongFilesTest {
         val dir = File(root, "received")
         val friends = FakeFriends(friends)
 
-        fun files(scope: CoroutineScope, windowRecords: Int = 64) = SongFiles(
+        fun files(scope: CoroutineScope, windowRecords: Int = 64, io: CoroutineDispatcher = Dispatchers.IO) = SongFiles(
             this.friends,
             server,
             server,
@@ -1949,6 +2010,7 @@ class SongFilesTest {
             retryMs = listOf(1, 1, 1),
             waitMs = 2_000,
             windowRecords = windowRecords,
+            io = io,
         )
 
         /** A full disk for the book ([on]): its next copy cannot be written beside it. */

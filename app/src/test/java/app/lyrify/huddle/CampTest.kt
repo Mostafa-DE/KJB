@@ -3,10 +3,12 @@ package app.lyrify.huddle
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.CampSettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -15,14 +17,18 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.random.Random
 
 /**
  * A Camp (spec 2 and Amendments 1 and 2): the shared timeline, the clock, drift, the filler, and the host's and members'
@@ -47,7 +53,8 @@ class CampTest {
         control: CampControl = CampControl.HOST,
         membersAdd: Boolean = false,
         autoSend: Boolean = true,
-    ) = Message.CampState("s$seq", 0, camp, seq, serverMs, positionMs, playing, song, song?.let { "h-lantern" }, next = next, members = members, control = control, membersAdd = membersAdd, autoSend = autoSend)
+        startMs: Long? = null,
+    ) = Message.CampState("s$seq", 0, camp, seq, serverMs, positionMs, playing, song, song?.let { "h-lantern" }, next = next, members = members, control = control, membersAdd = membersAdd, autoSend = autoSend, startMs = startMs)
 
     @Test
     fun `any phone works out the song and place from the state, across song ends, and nothing past the last song`() {
@@ -99,26 +106,119 @@ class CampTest {
         ClockSample(atMs * 1_000_000, (atMs + upMs + offsetMs).toDouble(), (atMs + rttMs) * 1_000_000)
 
     @Test
-    fun `the clock takes the offset of the sample with the lowest round trip of the last 16, and jitter moves it no more than that trip`() {
+    fun `the clock takes the middle of where the bounds of its last 16 samples meet, and jitter moves it no more than half the best trip`() {
         val clock = CampClock()
         assertFalse(clock.ready)
         assertNull(clock.serverNow(0))
-        // Round trips of 80 to 290 ms, each split unevenly: the best has 20 ms, 12 of them on the way there.
+        // Round trips of 80 to 290 ms, each split unevenly: the best has 20 ms, 12 of them on the way there. Each sample's
+        // reading is within half its trip of the true offset; they all meet from 1 ms under it to 5 ms over (ck1).
         val trips = listOf(80L to 70L, 150L to 10L, 20L to 12L, 290L to 280L, 120L to 5L, 60L to 50L, 200L to 20L, 90L to 89L)
         trips.forEachIndexed { i, (rtt, up) -> assertTrue(clock.add(sample(i * 250L, rtt, up))) }
         assertTrue(clock.ready)
-        assertEquals(20L, clock.rttMs)
-        // Its own error: 12 ms up of 20 is 2 ms off the middle.
+        // The round trip now: the best of the newest 3 (60, 200 and 90 ms), not the best kept.
+        assertEquals(60L, clock.rttMs)
         assertEquals(OFFSET + 2, clock.offsetMs)
-        assertTrue(abs(clock.offsetMs!! - OFFSET) <= clock.rttMs!! / 2)
+        assertTrue(abs(clock.offsetMs!! - OFFSET) <= 20 / 2)
         assertEquals(5_000 + OFFSET + 2, clock.serverNow(5_000 * 1_000_000L))
         assertFalse(clock.weak)
-        // A round trip over a second is dropped; the best sample leaves after 16 newer ones.
+        // A round trip over a second is dropped. Over 16 samples, the widest goes, never the newest 3 (council round 4, Fable
+        // P3-9, fx6 item 4): 16 slow ones after, the best sample stays the clock.
         assertFalse(clock.add(sample(3_000, 1_001, 500)))
         repeat(16) { assertTrue(clock.add(sample(10_000L + it * 250, 310, 160, OFFSET + 7))) }
         assertEquals(310L, clock.rttMs)
-        assertEquals(OFFSET + 7 + 160 - 155, clock.offsetMs)
+        assertEquals(OFFSET + 2, clock.offsetMs)
         assertTrue("over 300 ms: a weak connection", clock.weak)
+    }
+
+    @Test
+    fun `under jittered round trips the clock comes within half the best trip of the true offset, nearer than the fastest sample alone, a fast reading off by more than its trip dropped`() {
+        // ck1 (ss1-spec 3): the offset was the fastest sample's own reading, however unevenly its trip was split, and one
+        // fast reading off by more than its trip (stamped late on its way) was the clock. 50 bursts of 16, each way 10 ms
+        // and a jitter of 30 ms on average, one such reading 150 ms off somewhere in each.
+        var error = 0L
+        var fastestError = 0L
+        repeat(50) { seed ->
+            val random = Random(seed)
+            val clock = CampClock()
+            val trips = List(16) { (10 + (-ln(1 - random.nextDouble()) * 30).toLong()) to (10 + (-ln(1 - random.nextDouble()) * 30).toLong()) }
+            val late = random.nextInt(trips.size + 1)
+            trips.forEachIndexed { i, (up, down) ->
+                if (i == late) clock.add(sample(i * 125L - 60, 4, 2, OFFSET + 150))
+                clock.add(sample(i * 125L, up + down, up))
+            }
+            if (late == trips.size) clock.add(sample(trips.size * 125L, 4, 2, OFFSET + 150))
+            val off = abs(clock.offsetMs!! - OFFSET)
+            val best = trips.minOf { (up, down) -> up + down }
+            assertTrue("burst $seed: $off ms off, best trip $best ms", off * 2 <= best + 1)
+            error += off
+            fastestError += trips.minBy { (up, down) -> up + down }.let { (up, down) -> abs(up - down) / 2 }
+        }
+        assertTrue("$error ms off in all, the fastest samples alone $fastestError ms", error < fastestError)
+    }
+
+    @Test
+    fun `the round trip and a weak connection go by the newest 3 samples, so a link gone slow shows at once`() {
+        // ck1 review (Grok): the round trip was the best kept, and once steady the window spans 10 minutes, so a member's
+        // guess waited for an answer as on the fast link long after it went slow, and Weak connection never showed.
+        val clock = CampClock()
+        repeat(16) { assertTrue(clock.add(sample(it * 125L, 40, 20))) }
+        assertEquals(40L, clock.rttMs)
+        repeat(3) { assertTrue(clock.add(sample(30_000L + it * 125, 600, 300))) }
+        assertEquals(600L, clock.rttMs)
+        assertTrue(clock.weak)
+        assertEquals("the fast samples still tell the offset", OFFSET, clock.offsetMs)
+    }
+
+    @Test
+    fun `a fast sample minutes old gives way to a fresh one as the phone's clock drifts`() {
+        // ck1: once steady the Camp samples every 2 minutes, so the window holds samples up to 10 minutes old, and a phone's
+        // clock drifts tens of ppm off the server's. The fastest sample was the clock however old it was.
+        val clock = CampClock()
+        assertTrue(clock.add(sample(0, 10, 5)))
+        assertTrue(clock.add(sample(125, 40, 20)))
+        assertTrue(clock.add(sample(250, 40, 20)))
+        assertEquals(OFFSET, clock.offsetMs)
+        // 10 minutes on, the phone's clock 50 ppm slow: the server is 30 ms further ahead. The old samples' bounds grew by
+        // up to 100 ppm of their age (60 ms), so the first fresh one meets them, and it is the clock.
+        assertTrue(clock.add(sample(600_000, 40, 20, OFFSET + 30)))
+        assertFalse(clock.doubted)
+        assertEquals(OFFSET + 30, clock.offsetMs)
+    }
+
+    @Test
+    fun `the clock settles on 3 samples, never on one, and one sample far off is doubted, 3 agreeing far off start it over`() {
+        // cs1 item 8 (Grok #4b): one sample under 300 ms settled the clock, and after a network change the best sample of
+        // up to two minutes before stayed the authority. ck1: one good sample far off was the clock at once, though one
+        // reading off by more than its trip (stamped late) is all it takes; now it is doubted till 3 agree.
+        val clock = CampClock()
+        assertTrue(clock.add(sample(0, 250, 125)))
+        assertFalse("one sample", clock.settled)
+        assertTrue(clock.add(sample(250, 80, 40)))
+        assertFalse(clock.settled)
+        assertTrue(clock.add(sample(500, 120, 60)))
+        assertTrue(clock.settled)
+        assertEquals(OFFSET, clock.offsetMs)
+        assertFalse(clock.doubted)
+        // A weak sample far off moves nothing: the samples before stay the clock.
+        assertTrue(clock.add(sample(750, 600, 300, offsetMs = OFFSET + 2_000)))
+        assertEquals(OFFSET, clock.offsetMs)
+        assertTrue(clock.settled)
+        assertTrue(clock.doubted)
+        // A good one 500 ms off moves nothing either, and one that meets the clock ends the doubt.
+        assertTrue(clock.add(sample(1_000, 200, 100, offsetMs = OFFSET + 500)))
+        assertEquals(OFFSET, clock.offsetMs)
+        assertTrue(clock.doubted)
+        assertTrue(clock.add(sample(1_250, 100, 50)))
+        assertFalse(clock.doubted)
+        assertEquals(OFFSET, clock.offsetMs)
+        // 3 in a row 500 ms off that agree: the samples before go, and the clock is settled on them.
+        assertTrue(clock.add(sample(1_500, 200, 100, offsetMs = OFFSET + 500)))
+        assertTrue(clock.add(sample(1_750, 200, 100, offsetMs = OFFSET + 500)))
+        assertEquals(OFFSET, clock.offsetMs)
+        assertTrue(clock.add(sample(2_000, 200, 100, offsetMs = OFFSET + 500)))
+        assertFalse(clock.doubted)
+        assertEquals(OFFSET + 500, clock.offsetMs)
+        assertTrue(clock.settled)
     }
 
     // Drift
@@ -170,8 +270,8 @@ class CampTest {
 
     // Following the timeline
 
-    private fun at(path: String?, positionMs: Long, playing: Boolean = true, buffering: Boolean = false, speed: Float = 1f, suppressed: Boolean = false, durationMs: Long = 0) =
-        CampAt(path, positionMs, playing, buffering, speed, suppressed, durationMs)
+    private fun at(path: String?, positionMs: Long, playing: Boolean = true, buffering: Boolean = false, speed: Float = 1f, suppressed: Boolean = false, durationMs: Long = 0, ended: Boolean = false, nextPath: String? = null) =
+        CampAt(path, positionMs, playing, buffering, speed, suppressed, durationMs, ended, nextPath)
 
     private val lanternCopy = SongRef("/storage/emulated/0/Music/Paper Lantern.flac")
     private val bellCopy = SongRef("/storage/emulated/0/Music/Brass Bell.mp3")
@@ -191,14 +291,496 @@ class CampTest {
         assertEquals(CampStep(next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 1_500, 0, at(lanternCopy.path, 60_900), copies::get) { _, _ -> null })
         now = 1_100
         assertEquals(CampStep(next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 2_100, 0, at(lanternCopy.path, 61_000, buffering = true), copies::get) { _, _ -> null })
-        // It plays; a second on, 100 ms ahead: a little slower; 500 ms behind: a seek, with the in-song lead (the start's
-        // 1.1 s is a put-on's lead).
+        // It plays (its put-on timed to its first sound, never to this callback: fx6-F2); a second on, 100 ms ahead: the
+        // put-on's landing over 50 ms off is dipped to the aim at once, never left to speed (fx6 item 7).
         follower.ready()
-        now = 2_100
-        assertEquals(CampStep(speed = 0.98f, next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 2_100, 0, at(lanternCopy.path, 62_200), copies::get) { _, _ -> null })
-        assertEquals("the start took 1.1 s", seekLead(120, 1_100), follower.leadMs(CampSeek.PUT_ON))
+        assertEquals(120L, follower.leadMs(CampSeek.PUT_ON))
         val lead = follower.leadMs(CampSeek.IN_SONG)
-        assertEquals(CampStep(seekTo = 63_100 + lead + CampFollower.DIP_OUT_MS, next = bellCopy, dip = true), follower.step(state(positionMs = 60_000), SERVER + 3_100, 0, at(lanternCopy.path, 62_600, speed = 0.98f), copies::get) { _, _ -> null })
+        now = 2_100
+        assertEquals(CampStep(seekTo = 62_100 + lead + CampFollower.DIP_OUT_MS, next = bellCopy, dip = true), follower.step(state(positionMs = 60_000), SERVER + 2_100, 0, at(lanternCopy.path, 62_200), copies::get) { _, _ -> null })
+        // Played after it; a second on, 100 ms ahead: a little slower; 500 ms behind: faster at once, and a seek once a step
+        // half a second on still finds it so (cs1 item 5), with the in-song lead.
+        now = 2_300
+        follower.ready()
+        now = 3_300
+        assertEquals(CampStep(speed = 0.98f, next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 3_300, 0, at(lanternCopy.path, 63_400), copies::get) { _, _ -> null })
+        now = 4_300
+        assertEquals(CampStep(speed = 1.04f, next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 4_300, 0, at(lanternCopy.path, 63_800, speed = 0.98f), copies::get) { _, _ -> null })
+        now = 4_800
+        assertEquals(CampStep(seekTo = 64_800 + follower.leadMs(CampSeek.IN_SONG) + CampFollower.DIP_OUT_MS, next = bellCopy, dip = true), follower.step(state(positionMs = 60_000), SERVER + 4_800, 0, at(lanternCopy.path, 64_320, speed = 1.04f), copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `a song put on is not put on again till it plays, though the player is not on it yet or not playing yet`() {
+        // cs1 item 3 (Grok #2): a second state while the load was on its way (a coalesced change, a guess's answer) put
+        // the song on again, from a jump the bridge took for a new move: a restart of a song already sounding.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        fun step(serverMs: Long, at: CampAt, positionMs: Long = 60_000, seq: Long = 1) = follower.step(state(positionMs = positionMs, seq = seq), SERVER + serverMs, 0, at, copies::get) { _, _ -> null }
+        assertEquals(lanternCopy, step(0, at(null, 0, playing = false)).play)
+        now = 50
+        assertEquals("the host's state 50 ms on, the player not there yet", CampStep(next = bellCopy), step(0, at(null, 0, playing = false), positionMs = 60_050, seq = 2))
+        now = 300
+        assertEquals("there, not playing yet", CampStep(next = bellCopy), step(250, at(lanternCopy.path, 60_120, playing = false), positionMs = 60_050, seq = 2))
+        // It plays: a real mismatch after that is put on again.
+        follower.ready()
+        now = 2_000
+        assertEquals(lanternCopy, step(1_950, at(null, 0, playing = false), positionMs = 60_050, seq = 2).play)
+        // One that never plays (its file failed) goes on again once it stalled; paused for everyone, the same.
+        val stuck = CampFollower { now * 1_000_000 }
+        now = 0
+        assertEquals(lanternCopy, stuck.step(state(positionMs = 60_000), SERVER, 0, at(null, 0, playing = false), copies::get) { _, _ -> null }.play)
+        now = 1_000
+        assertNull(stuck.step(state(positionMs = 60_000), SERVER + 1_000, 0, at(null, 0, playing = false), copies::get) { _, _ -> null }.play)
+        now = 1_600
+        assertEquals(lanternCopy, stuck.step(state(positionMs = 60_000), SERVER + 1_600, 0, at(null, 0, playing = false), copies::get) { _, _ -> null }.play)
+        val paused = CampFollower { now * 1_000_000 }
+        assertEquals(lanternCopy, paused.step(state(positionMs = 60_000, playing = false), SERVER, 0, at(null, 0, playing = false), copies::get) { _, _ -> null }.play)
+        assertEquals(CampStep(playing = false), paused.step(state(positionMs = 60_000, playing = false, seq = 2), SERVER, 0, at(null, 0, playing = false), copies::get) { _, _ -> null })
+    }
+
+    // Scheduled starts (ss1, the owner's option C): each move a host makes starts at one time on every phone, the state's
+    // start; what plays fades out over the wait, the move is made ready silent, and it plays at the start.
+
+    private val ferryCopy = SongRef("/storage/emulated/0/Music/Night Ferry.mp3")
+
+    @Test
+    fun `a start ahead fades what plays out over the wait, then puts its song on held, silent, and plays it a start's lead before the start (ss1)`() {
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        // The host's Next: the lantern from its start, a second ahead on the Camp's clock; this phone still plays the ferry.
+        fun step(at: CampAt) = follower.step(state(positionMs = 0, startMs = SERVER + 1_000), SERVER + now, 0, at, copies::get) { _, _ -> null }
+        // A phone that timed its loads: 120 ms to be ready (untimed, it gives one 600; council round 5, Opus F1).
+        follower.prepared(120)
+        val start = follower.leadMs(CampSeek.START)
+        val prepare = follower.leadMs(CampSeek.PREPARE)
+        val fade = 1_000 - start - prepare
+        assertEquals(CampStep(next = bellCopy, wakeMs = fade, fadeOutMs = fade), step(at(ferryCopy.path, 30_000)))
+        // Woken in the fade (the player stirred): it fades on.
+        now = 300
+        assertEquals(CampStep(next = bellCopy, wakeMs = fade - 300, fadeOutMs = fade - 300), step(at(ferryCopy.path, 30_300)))
+        // Faded out: the lantern on, held at its start, a slow load's time before the start's.
+        now = fade
+        assertEquals(CampStep(play = lanternCopy, seekTo = 0, playing = false, next = bellCopy, wakeMs = prepare, held = true), step(at(ferryCopy.path, 30_000 + fade)))
+        // The queue's change on its way, then there, loading, then ready: it waits, held, never put on again.
+        now = fade + 30
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = prepare - 30, held = true), step(at(ferryCopy.path, 30_000 + fade)))
+        now = fade + 60
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = prepare - 60, held = true), step(at(lanternCopy.path, 0, playing = false, buffering = true)))
+        now = fade + 100
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = prepare - 100, held = true), step(at(lanternCopy.path, 0, playing = false)))
+        // A start's lead before the start: it plays from where it is, no seek, no load, measured as a start.
+        now = 1_000 - start
+        assertEquals(CampStep(next = bellCopy), step(at(lanternCopy.path, 0, playing = false)))
+        now = 1_000 - start + 40
+        assertEquals(CampStep(next = bellCopy), step(at(lanternCopy.path, 0, playing = false)))
+        // A turn past the start, the player still starting, is no start again (council round 3): its time is from the first.
+        now = 1_020
+        assertEquals(CampStep(next = bellCopy), step(at(lanternCopy.path, 0, playing = false)))
+        // Media3 tells a ready player as playing inside the Play: no start's time; its first sound is (campSound; council
+        // round 4, fx6 item 1).
+        now = 1_060
+        follower.ready()
+        assertEquals(start, follower.leadMs(CampSeek.START))
+        follower.sounded(CampSeek.START, 0, start + 60)
+        assertEquals(start + 60, follower.leadMs(CampSeek.START))
+    }
+
+    @Test
+    fun `a dip for a start too near to hold for, to a song's very start, never seeks before the song's start (fx6 item 4, P3-4)`() {
+        // Council round 4 (Fable P3-4): a move to a song's start arriving with less time left than a start's lead dipped to
+        // the start less that time, a seek before the song's start.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        follower.started()
+        follower.sounded(CampSeek.START, 0, 300)
+        now = 5_000
+        val back = state(positionMs = 0, startMs = SERVER + 250)
+        assertEquals(CampStep(seekTo = 0, next = bellCopy, dip = true), follower.step(back, SERVER, 0, at(lanternCopy.path, 30_000), copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `the wait for a start is no move of the timeline, so a dip on its way is kept and nothing is placed again (in2, cs1 item 18 with ss1)`() {
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        // A seek in the lantern to 60 s, starting 1.4 s ahead on the Camp's clock; the player plays the lantern at 30 s.
+        val seek = state(positionMs = 60_000, startMs = SERVER + 1_400)
+        fun step(at: CampAt, state: Message.CampState = seek) = follower.step(state, SERVER + now, 0, at, copies::get) { _, _ -> null }
+        step(at(lanternCopy.path, 30_000), state(positionMs = 30_000))
+        // The seek arrives: the timeline moved.
+        step(at(lanternCopy.path, 30_000))
+        assertTrue(follower.moved)
+        // Steps over the wait, 600 ms apart: before its start the place stands, and the song's start time is the start's.
+        now = 600
+        step(at(lanternCopy.path, 30_600))
+        assertFalse("the wait is no move", follower.moved)
+        now = 1_200
+        step(at(lanternCopy.path, 60_000, playing = false))
+        assertFalse(follower.moved)
+        // After the start, played on: still none.
+        now = 2_000
+        step(at(lanternCopy.path, 60_600))
+        assertFalse(follower.moved)
+        assertFalse("in step, nothing to place", follower.placing)
+    }
+
+    @Test
+    fun `a held move's time to be ready and its start's time are taken at once when slower, then come back a part of the way, at most 1_5 s and 600 ms (ss1, council round 3)`() {
+        // Council round 3: from 120 ms, three tenths of the way at a time, a phone that takes 400 ms started late for many
+        // moves.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val first = follower.leadMs(CampSeek.START)
+        follower.prepared(400)
+        assertEquals(400L, follower.leadMs(CampSeek.PREPARE))
+        follower.prepared(200)
+        assertEquals(seekLead(400, 200, 1_500), follower.leadMs(CampSeek.PREPARE))
+        follower.prepared(9_000)
+        assertEquals(1_500L, follower.leadMs(CampSeek.PREPARE))
+        // A start that took 300 ms to sound, then one of 100, then one of a second (council round 4, fx6 item 1: its time
+        // to its first sound, campSound; a stall over 1.5 s is never told).
+        follower.started()
+        now = 300
+        follower.ready()
+        assertEquals("the playing callback is no start's time", first, follower.leadMs(CampSeek.START))
+        follower.sounded(CampSeek.START, 0, 300)
+        assertEquals(300L, follower.leadMs(CampSeek.START))
+        follower.started()
+        follower.sounded(CampSeek.START, 0, 100)
+        assertEquals(seekLead(300, 100), follower.leadMs(CampSeek.START))
+        follower.started()
+        follower.sounded(CampSeek.START, 0, 1_000)
+        assertEquals(600L, follower.leadMs(CampSeek.START))
+        // Only a start still timed (Grok review, fx6): none open, or one the output's move ended, moves nothing.
+        follower.sounded(CampSeek.START, 0, 100)
+        follower.started()
+        follower.rerouted()
+        follower.sounded(CampSeek.START, 0, 100)
+        assertEquals(600L, follower.leadMs(CampSeek.START))
+        assertEquals("the other leads as they were", first, follower.leadMs(CampSeek.PUT_ON))
+    }
+
+    @Test
+    fun `a phone's first own start is taken at once as its start's lead, a put-on's stand-in too, then a part of the way (decision 31)`() {
+        // fx7's finding: the host's first start moved its untimed START lead (120) only three tenths of the way to its 40 ms,
+        // so its second start was let go ~56 ms early.
+        val host = CampFollower { 0 }
+        host.started()
+        host.sounded(CampSeek.START, 0, 40)
+        assertEquals("its own first, at once", 40L, host.leadMs(CampSeek.START))
+        host.started()
+        host.sounded(CampSeek.START, 0, 20)
+        assertEquals(seekLead(40, 20), host.leadMs(CampSeek.START))
+        // A member's put-on stood in for it: its own first start replaces that at once too.
+        val member = CampFollower { 0 }
+        member.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)::get) { _, _ -> null }
+        member.sounded(CampSeek.PUT_ON, 420, 110)
+        member.started()
+        member.sounded(CampSeek.START, 0, 60)
+        assertEquals(60L, member.leadMs(CampSeek.START))
+    }
+
+    @Test
+    fun `a song put on held for a start and still loading at its time to play waits held, and once ready past the start is sought to the live place (council round 5, the member's twin of Opus F1)`() {
+        // Council round 5: a member whose start came with less time than its load (in2-2, 11a) put its song on held, and at
+        // its time to play let it go still loading, so it was heard from its held place once loaded, 325 ms behind.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        fun step(at: CampAt) = follower.step(state(positionMs = 0, startMs = SERVER + 300), SERVER + now, 0, at, copies::get) { _, _ -> null }
+        assertEquals(CampStep(play = lanternCopy, seekTo = 0, playing = false, next = bellCopy, wakeMs = 300 - follower.leadMs(CampSeek.START), held = true), step(at(ferryCopy.path, 30_000)))
+        now = 300 - follower.leadMs(CampSeek.START)
+        assertEquals("still loading at its time to play: held, looked at again a frame on", CampStep(playing = false, next = bellCopy, wakeMs = 10, held = true), step(at(lanternCopy.path, 0, playing = false, buffering = true)))
+        now = 330
+        assertEquals("still loading past its start: held, never let go to play from there", CampStep(playing = false, next = bellCopy, wakeMs = 10, held = true), step(at(lanternCopy.path, 0, playing = false, buffering = true)))
+        now = 600
+        assertEquals("ready past the start: at the live place, as it sounds there", CampStep(seekTo = 300 + follower.leadMs(CampSeek.IN_SONG) + follower.leadMs(CampSeek.START), next = bellCopy), step(at(lanternCopy.path, 0, playing = false)))
+    }
+
+    @Test
+    fun `a song put on held for a start that still loads past a stalled put-on's time is held no more, but sought to the live place (fx7, Grok review)`() {
+        // Grok review (fx7): a held put-on that never left buffering stayed held for good under a face that reads
+        // playing, the loop woken every frame for it. After a stalled put-on's time (1.5 s) it goes as before the fix.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        fun step(at: CampAt) = follower.step(state(positionMs = 0, startMs = SERVER + 300), SERVER + now, 0, at, copies::get) { _, _ -> null }
+        step(at(ferryCopy.path, 30_000))
+        now = 1_400
+        assertEquals("loading within a put-on's time: held", CampStep(playing = false, next = bellCopy, wakeMs = 10, held = true), step(at(lanternCopy.path, 0, playing = false, buffering = true)))
+        now = 1_600
+        assertEquals("loading past it: sought to the live place", CampStep(seekTo = 1_300 + follower.leadMs(CampSeek.IN_SONG) + follower.leadMs(CampSeek.START), next = bellCopy), step(at(lanternCopy.path, 0, playing = false, buffering = true)))
+    }
+
+    @Test
+    fun `a song put on too near its start for a hold is never sought before the song's start, whatever its leads (council round 5, Grok P3)`() {
+        // Grok round 5 (P3): a start too near to hold for falls through to a put-on at the timeline as it is now, the time to
+        // the start off its place; with a start's lead timed slower than a put-on's, that seek went before 0.
+        val follower = CampFollower { 0 }
+        follower.started()
+        follower.sounded(CampSeek.START, 0, 500)
+        val step = follower.step(state(positionMs = 0, startMs = SERVER + 400), SERVER, 0, at(ferryCopy.path, 30_000), mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)::get) { _, _ -> null }
+        assertEquals(lanternCopy, step.play)
+        assertEquals(0L, step.seekTo)
+    }
+
+    @Test
+    fun `a phone that never timed a load gives a held move 600 ms to be ready, till a put-on's load or its own first one stands for it (council round 5, Opus F1)`() {
+        // Council round 5 (Opus F1): a host never puts a song on, so its time to be ready stayed the default 120 ms, and a
+        // host slower to load than that sounded late at each start.
+        val host = CampFollower { 0 }
+        assertEquals(600L, host.leadMs(CampSeek.PREPARE))
+        assertEquals("the others as before", listOf(120L, 120L, 120L), listOf(host.leadMs(CampSeek.PUT_ON), host.leadMs(CampSeek.IN_SONG), host.leadMs(CampSeek.START)))
+        host.prepared(180)
+        assertEquals("its own first, at once: the 600 was no measure", 180L, host.leadMs(CampSeek.PREPARE))
+        host.prepared(100)
+        assertEquals(seekLead(180, 100, 1_500), host.leadMs(CampSeek.PREPARE))
+        // A member's first put-on stands in, as before (fx6-F1).
+        val member = CampFollower { 0 }
+        member.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)::get) { _, _ -> null }
+        member.sounded(CampSeek.PUT_ON, 420, 110)
+        assertEquals(420L, member.leadMs(CampSeek.PREPARE))
+    }
+
+    @Test
+    fun `a song put on is timed to its first sound, at once when slower, and till the phone timed its own its load and its sound stand for a held move's readiness and a start's (fx6-F1 to F3, item 7c)`() {
+        // Findings fx6-F1 to F3 (council round 4): PUT_ON was the time to Media3's playing callback, which comes before any
+        // sound, moved a part of the way; and the first start ahead after a join had no readiness nor start of its own.
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        assertEquals(CampStep(play = lanternCopy, seekTo = 60_000 + follower.leadMs(CampSeek.PUT_ON), next = bellCopy), follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null })
+        now = 420
+        follower.ready()
+        assertEquals("the playing callback is no put-on's time", 120L, follower.leadMs(CampSeek.PUT_ON))
+        follower.sounded(CampSeek.PUT_ON, 420, 110)
+        assertEquals(listOf(530L, 420L, 110L), listOf(follower.leadMs(CampSeek.PUT_ON), follower.leadMs(CampSeek.PREPARE), follower.leadMs(CampSeek.START)))
+        // Its own held move's readiness and start: a put-on no longer stands in for them.
+        follower.prepared(300)
+        follower.started()
+        follower.sounded(CampSeek.START, 0, 60)
+        val prepare = follower.leadMs(CampSeek.PREPARE)
+        val start = follower.leadMs(CampSeek.START)
+        now = 10_000
+        follower.step(state(positionMs = 0, serverMs = SERVER + 10_000, seq = 2, song = bell).copy(hash = "h-bell"), SERVER + 10_000, 0, at(lanternCopy.path, 70_000), copies::get) { _, _ -> null }
+        follower.sounded(CampSeek.PUT_ON, 600, 200)
+        assertEquals(listOf(600L, prepare, start), listOf(follower.leadMs(CampSeek.PUT_ON), follower.leadMs(CampSeek.PREPARE), follower.leadMs(CampSeek.START)))
+    }
+
+    @Test
+    fun `a put-on's landing look is for its own song, so a song run on into after it is never dipped at its first look (fx6, Grok review round 2)`() {
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        // The lantern (201 s) put on 1.6 s from its end; it plays, and runs on into the bell before its first look.
+        assertEquals(lanternCopy, follower.step(state(positionMs = 199_400), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }.play)
+        now = 100
+        follower.ready()
+        now = 1_700
+        // On the bell 100 ms behind the timeline (100 ms in): a little faster, never the lantern's landing dip.
+        assertEquals(CampStep(speed = 1.02f), follower.step(state(positionMs = 199_400), SERVER + 1_700, 0, at(bellCopy.path, 0, durationMs = 187_500), copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `a song put on is timed only by its own first sound, never by a hold let go that was no start (fx6, Grok review round 2)`() {
+        // Grok review: a put-on never heard (timed out, held by a call) left PUT_ON open, and a hold let go after it (a member
+        // stepping out mid-hold) was taken as the put-on's time.
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        val follower = CampFollower { 0 }
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        follower.sounded(CampSeek.START, 0, 300)
+        assertEquals(listOf(120L, 120L), listOf(follower.leadMs(CampSeek.PUT_ON), follower.leadMs(CampSeek.START)))
+        follower.sounded(CampSeek.PUT_ON, 400, 100)
+        assertEquals(500L, follower.leadMs(CampSeek.PUT_ON))
+    }
+
+    @Test
+    fun `a seek ahead fades out, is sought held at its place, and "My speaker is late" starts it that much sooner, its first notes all heard (ss1)`() {
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        follower.ready()
+        now = 3_000
+        val start = follower.leadMs(CampSeek.START)
+        val prepare = follower.leadMs(CampSeek.PREPARE)
+        // The host's seek to 1:30, a second ahead; this phone plays the lantern at 1:03, its speaker 180 ms late.
+        val seek = state(positionMs = 90_000, serverMs = SERVER + 3_000, seq = 2, startMs = SERVER + 4_000)
+        fun step(at: CampAt) = follower.step(seek, SERVER + now, 180, at, copies::get) { _, _ -> null }
+        val fade = 1_000 - start - 180 - prepare
+        assertEquals(CampStep(next = bellCopy, wakeMs = fade, fadeOutMs = fade), step(at(lanternCopy.path, 63_000)))
+        // Faded out: sought to 1:30 itself (not 1:30.18: the speaker's lateness starts it sooner, nothing cut), held.
+        now = 3_000 + fade
+        assertEquals(CampStep(seekTo = 90_000, playing = false, next = bellCopy, wakeMs = prepare, held = true), step(at(lanternCopy.path, 63_000 + fade)))
+        now = 3_000 + fade + 50
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = prepare - 50, held = true), step(at(lanternCopy.path, 90_000, playing = false)))
+        // 180 ms and a start's lead before the start, it plays 1:30.
+        now = 4_000 - 180 - start
+        assertEquals(CampStep(next = bellCopy), step(at(lanternCopy.path, 90_000, playing = false)))
+    }
+
+    @Test
+    fun `a start ahead on a phone already silent, its music at its end or held by a call, fades nothing and is put on held at once (ss1)`() {
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        val ahead = state(positionMs = 0, startMs = SERVER + 1_000)
+        val go = 1_000 - CampFollower { 0 }.leadMs(CampSeek.START)
+        // Its old song ended before the start: it waits at its end (no next song of its own), and the new one is made ready.
+        assertEquals(CampStep(play = lanternCopy, seekTo = 0, playing = false, next = bellCopy, wakeMs = go, held = true), CampFollower { 0 }.step(ahead, SERVER, 0, at(ferryCopy.path, 240_000, playing = false, ended = true), copies::get) { _, _ -> null })
+        assertEquals(CampStep(play = lanternCopy, seekTo = 0, playing = false, next = bellCopy, wakeMs = go, held = true), CampFollower { 0 }.step(ahead, SERVER, 0, at(ferryCopy.path, 30_000, playing = false, suppressed = true), copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `a start ahead for a song already on its way fades what plays out first, never silencing it at once (ss1, Grok review)`() {
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        // The lantern put on as the live place (no start), the ferry still playing as its load goes.
+        assertEquals(lanternCopy, follower.step(state(positionMs = 60_000), SERVER, 0, at(ferryCopy.path, 30_000), copies::get) { _, _ -> null }.play)
+        // Then the host's seek in it, a second ahead: the ferry fades out over the wait.
+        now = 50
+        val fade = 1_000 - follower.leadMs(CampSeek.START) - follower.leadMs(CampSeek.PREPARE)
+        assertEquals(CampStep(next = bellCopy, wakeMs = fade, fadeOutMs = fade), follower.step(state(positionMs = 90_000, serverMs = SERVER + 50, seq = 2, startMs = SERVER + 1_050), SERVER + 50, 0, at(ferryCopy.path, 30_050), copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `a start too near to wait for goes on at once that much further in, a seek lands at the start as a dip, one gone by joins at the live place, and a player in step plays on (ss1)`() {
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        val lead = CampFollower { 0 }.leadMs(CampSeek.PUT_ON)
+        // 50 ms ahead, less than a start's lead: on now, so it sounds at the timeline's place.
+        assertEquals(CampStep(play = lanternCopy, seekTo = lead - 50, next = bellCopy), CampFollower { 0 }.step(state(positionMs = 0, startMs = SERVER + 50), SERVER, 0, at(ferryCopy.path, 30_000), copies::get) { _, _ -> null })
+        // 2 s gone by when it came: the live place, as a phone that joins; the Camp never waits for it.
+        assertEquals(CampStep(play = lanternCopy, seekTo = 2_000 + lead, next = bellCopy), CampFollower { 0 }.step(state(positionMs = 0, serverMs = SERVER - 2_100, startMs = SERVER - 2_000), SERVER, 0, at(ferryCopy.path, 30_000), copies::get) { _, _ -> null })
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        follower.ready()
+        now = 2_000
+        // Opus review (ss1): a seek 100 ms ahead went through the drift's slip check and landed half a second late. A dip
+        // now, its seek that much further on, so it plays 1:30 at the start.
+        val seek = follower.leadMs(CampSeek.IN_SONG)
+        assertEquals(CampStep(seekTo = 90_000 - 100 + seek + CampFollower.DIP_OUT_MS, next = bellCopy, dip = true), follower.step(state(positionMs = 90_000, serverMs = SERVER + 1_990, seq = 2, startMs = SERVER + 2_100), SERVER + 2_000, 0, at(lanternCopy.path, 62_000), copies::get) { _, _ -> null })
+        // Grok review (ss1): read again before it plays, its landing still a lead ahead of the timeline, it dipped again.
+        now = 2_050
+        assertEquals(CampStep(next = bellCopy), follower.step(state(positionMs = 90_000, serverMs = SERVER + 1_990, seq = 2, startMs = SERVER + 2_100), SERVER + 2_050, 0, at(lanternCopy.path, 90_500), copies::get) { _, _ -> null })
+        // A state a moment ahead of this phone's reading of the clock (its error, no move), the player in step: it plays on.
+        val steady = CampFollower { now * 1_000_000 }
+        now = 0
+        steady.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        steady.ready()
+        now = 2_000
+        assertEquals(CampStep(next = bellCopy), steady.step(state(positionMs = 62_030, serverMs = SERVER + 1_990, seq = 2, startMs = SERVER + 2_030), SERVER + 2_000, 0, at(lanternCopy.path, 62_000), copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `right after the output moved, a start a moment ahead with the player in step is no dip, its place read off the new route (fx2 item 5)`() {
+        // Council round 3 (Grok P2): the too-near dip read the player's place inside ol1's route settle, when Media3 has no
+        // audio timestamp for the new route yet and the place reads off: a dip heard for nothing.
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        follower.ready()
+        now = 1_900
+        follower.rerouted()
+        now = 2_000
+        // In step, but read 600 ms ahead on the new route.
+        assertEquals(CampStep(next = bellCopy), follower.step(state(positionMs = 62_030, serverMs = SERVER + 1_990, seq = 2, startMs = SERVER + 2_030), SERVER + 2_000, 0, at(lanternCopy.path, 62_600), copies::get) { _, _ -> null })
+        // The host's seek, a real move of the timeline, is placed all the same, as a dip landing at its start.
+        now = 2_050
+        val seek = follower.leadMs(CampSeek.IN_SONG)
+        assertEquals(CampStep(seekTo = 90_000 - 100 + seek + CampFollower.DIP_OUT_MS, next = bellCopy, dip = true), follower.step(state(positionMs = 90_000, serverMs = SERVER + 2_040, seq = 3, startMs = SERVER + 2_150), SERVER + 2_050, 0, at(lanternCopy.path, 62_650), copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `a start too near to fade for, to a place near the song's start, is held there for its start, never a dip landing before the song (fx2 item 3)`() {
+        // Council round 3 (Opus P2-4): the too-near dip aimed at the timeline as it is now, the place less the time to the
+        // start: for a Previous to the song's start that is before the song, a seek ExoPlayer clamps to 0, heard ahead.
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        follower.ready()
+        // A slow phone: its moves take near a second to be ready, more than the wait, so nothing fades.
+        repeat(5) { follower.prepared(1_000) }
+        now = 2_000
+        val go = 600 - follower.leadMs(CampSeek.START)
+        assertTrue("no time to fade", go - follower.leadMs(CampSeek.PREPARE) <= 0)
+        val back = state(positionMs = 0, serverMs = SERVER + 1_990, seq = 2, startMs = SERVER + 2_600)
+        assertEquals(CampStep(seekTo = 0, playing = false, next = bellCopy, wakeMs = go, held = true), follower.step(back, SERVER + 2_000, 0, at(lanternCopy.path, 62_000), copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `a phone held for a start it woke after plays on from where it is within 50 ms of the live place, else is sought there, never put on again (ss1, fx2 item 2)`() {
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        val ahead = state(positionMs = 0, startMs = SERVER + 1_000)
+        // [held] a phone held at the lantern's start for the start ahead (silent when the state came).
+        fun held(clock: () -> Long): CampFollower = CampFollower(clock).also { it.step(ahead, SERVER, 0, at(null, 0, playing = false), copies::get) { _, _ -> null } }
+        var now = 0L
+        // Woken 30 ms after the start (a step a moment late): it plays from there, speed takes the rest.
+        val moment = held { now * 1_000_000 }
+        now = 1_030
+        assertEquals(CampStep(next = bellCopy), moment.step(ahead, SERVER + 1_030, 0, at(lanternCopy.path, 0, playing = false), copies::get) { _, _ -> null })
+        // Council round 3 (Opus P2-3): woken 300 ms after it (a late step, a phone dozing) it played from there, 300 ms behind
+        // every other phone for seconds. Silent as it is held, it is sought to the live place, as far on as the seek takes
+        // to be ready and then to sound from its hold (council round 4, Grok: a start's lead too, fx6 item 6).
+        now = 0
+        val late = held { now * 1_000_000 }
+        late.started()
+        late.sounded(CampSeek.START, 0, 200)
+        now = 1_300
+        assertEquals(CampStep(seekTo = 300 + late.leadMs(CampSeek.IN_SONG) + 200, next = bellCopy), late.step(ahead, SERVER + 1_300, 0, at(lanternCopy.path, 0, playing = false), copies::get) { _, _ -> null })
+        // Opus review (ss1): a held follower woken after the start put its song on again from its start.
+        now = 0
+        val later = held { now * 1_000_000 }
+        now = 3_000
+        assertEquals(CampStep(seekTo = 2_000 + later.leadMs(CampSeek.IN_SONG) + later.leadMs(CampSeek.START), next = bellCopy), later.step(ahead, SERVER + 3_000, 0, at(lanternCopy.path, 0, playing = false), copies::get) { _, _ -> null })
+        // Its put-on still on its way after the start: it waits for it, held.
+        now = 0
+        val loading = held { now * 1_000_000 }
+        now = 1_100
+        assertEquals(CampStep(playing = false, next = bellCopy, held = true), loading.step(ahead, SERVER + 1_100, 0, at(ferryCopy.path, 30_000, playing = false), copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `a move held for its start, replaced by another near it in the same song, is sought to the new place and never starts at the old one (fx6 item 2)`() {
+        // Council round 4 (GPT P2): a held move was known by its song alone, so a second seek ahead within 400 ms of the
+        // first was taken for the first's hold and started at the first's place.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        fun step(state: Message.CampState, at: CampAt) = follower.step(state, SERVER + now, 0, at, copies::get) { _, _ -> null }
+        val start = follower.leadMs(CampSeek.START)
+        // Silent on the lantern at 1:03 (paused at its place): the host's seek to 1:30 a second ahead is sought and held.
+        val first = state(positionMs = 90_000, seq = 2, startMs = SERVER + 1_000)
+        assertEquals(CampStep(seekTo = 90_000, playing = false, next = bellCopy, wakeMs = 1_000 - start, held = true), step(first, at(lanternCopy.path, 63_000, playing = false)))
+        // Held there, the host seeks again, to 1:30.3, its start 1.5 s ahead: sought there, held for the new start.
+        now = 100
+        val second = state(positionMs = 90_300, seq = 3, startMs = SERVER + 1_500)
+        assertEquals(CampStep(seekTo = 90_300, playing = false, next = bellCopy, wakeMs = 1_400 - start, held = true), step(second, at(lanternCopy.path, 90_000, playing = false)))
+        // There now: it waits for the new start, held, and plays from there.
+        now = 200
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = 1_300 - start, held = true), step(second, at(lanternCopy.path, 90_300, playing = false)))
+        now = 1_500 - start
+        assertEquals(CampStep(next = bellCopy), step(second, at(lanternCopy.path, 90_300, playing = false)))
+    }
+
+    @Test
+    fun `a state whose start is ahead stays at its place till then, moved on to before then it is as it was, and from its start it plays on (ss1)`() {
+        val ahead = state(positionMs = 0, serverMs = SERVER, startMs = SERVER + 700)
+        assertEquals(ahead, ahead.rebased(SERVER + 200))
+        assertEquals(0L, campPlace(ahead, SERVER + 200)!!.positionMs)
+        assertEquals(300L, campPlace(ahead, SERVER + 1_000)!!.positionMs)
+        val moved = ahead.rebased(SERVER + 1_000)
+        assertEquals(Triple(SERVER + 1_000, null, 300L), Triple(moved.serverMs, moved.startMs, moved.positionMs))
     }
 
     @Test
@@ -251,6 +833,43 @@ class CampTest {
     }
 
     @Test
+    fun `a Camp song still looked for on this phone starts no filler and keeps what plays without filling in, then comes in as found`() {
+        // cs1 item 7 (Codex #3): while its hash was read the song counted as missing: a filler started, or the old song
+        // played on as filling in, and the song came in over a 3 s crossfade.
+        val follower = CampFollower { 0 }
+        val copies = mutableMapOf<String, SongRef>()
+        var looking = true
+        fun step(serverMs: Long, at: CampAt) = follower.step(state(positionMs = 60_000), SERVER + serverMs, 0, at, copies::get, pending = { looking }) { _, _ -> fillerSong }
+        assertEquals("nothing playing: it waits, no filler", CampStep(playing = false), step(0, at(null, 0, playing = false)))
+        assertEquals("what plays plays on, not filling in", CampStep(), step(100, at(null, 5_000)))
+        // Found: on at the live place over the short fade, not a filler's crossfade.
+        copies["h-lantern"] = lanternCopy
+        looking = false
+        assertEquals(CampStep(play = lanternCopy, seekTo = 60_300 + 120), step(300, at(null, 5_300)))
+        // Known missing: a filler, as ever.
+        val missing = CampFollower { 0 }
+        assertEquals(CampStep(play = fillerSong, seekTo = 0, filling = true), missing.step(state(positionMs = 60_000), SERVER, 0, at(null, 0, playing = false), { null }, pending = { false }) { _, _ -> fillerSong })
+    }
+
+    @Test
+    fun `the follower knows the Camp song its player is on, the same audio as it arrived too, and none on other music (cs2 item 1)`() {
+        val follower = CampFollower { 0 }
+        val stream = SongRef("kjbfile://" + "f".repeat(22))
+        val copies = mutableMapOf("h-lantern" to stream)
+        fun step(path: String?) = follower.step(state(positionMs = 60_000), SERVER, 0, at(path, 60_000), copies::get) { _, _ -> null }
+        step(stream.path)
+        assertEquals("h-lantern", follower.onSong)
+        // Saved meanwhile: the player plays on what arrived, the same audio.
+        copies["h-lantern"] = lanternCopy
+        step(stream.path)
+        assertEquals("h-lantern", follower.onSong)
+        step(fillerSong.path)
+        assertNull("other music", follower.onSong)
+        step(null)
+        assertNull("off the Camp's queue", follower.onSong)
+    }
+
+    @Test
     fun `with no music at all the member waits in silence while the song arrives, and it comes in the moment it can`() {
         val follower = CampFollower { 0 }
         val copies = mutableMapOf<String, SongRef>()
@@ -297,7 +916,8 @@ class CampTest {
 
     @Test
     fun `catch-up seeks that miss back off 1, 2 and 4 s from when the song plays, and after 3 in a song the member follows by speed`() {
-        // Audit issue 1: on a song still arriving each seek lands late, and KJB 4.2 sought again each second, for ever.
+        // Audit issue 1: on a song still arriving each seek lands late, and KJB 4.2 sought again each second, for ever. Each
+        // seek waits for a step half a second on that still finds the player off (cs1 item 5).
         var now = 0L
         val follower = CampFollower { now * 1_000_000 }
         val copies = mapOf("h-lantern" to lanternCopy)
@@ -305,37 +925,48 @@ class CampTest {
         assertNotNull(follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }.play)
         now = 100
         follower.ready()
+        // In step at the put-on's first look, its landing looked at (fx6 item 7).
+        now = 1_100
+        follower.step(state(positionMs = 60_000), SERVER + 1_100, 0, at(lanternCopy.path, 61_100), copies::get) { _, _ -> null }
         now = 1_200
-        assertNotNull("1.2 s behind: a seek", step(1_200, 60_000).seekTo)
-        now = 1_500
+        assertNull("1.2 s behind: faster first", step(1_200, 60_000).seekTo)
+        now = 1_700
+        assertNotNull("still so half a second on: a seek", step(1_700, 60_500).seekTo)
+        now = 2_000
         follower.ready()
-        now = 2_400
-        assertNull("settling 1 s from when it played, not from the seek", step(2_400, 61_000).seekTo)
-        now = 2_600
-        assertNotNull("it missed: a second seek", step(2_600, 61_200).seekTo)
-        now = 2_700
+        now = 2_900
+        assertNull("settling 1 s from when it played, not from the seek", step(2_900, 61_200).seekTo)
+        now = 3_100
+        assertNull("it missed: faster first", step(3_100, 61_400).seekTo)
+        now = 3_700
+        assertNull("2 s now", step(3_700, 62_000).seekTo)
+        now = 4_100
+        assertNotNull("a second seek", step(4_100, 62_400).seekTo)
+        now = 4_300
         follower.ready()
-        now = 4_000
-        assertNull("2 s now", step(4_000, 62_000).seekTo)
-        now = 4_800
-        assertNotNull("it missed again: a third", step(4_800, 62_800).seekTo)
-        now = 4_900
-        follower.ready()
+        now = 6_400
+        assertNull("it missed again: faster first", step(6_400, 64_400).seekTo)
         now = 8_000
-        assertNull("4 s now", step(8_000, 65_000).seekTo)
-        now = 9_000
-        val speed = step(9_000, 67_000)
+        assertNull("4 s now", step(8_000, 66_000).seekTo)
+        now = 8_400
+        assertNotNull("a third", step(8_400, 66_400).seekTo)
+        now = 8_500
+        follower.ready()
+        now = 12_600
+        val speed = step(12_600, 70_600)
         assertNull("a third miss: no more seeks in this song", speed.seekTo)
         assertEquals("it catches up by speed", 1.04f, speed.speed)
         now = 15_000
         assertNull(step(15_000, 73_000).seekTo)
         // In step again for 20 s: seeks are back.
-        now = 16_000
-        step(16_000, 76_000)
-        now = 36_100
-        step(36_100, 96_100)
+        now = 16_600
+        step(16_600, 76_600)
+        now = 36_700
+        step(36_700, 96_700)
         now = 37_000
-        assertNotNull(step(37_000, 95_000).seekTo)
+        assertNull(step(37_000, 95_000).seekTo)
+        now = 37_500
+        assertNotNull(step(37_500, 95_500).seekTo)
     }
 
     @Test
@@ -348,15 +979,21 @@ class CampTest {
         assertEquals(CampStep(play = lanternCopy, seekTo = 60_000 + 120), follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null })
         now = 500
         follower.ready()
-        assertEquals(seekLead(120, 500), follower.leadMs(CampSeek.PUT_ON))
+        // A put-on is timed to its first sound (campSound), never to the playing callback (fx6-F2).
+        assertEquals(120L, follower.leadMs(CampSeek.PUT_ON))
         assertEquals(120L, follower.leadMs(CampSeek.IN_SONG))
+        // In step at the put-on's first look, its landing looked at (fx6 item 7).
+        now = 1_500
+        follower.step(state(positionMs = 60_000), SERVER + 1_500, 0, at(lanternCopy.path, 61_500), copies::get) { _, _ -> null }
         now = 2_000
-        assertNotNull(follower.step(state(positionMs = 60_000), SERVER + 2_000, 0, at(lanternCopy.path, 61_000), copies::get) { _, _ -> null }.seekTo)
+        assertNull("a step half a second on first (cs1 item 5)", follower.step(state(positionMs = 60_000), SERVER + 2_000, 0, at(lanternCopy.path, 61_000), copies::get) { _, _ -> null }.seekTo)
+        now = 2_500
+        assertNotNull(follower.step(state(positionMs = 60_000), SERVER + 2_500, 0, at(lanternCopy.path, 61_500), copies::get) { _, _ -> null }.seekTo)
         // It played 2 s later: a stall, not a seek's time.
-        now = 4_200
+        now = 4_700
         follower.ready()
         assertEquals(120L, follower.leadMs(CampSeek.IN_SONG))
-        assertEquals(seekLead(120, 500), follower.leadMs(CampSeek.PUT_ON))
+        assertEquals(120L, follower.leadMs(CampSeek.PUT_ON))
 
         val stream = SongRef("kjbfile://" + "f".repeat(22))
         val arriving = CampFollower { now * 1_000_000 }
@@ -369,8 +1006,10 @@ class CampTest {
         assertEquals(120L, arriving.leadMs(CampSeek.PUT_ON))
         assertEquals(120L, arriving.leadMs(CampSeek.IN_SONG))
         now = 4_500
-        val again = arriving.step(state(positionMs = 60_000), SERVER + 4_500, 0, at(stream.path, 62_000), streamed::get) { _, _ -> null }
-        assertTrue("its next seek lands with its own lead", again.seekTo!! >= 64_500 + arriving.leadMs(CampSeek.ARRIVING))
+        assertNull(arriving.step(state(positionMs = 60_000), SERVER + 4_500, 0, at(stream.path, 62_000), streamed::get) { _, _ -> null }.seekTo)
+        now = 5_000
+        val again = arriving.step(state(positionMs = 60_000), SERVER + 5_000, 0, at(stream.path, 62_500), streamed::get) { _, _ -> null }
+        assertTrue("its next seek lands with its own lead", again.seekTo!! >= 65_000 + arriving.leadMs(CampSeek.ARRIVING))
     }
 
     @Test
@@ -387,8 +1026,87 @@ class CampTest {
         // The call ends and it plays, 30 s after it was put on: no load's time.
         follower.ready()
         assertEquals(120L, follower.leadMs(CampSeek.PUT_ON))
-        now = 31_100
-        assertNotNull("one seek then", follower.step(state(positionMs = 60_000), SERVER + 31_100, 0, at(lanternCopy.path, 60_200), copies::get) { _, _ -> null }.seekTo)
+        // Its first step after the call places it at once, no settle and no second read (cs1 item 14).
+        now = 30_100
+        assertEquals(CampStep(seekTo = 90_100 + follower.leadMs(CampSeek.IN_SONG) + CampFollower.DIP_OUT_MS, dip = true), follower.step(state(positionMs = 60_000), SERVER + 30_100, 0, at(lanternCopy.path, 60_200), copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `back after a Pause the player is placed at the live place at once, never after a settle and a second read (cs1 item 14)`() {
+        // Council round 2: paused at 30 s, a Play with the Camp at 45 s played 30 s on for about 1.6 s (the settle after
+        // the player played, then a second read, then the dip).
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy)
+        fun step(serverMs: Long, at: CampAt) = follower.step(state(positionMs = 0), SERVER + serverMs, 0, at, copies::get) { _, _ -> null }
+        step(0, at(null, 0))
+        now = 100
+        follower.ready()
+        now = 30_000
+        assertEquals(CampStep(), step(30_000, at(lanternCopy.path, 30_000)))
+        // Paused at 30 s: the loop leaves the follower. A Play 15 s on: the player plays from 30 s.
+        now = 45_000
+        follower.back()
+        follower.ready()
+        assertTrue("not placed yet", follower.placing)
+        val lead = follower.leadMs(CampSeek.IN_SONG)
+        assertEquals(CampStep(seekTo = 45_000 + lead + CampFollower.DIP_OUT_MS, dip = true), step(45_000, at(lanternCopy.path, 30_010)))
+        assertFalse(follower.placing)
+        // Buffering at its first step back: placed once it plays, whatever the settle says.
+        now = 60_000
+        follower.back()
+        assertEquals(CampStep(), step(60_000, at(lanternCopy.path, 45_000, playing = false, buffering = true)))
+        assertTrue(follower.placing)
+        now = 60_200
+        follower.ready()
+        assertEquals(CampStep(seekTo = 60_200 + lead + CampFollower.DIP_OUT_MS, dip = true), step(60_200, at(lanternCopy.path, 45_010)))
+        // In step at its first step back: nothing to place.
+        now = 70_000
+        follower.back()
+        assertEquals(CampStep(), step(70_000, at(lanternCopy.path, 70_020)))
+        assertFalse(follower.placing)
+    }
+
+    @Test
+    fun `a timeline that moves while a dip is on its way lets the dip go and the player is placed at the new place at once (cs1 item 18)`() {
+        // Council round 2: a host's seek during a dip's fade out found the follower settling after the dip, so the dip
+        // sought the old place and the new one waited for another correction.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        fun step(state: Message.CampState, serverMs: Long, positionMs: Long) = follower.step(state, SERVER + serverMs, 0, at(lanternCopy.path, positionMs), copies::get) { _, _ -> null }
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        follower.ready()
+        // In step at the put-on's first look, its landing looked at (fx6 item 7).
+        now = 1_100
+        follower.step(state(positionMs = 60_000), SERVER + 1_100, 0, at(lanternCopy.path, 61_100), copies::get) { _, _ -> null }
+        now = 2_000
+        assertNull(step(state(positionMs = 60_000), 2_000, 61_000).seekTo)
+        now = 2_500
+        assertTrue("a dip", step(state(positionMs = 60_000), 2_500, 61_500).dip)
+        assertFalse(follower.moved)
+        // The host seeks to 150 s as the dip fades out.
+        now = 2_550
+        val sought = step(state(positionMs = 150_000, serverMs = SERVER + 2_550, seq = 2), 2_550, 61_550)
+        assertTrue(follower.moved)
+        assertEquals(CampStep(seekTo = 150_000 + follower.leadMs(CampSeek.IN_SONG) + CampFollower.DIP_OUT_MS, next = bellCopy, dip = true), sought)
+        // The host's next state on the same timeline moves nothing; paused for everyone and played again, nothing either.
+        now = 3_000
+        step(state(positionMs = 150_450, serverMs = SERVER + 3_000, seq = 3), 3_000, 150_450)
+        assertFalse(follower.moved)
+        now = 4_000
+        step(state(positionMs = 151_450, serverMs = SERVER + 4_000, seq = 4, playing = false), 4_000, 151_450)
+        now = 9_000
+        step(state(positionMs = 151_450, serverMs = SERVER + 9_000, seq = 5), 9_000, 151_450)
+        assertFalse(follower.moved)
+        // Another song moves it; that song is placed by its own start (a put-on, or played on in step), so nothing waits
+        // to be placed that would keep a dip cut short from coming back up (Grok review, round 2).
+        // Here the lantern has under a second left: it plays out first.
+        val playsOut = follower.step(state(positionMs = 0, serverMs = SERVER + 9_000, seq = 6, song = bell, next = emptyList()).copy(hash = "h-bell"), SERVER + 9_000, 0, at(lanternCopy.path, 200_200, durationMs = 201_000), copies::get) { _, _ -> null }
+        assertEquals(CampStep(next = bellCopy), playsOut)
+        assertTrue(follower.moved)
+        assertFalse(follower.placing)
     }
 
     @Test
@@ -402,9 +1120,10 @@ class CampTest {
         now = 100
         follower.ready()
         now = 1_500
-        // 500 ms of the lantern left on the timeline; the player went on to the bell 100 ms early (an encoder's padding).
-        assertEquals(CampStep(next = bellCopy), step(1_500, at(bellCopy.path, 100, durationMs = 187_500)))
-        // The timeline's bell 300 ms in, the player 200 ms from the lantern's end: it goes on by itself, the bell queued.
+        // 500 ms of the lantern left on the timeline; the player went on to the bell 100 ms early by itself (before its
+        // pause at a song's end held it, cs1 item 1): it waits there silent, its start heard, till the timeline is there.
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = 500), step(1_500, at(bellCopy.path, 100, durationMs = 187_500)))
+        // The timeline's bell 300 ms in, the player 200 ms from the lantern's end: the lantern plays out, the bell next.
         now = 2_300
         assertEquals(CampStep(next = bellCopy), step(2_300, at(lanternCopy.path, 200_800, durationMs = 201_000)))
         // A host's Next is no song's end: far from it, the bell is put on.
@@ -413,22 +1132,195 @@ class CampTest {
     }
 
     @Test
-    fun `a file seconds shorter than its card moves on early, and the follower lets it, never putting the old song back each step`() {
-        // Grok review: a VBR file whose length in the library is seconds too long had the old song put back every step.
+    fun `a file seconds shorter than its card waits silent at its end for the timeline, never putting the old song back each step`() {
+        // Grok review: a VBR file whose length in the library is seconds too long had the old song put back every step;
+        // KJB 4.3 let it go on early to the next song, then sought back in it (cs1 item 1).
         var now = 0L
         val follower = CampFollower { now * 1_000_000 }
-        val stream = SongRef("kjbfile://" + "f".repeat(22))
-        val copies = mutableMapOf("h-lantern" to lanternCopy, "h-bell" to stream)
+        val copies = mutableMapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
         fun step(serverMs: Long, at: CampAt) = follower.step(state(positionMs = 190_000), SERVER + serverMs, 0, at, copies::get) { _, _ -> null }
         step(0, at(null, 0))
         now = 100
         follower.ready()
         now = 7_000
-        // 4 s of the lantern left on the timeline; the file ended 5 s early, and the bell (now saved) plays 1 s in.
-        copies["h-bell"] = bellCopy
-        assertEquals(CampStep(next = bellCopy), step(7_000, at(stream.path, 1_000)))
+        // 4 s of the lantern left on the timeline; the file ended 5 s early and paused there.
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = 4_000), step(7_000, at(lanternCopy.path, 196_000, playing = false, durationMs = 196_000, ended = true)))
+        now = 9_000
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = 2_000), step(9_000, at(lanternCopy.path, 196_000, playing = false, durationMs = 196_000, ended = true)))
+        // The timeline at the bell, 500 ms in: put on there, with a load's lead.
+        now = 11_500
+        assertEquals(CampStep(play = bellCopy, seekTo = 500 + follower.leadMs(CampSeek.PUT_ON)), step(11_500, at(lanternCopy.path, 196_000, playing = false, durationMs = 196_000, ended = true)))
         // The host's Previous is no early end: the lantern from the start, the player well into the bell.
         assertEquals(lanternCopy, follower.step(state(positionMs = 0, seq = 2), SERVER + 7_000, 0, at(bellCopy.path, 60_000), copies::get) { _, _ -> null }.play)
+    }
+
+    @Test
+    fun `in step at its song's end the player only plays on into the Camp's next song once the aim is there, and woken late it is put on (cs1 item 16)`() {
+        // Council round 2: every natural song change on a member was a pause at the end, then a load of the next song at
+        // the aim plus a load's lead: a gap, and the next song's first moment cut.
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        // The lantern is 201 s long: the timeline at 200.7 s, the player at its end by itself, the bell next in its queue.
+        val ended = at(lanternCopy.path, 201_000, playing = false, durationMs = 201_000, ended = true, nextPath = bellCopy.path)
+        fun step(serverMs: Long, at: CampAt = ended, lateMs: Long = 0, follower: CampFollower = CampFollower { 0 }) =
+            follower.step(state(positionMs = 200_700), SERVER + serverMs, lateMs, at, copies::get) { _, _ -> null }
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = 300), step(0))
+        assertEquals("the speaker 120 ms late: 120 ms sooner", CampStep(playing = false, next = bellCopy, wakeMs = 180), step(0, lateMs = 120))
+        // There: it only plays on, nothing put on, nothing sought, as the place crosses or (late speaker) a moment before.
+        assertEquals(CampStep(next = bellCopy), step(300))
+        assertEquals(CampStep(next = bellCopy), step(180, lateMs = 120))
+        assertEquals(CampStep(next = bellCopy), step(340))
+        assertEquals(CampStep(next = bellCopy), step(220, lateMs = 120))
+        // Grok review (fx2): woken 70 ms past the lantern's end with the speaker 120 ms late, the place still in the lantern,
+        // it waited silent till the place got there, then put the bell on: put on now at its place instead.
+        val lateSpeaker = CampFollower { 0 }
+        assertEquals(CampStep(play = bellCopy, seekTo = 70 + lateSpeaker.leadMs(CampSeek.PUT_ON)), step(250, lateMs = 120, follower = lateSpeaker))
+        // Council round 3 (Opus P2-3): woken 200 ms past the bell's start it played on from the start, 200 ms behind; over 50
+        // ms it is put on at the live place, silent as it waits there anyway.
+        val behind = CampFollower { 0 }
+        assertEquals(CampStep(play = bellCopy, seekTo = 200 + behind.leadMs(CampSeek.PUT_ON)), step(500, follower = behind))
+        // Gone on that way while the place is still in the lantern (late speaker): the bell plays on, the ferry queued after it.
+        assertEquals(CampStep(next = null), step(200, at(bellCopy.path, 80, durationMs = 187_500), lateMs = 120))
+        // Woken late, 600 ms past the bell's start: put on at the live place.
+        val late = CampFollower { 0 }
+        assertEquals(CampStep(play = bellCopy, seekTo = 600 + late.leadMs(CampSeek.PUT_ON)), step(900, follower = late))
+        // Its queue's next not the Camp's: put on, as before.
+        val other = CampFollower { 0 }
+        assertEquals(bellCopy, step(300, ended.copy(nextPath = fillerSong.path), follower = other).play)
+    }
+
+    @Test
+    fun `in step near its song's end with the Camp's next queued after it the player runs on into it with no pause, out of step it pauses there, and gone on a moment ahead it plays on (fx2 item 4)`() {
+        // Council round 3 (Opus P2-7): every natural song change on a member was a pause at the end and a Play after it, a gap
+        // of the player's start each time.
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy, "h-ferry" to SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))
+        var now = 0L
+        fun settled() = CampFollower { now * 1_000_000 }.also {
+            now = 0
+            it.step(state(positionMs = 100_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+            now = 100
+            it.ready()
+            now = 5_000
+        }
+        // The lantern is 201 s long, the timeline at 200 s, the bell queued next in the player's queue.
+        fun step(follower: CampFollower, positionMs: Long, nextPath: String? = bellCopy.path) =
+            follower.step(state(positionMs = 200_000, serverMs = SERVER + 5_000), SERVER + 5_000, 0, at(lanternCopy.path, positionMs, durationMs = 201_000, nextPath = nextPath), copies::get) { _, _ -> null }
+        assertTrue("in step", step(settled(), 200_020).runsOn)
+        // Decided seconds before the song's end, well before ExoPlayer reads its last samples, so the pause at the end is let
+        // go before then (council round 4, Fable P3-8, fx6 item 4: let go after, the change is no gapless one).
+        val ahead = settled().step(state(positionMs = 197_000, serverMs = SERVER + 5_000), SERVER + 5_000, 0, at(lanternCopy.path, 197_020, durationMs = 201_000, nextPath = bellCopy.path), copies::get) { _, _ -> null }
+        assertTrue("4 s before its end", ahead.runsOn)
+        // A song of no known length is never run on (Grok review, fx6): its time left reads below 0 all through it.
+        val unknown = settled().step(state(positionMs = 100_000, serverMs = SERVER + 5_000).copy(song = lantern.copy(durationMs = 0)), SERVER + 5_000, 0, at(lanternCopy.path, 100_020, durationMs = 0, nextPath = bellCopy.path), copies::get) { _, _ -> null }
+        assertFalse("no known length", unknown.runsOn)
+        assertFalse("out of step: it pauses at its end", step(settled(), 200_120).runsOn)
+        assertFalse("another song queued next", step(settled(), 200_020, fillerSong.path).runsOn)
+        val early = settled()
+        assertFalse("mid-song", early.step(state(positionMs = 100_000, serverMs = SERVER + 5_000), SERVER + 5_000, 0, at(lanternCopy.path, 100_020, durationMs = 201_000, nextPath = bellCopy.path), copies::get) { _, _ -> null }.runsOn)
+        // Run on into the bell 30 ms ahead of the timeline, still 10 ms in the lantern: it plays on, the ferry queued after it.
+        assertEquals(CampStep(next = copies["h-ferry"]), CampFollower { 0 }.step(state(positionMs = 200_990), SERVER, 0, at(bellCopy.path, 20, durationMs = 187_500), copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `the Camp's song queued next to itself, the player at the end of the one before goes on into it with no load once the timeline is there (fx2 item 4, finding in2-1)`() {
+        // The same file twice in a row: the player at the first one's end is on the Camp's song by its path too, so cs1 item
+        // 16's play-on was skipped and the song put on again with a load's lead, landing ahead.
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        val twice = state(positionMs = 200_990, next = listOf(CampSong(lantern, "h-lantern"), CampSong(bell, "h-bell")))
+        val ended = at(lanternCopy.path, 201_000, playing = false, durationMs = 201_000, ended = true, nextPath = lanternCopy.path)
+        assertEquals(CampStep(next = lanternCopy), CampFollower { 0 }.step(twice, SERVER + 30, 0, ended, copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `a song queued next to itself plays to its end, its last second and a half not cut for the next one (cs1 item 13)`() {
+        // Council round 2: the wait for the next song took the player still on the song for the next one, the same file.
+        val copies = mapOf("h-lantern" to lanternCopy)
+        val again = state(positionMs = 199_800, next = listOf(CampSong(lantern, "h-lantern"), CampSong(bell, "h-bell")))
+        val step = CampFollower { 0 }.step(again, SERVER, 0, at(lanternCopy.path, 199_800, durationMs = 201_000), copies::get) { _, _ -> null }
+        assertTrue("plays on: $step", step.playing)
+        assertNull(step.play)
+        assertEquals(lanternCopy, step.next)
+    }
+
+    @Test
+    fun `the same song queued next to itself waits at its end till the aim is at the repeat, then is sought to its start in the song it has, nothing put on (in2-1)`() {
+        // in2's simulation (in2-1): at the repeat the player, on the same file, was put on again with a load's lead and
+        // landed 0.12 s ahead of the Camp. The lead's ruling: the natural continuation (cs1 item 16), no load and no lead.
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        val twice = state(positionMs = 200_700, next = listOf(CampSong(lantern, "h-lantern"), CampSong(bell, "h-bell")))
+        // The player at the lantern's end by itself, nothing after it: the Camp's queue holds no file twice in a row.
+        val ended = at(lanternCopy.path, 201_000, playing = false, durationMs = 201_000, ended = true)
+        val follower = CampFollower { 0 }
+        val seekLead = follower.leadMs(CampSeek.IN_SONG)
+        fun step(serverMs: Long, lateMs: Long = 0, follower: CampFollower = CampFollower { 0 }) = follower.step(twice, SERVER + serverMs, lateMs, ended, copies::get) { _, _ -> null }
+        // It waits at the end, woken as the aim gets to the repeat's start: "My speaker is late" 120 ms, that much sooner.
+        assertEquals(CampStep(playing = false, next = lanternCopy, wakeMs = 300), step(0, follower = follower))
+        assertEquals(CampStep(playing = false, next = lanternCopy, wakeMs = 180), step(0, lateMs = 120))
+        // There: sought to the repeat's start a seek's lead on and played, the bell queued after it.
+        assertEquals(CampStep(seekTo = seekLead, next = bellCopy), step(300, follower = follower))
+        assertEquals("the speaker late, the place still at the lantern's end", CampStep(seekTo = seekLead, next = lanternCopy), step(180, lateMs = 120))
+        assertEquals(CampStep(seekTo = 200 + seekLead, next = bellCopy), step(500))
+        // Woken late, over 400 ms past the repeat's start: put on at the live place, as for another song.
+        val late = CampFollower { 0 }
+        assertEquals(CampStep(play = lanternCopy, seekTo = 600 + late.leadMs(CampSeek.PUT_ON), next = bellCopy), step(900, follower = late))
+        // The timeline gone back far in the song (a seek) while the player waits at its end: put on there, no wait.
+        val back = CampFollower { 0 }.step(twice.copy(positionMs = 90_000, seq = 2), SERVER, 0, ended, copies::get) { _, _ -> null }
+        assertEquals(CampStep(play = lanternCopy, seekTo = 90_000 + late.leadMs(CampSeek.PUT_ON), next = lanternCopy), back)
+        // Another song before the lantern on the timeline (the host's Previous to its start is cs1's): put on, as before.
+        val other = state(positionMs = 187_000, song = bell, next = listOf(CampSong(lantern, "h-lantern"))).copy(hash = "h-bell")
+        assertEquals(lanternCopy, CampFollower { 0 }.step(other, SERVER + 600, 0, ended, copies::get) { _, _ -> null }.play)
+    }
+
+    @Test
+    fun `a player waiting at its song's end plays that song again when the timeline goes back in it or plays it again`() {
+        // Grok review (cs1 item 1): the wait at a song's end held for as long as the timeline was in that song, so a
+        // Previous to its start, a seek back or the same song next stayed silent for the whole song.
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        val ended = at(lanternCopy.path, 196_000, playing = false, durationMs = 196_000, ended = true)
+        val follower = CampFollower { 0 }
+        val back = follower.step(state(positionMs = 0, seq = 2), SERVER, 0, ended, copies::get) { _, _ -> null }
+        assertEquals(lanternCopy, back.play)
+        assertEquals(follower.leadMs(CampSeek.PUT_ON), back.seekTo)
+        assertEquals(lanternCopy, CampFollower { 0 }.step(state(positionMs = 90_000, seq = 2), SERVER, 0, ended, copies::get) { _, _ -> null }.play)
+        val again = state(positionMs = 200_500, next = listOf(CampSong(lantern, "h-lantern"), CampSong(bell, "h-bell")))
+        assertEquals(lanternCopy, CampFollower { 0 }.step(again, SERVER + 1_000, 0, ended, copies::get) { _, _ -> null }.play)
+        assertEquals("still at its end on the timeline: it waits", false, CampFollower { 0 }.step(state(positionMs = 195_500), SERVER, 0, ended, copies::get) { _, _ -> null }.playing)
+    }
+
+    @Test
+    fun `a player that ends its song a moment before the timeline waits there, and a moment behind it the next song goes on at the live place`() {
+        // cs1 item 1: KJB 4.3's player went on to the next song from its start by itself and was sought back or ahead.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy, "h-ferry" to SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))
+        fun step(serverMs: Long, at: CampAt) = follower.step(state(positionMs = 199_000), SERVER + serverMs, 0, at, copies::get) { _, _ -> null }
+        step(0, at(null, 0))
+        now = 100
+        follower.ready()
+        // The player ended the lantern 300 ms before the timeline: silent, the next step as the timeline gets to the bell.
+        now = 1_700
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = 300), step(1_700, at(lanternCopy.path, 201_000, playing = false, durationMs = 201_000, ended = true)))
+        // There: the bell goes on at the live place, with the ferry after it.
+        now = 2_010
+        assertEquals(CampStep(play = bellCopy, seekTo = 10 + follower.leadMs(CampSeek.PUT_ON), next = copies["h-ferry"]), step(2_010, at(lanternCopy.path, 201_000, playing = false, durationMs = 201_000, ended = true)))
+    }
+
+    @Test
+    fun `a player held at the next song's start a moment ahead of the timeline plays on from there, nothing heard twice`() {
+        // cs1 item 1: the bell's first 150 ms played before the player's pause held it; KJB 4.3 sought back over them.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        fun step(serverMs: Long, at: CampAt) = follower.step(state(positionMs = 199_000), SERVER + serverMs, 0, at, copies::get) { _, _ -> null }
+        step(0, at(null, 0))
+        now = 100
+        follower.ready()
+        now = 1_800
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = 200), step(1_800, at(bellCopy.path, 150, durationMs = 187_500)))
+        // The timeline 30 ms into the bell: it plays on, no seek, drift taking the 120 ms ahead by speed.
+        now = 2_030
+        assertEquals(CampStep(), step(2_030, at(bellCopy.path, 150, playing = false, durationMs = 187_500)))
+        // 600 ms ahead (held too long) is more than drift takes: put on at the live place.
+        assertEquals(bellCopy, step(2_030, at(bellCopy.path, 630, playing = false, durationMs = 187_500)).play)
     }
 
     @Test
@@ -469,11 +1361,16 @@ class CampTest {
         follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
         now = 100
         follower.ready()
+        // In step at the put-on's first look, its landing looked at (fx6 item 7).
+        now = 1_100
+        follower.step(state(positionMs = 60_000), SERVER + 1_100, 0, at(lanternCopy.path, 61_100), copies::get) { _, _ -> null }
         now = 1_200
-        val seek = follower.step(state(positionMs = 60_000), SERVER + 1_200, 0, at(lanternCopy.path, 60_000), copies::get) { _, _ -> null }
-        assertEquals(CampStep(seekTo = 61_200 + 120 + CampFollower.DIP_OUT_MS, dip = true), seek)
+        follower.step(state(positionMs = 60_000), SERVER + 1_200, 0, at(lanternCopy.path, 60_000), copies::get) { _, _ -> null }
+        now = 1_700
+        val seek = follower.step(state(positionMs = 60_000), SERVER + 1_700, 0, at(lanternCopy.path, 60_500), copies::get) { _, _ -> null }
+        assertEquals(CampStep(seekTo = 61_700 + 120 + CampFollower.DIP_OUT_MS, dip = true), seek)
         // The seek goes as the dip ends: its time to play counts from there.
-        now = 1_200 + CampFollower.DIP_OUT_MS + 200
+        now = 1_700 + CampFollower.DIP_OUT_MS + 200
         follower.ready()
         assertEquals(seekLead(120, 200), follower.leadMs(CampSeek.IN_SONG))
 
@@ -508,6 +1405,152 @@ class CampTest {
         assertEquals(1f, gains.last().second)
     }
 
+    @Test
+    fun `a dip cut short by a song put on comes back up from where it was over 250 ms, never at once`() = runTest {
+        // cs1 item 5 (Claude R5): a put-on mid-dip set the gain to full at once on the song going out, then faded it.
+        val gains = mutableListOf<Float>()
+        launch { campRamp({ gains += it }, up = true, CampFollower.DIP_IN_MS, fromGain = 0.3f) }
+        runCurrent()
+        assertEquals(0.3f, gains.first(), 0.01f)
+        advanceTimeBy(CampFollower.DIP_IN_MS / 2)
+        runCurrent()
+        assertTrue("on its way: ${gains.last()}", gains.last() in 0.4f..0.95f)
+        advanceTimeBy(CampFollower.DIP_IN_MS)
+        runCurrent()
+        assertEquals(1f, gains.last())
+        assertTrue("up all the way", gains.zipWithNext().all { (a, b) -> b >= a })
+    }
+
+    @Test
+    fun `a slip over 400 ms is sought only once a step half a second on still finds it, a passing one left to speed`() {
+        // cs1 item 5: KJB 4.3 dipped and sought at the first step that found the player 400 ms off, though a slip (another
+        // app opening, an underrun) can be gone by the next.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy)
+        fun step(serverMs: Long, positionMs: Long) = follower.step(state(positionMs = 60_000), SERVER + serverMs, 0, at(lanternCopy.path, positionMs), copies::get) { _, _ -> null }
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        follower.ready()
+        // In step at the put-on's first look, its landing looked at (fx6 item 7).
+        now = 1_100
+        follower.step(state(positionMs = 60_000), SERVER + 1_100, 0, at(lanternCopy.path, 61_100), copies::get) { _, _ -> null }
+        now = 2_000
+        assertEquals("a slip: faster for now, no seek", CampStep(speed = 1.04f), step(2_000, 61_500))
+        now = 2_500
+        assertEquals("gone by the next step", CampStep(), step(2_500, 62_480))
+        now = 3_000
+        assertEquals(CampStep(speed = 1.04f), step(3_000, 62_500))
+        now = 3_200
+        assertEquals("a step woken sooner confirms nothing", CampStep(speed = 1.04f), step(3_200, 62_700))
+        now = 3_500
+        assertEquals(CampStep(seekTo = 63_500 + follower.leadMs(CampSeek.IN_SONG) + CampFollower.DIP_OUT_MS, dip = true), step(3_500, 63_000))
+    }
+
+    @Test
+    fun `a slip read stays through buffering, so a flapping buffer still seeks, and the timeline paused confirms nothing after it`() {
+        // Grok review (cs1 item 5): the first read of a slip stayed through a pause, so the first read after it alone
+        // dipped and sought. Council round 2 (cs1 item 14): dropped on buffering too, a buffer flapping each step never let
+        // the second read come, and the player played on at the wrong place.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy)
+        fun step(serverMs: Long, positionMs: Long, buffering: Boolean = false) = follower.step(state(positionMs = 60_000), SERVER + serverMs, 0, at(lanternCopy.path, positionMs, playing = !buffering, buffering = buffering), copies::get) { _, _ -> null }
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        follower.ready()
+        // In step at the put-on's first look, its landing looked at (fx6 item 7).
+        now = 1_100
+        follower.step(state(positionMs = 60_000), SERVER + 1_100, 0, at(lanternCopy.path, 61_100), copies::get) { _, _ -> null }
+        now = 2_000
+        assertEquals(CampStep(speed = 1.04f), step(2_000, 61_500))
+        now = 2_500
+        assertEquals("buffering: no drift read", CampStep(), step(2_500, 61_500, buffering = true))
+        now = 3_000
+        assertNotNull("off again after it: the second read, a seek", step(3_000, 62_000).seekTo)
+
+        val paused = CampFollower { now * 1_000_000 }
+        now = 0
+        paused.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        paused.ready()
+        // In step at the put-on's first look, its landing looked at (fx6 item 7).
+        now = 1_100
+        paused.step(state(positionMs = 60_000), SERVER + 1_100, 0, at(lanternCopy.path, 61_100), copies::get) { _, _ -> null }
+        now = 2_000
+        assertEquals(CampStep(speed = 1.04f), paused.step(state(positionMs = 60_000), SERVER + 2_000, 0, at(lanternCopy.path, 61_500), copies::get) { _, _ -> null })
+        now = 2_500
+        assertEquals(CampStep(playing = false), paused.step(state(positionMs = 62_500, serverMs = SERVER + 2_500, playing = false), SERVER + 2_500, 0, at(lanternCopy.path, 62_500), copies::get) { _, _ -> null })
+        now = 3_500
+        assertEquals("playing again, off: a first read", CampStep(speed = 1.04f), paused.step(state(positionMs = 62_500, serverMs = SERVER + 3_000), SERVER + 3_500, 0, at(lanternCopy.path, 62_500), copies::get) { _, _ -> null })
+    }
+
+    @Test
+    fun `after the output moves the player's place is not read for 2 s, so a reading off by the route change never seeks (ol1)`() {
+        // ol1: right after headphones go in or out, or a Bluetooth device connects, Media3 has no audio timestamp for up to
+        // 2 s and then smooths its position to the new route's: a read then is no slip of the music.
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy)
+        fun step(serverMs: Long, positionMs: Long, speed: Float = 1f) = follower.step(state(positionMs = 60_000), SERVER + serverMs, 0, at(lanternCopy.path, positionMs, speed = speed), copies::get) { _, _ -> null }
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        follower.ready()
+        // In step at the put-on's first look, its landing looked at (fx6 item 7).
+        now = 1_100
+        follower.step(state(positionMs = 60_000), SERVER + 1_100, 0, at(lanternCopy.path, 61_100), copies::get) { _, _ -> null }
+        now = 2_000
+        assertEquals("off before the move: a first read", CampStep(speed = 1.04f), step(2_000, 61_500))
+        follower.rerouted()
+        now = 2_500
+        assertEquals("the output moved: no read, the speed it had", CampStep(speed = 1.04f), step(2_500, 61_900, speed = 1.04f))
+        now = 3_000
+        assertEquals(CampStep(speed = 1f), step(3_000, 63_700))
+        now = 3_900
+        assertEquals("still within 2 s of the move", CampStep(speed = 1f), step(3_900, 63_000))
+        now = 4_100
+        assertEquals("then read again, a slip first read afresh", CampStep(speed = 1.04f), step(4_100, 63_600))
+        now = 4_600
+        assertNotNull("still off half a second on: a seek", step(4_600, 64_100).seekTo)
+    }
+
+    @Test
+    fun `a put-on that plays across an output move teaches no lead, the move's time is no start's (ol1, Grok review)`() {
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy)
+        follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 300
+        follower.rerouted()
+        now = 1_200
+        follower.ready()
+        assertEquals("the start's lead as it was", 120L, follower.leadMs(CampSeek.PUT_ON))
+    }
+
+    @Test
+    fun `back in the Camp right after the output moved, the player is still placed at once, but that seek teaches no lead (in2, cs1 item 14 with ol1)`() {
+        // Headphones in, then Play after a Pause: the place it stopped at is seconds off, far more than a route's delay, so
+        // it is placed at once (cs1 item 14); the route's first readings make that seek's time no measure of a seek (ol1).
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy)
+        fun step(serverMs: Long, at: CampAt) = follower.step(state(positionMs = 0), SERVER + serverMs, 0, at, copies::get) { _, _ -> null }
+        step(0, at(null, 0))
+        now = 100
+        follower.ready()
+        now = 30_000
+        step(30_000, at(lanternCopy.path, 30_000))
+        now = 45_000
+        follower.rerouted()
+        follower.back()
+        follower.ready()
+        val lead = follower.leadMs(CampSeek.IN_SONG)
+        assertEquals("placed at once", CampStep(seekTo = 45_000 + lead + CampFollower.DIP_OUT_MS, dip = true), step(45_000, at(lanternCopy.path, 30_010)))
+        now = 45_000 + CampFollower.DIP_OUT_MS + 900
+        follower.ready()
+        assertEquals("no lead learnt from it", lead, follower.leadMs(CampSeek.IN_SONG))
+    }
+
     // The machines, on phones joined by a fake Huddle
 
     private class Sent(val from: String, val to: String, val wake: Boolean, val message: Message)
@@ -516,18 +1559,49 @@ class CampTest {
         var online = true
         var rttMs = 40L
 
-        /** How long a post takes to go. */
+        /** How far the server's clock answers are off the server's clock the Camp runs on (another server's, one stepped). */
+        var skewMs = 0L
+
+        /** How far this phone's own clock (a message's post time) is off the server's. */
+        var wallMs = 0L
+
+        /** How long a post takes to go, and how much longer one to each friend (by id) takes (an answer that hangs). */
         var slowMs = 0L
+        val slowTo = HashMap<String, Long>()
+
+        /** How long a post takes once made: written to the network, a cancel no longer takes it back (rt1). */
+        var sentMs = 0L
         var ids = 0
         val holds = mutableListOf<Job>()
         val clockReads: Int get() = reads
         private var reads = 0
 
+        /** The next Camp states to each friend (by id) that get no answer: the send never reached the server (rt1). */
+        val failStates = HashMap<String, Int>()
+
+        /** Each Camp state that got no answer, to whom. */
+        val failed = mutableListOf<Pair<String, Message.CampState>>()
+
+        /** The next posts to each friend (by id) whose answer, once made, is null: the friend's key read no more (Huddle.post). */
+        val nullAnswers = HashMap<String, Int>()
+
         override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? {
             if (me().friends.none { it.id == friendId }) return null
             if (!online) return PostAnswer.NO_ANSWER
-            delay(slowMs)
-            deliver(friendId, wake, make("m${ids++}", 0))
+            // Its post time, on the phone's own clock (the server's here), as Huddle.post makes it, before it goes.
+            val at = server() + wallMs
+            val gone = (nullAnswers[friendId] ?: 0) > 0
+            if (gone) nullAnswers[friendId] = nullAnswers.getValue(friendId) - 1
+            delay(slowMs + (slowTo[friendId] ?: 0))
+            val message = make("m${ids++}", at)
+            withContext(NonCancellable) { delay(sentMs) }
+            if (gone) return null
+            if (message is Message.CampState && (failStates[friendId] ?: 0) > 0) {
+                failStates[friendId] = failStates.getValue(friendId) - 1
+                failed += friendId to message
+                return PostAnswer.NO_ANSWER
+            }
+            deliver(friendId, wake, message)
             return PostAnswer.POSTED
         }
 
@@ -535,7 +1609,7 @@ class CampTest {
             reads++
             if (!online) return null
             val sent = ticks()
-            return ClockSample(sent, server() + rttMs / 2.0, sent + rttMs * 1_000_000)
+            return ClockSample(sent, server() + skewMs + rttMs / 2.0, sent + rttMs * 1_000_000)
         }
 
         override fun hold(): Job = Job().also { holds += it }
@@ -559,22 +1633,48 @@ class CampTest {
         var songs = mapOf<String, CampSong>()
         val controls = mutableListOf<Pair<CampAction, Long?>>()
         val playedNext = mutableListOf<SongRef>()
-        val jumps = mutableListOf<Pair<Int, Long>>()
+        val jumps = mutableListOf<Triple<Int, Long, String>>()
+        val pausedOns = mutableListOf<String?>()
         val picks = mutableListOf<Pair<String, Int>>()
         var hashMs = 0L
         var buffering = false
         var reads = 0
 
+        /** Held by the phone (a call): its place stands from now, though it is still asked to play. */
+        var held = false
+            set(value) {
+                now = at()
+                field = value
+            }
+
+        /** The next reads cut short (a read of the library failing): each throws. */
+        var failReads = 0
+
         override suspend fun playing(): CampNow? {
             reads++
-            val now = at()?.copy(readMs = boot(), buffering = buffering)
+            if (failReads > 0) {
+                failReads--
+                throw CancellationException("read cut short")
+            }
+            val now = at()?.copy(readMs = boot(), buffering = buffering, held = held)
             if (hashMs > 0) delay(hashMs)
             return now
         }
 
-        private fun at(): CampNow? = now?.let { if (it.playing && !buffering) it.copy(positionMs = it.positionMs + clock() - setAt) else it }
+        private fun at(): CampNow? = now?.let { if (it.playing && !buffering && it.move == null && !held) it.copy(positionMs = it.positionMs + clock() - setAt) else it }
 
-        override suspend fun copy(song: CardSong, hash: String): CampCopy = CampCopy(mine[hash], others[hash])
+        override fun waitingMove(): Pair<Long, Long?>? = now?.let { now -> now.move?.let { it to now.moveUid } }
+
+        /** The library read: till then no copy is known, found or not. */
+        var libraryRead = true
+
+        /** How long a song's hash takes to read, by hash, for [copy]. */
+        var copyMs = mapOf<String, Long>()
+
+        override suspend fun copy(song: CardSong, hash: String): CampCopy? {
+            copyMs[hash]?.let { delay(it) }
+            return CampCopy(mine[hash], others[hash]).takeIf { libraryRead }
+        }
 
         override suspend fun campSong(song: SongRef): CampSong? = songs[song.path]
 
@@ -584,16 +1684,25 @@ class CampTest {
             if (action == CampAction.PLAY) now = at()?.copy(playing = true)
         }
 
-        /** Each Play next as it came: one step each. */
+        /** Each Play next as it came: one step each; those asked to play now ([CampPlayer.playNext]'s play). */
         val nexts = mutableListOf<List<SongRef>>()
+        val playedNow = mutableListOf<List<SongRef>>()
 
-        override fun playNext(songs: List<SongRef>) {
+        /** What its player does with songs asked to play now (CampPart's jump and hold): nothing by default. */
+        var playNow: (List<SongRef>) -> Unit = {}
+
+        override fun playNext(songs: List<SongRef>, play: Boolean) {
             playedNext += songs
             nexts.add(songs)
+            if (play) {
+                playedNow.add(songs)
+                playNow(songs)
+            }
         }
 
-        override fun jump(ahead: Int, positionMs: Long) {
-            jumps += ahead to positionMs
+        override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) {
+            jumps += Triple(ahead, positionMs, hash)
+            pausedOns += pausedOn
         }
 
         /** Its next song of [hash] with [nth] more of it after it plays from its start, as a tap on its row does; the songs before it passed. */
@@ -634,7 +1743,8 @@ class CampTest {
         }
     }
 
-    private inner class Phone(val name: String, val state: HuddleState, val camp: Camp, val player: FakePlayer, val files: FakeFiles, val link: FakeLink) {
+    private inner class Phone(val name: String, private val huddle: () -> HuddleState, val camp: Camp, val player: FakePlayer, val files: FakeFiles, val link: FakeLink) {
+        val state: HuddleState get() = huddle()
         val said = mutableListOf<CampSaid>()
 
         /** The reactions its Camp screen floats, in order. */
@@ -642,14 +1752,15 @@ class CampTest {
         val view: CampView get() = camp.view.value
     }
 
-    private fun friendOf(name: String, level: Int = 2) =
+    private fun friendOf(name: String, level: Int = Messages.LEVEL) =
         Friend("f-$name", name, "o-$name", "i-$name", "ok", "ik", "j-$name", addedAt = 1, self = "s-$name", level = level)
 
     /**
-     * Phones that are each other's friends, at level 2 unless named in [old] (1) or [v43] (KJB 4.3, [Messages.LEVEL]); a
-     * phone not on 4.3 never sends a HERE (cm1), as KJB 4.2.0 has none. [phoneOffsetMs] apart on their monotonic clocks.
+     * Phones that are each other's friends, at this KJB's level ([Messages.LEVEL], 4.4) unless named in [old] (1) or
+     * [levels] (a KJB before, as each one's friends know it); a phone not in [v43] never sends a HERE (cm1), as KJB 4.2.0
+     * has none. [phoneOffsetMs] apart on their monotonic clocks.
      */
-    private inner class Net(private val scope: TestScope, names: List<String>, old: Set<String> = emptySet(), v43: Set<String> = emptySet()) {
+    private inner class Net(private val scope: TestScope, names: List<String>, old: Set<String> = emptySet(), v43: Set<String> = emptySet(), levels: Map<String, Int> = emptyMap()) {
         val sent = mutableListOf<Sent>()
 
         /** Each phone's last answer to "Keep this Camp's songs on your phone?" (Keep unless set). */
@@ -657,14 +1768,17 @@ class CampTest {
 
         /** How long the phones slept: their clocks since boot and the server's ran on while their monotonic ones stood. */
         var asleepMs = 0L
+
+        /** Each phone's Huddle: its friends as it knows them ([relevel]). */
+        private val huddles = names.associateWithTo(HashMap()) { name -> HuddleState(name = name, self = "s-$name", friends = names.filter { it != name }.map { friendOf(it, levels[it] ?: if (it in old) 1 else Messages.LEVEL) }) }
         val phones: Map<String, Phone> = names.withIndex().associate { (i, name) ->
-            val me = HuddleState(name = name, self = "s-$name", friends = names.filter { it != name }.map { friendOf(it, if (it in old) 1 else if (it in v43) Messages.LEVEL else 2) })
+            val me = { huddles.getValue(name) }
             val ticks = { (scope.currentTime + i * 7_000_000L) * 1_000_000 }
             val files = FakeFiles()
             val boot = { scope.currentTime + asleepMs }
             lateinit var link: FakeLink
             // Clock samples are taken on the clock since boot (SystemClock.elapsedRealtimeNanos), as the Camp reads them.
-            link = FakeLink({ me }, { boot() * 1_000_000 }, { SERVER + scope.currentTime + asleepMs }) { friendId, wake, message ->
+            link = FakeLink(me, { boot() * 1_000_000 }, { SERVER + scope.currentTime + asleepMs }) { friendId, wake, message ->
                 if (name !in v43 && (message as? Message.CampSignal)?.type == CampSignalType.HERE) return@FakeLink
                 val to = friendId.removePrefix("f-")
                 sent += Sent(name, to, wake, message)
@@ -684,6 +1798,9 @@ class CampTest {
             scope.runCurrent()
         }
 
+        /** Every other phone knows [name]'s KJB at [level] from now on, as a profile from it tells. */
+        fun relevel(name: String, level: Int) = huddles.replaceAll { _, huddle -> huddle.copy(friends = huddle.friends.map { if (it.name == name) it.copy(level = level) else it }) }
+
         fun signals(type: CampSignalType, to: String? = null): List<Sent> = sent.filter { (it.message as? Message.CampSignal)?.type == type && (to == null || it.to == to) }
 
         fun states(to: String): List<Message.CampState> = sent.filter { it.to == to }.mapNotNull { it.message as? Message.CampState }
@@ -693,14 +1810,16 @@ class CampTest {
 
     private val playing = CampNow(lantern, "h-lantern", 60_000, true, listOf(CampSong(bell, "h-bell"), CampSong(ferry, "h-ferry")))
 
-    /** Wren hosts for [members] (each joined), Kit and Auk listen; the clock samples taken. */
-    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "auk"), settings: CampSettings = CampSettings(), v43: Set<String> = emptySet()): Net {
+    /** Wren hosts for [members] (each joined, its clock samples taking [rttMs] there and back), Kit and Auk listen; the clock samples taken. */
+    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "auk"), settings: CampSettings = CampSettings(), v43: Set<String> = emptySet(), rttMs: Long = 40, beforeJoins: (Net) -> Unit = {}): Net {
         val net = Net(this, listOf("wren") + members + listOfNotNull("rook".takeIf { "rook" !in members }), v43 = v43)
+        members.forEach { net[it].link.rttMs = rttMs }
         net["wren"].player.now = playing
         net["wren"].player.mine = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy, "h-ferry" to SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))
         members.forEach { net[it].player.mine = mapOf("h-bell" to bellCopy) }
         assertTrue(net["wren"].camp.start(members.map { "f-$it" }, settings))
         runCurrent()
+        beforeJoins(net)
         members.forEach { member ->
             assertTrue(net[member].camp.join(camp(net)))
             advanceTimeBy(2_000)
@@ -739,7 +1858,63 @@ class CampTest {
     }
 
     @Test
-    fun `a member joins with a JOIN and 8 clock samples, listens once the state and the clock are here, and the host lists them`() = runTest {
+    fun `a host on 4_4 invites and lets in only friends on 4_4, and tells one on 4_3 that asks to join anyway Not in (ss1)`() = runTest {
+        val net = Net(this, listOf("wren", "kit", "juniper", "rook"), levels = mapOf("juniper" to Messages.LYRICS_LEVEL, "rook" to Messages.FILE_LEVEL))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(listOf("f-kit", "f-juniper", "f-rook"), CampSettings()))
+        runCurrent()
+        assertEquals(listOf("kit"), net.signals(CampSignalType.INVITE).map { it.to })
+        assertFalse("Invite a friend (cj1) neither", host.camp.invite("f-juniper"))
+        // A join from a KJB before 4.4 all the same (an invite it kept, a face): 4.3 hears Not in at once, as a host's Not now,
+        // and 4.2, which cannot open one, waits its join out; neither is in the Camp.
+        listOf("juniper", "rook").forEach { name -> host.camp.received(host.state.friends.first { it.name == name }, Message.CampSignal("j-$name", 0, camp(net), CampSignalType.JOIN)) }
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(listOf("juniper"), net.signals(CampSignalType.NOT_IN).map { it.to })
+        assertTrue(host.view.state!!.members.isEmpty())
+        assertTrue(net.states("juniper").isEmpty() && net.states("rook").isEmpty())
+        // Open to every friend: those on 4.4 only.
+        host.camp.changeRules(CampSettings(join = CampJoin.FREE))
+        runCurrent()
+        assertEquals(listOf("kit"), net.signals(CampSignalType.INVITE).map { it.to })
+        assertEquals(setOf("f-kit"), host.view.invitedFriends)
+    }
+
+    @Test
+    fun `a member whose KJB reads as before 4_4 is out of the host's Camp with its next state and told it is over (ss1)`() = runTest {
+        // An older KJB installed over 4.4 tells its level in a profile: it cannot stay in a Camp whose moves start at one time.
+        val net = camped()
+        net.relevel("auk", Messages.LYRICS_LEVEL)
+        net["wren"].camp.changed(player = false)
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(listOf("kit"), net["wren"].view.state!!.members.map { it.name })
+        assertEquals(CampPhase.ENDED, net["auk"].view.phase)
+        assertEquals(CampPhase.LISTENING, net["kit"].view.phase)
+    }
+
+    @Test
+    fun `a phone on 4_4 invited by a host before 4_4 keeps the invite to show but never joins it (ss1)`() = runTest {
+        val net = Net(this, listOf("wren", "kit"), levels = mapOf("wren" to Messages.LYRICS_LEVEL))
+        val kit = net["kit"]
+        // The host's invite, as KJB 4.3 sends it.
+        kit.camp.received(kit.state.friends.single(), Message.CampSignal("i1", 0, camp, CampSignalType.INVITE, song = lantern, startedAt = SERVER))
+        runCurrent()
+        val invite = kit.view.invites.single()
+        assertEquals(CampPhase.INVITED, kit.view.phase)
+        assertFalse(campJoins(invite, kit.state))
+        assertFalse(kit.camp.join(camp))
+        runCurrent()
+        assertEquals(CampPhase.INVITED, kit.view.phase)
+        assertTrue(net.signals(CampSignalType.JOIN).isEmpty())
+        net.relevel("wren", Messages.CAMP_LEVEL)
+        assertTrue("its host on 4.4", campJoins(invite, kit.state))
+        assertTrue(kit.camp.join(camp))
+    }
+
+    @Test
+    fun `a member joins with a JOIN and 16 clock samples, listens once the state and the clock are here, and the host lists them`() = runTest {
         val net = Net(this, listOf("wren", "kit"))
         net["wren"].player.now = playing
         net["wren"].camp.start(listOf("f-kit"), CampSettings())
@@ -749,21 +1924,25 @@ class CampTest {
         runCurrent()
         assertEquals(CampPhase.JOINING, kit.view.phase)
         assertEquals(1, net.signals(CampSignalType.JOIN, to = "wren").size)
-        // The host's state comes at once (within its 150 ms), the clock after its first sample.
+        // The host's state comes at once (within its 150 ms), the clock after its third sample, 500 ms on (cs1 item 8).
         advanceTimeBy(200)
+        runCurrent()
+        assertEquals("one sample does not settle the clock", CampPhase.JOINING, kit.view.phase)
+        advanceTimeBy(400)
         runCurrent()
         assertEquals(CampPhase.LISTENING, kit.view.phase)
         assertEquals(listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit")), net["wren"].view.state!!.members)
         assertEquals(listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit")), kit.view.state!!.members)
         assertEquals("wren", kit.view.hostName)
         advanceTimeBy(2_000)
-        assertEquals(8, kit.link.clockReads)
+        // ck1: 16 in the first 2 s (8 before), each narrowing the clock.
+        assertEquals(16, kit.link.clockReads)
         assertEquals(SERVER + currentTime, kit.camp.serverNow())
-        // 3 more every 30 s.
+        // 3 more 30 s on.
         advanceTimeBy(30_000)
         runCurrent()
         advanceTimeBy(600)
-        assertEquals(11, kit.link.clockReads)
+        assertEquals(19, kit.link.clockReads)
         assertTrue(kit.link.holds.single().isActive)
     }
 
@@ -783,6 +1962,216 @@ class CampTest {
         assertEquals(CampPhase.INVITED, kit.view.phase)
         assertEquals(listOf<CampSaid>(CampSaid.CouldNotReach("wren")), kit.said)
         assertTrue(kit.link.holds.single().isCancelled)
+    }
+
+    @Test
+    fun `a state that got no answer goes again to that member alone, the same state half a second on, and once it goes no more (rt1)`() = runTest {
+        // F1 (sim1): a state whose send never reached the server waited for the heartbeat, 15 s, so that member played the
+        // old song, or a join answered by it gave up.
+        val net = camped()
+        val host = net["wren"]
+        wait(1_000)
+        val (kitBefore, aukBefore) = net.states("kit").size to net.states("auk").size
+        host.link.failStates["f-kit"] = 1
+        host.player.now = playing.copy(song = bell, hash = "h-bell", positionMs = 0, next = listOf(CampSong(ferry, "h-ferry")))
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 100)
+        val sent = host.view.state!!
+        assertEquals("h-bell", sent.hash)
+        assertEquals(listOf(sent.seq), host.link.failed.map { it.second.seq })
+        assertEquals("not yet again", kitBefore, net.states("kit").size)
+        assertEquals("auk had it at once", aukBefore + 1, net.states("auk").size)
+        wait(500)
+        val again = net.states("kit").drop(kitBefore)
+        assertEquals(1, again.size)
+        assertEquals("the same state, its timeline's anchor and all", sent.copy(id = "", at = 0), again.single().copy(id = "", at = 0))
+        assertEquals("h-bell", net["kit"].view.state!!.hash)
+        wait(5_000)
+        assertEquals("nothing more till the heartbeat", kitBefore + 1, net.states("kit").size)
+        assertEquals(aukBefore + 1, net.states("auk").size)
+        assertEquals(1, host.link.failed.size)
+    }
+
+    @Test
+    fun `a host's move that got no answer goes again with its own start and send time, so the member starts it at the same moment as everyone (in2, rt1 with ss1)`() = runTest {
+        // rt1 sends again the state as it was made; ss1's start ("st") is in it, so the member that got it late still
+        // starts the move at the host's start, never at the resend's time.
+        val net = camped()
+        val host = net["wren"]
+        wait(1_000)
+        val kitBefore = net.states("kit").size
+        host.link.failStates["f-kit"] = 1
+        val start = host.camp.startOf(1)!!
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 100)
+        val sent = host.link.failed.single().second
+        assertEquals(listOf("h-bell", start), listOf(sent.hash, sent.startMs))
+        assertEquals("auk has the start at once", start, net.states("auk").last().startMs)
+        assertEquals("kit not yet", kitBefore, net.states("kit").size)
+        wait(500)
+        val again = net.states("kit").drop(kitBefore).single()
+        assertEquals("the same state, its start and its send time", sent.copy(id = "", at = 0), again.copy(id = "", at = 0))
+        assertEquals(start, net["kit"].view.state!!.startMs)
+        // A second after the start, kit's timeline is a second into the bell, as auk's is.
+        assertEquals(1_000L, campPlace(net["kit"].view.state!!, start + 1_000)!!.positionMs)
+        assertEquals(1_000L, campPlace(net["auk"].view.state!!, start + 1_000)!!.positionMs)
+    }
+
+    @Test
+    fun `a state that keeps getting no answer goes again after 0_5, 1 and 2 s, then waits for the next, and a newer state takes its place (rt1)`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val host = net["wren"]
+        wait(1_000)
+        host.link.failStates["f-kit"] = 100
+        host.player.now = playing.copy(positionMs = 100_000)
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 10)
+        val first = host.view.state!!.seq
+        val tries = mutableListOf<Int>()
+        repeat(8) {
+            wait(500)
+            tries += host.link.failed.size
+        }
+        assertEquals("tried at once, then after 0.5, 1 and 2 s", listOf(2, 2, 3, 3, 3, 3, 4, 4), tries)
+        assertTrue("the same state each time", host.link.failed.all { it.second.seq == first })
+        wait(8_000)
+        assertEquals("none till the next state", 4, host.link.failed.size)
+        // A newer state's send replaces a state waiting to go again: only the newest goes again, and once it goes, none.
+        host.link.failed.clear()
+        host.link.failStates["f-kit"] = 2
+        host.player.now = playing.copy(positionMs = 120_000)
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 10)
+        val older = host.view.state!!.seq
+        wait(200)
+        host.player.now = playing.copy(positionMs = 140_000)
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 10)
+        val newer = host.view.state!!.seq
+        val heard = net.states("kit").size
+        wait(3_000)
+        assertEquals(listOf(older, newer), host.link.failed.map { it.second.seq })
+        assertEquals("the newer one, once", listOf(newer), net.states("kit").drop(heard).map { it.seq })
+        assertEquals(newer, net["kit"].view.state!!.seq)
+    }
+
+    @Test
+    fun `a newer state sent while an older one is on its way again goes after it, so the member's mailbox keeps the newer (rt1, Grok review)`() = runTest {
+        // The server keeps the last Camp state to arrive in a mailbox (huddle-server messages.ts), and a cancel does not
+        // take back a send already made: an older state sent again must never land after a newer one.
+        val net = camped(members = listOf("kit"))
+        val host = net["wren"]
+        wait(1_000)
+        host.link.failStates["f-kit"] = 1
+        host.player.now = playing.copy(positionMs = 100_000)
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 10)
+        val older = host.view.state!!.seq
+        // The older one goes again 0.5 s on, over a slow network: a second on its way.
+        host.link.sentMs = 1_000
+        wait(600)
+        host.link.sentMs = 0
+        host.player.now = playing.copy(positionMs = 140_000)
+        host.camp.changed()
+        wait(3_000)
+        val newer = host.view.state!!.seq
+        assertTrue(newer > older)
+        assertEquals("the last to arrive is the newer", newer, net.states("kit").last().seq)
+        assertEquals(newer, net["kit"].view.state!!.seq)
+    }
+
+    @Test
+    fun `a state waiting to go again goes to no member who left, nor after the Camp ended (rt1)`() = runTest {
+        val net = camped()
+        val host = net["wren"]
+        wait(1_000)
+        host.link.failStates["f-kit"] = 100
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 10)
+        assertEquals(1, host.link.failed.size)
+        net["kit"].camp.leave()
+        wait(5_000)
+        assertEquals("kit left: no state again", 1, host.link.failed.size)
+        host.link.failStates["f-auk"] = 100
+        host.camp.end()
+        runCurrent()
+        val ended = host.link.failed.filter { it.first == "f-auk" }
+        assertTrue(ended.single().second.ended)
+        wait(5_000)
+        assertEquals("ended: no state again", ended, host.link.failed.filter { it.first == "f-auk" })
+    }
+
+    @Test
+    fun `the states sent again to one member stay well under the server's 1,200 Camp states an hour into its mailbox (rt1)`() = runTest {
+        // Every state to kit for an hour gets no answer (a phone whose sends never get there): heartbeats every 15 s, each
+        // sent again at most 3 times, the ones sent again held to about 2 a minute.
+        val net = camped(members = listOf("kit"))
+        val host = net["wren"]
+        net["kit"].link.online = false
+        host.link.failStates["f-kit"] = Int.MAX_VALUE
+        host.link.failed.clear()
+        wait(3_600_000)
+        val tried = host.link.failed.filter { it.first == "f-kit" }
+        val states = tried.map { it.second.seq }.distinct().size
+        assertTrue("heartbeats: $states", states in 235..245)
+        assertTrue("sent again: ${tried.size - states}", tried.size - states in 100..130)
+        assertTrue("into kit's mailbox: ${tried.size}", tried.size <= 400)
+    }
+
+    @Test
+    fun `a join that heard no state asks again at 5 and 10 s, so a host back by then lets it in once, and still gives up at 15 s (rt1)`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = playing
+        host.camp.start(listOf("f-kit"), CampSettings())
+        runCurrent()
+        val kit = net["kit"]
+        // The host's phone is away as the JOIN goes: it never gets it.
+        host.link.online = false
+        kit.camp.join(camp(net))
+        wait(4_000)
+        assertEquals(1, net.signals(CampSignalType.JOIN, to = "wren").size)
+        wait(2_000)
+        assertEquals("asked again at 5 s", 2, net.signals(CampSignalType.JOIN, to = "wren").size)
+        assertEquals(CampPhase.JOINING, kit.view.phase)
+        host.link.online = true
+        wait(5_000)
+        assertEquals("asked again at 10 s", 3, net.signals(CampSignalType.JOIN, to = "wren").size)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertEquals(listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit")), host.view.state!!.members)
+        wait(10_000)
+        assertEquals("no more once in", 3, net.signals(CampSignalType.JOIN, to = "wren").size)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertTrue(kit.said.isEmpty())
+
+        // A host never back: three JOINs, and the same 15 s wait as before.
+        val away = Net(this, listOf("wren", "kit"))
+        away["wren"].player.now = playing
+        away["wren"].camp.start(listOf("f-kit"), CampSettings())
+        runCurrent()
+        away["wren"].link.online = false
+        away["kit"].camp.join(camp(away))
+        wait(14_000)
+        assertEquals(CampPhase.JOINING, away["kit"].view.phase)
+        wait(2_000)
+        assertEquals(CampPhase.INVITED, away["kit"].view.phase)
+        assertEquals(listOf<CampSaid>(CampSaid.CouldNotReach("wren")), away["kit"].said)
+        assertEquals(3, away.signals(CampSignalType.JOIN, to = "wren").size)
+    }
+
+    @Test
+    fun `asking to join an Ask to join Camp, the join asks once and waits for the host's Let in (rt1)`() = runTest {
+        // Asked again, the host's ask would run on past the joining phone's minute (its knock lasts from each JOIN).
+        val net = Net(this, listOf("wren", "kit"), v43 = setOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
+        runCurrent()
+        assertTrue(net["kit"].camp.join(camp(net)))
+        wait(30_000)
+        assertEquals(CampPhase.JOINING, net["kit"].view.phase)
+        assertEquals(1, net.signals(CampSignalType.JOIN, to = "wren").size)
     }
 
     @Test
@@ -997,6 +2386,193 @@ class CampTest {
     }
 
     @Test
+    fun `a host's own queue that ran out ends the timeline with no step out, and songs added then play on its player now (cs1 item 12)`() = runTest {
+        // Owner, 2026-12-02: the pause KJB makes at the queue's end stepped the host out, and its Add to Camp then waited for
+        // a Play.
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
+        val wren = net["wren"]
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        wren.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        assertTrue(wren.camp.add(listOf(tinRoof)))
+        runCurrent()
+        assertEquals("the timeline plays: after the song playing, as ever", emptyList<List<SongRef>>(), wren.player.playedNow)
+        wren.player.now = playing.copy(positionMs = 199_000, next = emptyList())
+        wren.camp.changed()
+        wait(3_000)
+        // Its last song played out; the player waits at its first song, paused by KJB (CampPart tells the Camp nothing).
+        wren.player.now = playing.copy(positionMs = 0, playing = false, next = emptyList())
+        wren.camp.changed()
+        wait(1_000)
+        assertNull(wren.view.away)
+        assertEquals(CampPhase.HOSTING, wren.view.phase)
+        assertNull("the timeline ran out", campPlace(wren.view.state!!, wren.camp.serverNow()!!))
+        assertTrue(wren.camp.add(listOf(tinRoof)))
+        runCurrent()
+        assertEquals(listOf(listOf(tinRoof)), wren.player.playedNow)
+        // A member's song placed on it plays now too.
+        val kit = net["kit"]
+        kit.player.songs = mapOf(copper.path to CampSong(bell, "h-copper"))
+        wren.player.mine = mapOf("h-copper" to SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3"))
+        assertTrue(kit.camp.add(listOf(copper)))
+        wait(1_000)
+        assertEquals(listOf(SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3")), wren.player.playedNow.last())
+    }
+
+    /**
+     * Wren hosts Kit (members add) on its own queue, which played to its end: the timeline ran out, its player parked. Asked
+     * to play songs now, its player holds the first for the Camp's start, a move of its own, as CampPart.playNext does it
+     * (campResume).
+     */
+    private suspend fun TestScope.ranOutOwnQueue(): Net {
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
+        val wren = net["wren"]
+        wren.player.now = playing.copy(positionMs = 199_000, next = emptyList())
+        wren.camp.changed()
+        wait(3_000)
+        wren.player.now = playing.copy(positionMs = 0, playing = false, next = emptyList())
+        wren.camp.changed()
+        wait(1_000)
+        assertNull("the timeline ran out", campPlace(wren.view.state!!, wren.camp.serverNow()!!))
+        wren.player.playNow = { songs -> wren.player.now = CampNow(bell, wren.player.songs.getValue(songs.first().path).hash, 0, playing = true, emptyList(), move = 1) }
+        return net
+    }
+
+    @Test
+    fun `songs the host adds once its own queue ran out start the Camp again a start's lead ahead, as Resume for everyone does (fx4, fx2-F2)`() = runTest {
+        // fx2-F2: the host's player played the song at once and each member put it on after its delivery and load, about
+        // 320 ms behind the host.
+        val net = ranOutOwnQueue()
+        val wren = net["wren"]
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        wren.player.songs = mapOf(tinRoof.path to CampSong(bell, "h-tin"))
+        val tap = wren.camp.serverNow()!!
+        assertTrue(wren.camp.add(listOf(tinRoof)))
+        assertEquals(listOf(listOf(tinRoof)), wren.player.playedNow)
+        // As its player is asked to play it: the Camp's start stamped, which its own player holds for (campResume).
+        assertNotNull("a start ahead", wren.view.state!!.startMs)
+        advanceTimeBy(Camp.COALESCE_MS + 50)
+        runCurrent()
+        val sent = net.states("kit").last()
+        assertEquals(listOf("h-tin", 0L, true), listOf(sent.hash, sent.positionMs, sent.playing))
+        assertTrue("its start at least the coalescing ahead of the add: ${sent.startMs?.minus(tap)}", sent.startMs!! - tap >= Camp.COALESCE_MS)
+        assertTrue("sent before its start", sent.serverMs < sent.startMs!!)
+    }
+
+    @Test
+    fun `a member's song placed in the host's own queue once it ran out starts the Camp again a start's lead ahead (fx4, fx2-F2)`() = runTest {
+        val net = ranOutOwnQueue()
+        val wren = net["wren"]
+        val kit = net["kit"]
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        val mine = SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3")
+        kit.player.songs = mapOf(copper.path to CampSong(bell, "h-copper"))
+        wren.player.mine = mapOf("h-copper" to mine)
+        wren.player.songs = mapOf(mine.path to CampSong(bell, "h-copper"))
+        // Its player asked to play it with the Camp's start stamped, which it holds for (campResume).
+        var stamped: Long? = null
+        val holds = wren.player.playNow
+        wren.player.playNow = { songs ->
+            stamped = wren.view.state?.startMs
+            holds(songs)
+        }
+        val tap = wren.camp.serverNow()!!
+        assertTrue(kit.camp.add(listOf(copper)))
+        wait(1_000)
+        assertEquals(listOf(listOf(mine)), wren.player.playedNow)
+        assertNotNull("a start ahead as its player is asked to play it", stamped)
+        val sent = net.states("kit").first { it.serverMs >= tap && it.hash == "h-copper" }
+        assertEquals(0L, sent.positionMs)
+        assertTrue("its start at least the coalescing ahead of the placing: ${sent.startMs?.minus(tap)}", sent.startMs!! - tap >= Camp.COALESCE_MS)
+        assertTrue("sent before its start", sent.serverMs < sent.startMs!!)
+    }
+
+    @Test
+    fun `a handed-over host's songs added once its timeline ran out start a start's lead ahead, its own player and its members at one time (fx4)`() = runTest {
+        val kit = handedOver(paused = false)
+        wait(700_000)
+        assertNull("the timeline ran out", campPlace(kit.view.state!!, kit.camp.serverNow()!!))
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        val tap = kit.camp.serverNow()!!
+        assertTrue(kit.camp.add(listOf(tinRoof)))
+        val state = kit.view.state!!
+        assertEquals("h-tin", state.hash)
+        assertEquals(0L, state.positionMs)
+        assertNotNull("its own player follows a start ahead", state.startMs)
+        assertTrue("at least the coalescing ahead: ${state.startMs!! - tap}", state.startMs!! - tap >= Camp.COALESCE_MS)
+        assertEquals("its own player holds at the song's start till then", 0L, campPlace(state, tap)?.positionMs)
+    }
+
+    @Test
+    fun `a host's own Pause still steps it out, and songs added once the timeline ran out bring it back in, playing (cs1 item 12)`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val wren = net["wren"]
+        wren.player.now = playing.copy(positionMs = 190_000, next = emptyList())
+        wren.camp.changed()
+        wait(1_000)
+        pause(wren)
+        assertEquals("the host's own Pause, as before", StepOut.PAUSED, wren.view.away)
+        wait(15_000)
+        assertNull("the timeline ran out", campPlace(wren.view.state!!, wren.camp.serverNow()!!))
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        wren.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        assertTrue(wren.camp.add(listOf(tinRoof)))
+        wait(1_000)
+        assertNull("back in", wren.view.away)
+        assertTrue("its player follows the timeline, which plays the song", wren.view.follows)
+        assertEquals("h-tin", campPlace(wren.view.state!!, wren.camp.serverNow()!!)?.hash)
+        assertTrue("its members are told", net.signals(CampSignalType.REJOIN).any { it.from == "wren" && it.to == "kit" })
+    }
+
+    @Test
+    fun `a Camp with no one else in it ends 15 minutes after its host's own queue ran out, with no Pause of the host's (cs1 item 12)`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = playing.copy(positionMs = 195_000, next = emptyList())
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        wait(10_000)
+        // Parked at its first song by KJB: CampPart tells the Camp it stopped, no Pause.
+        host.player.now = playing.copy(positionMs = 0, playing = false, next = emptyList())
+        host.camp.stopped()
+        host.camp.changed()
+        wait(Camp.EMPTY_PAUSED_MS - 2_000)
+        assertEquals(CampPhase.HOSTING, host.view.phase)
+        assertNull(host.view.away)
+        wait(4_000)
+        assertEquals(CampPhase.ENDED, host.view.phase)
+    }
+
+    @Test
+    fun `a host alone on its own queue playing a book or a podcast, which the Camp does not share, keeps its Camp (cs1 item 12, Grok review)`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        host.player.now = null
+        host.camp.changed()
+        wait(2 * Camp.EMPTY_PAUSED_MS)
+        assertNull(host.view.state!!.song)
+        assertEquals(CampPhase.HOSTING, host.view.phase)
+    }
+
+    @Test
+    fun `a handed-over host on its own music stays on it when songs are added once the timeline ran out (cs1 item 12, Grok review)`() = runTest {
+        val kit = handedOver(paused = false)
+        assertTrue(kit.camp.stepOut(StepOut.OWN))
+        wait(700_000)
+        assertNull("the timeline ran out", campPlace(kit.view.state!!, kit.camp.serverNow()!!))
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        assertTrue(kit.camp.add(listOf(tinRoof)))
+        wait(1_000)
+        assertEquals("h-tin", campPlace(kit.view.state!!, kit.camp.serverNow()!!)?.hash)
+        assertEquals("only Rejoin brings it back", StepOut.OWN, kit.view.away)
+    }
+
+    @Test
     fun `a handed-over host on its own music ends its empty Camp only once that music is paused 15 minutes`() = runTest {
         val kit = handedOver(paused = false)
         assertTrue(kit.camp.stepOut(StepOut.OWN))
@@ -1053,9 +2629,11 @@ class CampTest {
         host.camp.played()
         runCurrent()
         assertNull(host.view.away)
-        val (ahead, positionMs) = host.player.jumps.single()
+        val (ahead, positionMs, hash) = host.player.jumps.single()
         assertEquals(1, ahead)
         assertTrue(positionMs in 19_000..20_000)
+        assertEquals("only onto the Camp's song (council round 5, Fable P1)", "h-bell", hash)
+        assertEquals("found from the song it paused on (council round 6)", "h-lantern", host.player.pausedOns.single())
     }
 
     @Test
@@ -1328,7 +2906,9 @@ class CampTest {
 
     @Test
     fun `toward a host on 4_2 a member adds one song at a time, as before (ma1)`() = runTest {
+        // Its host's KJB read as 4.2 once in the Camp: a 4.4 phone joins no host before 4.4 (ss1).
         val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
+        net.relevel("wren", Messages.FILE_LEVEL)
         val kit = net["kit"]
         val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
         val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
@@ -1371,6 +2951,80 @@ class CampTest {
         assertTrue(kit.camp.add(refs))
         runCurrent()
         assertEquals((0 until 10).map { "h-kit-$it" }, (net.signals(CampSignalType.ADD, to = "wren").single().message as Message.CampSignal).songs.map { it.hash })
+    }
+
+    @Test
+    fun `a member whose library is not read yet looks for the Camp's song again once it is, never asking the host for a song it has`() = runTest {
+        // cs1 item 7 (Codex #3): a library not read yet answered "none here", and the hash was never looked for again.
+        val net = Net(this, listOf("wren", "kit"))
+        val kit = net["kit"]
+        net["wren"].player.now = playing
+        net["wren"].player.mine = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        kit.player.mine = mapOf("h-lantern" to lanternCopy)
+        kit.player.libraryRead = false
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        assertTrue(kit.camp.join(camp(net)))
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertFalse("still to look for, not missing", "h-lantern" in kit.view.lookedUp)
+        kit.player.libraryRead = true
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(lanternCopy, kit.view.copies["h-lantern"])
+        assertTrue("h-lantern" in kit.view.lookedUp)
+        assertTrue("the bell, next, looked for too", "h-bell" in kit.view.lookedUp)
+        assertTrue("never asked for a song it has", net.signals(CampSignalType.NEED, to = "wren").none { (it.message as Message.CampSignal).hash == "h-lantern" })
+    }
+
+    @Test
+    fun `a host whose library is not read yet holds a member's songs till it is, never asking for a song it has (cs2 item 2)`() = runTest {
+        // Council round 2: a library not read yet answered "none here", so the host asked the member for a song it had.
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true), v43 = setOf("wren", "kit"))
+        val host = net["wren"]
+        val kit = net["kit"]
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), copper.path to CampSong(bell, "h-copper"))
+        val hostTin = SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3")
+        host.player.mine = host.player.mine + ("h-tin" to hostTin)
+        host.player.libraryRead = false
+        assertTrue(kit.camp.add(listOf(tinRoof, copper)))
+        wait(3_000)
+        assertEquals("nothing asked of the member yet", emptyList<String>(), net.signals(CampSignalType.NEED, to = "kit").map { (it.message as Message.CampSignal).hash })
+        assertEquals("nothing in yet", emptyList<List<SongRef>>(), host.player.nexts)
+        // Read: the song it has goes in, and only the one it lacks is asked for.
+        host.player.libraryRead = true
+        wait(1_000)
+        assertEquals(listOf(listOf(hostTin)), host.player.nexts)
+        assertEquals(listOf("h-copper"), net.signals(CampSignalType.NEED, to = "kit").map { (it.message as Message.CampSignal).hash })
+        assertEquals(listOf<CampSaid>(CampSaid.Added("kit", ferry)), host.said)
+    }
+
+    @Test
+    fun `a member's ADD that comes while a held one is looked at goes in after it (cs2 item 2, Grok review)`() = runTest {
+        // Grok review: the tick took the held ADDs off the list before looking at them again, so one that came meanwhile
+        // went in first.
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true), v43 = setOf("wren", "kit"))
+        val host = net["wren"]
+        val kit = net["kit"]
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), copper.path to CampSong(bell, "h-copper"))
+        val hostTin = SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3")
+        val hostCopper = SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3")
+        host.player.mine = host.player.mine + mapOf("h-tin" to hostTin, "h-copper" to hostCopper)
+        host.player.libraryRead = false
+        assertTrue(kit.camp.add(listOf(tinRoof)))
+        wait(1_500)
+        // Read now, the held song's hash takes 3 s; Copper Moon comes meanwhile.
+        host.player.copyMs = mapOf("h-tin" to 3_000L)
+        host.player.libraryRead = true
+        wait(1_000)
+        assertTrue(kit.camp.add(listOf(copper)))
+        wait(6_000)
+        assertEquals(listOf(listOf(hostTin), listOf(hostCopper)), host.player.nexts)
+        assertTrue(net.signals(CampSignalType.NEED, to = "kit").isEmpty())
     }
 
     @Test
@@ -1610,6 +3264,134 @@ class CampTest {
     }
 
     @Test
+    fun `a member that heard nothing from the server itself for a while never takes the Camp over, however long its host is silent (fx3 item 6)`() = runTest {
+        // Council round 3 (Fable P2-3, a 4.3 rule): a member offline for 60 s took the Camp over with no way back, though
+        // its host played on for everyone else.
+        val net = camped()
+        net["kit"].link.online = false
+        advanceTimeBy(Camp.HAND_OVER_MS + 10_000)
+        runCurrent()
+        assertNotEquals(CampPhase.HOSTING, net["kit"].view.phase)
+        assertTrue("no state of kit's own", net.sent.none { it.from == "kit" && it.message is Message.CampState })
+        assertEquals("wren still hosts auk", CampPhase.HOSTING, net["wren"].view.phase)
+        assertEquals("f-wren", net["auk"].view.hostId)
+    }
+
+    @Test
+    fun `a member that took the Camp over steps back to listening once it hears its host's newer state (fx3 item 6)`() = runTest {
+        // Its host was only out of its reach: the host's Camp went on, its states newer than this phone's own.
+        val net = camped()
+        net["wren"].link.online = false
+        advanceTimeBy(Camp.HAND_OVER_MS + 2_000)
+        runCurrent()
+        val kit = net["kit"]
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        net["wren"].link.online = true
+        net["wren"].camp.changed(player = false)
+        advanceTimeBy(Camp.COALESCE_MS + 100)
+        runCurrent()
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertEquals("f-wren", kit.view.hostId)
+        assertEquals(net.states("kit").last(), kit.view.state)
+        // A host's state not newer than its own changes nothing.
+        val again = camped()
+        again["wren"].link.online = false
+        advanceTimeBy(Camp.HAND_OVER_MS + 2_000)
+        runCurrent()
+        val old = again.states("kit").last()
+        again["kit"].camp.received(friendOf("wren"), old.copy(seq = again["kit"].view.state!!.seq))
+        runCurrent()
+        assertEquals(CampPhase.HOSTING, again["kit"].view.phase)
+    }
+
+    @Test
+    fun `a live host whose states stopped reaching one member keeps its Camp when that member takes it over, and the member listens again, one host (fx3 item 9)`() = runTest {
+        // Lead, council round 3: the member's invite back demoted a host that was alive all along, while the member stepped
+        // back on its newer state, and no one hosted.
+        val net = camped()
+        val wren = net["wren"]
+        val kit = net["kit"]
+        wren.link.failStates["f-kit"] = 1_000
+        advanceTimeBy(Camp.HAND_OVER_MS + 2_000)
+        runCurrent()
+        assertEquals("kit took over", CampPhase.HOSTING, kit.view.phase)
+        assertEquals("kit's invite reached wren", 1, net.signals(CampSignalType.INVITE, to = "wren").size)
+        assertEquals("wren keeps its Camp", CampPhase.HOSTING, wren.view.phase)
+        wren.link.failStates.clear()
+        advanceTimeBy(Camp.HEARTBEAT_MS + 1_000)
+        runCurrent()
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertEquals("f-wren", kit.view.hostId)
+        assertEquals("f-wren", net["auk"].view.hostId)
+        assertEquals("one host", 1, net.phones.values.count { it.view.phase == CampPhase.HOSTING })
+    }
+
+    @Test
+    fun `a host behind the member that took its Camp over (asleep, its states stopped) is invited back as a member, one host (fx3 item 9)`() = runTest {
+        val net = camped()
+        val wren = net["wren"]
+        val kit = net["kit"]
+        val seq = wren.view.state!!.seq
+        // The member's invite back, newer than anything the host sent: the Camp went on without it.
+        val invite = Message.CampSignal("i1", 1, camp(net), CampSignalType.INVITE, song = lantern, startedAt = 5, seq = seq + 1)
+        wren.camp.received(friendOf("kit"), invite.copy(seq = seq))
+        runCurrent()
+        assertEquals("an invite not newer than the host's own state: no demotion", CampPhase.HOSTING, wren.view.phase)
+        wren.camp.received(friendOf("kit"), invite)
+        runCurrent()
+        assertEquals(CampPhase.INVITED, wren.view.phase)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+    }
+
+    @Test
+    fun `a member that took the Camp over while away on a Pause of its own steps back stepped out, and Play brings it in (fx3 item 6, Grok review)`() = runTest {
+        val net = camped()
+        net["wren"].link.online = false
+        advanceTimeBy(Camp.HAND_OVER_MS + 2_000)
+        runCurrent()
+        val kit = net["kit"]
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        kit.camp.paused()
+        runCurrent()
+        assertEquals(StepOut.PAUSED, kit.view.away)
+        net["wren"].link.online = true
+        net["wren"].camp.changed(player = false)
+        advanceTimeBy(Camp.COALESCE_MS + 100)
+        runCurrent()
+        assertEquals(CampPhase.STEPPED_OUT, kit.view.phase)
+        assertEquals(StepOut.PAUSED, kit.view.away)
+        kit.camp.played()
+        runCurrent()
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertNull(kit.view.away)
+    }
+
+    @Test
+    fun `Resume for everyone on a handed-over timeline starts at one time on every phone, a start's lead ahead, from where it paused (fx3 item 3)`() = runTest {
+        // Council round 3 (Opus P2-6): the Camp went on at once, so each member came in late by its own delivery.
+        val net = camped()
+        net["wren"].camp.leave(handTo = "f-kit")
+        advanceTimeBy(200)
+        val kit = net["kit"]
+        kit.camp.pauseForEveryone()
+        advanceTimeBy(200)
+        val paused = net.states("auk").last()
+        assertFalse(paused.playing)
+        advanceTimeBy(10_000)
+        val tap = kit.camp.serverNow()!!
+        kit.camp.resumeForEveryone()
+        advanceTimeBy(Camp.COALESCE_MS + 50)
+        val resumed = net.states("auk").last()
+        assertTrue(resumed.playing)
+        assertEquals("from its paused place", paused.positionMs, resumed.positionMs)
+        val startMs = resumed.startMs
+        assertNotNull("a start ahead", startMs)
+        assertTrue("at least the coalescing and a lead ahead of the tap: ${startMs!! - tap}", startMs - tap >= Camp.COALESCE_MS)
+        assertTrue("sent before its start", resumed.serverMs < startMs)
+        assertEquals("the host's own timeline starts then too", startMs, kit.view.state!!.startMs)
+    }
+
+    @Test
     fun `a new host skips on the shared timeline, and adds a song after earlier additions`() = runTest {
         val net = camped()
         net["wren"].camp.leave(handTo = "f-kit")
@@ -1721,7 +3503,7 @@ class CampTest {
         assertTrue(host.camp.invite("f-rook"))
         runCurrent()
         assertTrue(net["rook"].camp.join(camp(net)))
-        advanceTimeBy(500)
+        advanceTimeBy(600)
         assertEquals(CampPhase.LISTENING, net["rook"].view.phase)
         assertTrue(net["rook"].view.hostAway)
         host.camp.played()
@@ -2116,9 +3898,10 @@ class CampTest {
     }
 
     @Test
-    fun `a reaction goes through the host to every member at level 3 with who sent it, and never to a member on 4_2`() = runTest {
-        val net = camped(members = listOf("kit", "juniper", "rook"), v43 = setOf("wren", "kit", "juniper"))
-        val (wren, kit, juniper, rook) = listOf("wren", "kit", "juniper", "rook").map { net[it] }
+    fun `a reaction goes through the host to every member with who sent it`() = runTest {
+        // A member on 4.2, which its reactions never reached, is in no Camp of 4.4 (ss1).
+        val net = camped(members = listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val (wren, kit, juniper) = listOf("wren", "kit", "juniper").map { net[it] }
         assertTrue(kit.camp.react("❤️"))
         assertTrue(wren.camp.react("🤘"))
         advanceTimeBy(1_500)
@@ -2135,10 +3918,6 @@ class CampTest {
         assertEquals(both, juniper.shown.map { it.self to it.emoji }.toSet())
         assertEquals(2, juniper.shown.size)
         assertTrue(net.states("juniper").any { it.reactions.isNotEmpty() })
-        // Rook's KJB is 4.2: the same states, never a reaction in one, and nothing else of them.
-        assertTrue(net.states("rook").isNotEmpty())
-        assertTrue(net.sent.filter { it.to == "rook" }.none { it.message is Message.CampReact || (it.message as? Message.CampState)?.reactions?.isNotEmpty() == true })
-        assertTrue(rook.shown.isEmpty())
         // What a member keeps of a state carries none, so one who comes to host sends none of them on.
         assertTrue(juniper.view.state!!.reactions.isEmpty())
         assertTrue(wren.view.state!!.reactions.isEmpty())
@@ -2146,7 +3925,9 @@ class CampTest {
 
     @Test
     fun `a member whose host is on 4_2 sends no reaction, and sees only their own`() = runTest {
+        // Its host's KJB read as 4.2 once in the Camp: a 4.4 phone joins no host before 4.4 (ss1).
         val net = camped(listOf("kit", "juniper"), v43 = setOf("kit", "juniper"))
+        net.relevel("wren", Messages.FILE_LEVEL)
         assertTrue(net["kit"].camp.react("👏"))
         advanceTimeBy(1_500)
         runCurrent()
@@ -2397,6 +4178,79 @@ class CampTest {
     }
 
     @Test
+    fun `a host's change while its player loads the song goes once the music moves, stamped from there, never ahead of the host`() = runTest {
+        // cs1 item 4 (Grok #4): KJB 4.3 stamped a Next at once as playing from the place it stalled at; members started
+        // before the host's music did, ahead of it by the rest of its load till the next state.
+        val net = camped(listOf("kit"))
+        val wren = net["wren"]
+        wren.player.now = playing
+        wren.camp.changed()
+        advanceTimeBy(1_000)
+        runCurrent()
+        // The host's Next: the bell, its player loading it for 450 ms.
+        wren.player.buffering = true
+        wren.player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")))
+        wren.camp.changed()
+        advanceTimeBy(450)
+        runCurrent()
+        assertTrue("nothing of the bell while it loads", net.states("kit").none { it.hash == "h-bell" })
+        // It plays: the state goes (CampPart tells the Camp on the player's playing edge), from the bell's place then.
+        wren.player.buffering = false
+        wren.player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")))
+        val started = currentTime
+        wren.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 200)
+        runCurrent()
+        val first = net.states("kit").first { it.hash == "h-bell" }
+        assertTrue(first.playing)
+        assertEquals("the host's own place in the bell", (currentTime - started).toDouble(), campPlace(first, SERVER + currentTime)!!.positionMs.toDouble(), 5.0)
+    }
+
+    @Test
+    fun `a host held by a call sends its timeline played on, never the place the call holds its player at (cs1 item 15)`() = runTest {
+        // Council round 2 (Fable P1): the host's state had no hold, so every heartbeat stamped the place the call froze as
+        // playing, and the members went back to it each time.
+        val net = camped(listOf("kit"))
+        val wren = net["wren"]
+        wren.player.now = playing
+        wren.camp.changed()
+        advanceTimeBy(1_000)
+        runCurrent()
+        val from = campPlace(wren.view.state!!, SERVER + currentTime)!!.positionMs
+        val heldAt = currentTime
+        wren.player.held = true
+        advanceTimeBy(Camp.HEARTBEAT_MS + 1_000)
+        runCurrent()
+        val heartbeat = net.states("kit").last()
+        assertTrue("a heartbeat while held", heartbeat.serverMs > SERVER + heldAt)
+        assertEquals("the timeline played on", (from + currentTime - heldAt).toDouble(), campPlace(heartbeat, SERVER + currentTime)!!.positionMs.toDouble(), 50.0)
+        // A change while held, the same.
+        wren.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 100)
+        runCurrent()
+        assertEquals((from + currentTime - heldAt).toDouble(), campPlace(net.states("kit").last(), SERVER + currentTime)!!.positionMs.toDouble(), 50.0)
+    }
+
+    @Test
+    fun `a host's change whose song is still loading after a while goes as it is, so members are not left on the song before`() = runTest {
+        val net = camped(listOf("kit"))
+        val wren = net["wren"]
+        wren.player.now = playing
+        wren.camp.changed()
+        advanceTimeBy(1_000)
+        runCurrent()
+        wren.player.buffering = true
+        wren.player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")))
+        wren.camp.changed()
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertTrue(net.states("kit").none { it.hash == "h-bell" })
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals("h-bell", net.states("kit").last().hash)
+    }
+
+    @Test
     fun `a heartbeat's slow read of the player never lands after a change's state read later, so members keep the newer place`() = runTest {
         // Grok's review of hb1: two states read the player at once, and the one read first took the higher seq.
         val net = camped(listOf("kit"))
@@ -2525,6 +4379,133 @@ class CampTest {
         assertEquals(reads.second + 3, net["kit"].link.clockReads)
     }
 
+    /** Kit joins Wren's Camp, its clock read at once; Wren hosts. */
+    private suspend fun TestScope.joined(): Net {
+        val net = Net(this, listOf("wren", "kit"))
+        net["wren"].player.now = playing
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        assertTrue(net["kit"].camp.join(camp(net)))
+        runCurrent()
+        return net
+    }
+
+    @Test
+    fun `once the clock holds steady its rounds of samples come twice as far apart each time, up to every 2 minutes`() = runTest {
+        // ck1: 3 samples every 30 s as long as the Camp lived, the clock steady or not.
+        val kit = joined()["kit"]
+        val joinedAt = currentTime
+        // 16 in the first 2 s; rounds of 3, 125 ms apart, at 32 s, then 60 s, then 120 s after each.
+        advanceTimeBy(32_000 - 1)
+        assertEquals(16, kit.link.clockReads)
+        advanceTimeBy(1_000)
+        assertEquals(19, kit.link.clockReads)
+        val rounds = listOf(60_000L, 120_000L, 120_000L)
+        var roundAt = joinedAt + 32_000 + 375
+        rounds.forEachIndexed { i, gap ->
+            roundAt += gap
+            advanceTimeBy(roundAt - currentTime - 1)
+            assertEquals("before round ${i + 2}", 19 + 3 * i, kit.link.clockReads)
+            advanceTimeBy(1_000)
+            assertEquals("round ${i + 2}", 22 + 3 * i, kit.link.clockReads)
+            roundAt += 375
+        }
+        assertEquals(SERVER + currentTime, kit.camp.serverNow())
+    }
+
+    @Test
+    fun `a round that got no sample is not steady, so the next comes 30 s on`() = runTest {
+        // ck1 review (Grok): a round that reached no server read as a steady clock, and the rounds backed off to 2 minutes.
+        val kit = joined()["kit"]
+        advanceTimeBy(92_000)
+        assertEquals(19, kit.link.clockReads)
+        kit.link.online = false
+        advanceTimeBy(1_000)
+        assertEquals(22, kit.link.clockReads)
+        kit.link.online = true
+        advanceTimeBy(30_500)
+        assertEquals(25, kit.link.clockReads)
+    }
+
+    @Test
+    fun `a new Camp's clock starts empty, never settled on the Camp before's samples`() = runTest {
+        // ck1 review (Grok): the samples of a Camp before stayed the clock, so a join listened before a sample of its own
+        // and a reading far off them was only doubted, the new Camp followed on the old offset.
+        val net = joined()
+        val kit = net["kit"]
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(SERVER + currentTime, kit.camp.serverNow())
+        net["wren"].camp.end()
+        runCurrent()
+        kit.link.skewMs = 500
+        net["wren"].player.now = playing
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        assertTrue(kit.camp.join(camp(net)))
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals("2 samples of its own", CampPhase.JOINING, kit.view.phase)
+        advanceTimeBy(400)
+        runCurrent()
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertEquals(SERVER + currentTime + 500, kit.camp.serverNow())
+    }
+
+    @Test
+    fun `a network change samples the clock afresh at once, as at a join, and its rounds go back to every 30 s`() = runTest {
+        // ck1 (ss1-spec 3): a phone moved to another network went on with its samples of the one before, every 30 s at best.
+        val kit = joined()["kit"]
+        advanceTimeBy(4 * 60_000)
+        runCurrent()
+        val reads = kit.link.clockReads
+        kit.camp.networkChanged()
+        advanceTimeBy(2_100)
+        assertEquals("16 at once", reads + 16, kit.link.clockReads)
+        // The next round 30 s after them, not 2 minutes after the last.
+        advanceTimeBy(29_800)
+        assertEquals(reads + 16, kit.link.clockReads)
+        advanceTimeBy(500)
+        assertEquals(reads + 19, kit.link.clockReads)
+        // Not live: a network change samples nothing.
+        val left = Net(this, listOf("rook"))["rook"]
+        left.camp.networkChanged()
+        advanceTimeBy(5_000)
+        assertEquals(0, left.link.clockReads)
+    }
+
+    @Test
+    fun `network changes over and over sample the clock at most 100 times in 10 minutes, under the server's 120 a socket`() = runTest {
+        // ck1: the server answers at most 120 clock frames a socket in 10 minutes (huddle-server API.md, Socket limits).
+        val net = joined()
+        val kit = net["kit"]
+        repeat(120) {
+            kit.camp.networkChanged()
+            advanceTimeBy(5_000)
+        }
+        assertTrue("${kit.link.clockReads} samples", kit.link.clockReads in 98..100)
+        // The room fills on the clock since boot, as the server's window runs: after 10 minutes asleep it is full again.
+        val reads = kit.link.clockReads
+        net.asleepMs = 600_000
+        kit.camp.networkChanged()
+        advanceTimeBy(2_100)
+        assertEquals(reads + 16, kit.link.clockReads)
+    }
+
+    @Test
+    fun `a sample far off the clock takes a few more at once, and 3 that agree move it`() = runTest {
+        // ck1: a reading doubted ([CampClock.doubted]) waited for the next round, 30 s or more, to be dropped or taken.
+        val kit = joined()["kit"]
+        advanceTimeBy(5_000)
+        runCurrent()
+        val reads = kit.link.clockReads
+        kit.link.skewMs = 500
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals("the round's 3, and 3 more at once from its first, doubted", reads + 6, kit.link.clockReads)
+        assertEquals(SERVER + currentTime + 500, kit.camp.serverNow())
+    }
+
     @Test
     fun `a member on a slow link listens once 3 clock samples are here, not on the first`() = runTest {
         // Audit issue 10: KJB 4.2 followed on its first sample; a better one 250 ms later moved the Camp, a seek right after joining.
@@ -2603,6 +4584,590 @@ class CampTest {
     }
 
     @Test
+    fun `a member's Next shows at once while its player follows the host's real timeline, never the guess, till the host's start (ss1)`() = runTest {
+        // The tapper waits for the start like everyone else: no song of its own guess is heard, only seen.
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        val real = kit.view.state
+        kit.camp.control(CampAction.NEXT)
+        assertEquals("h-bell", kit.view.state!!.hash)
+        assertEquals(real, kit.view.timeline)
+        runCurrent()
+        net["wren"].player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
+        advanceTimeBy(Camp.COALESCE_MS + 50)
+        runCurrent()
+        val answer = net.states("kit").last()
+        assertEquals(answer, kit.view.timeline)
+        assertEquals(answer, kit.view.state)
+        assertTrue("its start ahead", answer.startMs!! > kit.camp.serverNow()!!)
+    }
+
+    @Test
+    fun `a host's own move goes to every member with its start in its own key, the same start while it waits, and every state till then names it (ss1)`() = runTest {
+        val net = camped()
+        val host = net["wren"]
+        val next = listOf(CampSong(ferry, "h-ferry"))
+        // Its Next as its player takes it (CampPart): a start ahead of the tap by its state's coalescing and a lead.
+        val tap = host.camp.serverNow()!!
+        val first = host.camp.startOf(1)!!
+        assertTrue("${first - tap}", first - tap in Camp.COALESCE_MS + 1..Camp.COALESCE_MS + 1_500)
+        // Council round 3, Grok review: till its state is stamped it is as far ahead as it would be then, moving on.
+        advanceTimeBy(30)
+        assertEquals(first + 30, host.camp.startOf(1))
+        // Waiting for it: the bell from its start, a lead after its stamp, fixed then.
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, next, move = 1)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS)
+        val sentAt = host.camp.serverNow()!!
+        runCurrent()
+        val move = net.states("kit").last()
+        val start = sentAt + first - tap - Camp.COALESCE_MS
+        assertEquals(listOf("h-bell", 0L, true, start, sentAt), listOf(move.hash, move.positionMs, move.playing, move.startMs, move.serverMs))
+        advanceTimeBy(100)
+        assertEquals("asked later, the same", start, host.camp.startOf(1))
+        assertEquals("the same start to each", start, net.states("auk").last().startMs)
+        // Lead ruling (ss1): 50 ms before the start, the host's player already playing the bell (it plays a start's lead
+        // before) and its move no longer waiting, a state (a member's change) still names the start and the bell's place
+        // then: no member starts early.
+        advanceTimeBy(start - host.camp.serverNow()!! - 50 - Camp.COALESCE_MS)
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, next)
+        host.camp.changed(player = false)
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        assertEquals(start - 50, host.camp.serverNow())
+        val tick = net.states("kit").last()
+        assertEquals(listOf("h-bell", 0L, start, start - 50), listOf(tick.hash, tick.positionMs, tick.startMs, tick.serverMs))
+        // From its start on: the place as the player plays it, no start.
+        wait(1_000)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        val after = net.states("kit").last()
+        assertNull(after.startMs)
+        assertEquals(host.camp.serverNow(), after.serverMs)
+        assertEquals("h-bell", after.hash)
+    }
+
+    @Test
+    fun `a host's state for a second after its move's start still names that start, never its player's place read as its audio starts (fx6 item 4, P3-2)`() = runTest {
+        // Council round 4 (Fable P3-2): the host's state as its player played read its place before its audio came out,
+        // the timeline moving members off the start they all made.
+        val net = camped()
+        val host = net["wren"]
+        val next = listOf(CampSong(ferry, "h-ferry"))
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, next, move = 1)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        val start = net.states("kit").last().startMs!!
+        // 200 ms past its start the host's player plays, read 80 ms short of where its start is (its audio just started).
+        advanceTimeBy(start + 200 - host.camp.serverNow()!! - Camp.COALESCE_MS)
+        host.player.now = CampNow(bell, "h-bell", 120, playing = true, next)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        val settling = net.states("kit").last()
+        assertEquals(listOf("h-bell", 0L, start), listOf(settling.hash, settling.positionMs, settling.startMs))
+        // A second on, its place as its player plays it.
+        advanceTimeBy(CampFollower.SETTLE_MS)
+        host.player.now = CampNow(bell, "h-bell", 1_300, playing = true, next)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        val after = net.states("kit").last()
+        assertEquals(listOf("h-bell", null), listOf(after.hash, after.startMs))
+        assertTrue("${after.positionMs}", after.positionMs >= 1_300)
+    }
+
+    @Test
+    fun `a host without its player a moment after its move's start sends the song the timeline is on, never the move's song past its end (fx6, Grok review)`() = runTest {
+        // Grok review (fx6 item 4, P3-2): off its player the host sends its timeline moved on, which may be on the next
+        // song already; the start kept after it put the move's song back with the songs after the next one.
+        val net = camped()
+        val host = net["wren"]
+        host.player.now = CampNow(bell, "h-bell", 187_000, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        val start = net.states("kit").last().startMs!!
+        advanceTimeBy(start + 600 - host.camp.serverNow()!!)
+        host.camp.attach(null)
+        host.camp.changed(player = false)
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        val state = net.states("kit").last()
+        assertEquals(listOf("h-ferry", null), listOf(state.hash, state.startMs))
+    }
+
+    @Test
+    fun `once a host's own move started, its next state goes within a second from where its player plays, not the start's estimate, with no change of its own (fx4, fx2-F2)`() = runTest {
+        // fx2-F2: the host's player let go a start's lead before its start (an estimate, 120 ms till learnt) sounded 80 ms
+        // early; the last state named the start, so its members followed the start and stayed 80 ms behind till the
+        // heartbeat 15 s on.
+        val net = camped()
+        val host = net["wren"]
+        val next = listOf(CampSong(ferry, "h-ferry"))
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, next, move = 1)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        val start = net.states("kit").last().startMs!!
+        // Let go early, and told before the start: the state still names the start.
+        advanceTimeBy(start - host.camp.serverNow()!! - 200)
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, next)
+        val playedFrom = host.camp.serverNow()!!
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        assertEquals(start, net.states("kit").last().startMs)
+        val told = net.states("kit").size
+        // Its start's settle first, its states keeping the start till then (council round 4, Fable P3-2, fx6 item 4).
+        wait(CampFollower.SETTLE_MS + 1_100)
+        val after = net.states("kit").drop(told)
+        assertEquals("one state after the start: $after", 1, after.size)
+        val state = after.single()
+        assertTrue("after the start's settle", state.serverMs >= start + CampFollower.SETTLE_MS)
+        assertNull(state.startMs)
+        assertTrue("from where its player plays: ${state.positionMs} vs ${state.serverMs - playedFrom}", abs(state.positionMs - (state.serverMs - playedFrom)) <= 20)
+        wait(3_000)
+        assertEquals("no more till a change or the heartbeat", told + 1, net.states("kit").size)
+    }
+
+    @Test
+    fun `a second move before the first one's start replaces it with a start of its own, and pausing for everyone meanwhile stops at its place with no start (ss1)`() = runTest {
+        val net = camped()
+        val host = net["wren"]
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        val first = net.states("kit").last().startMs!!
+        advanceTimeBy(200)
+        host.player.now = CampNow(ferry, "h-ferry", 30_000, playing = true, emptyList(), move = 2)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        val second = net.states("kit").last()
+        assertEquals(listOf("h-ferry", 30_000L), listOf(second.hash, second.positionMs))
+        assertTrue(second.startMs!! > first)
+        // A state before either start (a member's change) names the second.
+        host.camp.changed(player = false)
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        assertEquals(listOf("h-ferry", 30_000L, second.startMs), net.states("kit").last().let { listOf(it.hash, it.positionMs, it.startMs) })
+        // Pause for everyone before its start (Opus review): the Camp stops at the move's place, and nothing starts.
+        host.camp.pauseForEveryone()
+        advanceTimeBy(Camp.COALESCE_MS)
+        runCurrent()
+        val paused = net.states("kit").last()
+        assertEquals(listOf("h-ferry", 30_000L, false, null), listOf(paused.hash, paused.positionMs, paused.playing, paused.startMs))
+    }
+
+    @Test
+    fun `a move starts as far ahead as the listening member slowest to get and play it says and a coalescing's margin, the host's own time at least, at most 1_5 s, and a quiet member's word drops out (ss1, in2-2)`() = runTest {
+        val net = camped(v43 = setOf("wren", "kit", "auk"))
+        val host = net["wren"]
+        // The host's states take 300 ms to reach each member; each one's player, till it measures, takes 2 x 120 ms from a
+        // move to its sound.
+        host.link.slowMs = 300
+        var moves = 0L
+        // How far ahead of a tap the move starts, past its state's coalescing.
+        suspend fun lead(): Long = host.camp.serverNow()!!.let { tap -> host.camp.startOf(++moves)!! - tap - Camp.COALESCE_MS }
+        wait(31_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+        // in2's simulation (in2-2): a member's word is its states' smoothed time to come, and one a little slower than that
+        // came after the start; a coalescing's time more leaves room for it.
+        assertEquals(300L + 240 + Camp.COALESCE_MS, lead())
+        // Auk's player takes 900 ms: its next HERE says so, and the next move waits for it; past 1.5 s it waits no more.
+        net["auk"].camp.prepares(900)
+        wait(31_000)
+        assertEquals(300L + 900 + Camp.COALESCE_MS, lead())
+        net["auk"].camp.prepares(2_000)
+        wait(31_000)
+        assertEquals(1_500L, lead())
+        // Auk goes quiet just after a HERE (its phone out of reach): its word stands for 2 HEREs' time (30 s each), then a
+        // guess stands in for it (2 x the clock's round trip and the host's own time), and once it is away (3 HEREs'
+        // time), it counts for nothing. The host's own time from a move to its sound is the least.
+        val told = net.heres("auk").size
+        while (net.heres("auk").size == told) wait(1_000)
+        net["auk"].link.online = false
+        host.camp.prepares(700)
+        wait(50_000)
+        assertEquals(1_500L, lead())
+        wait(20_000)
+        assertEquals(2 * 40L + 700 + Camp.COALESCE_MS, lead())
+        wait(25_000)
+        assertEquals(700L, lead())
+    }
+
+    @Test
+    fun `a member's states' time to come counts only those that name no start and come within 1_5 s, and a move that came after its start is told to the host at once (ss1)`() = runTest {
+        val net = camped(v43 = setOf("wren", "kit", "auk"))
+        val host = net["wren"]
+        host.link.slowMs = 300
+        wait(31_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+        // Opus review (ss1): a state that took 2 s (a mailbox let go after a doze) pinned the lead at its most for minutes.
+        host.link.slowMs = 2_000
+        host.camp.changed(player = false)
+        wait(Camp.COALESCE_MS + 2_000)
+        host.link.slowMs = 300
+        wait(31_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+        // A move that took a second to come, past its start: Kit's HERE goes at once, its lead raised to it.
+        host.link.slowMs = 1_000
+        val told = net.heres("kit").size
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 1_000)
+        runCurrent()
+        assertTrue(net.states("kit").last().startMs!! < net["kit"].camp.serverNow()!!)
+        assertEquals(told + 1, net.heres("kit").size)
+        assertEquals(1_000L + 240, net.heres("kit").last().leadMs)
+        assertEquals("the next move waits for it", 1_000L + 240 + Camp.COALESCE_MS, host.camp.serverNow()!!.let { tap -> host.camp.startOf(2)!! - tap - Camp.COALESCE_MS })
+    }
+
+    @Test
+    fun `a member whose posts hang holds no one else back, the host's next changes reach the others at once, and that member the newest after (fx1, council round 3)`() = runTest {
+        // Council round 3: the host's state waited for every member's post, so one member's answer taking 15 s (a socket's
+        // time out) held every later change back for everyone.
+        val net = camped()
+        val host = net["wren"]
+        host.link.slowTo["f-auk"] = 15_000
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")))
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 10)
+        runCurrent()
+        assertEquals("h-bell", net["kit"].view.state!!.hash)
+        host.player.now = CampNow(ferry, "h-ferry", 0, playing = true, emptyList())
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 10)
+        runCurrent()
+        assertEquals("the second change too", "h-ferry", net["kit"].view.state!!.hash)
+        host.player.now = CampNow(lantern, "h-lantern", 0, playing = true, emptyList())
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 10)
+        runCurrent()
+        assertEquals("h-lantern", net["kit"].view.state!!.hash)
+        // Auk's first post comes back 15 s on; then only the newest goes to it, in order, none in between.
+        val before = net.states("auk").size
+        advanceTimeBy(31_000)
+        runCurrent()
+        assertEquals("h-lantern", net["auk"].view.state!!.hash)
+        assertEquals(listOf("h-bell", "h-lantern"), net.states("auk").drop(before).take(2).map { it.hash })
+        assertTrue(net.states("auk").map { it.seq }.zipWithNext().all { (a, b) -> a < b })
+    }
+
+    @Test
+    fun `a state the host sent again after no answer is no time to come, its wait for the resend not the network's (fx1, council round 3)`() = runTest {
+        // Council round 3: a state sent again half a second on counted that half second as its time to come.
+        val net = camped(v43 = setOf("wren", "kit", "auk"))
+        val host = net["wren"]
+        host.link.slowMs = 300
+        wait(31_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+        host.link.failStates["f-kit"] = 1
+        host.camp.changed(player = false)
+        wait(Camp.COALESCE_MS + 300 + 500 + 300)
+        assertEquals("sent again, it came", 1, net.states("kit").count { it.seq == host.link.failed.single().second.seq })
+        val told = net.heres("kit").size
+        while (net.heres("kit").size == told) wait(1_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+    }
+
+    @Test
+    fun `a host's own clock stepping on is a wait for one state only, and the states after it are times to come again (fx1, Grok review)`() = runTest {
+        // Grok review: a host's clock stepped by a time sync (or a new host's clock) read as a wait on every state after it.
+        val net = camped(v43 = setOf("wren", "kit", "auk"))
+        val host = net["wren"]
+        host.link.slowMs = 300
+        wait(31_000)
+        host.link.wallMs = 2_000
+        host.camp.changed(player = false)
+        wait(Camp.COALESCE_MS + 300)
+        host.link.slowMs = 900
+        host.camp.changed(player = false)
+        wait(Camp.COALESCE_MS + 900)
+        host.link.slowMs = 300
+        val told = net.heres("kit").size
+        while (net.heres("kit").size == told) wait(1_000)
+        assertEquals(900L + 240, net.heres("kit").last().leadMs)
+    }
+
+    @Test
+    fun `a member's first state, sent again after no answer, is no time to come either (fx1, Grok review)`() = runTest {
+        // Grok review: with no state before it, a join's first state that came half a second late counted that half second.
+        val net = camped(v43 = setOf("wren", "kit", "auk")) { it["wren"].link.failStates["f-kit"] = 1 }
+        assertEquals("sent again", 1, net["wren"].link.failed.count { it.first == "f-kit" })
+        // Its lead is its clock's round trip twice and its own time to its sound, no delivery yet (fx6-F4): never the half
+        // second the state waited counted as its time to come.
+        assertTrue("${net.heres("kit").first().leadMs}", net.heres("kit").first().leadMs!! < 500 + 240)
+    }
+
+    @Test
+    fun `a move's start is for the player that numbered it, and a player started again gets a new one (fx1, Grok review)`() = runTest {
+        // Grok review: a start was kept by move number for the Camp's life, so a new player's first move took a start long gone.
+        val net = camped()
+        val host = net["wren"]
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 10)
+        runCurrent()
+        assertNotNull(net.states("kit").last().startMs)
+        wait(5_000)
+        host.camp.attach(null)
+        host.camp.attach(host.player)
+        assertTrue(host.camp.startOf(1)!! > host.camp.serverNow()!!)
+    }
+
+    @Test
+    fun `a move of the host's own that no state names within 1,5 s moves at once, and one a state named keeps its start (council round 4, P1)`() = runTest {
+        // Council round 4 (Opus, Fable P1): a move to a song the Camp cannot name (its audio unread) was never stamped, its
+        // start always ahead: the host silent for good under a face that read playing.
+        val net = camped()
+        val host = net["wren"]
+        assertNotNull(host.camp.startOf(1))
+        advanceTimeBy(1_400)
+        assertNotNull("its state may still come", host.camp.startOf(1))
+        advanceTimeBy(200)
+        assertNull("none came: it moves at once", host.camp.startOf(1))
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 2)
+        assertNotNull(host.camp.startOf(2))
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 10)
+        val start = net.states("kit").last().startMs!!
+        advanceTimeBy(1_600)
+        assertEquals("named, it keeps its start", start, host.camp.startOf(2))
+    }
+
+    @Test
+    fun `a move of the host's own whose songs take over 1,5 s to hash keeps its start, never let go while it is read (council round 4, Grok review)`() = runTest {
+        // Grok review: a tap on another queue hashes its song and the 20 after it the first time, over the stall.
+        val net = camped()
+        val host = net["wren"]
+        host.player.hashMs = 2_000
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
+        assertNotNull(host.camp.startOf(1))
+        host.camp.changed()
+        advanceTimeBy(1_600)
+        assertNotNull("still being read: it waits", host.camp.startOf(1))
+        wait(Camp.COALESCE_MS + 400)
+        val start = net.states("kit").last().startMs
+        assertNotNull("its state names it", start)
+        assertEquals(start, host.camp.startOf(1))
+    }
+
+    @Test
+    fun `a move of the host's own whose song is replaced while it is hashed is never stamped for the old song (council round 4, Grok F2)`() = runTest {
+        // Grok review F2: the move whose song left the queue keeps its number, and the read of the old song still in flight
+        // was stamped for it.
+        val net = camped()
+        val host = net["wren"]
+        host.player.hashMs = 1_000
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1, moveUid = 101)
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 500)
+        host.player.now = CampNow(ferry, "h-ferry", 0, playing = true, emptyList(), move = 1, moveUid = 102)
+        host.camp.changed()
+        wait(4_000)
+        val moves = net.states("kit").filter { it.startMs != null }
+        assertEquals("only the song now waiting is named: ${moves.map { it.hash }}", listOf("h-ferry"), moves.map { it.hash }.distinct())
+    }
+
+    @Test
+    fun `a move of the host's own overtaken by another while its song was hashed is never stamped nor sent, the newer one is (council round 4, GPT P1)`() = runTest {
+        val net = camped()
+        val host = net["wren"]
+        host.player.hashMs = 1_000
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 500)
+        // A second Next while the first one's song is hashed.
+        host.player.now = CampNow(ferry, "h-ferry", 0, playing = true, emptyList(), move = 2)
+        host.camp.changed()
+        wait(4_000)
+        val moves = net.states("kit").filter { it.startMs != null }
+        assertEquals("only the newer move is named: ${moves.map { it.hash }}", listOf("h-ferry"), moves.map { it.hash }.distinct())
+        assertEquals(moves.first().startMs, host.camp.startOf(2))
+    }
+
+    /**
+     * Wren's post of its Camp's state to Kit hangs 3 s (its answer null when [gone]: Kit's key read no more); meanwhile Kit
+     * leaves, Wren ends that Camp and starts another for Kit, who joins it. The two Camps' ids.
+     */
+    private suspend fun TestScope.newCampWhilePosting(gone: Boolean): Pair<Net, Pair<String, String>> {
+        val net = camped()
+        val host = net["wren"]
+        val first = camp(net)
+        host.link.slowTo["f-kit"] = 3_000
+        if (gone) host.link.nullAnswers["f-kit"] = 1
+        host.camp.changed(player = false)
+        wait(Camp.COALESCE_MS + 10)
+        host.link.slowTo.clear()
+        net["kit"].camp.leave()
+        wait(200)
+        host.camp.end()
+        wait(200)
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        wait(200)
+        val second = camp(net)
+        assertTrue(net["kit"].camp.join(second))
+        wait(5_000)
+        return net to (first to second)
+    }
+
+    @Test
+    fun `a state of the Camp before still on its way to a member never lands after the new Camp's own (council round 4, GPT P2)`() = runTest {
+        // Council round 4 (GPT P2): the server keeps a mailbox's newest Camp state whatever its Camp, and a new Camp's posts
+        // did not wait for one of the Camp before still on its way.
+        val (net, ids) = newCampWhilePosting(gone = false)
+        val (first, second) = ids
+        val states = net.states("kit")
+        val from = states.indexOfFirst { it.campId == second }
+        assertTrue("kit has the new Camp's state", from >= 0)
+        assertEquals("none of the Camp before after it", emptyList<Long>(), states.drop(from).filter { it.campId == first }.map { it.seq })
+    }
+
+    @Test
+    fun `the answer to a post of the Camp before never takes a member out of the new Camp (council round 4, GPT P2)`() = runTest {
+        val (net, _) = newCampWhilePosting(gone = true)
+        assertEquals(CampPhase.LISTENING, net["kit"].view.phase)
+        assertTrue("kit is in the new Camp: ${net["wren"].view.state!!.members}", net["wren"].view.state!!.members.any { it.name == "kit" })
+    }
+
+    @Test
+    fun `a read of the host's player cut short leaves its next changes going (council round 4, P3)`() = runTest {
+        // Council round 4 (P3): the change's job ended on it, never letting `pending` go, so no change went any more.
+        val net = camped()
+        val host = net["wren"]
+        host.player.failReads = 1
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 10)
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")))
+        host.camp.changed()
+        wait(Camp.COALESCE_MS + 10)
+        assertEquals("h-bell", net.states("kit").last().hash)
+    }
+
+    @Test
+    fun `two states in a row sent again after no answer are no clock step, their wait no time to come (council round 4, P3)`() = runTest {
+        // Council round 4 (P3): the second of two states sent again read as the host's clock stepped, and its wait for the
+        // resend counted as its time to come.
+        val net = camped(v43 = setOf("wren", "kit", "auk"))
+        val host = net["wren"]
+        host.link.slowMs = 300
+        wait(31_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+        repeat(2) {
+            host.link.failStates["f-kit"] = 1
+            host.camp.changed(player = false)
+            wait(Camp.COALESCE_MS + 300 + 500 + 300 + 100)
+        }
+        assertEquals("both sent again", 2, host.link.failed.count { it.first == "f-kit" })
+        val told = net.heres("kit").size
+        while (net.heres("kit").size == told) wait(1_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+    }
+
+    @Test
+    fun `a member's lead is the slowest time to come of its states over its last HERE period, its last 5 at least, and its own time to play (ruling 12)`() = runTest {
+        // fx1's sim data (in2-2): on a jittery link one state can come 400 ms slower than a smoothed lead says, after it.
+        val net = camped(v43 = setOf("wren", "kit", "auk"))
+        val host = net["wren"]
+        host.link.slowMs = 300
+        wait(31_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+        // One state takes 900 ms, the ones after it 300 again: the next HERE says 900.
+        host.link.slowMs = 900
+        host.camp.changed(player = false)
+        wait(Camp.COALESCE_MS + 900)
+        host.link.slowMs = 300
+        val told = net.heres("kit").size
+        while (net.heres("kit").size == told) wait(1_000)
+        assertEquals(900L + 240, net.heres("kit").last().leadMs)
+        // A HERE on, one of its last 5, it still counts; past its period and with 5 states after it (a heartbeat each 15 s),
+        // it counts no more.
+        while (net.heres("kit").size < told + 2) wait(1_000)
+        assertEquals(900L + 240, net.heres("kit").last().leadMs)
+        while (net.heres("kit").size < told + 4) wait(1_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+    }
+
+    @Test
+    fun `a move that comes before its start but with less time left than the member's own to play it is late too, and told to the host at once (in2-2)`() = runTest {
+        // in2's simulation (in2-2): a Next came 111 ms before its start, too late for the member's player, and only a move
+        // past its start was told, so the host's next move was as short.
+        val net = camped(v43 = setOf("wren", "kit", "auk"))
+        val host = net["wren"]
+        host.link.slowMs = 300
+        wait(31_000)
+        assertEquals(300L + 240, net.heres("kit").last().leadMs)
+        // The move starts 540 + 150 ms after its send and takes 600 ms: it comes 90 ms before its start, under Kit's 240.
+        host.link.slowMs = 600
+        val told = net.heres("kit").size
+        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 10)
+        runCurrent()
+        // Grok review: another state naming the same start, on its way slower still, tells nothing more of that start.
+        host.link.slowMs = 700
+        host.camp.changed(player = false)
+        advanceTimeBy(590)
+        runCurrent()
+        val left = net.states("kit").first { it.startMs != null }.startMs!! - net["kit"].camp.serverNow()!!
+        assertTrue("it came before its start, under 240 ms: $left", left in 1 until 240)
+        assertEquals(told + 1, net.heres("kit").size)
+        assertEquals(600L + 240, net.heres("kit").last().leadMs)
+        advanceTimeBy(Camp.COALESCE_MS + 700)
+        runCurrent()
+        assertEquals(2, net.states("kit").count { it.startMs == net.states("kit").last { s -> s.startMs != null }.startMs })
+        assertEquals(told + 1, net.heres("kit").size)
+        assertEquals("the next move waits for it", 600L + 240 + Camp.COALESCE_MS, host.camp.serverNow()!!.let { tap -> host.camp.startOf(2)!! - tap - Camp.COALESCE_MS })
+        // One with that time left and more comes in time: nothing told.
+        host.link.slowMs = 600
+        host.player.now = CampNow(ferry, "h-ferry", 0, playing = true, emptyList(), move = 2)
+        host.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 600)
+        runCurrent()
+        assertEquals(told + 1, net.heres("kit").size)
+    }
+
+    @Test
+    fun `a handed-over host's Next, seek and tap on a queued song each start ahead of their send, and an addition starts nothing (ss1)`() = runTest {
+        val net = camped(listOf("kit", "auk"), settings = CampSettings(CampControl.EVERYONE))
+        assertTrue(net["wren"].camp.leave("f-kit"))
+        wait(2_000)
+        val kit = net["kit"]
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        // Each one stamped as it is made, its start past the state's coalescing (Fable review: it was sent after its start).
+        suspend fun sent(move: suspend () -> Unit): Pair<Long, Message.CampState> {
+            val at = kit.camp.serverNow()!!
+            move()
+            advanceTimeBy(Camp.COALESCE_MS)
+            runCurrent()
+            return at to net.states("auk").last()
+        }
+        val (seekAt, seek) = sent { kit.camp.control(CampAction.SEEK, 100_000) }
+        assertEquals(100_000L, seek.positionMs)
+        assertEquals(seekAt + Camp.COALESCE_MS, seek.serverMs)
+        assertTrue(seek.startMs!! > seekAt + Camp.COALESCE_MS)
+        val (nextAt, next) = sent { kit.camp.control(CampAction.NEXT) }
+        assertEquals("h-bell", next.hash)
+        assertTrue(next.startMs!! > nextAt + Camp.COALESCE_MS)
+        wait(3_000)
+        val (pickAt, pick) = sent { assertTrue(kit.camp.pick("h-ferry", 0)) }
+        assertEquals("h-ferry", pick.hash)
+        assertTrue(pick.startMs!! > pickAt + Camp.COALESCE_MS)
+        // A song added after it: the ferry plays on, no start.
+        wait(3_000)
+        kit.player.songs = mapOf("/storage/emulated/0/Music/Tin Roof.mp3" to CampSong(ferry.copy(title = "Tin Roof"), "h-tin"))
+        val (addAt, added) = sent { assertTrue(kit.camp.add(listOf(SongRef("/storage/emulated/0/Music/Tin Roof.mp3")))) }
+        assertEquals("h-tin", added.next.first().hash)
+        assertNull(added.startMs)
+        assertEquals(addAt + Camp.COALESCE_MS, added.serverMs)
+    }
+
+    @Test
     fun `a member's control no state confirms rolls back after 2_5 s, and a state the host sent a second on says what holds`() = runTest {
         val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
         val kit = net["kit"]
@@ -2626,6 +5191,75 @@ class CampTest {
         advanceTimeBy(Camp.COALESCE_MS + 50)
         runCurrent()
         assertEquals(net.states("kit").last(), kit.view.state)
+    }
+
+    @Test
+    fun `on a slow connection a state the host sent before a member's Next got there is not its answer, and the guess holds`() = runTest {
+        // cs1 item 6: on a slow uplink a state the host sent a second after the tap, before it heard the Next, counted as
+        // its answer: the old song came back for a moment, then the Next.
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE), rttMs = 600)
+        val kit = net["kit"]
+        val wren = net["wren"]
+        kit.link.slowMs = 1_300
+        launch { kit.camp.control(CampAction.NEXT) }
+        runCurrent()
+        assertEquals("h-bell", kit.view.state!!.hash)
+        advanceTimeBy(950)
+        runCurrent()
+        wren.camp.changed(player = false)
+        advanceTimeBy(Camp.COALESCE_MS + 50)
+        runCurrent()
+        assertEquals("the host's state 1.15 s on, before the Next got there", "h-lantern", net.states("kit").last().hash)
+        assertEquals("the guess holds", "h-bell", kit.view.state!!.hash)
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(listOf(CampAction.NEXT to null), wren.player.controls)
+        wren.player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")))
+        wren.camp.changed()
+        advanceTimeBy(Camp.COALESCE_MS + 50)
+        runCurrent()
+        assertEquals(net.states("kit").last(), kit.view.state)
+    }
+
+    @Test
+    fun `a member's control that got to the host late rolls back 2_5 s after it got there, not after the tap`() = runTest {
+        // cs1 item 6: the guess rolled back 2.5 s after the tap, though its answer could still be on its way.
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        val before = kit.view.state
+        net["wren"].link.online = false
+        kit.link.slowMs = 2_000
+        launch { kit.camp.control(CampAction.PAUSE) }
+        runCurrent()
+        assertFalse(kit.view.state!!.playing)
+        advanceTimeBy(3_000)
+        runCurrent()
+        assertFalse("there at 2 s: its answer may still come", kit.view.state!!.playing)
+        advanceTimeBy(1_600)
+        runCurrent()
+        assertEquals("rolled back", before, kit.view.state)
+    }
+
+    @Test
+    fun `a member's control whose post takes over 2_5 s is not rolled back on its way, and waits 2_5 s once there`() = runTest {
+        // Grok review (cs1 item 6): the 2.5 s from the tap still ran, so a post that took longer rolled the guess back
+        // before it got to the server, and nothing waited for its answer.
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        val before = kit.view.state
+        net["wren"].link.online = false
+        kit.link.slowMs = 3_000
+        launch { kit.camp.control(CampAction.PAUSE) }
+        runCurrent()
+        advanceTimeBy(2_900)
+        runCurrent()
+        assertFalse("on its way: the guess holds", kit.view.state!!.playing)
+        advanceTimeBy(2_400)
+        runCurrent()
+        assertFalse("there at 3 s: its answer may still come", kit.view.state!!.playing)
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals("rolled back", before, kit.view.state)
     }
 
     @Test
@@ -2695,11 +5329,31 @@ class CampTest {
         val heres = net.heres("kit")
         assertEquals(4, heres.size)
         assertTrue(heres.all { it.hash == "h-lantern" && it.campId == camp(net) })
-        // A host on KJB 4.2.0 could not open a HERE, and would hold back what Kit sends after it: it gets none.
+        // A host on KJB 4.2.0 could not open a HERE, and would hold back what Kit sends after it: once its KJB reads as
+        // 4.2.0 it gets none more (a 4.4 phone joins no host before 4.4, ss1).
         val older = camped(listOf("kit"), v43 = setOf("kit"))
+        older.relevel("wren", Messages.FILE_LEVEL)
+        val told = older.heres("kit").size
         wait(92_000)
-        assertTrue(older.heres("kit").isEmpty())
-        assertEquals(CampMember("kit", CampMemberState.LISTENING, "s-kit"), older.listed("kit"))
+        assertEquals(told, older.heres("kit").size)
+    }
+
+    @Test
+    fun `a member whose time to its sound grows tells its host at once, not at its next HERE 30 s on (fx6-F4)`() = runTest {
+        // Finding fx6-F4 (council round 4): a slow phone's first put-on timed after its first HERE left its host starting the
+        // next move on its old word, too soon for it.
+        val net = camped(listOf("kit"), v43 = setOf("wren", "kit"))
+        wait(5_000)
+        val told = net.heres("kit").size
+        val was = net.heres("kit").last().leadMs!!
+        net["kit"].camp.prepares(240 + 400)
+        wait(1_500)
+        assertEquals("one HERE at once", told + 1, net.heres("kit").size)
+        assertTrue("its new time in it: ${net.heres("kit").last().leadMs} (was $was)", net.heres("kit").last().leadMs!! >= 240 + 400)
+        // Down again, or up by no more than a coalescing: nothing till the next one due.
+        net["kit"].camp.prepares(240 + 500)
+        wait(5_000)
+        assertEquals(told + 1, net.heres("kit").size)
     }
 
     @Test
@@ -2860,8 +5514,9 @@ class CampTest {
     }
 
     @Test
-    fun `an Ask to join Camp lets in whom the host lets in, a 4_3 friend hears the host's Not now, a 4_2_0 one waits it out (cm1)`() = runTest {
-        val net = Net(this, listOf("wren", "kit", "juniper", "moss"), v43 = setOf("wren", "kit", "moss"))
+    fun `an Ask to join Camp lets in whom the host lets in, and a friend it does not hears the host's Not now (cm1)`() = runTest {
+        // A 4.2.0 friend, which could not open a Not now and waited its join out, is in no Camp of 4.4 (ss1).
+        val net = Net(this, listOf("wren", "kit", "moss"), v43 = setOf("wren", "kit", "moss"))
         val host = net["wren"]
         host.player.now = playing
         assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
@@ -2879,12 +5534,10 @@ class CampTest {
         assertEquals(CampPhase.LISTENING, net["kit"].view.phase)
         assertTrue(host.view.knocks.isEmpty())
         assertEquals(listOf("kit"), host.view.state!!.members.map { it.name })
-        // Moss (4.3) hears Not now at once and is back at the invite; Juniper (4.2.0) could not open it and gets none.
+        // Moss hears Not now at once and is back at the invite.
         assertTrue(net["moss"].camp.join(camp(net)))
-        assertTrue(net["juniper"].camp.join(camp(net)))
         runCurrent()
         host.camp.letIn("f-moss", false)
-        host.camp.letIn("f-juniper", false)
         runCurrent()
         assertEquals(listOf("moss"), net.signals(CampSignalType.NOT_IN).map { it.to })
         assertEquals(CampPhase.INVITED, net["moss"].view.phase)
@@ -2987,21 +5640,13 @@ class CampTest {
     }
 
     @Test
-    fun `a 4_2_0 friend's ask goes before its phone stops waiting, and with no song an open Camp stays as it was (Grok review, cm1)`() = runTest {
+    fun `with no song an open Camp stays as it was (Grok review, cm1)`() = runTest {
+        // A 4.2.0 friend's ask, gone before its phone stopped waiting, is never asked: no KJB before 4.4 joins (ss1).
         val net = Net(this, listOf("wren", "juniper", "kit"), v43 = setOf("wren", "kit"))
         val host = net["wren"]
         host.player.now = playing
         assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
         runCurrent()
-        assertTrue(net["juniper"].camp.join(camp(net)))
-        runCurrent()
-        assertEquals(listOf("juniper"), host.view.knocks.map { it.name })
-        // Its KJB gives up 15 s after it sent the join, so the host's Let in is gone well before.
-        wait(11_000)
-        assertTrue(host.view.knocks.isEmpty())
-        host.camp.letIn("f-juniper", true)
-        runCurrent()
-        assertTrue(host.view.state!!.members.isEmpty())
         // No song (a book plays): Invite only to Free does nothing until a song plays.
         host.camp.changeRules(CampSettings(join = CampJoin.INVITE))
         host.player.now = null
@@ -3076,6 +5721,85 @@ class CampTest {
         wait(2_000)
         assertEquals(CampPhase.LISTENING, auk.view.phase)
         assertEquals("f-kit", auk.view.hostId)
+    }
+
+    @Test
+    fun `songs added to a timeline that ran out play from now, the first as the Camp's song, for the host and its members (cs1 item 11)`() = runTest {
+        // cf2 review: insert() put them after the song playing, with none playing, so they never played.
+        val net = Net(this, listOf("wren", "kit", "auk"), v43 = setOf("wren", "kit", "auk"))
+        net["wren"].player.now = playing.copy(positionMs = 195_000, next = emptyList())
+        assertTrue(net["wren"].camp.start(emptyList(), CampSettings(join = CampJoin.FREE)))
+        runCurrent()
+        listOf("kit", "auk").forEach { member ->
+            assertTrue(net[member].camp.join(camp(net)))
+            wait(2_000)
+        }
+        wait(4_000)
+        assertTrue(net["wren"].camp.leave("f-kit"))
+        wait(2_000)
+        val kit = net["kit"]
+        assertNull(kit.view.state!!.song)
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), copper.path to CampSong(bell, "h-copper"))
+        assertTrue(kit.camp.add(listOf(tinRoof, copper)))
+        wait(1_000)
+        val state = kit.view.state!!
+        assertEquals("h-tin", state.hash)
+        assertEquals("added by its host", "s-kit", state.by)
+        assertEquals(listOf("h-copper"), state.next.map { it.hash })
+        assertTrue(state.playing)
+        val place = campPlace(state, kit.camp.serverNow()!!)!!
+        assertEquals("h-tin", place.hash)
+        assertTrue("from now: ${place.positionMs}", place.positionMs in 0..1_000)
+        assertEquals("its members have it", "h-tin", campPlace(net["auk"].view.state!!, net["auk"].camp.serverNow()!!)?.hash)
+    }
+
+    @Test
+    fun `a handed-over host's timeline names each song as long as its player decoded it, so its members move on where it does (cs2 item 1)`() = runTest {
+        // Council round 2: only a host on its own queue named its song's decoded length (cs1 item 4). A handed-over host's
+        // timeline, and the next songs on it, kept the library's, so the phones waited silent past a shorter file's end, or
+        // cut a longer one.
+        val net = camped()
+        net["wren"].camp.leave(handTo = "f-kit")
+        wait(1_000)
+        val kit = net["kit"]
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        assertFalse(kit.view.ownQueue)
+        kit.camp.decoded("h-bell", 180_000)
+        wait(1_000)
+        assertEquals("not a song before it plays", listOf(lantern.durationMs, bell.durationMs), net.states("auk").last().let { listOf(it.song!!.durationMs, it.next.first().song.durationMs) })
+        kit.camp.decoded("h-lantern", 205_000)
+        wait(1_000)
+        val state = net.states("auk").last()
+        assertEquals("h-lantern", state.hash)
+        assertEquals(205_000L, state.song!!.durationMs)
+        // 2 s past the library's end of it the members still play it, as the host's player does.
+        val now = net["auk"].camp.serverNow()!!
+        val left = lantern.durationMs - campPlace(state, now)!!.positionMs
+        assertEquals("h-lantern", campPlace(state, now + left + 2_000)?.hash)
+        // The bell, once the timeline is on it, as the host's player decoded it.
+        wait(left + 5_000)
+        assertEquals("h-bell", campPlace(kit.view.state!!, kit.camp.serverNow()!!)?.hash)
+        kit.camp.decoded("h-bell", 180_000)
+        wait(1_000)
+        assertEquals("h-bell", net.states("auk").last().hash)
+        assertEquals(180_000L, net.states("auk").last().song!!.durationMs)
+    }
+
+    @Test
+    fun `a decoded length shorter than where the timeline is starts the next song from its start, not that far in (cs2 item 1, Grok review)`() = runTest {
+        // Grok review: the place past the new end was spent in the next song, so the phones began it a minute in.
+        val net = camped()
+        net["wren"].camp.leave(handTo = "f-kit")
+        wait(1_000)
+        val kit = net["kit"]
+        assertTrue(campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.positionMs > 60_000)
+        kit.camp.decoded("h-lantern", 30_000)
+        wait(1_000)
+        val place = campPlace(net.states("auk").last(), net["auk"].camp.serverNow()!!)!!
+        assertEquals("h-bell", place.hash)
+        assertTrue("from its start: ${place.positionMs}", place.positionMs < 1_500)
     }
 
     @Test
@@ -3199,14 +5923,13 @@ class CampTest {
     // Controllers (cm1, item 3)
 
     @Test
-    fun `the host lets a 4_3 member control and takes it back, their Next and their songs go through, the others still ask, never a 4_2_0 member (cm1)`() = runTest {
-        val net = camped(listOf("kit", "moss", "juniper"), v43 = setOf("wren", "kit", "moss"))
+    fun `the host lets a member control and takes it back, their Next and their songs go through, the others still ask (cm1)`() = runTest {
+        // A 4.2.0 member, which sends no control and was never one who controls, is in no Camp of 4.4 (ss1).
+        val net = camped(listOf("kit", "moss"), v43 = setOf("wren", "kit", "moss"))
         val host = net["wren"]
         val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
         net["wren"].player.mine = net["wren"].player.mine + ("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
         listOf("kit", "moss").forEach { net[it].player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin")) }
-        // Juniper's KJB (4.2.0) sends no control: never one who controls.
-        assertFalse(host.camp.letControl("f-juniper", true))
         assertTrue(host.camp.letControl("f-kit", true))
         wait(1_000)
         assertTrue(net.listed("kit").controls)
@@ -3293,8 +6016,10 @@ class CampTest {
         assertFalse(moss.camp.pick("h-bell", 0))
         assertEquals(shown, moss.view.state)
         assertTrue("the host's own", campQueueTaps(net["wren"].view, net["wren"].state))
-        // Everyone controls, the host on KJB 4.2.0: its rows stay as they were and nothing goes, as 4.2.0 cannot open a PICK.
+        // Everyone controls, the host's KJB read as 4.2.0 once in the Camp (a 4.4 phone joins no host before 4.4, ss1): its
+        // rows stay as they were and nothing goes, as 4.2.0 cannot open a PICK.
         val old = camped(listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        old.relevel("wren", Messages.FILE_LEVEL)
         val kit = old["kit"]
         assertTrue(campControls(kit.view.state, "s-kit"))
         assertFalse(campQueueTaps(kit.view, kit.state))

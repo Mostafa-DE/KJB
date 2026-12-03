@@ -41,6 +41,7 @@ import app.lyrify.lyrics.TrackNames
 import app.lyrify.models.inForeground
 import app.lyrify.ui.readLrc
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -399,9 +400,12 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
     /** Whether a window has room for [record]: from where the player reads, [window] on. A file kept has room for all. */
     fun fits(record: Int): Boolean = keep || lock.withLock { record in cursor until cursor + window }
 
-    /** Record [record], opened; none once its part is deleted (a Camp's temporary copy let go mid-run, fx14). */
+    /**
+     * Record [record], opened; none once its part is deleted (a Camp's temporary copy let go mid-run, fx14), or once it
+     * [failed]: a fetch still under way puts nothing back into a window let go (cs2 item 3).
+     */
     fun put(record: Int, plain: ByteArray) = lock.withLock {
-        if (deleted) return@withLock
+        if (deleted || failed) return@withLock
         if (keep) {
             if (!part.isFile) part.parentFile?.mkdirs()
             open().apply {
@@ -668,6 +672,8 @@ class SongFiles(
     /** How long the player waits for a record. */
     private val waitMs: Long = WAIT_MS,
     private val windowRecords: Int = Arrival.WINDOW_RECORDS,
+    /** Where a stream the Camp moved past is let go ([played]). */
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : HuddleFeatures, CampFiles {
     private val lock = Mutex()
 
@@ -1450,18 +1456,25 @@ class SongFiles(
         return arrival.readyAt(campRecords(fromMs, lengthMs, arrival.records))
     }
 
-    /** The Camp moved past the song of [hash]: a full disk's window lets it go, acknowledged once every record came. */
+    /**
+     * The Camp moved past the song of [hash]: a full disk's window lets it go, acknowledged once every record came. No one
+     * finds it from then ([source], [playable]) and its fetch and readers stop at once; the window closes after that on
+     * [io], off the caller's thread (the follower's step, on the main one; cs2 item 3), so nothing reads it after.
+     */
     override fun played(hash: String) {
         streams.entries.filter { it.value.first.hash == hash }.forEach { (fileId, stream) ->
+            // Let go once: the follower's and the Camp's end may both come for it.
             synchronized(streams) {
-                streams.remove(fileId)
+                streams.remove(fileId) ?: return@forEach
                 _streaming.update { it - fileId }
             }
             _arriving.update { it - "$SCHEME://$fileId" }
             // Its fetch stops too.
             stream.second.failed = true
-            stream.second.close()
-            if (stream.second.complete) stream.first.token?.let { token -> scope.launch { server.ackFile(fileId, token) } }
+            scope.launch(io) {
+                stream.second.close()
+                if (stream.second.complete) stream.first.token?.let { token -> server.ackFile(fileId, token) }
+            }
         }
     }
 
