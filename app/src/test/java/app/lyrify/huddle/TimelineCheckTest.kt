@@ -596,6 +596,8 @@ class TimelineCheckTest {
             earlier.outcome.dropped -> return judgedAs(Outcome.CHAIN, null, 0)
             earlier.outcome == Outcome.HELD || earlier.outcome == Outcome.APPLIED || earlier.outcome == Outcome.DUPLICATE ->
                 if (earlier.target != null) earlier.target to earlier.targetMs else earlier.base to earlier.baseMs
+            // One that found the room already there: on from where it went, a retarget's start too, while the room names it (18.26 item 2).
+            earlier.outcome == Outcome.ALREADY_THERE && named != null && earlier.target == named.start -> named.start to 0L
             // One that did nothing: on from the start the room names, from its beginning, if a walk or another phone's same move took the room there from that tap's base (18.16),
             // never after a SEEK, which no other phone's move makes (17.3, 18.18 item 5); else where its face shows ([stood]: 18.20 item 1, 18.19 items 1 and 6).
             earlier.kind != Kind.SEEK && (earlier.outcome == Outcome.ALREADY_THERE || earlier.outcome == Outcome.STALE) && named != null && named.start.entryId == earlier.soloId &&
@@ -696,7 +698,8 @@ class TimelineCheckTest {
         when {
             truth.epoch != host || truth.target != start -> truth
             truth.move && (truth.outcome == Outcome.HELD || truth.outcome == Outcome.APPLIED) -> truth.copy(outcome = outcome, target = to ?: start, targetMs = if (to != null) 0 else truth.targetMs, soloId = to?.entryId ?: truth.soloId, soloMs = if (to != null) 0 else truth.soloMs)
-            truth.outcome == Outcome.DUPLICATE -> truth.copy(target = to ?: start, targetMs = if (to != null) 0 else truth.targetMs, soloId = to?.entryId ?: truth.soloId, soloMs = if (to != null) 0 else truth.soloMs)
+            // A duplicate of it, and a tap that found the room already there, ride it (18.9, 18.26 item 2).
+            truth.outcome == Outcome.DUPLICATE || truth.outcome == Outcome.ALREADY_THERE -> truth.copy(target = to ?: start, targetMs = if (to != null) 0 else truth.targetMs, soloId = to?.entryId ?: truth.soloId, soloMs = if (to != null) 0 else truth.soloMs)
             // A scrub of it rides it too, whatever stamped it, and takes its outcome once it ends with nowhere to go, GONE for a remove's LAST (P5; 18.23 item 1,
             // 18.25 item 3).
             truth.outcome == Outcome.APPLIED -> if (to != null) {

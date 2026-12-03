@@ -997,6 +997,18 @@ class TimelineTest {
     }
 
     @Test
+    fun `a Next that found a late walk already there rides the walk on when a remove retargets it, so a fast double Next ends on Driftwood as across a move (18_26 item 2, council r9 Opus F2)`() {
+        // Birch read in Alder's last moments stamps a walk to it; Kit's Next from Alder finds it there; Rook removes Birch and the walk goes on to Cedar.
+        val there = camp(cold = setOf(2)).does(Command.Hashed(2, "h-2"), 18_500).tap(CampAction.NEXT, 18_600, KIT, positionMs = 18_600, c = Start(1, 1), o = 0)
+        assertEquals(listOf(Outcome.ALREADY_THERE), there.outcomes)
+        val removed = there.remove(2, 18_650, c = Start(2, 2))
+        assertEquals(Start(3, 3) to 0L, removed.taps.first().let { it.target to it.targetMs })
+        val double = removed.tap(CampAction.NEXT, 18_700, KIT, positionMs = 18_700, c = Start(1, 1), o = 0, a = 1)
+        assertEquals(Outcome.APPLIED, double.taps.last().outcome)
+        assertEquals(4L, double.pending?.entryId)
+    }
+
+    @Test
     fun `a scrub applied on its phone's held move rides that move, on through a retarget or a remove and dropped with a replace (18_23 item 1, council r7 Opus F1)`() {
         // Wren's Next onto cold Birch is held and Wren scrubs Birch to 8 s; Birch fails, or Rook removes it, and the move goes on to Cedar: Wren's Next chained on
         // the scrub goes on from Cedar to Driftwood, as one chained on the Next would.
