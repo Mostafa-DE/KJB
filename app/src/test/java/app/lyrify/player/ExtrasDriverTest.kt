@@ -100,6 +100,28 @@ class ExtrasDriverTest {
     }
 
     @Test
+    fun `song state changed while its write waits for the lock is written as it is by then`() = runTest {
+        val storage = MemoryStorage()
+        val extras = PlayerExtras(storage, backgroundScope)
+        runCurrent()
+        val start = extras.state.value
+        val held = CompletableDeferred<Unit>()
+        storage.hold = held
+        val written = async { extras.writeNow() }
+        runCurrent()
+        extras.edit { it.copy(places = mapOf(long.song.path to 60_000L)) to Unit }
+        runCurrent()
+        extras.edit { it.copy(places = mapOf(long.song.path to 90_000L)) to Unit }
+        storage.hold = null
+        held.complete(Unit)
+        runCurrent()
+
+        assertTrue(written.await())
+        // The first change's write takes the state as it is by then; the second change's writes it again.
+        assertEquals(listOf(start, extras.state.value, extras.state.value), storage.landed)
+    }
+
+    @Test
     fun `a restore's song state is written at once, and says when every write fails, so its note stays`() = runTest {
         val storage = MemoryStorage().apply { writes = false }
         val extras = PlayerExtras(storage, backgroundScope)

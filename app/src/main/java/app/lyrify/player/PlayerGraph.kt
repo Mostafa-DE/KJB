@@ -145,9 +145,10 @@ class PlayerCore(
     private suspend fun keep() {
         var written = _book.value
         while (true) {
-            val book = _book.first { it !== written }
+            _book.first { it !== written }
             val asked = flushes.value
-            writing.withLock { storage.saveBook(_book.value) }
+            // The book as it is once the lock is held (a restore's write may have held it), and the calm counts from it.
+            val book = writing.withLock { _book.value.also { storage.saveBook(it) } }
             written = book
             withTimeoutOrNull(PLACES_EVERY_MS) { combine(_book, flushes) { now, flushed -> flushed != asked || !placesOnly(book, now) }.first { it } }
         }

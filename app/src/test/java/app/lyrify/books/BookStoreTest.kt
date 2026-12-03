@@ -90,6 +90,28 @@ class BookStoreTest {
     }
 
     @Test
+    fun `books changed while their write waits for the lock are written as they are by then`() = runTest {
+        val storage = MemoryBooks()
+        val store = store(storage)
+        runCurrent()
+        val start = store.state.value
+        val held = CompletableDeferred<Unit>()
+        storage.hold = held
+        val written = async { store.writeNow() }
+        runCurrent()
+        store.change { it.markFolder("Music/Rips", emptyList(), on = true) }
+        runCurrent()
+        store.change { it.markFolder("Music/Tapes", emptyList(), on = true) }
+        storage.hold = null
+        held.complete(Unit)
+        runCurrent()
+
+        assertTrue(written.await())
+        // The first change's write takes the state as it is by then; the second change's writes it again.
+        assertEquals(listOf(start, store.state.value, store.state.value), storage.saved)
+    }
+
+    @Test
     fun `a change asked for before the read waits for it, and is stored`() = runTest {
         val kept = BookState().markSongs(listOf("/storage/emulated/0/Music/a.mp3"), on = true)
         val storage = MemoryBooks(kept)

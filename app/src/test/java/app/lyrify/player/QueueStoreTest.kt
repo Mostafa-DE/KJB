@@ -430,6 +430,28 @@ class QueueStoreTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `queues changed while their write waits for the lock are written as they are by then, once`() = runTest {
+        val files = Files()
+        val core = PlayerCore(files, backgroundScope, wall = { currentTime })
+        runCurrent()
+        val start = core.book.value
+        val held = CompletableDeferred<Unit>()
+        files.hold = held
+        val written = async { core.writeNow() }
+        runCurrent()
+        core.edit { it.copy(recent = listOf("q-1")) to Unit }
+        runCurrent()
+        core.edit { it.copy(recent = listOf("q-2")) to Unit }
+        files.hold = null
+        held.complete(Unit)
+        runCurrent()
+
+        assertTrue(written.await())
+        assertEquals(listOf(start, core.book.value), files.landed)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun TestScope.restart(files: Files): QueueBook {
         val core = PlayerCore(files, backgroundScope, wall = { currentTime })
         runCurrent()
