@@ -117,9 +117,11 @@ object AutoBackups {
 
     /**
      * The backups in [files] past the [KEEP] newest, by the day in their names, then a provider's numbered copy (made
-     * after the first of that name) before the first; other files are never deleted.
+     * after the first of that name) before the first; other files are never deleted. A backup dated after [today], from a
+     * clock that was wrong, counts for nothing, as in [step]: it never pushes out today's, and is never deleted.
      */
-    fun toDelete(files: List<FolderFile>): List<FolderFile> = files.mapNotNull { file -> dateOf(file.name)?.let { Dated(file, it, copyOf(file.name)) } }
+    fun toDelete(files: List<FolderFile>, today: LocalDate): List<FolderFile> = files
+        .mapNotNull { file -> dateOf(file.name)?.takeUnless { it.isAfter(today) }?.let { Dated(file, it, copyOf(file.name)) } }
         .sortedWith(compareByDescending(Dated::date).thenByDescending(Dated::copy))
         .drop(KEEP)
         .map { it.file }
@@ -437,8 +439,8 @@ class BackupDocuments(private val resolver: ContentResolver, private val writes:
 /**
  * Automatic backup's run, looked at every [LOOK_EVERY_HOURS] hours while the battery and storage are not low: once a
  * week while the phone is plugged in ([AutoBackups.step]), a new backup in the folder when it holds the library and every
- * store ([AutoBackups.keeps]), then the oldest past [AutoBackups.KEEP] deleted. "Plugged in" is the cable itself (`EXTRA_PLUGGED`), not WorkManager's charging, which Samsung's charge pause
- * makes come and go (overnight/AiWorker.kt). A folder it cannot reach writes nothing; Settings turns the switch off.
+ * store ([AutoBackups.keeps]), then the oldest past [AutoBackups.KEEP] deleted. "Plugged in" is the cable itself
+ * (`EXTRA_PLUGGED`), not WorkManager's charging, which Samsung's charge pause makes come and go (overnight/AiWorker.kt). A folder it cannot reach writes nothing; Settings turns the switch off.
  */
 class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
@@ -456,7 +458,7 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWo
             return Result.success()
         }
         if (!documents.create(tree, BackupBundle.fileName(today), bytes)) return Result.success()
-        val old = AutoBackups.toDelete(documents.list(tree).orEmpty())
+        val old = AutoBackups.toDelete(documents.list(tree).orEmpty(), today)
         Log.i(LOG_TAG, "auto backup: saved, ${old.count { documents.delete(tree, it) }} of ${old.size} old ones deleted")
         return Result.success()
     }

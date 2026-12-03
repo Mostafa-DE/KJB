@@ -63,16 +63,23 @@ class AutoBackupTest {
     fun `the five newest backups are kept, and only backups are ever deleted`() {
         val files = listOf(backup(0), backup(7), backup(14), file("notes.zip"), backup(21), backup(28), backup(35), file("KJB playlist.m3u8"), backup(42))
 
-        assertEquals(listOf(backup(35), backup(42)), AutoBackups.toDelete(files))
-        assertEquals(emptyList<FolderFile>(), AutoBackups.toDelete(files.take(5)))
+        assertEquals(listOf(backup(35), backup(42)), AutoBackups.toDelete(files, today))
+        assertEquals(emptyList<FolderFile>(), AutoBackups.toDelete(files.take(5), today))
     }
 
     @Test
     fun `of two backups on one day, the provider's numbered copy is the newer`() {
         val files = listOf(backup(7), backup(7, copy = 1), backup(14), backup(21), backup(28), backup(35))
 
-        assertEquals(listOf(backup(35)), AutoBackups.toDelete(files))
-        assertEquals(listOf(backup(7)), AutoBackups.toDelete(listOf(backup(7), backup(7, copy = 1), backup(3), backup(2), backup(1), backup(0))))
+        assertEquals(listOf(backup(35)), AutoBackups.toDelete(files, today))
+        assertEquals(listOf(backup(7)), AutoBackups.toDelete(listOf(backup(7), backup(7, copy = 1), backup(3), backup(2), backup(1), backup(0)), today))
+    }
+
+    @Test
+    fun `backups dated after today, from a clock that was wrong, never push out today's, and are not deleted`() {
+        val files = (1L..5L).map { backup(-40 - it) } + listOf(backup(0), backup(7), backup(14), backup(21), backup(28), backup(35))
+
+        assertEquals(listOf(backup(35)), AutoBackups.toDelete(files, today))
     }
 
     @Test
