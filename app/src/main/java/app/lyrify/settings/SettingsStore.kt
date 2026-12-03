@@ -109,10 +109,9 @@ private object SettingsFile {
 /** The settings in a typed DataStore; one file per process however many repositories are made. */
 class SettingsRepository internal constructor(
     private val store: DataStore<Settings>,
-    private val startedOver: StartedOver?,
     private val log: (String) -> Unit,
 ) : SettingsStore {
-    constructor(context: Context) : this(SettingsFile.store(context), StartedOver(context.applicationContext.filesDir, SettingsSerializer.NOTE), { Log.w(LOG_TAG, it) })
+    constructor(context: Context) : this(SettingsFile.store(context), { Log.w(LOG_TAG, it) })
 
     /**
      * False while `settings.json` cannot be read (the defaults stand in), so a backup leaves the settings out; true once
@@ -132,7 +131,7 @@ class SettingsRepository internal constructor(
 
     /** A failed write is retried a few times, then reported. */
     override suspend fun update(change: (Settings) -> Settings): Boolean =
-        writeWithRetries(onFailure = { log("settings not written: ${it.javaClass.simpleName}") }, startedOver) {
+        writeWithRetries(onFailure = { log("settings not written: ${it.javaClass.simpleName}") }) {
             store.updateData(change)
         }
 }

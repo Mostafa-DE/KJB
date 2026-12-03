@@ -182,7 +182,7 @@ internal fun tonesStore(file: File, backupDir: File, scope: CoroutineScope, cloc
     )
 
 /** [ToneList] on a DataStore; a failed write is retried a few times, then reported. */
-class ToneListStore internal constructor(private val store: DataStore<TonesState>, private val startedOver: StartedOver? = null, private val log: (String) -> Unit) : ToneList {
+class ToneListStore internal constructor(private val store: DataStore<TonesState>, private val log: (String) -> Unit) : ToneList {
     /** False while `tones.json` cannot be read (an empty list stands in), so a backup leaves the tones out, as [SettingsRepository.readable]. */
     @Volatile
     var readable: Boolean = false
@@ -205,7 +205,7 @@ class ToneListStore internal constructor(private val store: DataStore<TonesState
     override suspend fun retain(ids: Set<Long>): Boolean = write { it.retain(ids) }
 
     private suspend fun write(change: (TonesState) -> TonesState): Boolean =
-        writeWithRetries(onFailure = { log("tones list not written: ${it.javaClass.simpleName}") }, startedOver) { store.updateData(change) }
+        writeWithRetries(onFailure = { log("tones list not written: ${it.javaClass.simpleName}") }) { store.updateData(change) }
 
     companion object {
         private var shared: ToneListStore? = null
@@ -219,7 +219,7 @@ class ToneListStore internal constructor(private val store: DataStore<TonesState
             val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
             val file = context.applicationContext.dataStoreFile("tones.json")
             val store = tonesStore(file, context.applicationContext.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
-            ToneListStore(store, StartedOver(context.applicationContext.filesDir, TonesSerializer.NOTE), log)
+            ToneListStore(store, log)
         }.also { shared = it }
     }
 }

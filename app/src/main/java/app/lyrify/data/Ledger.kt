@@ -327,14 +327,13 @@ object Retry {
 /**
  * Runs [write] until it works, at most [Retry.LEDGER_RETRIES] more times after an
  * IOException, waiting a little longer each time. False when every try failed; [onFailure]
- * hears each failure. Once it works, the store's [startedOver] note is taken away.
+ * hears each failure.
  */
-suspend fun writeWithRetries(onFailure: (IOException) -> Unit, startedOver: StartedOver? = null, write: suspend () -> Unit): Boolean {
+suspend fun writeWithRetries(onFailure: (IOException) -> Unit, write: suspend () -> Unit): Boolean {
     var retry = 0
     while (true) {
         try {
             write()
-            startedOver?.clear()
             return true
         } catch (e: IOException) {
             onFailure(e)
@@ -347,9 +346,9 @@ suspend fun writeWithRetries(onFailure: (IOException) -> Unit, startedOver: Star
 
 /**
  * The note a store's serializer leaves in [dir] ([mark]) with its copy of a file that is not that store at all, before
- * DataStore starts the store over empty. While it is there ([pending]) the store holds none of the user's data, so an
- * automatic backup leaves the store out (backup/AutoBackup.kt) and rotation keeps the backups that still have it. The
- * store's next write takes it away ([writeWithRetries]).
+ * DataStore starts the store over empty. While it is there ([pending]) the store lacks what the user had, so a backup
+ * leaves the store out and rotation keeps the backups that still have it (backup/AutoBackup.kt). The store's own writes
+ * keep it: only a restore of its section ([clear], AppBackupStores.restored) or the user's Start fresh takes it away.
  */
 class StartedOver(dir: File, store: String) {
     private val note = File(dir, "$store-started-over")

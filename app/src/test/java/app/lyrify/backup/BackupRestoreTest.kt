@@ -597,6 +597,8 @@ class BackupRestoreTest {
 
         assertEquals(Section.entries - Section.QUEUES - Section.PLAYS, result.restored)
         assertEquals(listOf(Section.QUEUES, Section.PLAYS), result.failed)
+        // Each section written, and only those, takes its store's started-over note away (AppBackupStores.restored).
+        assertEquals(result.restored, stores.restored)
         assertEquals(QueueBook(), stores.queues)
         assertEquals(emptyList<LoggedPlay>(), stores.log.plays)
         assertEquals(2, stores.playlists.playlists.size)

@@ -49,8 +49,10 @@ import app.lyrify.backup.MissingSong
 import app.lyrify.backup.RestorePlan
 import app.lyrify.backup.RestoreResult
 import app.lyrify.backup.Section
+import app.lyrify.data.StartedOver
 import app.lyrify.huddle.HuddleBackup
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddleSerializer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -263,6 +265,8 @@ fun rememberBackupActions(setAutomatic: (Boolean) -> Unit): BackupActions {
                     sheet.value = summary.copy(restoring = false, wrong = true)
                     return@launch
                 }
+                // Huddle came back: its started-over note goes, as AppBackupStores.restored takes the sections' away.
+                if (friends != null) StartedOver(app.filesDir, HuddleSerializer.NOTE).clear()
                 val result = withContext(NonCancellable) { Backups.restore(app, summary.plan, summary.chosen) }
                 val missing = withContext(Dispatchers.Default) { summary.plan.missing(summary.chosen) }
                 val ai = Section.SETTINGS in result.restored && summary.plan.contents.aiLyrics == true

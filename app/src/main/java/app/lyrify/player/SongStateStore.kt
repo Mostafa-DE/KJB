@@ -188,13 +188,12 @@ interface SongStateStorage {
 class SongStateFiles internal constructor(
     private val store: DataStore<SongState>,
     private val io: CoroutineDispatcher,
-    private val startedOver: StartedOver? = null,
     private val log: (String) -> Unit,
 ) : SongStateStorage {
     override suspend fun load(): SongState = withContext(io) { store.data.first() }
 
     override suspend fun save(state: SongState) {
-        writeWithRetries(onFailure = { log("song state not written: ${it.javaClass.simpleName}") }, startedOver) { store.updateData { state } }
+        writeWithRetries(onFailure = { log("song state not written: ${it.javaClass.simpleName}") }) { store.updateData { state } }
     }
 }
 

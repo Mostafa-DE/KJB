@@ -12,7 +12,6 @@ import app.lyrify.books.Book
 import app.lyrify.books.BooksGraph
 import app.lyrify.books.bookSpeeds
 import app.lyrify.books.playsAsBook
-import app.lyrify.data.StartedOver
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
@@ -437,7 +436,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
             val store = songStateStore(app.dataStoreFile("song-state.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
-            PlayerExtras(SongStateFiles(store, Dispatchers.IO, StartedOver(app.filesDir, SongStateSerializer.NOTE), log), scope, log).also { created ->
+            PlayerExtras(SongStateFiles(store, Dispatchers.IO, log), scope, log).also { created ->
                 // Each library read: a moved song's state follows it, and songs gone leave (never on an empty read).
                 scope.launch {
                     created.ready.first { it }

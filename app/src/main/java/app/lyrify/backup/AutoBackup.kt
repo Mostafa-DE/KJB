@@ -41,6 +41,7 @@ import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleSerializer
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
+import app.lyrify.library.PlaylistsSerializer
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.search.SearchGraph
 import app.lyrify.overnight.AiLyrics
@@ -168,8 +169,8 @@ class AppBackupStores(context: Context) : BackupStores {
     private val app = context.applicationContext
     private val ledger = LedgerRepository(app)
 
-    /** None while `playlists.json` cannot be read: a backup leaves them out rather than save none. */
-    override suspend fun playlists(): PlaylistsState? = LibraryGraph.playlists(app).stored()
+    /** None while `playlists.json` cannot be read, or the playlists started over: a backup leaves them out rather than save none. */
+    override suspend fun playlists(): PlaylistsState? = LibraryGraph.playlists(app).stored()?.takeUnless { startedOver(PlaylistsSerializer.NOTE) }
 
     override suspend fun updatePlaylists(change: (PlaylistsState) -> PlaylistsState): Boolean = LibraryGraph.playlists(app).update(change)
 
@@ -328,6 +329,24 @@ class AppBackupStores(context: Context) : BackupStores {
     }
 
     override suspend fun updateDownloads(change: (DownloadsMemory) -> DownloadsMemory): Boolean = Downloads.change(app, change)
+
+    /** The store [section] was restored into holds the user's data again: its [StartedOver] note goes. */
+    override fun restored(section: Section) {
+        val note = when (section) {
+            Section.PLAYLISTS -> PlaylistsSerializer.NOTE
+            Section.QUEUES -> QueuesSerializer.NOTE
+            Section.PLAYS -> PlaysSchema.NAME
+            Section.BOOKMARKS -> SongStateSerializer.NOTE
+            Section.EQUALIZER -> EqProfilesStore.NOTE
+            Section.LYRICS -> LedgerSerializer.NOTE
+            Section.SETTINGS -> SettingsSerializer.NOTE
+            Section.TONES -> TonesSerializer.NOTE
+            Section.BOOKS -> BookStateSerializer.NOTE
+            Section.BOOK_PLAYS -> StatsGraph.BOOK_PLAYS
+            else -> return
+        }
+        StartedOver(app.filesDir, note).clear()
+    }
 
     /** Whether the store whose [StartedOver] note is [note] started over from a file it could not read, and wrote none since. */
     private fun startedOver(note: String): Boolean = StartedOver(app.filesDir, note).pending

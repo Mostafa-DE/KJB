@@ -393,13 +393,12 @@ interface BookStorage {
 class BookFiles internal constructor(
     private val store: DataStore<BookState>,
     private val io: CoroutineDispatcher,
-    private val startedOver: StartedOver? = null,
     private val log: (String) -> Unit,
 ) : BookStorage {
     override suspend fun load(): BookState = withContext(io) { store.data.first() }
 
     override suspend fun save(state: BookState) {
-        writeWithRetries(onFailure = { log("books not written: ${it.javaClass.simpleName}") }, startedOver) { store.updateData { state } }
+        writeWithRetries(onFailure = { log("books not written: ${it.javaClass.simpleName}") }) { store.updateData { state } }
     }
 }
 
@@ -518,7 +517,7 @@ object BooksGraph {
         val app = context.applicationContext
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
         val files = booksStore(app.dataStoreFile("books.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
-        BookStore(BookFiles(files, Dispatchers.IO, StartedOver(app.filesDir, BookStateSerializer.NOTE), log), CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures), log)
+        BookStore(BookFiles(files, Dispatchers.IO, log), CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures), log)
     }.also { store = it }
 
     /** The single files' chapters, read by Media3 and kept in `books.json`. */

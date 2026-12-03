@@ -143,25 +143,22 @@ class BackupSeamsTest {
         assertEquals(broken, file.readText())
     }
 
-    // A store that starts over from a file it cannot read is not read for a backup (null), until it writes its own
-    // file, so an automatic backup is not kept and rotation never drops the backups that still hold it (AutoBackups.keeps).
+    // A store that starts over from a file it cannot read leaves its started-over note, which its own writes keep: only a
+    // restore of its section or Start fresh takes it away. While it is there AppBackupStores reads the store as none and
+    // rotation keeps every older backup (AutoBackups.rotates).
 
     @Test
-    fun `playlists started over from a corrupt file give a backup none, until a playlist is stored`() = runBlocking {
+    fun `playlists started over from a corrupt file leave a note that a stored playlist keeps`() = runBlocking {
         val file = File(folder.root, "playlists.json").apply { writeText("{ not playlists") }
         val files = folder.newFolder("files")
-        val store = PlaylistsRepository(playlistsStore(file, files, scope, clock = { 1 }) {}, clock = { 1 }, newId = { "x" }, log = {}, startedOver = StartedOver(files, PlaylistsSerializer.NOTE))
+        val store = PlaylistsRepository(playlistsStore(file, files, scope, clock = { 1 }) {}, clock = { 1 }, newId = { "x" }, log = {})
 
-        assertNull(store.stored())
-        // Another process: the file holds the empty playlists the store started over with (one DataStore per file here).
-        val next = file.copyTo(File(folder.root, "next.json"))
-        val again = PlaylistsRepository(playlistsStore(next, files, scope, clock = { 2 }) {}, clock = { 2 }, newId = { "y" }, log = {}, startedOver = StartedOver(files, PlaylistsSerializer.NOTE))
-        assertNull(again.stored())
-        assertTrue(again.put(Playlist("a", "Kitchen", listOf(bell), 1)))
-        assertEquals(listOf("Kitchen"), again.stored()?.playlists?.map { it.name })
-        // Emptied by the user later, with the copy still kept: read, as no playlists.
-        assertTrue(again.delete("a"))
-        assertEquals(PlaylistsState(), again.stored())
+        val note = StartedOver(files, PlaylistsSerializer.NOTE)
+
+        assertEquals(PlaylistsState(), store.state.first())
+        assertTrue(note.pending)
+        assertTrue(store.put(Playlist("a", "Kitchen", listOf(bell), 1)))
+        assertTrue(note.pending)
         assertTrue(files.listFiles().orEmpty().any { it.name.startsWith("playlists-corrupt-") })
     }
 
@@ -172,8 +169,8 @@ class BackupSeamsTest {
     fun `settings that cannot be read are not read for a backup, and a missing file is`() = runBlocking {
         val noFolder = File(folder.root, "not-a-folder").apply { writeText("") }
         val file = File(folder.root, "settings.json").apply { writeText("{ not settings") }
-        val store = SettingsRepository(settingsStore(file, noFolder, scope, clock = { 1 }) {}, StartedOver(noFolder, SettingsSerializer.NOTE)) {}
-        val fresh = SettingsRepository(settingsStore(File(folder.root, "fresh.json"), noFolder, scope, clock = { 1 }) {}, null) {}
+        val store = SettingsRepository(settingsStore(file, noFolder, scope, clock = { 1 }) {}) {}
+        val fresh = SettingsRepository(settingsStore(File(folder.root, "fresh.json"), noFolder, scope, clock = { 1 }) {}) {}
 
         assertEquals(Settings(), store.settings.first())
         assertFalse(store.readable)
@@ -186,7 +183,7 @@ class BackupSeamsTest {
     fun `tones that cannot be read are not read for a backup, and a missing file is`() = runBlocking {
         val noFolder = File(folder.root, "not-a-folder").apply { writeText("") }
         val file = File(folder.root, "tones.json").apply { writeText("{ not tones") }
-        val store = ToneListStore(tonesStore(file, noFolder, scope, clock = { 1 }) {}, StartedOver(noFolder, TonesSerializer.NOTE)) {}
+        val store = ToneListStore(tonesStore(file, noFolder, scope, clock = { 1 }) {}) {}
         val fresh = ToneListStore(tonesStore(File(folder.root, "fresh.json"), noFolder, scope, clock = { 1 }) {}) {}
 
         assertEquals(TonesState(), store.state.first())
@@ -200,7 +197,7 @@ class BackupSeamsTest {
     fun `huddle that cannot be read is not read for a backup, and a missing file is`() = runBlocking {
         val noFolder = File(folder.root, "not-a-folder").apply { writeText("") }
         val file = File(folder.root, "huddle.json").apply { writeText("{ not a huddle") }
-        val huddle = HuddleFiles(huddleStore(file, noFolder, scope, clock = { 1 }) {}, StartedOver(noFolder, HuddleSerializer.NOTE)) {}
+        val huddle = HuddleFiles(huddleStore(file, noFolder, scope, clock = { 1 }) {}) {}
         val fresh = HuddleFiles(huddleStore(File(folder.root, "fresh.json"), noFolder, scope, clock = { 1 }) {}) {}
 
         assertEquals(HuddleState(), huddle.state.first())
@@ -210,98 +207,96 @@ class BackupSeamsTest {
         assertEquals("{ not a huddle", file.readText())
     }
 
-    // The other stores that start over keep the same note (StartedOver): made when the file is set aside, gone at the
-    // store's first write; while it is there AppBackupStores reads the store as none.
 
     @Test
-    fun `settings started over from a corrupt file leave a note, until they are written`() = runBlocking {
+    fun `settings started over from a corrupt file leave a note that a write keeps`() = runBlocking {
         val file = File(folder.root, "settings.json").apply { writeText("{ not settings") }
         val files = folder.newFolder("files")
         val note = StartedOver(files, SettingsSerializer.NOTE)
-        val store = SettingsRepository(settingsStore(file, files, scope, clock = { 1 }) {}, note) {}
+        val store = SettingsRepository(settingsStore(file, files, scope, clock = { 1 }) {}) {}
 
         assertEquals(Settings(), store.settings.first())
         assertTrue(note.pending)
         assertTrue(store.update { it.copy(playerUi = it.playerUi.copy(showLyrics = false)) })
-        assertFalse(note.pending)
+        assertTrue(note.pending)
     }
 
     @Test
-    fun `queues started over from a corrupt file leave a note, until they are written`() = runBlocking {
+    fun `queues started over from a corrupt file leave a note that a write keeps`() = runBlocking {
         val file = File(folder.root, "queues.json").apply { writeText("{ not queues") }
         val files = folder.newFolder("files")
         val note = StartedOver(files, QueuesSerializer.NOTE)
-        val queues = QueueFiles(queuesStore(file, files, scope, clock = { 1 }) {}, PlaceFile(File(folder.root, "playback.json")), Dispatchers.IO, note) {}
+        val queues = QueueFiles(queuesStore(file, files, scope, clock = { 1 }) {}, PlaceFile(File(folder.root, "playback.json")), Dispatchers.IO) {}
 
         assertEquals(QueueBook(), queues.load().first)
         assertTrue(note.pending)
         queues.saveBook(QueueBook(jumps = 1))
-        assertFalse(note.pending)
+        assertTrue(note.pending)
     }
 
     @Test
-    fun `tones started over from a corrupt file leave a note, until a tone is stored`() = runBlocking {
+    fun `tones started over from a corrupt file leave a note that a stored tone keeps`() = runBlocking {
         val file = File(folder.root, "tones.json").apply { writeText("{ not tones") }
         val files = folder.newFolder("files")
         val note = StartedOver(files, TonesSerializer.NOTE)
-        val store = ToneListStore(tonesStore(file, files, scope, clock = { 1 }) {}, note) {}
+        val store = ToneListStore(tonesStore(file, files, scope, clock = { 1 }) {}) {}
 
         assertEquals(TonesState(), store.state.first())
         assertTrue(note.pending)
         assertTrue(store.put(BackupFixtures.tone))
-        assertFalse(note.pending)
+        assertTrue(note.pending)
     }
 
     @Test
-    fun `a ledger started over from a corrupt file leaves a note, until an entry is stored`() = runBlocking {
+    fun `a ledger started over from a corrupt file leaves a note that a stored entry keeps`() = runBlocking {
         val file = File(folder.root, "ledger.json").apply { writeText("{ not a ledger") }
         val files = folder.newFolder("files")
         val note = StartedOver(files, LedgerSerializer.NOTE)
-        val store = LedgerRepository(ledgerStore(file, files, scope, clock = { 1 }) {}, note) {}
+        val store = LedgerRepository(ledgerStore(file, files, scope, clock = { 1 }) {}) {}
 
         assertEquals(emptyMap<String, LedgerEntry>(), store.ledger.first().entries)
         assertTrue(note.pending)
         assertTrue(store.update { it.put(LedgerEntry(lantern.path, "Paper Lantern", "Kit Calloway", null, 201_000, LyricsStatus.NOT_FOUND, updatedAt = 1)) })
-        assertFalse(note.pending)
+        assertTrue(note.pending)
     }
 
     @Test
-    fun `books started over from a corrupt file leave a note, until they are written`() = runBlocking {
+    fun `books started over from a corrupt file leave a note that a write keeps`() = runBlocking {
         val file = File(folder.root, "books.json").apply { writeText("{ not books") }
         val files = folder.newFolder("files")
         val note = StartedOver(files, BookStateSerializer.NOTE)
-        val books = BookFiles(booksStore(file, files, scope, clock = { 1 }) {}, Dispatchers.IO, note) {}
+        val books = BookFiles(booksStore(file, files, scope, clock = { 1 }) {}, Dispatchers.IO) {}
 
         assertEquals(BookState(), books.load())
         assertTrue(note.pending)
         books.save(BookState().markSongs(listOf(lantern.path), on = true))
-        assertFalse(note.pending)
+        assertTrue(note.pending)
     }
 
     @Test
-    fun `song state started over from a corrupt file leaves a note, until it is written`() = runBlocking {
+    fun `song state started over from a corrupt file leaves a note that a write keeps`() = runBlocking {
         val file = File(folder.root, "song-state.json").apply { writeText("{ not a song state") }
         val files = folder.newFolder("files")
         val note = StartedOver(files, SongStateSerializer.NOTE)
-        val songs = SongStateFiles(songStateStore(file, files, scope, clock = { 1 }) {}, Dispatchers.IO, note) {}
+        val songs = SongStateFiles(songStateStore(file, files, scope, clock = { 1 }) {}, Dispatchers.IO) {}
 
         assertEquals(SongState(), songs.load())
         assertTrue(note.pending)
         songs.save(SongState(usual = Speed(1.25f)))
-        assertFalse(note.pending)
+        assertTrue(note.pending)
     }
 
     @Test
-    fun `huddle started over from a corrupt file leaves a note, until it is written`() = runBlocking {
+    fun `huddle started over from a corrupt file leaves a note that a write keeps`() = runBlocking {
         val file = File(folder.root, "huddle.json").apply { writeText("{ not a huddle") }
         val files = folder.newFolder("files")
         val note = StartedOver(files, HuddleSerializer.NOTE)
-        val huddle = HuddleFiles(huddleStore(file, files, scope, clock = { 1 }) {}, note) {}
+        val huddle = HuddleFiles(huddleStore(file, files, scope, clock = { 1 }) {}) {}
 
         assertEquals(HuddleState(), huddle.state.first())
         assertTrue(note.pending)
         assertTrue(huddle.change { it.copy(name = "Juniper") })
-        assertFalse(note.pending)
+        assertTrue(note.pending)
     }
 
     @Test

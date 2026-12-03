@@ -126,8 +126,8 @@ internal fun readableLedger(data: Flow<LedgerState>, log: (String) -> Unit): Flo
 }
 
 /** The ledger in a typed DataStore; one file per process however many repositories are made. */
-class LedgerRepository internal constructor(private val store: DataStore<LedgerState>, private val startedOver: StartedOver? = null, private val log: (String) -> Unit) : LedgerStore {
-    constructor(context: Context) : this(LedgerFile.store(context), StartedOver(context.applicationContext.filesDir, LedgerSerializer.NOTE), { Log.w(LOG_TAG, it) })
+class LedgerRepository internal constructor(private val store: DataStore<LedgerState>, private val log: (String) -> Unit) : LedgerStore {
+    constructor(context: Context) : this(LedgerFile.store(context), { Log.w(LOG_TAG, it) })
 
     override val ledger: Flow<LedgerState> = readableLedger(store.data, log)
 
@@ -135,12 +135,12 @@ class LedgerRepository internal constructor(private val store: DataStore<LedgerS
 
     /** A failed write is retried a few times, then reported; the track is handled again next time it is seen. */
     override suspend fun put(entry: LedgerEntry): Boolean =
-        writeWithRetries(onFailure = { log("ledger not written: ${it.javaClass.simpleName}") }, startedOver) {
+        writeWithRetries(onFailure = { log("ledger not written: ${it.javaClass.simpleName}") }) {
             store.updateData { it.put(entry) }
         }
 
     override suspend fun drop(path: String): Boolean =
-        writeWithRetries(onFailure = { log("ledger not written: ${it.javaClass.simpleName}") }, startedOver) {
+        writeWithRetries(onFailure = { log("ledger not written: ${it.javaClass.simpleName}") }) {
             store.updateData { it.drop(path) }
         }
 
@@ -149,7 +149,7 @@ class LedgerRepository internal constructor(private val store: DataStore<LedgerS
      * not at all. False when it could not be written, or the ledger cannot be read; then nothing changed.
      */
     suspend fun update(change: (LedgerState) -> LedgerState): Boolean =
-        writeWithRetries(onFailure = { log("ledger not written: ${it.javaClass.simpleName}") }, startedOver) {
+        writeWithRetries(onFailure = { log("ledger not written: ${it.javaClass.simpleName}") }) {
             store.updateData(change)
         }
 }

@@ -416,4 +416,11 @@ class MemoryStores(
     override suspend fun downloads(): DownloadsMemory = downloads
 
     override suspend fun updateDownloads(change: (DownloadsMemory) -> DownloadsMemory) = change(Section.DOWNLOADS, downloads, change) { downloads = it }
+
+    /** The sections a restore said it brought back, in order. */
+    val restored = mutableListOf<Section>()
+
+    override fun restored(section: Section) {
+        restored += section
+    }
 }
