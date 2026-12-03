@@ -915,16 +915,16 @@ class TimelineCheckTest {
 
     /**
      * What [name]'s screen shows as it taps: a member's, the last send run forward, or while its tap waits that tap's guess run on, never past its song's end as
-     * its last send gives it (18.21 item 6), standing at its place once `k` says it is HELD, as a held move stands silent (13.1, 18.22 item 2); the host's, the room
-     * as it would send it now (17.3, 18.20 item 7), or its own move held, which no send carries, at its place: its guess ("Skipping...", 18.5, 18.18 item 3). A
-     * start of its own stamped runs on as the room's does.
+     * its last send gives it (18.21 item 6), standing at its place once `k` says HELD for that tap or the tap it chains on, as a held move stands silent (13.1,
+     * 18.22 item 2, 18.23 item 2; before any `k` it runs on, a known exception to 18.2); the host's, the room as it would send it now (17.3, 18.20 item 7), or its
+     * own move held, which no send carries, at its place: its guess ("Skipping...", 18.5, 18.18 item 3). A start of its own stamped runs on as the room's does.
      */
     private fun World.shows(name: String): Face? {
         if (name != host) {
             val phone = phones.getValue(name)
             val waiting = phone.waiting ?: return phone.face(now)
             val tap = truths.getValue(Tapped(name, waiting))
-            val held = phone.got?.k?.get(name)?.let { it.outcome == Outcome.HELD && it.t >= waiting } == true
+            val held = phone.got?.k?.get(name)?.let { it.outcome == Outcome.HELD && it.t >= (tap.a ?: waiting) } == true
             return tap.guess?.let { guess ->
                 val ms = phone.got?.let { sent -> (listOfNotNull(sent.c) + sent.ids).zip(listOfNotNull(sent.state.song) + sent.state.next.map { it.song }).firstOrNull { it.first == guess.start.entryId } }
                 Face(guess.start, if (held) guess.positionMs else (guess.positionMs + now - tap.at).coerceAtMost(ms?.second?.durationMs ?: Long.MAX_VALUE))
@@ -1169,6 +1169,20 @@ class TimelineCheckTest {
         )
         val (byHost, byMember) = listOf(host, member).map { events -> events.fold(cold) { world, event -> world.step(event) }.let { it.timeline.rebased(it.now).named?.entryId } }
         assertEquals(1L, byHost)
+        assertEquals(byHost, byMember)
+    }
+
+    @Test
+    fun `a member's scrub chained on its held move stands as the host's does, though no send has answered the scrub yet (18_23 item 2, council r7 Opus F3)`() {
+        // Next onto cold Birch, held, then a scrub of it and 4 s: the host's at once, the member's once a send told it the Next is HELD, the scrub posted and not answered.
+        val cold = Profile("cold", setOf(2L), setOf(ROOK, WREN), setOf(Kind.NEXT, Kind.SEEK), setOf(Doing.SEND, Doing.LONG)).start()
+        val host = listOf(Event.Tap(ROOK, Kind.NEXT), Event.Tap(ROOK, Kind.SEEK), Event.Host(Doing.LONG))
+        val member = listOf(
+            Event.Tap(WREN, Kind.NEXT), Event.Post(WREN), Event.Host(Doing.SEND), Event.Deliver(ROOK, WREN), Event.Tap(WREN, Kind.SEEK), Event.Post(WREN), Event.Host(Doing.LONG),
+        )
+        val (byHost, byMember) = listOf(host to ROOK, member to WREN).map { (events, name) -> events.fold(cold) { world, event -> world.step(event) }.shows(name)?.let { it.start.entryId to it.positionMs } }
+        // Only the entry: a member's guess has no start number (18.21 item 6).
+        assertEquals(2L to 5_000L, byHost)
         assertEquals(byHost, byMember)
     }
 
