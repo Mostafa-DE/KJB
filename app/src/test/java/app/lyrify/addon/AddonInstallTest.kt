@@ -80,10 +80,14 @@ class AddonInstallTest {
         /** Android throwing something KJB does not expect from its installer, say. */
         var installThrows: RuntimeException? = null
 
+        /** The copy into the session failing (a write error): the port ends the try failed, never committed. */
+        var copyFails = false
+
         override suspend fun install(mayCommit: () -> Boolean): InstallOutcome {
             calls += "install"
             installThrows?.let { throw it }
             duringCopy()
+            if (copyFails) return InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE)
             if (!mayCommit()) {
                 calls += "abandon"
                 currentCoroutineContext().ensureActive()
@@ -408,6 +412,21 @@ class AddonInstallTest {
         assertEquals(InstallState.Failed(InstallFailure.INSTALL), installer.state.value)
         assertEquals(1, failures)
         assertEquals(listOf("statvfs failed"), logged.map { it.message })
+    }
+
+    @Test
+    fun `a copy that fails after Cancel ends at the start, no failed try counted`() = runTest {
+        // Grok's review of c6fix round 2.
+        phone.allowed = true
+        phone.copyFails = true
+        val installer = installer()
+        phone.duringCopy = { installer.cancel() }
+
+        installer.start()
+        runCurrent()
+
+        assertEquals(InstallState.Idle, installer.state.value)
+        assertEquals(0, failures)
     }
 
     @Test
