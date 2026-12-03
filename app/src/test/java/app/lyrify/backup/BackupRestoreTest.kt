@@ -319,6 +319,26 @@ class BackupRestoreTest {
     }
 
     @Test
+    fun `a recent queue is matched against a saved queue as the restore grows it`() {
+        val source = QueueSource(SourceKind.ARTIST, "artist:Mira Solen", "Mira Solen")
+        val now = QueueBook(listOf(Queue("q1", source, listOf(QueueItem(1, water.ref)), name = "Ferry songs", updatedAt = T0)), saved = listOf("q1"), nextId = 2, nextUid = 2)
+        val both = listOf(QueueItem(1, water.ref), QueueItem(2, bell.ref))
+        val backup = QueueBook(
+            listOf(Queue("q1", source, both, name = "Ferry songs", updatedAt = T0), Queue("q2", source, both, updatedAt = T0), Queue("q3", source, listOf(QueueItem(3, water.ref)), updatedAt = T0)),
+            recent = listOf("q2", "q3"),
+            saved = listOf("q1"),
+            nextId = 4,
+            nextUid = 4,
+        )
+
+        val book = RestorePlan.mergeQueues(now, backup)
+
+        // The saved queue holds both songs now: the recent one with both is there already, the one with Water's alone is not.
+        assertEquals(listOf(listOf(water.ref, bell.ref)), book.saved.map { id -> book.queue(id)!!.items.map { it.song } })
+        assertEquals(listOf(listOf(water.ref)), book.recent.map { id -> book.queue(id)!!.items.map { it.song } })
+    }
+
+    @Test
     fun `places past the cap are left out and counted, never pushing out the phone's own`() {
         val mine = (1..SongState.MAX_PLACES).associate { n -> "${VOLUME_PHONE}Music/p$n.mp3" to n * 1_000L }
         val stores = MemoryStores(songState = SongState(places = mine))

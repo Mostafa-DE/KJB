@@ -655,10 +655,10 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
          * order, the same ids. Else they are added after the phone's own with new ids and uids from its counters: a
          * saved queue is never lost (added unless the phone saves one with the same songs in the same order); one the
          * phone saves under the same name (never none) with some of its songs, in its order (an earlier restore's, of the
-         * songs found then), takes its songs instead, unless it is playing; the one playing plays again when the phone plays none,
-         * else it goes first among the recent ones; a recent queue is added while Recent has room for it and its songs
-         * ([recentKept]), unless a queue there or one restored has its songs. A pinned saved queue added stays pinned,
-         * after the phone's own pins.
+         * songs found then), takes its songs instead, unless it is playing; the one playing plays again when the phone
+         * plays none, else it goes first among the recent ones; a recent queue is added while Recent has room for it and
+         * its songs ([recentKept]), unless a queue there (as the restore leaves it) or one restored has its songs. A pinned
+         * saved queue added stays pinned, after the phone's own pins.
          */
         internal fun mergeQueues(now: QueueBook, restored: QueueBook): QueueBook {
             if (now.queues.isEmpty()) return restored.copy(jumps = now.jumps, nextId = maxOf(restored.nextId, now.nextId), nextUid = maxOf(restored.nextUid, now.nextUid))
@@ -677,7 +677,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
                 earlier?.let { grown[it.id] = queue }
                 earlier == null
             }
-            val seen = (now.queues + toSaved).map(::songs).toMutableSet()
+            val seen = (now.queues.map { grown[it.id] ?: it } + toSaved).map(::songs).toMutableSet()
             val current = restored.current
             val playing = current?.takeIf { now.currentId == null }?.let { queue ->
                 if (queue.id in restored.saved) toSaved.firstOrNull { it.id == queue.id } else queue.takeIf { seen.add(songs(it)) }
