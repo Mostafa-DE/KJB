@@ -200,7 +200,8 @@ class FavouritesPageTest {
         assertTrue(favourites.contains("val entries = if (words.isBlank()) sorted else found.orEmpty()"))
         assertTrue(favourites.contains("val songs = remember(entries) { entries.map { it.song } }"))
         assertTrue(favourites.contains("SongPageFrame(ui, songs,"))
-        assertTrue(favourites.contains("loaded = words.isBlank() || found != null"))
+        // Changed on purpose (council round 2): nothing is loaded until a key's order is worked out either.
+        assertTrue(favourites.contains("loaded = inOrder != null && (words.isBlank() || found != null)"))
         assertEquals(2, Regex("""if \(words\.isNotBlank\(\) && found\?\.isEmpty\(\) == true\)""").findAll(favourites).count())
     }
 

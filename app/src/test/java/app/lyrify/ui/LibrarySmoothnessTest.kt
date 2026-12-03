@@ -17,8 +17,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.performScrollToIndex
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
@@ -41,8 +43,11 @@ import app.lyrify.library.SongsRead
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.ListSort
 import app.lyrify.settings.LyricsFilter
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SongList
+import app.lyrify.settings.SortSongs
 import app.lyrify.stats.SongPlays
 import app.lyrify.stats.recapMonthOf
 import kotlinx.coroutines.CoroutineScope
@@ -179,6 +184,27 @@ class LibrarySmoothnessTest {
         compose.waitForIdle()
         compose.waitUntil(5_000) { rows().isNotEmpty() }
         assertEquals("Kit made-up song 41", rows().first())
+    }
+
+    @Test
+    fun favouritesByTitleKeepItsPlaceOverATurnOfThePhone() {
+        // Council round 2 (Grok P2): Favourites laid out its head alone while its songs were sorted by title, so the
+        // place restored after a turn of the phone was lost and the list came back at the top.
+        val many = (1..60).map { made("Kit made-up song %02d".format(it)) }
+        val settings = Settings().let { it.copy(library = it.library.copy(listSorts = mapOf(SongList.FAVOURITES to ListSort(SortSongs.TITLE)))) }
+        val library = Library.of(many.reversed(), settings)
+        val ui = LibraryUi(LibraryState.Ready(library), settings, PlaylistsState(favouriteSongs = many.reversed().map { it.ref }), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { FavouritesPage(ui, library, root = false) } }
+        compose.waitUntil(5_000) { rows().isNotEmpty() }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(41)
+        compose.waitForIdle()
+        val top = rows().first()
+        assertTrue(top, top > "Kit made-up song 30")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { rows().isNotEmpty() }
+        assertEquals(top, rows().first())
     }
 
     @Test
