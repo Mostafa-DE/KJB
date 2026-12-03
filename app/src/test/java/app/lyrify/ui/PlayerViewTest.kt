@@ -384,9 +384,22 @@ class PlayerViewTest {
         // knob moves a pixel about every 200 ms. Every tick is a state written and a bar drawn again.
         load()
         val song = PlayerGraph.connection(compose.activity).ui.value!!.copy(positionMs = 0, at = SystemClock.elapsedRealtime(), durationMs = 200_000, playing = true)
+        var highlight = Color.Unspecified
         compose.mainClock.autoAdvance = false
-        compose.setContent { Shell { Column(Modifier.fillMaxWidth()) { ProgressBar(song, onTop = true, onSeek = {}) } } }
+        compose.setContent {
+            Shell {
+                highlight = LocalBrandColors.current.highlight
+                Column(Modifier.fillMaxWidth().testTag(BAR)) { ProgressBar(song, onTop = true, onSeek = {}) }
+            }
+        }
         compose.mainClock.advanceTimeByFrame()
+        // Where the bar's highlight ends, in px: the knob's right edge.
+        fun knob(): Int {
+            val shot = compose.onNodeWithTag(BAR).captureToImage().asAndroidBitmap()
+            val middle = with(compose.density) { (TOUCH / 2).roundToPx() }
+            return (0 until shot.width).last { x -> Color(shot.getPixel(x, middle)).let { abs(it.red - highlight.red) + abs(it.green - highlight.green) + abs(it.blue - highlight.blue) < 0.05f } }
+        }
+        val first = knob()
         var ticks = 0
         val watching = Snapshot.registerApplyObserver { changed, _ -> if (changed.isNotEmpty()) ticks++ }
         // A second of frames at 60 Hz.
@@ -399,6 +412,8 @@ class PlayerViewTest {
             watching.dispose()
         }
         assertTrue("$ticks ticks in a second", ticks in 3..8)
+        // And each tick moves the knob on about a pixel (the lane's review, Grok): the ticks are the bar's.
+        assertTrue("from $first to ${knob()} for $ticks ticks", knob() - first in ticks - 1..ticks + 1)
     }
 
     @Test
@@ -422,7 +437,10 @@ class PlayerViewTest {
         assertEquals(stopped, clock!!.value)
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         later(300)
-        assertTrue("${clock!!.value - stopped} ms on", clock!!.value > stopped)
+        // Not only the catch-up as it starts: it ticks again after that (the lane's review, Grok).
+        val resumed = clock!!.value
+        later(600)
+        assertTrue("${clock!!.value - resumed} ms on", clock!!.value > resumed)
     }
 
     @Test
