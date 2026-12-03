@@ -460,7 +460,8 @@ private fun AlbumsTab(ui: LibraryUi, library: Library, padding: PaddingValues, r
     val order = ui.settings.library.albumSort
     val reversed = ui.settings.library.albumReversed
     val plays = rememberPlays(order == SortAlbums.PLAY_COUNT || order == SortAlbums.LAST_PLAYED)
-    val albums = rememberSorted(plays, library, order, reversed) { sortAlbums(library.albums, order, reversed, it) }.orEmpty()
+    val sorted = rememberSorted(plays, library, order, reversed) { sortAlbums(library.albums, order, reversed, it) }
+    val albums = sorted.orEmpty()
     val songs = remember(albums, library) { albums.flatMap { it.songs } + library.unknownAlbum }
     val source = QueueSource(SourceKind.SONGS, "tab:albums", stringResource(R.string.library_tab_albums))
     val state = rememberLazyGridState()
@@ -486,6 +487,8 @@ private fun AlbumsTab(ui: LibraryUi, library: Library, padding: PaddingValues, r
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // Nothing until the albums are sorted, so the place kept over a turn of the phone lands where it was.
+            if (sorted == null) return@LazyVerticalGrid
             recapCard(LibraryTab.ALBUMS)
             huddleFriends(LibraryTab.ALBUMS)
             item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
@@ -573,7 +576,8 @@ private fun ArtistsTab(ui: LibraryUi, library: Library, padding: PaddingValues, 
     val order = ui.settings.library.artistSort
     val reversed = ui.settings.library.artistReversed
     val plays = rememberPlays(order == SortArtists.PLAY_COUNT || order == SortArtists.LAST_PLAYED)
-    val artists = rememberSorted(plays, library, order, reversed) { sortArtists(library.artists, order, reversed, it) }.orEmpty()
+    val sorted = rememberSorted(plays, library, order, reversed) { sortArtists(library.artists, order, reversed, it) }
+    val artists = sorted.orEmpty()
     val songs = remember(artists) { artists.flatMap { it.songs }.distinctBy { it.path } }
     val source = QueueSource(SourceKind.SONGS, "tab:artists", stringResource(R.string.library_tab_artists))
     val state = rememberLazyListState()
@@ -589,6 +593,8 @@ private fun ArtistsTab(ui: LibraryUi, library: Library, padding: PaddingValues, 
     }
     IndexedList(index, state, padding) {
         LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
+            // Nothing until the artists are sorted, so the place kept over a turn of the phone lands where it was.
+            if (sorted == null) return@LazyColumn
             recapCard(LibraryTab.ARTISTS)
             huddleFriends(LibraryTab.ARTISTS)
             item(key = "header", contentType = "header") {

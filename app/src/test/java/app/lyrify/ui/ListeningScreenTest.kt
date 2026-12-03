@@ -192,8 +192,8 @@ class ListeningScreenTest {
         LibraryTab.entries.forEach { tab ->
             val at = lines.indexOfFirst { "recapCard(LibraryTab.$tab)" in it }
             assertTrue("$tab", at > 0)
-            // The first row: right where its list opens.
-            assertTrue("$tab: ${lines[at - 1]}", lines[at - 1].trimEnd().let { it.endsWith("{") || it.endsWith("->") })
+            // The first row: right where its list opens, once its rows are ready.
+            assertTrue("$tab: ${lines[at - 1]}", lines[at - 1].trimEnd().let { it.endsWith("{") || it.endsWith("->") || it.contains("return@Lazy") })
         }
         // Playlists and Books are bar items of their own too (PlaylistsPage, BooksPage): there the card is not drawn (Grok b-ui).
         listOf(
