@@ -217,7 +217,7 @@ class SongRowsDeviceTest {
     @Composable
     private fun Rows(songs: List<Song>, moves: MutableList<List<SongRef>>?, rows: LazyListState = rememberLazyListState()) {
         var stored by remember { mutableStateOf(songs.map { it.ref }) }
-        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = remember { mutableStateOf(LedgerState()) })
         val ordered = remember { OrderedEntries() }
         val (entries, keys) = remember(stored, ordered.version) { ordered.of(stored) }
         val shown = entries.map { ref -> songs.first { it.ref == ref } }
