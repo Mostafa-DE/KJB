@@ -298,7 +298,7 @@ fun rememberBackupActions(setAutomatic: (Boolean) -> Unit): BackupActions {
                 scope.launch {
                     val notes = withContext(Dispatchers.IO) { StartedOver.all(app.filesDir).onEach { it.clear() } }
                     Log.i(LOG_TAG, "backup: started fresh, ${notes.size} notes cleared")
-                    lost.value = false
+                    lost.value = notes.any { it.pending }
                 }
             },
         )

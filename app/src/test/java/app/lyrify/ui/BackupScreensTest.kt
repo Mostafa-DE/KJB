@@ -50,6 +50,8 @@ class BackupScreensTest {
         // Looked for off the main thread as Settings opens and after a restore; Start fresh clears every note.
         assertTrue(screens.contains("lost.value = withContext(Dispatchers.IO) { StartedOver.all(app.filesDir).isNotEmpty() }"))
         assertTrue(screens.contains("StartedOver.all(app.filesDir).onEach { it.clear() }"))
+        // A note that could not be deleted keeps the notice: it still leaves its store out of backups.
+        assertTrue(screens.contains("lost.value = notes.any { it.pending }"))
         assertEquals("Some of your data could not be read", strings()["backup_lost_title"])
         assertEquals("Older backups are being kept. Restore from a backup to get it back, or start fresh.", strings()["backup_lost_line"])
         assertEquals("Start fresh", strings()["backup_start_fresh"])
