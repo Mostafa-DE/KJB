@@ -10,6 +10,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -312,6 +315,8 @@ fun SyncEditorView(view: FullScreen.SyncEditor) {
     var started by rememberSaveable { mutableStateOf(false) }
     var position by rememberSaveable { mutableLongStateOf(0L) }
     val player = remember(context) { EditorPlayer(context) }
+    // A finger on Stamp, which stamped as it landed: its click stamps nothing more.
+    val pressing = remember { Kept(false) }
     var ready by remember { mutableStateOf(false) }
 
     // The lines, once: what the file or the ledger do later never replaces the user's work here. A book's part has none
@@ -439,12 +444,30 @@ fun SyncEditorView(view: FullScreen.SyncEditor) {
         if (current != null && song != null) {
             GlassSurface(null, RoundedCornerShape(32.dp), Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth()) {
                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val stamps = ready && !previewing && !current.atEnd
                     LyrifyButton(
                         stringResource(if (current.atEnd) R.string.sync_all_stamped else R.string.sync_stamp),
-                        { edit = current.stamp(player.positionMs) },
-                        Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                        // TalkBack's double-tap, which comes without a finger; a finger's tap stamped as it landed.
+                        { if (!pressing.value) edit = edit?.stamp(player.positionMs) },
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 60.dp)
+                            // A finger stamps as it lands: on its lift, every line was a press's length late (u5fix).
+                            .pointerInput(stamps) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                    if (!stamps) return@awaitEachGesture
+                                    edit = edit?.stamp(player.positionMs)
+                                    pressing.value = true
+                                    // Until the lift's click, if any, is done.
+                                    do {
+                                        val event = awaitPointerEvent(PointerEventPass.Final)
+                                    } while (event.changes.any { it.pressed })
+                                    pressing.value = false
+                                }
+                            },
                         icon = R.drawable.ic_touch_app,
-                        enabled = ready && !previewing && !current.atEnd,
+                        enabled = stamps,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LyrifyButton(stringResource(R.string.sync_undo), { edit = current.undo() }, Modifier.weight(1f), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_undo, enabled = current.stamps.isNotEmpty())
