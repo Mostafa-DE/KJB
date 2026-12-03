@@ -3,11 +3,15 @@ package app.lyrify.addon
 import android.content.pm.PackageInstaller
 import app.lyrify.models.Download
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -73,8 +77,12 @@ class AddonInstallTest {
         /** What happens while the file is copied into the session, before its commit: the user's Cancel, say. */
         var duringCopy: () -> Unit = {}
 
+        /** Android throwing something KJB does not expect from its installer, say. */
+        var installThrows: RuntimeException? = null
+
         override suspend fun install(mayCommit: () -> Boolean): InstallOutcome {
             calls += "install"
+            installThrows?.let { throw it }
             duringCopy()
             if (!mayCommit()) {
                 calls += "abandon"
@@ -384,6 +392,22 @@ class AddonInstallTest {
         assertTrue(fullDisk(IOException("install not written", IOException("No space left on device"))))
         assertFalse(fullDisk(IOException("write failed: EIO (I/O error)")))
         assertFalse(fullDisk(IOException()))
+    }
+
+    @Test
+    fun `anything else the install throws ends the try as failed, never stuck on Installing, and is still logged`() = runTest {
+        phone.allowed = true
+        phone.installThrows = IllegalArgumentException("statvfs failed")
+        val logged = mutableListOf<Throwable>()
+        val scope = backgroundScope + SupervisorJob(backgroundScope.coroutineContext.job) + CoroutineExceptionHandler { _, e -> logged += e }
+        val installer = AddonInstaller(phone, pinned = true, scope, onFailed = { failures++ })
+
+        installer.start()
+        runCurrent()
+
+        assertEquals(InstallState.Failed(InstallFailure.INSTALL), installer.state.value)
+        assertEquals(1, failures)
+        assertEquals(listOf("statvfs failed"), logged.map { it.message })
     }
 
     @Test

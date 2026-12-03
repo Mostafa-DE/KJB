@@ -432,6 +432,11 @@ class AddonInstaller(
         } catch (e: CancellationException) {
             _state.value = InstallState.Idle
             throw e
+        } catch (e: Exception) {
+            // Unexpected (Android throwing): a failed try, never stuck; the scope still logs it.
+            _state.value = InstallState.Failed(InstallFailure.INSTALL)
+            onFailed()
+            throw e
         } finally {
             synchronized(this) { committed = false }
         }
