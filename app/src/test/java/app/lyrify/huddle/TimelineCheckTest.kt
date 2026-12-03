@@ -141,8 +141,8 @@ class TimelineCheckTest {
 
         /**
          * The room at [t] (17.1, section 4): a stamped start begun once its time came, then the song after each one that ends,
-         * one start more each, walked from it; never into a song not read yet (the boundary wait) nor off a removed one;
-         * past the last song, run out. A removed song leaves once nothing sounds it.
+         * one start more each, walked from it; never into a song not read yet (the boundary wait) nor off a removed one or one
+         * of unknown length, which plays on (18.22 item 7); past the last song, run out. A removed song leaves once nothing sounds it.
          */
         fun at(t: Long): Room {
             if (out) return this
@@ -151,7 +151,7 @@ class TimelineCheckTest {
                 val on = room.on ?: break
                 val song = room.song(on.start.entryId) ?: break
                 val ends = on.atMs + song.ms - on.positionMs
-                if (t < ends || song.gone) break
+                if (song.ms <= 0 || t < ends || song.gone) break
                 val next = room.after(song.id)
                 if (next == null) room = room.copy(on = on.copy(positionMs = song.ms, atMs = ends), out = true)
                 if (next == null || !next.read) break

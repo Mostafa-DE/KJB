@@ -254,6 +254,19 @@ class TimelineTest {
         assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), back.outcomes)
         assertEquals(Place(4, 6, 0, 82_450), back.pending)
         assertEquals(listOf(Outcome.APPLIED, Outcome.LAST), out.tap(CampAction.NEXT, 82_000, KIT, c = Start(5, 5), positionMs = SONG_MS).outcomes)
+        // A removed Ember 2 s long: Previous from its end goes on from Driftwood's end, so it plays Driftwood again, never Cedar (18.22 item 5, council r6 Opus F5).
+        val short = camp().does(Command.Length(5, 2_000), 1_000).rebased(80_000).remove(5, 80_000).sent()
+        assertEquals(Mode.RAN_OUT, short.mode)
+        assertEquals(Place(4, 6, 0, 81_450), short.tap(CampAction.PREVIOUS, 81_000, KIT, c = Start(5, 5), positionMs = 2_000).pending)
+    }
+
+    @Test
+    fun `a song of unknown length stands, never walks, the send stays on it and a phone reads it there (18_22 item 7, council r6 Grok P3)`() {
+        val unknown = Timeline.started(ROOK, songs.map { it.copy(card = if (it.id == 1L) it.card.copy(durationMs = 0) else it.card, hash = "h-${it.id}") }, playing = 0, positionMs = 1_000, serverNow = 0)
+        val later = unknown.rebased(60_000)
+        assertEquals(Mode.PLAYING, later.mode)
+        assertEquals(Start(1, 1), later.named?.start)
+        assertEquals(Triple("h-1", 61_000L, -1_000L), read(later.wire(60_000).state, 60_000))
     }
 
     // SEEK
