@@ -459,9 +459,12 @@ class TimelineCheckTest {
             noOp.base?.takeIf { !missing && it == named?.start }?.let { it to noOp.baseMs } ?: own(by.phone, truth.seen)?.let { it.target!! to it.targetMs }
         }
         // P2's solo player, a plain list player fed this phone's taps only: on from where its tap before left it while that one was unanswered (where its face shows
-        // after one that did nothing, as a phone alone stays where it was), at its face's place when its face shows that song (18.21 item 2), else from its face.
+        // after one that did nothing, as a phone alone stays where it was), at its face's place when its face shows the very start it is on (18.21 item 2), else
+        // from its face.
         val solo = if (truth.a != null) {
-            (stood?.let { it.first.entryId to it.second } ?: earlier?.soloId?.let { it to earlier.soloMs })?.let { (id, ms) -> id to (truth.face?.takeIf { it.start.entryId == id }?.positionMs ?: ms) }
+            (stood ?: earlier?.let { tap -> (tap.target ?: tap.base)?.takeIf { it.entryId == tap.soloId }?.to(tap.soloMs) })
+                ?.let { (start, ms) -> start.entryId to (truth.face?.takeIf { it.start == start }?.positionMs ?: ms) }
+                ?: earlier?.soloId?.let { it to earlier.soloMs }
         } else {
             truth.face?.let { it.start.entryId to it.positionMs }
         }
