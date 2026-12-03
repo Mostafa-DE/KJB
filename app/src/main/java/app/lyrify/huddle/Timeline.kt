@@ -80,7 +80,8 @@ data class Timeline(
     /**
      * A folded tap in the log ([taps]): its [outcome], the [base] it was judged from (at [baseMs]), and the [target] it moved
      * the room to (at [targetMs]; a duplicate's, the winner's). [move] while it is a user move another phone's tap on the
-     * same base duplicates (17.3); [shownAt] the seq of the first send that showed it.
+     * same base duplicates (17.3); [shownAt] the seq of the first send that showed it; [toward] the song a tap that changed
+     * nothing (STALE, ALREADY_THERE) would have led to on a phone alone, for a tap chained on it (18.16).
      */
     data class Record(
         val by: Tapped,
@@ -92,6 +93,7 @@ data class Timeline(
         val move: Boolean = false,
         val foldedAt: Long = 0,
         val shownAt: Long? = null,
+        val toward: Long? = null,
     )
 
     /** A phone's last folded tap and its outcome, as every send tells it (`k`, 17.3). */
@@ -268,8 +270,8 @@ data class Timeline(
     private fun tapped(command: Command.Tapping, serverNow: Long, stamp: Long): Timeline {
         val named = named
         val namedAt = namedMs(serverNow)
-        fun Timeline.logged(outcome: Outcome, base: Start? = named?.start, baseMs: Long = namedAt, target: Start? = null, targetMs: Long = 0, move: Boolean = false) =
-            copy(taps = taps + Record(command.by, outcome, base, baseMs, target, targetMs, move, serverNow))
+        fun Timeline.logged(outcome: Outcome, base: Start? = named?.start, baseMs: Long = namedAt, target: Start? = null, targetMs: Long = 0, move: Boolean = false, toward: Long? = null) =
+            copy(taps = taps + Record(command.by, outcome, base, baseMs, target, targetMs, move, serverNow, toward = toward))
         return when (command) {
             // A pick, a playNow and a remove are based on the start the room names at the fold, never duplicates (18.5).
             is Command.Pick -> {
@@ -299,22 +301,24 @@ data class Timeline(
             // Ask to skip is no tap; the host's Skip is its own Next from the start asked about, from its beginning, while the
             // room still sends that start, stamped or sounding (18.11, 18.16 item 3).
             is Command.Skip -> {
-                if (command.asked != (pending ?: current)?.start) return logged(Outcome.STALE, command.asked, 0, live(command.asked.entryId)?.let { reached(command.by.phone, command.asked, solo(it, CampAction.NEXT, 0)) })
+                if (command.asked != (pending ?: current)?.start) return logged(Outcome.STALE, command.asked, 0, toward = live(command.asked.entryId)?.let { solo(it, CampAction.NEXT, 0) }?.id)
                 tapped(Command.Tap(command.by, null, CampAction.NEXT, seq, command.asked, 0), serverNow, stamp)
             }
             is Command.Tap -> {
                 // The host's gate at the fold (18.11): a tap it does not let in changes nothing, and no pause or play is for everyone (18.14).
                 if (!command.allowed || command.action == CampAction.PAUSE || command.action == CampAction.PLAY) return logged(Outcome.NOT_ALLOWED, command.c, command.positionMs)
                 // A tap made before its phone's tap [Command.Tapping.a] was answered goes on from that tap's record (18.2): where it,
-                // or the winner it lost to, moved the room; where the room already was or a stale one would have led, while the
-                // room still names that start (18.16). After any other, or with no record, it is dropped and never pulls the room back.
+                // or the winner it lost to, moved the room; for one that changed nothing (ALREADY_THERE, STALE), the start the room
+                // names now if it came from that tap's base to where it would have led (18.16). Else it is dropped and never pulls
+                // the room back.
                 val record = command.a?.let { a -> taps.lastOrNull { it.by == Tapped(command.by.phone, a) } }
                 val (base, baseMs) = when {
                     command.a == null -> command.c to command.positionMs
                     record == null -> return logged(Outcome.CHAIN, null, 0)
                     record.outcome == Outcome.HELD || record.outcome == Outcome.APPLIED || record.outcome == Outcome.DUPLICATE ->
                         (record.target ?: record.base) to if (record.target != null) record.targetMs else record.baseMs
-                    (record.outcome == Outcome.ALREADY_THERE || record.outcome == Outcome.STALE) && record.target != null && record.target == named?.start -> record.target to 0L
+                    record.outcome == Outcome.ALREADY_THERE || record.outcome == Outcome.STALE ->
+                        record.base?.let { reached(command.by.phone, it, record.toward) }?.to(0L) ?: return logged(Outcome.CHAIN, null, 0)
                     else -> return logged(Outcome.CHAIN, null, 0)
                 }
                 fun no(outcome: Outcome) = logged(outcome, base, baseMs)
@@ -333,18 +337,18 @@ data class Timeline(
                 taps.firstOrNull { it.by.phone != command.by.phone && it.move && it.base == base && (it.outcome == Outcome.HELD || it.outcome == Outcome.APPLIED) && (it.shownAt ?: Long.MAX_VALUE) > command.o }
                     ?.let { return logged(Outcome.DUPLICATE, base, baseMs, it.target, it.targetMs) }
                 val solo = solo(entry, command.action, baseMs)
-                if (stale) return logged(Outcome.STALE, base, baseMs, reached(command.by.phone, base, solo))
+                if (stale) return logged(Outcome.STALE, base, baseMs, toward = solo?.id)
                 val to = solo ?: return no(Outcome.LAST)
                 // Where the room already is, walked there from this tap's base (P4): a tap chained on this one goes on from there (18.16).
-                reached(command.by.phone, base, to)?.let { return logged(Outcome.ALREADY_THERE, base, baseMs, it, 0) }
+                reached(command.by.phone, base, to.id)?.let { return logged(Outcome.ALREADY_THERE, base, baseMs, it, 0, toward = to.id) }
                 movedTo(to, 0, serverNow, stamp).logged(to.outcome, base, baseMs, Start(to.id, starts + 1), move = true)
             }
         }
     }
 
-    /** The start the room names if it is [to]'s and came from [base], walked or by another phone's same move than [phone]'s (P4, 18.16): where a tap on [base] toward [to] already is. */
-    private fun reached(phone: String, base: Start, to: Entry?): Start? =
-        named?.takeIf { to != null && it.entryId == to.id && (it.from == base || taps.any { tap -> tap.by.phone != phone && tap.move && tap.base == base && tap.target == it.start }) }?.start
+    /** The start the room names if it is song [to]'s and came from [base], walked or by another phone's same move than [phone]'s (P4, 18.16): where a tap on [base] toward [to] already is. */
+    private fun reached(phone: String, base: Start, to: Long?): Start? =
+        named?.takeIf { it.entryId == to && (it.from == base || taps.any { tap -> tap.by.phone != phone && tap.move && tap.base == base && tap.target == it.start }) }?.start
 
     /** Where a phone alone goes (P2): Next to the song after [entry] (an ended one's waiting song passed over too), Previous to [entry]'s start past 3 s, else to the song before. */
     private fun solo(entry: Entry, action: CampAction, positionMs: Long): Entry? {

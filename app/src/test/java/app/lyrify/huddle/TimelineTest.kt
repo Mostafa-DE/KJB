@@ -854,7 +854,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a tap chained on a stale Skip goes on from the start the room names when a walk or another phone's same move took it there from the asked start, else CHAIN (18_16 items 1 and 3, checker seed 416)`() {
+    fun `a tap chained on a stale Skip goes on from the start the room names when a walk or another phone's same move took it there from the asked start, else CHAIN (18_16 items 1 and 3, checker seeds 416 and 11054)`() {
         fun Timeline.skip(asked: Start, serverNow: Long) = does(Command.Skip(by(), null, asked), serverNow)
         // The room walked on from Alder before the ask came: the Skip is STALE, the host's seek made meanwhile lands on Birch.
         val walked = camp().skip(Start(1, 1), 22_500).tap(CampAction.SEEK, 22_500, c = Start(2, 2), positionMs = 3_500, o = 0, a = 1)
@@ -868,6 +868,11 @@ class TimelineTest {
         val picked = camp().pick(4, 5_000).sent().skip(Start(1, 1), 6_000).tap(CampAction.NEXT, 6_000, c = Start(1, 1), o = 0, a = 2)
         assertEquals(listOf(Outcome.APPLIED, Outcome.STALE, Outcome.CHAIN), picked.outcomes)
         assertEquals(Start(4, 2), picked.current?.start)
+        // Judged when the chained tap folds, not when the Skip did: the host's held pick named Ember then, yet it could not be
+        // read, and the room walked on from Alder to Birch meanwhile, so the chained Next goes on to Cedar (checker seed 11054).
+        val dropped = camp(cold = setOf(5)).pick(5, 5_000).skip(Start(1, 1), 5_100).does(Command.Unreadable(5), 30_000).tap(CampAction.NEXT, 30_000, c = Start(1, 1), o = 0, a = 2)
+        assertEquals(listOf(Outcome.READ_FAILED, Outcome.STALE, Outcome.APPLIED), dropped.outcomes)
+        assertEquals(Place(3, 3, 0, 30_450), dropped.pending)
     }
 
     @Test
