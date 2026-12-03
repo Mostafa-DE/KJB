@@ -5,7 +5,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -14,7 +17,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import app.lyrify.R
+import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
+import app.lyrify.data.LyricsStatus
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
@@ -126,6 +131,30 @@ class SongMenuSheetTest {
         compose.onNodeWithText(text(R.string.lib_undo)).performClick()
         settle()
         assertEquals(listOf(1L, 2L), book().items.map { it.uid })
+    }
+
+    @Test
+    fun aSongsLyricsSheetOffersSearchMyselfWhenNoLookupFoundLyricsAndItOpensTheSearch() {
+        // u5fix: from Library or Search, a song with no lyrics had a sentence and no action; Search myself was only on the
+        // player. Each status that leaves the song without lyrics KJB can find by itself offers it, and no other does.
+        val searches = listOf(LyricsStatus.NOT_FOUND, LyricsStatus.UNIDENTIFIED, LyricsStatus.DURATION_MISMATCH, LyricsStatus.AI_FAILED, LyricsStatus.AI_REJECTED, LyricsStatus.REMOVED)
+        var status by mutableStateOf(LyricsStatus.SYNCED)
+        val sheets = SongSheets(OpenSheet.Lyrics(bell.ref))
+        compose.setContent {
+            val ledger = LedgerState(entries = mapOf(bell.path to LedgerEntry(bell.path, "Tide Bell", "Kit Calloway", durationMs = 200_000, status = status, updatedAt = 1)))
+            Shell { SongSheetsHost(sheets, LibraryUi(ui.state, ui.settings, ui.playlists, queues = emptyList(), ledger = ledger)) }
+        }
+        LyricsStatus.entries.forEach { each ->
+            compose.runOnIdle { status = each }
+            compose.waitForIdle()
+            compose.onAllNodesWithText(text(R.string.check_search_myself)).assertCountEquals(if (each in searches) 1 else 0)
+        }
+        compose.runOnIdle { status = LyricsStatus.NOT_FOUND }
+        compose.onNodeWithText(text(R.string.check_search_myself)).performClick()
+        compose.waitForIdle()
+        // Search myself for the song, its title in the field.
+        compose.onNodeWithText(text(R.string.check_search_hint)).assertExists()
+        compose.onNodeWithText("Tide Bell").assertExists()
     }
 
     /** A made-up queue playing Paper Lantern, then Tide Bell, which Autoplay put there; none while the queues are not [read]. */

@@ -92,7 +92,6 @@ import app.lyrify.data.LyricsStatus
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.SongFiles
-import app.lyrify.library.Song
 import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.lyrics.LocalTrack
 import app.lyrify.lyrics.LrcFormat
@@ -844,7 +843,7 @@ fun PlayerLyricsSheet(route: PlayerRoute, ui: PlayerUi, onDismiss: () -> Unit) {
     val song = ui.song
     when {
         route == PlayerRoute.LYRICS_TEXT -> LyricsTextSheet(onDismiss)
-        route == PlayerRoute.SEARCH_LYRICS && song != null -> LyricsSearchSheet(song, onDismiss)
+        route == PlayerRoute.SEARCH_LYRICS && song != null -> LyricsSearchSheet(LocalTrack(song.path, song.title, song.artist, song.album, song.durationMs), onDismiss)
         else -> LaunchedEffect(route) { onDismiss() }
     }
 }
@@ -897,16 +896,15 @@ private fun SheetLabel(text: Int) {
 }
 
 /**
- * "Search myself" for the song on the player, which has no lyrics: LRCLIB's results of the song's length, and "Use"
- * writes the lyrics picked as the check list does (the app's message says how, also once the sheet is gone).
+ * "Search myself" for a song with no lyrics ([track]; the player's, or the song sheet's): LRCLIB's results of the song's
+ * length, and "Use" writes the lyrics picked as the check list does (the app's message says how, also once the sheet is gone).
  */
 @Composable
-private fun LyricsSearchSheet(song: Song, onDismiss: () -> Unit) {
+internal fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val timing = LocalLyrics.current.timing
     val answers = Lyrify.checkAnswers
     val busy by answers.busy.collectAsStateWithLifecycle()
-    val track = remember(song) { LocalTrack(song.path, song.title, song.artist, song.album, song.durationMs) }
     val actions = remember(context) {
         CheckActions(
             choose = { path, id -> Lyrify.choose(context, path, id) },
