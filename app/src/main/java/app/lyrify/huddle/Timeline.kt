@@ -17,7 +17,8 @@ import kotlin.random.Random
  * folded (17.3, 18.2), from [logFrom] on, the seq the log is whole from. [host] is the hosting phone's id.
  *
  * There is no pause for everyone (18.14): the Camp always runs on by the clock. A Pause on any phone, the host's too, only
- * silences that phone, and its Play rejoins at the live place ([at]); no pause is ever a command here.
+ * silences that phone, and its Play rejoins at the live place ([at]), silence once run out (18.15); no pause or play is
+ * ever a command here.
  */
 data class Timeline(
     val host: String,
@@ -139,8 +140,6 @@ data class Timeline(
 
         data object Unshuffle : Command
 
-        /** The host's Play: run out, the last song again (section 3); else nothing, a phone's Play only rejoins (18.14). */
-        data object Play : Command
 
         data object End : Command
 
@@ -168,10 +167,6 @@ data class Timeline(
             is Command.Move -> now.reordered(command.id, command.beforeId)
             is Command.Shuffle -> now.shuffled(command.seed)
             Command.Unshuffle -> now.restored()
-            Command.Play -> when (now.mode) {
-                Mode.RAN_OUT -> now.entries.lastOrNull { !it.gone }?.let { now.movedTo(it, 0, serverNow, stamp) } ?: now
-                else -> now
-            }
             Command.End -> now.copy(mode = Mode.ENDED, pending = null, held = null)
             is Command.Length -> now.lengthened(command.id, command.ms, serverNow)
             is Command.Hashed -> now.hashed(command.id, command.hash)

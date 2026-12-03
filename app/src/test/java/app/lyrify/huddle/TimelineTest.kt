@@ -291,11 +291,12 @@ class TimelineTest {
     // Play, End
 
     @Test
-    fun `Play is a no-op playing or with a start waiting, and run out plays the last song again`() {
-        assertEquals(camp().does(Command.Play, 5_000).let { it.rev to it.wire(5_000) }, camp().let { it.rev to it.wire(5_000) })
-        val waiting = camp().tap(CampAction.NEXT, 5_000)
-        assertEquals(waiting.pending, waiting.does(Command.Play, 5_100).pending)
-        assertEquals(Place(5, 6, 0, 10 * SONG_MS + 450), ranOut.does(Command.Play, 10 * SONG_MS).pending)
+    fun `run out the Camp waits silent, the host's Play being no command, till an add or a pick (18_15, 18_16 item 5)`() {
+        val later = ranOut.rebased(20 * SONG_MS)
+        assertEquals(Mode.RAN_OUT, later.mode)
+        assertNull(later.pending)
+        assertEquals(ranOut.wire(10 * SONG_MS).copy(state = ranOut.wire(10 * SONG_MS).state.copy(serverMs = 20 * SONG_MS)), later.wire(20 * SONG_MS))
+        assertEquals(Place(4, 6, 0, 20 * SONG_MS + 450), later.pick(4, 20 * SONG_MS).pending)
     }
 
     @Test
@@ -305,7 +306,7 @@ class TimelineTest {
             assertEquals(Mode.ENDED, ended.mode)
             assertEquals(true, ended.wire(t).state.ended)
             assertSame(ended, ended.tap(CampAction.NEXT, t + 1_000))
-            assertSame(ended, ended.does(Command.Play, t + 1_000))
+            assertSame(ended, ended.does(Command.Unshuffle, t + 1_000))
         }
     }
 
@@ -895,7 +896,7 @@ class TimelineTest {
     @Test
     fun `the log drops taps past LOG_MS, each phone's last kept, and the log is whole from past the last send that showed one dropped`() {
         val log = camp().tap(CampAction.SEEK, 5_000, positionMs = 2_000).tap(CampAction.SEEK, 5_100, positionMs = 3_000).sent()
-        val pruned = log.does(Command.Play, 70_000)
+        val pruned = log.does(Command.Unshuffle, 70_000)
         assertEquals(listOf(Tapped(ROOK, 2)), pruned.taps.map { it.by })
         assertEquals(1, pruned.logFrom)
         assertTrue(log.logFrom < pruned.logFrom)
