@@ -39,6 +39,9 @@ class FakeServer : HuddleServer {
 
     /** By box, how long a send into it takes (virtual time) before it lands: one friend's slow network. */
     var sendDelays: Map<String, Long> = emptyMap()
+
+    /** How long an inbox read's answer takes to come back once the server read it (virtual time): it lands after a later read's. */
+    var answerDelay: Long = 0
     var slowMs: Long = 0
     var clock: () -> Long = { 0 }
     /** Invite id to its owner id and the accept's data, null while waiting. */
@@ -117,6 +120,7 @@ class FakeServer : HuddleServer {
         val read = newer()
         // Plays go as they are read.
         read.values.flatten().filter { kinds[it.seq] == Kind.PLAY }.forEach { once -> this.boxes.values.forEach { box -> box.removeAll { it.seq == once.seq } } }
+        delay(answerDelay)
         return read
     }
 

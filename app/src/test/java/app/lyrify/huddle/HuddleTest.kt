@@ -3154,4 +3154,27 @@ class HuddleTest {
         rook.sync()
         assertEquals("the pause landed after the play it replaces", listOf(NowState.PAUSED), rook.state.first().live.values.map { it.state })
     }
+
+    @Test
+    fun `a read whose answer comes back late never puts an older now back over the newer one a later read kept`() = runTest {
+        // Council c2 round 3 (Grok): the linger keep, a held read and a wake sync could each be reading at once, and the one
+        // that kept last wrote the friend's now, older or not: they showed playing after they paused.
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        friends(wren, juniper)
+        juniper.listening(NowState.PLAYING, 0, now + testScheduler.currentTime) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS)
+        runCurrent()
+        server.answerDelay = 60_000
+        val late = async { wren.sync() }
+        runCurrent()
+        server.answerDelay = 0
+        juniper.listening(NowState.PAUSED, 1_000, now + testScheduler.currentTime) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS)
+        runCurrent()
+        val later = async { wren.sync() }
+        late.await()
+        later.await()
+        assertEquals(listOf(NowState.PAUSED), wren.state.first().live.values.map { it.state })
+    }
 }

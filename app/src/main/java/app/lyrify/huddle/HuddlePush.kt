@@ -126,6 +126,9 @@ class HuddlePush(
     /** One [address] at a time: two at once (KJB starting as it comes to the front) would each make one and delete the other's. */
     private val addressing = Mutex()
 
+    /** Held by [newToken]'s one retry: a new address that comes while it waits joins it, never starts another. */
+    private val retrying = Mutex()
+
     /**
      * KJB is in front from this call until the job is cancelled (from the call, as the sync started with it may read
      * before the job runs): friends' cards and invites show in KJB, without a notification. Each time it comes to the
@@ -143,9 +146,19 @@ class HuddlePush(
      * Firebase's new address for this phone ([HuddlePushService.onNewToken]): kept and told to every friend on this part's
      * scope, so Firebase's thread, which also brings the wake-ups, never waits on the server (council c2). One huddle.json
      * could not keep is tried again as [keepAddress] tries, with the address Firebase has then, so an older one never
-     * replaces a newer (council c2 round 2).
+     * replaces a newer (council c2 round 2): by one retry at a time, the first after [RETRY_MS], and only while an address
+     * is kept. With none kept, [keepAddress] is already trying, and a retry here would delete the new address
+     * ([address]), so Firebase would make another and call this again (council c2 round 3).
      */
-    fun newToken(token: String): Job = scope.launch { if (!huddle.setPush(token)) untilAddressed() }
+    fun newToken(token: String): Job = scope.launch {
+        if (huddle.setPush(token) || huddle.state.first().push == null || !retrying.tryLock()) return@launch
+        try {
+            delay(RETRY_MS)
+            untilAddressed(whileKept = true)
+        } finally {
+            retrying.unlock()
+        }
+    }
 
     /**
      * Keeps this phone's wake-up address made and told as Huddle's friends and address change; runs until cancelled. An
@@ -158,9 +171,9 @@ class HuddlePush(
     }
 
     /** [address] until it is done, after [RETRY_MS], then twice as long each time up to [RETRY_MAX_MS]. */
-    private suspend fun untilAddressed() {
+    private suspend fun untilAddressed(whileKept: Boolean = false) {
         var wait = RETRY_MS
-        while (!address()) {
+        while (!address(whileKept)) {
             delay(wait)
             wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
         }
@@ -170,10 +183,12 @@ class HuddlePush(
      * Without an address ([HuddleState.push] null: none yet, or a friend who went knew it) Firebase's goes and a new one is
      * made, once Firebase runs; then, with friends, the address Firebase has now is told ([Huddle.setPush], nothing when
      * it is the one told). False when the old address could not be deleted, or, with friends, Firebase gave none or it could
-     * not be written.
+     * not be written. [whileKept] ([newToken]'s retry): done once none is kept, as [keepAddress] makes one then and a
+     * second try beside it would delete one more (Grok review, c2fix round 3).
      */
-    private suspend fun address(): Boolean = addressing.withLock {
+    private suspend fun address(whileKept: Boolean = false): Boolean = addressing.withLock {
         val state = huddle.state.first()
+        if (whileKept && state.push == null) return@withLock true
         if (state.push == null && (state.friends.isNotEmpty() || tokens.started) && !tokens.deleteToken()) {
             log("huddle push: the old wake-up address could not be deleted, tried again later")
             return@withLock false

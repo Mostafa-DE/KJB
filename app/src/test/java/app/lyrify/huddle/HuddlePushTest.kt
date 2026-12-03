@@ -36,21 +36,25 @@ class HuddlePushTest {
     /**
      * Firebase as a phone sees it: one address until it is deleted, then a new one. [slow]: an address takes a moment to
      * come back once made, as Google's does; [failDeletes]: that many deletes fail first (no network); [offline]: no
-     * address comes back.
+     * address comes back; [asked]: how many times one was asked for; [onNew]: Firebase's onNewToken, called a second
+     * after a new address is made, as Firebase calls it once a deleted one is made again.
      */
     private class FakeTokens : PushTokens {
         var made = 0
         var deletes = 0
+        var asked = 0
         var current: String? = null
         var slow = false
         var failDeletes = 0
         var offline = false
+        var onNew: (String) -> Unit = {}
         override var started = false
 
         override suspend fun token(): String? {
             started = true
+            asked++
             if (offline) return null
-            val token = current ?: address(++made).also { current = it }
+            val token = current ?: address(++made).also { current = it }.also(onNew)
             if (slow) delay(10)
             return token
         }
@@ -359,6 +363,76 @@ class HuddlePushTest {
         assertEquals(address(7), wren.state.now.push)
         juniper.huddle.sync()
         assertEquals(address(7), juniper.state.now.friends.single().push)
+    }
+
+    @Test
+    fun `a new address huddle json cannot keep while none is kept never starts a loop that deletes address after address`() = runTest {
+        // Council c2 round 3 (Claude): with no address kept, each retry of a new one deleted it, so Firebase made another,
+        // which started one more retry, never cancelled.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        friends(wren, juniper)
+        assertNull(wren.state.now.push)
+        wren.tokens.onNew = { token -> backgroundScope.launch { delay(1_000); wren.push.newToken(token) } }
+        wren.state.writable = false
+        backgroundScope.launch { wren.push.keepAddress() }
+        advanceTimeBy(150_000)
+        assertEquals("the keeper's own tries only: at once, then a minute later", 2, wren.tokens.deletes)
+        wren.state.writable = true
+        advanceTimeBy(60_000)
+        assertEquals("the keeper's third try, two minutes after its second", address(3), wren.state.now.push)
+        juniper.huddle.sync()
+        assertEquals(address(3), juniper.state.now.friends.single().push)
+        advanceTimeBy(2 * 60 * 60_000)
+        assertEquals("nothing deleted once one is kept", 3, wren.tokens.deletes)
+    }
+
+    @Test
+    fun `new addresses huddle json cannot keep are tried again by one retry, a minute later, with the address Firebase has then`() = runTest {
+        // Council c2 round 3 (Claude): each new address started its own retry, at once, and none was ever cancelled.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        friends(wren, juniper)
+        backgroundScope.launch { wren.push.keepAddress() }
+        runCurrent()
+        assertEquals(address(1), wren.state.now.push)
+        val asked = wren.tokens.asked
+        wren.state.writable = false
+        listOf(address(7), address(8), address(9)).forEach { token ->
+            wren.tokens.current = token
+            wren.push.newToken(token)
+        }
+        runCurrent()
+        assertEquals("none asked again at once", asked, wren.tokens.asked)
+        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        assertEquals("one retry for all three", asked + 1, wren.tokens.asked)
+        wren.state.writable = true
+        advanceTimeBy(2 * HuddlePush.RETRY_MS + 1)
+        assertEquals(address(9), wren.state.now.push)
+        juniper.huddle.sync()
+        assertEquals(address(9), juniper.state.now.friends.single().push)
+    }
+
+    @Test
+    fun `a retry of a new address waiting when a friend goes leaves the address to the keeper, never deleting one more`() = runTest {
+        // Grok review (c2fix round 3): the retry waited out its minute, then deleted the address beside the keeper.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val robbet = phone("Robbet")
+        val (juniperOnWren, _) = friends(wren, juniper)
+        friends(wren, robbet)
+        backgroundScope.launch { wren.push.keepAddress() }
+        runCurrent()
+        assertEquals(address(1), wren.state.now.push)
+        wren.state.writable = false
+        wren.push.newToken(address(7))
+        runCurrent()
+        wren.state.writable = true
+        assertTrue(wren.huddle.remove(juniperOnWren.id))
+        wren.state.writable = false
+        val deletes = wren.tokens.deletes
+        advanceTimeBy(150_000)
+        assertEquals("the keeper's own tries only: at once, then a minute later", deletes + 2, wren.tokens.deletes)
     }
 
     @Test

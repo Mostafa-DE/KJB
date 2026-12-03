@@ -95,8 +95,13 @@ class HuddleSocket(
      */
     val lingered: StateFlow<Long> = _lingered.asStateFlow()
 
-    /** Held open: between [open] and [close]. */
-    private var wanted = false
+    /**
+     * Held open: between [open] and [close]. Set under [lock]; once false (KJB left) Huddle holds no HTTP read either, as
+     * it would not see a play this link took (Grok review, c2fix round 3).
+     */
+    @Volatile
+    var wanted = false
+        private set
 
     /** The socket open or opening; null between sockets. */
     private var socket: WebSocket? = null

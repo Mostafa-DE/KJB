@@ -289,6 +289,13 @@ class Huddle(
      */
     private val readTo = ConcurrentHashMap<String, Long>()
 
+    /**
+     * One [fetch] at a time, from its read to its keep: the linger keep, a held read that outlived the front and a wake
+     * sync each read from where the one before kept, so an older now never goes back over a newer one (council c2 round 3,
+     * Grok). A held read waits [WAIT_MS] at most, so one behind it waits no longer.
+     */
+    private val reading = Mutex()
+
     /** The sync [syncWhileInFront] runs, its inbox read held: KJB back in front waits for it, never holding a second. */
     @Volatile
     private var holding: Job? = null
@@ -1153,174 +1160,178 @@ class Huddle(
      * acknowledgement included.
      */
     private suspend fun fetch(waitMs: Long): Boolean {
-        val friends = now().friends
-        if (friends.isEmpty()) return true
-        val boxes = friends.map { it.inBox }
-        // Held outside the lock: a card, a play or a now of yours goes meanwhile, and Undo answers at once. By HTTP, with what
-        // the live link took that is not kept yet ([HuddleSocket.waiting]): a play the server let go as it pushed it.
         var heard = true
-        val posted = socket?.inbox(boxes, readTo, waitMs) ?: server.inbox(boxes, readTo, waitMs)?.let { read ->
-            val took = socket?.waiting(boxes, readTo).orEmpty()
-            (read.keys + took.keys).associateWith { box -> (read[box].orEmpty() + took[box].orEmpty()).distinctBy { it.seq } }
-        } ?: run {
-            log("huddle: inbox not read (no_answer)")
-            // What the live link took is kept all the same, the server's no answer told: it is only in memory (council c2
-            // round 2 review, Grok).
-            heard = false
-            socket?.waiting(boxes, readTo)?.takeIf { it.isNotEmpty() } ?: return false
-        }
-        // What goes to the parts plugged in once the lock is let go, by friend.
+        // What goes to the parts plugged in once the locks are let go, by friend.
         val handOn = ArrayList<Pair<Friend, Message>>()
-        // Your photo, in any profile that answers one of theirs.
-        photos.load()
-        val answered = one.withLock {
-            val now = clock()
-            // Nothing new and no count of messages that did not open to start over: only plays past their time go.
-            if (posted.isEmpty() && friends.none { it.notOpenedReads > 0 }) {
-                keep()
-                return now().plays.none { now - it.at > PLAYS_KEPT_MS } || storage.change { it.received(emptyList(), now) }
+        val answered = reading.withLock {
+            val friends = now().friends
+            if (friends.isEmpty()) return true
+            val boxes = friends.map { it.inBox }
+            // Held outside [one]: a card, a play or a now of yours goes meanwhile, and Undo answers at once. By HTTP, with what
+            // the live link took that is not kept yet ([HuddleSocket.waiting]): a play the server let go as it pushed it. Not
+            // held once KJB left the link: the linger keep waits behind this read.
+            val posted = socket?.inbox(boxes, readTo, waitMs) ?: server.inbox(boxes, readTo, if (socket?.wanted == false) 0 else waitMs)?.let { read ->
+                val took = socket?.waiting(boxes, readTo).orEmpty()
+                (read.keys + took.keys).associateWith { box -> (read[box].orEmpty() + took[box].orEmpty()).distinctBy { it.seq } }
+            } ?: run {
+                log("huddle: inbox not read (no_answer)")
+                // What the live link took is kept all the same, the server's no answer told: it is only in memory (council c2
+                // round 2 review, Grok).
+                heard = false
+                socket?.waiting(boxes, readTo)?.takeIf { it.isNotEmpty() } ?: return false
             }
-            // The friends still here once the read is back: what it brings from one removed meanwhile is dropped unread.
-            val stillHere = now().friends.filter { friend -> friends.any { it.id == friend.id } }
-            val upTo = HashMap<String, Long>()
-            // By box: the seq this read got to, the next read's cursor once kept.
-            val through = HashMap<String, Long>()
-            val read = ArrayList<Pair<String, Message>>()
-            // By friend: their Friend.notOpenedReads after this read.
-            val notOpened = HashMap<String, Int>()
-            var kept = 0
-            var dropped = 0
-            // Seen before this read: a Camp signal the server sends again goes to no part twice, a profile's photo is written
-            // once.
-            val seen = now().friends.associate { it.id to it.seen.toSet() }
-            for (friend in stillHere) {
-                // A mailbox with nothing in it is read too: it found none that does not open.
-                val box = posted[friend.inBox]?.sortedBy { it.seq }.orEmpty()
-                // A key that does not read opens nothing: its box is let go as any that does not open, never read again and again.
-                val key = HuddleCrypto.decode(friend.inKey)
-                // A box that does not open (another key, sealed for the other way, changed, a newer KJB's): its seq.
-                val closed = ArrayList<Long>()
-                // A play goes from the server once read, a now when a newer one comes: only a box with anything else is acknowledged.
-                var acks = false
-                // Their newest profile not seen before, with its seq.
-                var profile: Pair<Long, Message.Profile>? = null
-                for (one in box) {
-                    val message = key?.let { HuddleCrypto.decode(one.data)?.let { data -> HuddleCrypto.open(key, data, friend.inBox.encodeToByteArray()) } }?.let(Messages::decode)
-                    // A now as of when the server got it: as old as the server says, whatever either phone's clock says. A play
-                    // no later than that, so one read again (the live link hands it until it is kept) is dated the same.
-                    if (message == null) {
-                        closed += one.seq
-                    } else {
-                        read += friend.id to when (message) {
-                            is Message.Now -> message.copy(at = one.at)
-                            is Message.Play -> message.copy(at = minOf(message.at, one.at))
-                            else -> message
+            // Your photo, in any profile that answers one of theirs.
+            photos.load()
+            one.withLock {
+                val now = clock()
+                // Nothing new and no count of messages that did not open to start over: only plays past their time go.
+                if (posted.isEmpty() && friends.none { it.notOpenedReads > 0 }) {
+                    keep()
+                    return now().plays.none { now - it.at > PLAYS_KEPT_MS } || storage.change { it.received(emptyList(), now) }
+                }
+                // The friends still here once the read is back: what it brings from one removed meanwhile is dropped unread.
+                val stillHere = now().friends.filter { friend -> friends.any { it.id == friend.id } }
+                val upTo = HashMap<String, Long>()
+                // By box: the seq this read got to, the next read's cursor once kept.
+                val through = HashMap<String, Long>()
+                val read = ArrayList<Pair<String, Message>>()
+                // By friend: their Friend.notOpenedReads after this read.
+                val notOpened = HashMap<String, Int>()
+                var kept = 0
+                var dropped = 0
+                // Seen before this read: a Camp signal the server sends again goes to no part twice, a profile's photo is written
+                // once.
+                val seen = now().friends.associate { it.id to it.seen.toSet() }
+                for (friend in stillHere) {
+                    // A mailbox with nothing in it is read too: it found none that does not open. Only past what was kept already:
+                    // an answer older than that never covers a newer now.
+                    val box = posted[friend.inBox]?.filter { it.seq > (readTo[friend.inBox] ?: 0) }?.sortedBy { it.seq }.orEmpty()
+                    // A key that does not read opens nothing: its box is let go as any that does not open, never read again and again.
+                    val key = HuddleCrypto.decode(friend.inKey)
+                    // A box that does not open (another key, sealed for the other way, changed, a newer KJB's): its seq.
+                    val closed = ArrayList<Long>()
+                    // A play goes from the server once read, a now when a newer one comes: only a box with anything else is acknowledged.
+                    var acks = false
+                    // Their newest profile not seen before, with its seq.
+                    var profile: Pair<Long, Message.Profile>? = null
+                    for (one in box) {
+                        val message = key?.let { HuddleCrypto.decode(one.data)?.let { data -> HuddleCrypto.open(key, data, friend.inBox.encodeToByteArray()) } }?.let(Messages::decode)
+                        // A now as of when the server got it: as old as the server says, whatever either phone's clock says. A play
+                        // no later than that, so one read again (the live link hands it until it is kept) is dated the same.
+                        if (message == null) {
+                            closed += one.seq
+                        } else {
+                            read += friend.id to when (message) {
+                                is Message.Now -> message.copy(at = one.at)
+                                is Message.Play -> message.copy(at = minOf(message.at, one.at))
+                                else -> message
+                            }
+                        }
+                        if (message !is Message.Play && message !is Message.Now && message !is Message.CampState && message !is Message.CampReact) acks = true
+                        if (message is Message.Profile && message.id !in seen[friend.id].orEmpty()) profile = one.seq to message
+                        // Their last word: what came after it is never read, so a past friend's history takes nothing new.
+                        if (message is Message.Bye) break
+                    }
+                    // Their photo as their newest profile tells it (4.3, av1): none, or one that does not open as a picture, takes
+                    // theirs away, so their face shows its letter. One this phone could not write is read again with its profile,
+                    // as one that does not open (cf2), until it is let go: then the profile reads without it.
+                    profile?.let { (seq, told) ->
+                        if (!photos.put(friend.id, told.photo?.takeIf { it.picture != null }) && friend.notOpenedReads < NOT_OPENED_RETRIES) {
+                            closed += seq
+                            closed.sort()
+                            read.remove(friend.id to told)
                         }
                     }
-                    if (message !is Message.Play && message !is Message.Now && message !is Message.CampState && message !is Message.CampReact) acks = true
-                    if (message is Message.Profile && message.id !in seen[friend.id].orEmpty()) profile = one.seq to message
-                    // Their last word: what came after it is never read, so a past friend's history takes nothing new.
-                    if (message is Message.Bye) break
+                    val reads = if (closed.isEmpty()) 0 else friend.notOpenedReads + 1
+                    val again = reads in 1..NOT_OPENED_RETRIES
+                    // Let go, it stays past NOT_OPENED_RETRIES until the server takes the acknowledgement, so a lost one goes again.
+                    notOpened[friend.id] = reads
+                    if (again) kept += closed.size else dropped += closed.size
+                    // Read again: acknowledged and read on only up to the first that did not open, so it and what came after it wait.
+                    val last = (if (again) box.lastOrNull { it.seq < closed.first() } else box.lastOrNull())?.seq ?: continue
+                    through[friend.inBox] = last
+                    if (acks) upTo[friend.inBox] = last
                 }
-                // Their photo as their newest profile tells it (4.3, av1): none, or one that does not open as a picture, takes
-                // theirs away, so their face shows its letter. One this phone could not write is read again with its profile,
-                // as one that does not open (cf2), until it is let go: then the profile reads without it.
-                profile?.let { (seq, told) ->
-                    if (!photos.put(friend.id, told.photo?.takeIf { it.picture != null }) && friend.notOpenedReads < NOT_OPENED_RETRIES) {
-                        closed += seq
-                        closed.sort()
-                        read.remove(friend.id to told)
+                if (kept > 0) log("huddle: inbox kept $kept that did not open, to read again (not_opened)")
+                if (dropped > 0) log("huddle: inbox dropped $dropped that did not open (not_opened)")
+                // The cards and plays go to the history first, each once: a huddle.json write that fails after it reads them again.
+                val cards = read.mapNotNull { (friendId, message) -> (message as? Message.Share)?.let { Received(it.id, friendId, minOf(it.at, now), it.card) } }
+                val plays = read.mapNotNull { (friendId, message) -> (message as? Message.Play)?.let { FriendPlay(friendId, minOf(it.at, now), it.song, it.favourite) } }
+                // The cards neither seen nor in the history before this read go to the parts, each once: one the server sends
+                // again long after the newest seen, or one read again after huddle.json could not be written, is there already
+                // (council c2); seen still answers when the history cannot be read.
+                val fresh = cards.filter { it.id !in seen[it.friend].orEmpty() && moved().card(it.id) == null }.mapTo(HashSet()) { it.id }
+                if (!keep(cards, plays)) {
+                    log("huddle: inbox not kept (not_written)")
+                    return false
+                }
+                val byes = read.filter { it.second is Message.Bye }.mapTo(HashSet()) { it.first }
+                // Whether what came asks for an answer (a name taken in your list or free again, a newer level): it goes in this sync.
+                var answers = false
+                // Friends who went as one you had already (twinless): neither a friend nor a past friend.
+                var twins = emptyList<Friend>()
+                // When each friend last played, with this read's nows: as their KJB says (4.3, as told), else when one plays, as
+                // the server got it. Kept in memory ([played]) at once, before any write, so a cancel never leaves memory older
+                // than huddle.json (Grok review 4); written once they stop: a stop, a pause, or a now let go.
+                val lastPlayed = played.updateAndGet { held ->
+                    held + read.mapNotNull { (id, message) ->
+                        (message as? Message.Now)?.let { told -> (told.lastPlayed ?: minOf(told.at, now).takeIf { told.state == NowState.PLAYING })?.let { id to it } }
                     }
                 }
-                val reads = if (closed.isEmpty()) 0 else friend.notOpenedReads + 1
-                val again = reads in 1..NOT_OPENED_RETRIES
-                // Let go, it stays past NOT_OPENED_RETRIES until the server takes the acknowledgement, so a lost one goes again.
-                notOpened[friend.id] = reads
-                if (again) kept += closed.size else dropped += closed.size
-                // Read again: acknowledged and read on only up to the first that did not open, so it and what came after it wait.
-                val last = (if (again) box.lastOrNull { it.seq < closed.first() } else box.lastOrNull())?.seq ?: continue
-                through[friend.inBox] = last
-                if (acks) upTo[friend.inBox] = last
-            }
-            if (kept > 0) log("huddle: inbox kept $kept that did not open, to read again (not_opened)")
-            if (dropped > 0) log("huddle: inbox dropped $dropped that did not open (not_opened)")
-            // The cards and plays go to the history first, each once: a huddle.json write that fails after it reads them again.
-            val cards = read.mapNotNull { (friendId, message) -> (message as? Message.Share)?.let { Received(it.id, friendId, minOf(it.at, now), it.card) } }
-            val plays = read.mapNotNull { (friendId, message) -> (message as? Message.Play)?.let { FriendPlay(friendId, minOf(it.at, now), it.song, it.favourite) } }
-            // The cards neither seen nor in the history before this read go to the parts, each once: one the server sends
-            // again long after the newest seen, or one read again after huddle.json could not be written, is there already
-            // (council c2); seen still answers when the history cannot be read.
-            val fresh = cards.filter { it.id !in seen[it.friend].orEmpty() && moved().card(it.id) == null }.mapTo(HashSet()) { it.id }
-            if (!keep(cards, plays)) {
-                log("huddle: inbox not kept (not_written)")
-                return false
-            }
-            val byes = read.filter { it.second is Message.Bye }.mapTo(HashSet()) { it.first }
-            // Whether what came asks for an answer (a name taken in your list or free again, a newer level): it goes in this sync.
-            var answers = false
-            // Friends who went as one you had already (twinless): neither a friend nor a past friend.
-            var twins = emptyList<Friend>()
-            // When each friend last played, with this read's nows: as their KJB says (4.3, as told), else when one plays, as
-            // the server got it. Kept in memory ([played]) at once, before any write, so a cancel never leaves memory older
-            // than huddle.json (Grok review 4); written once they stop: a stop, a pause, or a now let go.
-            val lastPlayed = played.updateAndGet { held ->
-                held + read.mapNotNull { (id, message) ->
-                    (message as? Message.Now)?.let { told -> (told.lastPlayed ?: minOf(told.at, now).takeIf { told.state == NowState.PLAYING })?.let { id to it } }
+                val newest = live.value + read.mapNotNull { (id, message) -> (message as? Message.Now)?.let { id to it } }
+                val written = storage.change { state ->
+                    state.copy(
+                        friends = state.friends.map { friend ->
+                            val stopped = lastPlayed[friend.id]?.takeIf { newest[friend.id]?.let { playsAt(it, now) } != true }
+                            friend.copy(notOpenedReads = notOpened[friend.id] ?: friend.notOpenedReads, lastPlayed = stopped ?: friend.lastPlayed)
+                        },
+                    )
+                        .received(read, now)
+                        .also { next -> answers = next.outbox.any { out -> state.outbox.none { it.id == out.id } } }
+                        .also { next -> twins = state.friends.filter { friend -> next.friends.none { it.id == friend.id } && next.past.none { it.id == friend.id } } }
                 }
-            }
-            val newest = live.value + read.mapNotNull { (id, message) -> (message as? Message.Now)?.let { id to it } }
-            val written = storage.change { state ->
-                state.copy(
-                    friends = state.friends.map { friend ->
-                        val stopped = lastPlayed[friend.id]?.takeIf { newest[friend.id]?.let { playsAt(it, now) } != true }
-                        friend.copy(notOpenedReads = notOpened[friend.id] ?: friend.notOpenedReads, lastPlayed = stopped ?: friend.lastPlayed)
-                    },
-                )
-                    .received(read, now)
-                    .also { next -> answers = next.outbox.any { out -> state.outbox.none { it.id == out.id } } }
-                    .also { next -> twins = state.friends.filter { friend -> next.friends.none { it.id == friend.id } && next.past.none { it.id == friend.id } } }
-            }
-            if (!written) {
-                log("huddle: inbox not kept (not_written)")
-                // Its cards are in the history: they go to the parts now, as the next read finds them there.
-                read.forEach { (friendId, message) -> if (message is Message.Share && fresh.remove(message.id)) stillHere.firstOrNull { it.id == friendId }?.let { handOn += it to message } }
-                return@withLock false
-            }
-            // A friend's now shows live, in memory only; one who left (a goodbye in this read, or removed meanwhile) goes.
-            // Only a song's first now brings its cover: the next ones keep the one held for the same song.
-            val here = now().friends.mapTo(HashSet()) { it.id }
-            played.update { held -> held.filterKeys { it in here } }
-            // A friend whose now plays began playing when their KJB says (4.3), as told: a clock ahead cut to this phone's
-            // would move them at each now; else now, unless the one held played still (a new song, a heartbeat). The server
-            // keeps only their newest now, so one each. Before [live], so nobody shows playing without it.
-            since.update { held ->
-                val began = read.mapNotNull { (id, message) ->
-                    val told = (message as? Message.Now)?.takeIf { playsAt(it, now) } ?: return@mapNotNull null
-                    told.playingSince?.let { id to it } ?: (id to now).takeIf { live.value[id]?.let { old -> playsAt(old, now) } != true }
+                if (!written) {
+                    log("huddle: inbox not kept (not_written)")
+                    // Its cards are in the history: they go to the parts now, as the next read finds them there.
+                    read.forEach { (friendId, message) -> if (message is Message.Share && fresh.remove(message.id)) stillHere.firstOrNull { it.id == friendId }?.let { handOn += it to message } }
+                    return@withLock false
                 }
-                (held + began).filterKeys { it in here }
+                // A friend's now shows live, in memory only; one who left (a goodbye in this read, or removed meanwhile) goes.
+                // Only a song's first now brings its cover: the next ones keep the one held for the same song.
+                val here = now().friends.mapTo(HashSet()) { it.id }
+                played.update { held -> held.filterKeys { it in here } }
+                // A friend whose now plays began playing when their KJB says (4.3), as told: a clock ahead cut to this phone's
+                // would move them at each now; else now, unless the one held played still (a new song, a heartbeat). The server
+                // keeps only their newest now, so one each. Before [live], so nobody shows playing without it.
+                since.update { held ->
+                    val began = read.mapNotNull { (id, message) ->
+                        val told = (message as? Message.Now)?.takeIf { playsAt(it, now) } ?: return@mapNotNull null
+                        told.playingSince?.let { id to it } ?: (id to now).takeIf { live.value[id]?.let { old -> playsAt(old, now) } != true }
+                    }
+                    (held + began).filterKeys { it in here }
+                }
+                live.update { held ->
+                    (held + read.mapNotNull { (id, message) -> (message as? Message.Now)?.let { id to it.copy(cover = it.cover ?: held[id]?.takeIf { old -> old.song == it.song }?.cover) } })
+                        .filterKeys { it in here }
+                }
+                val friendsAfter = now().friends.associateBy { it.id }
+                // A friend who went takes their photo with them.
+                if (byes.isNotEmpty() || twins.isNotEmpty()) photos.keep(here)
+                for ((friendId, message) in read) {
+                    val friend = friendsAfter[friendId] ?: continue
+                    val once = message is Message.CampSignal && message.id !in seen[friendId].orEmpty() && handOn.none { it.second.id == message.id }
+                    if (message is Message.CampState || message is Message.CampReact || once || (message is Message.Share && fresh.remove(message.id))) handOn += friend to message
+                }
+                val acknowledged = upTo.isEmpty() || (socket?.ack(upTo) ?: server.ack(upTo))
+                if (!acknowledged) log("huddle: inbox not acknowledged (no_answer)")
+                // Read on past what was kept, and acknowledged where it had to be: one whose acknowledgement got no answer is read again.
+                through.filterKeys { acknowledged || it !in upTo }.forEach { (box, seq) -> readTo.merge(box, seq) { old, new -> maxOf(old, new) } }
+                // What was let go is gone: the next one that does not open gets its reads again.
+                if (acknowledged && dropped > 0) storage.change { state -> state.copy(friends = state.friends.map { if (it.notOpenedReads > NOT_OPENED_RETRIES) it.copy(notOpenedReads = 0) else it }) }
+                twins.forEach { twin -> if (!forgetHistory(twin.id)) log("huddle: a second friend's history not let go (not_written)") }
+                if (answers) flushNow()
+                acknowledged
             }
-            live.update { held ->
-                (held + read.mapNotNull { (id, message) -> (message as? Message.Now)?.let { id to it.copy(cover = it.cover ?: held[id]?.takeIf { old -> old.song == it.song }?.cover) } })
-                    .filterKeys { it in here }
-            }
-            val friendsAfter = now().friends.associateBy { it.id }
-            // A friend who went takes their photo with them.
-            if (byes.isNotEmpty() || twins.isNotEmpty()) photos.keep(here)
-            for ((friendId, message) in read) {
-                val friend = friendsAfter[friendId] ?: continue
-                val once = message is Message.CampSignal && message.id !in seen[friendId].orEmpty() && handOn.none { it.second.id == message.id }
-                if (message is Message.CampState || message is Message.CampReact || once || (message is Message.Share && fresh.remove(message.id))) handOn += friend to message
-            }
-            val acknowledged = upTo.isEmpty() || (socket?.ack(upTo) ?: server.ack(upTo))
-            if (!acknowledged) log("huddle: inbox not acknowledged (no_answer)")
-            // Read on past what was kept, and acknowledged where it had to be: one whose acknowledgement got no answer is read again.
-            through.filterKeys { acknowledged || it !in upTo }.forEach { (box, seq) -> readTo.merge(box, seq) { old, new -> maxOf(old, new) } }
-            // What was let go is gone: the next one that does not open gets its reads again.
-            if (acknowledged && dropped > 0) storage.change { state -> state.copy(friends = state.friends.map { if (it.notOpenedReads > NOT_OPENED_RETRIES) it.copy(notOpenedReads = 0) else it }) }
-            twins.forEach { twin -> if (!forgetHistory(twin.id)) log("huddle: a second friend's history not let go (not_written)") }
-            if (answers) flushNow()
-            acknowledged
         }
         for ((friend, message) in handOn) {
             for (part in plugged) {
