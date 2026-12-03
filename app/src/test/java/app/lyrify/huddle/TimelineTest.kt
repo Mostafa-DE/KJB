@@ -398,6 +398,11 @@ class TimelineTest {
             assertEquals(Start(6, 6), next.taps.single().target)
             assertEquals(Start(6, 6), next.rebased(at).named?.start)
         }
+        // Once Fern has played to its end the room walks on as ever: a Next from Fern's end passes Gorse, where the room walked, to Heath (18.25 item 1).
+        val past = ranOut.does(Command.Add(listOf(Entry(0, FERN, "h-f"), Entry(0, GORSE, "h-g"), Entry(0, HEATH, "h-h")), next = false), 10 * SONG_MS)
+        val next = past.tap(CampAction.NEXT, 11 * SONG_MS + 1_000, KIT, c = Start(6, 6), positionMs = SONG_MS)
+        assertEquals(listOf(Outcome.APPLIED), next.outcomes)
+        assertEquals(Start(8, 8), next.taps.single().target)
     }
 
     @Test
@@ -1294,6 +1299,7 @@ class TimelineTest {
         const val LEAD: Long = 300
         val FERN = CardSong("Fern", "Rook Avery", "Low Tide", SONG_MS)
         val GORSE = CardSong("Gorse", "Rook Avery", "Low Tide", SONG_MS)
+        val HEATH = CardSong("Heath", "Rook Avery", "Low Tide", SONG_MS)
         val TEMPLATE = Message.CampState(id = "", at = 0, campId = "camp", seq = 0, serverMs = 0, positionMs = 0, playing = true, song = null, hash = null)
     }
 }

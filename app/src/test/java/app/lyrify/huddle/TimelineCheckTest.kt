@@ -284,10 +284,11 @@ class TimelineCheckTest {
         Doing.PLAY_NOW -> tapped(host, Kind.PLAY_NOW, room.nextId)
         Doing.REMOVE_HELD -> tapped(host, Kind.REMOVE, room.at(now).held!!.start.entryId)
         // From run out with nothing held the room plays on from the song added (section 3): unread, held as any cold start (18.19 item 4); read, walked to from
-        // the song that ended, a walk from run out (18.23 item 4).
-        Doing.PLAY_NEXT, Doing.PLAY_NEXT_READ -> (doing == Doing.PLAY_NEXT_READ).let { read ->
-            changed(Command.Add(listOf(Entry(0, GORSE, if (read) "h-g${room.nextId}" else null)), next = true)) {
-                val added = copy(room = room.added(GORSE.durationMs, read))
+        // the song that ended, a walk from run out (18.23 item 4). The read one is Heath, 2 s, so 4 s pass it to its end and the room walks on (18.25 item 1).
+        Doing.PLAY_NEXT, Doing.PLAY_NEXT_READ -> (if (doing == Doing.PLAY_NEXT_READ) HEATH else GORSE).let { card ->
+            val read = card == HEATH
+            changed(Command.Add(listOf(Entry(0, card, if (read) "h-h${room.nextId}" else null)), next = true)) {
+                val added = copy(room = room.added(card.durationMs, read))
                 when {
                     !room.out || room.held != null -> added
                     read -> added.copy(room = added.room.copy(waiting = Spot(Start(room.nextId, room.starts + 1), 0, now + Camp.COALESCE_MS + LEAD, from = room.on!!.start, fromOut = true), out = false, starts = room.starts + 1))
@@ -818,8 +819,8 @@ class TimelineCheckTest {
             val record = timeline.taps.lastOrNull { it.by == by } ?: broken("P7", "the answer to ${say(by)} is gone")
             if (record.outcome != truth.outcome) broken(promiseOf(truth.outcome), "${say(by)} is ${record.outcome} now, the trace says ${truth.outcome}")
         }
-        val told = Named(tl.named?.start, tl.named?.from, tl.namedMs(now), (tl.pending ?: tl.current)?.start, tl.mode == Timeline.Mode.RAN_OUT, tl.entries.filterNot { it.gone }.map { it.id to (it.hash != null) })
-        val mine = Named(room.named?.start, room.named?.from, room.named?.let { room.ms(it, now) } ?: 0, room.sent?.start, room.out, room.songs.filterNot { it.gone }.map { it.id to it.read })
+        val told = Named(tl.named?.start, tl.named?.from, tl.named?.fromOut == true, tl.namedMs(now), (tl.pending ?: tl.current)?.start, tl.mode == Timeline.Mode.RAN_OUT, tl.entries.filterNot { it.gone }.map { it.id to (it.hash != null) })
+        val mine = Named(room.named?.start, room.named?.from, room.named?.fromOut == true, room.named?.let { room.ms(it, now) } ?: 0, room.sent?.start, room.out, room.songs.filterNot { it.gone }.map { it.id to it.read })
         if (told != mine) broken("18.16", "the timeline names ${say(told)}, the oracle's room ${say(mine)}")
         if (sentRoom?.at(now) == room) {
             phones.forEach { (name, phone) ->
@@ -834,10 +835,10 @@ class TimelineCheckTest {
     }
 
     /** What a room names, as the 18.16 check compares it: the [start] named and the start it was walked [from], its place ([ms]), the start a send names ([sent]), whether it ran [out], and the songs in order, read or not. */
-    private data class Named(val start: Start?, val from: Start?, val ms: Long, val sent: Start?, val out: Boolean, val songs: List<Pair<Long, Boolean>>)
+    private data class Named(val start: Start?, val from: Start?, val fromOut: Boolean, val ms: Long, val sent: Start?, val out: Boolean, val songs: List<Pair<Long, Boolean>>)
 
     private fun World.say(named: Named): String =
-        "${title(named.start?.entryId)}#${named.start?.n} (from ${named.from?.let { "${title(it.entryId)}#${it.n}" }}) at ${named.ms} ms, sending ${title(named.sent?.entryId)}#${named.sent?.n}${if (named.out) ", run out" else ""}, songs ${named.songs.joinToString { (id, read) -> title(id) + if (read) "" else " (unread)" }}"
+        "${title(named.start?.entryId)}#${named.start?.n} (from ${named.from?.let { "${title(it.entryId)}#${it.n}" }}${if (named.fromOut) ", run out" else ""}) at ${named.ms} ms, sending ${title(named.sent?.entryId)}#${named.sent?.n}${if (named.out) ", run out" else ""}, songs ${named.songs.joinToString { (id, read) -> title(id) + if (read) "" else " (unread)" }}"
 
     /** Every message in, every song read, every start passed: P6, every phone in the room on one start. */
     private fun World.settledRoom() {
@@ -1131,7 +1132,7 @@ class TimelineCheckTest {
             Doing.HASH_READY -> "${title(unhashed())} is read"
             Doing.HASH_FAILS, Doing.PLAYING_FAILS -> "${title(failing(event.doing))} cannot be read"
             Doing.PLAY_NEXT -> "${host.cap()} adds Gorse with Play next (unread)"
-            Doing.PLAY_NEXT_READ -> "${host.cap()} adds Gorse with Play next (read)"
+            Doing.PLAY_NEXT_READ -> "${host.cap()} adds Heath (2 s) with Play next (read)"
             Doing.MOVE_NEXT -> "${host.cap()} moves ${title(nextAfterCursor())} to the end"
             Doing.SHUFFLE -> "${host.cap()} shuffles the songs to come (seed $now)"
             Doing.UNSHUFFLE -> "${host.cap()} turns shuffle off"
@@ -1244,8 +1245,8 @@ class TimelineCheckTest {
     )
 
     @Test
-    fun `run out, then songs added already read and taps from the run-out face break no promise (18_23 item 4)`() = exhaustive(
-        Profile("read adds", emptySet(), setOf(ROOK, KIT), setOf(Kind.NEXT, Kind.PREVIOUS), setOf(Doing.SEND, Doing.PLAY_NEXT_READ, Doing.BOUNDARY), playing = SONGS.lastIndex),
+    fun `run out, then songs added already read, played to their end, and taps from the run-out face break no promise (18_23 item 4, 18_25 item 1)`() = exhaustive(
+        Profile("read adds", emptySet(), setOf(ROOK, KIT), setOf(Kind.NEXT, Kind.PREVIOUS), setOf(Doing.SEND, Doing.PLAY_NEXT_READ, Doing.LONG, Doing.BOUNDARY), playing = SONGS.lastIndex),
     )
 
     @Test
@@ -1349,6 +1350,7 @@ class TimelineCheckTest {
         val SONGS = listOf("Alder", "Birch", "Cedar", "Driftwood", "Ember").map { CardSong(it, "Juniper Vale", "Low Tide", 20_000) }
         val FERN = CardSong("Fern", "Rook Avery", "Low Tide", 20_000)
         val GORSE = CardSong("Gorse", "Rook Avery", "Low Tide", 20_000)
+        val HEATH = CardSong("Heath", "Rook Avery", "Low Tide", 2_000)
 
         val TEMPLATE = Message.CampState(id = "", at = 0, campId = "camp", seq = 0, serverMs = 0, positionMs = 0, playing = true, song = null, hash = null)
 
