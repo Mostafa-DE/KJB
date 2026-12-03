@@ -11,6 +11,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowStatFs
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -44,10 +45,22 @@ class InstallReceiverTest {
     @Config(shadows = [InstallerRoom::class])
     fun `room is the installer's own measure, reserve taken off, and a folder Android cannot measure leaves it to Android`() {
         InstallerRoom.allocatable = 100L * 1024 * 1024
+        ShadowStatFs.registerStats(context.cacheDir, 1_000_000, 1_000_000, 1_000_000)
 
         assertEquals(false, noRoomFor(context, context.cacheDir, 99L * 1024 * 1024))
         assertEquals(true, noRoomFor(context, context.cacheDir, 101L * 1024 * 1024))
         assertEquals(false, noRoomFor(context, File(context.cacheDir, "gone/kjb-update"), 101L * 1024 * 1024))
+    }
+
+    @Test
+    @Config(shadows = [InstallerRoom::class])
+    fun `cache Android may clear is no room for the install, the APK waiting in KJB's cache is some of it`() {
+        // Grok's review of c6fix round 2: clearing cache for the session can delete the downloaded APK itself.
+        InstallerRoom.allocatable = 500L * 1024 * 1024
+        ShadowStatFs.registerStats(context.cacheDir, 1_000, 100, 100)
+
+        assertEquals(true, noRoomFor(context, context.cacheDir, 101L * 4096))
+        assertEquals(false, noRoomFor(context, context.cacheDir, 99L * 4096))
     }
 
     private companion object {

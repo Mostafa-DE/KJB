@@ -588,7 +588,7 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
             installer.createSession(params)
         } catch (e: IOException) {
             Log.w(LOG_TAG, "update: no install session (${e.javaClass.simpleName})")
-            return@withContext InstallOutcome.Failed(if (noRoomFor(context, folder, file.length())) PackageInstaller.STATUS_FAILURE_STORAGE else PackageInstaller.STATUS_FAILURE)
+            return@withContext InstallOutcome.Failed(if (noRoomFor(context, folder, file.length()) || fullDisk(e)) PackageInstaller.STATUS_FAILURE_STORAGE else PackageInstaller.STATUS_FAILURE)
         }
         val outcome = InstallReceiver.expect(session, InstallTarget.Kjb)
         try {
