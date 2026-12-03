@@ -628,11 +628,11 @@ class TimelineTest {
     }
 
     @Test
-    fun `a member's scrub of the song sounding while another phone's cold Next is held is NOT_NAMED, then its Next skips once and the held song starts from 0 (18_7, 18_10)`() {
+    fun `a member's scrub of the song sounding while another phone's cold Next is held is NOT_NAMED, then its chained Next is dropped, the room skips once and the held song starts from 0 (18_7, 18_10, 18_16)`() {
         val scrub = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000).tap(CampAction.SEEK, 5_100, WREN, c = Start(1, 1), positionMs = 9_000, o = 0)
         assertEquals(listOf(Outcome.HELD, Outcome.NOT_NAMED), scrub.outcomes)
         val next = scrub.tap(CampAction.NEXT, 5_200, WREN, c = Start(1, 1), o = 0, a = 1)
-        assertEquals(listOf(Outcome.HELD, Outcome.NOT_NAMED, Outcome.DUPLICATE), next.outcomes)
+        assertEquals(listOf(Outcome.HELD, Outcome.NOT_NAMED, Outcome.CHAIN), next.outcomes)
         assertEquals(Place(2, 2, 0, 5_000), next.held)
         assertEquals(Place(2, 2, 0, 6_450), next.does(Command.Hashed(2, "h-2"), 6_000).pending)
     }
@@ -702,6 +702,29 @@ class TimelineTest {
     }
 
     @Test
+    fun `a tap chained on one that did nothing goes on from the start the room names while a walk from that tap's base brought it there, else CHAIN, never back (18_16 item 1, council F1)`() {
+        // A fast double Next in Alder's last moment, both arriving as Birch starts: two skips, as on a phone alone.
+        val walked = camp().rebased(19_100).tap(CampAction.NEXT, 19_100, KIT, c = Start(1, 1), positionMs = 18_800, o = 0)
+        val double = walked.tap(CampAction.NEXT, 19_100, KIT, c = Start(1, 1), positionMs = 18_950, o = 0, a = 1)
+        assertEquals(listOf(Outcome.ALREADY_THERE, Outcome.APPLIED), double.outcomes)
+        assertEquals(Place(3, 3, 0, 19_550), double.pending)
+        // The room walked on since: the chained tap is dropped and the room stays.
+        assertEquals(listOf(Outcome.ALREADY_THERE, Outcome.CHAIN), walked.rebased(39_200).tap(CampAction.NEXT, 39_200, KIT, c = Start(1, 1), positionMs = 18_950, o = 0, a = 1).outcomes)
+        // Held up across two walks: the first is STALE and the chained one never pulls the room back to Birch.
+        val two = camp().rebased(40_000).tap(CampAction.NEXT, 40_000, KIT, c = Start(1, 1), positionMs = 18_800, o = 0).tap(CampAction.NEXT, 40_000, KIT, c = Start(1, 1), positionMs = 18_950, o = 0, a = 1)
+        assertEquals(listOf(Outcome.STALE, Outcome.CHAIN), two.outcomes)
+        assertEquals(Start(3, 3), two.current?.start)
+        assertNull(two.pending)
+        // Chained on a GONE, NOT_NAMED or LAST tap: CHAIN.
+        val gone = camp().remove(1, 5_000).tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0).tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0, a = 1)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.GONE, Outcome.CHAIN), gone.outcomes)
+        val unnamed = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000).tap(CampAction.SEEK, 5_100, WREN, c = Start(1, 1), positionMs = 9_000, o = 0).tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0, a = 1)
+        assertEquals(listOf(Outcome.HELD, Outcome.NOT_NAMED, Outcome.CHAIN), unnamed.outcomes)
+        val last = camp().rebased(81_000).tap(CampAction.NEXT, 81_000, KIT, o = 0).tap(CampAction.PREVIOUS, 81_000, KIT, o = 0, a = 1)
+        assertEquals(listOf(Outcome.LAST, Outcome.CHAIN), last.outcomes)
+    }
+
+    @Test
     fun `a new host answers a member tap the old host applied as a no-op, applies one it never got, drops one chained to a tap it has no record of (CHAIN), and its first send answers no old tap (16_5, 18_3)`() {
         val applied = camp().tap(CampAction.NEXT, 5_000, KIT, c = Start(1, 1), o = 0).sent().wire(6_000)
         val resent = Command.Tap(Tapped(KIT, 1), null, CampAction.NEXT, 0, Start(1, 1), 5_000)
@@ -730,14 +753,14 @@ class TimelineTest {
     }
 
     @Test
-    fun `a NOT_ALLOWED tap is no P1 winner and no base for a chained tap, and a move held before control was turned off still runs (18_11)`() {
+    fun `a NOT_ALLOWED tap is no P1 winner, a tap chained on it is dropped (CHAIN), and a move held before control was turned off still runs (18_11, 18_16)`() {
         val other = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0, allowed = false).tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0)
         assertEquals(listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), other.outcomes)
         assertEquals(Place(2, 2, 0, 5_550), other.pending)
-        // Chained on it after a walk, Wren's Next goes on from what Wren shows (Birch), not from the refused tap's Alder.
+        // Chained on it after a walk, Wren's Next is dropped: it never goes on from the refused tap's Alder, nor guesses Birch (18.16 item 1).
         val chained = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0, allowed = false).rebased(20_000).tap(CampAction.NEXT, 20_000, WREN, c = Start(2, 2), o = 0, a = 1)
-        assertEquals(listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), chained.outcomes)
-        assertEquals(Place(3, 3, 0, 20_450), chained.pending)
+        assertEquals(listOf(Outcome.NOT_ALLOWED, Outcome.CHAIN), chained.outcomes)
+        assertNull(chained.pending)
         val held = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0, allowed = false)
         val read = held.does(Command.Hashed(2, "h-2"), 6_000)
         assertEquals(listOf(Outcome.APPLIED, Outcome.NOT_ALLOWED), read.outcomes)
@@ -760,7 +783,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a member's PAUSE or PLAY CONTROL from an older KJB is NOT_ALLOWED even let in, answered, changes the wire at no time, and is no P1 winner and no chain base (18_14)`() {
+    fun `a member's PAUSE or PLAY CONTROL from an older KJB is NOT_ALLOWED even let in, answered, changes the wire at no time, is no P1 winner, and a tap chained on it is CHAIN (18_14, 18_16)`() {
         for (action in listOf(CampAction.PAUSE, CampAction.PLAY)) {
             val paused = camp().tap(action, 5_000, WREN, c = Start(1, 1), o = 0)
             assertEquals("$action", listOf(Outcome.NOT_ALLOWED), paused.outcomes)
@@ -771,8 +794,8 @@ class TimelineTest {
             assertEquals("$action", listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), other.outcomes)
             assertEquals("$action", Place(2, 2, 0, 5_550), other.pending)
             val chained = paused.rebased(20_000).tap(CampAction.NEXT, 20_000, WREN, c = Start(2, 2), o = 0, a = 1)
-            assertEquals("$action", listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), chained.outcomes)
-            assertEquals("$action", Place(3, 3, 0, 20_450), chained.pending)
+            assertEquals("$action", listOf(Outcome.NOT_ALLOWED, Outcome.CHAIN), chained.outcomes)
+            assertNull("$action", chained.pending)
         }
     }
 

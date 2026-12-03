@@ -303,18 +303,22 @@ data class Timeline(
             is Command.Tap -> {
                 // The host's gate at the fold (18.11): a tap it does not let in changes nothing, and no pause or play is for everyone (18.14).
                 if (!command.allowed || command.action == CampAction.PAUSE || command.action == CampAction.PLAY) return logged(Outcome.NOT_ALLOWED, command.c, command.positionMs)
-                // A tap made before its phone's tap [Command.Tapping.a] was answered goes on from that tap's record (18.2),
-                // or from its own face when that tap was not let in (18.11).
+                // A tap made before its phone's tap [Command.Tapping.a] was answered goes on from that tap's record (18.2): where it,
+                // or the winner it lost to, moved the room; where the room already was, while the room still names that start
+                // (18.16). After any other, or with no record, it is dropped and never pulls the room back.
                 val record = command.a?.let { a -> taps.lastOrNull { it.by == Tapped(command.by.phone, a) } }
-                if (command.a != null && (record == null || record.outcome.dropped)) return logged(Outcome.CHAIN, null, 0)
-                val chained = record?.takeUnless { it.outcome == Outcome.NOT_ALLOWED }
-                val went = chained?.target?.takeIf { chained.outcome == Outcome.HELD || chained.outcome == Outcome.APPLIED || chained.outcome == Outcome.DUPLICATE }
-                val base = if (chained == null) command.c else went ?: chained.base
-                val baseMs = if (chained == null) command.positionMs else if (went != null) chained.targetMs else chained.baseMs
+                val (base, baseMs) = when {
+                    command.a == null -> command.c to command.positionMs
+                    record == null -> return logged(Outcome.CHAIN, null, 0)
+                    record.outcome == Outcome.HELD || record.outcome == Outcome.APPLIED || record.outcome == Outcome.DUPLICATE ->
+                        (record.target ?: record.base) to if (record.target != null) record.targetMs else record.baseMs
+                    record.outcome == Outcome.ALREADY_THERE && record.target == named?.start -> record.target to record.targetMs
+                    else -> return logged(Outcome.CHAIN, null, 0)
+                }
                 fun no(outcome: Outcome) = logged(outcome, base, baseMs)
                 if (base == null) return no(Outcome.GONE)
-                val stale = base != named?.start && base != named?.from
-                if (chained == null && command.o < logFrom && stale) return no(Outcome.STALE)
+                val stale = command.a == null && base != named?.start && base != named?.from
+                if (command.o < logFrom && stale) return no(Outcome.STALE)
                 val entry = live(base.entryId) ?: return no(Outcome.GONE)
                 if (command.action == CampAction.SEEK) {
                     if (mode == Mode.RAN_OUT || base != named?.start) return no(Outcome.NOT_NAMED)
@@ -325,9 +329,10 @@ data class Timeline(
                 // P1: the first move from this start by another phone, one this phone had not seen yet, wins.
                 taps.firstOrNull { it.by.phone != command.by.phone && it.move && it.base == base && (it.outcome == Outcome.HELD || it.outcome == Outcome.APPLIED) && (it.shownAt ?: Long.MAX_VALUE) > command.o }
                     ?.let { return logged(Outcome.DUPLICATE, base, baseMs, it.target, it.targetMs) }
-                if (chained == null && stale) return no(Outcome.STALE)
+                if (stale) return no(Outcome.STALE)
                 val to = solo(entry, command.action, baseMs) ?: return no(Outcome.LAST)
-                if (to.id == named?.entryId && named.from == base) return no(Outcome.ALREADY_THERE)
+                // Where the room already is, walked there from this tap's base (P4): a tap chained on this one goes on from there (18.16).
+                if (to.id == named?.entryId && named.from == base) return logged(Outcome.ALREADY_THERE, base, baseMs, named.start, 0)
                 movedTo(to, 0, serverNow, stamp).logged(to.outcome, base, baseMs, Start(to.id, starts + 1), move = true)
             }
         }
