@@ -153,10 +153,8 @@ class RecentSearches(private val store: RecentSearchesStore, scope: CoroutineSco
             _state.value = searches
             for (change in changes) {
                 val changed = change.apply(searches)
-                if (changed == searches) {
-                    change.stored?.complete(true)
-                    continue
-                }
+                // A restore's writes even when the list is the same: a search whose write failed left the file behind it.
+                if (changed == searches && change.stored == null) continue
                 if (change.stored == null) {
                     searches = changed
                     _state.value = changed

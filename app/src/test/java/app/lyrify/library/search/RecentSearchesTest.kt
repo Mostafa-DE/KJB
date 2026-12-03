@@ -93,6 +93,8 @@ class RecentSearchesTest {
         val failing = RecentSearches(RecentSearchesStore(File(broken, "search-history.json")), backgroundScope, StandardTestDispatcher(testScheduler))
         assertFalse(failing.addAll(listOf("ferry")))
         assertEquals(emptyList<String>(), failing.state.value)
+        // One that changes nothing counts only once written too: a search whose write failed leaves the file behind.
+        assertFalse(failing.addAll(emptyList()))
     }
 
     @Test
