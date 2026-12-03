@@ -52,7 +52,7 @@ class TimelineCheckTest {
     private enum class Kind(val own: Boolean = false) { NEXT, PREVIOUS, SEEK, PICK, REMOVE, PLAY_NOW, SKIP, PAUSE(own = true), PLAY(own = true) }
 
     /** What a host does, or what happens to the room, apart from a member's tap and the network; HOST_ONLY and LET_WREN flip the host's gate (18.11). */
-    private enum class Doing { PLAY_NOW, PLAY_NEXT, MOVE_NEXT, REMOVE_HELD, END_NOW, HASH_READY, HASH_FAILS, HOST_ONLY, LET_WREN, SEND, HAND_OVER, SHORT, LONG, NEAR_END, BOUNDARY }
+    private enum class Doing { PLAY_NOW, PLAY_NEXT, MOVE_NEXT, REMOVE_HELD, END_NOW, SHUFFLE, UNSHUFFLE, HASH_READY, HASH_FAILS, HOST_ONLY, LET_WREN, SEND, HAND_OVER, SHORT, LONG, NEAR_END, BOUNDARY }
 
     private sealed interface Event {
         data class Tap(val phone: String, val kind: Kind) : Event
@@ -60,8 +60,8 @@ class TimelineCheckTest {
         /** A state from [from] reaches [to], or is [lost] on the way. */
         data class Deliver(val from: String, val to: String, val lost: Boolean = false) : Event
 
-        /** [phone]'s next tap reaches its host; [again] its resend comes once more later. */
-        data class Post(val phone: String, val again: Boolean = false) : Event
+        /** [phone]'s next tap reaches its host; [again] its resend comes once more later; [forwarded] one sent to a host that left reaches the new host (16.1, Rebuild). */
+        data class Post(val phone: String, val again: Boolean = false, val forwarded: Boolean = false) : Event
 
         data class Host(val doing: Doing) : Event
     }
@@ -110,9 +110,9 @@ class TimelineCheckTest {
     /**
      * The oracle's own room (18.16 item 6), changed by the events alone and never read from the timeline: its [songs] in
      * play order, the place sounding ([on], pinned at its end once [out]), a start stamped to come ([waiting]), the one held
-     * move ([held]), the last start number given ([starts]) and the next new song's id ([nextId]).
+     * move ([held]), the last start number given ([starts]), the next new song's id ([nextId]) and, shuffled, the order before ([unshuffled]).
      */
-    private data class Room(val songs: List<Song>, val on: Spot?, val waiting: Spot? = null, val held: Spot? = null, val out: Boolean = false, val starts: Long, val nextId: Long) {
+    private data class Room(val songs: List<Song>, val on: Spot?, val waiting: Spot? = null, val held: Spot? = null, val out: Boolean = false, val starts: Long, val nextId: Long, val unshuffled: List<Long>? = null) {
         /** What the room names (17.3): the held move, else the start stamped, else the place sounding. */
         val named: Spot? get() = held ?: waiting ?: on
 
@@ -184,6 +184,23 @@ class TimelineCheckTest {
             val at = cursor + 1 + songs.drop(cursor + 1).takeWhile { it.next }.size
             return copy(songs = songs.take(at) + Song(nextId, ms, read = false, next = true) + songs.drop(at), nextId = nextId + 1, out = false)
         }
+
+        /** The songs after the one named shuffled by [seed] (Kotlin's seeded shuffle, as Queues.toggleShuffle), Play next ones first and in order; run out, none (section 3). */
+        fun shuffled(seed: Long): Room {
+            if (out) return this
+            val cursor = songs.indexOfFirst { it.id == named?.start?.entryId }
+            val (next, rest) = songs.drop(cursor + 1).partition { it.next }
+            return copy(songs = songs.take(cursor + 1) + next + rest.shuffled(Random(seed)), unshuffled = unshuffled ?: songs.map { it.id })
+        }
+
+        /** The order before the shuffle back for the songs still in it; Play next songs added since right after the one named, others at the end; run out, none (section 3). */
+        fun restored(): Room {
+            val order = unshuffled?.takeUnless { out } ?: return this
+            val since = songs.filterNot { it.id in order }
+            val kept = order.mapNotNull { song(it) } + since.filterNot { it.next }
+            val cursor = kept.indexOfFirst { it.id == named?.start?.entryId }
+            return copy(songs = kept.take(cursor + 1) + since.filter { it.next } + kept.drop(cursor + 1), unshuffled = null)
+        }
     }
 
     /**
@@ -240,7 +257,7 @@ class TimelineCheckTest {
             }
         }
         is Event.Deliver -> if (event.lost) copy(down = down + ((event.from to event.to) to down.getValue(event.from to event.to).drop(1))) else delivered(event.from, event.to)
-        is Event.Post -> posted(event.phone, event.again)
+        is Event.Post -> posted(event.phone, event.again, event.forwarded)
         is Event.Host -> did(event.doing).let { it.copy(used = it.used + (event.doing to (it.used[event.doing] ?: 0) + 1)) }
     }.checked(this)
 
@@ -265,6 +282,8 @@ class TimelineCheckTest {
                 copy(room = if (live >= 1) longer.copy(on = on.copy(positionMs = 1, atMs = now)) else if (live < room.song(id)!!.ms - CampFollower.BOUNDARY_MS) longer else room)
             }
         }
+        Doing.SHUFFLE -> changed(Command.Shuffle(now)) { copy(room = room.shuffled(now)) }
+        Doing.UNSHUFFLE -> changed(Command.Unshuffle) { copy(room = room.restored()) }
         Doing.HASH_READY -> unhashed()!!.let { id ->
             changed(Command.Hashed(id, "h-$id")) {
                 // A held move whose song is read begins (section 4).
@@ -328,14 +347,14 @@ class TimelineCheckTest {
         return if (name == host) made.folded(command, by) else made.copy(up = up + (name to up[name].orEmpty() + Post(phone.host, command, by)))
     }
 
-    /** [name]'s first tap on its way reaches its host; one it sent to a host that left is lost. */
-    private fun World.posted(name: String, again: Boolean): World {
+    /** [name]'s first tap on its way reaches its host; one it sent to a host that left is lost, or [forwarded] to the new host. */
+    private fun World.posted(name: String, again: Boolean, forwarded: Boolean): World {
         val queue = up.getValue(name)
         val post = queue.first()
         val rest = if (again && !post.again) listOf(post.copy(again = true)) + queue.drop(1) else queue.drop(1)
         val world = copy(up = up + (name to rest))
         return when {
-            post.to != host -> world
+            post.to != host && !forwarded -> world
             // The host answers an ask to skip with a Skip of its own from the start the member showed (18.11).
             post.command is Command.Skip -> world.tapped(host, Kind.SKIP, null, truths.getValue(post.by).face)
             else -> world.folded(post.command, post.by)
@@ -469,8 +488,9 @@ class TimelineCheckTest {
             earlier?.outcome == null || earlier.epoch != host || earlier.outcome.dropped -> return judgedAs(Outcome.CHAIN, null, 0)
             earlier.outcome == Outcome.HELD || earlier.outcome == Outcome.APPLIED || earlier.outcome == Outcome.DUPLICATE ->
                 if (earlier.target != null) earlier.target to earlier.targetMs else earlier.base to earlier.baseMs
-            // One that did nothing: on from the start the room names, from its beginning, only if a walk or another phone's same move took the room there from that tap's base (18.16).
-            (earlier.outcome == Outcome.ALREADY_THERE || earlier.outcome == Outcome.STALE) && named != null && named.start.entryId == earlier.soloId &&
+            // One that did nothing: on from the start the room names, from its beginning, only if a walk or another phone's same move took the room there from that tap's base (18.16);
+            // never after a SEEK, which no other phone's move makes (17.3, 18.18 item 5).
+            earlier.kind != Kind.SEEK && (earlier.outcome == Outcome.ALREADY_THERE || earlier.outcome == Outcome.STALE) && named != null && named.start.entryId == earlier.soloId &&
                 (named.from == earlier.base || truths.any { (key, other) -> key.phone != by.phone && other.epoch == host && other.move && other.base == earlier.base && other.target == named.start }) -> named.start to 0L
             else -> return judgedAs(Outcome.CHAIN, null, 0)
         }
@@ -703,6 +723,7 @@ class TimelineCheckTest {
             for ((name, queue) in up) if (queue.isNotEmpty()) {
                 events += Event.Post(name)
                 if (profile.resends && !queue.first().again) events += Event.Post(name, again = true)
+                if (queue.first().to != host) events += Event.Post(name, forwarded = true)
             }
         }
         val room = room.at(now)
@@ -712,6 +733,8 @@ class TimelineCheckTest {
                 Doing.REMOVE_HELD -> room.held != null
                 Doing.MOVE_NEXT -> nextAfterCursor() != null
                 Doing.END_NOW -> !room.out && room.on != null && room.waiting == null
+                Doing.SHUFFLE -> !room.out
+                Doing.UNSHUFFLE -> room.unshuffled != null
                 Doing.HASH_READY, Doing.HASH_FAILS -> unhashed() != null
                 Doing.HAND_OVER -> host == ROOK && phones.getValue(WREN).got != null
                 Doing.LET_WREN -> host != WREN
@@ -915,7 +938,7 @@ class TimelineCheckTest {
             val said = "state ${sent.state.seq} (${title(sent.c)}#${sent.cn} at ${sent.state.positionMs} ms${if (sent.state.startMs != null) ", starts at ${sent.state.startMs}" else ""}, k ${sent.k[event.to]})"
             if (event.lost) "$said to ${event.to.cap()} is lost" else "${event.to.cap()} gets $said from ${event.from.cap()}"
         }
-        is Event.Post -> up.getValue(event.phone).first().let { "${it.to.cap()} gets ${event.phone.cap()}'s ${if (it.command is Command.Skip) "ask to skip, and answers Skip" else "tap ${it.by.t}"}${if (event.again) ", and its resend comes again later" else ""}" }
+        is Event.Post -> up.getValue(event.phone).first().let { "${if (event.forwarded) "${host.cap()} gets, sent to ${it.to.cap()} who left," else "${it.to.cap()} gets"} ${event.phone.cap()}'s ${if (it.command is Command.Skip) "ask to skip, and answers Skip" else "tap ${it.by.t}"}${if (event.again) ", and its resend comes again later" else ""}" }
         is Event.Host -> when (event.doing) {
             Doing.SEND -> "${host.cap()} sends state ${seq + 1}"
             Doing.SHORT -> "100 ms pass"
@@ -926,6 +949,8 @@ class TimelineCheckTest {
             Doing.HASH_FAILS -> "${title(unhashed())} cannot be read"
             Doing.PLAY_NEXT -> "${host.cap()} adds Gorse with Play next (unread)"
             Doing.MOVE_NEXT -> "${host.cap()} moves ${title(nextAfterCursor())} to the end"
+            Doing.SHUFFLE -> "${host.cap()} shuffles the songs to come (seed $now)"
+            Doing.UNSHUFFLE -> "${host.cap()} turns shuffle off"
             Doing.REMOVE_HELD -> "${host.cap()} removes ${title(room.at(now).held?.start?.entryId)}, the held target"
             Doing.END_NOW -> "a length report ends ${title(room.at(now).on?.start?.entryId)} now"
             Doing.HAND_OVER -> "${host.cap()} hands the Camp over to Wren"
@@ -1066,7 +1091,7 @@ class TimelineCheckTest {
         val SEARCH_MAX = mapOf(Doing.SEND to 2, Doing.SHORT to 0, Doing.LONG to 2, Doing.NEAR_END to 1, Doing.BOUNDARY to 1, Doing.HASH_FAILS to 1, Doing.HOST_ONLY to 1, Doing.LET_WREN to 1)
 
         val DOINGS_MAX = mapOf(
-            Doing.PLAY_NOW to 1, Doing.PLAY_NEXT to 1, Doing.MOVE_NEXT to 1, Doing.REMOVE_HELD to 1, Doing.END_NOW to 1, Doing.HASH_FAILS to 2,
+            Doing.PLAY_NOW to 1, Doing.PLAY_NEXT to 1, Doing.MOVE_NEXT to 1, Doing.REMOVE_HELD to 1, Doing.END_NOW to 1, Doing.SHUFFLE to 2, Doing.UNSHUFFLE to 1, Doing.HASH_FAILS to 2,
             Doing.HOST_ONLY to 2, Doing.LET_WREN to 2, Doing.HAND_OVER to 1,
         )
 
