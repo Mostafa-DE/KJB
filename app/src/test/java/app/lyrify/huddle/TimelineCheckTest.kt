@@ -406,15 +406,16 @@ class TimelineCheckTest {
             Kind.SKIP -> room.live(truth.face?.start?.entryId)?.let { solo(room.songs, true, it, 0) }?.id to 0L
             Kind.SEEK -> soloSong?.id to truth.x
             Kind.PICK, Kind.PLAY_NOW -> truth.x to 0L
-            Kind.REMOVE -> if (solo?.first == truth.x) room.after(truth.x)?.id to 0L else solo?.first to (solo?.second ?: 0L)
-            Kind.PAUSE, Kind.PLAY -> solo?.first to (solo?.second ?: 0L)
+            Kind.REMOVE, Kind.PAUSE, Kind.PLAY -> null to 0L
         }
 
         fun World.judgedAs(outcome: Outcome, base: Start?, baseMs: Long, target: Start? = null, targetMs: Long = 0, move: Boolean = false): World {
             // The solo player stands where the tap went (moved, already there, or would have, stale), on the winner's target after a duplicate (P1), else nowhere.
-            val stands = when (outcome) {
-                Outcome.DUPLICATE -> target?.entryId to targetMs
-                Outcome.HELD, Outcome.APPLIED, Outcome.ALREADY_THERE, Outcome.STALE -> soloId to soloMs
+            // A remove is no tap from a face: the solo player goes on from the room's answer to it, the start it moved to or the one named at its fold (18.5).
+            val stands = when {
+                outcome == Outcome.DUPLICATE -> target?.entryId to targetMs
+                truth.kind == Kind.REMOVE && (outcome == Outcome.APPLIED || outcome == Outcome.HELD) -> (target ?: base)?.entryId to if (target != null) 0L else baseMs
+                outcome == Outcome.HELD || outcome == Outcome.APPLIED || outcome == Outcome.ALREADY_THERE || outcome == Outcome.STALE -> soloId to soloMs
                 else -> null to 0L
             }
             val judged = truth.copy(outcome = outcome, base = base, baseMs = baseMs, target = target, targetMs = targetMs, move = move, soloId = stands.first, soloMs = stands.second, epoch = host, order = folds)
