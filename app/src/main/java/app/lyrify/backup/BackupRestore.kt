@@ -654,8 +654,8 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
          * backup's book as it was: the one playing playing again, at its song and second, Recent and Saved in their
          * order, the same ids. Else they are added after the phone's own with new ids and uids from its counters: a
          * saved queue is never lost (added unless the phone saves one with the same songs in the same order); one the
-         * phone saves under its name with some of its songs, in its order (an earlier restore's, of the songs found
-         * then), takes its songs instead, unless it is playing; the one playing plays again when the phone plays none,
+         * phone saves under the same name (never none) with some of its songs, in its order (an earlier restore's, of the
+         * songs found then), takes its songs instead, unless it is playing; the one playing plays again when the phone plays none,
          * else it goes first among the recent ones; a recent queue is added while Recent has room for it and its songs
          * ([recentKept]), unless a queue there or one restored has its songs. A pinned saved queue added stays pinned,
          * after the phone's own pins.
@@ -672,7 +672,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
                 val earlier = savedNow.firstOrNull { saved ->
                     // Its songs all in the backup's queue, in their order.
                     val rest = songs(queue).iterator()
-                    saved.name == queue.name && saved.id != now.currentId && saved.id !in grown && songs(saved).all { song -> rest.asSequence().any { it == song } }
+                    saved.name != null && saved.name == queue.name && saved.id != now.currentId && saved.id !in grown && songs(saved).all { song -> rest.asSequence().any { it == song } }
                 }
                 earlier?.let { grown[it.id] = queue }
                 earlier == null

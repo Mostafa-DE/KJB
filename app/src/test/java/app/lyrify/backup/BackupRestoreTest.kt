@@ -308,6 +308,17 @@ class BackupRestoreTest {
     }
 
     @Test
+    fun `a saved queue with no name of its own is never taken for another with no name`() {
+        val now = QueueBook(listOf(Queue("q1", QueueSource(SourceKind.SONGS, "songs", "Songs"), listOf(QueueItem(1, water.ref)), updatedAt = T0)), saved = listOf("q1"), nextId = 2, nextUid = 2)
+        val artist = QueueSource(SourceKind.ARTIST, "artist:Mira Solen", "Mira Solen")
+        val backup = QueueBook(listOf(Queue("q1", artist, listOf(QueueItem(1, water.ref), QueueItem(2, bell.ref)), updatedAt = T0)), saved = listOf("q1"), nextId = 2, nextUid = 3)
+
+        val book = RestorePlan.mergeQueues(now, backup)
+
+        assertEquals(listOf(listOf(water.ref), listOf(water.ref, bell.ref)), book.saved.map { id -> book.queue(id)!!.items.map { it.song } })
+    }
+
+    @Test
     fun `places past the cap are left out and counted, never pushing out the phone's own`() {
         val mine = (1..SongState.MAX_PLACES).associate { n -> "${VOLUME_PHONE}Music/p$n.mp3" to n * 1_000L }
         val stores = MemoryStores(songState = SongState(places = mine))
