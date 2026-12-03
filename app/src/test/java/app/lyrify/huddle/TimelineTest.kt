@@ -814,7 +814,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a new host answers a member tap the old host applied as a no-op, applies one it never got, drops one chained to a tap it has no record of (CHAIN), and its first send answers no old tap (16_5, 18_3)`() {
+    fun `a new host answers a member tap the old host applied as a no-op, applies one it never got as its own move not shown yet, drops one chained to a tap it has no record of (CHAIN), and its first send answers no old tap (16_5, 18_3)`() {
         val applied = camp().tap(CampAction.NEXT, 5_000, KIT, c = Start(1, 1), o = 0).sent().wire(6_000)
         val resent = Command.Tap(Tapped(KIT, 1), null, CampAction.NEXT, 0, Start(1, 1), 5_000)
         // Its base song is not in the new host's timeline: GONE, checked before any staleness (18.16 item 2).
@@ -822,6 +822,8 @@ class TimelineTest {
         val rebuilt = Timeline.rebuilt(WREN, camp().wire(5_500), seq = 100, rev = 1, serverNow = 6_000)
         assertEquals(emptyMap<String, Timeline.Answer>(), rebuilt.wire(6_000).k)
         assertEquals(listOf(Outcome.APPLIED), rebuilt.does(resent, 6_000).outcomes)
+        // The new host's own Next from the same start, made before it sent anything, is that move's duplicate (P1).
+        assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE), rebuilt.does(resent, 6_000).tap(CampAction.NEXT, 6_100, WREN, positionMs = 7_100, c = Start(1, 1), o = 0).outcomes)
         assertEquals(listOf(Outcome.CHAIN), rebuilt.does(Command.Tap(Tapped(KIT, 2), 1, CampAction.NEXT, 0, Start(1, 1), 5_100), 6_000).outcomes)
     }
 

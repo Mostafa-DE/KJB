@@ -438,7 +438,8 @@ class TimelineCheckTest {
                 outcome == Outcome.HELD || outcome == Outcome.APPLIED || outcome == Outcome.ALREADY_THERE || outcome == Outcome.STALE -> soloId to soloMs
                 else -> null to 0L
             }
-            val judged = truth.copy(outcome = outcome, base = base, baseMs = baseMs, target = target, targetMs = targetMs, move = move, soloId = stands.first, soloMs = stands.second, epoch = host, order = folds)
+            // Folded again by a new host (a resend after a hand-over), it is that host's own record, which none of its sends has shown yet.
+            val judged = truth.copy(outcome = outcome, base = base, baseMs = baseMs, target = target, targetMs = targetMs, move = move, shownAt = null, soloId = stands.first, soloMs = stands.second, epoch = host, order = folds)
             return copy(truths = truths + (by to judged), folds = folds + 1)
         }
 
