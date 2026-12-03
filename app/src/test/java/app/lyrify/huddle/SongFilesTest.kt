@@ -1659,6 +1659,45 @@ class SongFilesTest {
         assertTrue("both files end on the server", one !in server.files && two !in server.files)
     }
 
+    @Test
+    fun `a song here in another version is asked about first, Get it fetches theirs, No thanks lets their file go, and one asked for comes at once`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val receiver = Side("receiver", server, listOf(juniper))
+        receiver.phone.library += receiver.song(Random(44).nextBytes(180_000), at = "Music/Rips/Paper Lantern.mp3")
+        val files = receiver.files(backgroundScope)
+
+        val (fileId, card) = sent(server, Random(45).nextBytes(200_000), backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        assertEquals(FileStage.OTHER_COPY, files.incoming.value.getValue(fileId).stage)
+        assertTrue("nothing fetched till asked", receiver.phone.receives.isEmpty())
+        assertEquals(FileStep.FAILED, files.receive(fileId))
+        // Get it: theirs comes as any song file does.
+        files.download(fileId)
+        assertEquals(listOf(fileId to false), receiver.phone.receives)
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        assertEquals(1, receiver.phone.saves.size)
+        assertFalse(files.incoming.value.getValue(fileId).had)
+
+        // No thanks: the server lets their file go, and the card asks no more; with no answer it still asks.
+        val (declined, other) = sent(server, Random(46).nextBytes(190_000), backgroundScope)
+        files.received(juniper, Message.Share("m2", 3_000, other))
+        assertEquals(FileStage.OTHER_COPY, files.incoming.value.getValue(declined).stage)
+        server.acksLeft = 0
+        assertFalse(files.decline(declined))
+        assertEquals(FileStage.OTHER_COPY, files.incoming.value.getValue(declined).stage)
+        server.acksLeft = Int.MAX_VALUE
+        assertTrue(files.decline(declined))
+        assertNull(files.incoming.value[declined])
+        assertTrue("the server lets it go", declined !in server.files)
+        assertEquals(1, receiver.phone.saves.size)
+
+        // Get <name>'s copy asked for theirs: it comes without the question.
+        assertTrue(files.getCopy(juniper.id, lantern))
+        val (wanted, theirs) = sent(server, Random(47).nextBytes(170_000), backgroundScope)
+        files.received(juniper, Message.Share("m3", 4_000, theirs))
+        assertEquals(FileStage.WAITING, files.incoming.value.getValue(wanted).stage)
+    }
+
     // Helpers
 
     /** A song file sent and uploaded by a sender: its id and the card a friend gets. */

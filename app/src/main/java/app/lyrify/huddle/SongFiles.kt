@@ -259,9 +259,10 @@ interface FilePhone {
 
 /**
  * Where a received song file stands: waiting for its job (or Wi-Fi), arriving, saved, not to be had, or [HELD] on the server
- * till the owner's Download, with "Download songs friends send me" off (fx13).
+ * till the owner's Download, with "Download songs friends send me" off (fx13); or [OTHER_COPY], on the server till Get it or
+ * No thanks, as this phone has another version of the song (u6).
  */
-enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM, HELD }
+enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM, HELD, OTHER_COPY }
 
 /**
  * A song file a friend sent ([friendId]; none for a Camp's, which the Camp fetches): the card's [song] and [file], where it
@@ -729,7 +730,7 @@ class SongFiles(
             book.copy(
                 sent = book.sent.filter { now - it.expiresAt < KEEP_MS }.map { if (it.expiresAt <= now) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList(), sealed = emptyMap()) else it },
                 // A Camp's temporary copies are over with the run they came in (fx14, a crash too).
-                incoming = book.incoming.filter { now - it.at < KEEP_MS && !it.temporary }.map { if ((it.stage in UNDER_WAY || it.stage == FileStage.HELD) && it.file.expiresAt <= now) it.copy(stage = FileStage.EXPIRED) else it },
+                incoming = book.incoming.filter { now - it.at < KEEP_MS && !it.temporary }.map { if ((it.stage in UNDER_WAY || it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY) && it.file.expiresAt <= now) it.copy(stage = FileStage.EXPIRED) else it },
                 wants = book.wants.filter { now - it.at < KEEP_MS },
             )
         } ?: return
@@ -972,8 +973,8 @@ class SongFiles(
                     else -> FileStage.WAITING
                 }
                 val song = message.card.songs.single()
-                // The same audio on this phone already (u6), looked for before anything is fetched.
-                val had = if (stage == FileStage.WAITING) alreadyHere(song, file) else null
+                // The same audio on this phone already, or another version of the song (u6), looked for before anything is fetched.
+                val copy = if (stage == FileStage.WAITING) alreadyHere(song, file) else null
                 var added = false
                 var next = stage
                 change { book ->
@@ -982,18 +983,21 @@ class SongFiles(
                     // the same file again for a newer ask: that ask is answered too, and a copy that failed, found no room or
                     // was left on the server is fetched again.
                     if (before != null && book.wants.none { it.friendId == friend.id && it.song == song && it.at > before.at }) return@change book
-                    added = before == null || before.stage == FileStage.FAILED || before.stage == FileStage.NO_ROOM || before.stage == FileStage.HELD
+                    added = before == null || before.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.HELD, FileStage.OTHER_COPY)
+                    val wanted = book.wants.any { it.friendId == friend.id && it.song == song }
                     val wants = book.wants.filterNot { it.friendId == friend.id && it.song == song }
                     if (!added) return@change book.copy(wants = wants)
                     next = when {
                         stage != FileStage.WAITING -> stage
                         // Nothing to fetch or save: its job only acknowledges it, so the server lets it go (u6).
-                        had != null -> FileStage.SAVED
+                        copy?.path != null -> FileStage.SAVED
+                        // Asked first, unless their copy was asked for (Get <name>'s copy, u6).
+                        copy != null && !wanted -> FileStage.OTHER_COPY
                         // Download songs friends send me off: left on the server till Download, unless it was asked for (fx13).
-                        !auto && book.wants.none { it.friendId == friend.id && it.song == song } -> FileStage.HELD
+                        !auto && !wanted -> FileStage.HELD
                         else -> FileStage.WAITING
                     }
-                    book.copy(incoming = book.incoming.filterNot { it.fileId == file.fileId } + IncomingFile(file.fileId, friend.id, song, file, next, saved = had, at = clock(), lyrics = message.lyrics.takeIf { had == null }, had = had != null), wants = wants)
+                    book.copy(incoming = book.incoming.filterNot { it.fileId == file.fileId } + IncomingFile(file.fileId, friend.id, song, file, next, saved = copy?.path, at = clock(), lyrics = message.lyrics.takeIf { copy?.path == null }, had = copy?.path != null), wants = wants)
                 } ?: return // Not kept: nothing to fetch (Grok review).
                 if (added && (next == FileStage.WAITING || next == FileStage.SAVED)) phone.receiveLater(file.fileId, phone.wifiOnly())
             }
@@ -1043,20 +1047,22 @@ class SongFiles(
         withContext(Dispatchers.Default) { (CardMatcher(songs).match(song) as? Match.Found)?.song }
 
     /**
-     * This phone's copy of a friend's song file [file], the song [song] (u6): the path of the one with its audio hash, of the
-     * few that may be it only: a song file received before with that hash, then the library's songs of its title and artist
-     * within 2 s and its [CardMatcher] match. Null for none, or with a library that cannot be read and none received.
+     * This phone's copy of a friend's song file [file], the song [song] (u6), of the few songs that may be it only: a song
+     * file received before with its audio hash, then the library's songs of its title and artist within 2 s (another
+     * version of it, when none has that hash) and its [CardMatcher] match. Null for none, or with a library that cannot be
+     * read and none received.
      */
-    private suspend fun alreadyHere(song: CardSong, file: SongFile): String? {
+    private suspend fun alreadyHere(song: CardSong, file: SongFile): Copy? {
         val received = book().incoming.filter { it.fileId != file.fileId && it.file.hash == file.hash && it.stage == FileStage.SAVED && !it.temporary }.mapNotNull { it.saved }
         val songs = phone.songs().orEmpty()
         val title = TrackNames.normalize(song.title)
-        val maybe = withContext(Dispatchers.Default) {
+        val (versions, loose) = withContext(Dispatchers.Default) {
             val match = CardMatcher(songs).match(song)
             songs.filter { title.isNotEmpty() && abs(it.durationMs - song.durationMs) <= SongMatcher.LENGTH_TOLERANCE_MS && TrackNames.normalize(it.title) == title && TrackNames.normalize(it.artist.orEmpty()) == TrackNames.normalize(song.artist.orEmpty()) } +
-                listOfNotNull((match as? Match.Found)?.song ?: (match as? Match.Maybe)?.song)
+                listOfNotNull((match as? Match.Found)?.song) to (match as? Match.Maybe)?.song
         }
-        return phone.sameAudio(received + maybe.map { it.path }, file.hash)
+        phone.sameAudio(received + (versions + listOfNotNull(loose)).map { it.path }, file.hash)?.let { return Copy(it) }
+        return Copy(null).takeIf { versions.isNotEmpty() }
     }
 
     /**
@@ -1081,7 +1087,7 @@ class SongFiles(
                 return FileStep.DONE
             }
             // Not to be had, or left on the server till Download ([download]).
-            FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM, FileStage.HELD -> return FileStep.FAILED
+            FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM, FileStage.HELD, FileStage.OTHER_COPY -> return FileStep.FAILED
             FileStage.WAITING, FileStage.RECEIVING -> Unit
         }
         if (entry.file.host !in hosts) return stage(fileId, FileStage.FAILED).let { FileStep.FAILED }
@@ -1133,7 +1139,7 @@ class SongFiles(
         val (acked, own) = landing.withLock {
             // Gone from the book meanwhile: a temporary copy whose Camp ended ([ended]).
             val now = book().incoming.firstOrNull { it.fileId == entry.fileId } ?: return FileStep.FAILED.also { arrivals.remove(entry.fileId)?.delete() }
-            val had = if (now.temporary) null else alreadyHere(now.song, now.file)
+            val had = if (now.temporary) null else alreadyHere(now.song, now.file)?.path
             val saved = if (now.temporary) {
                 withContext(Dispatchers.IO) {
                     try {
@@ -1172,6 +1178,9 @@ class SongFiles(
     }
 
     private enum class Pulled { DONE, RETRY, GONE, BROKEN }
+
+    /** This phone's copy of a friend's song (u6): the same audio at [path], or (null) another version of the song. */
+    private class Copy(val path: String?)
 
     /**
      * Fetches [file]'s records [arrival] lacks, the ones the player waits for first: by Range, a run of a part's records in
@@ -1306,9 +1315,12 @@ class SongFiles(
         return answer == SendAnswer.SENT
     }
 
-    /** Download, for a song's file left on the server ([FileStage.HELD], fx13): fetched now, on Wi-Fi only as set. */
+    /**
+     * Download, for a song's file left on the server ([FileStage.HELD], fx13), and Get it, for one asked about as this phone
+     * has another version of the song ([FileStage.OTHER_COPY], u6): fetched now, on Wi-Fi only as set.
+     */
     suspend fun download(fileId: String) {
-        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && it.stage == FileStage.HELD) it.copy(stage = FileStage.WAITING) else it }) }
+        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && (it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY)) it.copy(stage = FileStage.WAITING) else it }) }
         // Off the main thread, which Download calls this on: WorkManager's look-up waits for its database (fx17).
         if (book().incoming.any { it.fileId == fileId && it.stage == FileStage.WAITING }) withContext(Dispatchers.IO) { phone.receiveLater(fileId, phone.wifiOnly()) }
     }
@@ -1334,6 +1346,17 @@ class SongFiles(
         }
         change { book -> book.copy(asks = book.asks - ask) }
         return true
+    }
+
+    /**
+     * No thanks, for a song's file asked about as this phone has another version of the song ([FileStage.OTHER_COPY], u6):
+     * the server lets it go, and its card asks no more. False, still asked, when the server could not be reached.
+     */
+    suspend fun decline(fileId: String): Boolean {
+        val entry = book().incoming.firstOrNull { it.fileId == fileId && it.stage == FileStage.OTHER_COPY } ?: return true
+        val token = entry.file.token?.takeIf { entry.file.expiresAt > clock() }
+        if (token != null && !server.ackFile(fileId, token)) return false
+        return change { book -> book.copy(incoming = book.incoming.filterNot { it.fileId == fileId }) } != null
     }
 
     /** Settings' Wi-Fi only switched to [on]: the downloads still to come wait for it, or not, from now on. */

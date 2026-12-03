@@ -706,7 +706,7 @@ class HuddleScreenTest {
     fun `a song's own file on its way or saved says so on its card's chip, one that cannot come says why, and only a card alone is Not in your library`() {
         val mine = song("Music/Kit Calloway/Paper Lantern.mp3", title = "Paper Lantern", artist = "Kit Calloway")
         // The owner's r5: a friend's card said Not in your library while its file came (fx8).
-        for (stage in listOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED, FileStage.HELD)) assertEquals(stage.name, Have.COMING, haveOf(Match.Missing, null, stage))
+        for (stage in listOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED, FileStage.HELD, FileStage.OTHER_COPY)) assertEquals(stage.name, Have.COMING, haveOf(Match.Missing, null, stage))
         for (stage in listOf(FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM)) assertEquals(stage.name, Have.LOST, haveOf(Match.Missing, null, stage))
         // Before the library is matched, its file still says.
         assertEquals(Have.COMING, haveOf(null, null, FileStage.RECEIVING))

@@ -345,11 +345,23 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
         val copy = friend?.takeIf { answerable }?.let { copyState(it, song, wants, incoming.values) }
         // Their file, asked for or come with the card (spec 3.3): on its way, saved, or not to be had.
         val arriving = (if (copy != null) (copy as? CopyState.File)?.file else card.file?.let { incoming[it.fileId] })?.takeIf { match !is Match.Found }
+        // The card's file, with another version of the song here (u6): theirs only on Get it.
+        val other = card.file?.let { incoming[it.fileId] }?.takeIf { it.stage == FileStage.OTHER_COPY }
         LyrifySheet(
             onDismiss = onDismiss,
             spacing = 10.dp,
             footer = {
                 when {
+                    // Asked for, it is done even if the sheet closes meanwhile, as Download is.
+                    other != null -> {
+                        LyrifyButton(stringResource(R.string.huddle_get_it), onClick = { scope.launch { withContext(NonCancellable) { files.download(other.fileId) } } }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_download)
+                        LyrifyButton(
+                            stringResource(R.string.huddle_file_no_thanks),
+                            onClick = { scope.launch { withContext(NonCancellable) { if (!files.decline(other.fileId)) toasts.say(resources, R.string.huddle_no_answer) } } },
+                            modifier = Modifier.fillMaxWidth(),
+                            kind = ButtonKind.SECONDARY,
+                        )
+                    }
                     offer is PeekOffer.Play -> {
                         LyrifyButton(stringResource(R.string.huddle_play), onClick = { play(listOf(offer.song)) }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_play_arrow_fill)
                         if (answerable) LyrifyButton(stringResource(R.string.huddle_send_back), onClick = sendBack, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_send)
@@ -405,6 +417,8 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                 HaveChip(if (match is Match.Maybe && said[0] == false) Match.Missing else match, Modifier.align(Alignment.CenterHorizontally), file = arriving?.let { it.stage to copyWords(CopyState.File(it), from, wifiOnly) })
             }
             when {
+                // The question, where the chip says the song is here (a chip of its file says it itself).
+                other != null && (match is Match.Found || match is Match.Maybe) -> Text(stringResource(R.string.huddle_file_other_copy), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 offer is PeekOffer.Ask -> Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -523,7 +537,9 @@ internal fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String
     is CopyState.File -> when (copy.file.stage) {
         FileStage.WAITING -> stringResource(if (wifiOnly) R.string.huddle_file_wifi else R.string.huddle_file_waiting)
         FileStage.RECEIVING -> stringResource(R.string.huddle_file_getting, copy.file.got * 100 / FileSeal.records(copy.file.file.size).coerceAtLeast(1))
-        FileStage.SAVED -> stringResource(R.string.huddle_file_saved)
+        // The same audio here already (u6): nothing was saved.
+        FileStage.SAVED -> stringResource(if (copy.file.had) R.string.huddle_file_had else R.string.huddle_file_saved)
+        FileStage.OTHER_COPY -> stringResource(R.string.huddle_file_other_copy)
         FileStage.EXPIRED -> stringResource(R.string.huddle_file_expired)
         FileStage.FAILED -> stringResource(R.string.huddle_file_failed)
         FileStage.NO_ROOM -> stringResource(R.string.huddle_file_no_room)
@@ -754,8 +770,10 @@ internal fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, 
             when (file.stage) {
                 FileStage.WAITING -> stringResource(if (wifiOnly) R.string.huddle_file_wifi else R.string.huddle_get_getting) to null
                 FileStage.RECEIVING -> stringResource(R.string.huddle_get_percent, file.got * 100 / FileSeal.records(file.file.size).coerceAtLeast(1)) to null
-                FileStage.SAVED -> stringResource(R.string.huddle_file_saved) to null
+                FileStage.SAVED -> stringResource(if (file.had) R.string.huddle_file_had else R.string.huddle_file_saved) to null
                 FileStage.HELD -> stringResource(R.string.huddle_download) to { scope.launch { withContext(NonCancellable) { files.download(file.fileId) } } }
+                // Another version here (u6): theirs too, as Download fetches one left on the server.
+                FileStage.OTHER_COPY -> stringResource(R.string.huddle_get_it) to { scope.launch { withContext(NonCancellable) { files.download(file.fileId) } } }
                 FileStage.FAILED -> stringResource(R.string.huddle_get_failed) to get
                 FileStage.NO_ROOM -> stringResource(R.string.huddle_get_no_room) to get
                 // Expired before it came (item 110): Ask <name> to send it again, which wakes their phone.

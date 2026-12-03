@@ -312,6 +312,11 @@
     <!-- "Getting the song file: 42%". -->
     <string name="huddle_file_getting">Getting the song file: %1$d%%</string>
     <string name="huddle_file_saved">Saved, adding to your library</string>
+    <!-- A friend's song file whose audio is on this phone already (u6): nothing was downloaded or saved. -->
+    <string name="huddle_file_had">Already in your library</string>
+    <!-- A friend's song file whose song this phone has in another version (u6): Get it downloads theirs, No thanks lets it go. -->
+    <string name="huddle_file_other_copy">You have a copy of this song. Get theirs too?</string>
+    <string name="huddle_file_no_thanks">No thanks</string>
     <string name="huddle_file_expired">This song expired</string>
     <string name="huddle_file_ask_again">Ask %1$s to send it again</string>
     <string name="huddle_file_asked">Asked %1$s to send it again</string>
