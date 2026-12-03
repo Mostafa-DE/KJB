@@ -85,6 +85,14 @@ class TimelineTest {
     }
 
     @Test
+    fun `a send's cards say who added each song and whether it is their favourite, next and once it plays (18_26 item 1)`() {
+        val added = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f", by = KIT, favourite = true)), next = true), 5_000)
+        assertEquals(CampSong(FERN, "h-f", KIT, favourite = true), added.wire(5_000).state.next.first())
+        val playing = added.wire(SONG_MS + 500).state
+        assertEquals(Triple(FERN, KIT, true), Triple(playing.song, playing.by, playing.favourite))
+    }
+
+    @Test
     fun `one send lists every read song to come, so a phone that takes no other walks it across four songs to Ember (18_23 item 7, council r7 Grok P2)`() {
         assertEquals(Triple("h-5", 2_000L, 79_000L), read(camp().wire(1_000).state, 81_000))
     }
