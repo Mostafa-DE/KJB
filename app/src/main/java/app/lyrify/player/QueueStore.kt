@@ -20,6 +20,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -211,7 +212,12 @@ object QueuesJson {
         val items = all.mapNotNull(::item).distinctBy { it.uid }.distinctBy { it.song.path }
         if (items.size < all.size) onDropped(all.size - items.size)
         if (items.isEmpty()) return null
-        val index = stored.int(INDEX_KEY)?.takeIf { it >= 0 }
+        val storedIndex = stored.int(INDEX_KEY)?.takeIf { it >= 0 }
+        // The song the stored index names, where it is now that songs stored twice (older KJBs) or unreadable are left out:
+        // by its uid first, as a dropped entry's path may be an earlier song's.
+        val index = storedIndex?.let { all.getOrNull(it) }?.let(::item)
+            ?.let { at -> items.indexOfFirst { it.uid == at.uid }.takeIf { it >= 0 } ?: items.indexOfFirst { it.song.path == at.song.path } }
+            ?.takeIf { it >= 0 } ?: storedIndex
         val inRange = index != null && index < items.size
         val uids = items.map { it.uid }.toSet()
         return Queue(
@@ -434,7 +440,11 @@ class PlaceFile(private val file: File, private val log: (String) -> Unit = {}) 
         val aside = File(file.path + TMP)
         return try {
             file.parentFile?.mkdirs()
-            aside.writeText(PlaybackJson.encode(place))
+            // On storage before the move: a power cut after it must not leave an empty file, which loses Repeat.
+            FileOutputStream(aside).use { out ->
+                out.write(PlaybackJson.encode(place).encodeToByteArray())
+                out.fd.sync()
+            }
             Files.move(aside.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             true
         } catch (e: IOException) {

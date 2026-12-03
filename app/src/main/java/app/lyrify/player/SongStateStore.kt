@@ -8,7 +8,6 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import app.lyrify.data.writeWithRetries
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
@@ -184,19 +183,13 @@ interface SongStateStorage {
     suspend fun save(state: SongState)
 }
 
-/** [SongStateStorage] on its DataStore, written on change. A file that cannot be read loads as nothing kept. */
+/** [SongStateStorage] on its DataStore, written on change. A file that cannot be read throws: [PlayerExtras] then writes nothing over it. */
 class SongStateFiles internal constructor(
     private val store: DataStore<SongState>,
     private val io: CoroutineDispatcher,
     private val log: (String) -> Unit,
 ) : SongStateStorage {
-    override suspend fun load(): SongState = withContext(io) {
-        store.data.catch { e ->
-            if (e !is IOException) throw e
-            log("song state unreadable: ${e.javaClass.simpleName}")
-            emit(SongState())
-        }.first()
-    }
+    override suspend fun load(): SongState = withContext(io) { store.data.first() }
 
     override suspend fun save(state: SongState) {
         writeWithRetries(onFailure = { log("song state not written: ${it.javaClass.simpleName}") }) { store.updateData { state } }

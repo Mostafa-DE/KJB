@@ -1,5 +1,6 @@
 package app.lyrify.player
 
+import androidx.datastore.core.DataStore
 import app.lyrify.library.SongRef
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -9,9 +10,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
@@ -26,6 +30,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import kotlin.random.Random
 
 /** `queues.json` and `playback.json`: every field stored reads back, and any old or broken file reads as much as it can. Made-up names only. */
@@ -208,6 +213,21 @@ class QueueStoreTest {
         assertTrue(book.nextId > 4)
         assertTrue(book.nextUid > 9)
         assertTrue(dropped >= 6)
+    }
+
+    @Test
+    fun `a song an older KJB stored twice is read once, and the queue resumes at the song its index named`() {
+        fun item(uid: Int, name: String) = """{"uid":$uid,"path":"/storage/emulated/0/Music/$name.mp3"}"""
+        val text = """{"schemaVersion":1,"current":"q1","queues":[{"id":"q1","source":{"kind":"ALBUM","key":"album:lantern","name":"Paper Lantern"},""" +
+            """"index":3,"positionMs":61000,"items":[${item(1, "a")},${item(2, "a")},{"uid":7},${item(3, "b")},${item(4, "c")}]}]}"""
+        val queue = QueuesJson.decode(text)!!.current!!
+        assertEquals(listOf(1L, 3L, 4L), queue.items.map { it.uid })
+        assertEquals(3L, queue.current!!.uid)
+        assertEquals(61_000L, queue.positionMs)
+        // A dropped entry names its song by uid first: its path may be an earlier song's.
+        val twice = """{"schemaVersion":1,"current":"q1","queues":[{"id":"q1","source":{"kind":"ALBUM","key":"album:lantern","name":"Paper Lantern"},""" +
+            """"index":2,"items":[${item(10, "b")},${item(20, "a")},${item(20, "b")}]}]}"""
+        assertEquals(20L, QueuesJson.decode(twice)!!.current!!.current!!.uid)
     }
 
     @Test
@@ -492,6 +512,23 @@ class QueueStoreTest {
         assertEquals(0L, core.book.value.current!!.positionMs)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `Repeat set writes the player's own place, not the queue's last save`() = runTest {
+        val files = Files()
+        val core = PlayerCore(files, backgroundScope, wall = { currentTime })
+        runCurrent()
+        core.switch { it.play(album, 0, albumSource, currentTime) }
+        runCurrent()
+        val third = core.book.value.current!!.items[2].uid
+        core.follow { PlayerAt(third, 31_000) }
+        advanceTimeBy(4_000)
+        core.setRepeat(Repeat.ALL)
+        runCurrent()
+
+        assertEquals(PlaybackPlace(core.book.value.currentId, third, 31_000, Repeat.ALL, at = 4_000), files.place)
+    }
+
     // A cold start: the player screen opens before the queues are read
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -550,5 +587,41 @@ class QueueStoreTest {
         core.switch { it.play(album, 0, albumSource, currentTime) }
         runCurrent()
         assertEquals(0, saved)
+    }
+
+    /** `queues.json` on disk whose first read fails, as a busy or failing disk does; the writes after it reach the file. */
+    private class FailingRead(private val disk: DataStore<QueueBook>) : DataStore<QueueBook> by disk {
+        var writes = 0
+        override val data: Flow<QueueBook> = flow { throw IOException("read failed") }
+
+        override suspend fun updateData(transform: suspend (t: QueueBook) -> QueueBook): QueueBook {
+            writes++
+            return disk.updateData(transform)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `queues json that fails to read is never written over, whatever plays, Repeat or a pause`() = runTest {
+        val file = File(folder.root, "queues.json")
+        val stored = book()
+        val disk = FailingRead(queuesStore(file, folder.root, scope, clock = { 7 }) {}.also { it.updateData { stored } })
+        val before = file.readText()
+        val places = File(folder.root, "playback.json")
+        val core = PlayerCore(QueueFiles(disk, PlaceFile(places), StandardTestDispatcher(testScheduler)) { logs += it }, backgroundScope, wall = { currentTime }, log = { logs += it })
+        runCurrent()
+
+        core.switch { it.play(album, 0, albumSource, currentTime) }
+        runCurrent()
+        core.setRepeat(Repeat.ALL)
+        core.savePlace(core.book.value.current!!.items[0].uid, 4_000)
+        core.flush()
+        advanceTimeBy(20_000)
+        runCurrent()
+
+        assertEquals(0, disk.writes)
+        assertEquals(before, file.readText())
+        assertFalse(places.exists())
+        assertEquals(listOf("queues not read: IOException"), logs)
     }
 }

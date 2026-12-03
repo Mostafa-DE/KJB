@@ -329,7 +329,8 @@ class LyrifyPlayer(
 
     /** A controller's remove (Auto's queue view, say): those songs leave the queue playing. */
     override fun handleRemoveMediaItems(fromIndex: Int, toIndex: Int): ListenableFuture<*> {
-        val uids = engine.loaded.subList(fromIndex.coerceAtLeast(0), toIndex.coerceAtMost(engine.loaded.size)).toSet()
+        // Media3 checks the indices against the session's last state, which can be ahead of the engine: none may throw here.
+        val uids = engine.loaded.filterIndexedTo(HashSet()) { index, _ -> index in fromIndex until toIndex }
         core.change { book -> book.currentId?.let { book.removeUids(it, uids) } ?: book }
         return Futures.immediateVoidFuture()
     }

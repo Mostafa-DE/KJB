@@ -19,6 +19,7 @@ import app.lyrify.logFailures
 import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.RememberPlace
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -350,9 +351,10 @@ sealed interface ExtrasSaid {
 /**
  * The extras of the whole app, one per process ([of]): the [state] kept in `song-state.json` (speeds, places,
  * bookmarks, the part repeating), the [sleep] timer, and what the service [said]. The player's sheets change them; the
- * service's drivers apply them to the player. Read from storage once ([ready]); every change is stored. Main thread.
+ * service's drivers apply them to the player. Read from storage once ([ready]); every change is stored, none after a
+ * read that failed. Main thread.
  */
-class PlayerExtras(private val storage: SongStateStorage, private val scope: CoroutineScope) {
+class PlayerExtras(private val storage: SongStateStorage, private val scope: CoroutineScope, private val log: (String) -> Unit = {}) {
     private val _state = MutableStateFlow(SongState())
     val state: StateFlow<SongState> = _state.asStateFlow()
 
@@ -376,9 +378,18 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
 
     init {
         scope.launch {
-            _state.value = storage.load()
+            val read = try {
+                storage.load()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Read as nothing kept, so the player still plays; the file is left as it is, nothing written over it.
+                log("song state not read: ${e.javaClass.simpleName}")
+                null
+            }
+            read?.let { _state.value = it }
             // Listening before the changes that waited for the read come in.
-            launch(start = CoroutineStart.UNDISPATCHED) { _state.drop(1).collect { storage.save(it) } }
+            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { _state.drop(1).collect { storage.save(it) } }
             _ready.value = true
         }
     }
@@ -417,7 +428,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
             val store = songStateStore(app.dataStoreFile("song-state.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
-            PlayerExtras(SongStateFiles(store, Dispatchers.IO, log), scope).also { created ->
+            PlayerExtras(SongStateFiles(store, Dispatchers.IO, log), scope, log).also { created ->
                 // Each library read: a moved song's state follows it, and songs gone leave (never on an empty read).
                 scope.launch {
                     created.ready.first { it }
