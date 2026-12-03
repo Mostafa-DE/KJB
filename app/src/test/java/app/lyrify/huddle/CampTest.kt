@@ -5428,6 +5428,89 @@ class CampTest {
         assertEquals(listOf(null, null), state.copy(c = null, cn = null, next = state.next.map { it.copy(id = null) }).rebased(lantern.durationMs + 1_000).let { listOf(it.c, it.cn) })
     }
 
+    /** Kit's CONTROLs and PICKs to Wren, in the order they got there. */
+    private fun Net.taps(): List<Message.CampSignal> = sent.filter { it.from == "kit" && it.to == "wren" }.mapNotNull { (it.message as? Message.CampSignal)?.takeIf { signal -> signal.type == CampSignalType.CONTROL || signal.type == CampSignalType.PICK } }
+
+    @Test
+    fun `a member's Next carries its tap, the tap before it still unanswered, the face it showed and the state it saw (tl2a)`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        net["wren"].link.online = false
+        val state = net.timelined(1)
+        kit.camp.received(friendOf("wren"), state)
+        val at = campPlace(state, kit.camp.serverNow()!!)!!.positionMs
+        kit.camp.control(CampAction.NEXT)
+        runCurrent()
+        val first = net.taps().single()
+        assertTrue(first.t!! >= 1)
+        assertNull("none unanswered before it", first.a)
+        assertEquals("the song it showed, in the start the state named", Timeline.Start(1, 1), first.face)
+        assertEquals("the state it saw", state.seq, first.seq)
+        assertEquals("where its face was", at, first.positionMs)
+        // Its second, on the guess (the bell, entry 2): chained on the first, at the guess's place.
+        advanceTimeBy(400)
+        kit.camp.control(CampAction.NEXT)
+        runCurrent()
+        val second = net.taps().last()
+        assertTrue(second.t!! > first.t!!)
+        assertEquals(first.t, second.a)
+        assertEquals(2L, second.face!!.entryId)
+        assertEquals(400L, second.positionMs)
+        assertEquals("the state it saw, never its guess's", state.seq, second.seq)
+        // Answered, the tap before it is none again; the counter never starts over, a step out and back in too.
+        kit.camp.received(friendOf("wren"), net.timelined(2, Timeline.Answer(second.t!!, Timeline.Outcome.APPLIED)))
+        kit.camp.stepOut(StepOut.PAUSED)
+        kit.camp.rejoin()
+        runCurrent()
+        kit.camp.control(CampAction.SEEK, 30_000)
+        runCurrent()
+        val seek = net.taps().last()
+        assertTrue(seek.t!! > second.t!!)
+        assertNull(seek.a)
+        assertEquals("the dragged song's place", 30_000L, seek.positionMs)
+    }
+
+    @Test
+    fun `a member's pick carries its tap and the picked song's entry, with its hash and copy as before (tl2a)`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        net["wren"].link.online = false
+        kit.camp.received(friendOf("wren"), net.timelined(1))
+        assertTrue(kit.camp.pick("h-ferry", 0))
+        runCurrent()
+        val pick = net.taps().single()
+        assertEquals(listOf("h-ferry", 0, 3L), listOf(pick.hash, pick.nth, pick.entry))
+        assertTrue(pick.t!! >= 1)
+    }
+
+    @Test
+    fun `a member's taps get to its host in their order, a slow post first (18_2, tl2a)`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        net["wren"].link.online = false
+        kit.camp.received(friendOf("wren"), net.timelined(1))
+        kit.link.slowMs = 1_000
+        launch { kit.camp.control(CampAction.NEXT) }
+        runCurrent()
+        kit.link.slowMs = 0
+        launch { kit.camp.control(CampAction.NEXT) }
+        advanceTimeBy(1_500)
+        runCurrent()
+        val taps = net.taps()
+        assertEquals(2, taps.size)
+        assertTrue(taps[0].t!! < taps[1].t!!)
+        assertEquals(taps[0].t, taps[1].a)
+    }
+
+    @Test
+    fun `a host on its own queue plays a member's Next or Previous as before, passing over its place (tl2a)`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        net["kit"].camp.control(CampAction.PREVIOUS)
+        runCurrent()
+        assertTrue(net.taps().single().positionMs != null)
+        assertEquals(listOf(CampAction.PREVIOUS to null), net["wren"].player.controls)
+    }
+
     // Who is in the Camp (cm1)
 
     /** [name] as the host's last state lists them. */
