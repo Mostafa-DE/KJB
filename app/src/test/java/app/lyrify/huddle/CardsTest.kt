@@ -1061,6 +1061,18 @@ class CardsTest {
     }
 
     @Test
+    fun `a song file named as no audio, an app or a page, reads as the song's card alone, never saved into Music`() {
+        val sent = Messages.cardJson(Card(CardKind.SONG, listOf(lantern), file = file))
+        val fileJson = sent["f"] as JsonObject
+        for (ext in listOf("flac", "m4a", "ogg", "opus", "MP3")) {
+            assertEquals(ext, file.copy(ext = ext), Messages.cardOf(JsonObject(sent + ("f" to JsonObject(fileJson + ("x" to JsonPrimitive(ext))))))!!.file)
+        }
+        for (ext in listOf("apk", "html", "exe", "jpg", "lrc")) {
+            assertEquals(ext, Card(CardKind.SONG, listOf(lantern)), Messages.cardOf(JsonObject(sent + ("f" to JsonObject(fileJson + ("x" to JsonPrimitive(ext)))))))
+        }
+    }
+
+    @Test
     fun `a 4_1 profile reads as a KJB before 4_2, a wake-up address not Firebase's reads as none, and a card's file a 4_1 KJB ignores`() {
         assertEquals(Message.Profile("m1", 1, "Juniper", self = "AAECAwQFBgcICQoLDA0ODw"), Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper","w":"AAECAwQFBgcICQoLDA0ODw"}""")))
         assertEquals(1, (Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper"}""")) as Message.Profile).level)

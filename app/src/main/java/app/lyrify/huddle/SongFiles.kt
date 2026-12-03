@@ -1143,7 +1143,9 @@ class SongFiles(
     private suspend fun finish(entry: IncomingFile, arrival: Arrival): FileStep {
         val part = File(dir, "${entry.fileId}.${entry.file.ext}")
         arrival.keepMap()
-        if (phone.hash(part.path, entry.file.size) != entry.file.hash) {
+        // Not read to the end now (u6): tried again, its part kept; only another audio than the card's is deleted.
+        val hash = phone.hash(part.path, entry.file.size) ?: return FileStep.RETRY
+        if (hash != entry.file.hash) {
             log("song file: not the song its card says, deleted")
             arrival.failed = true
             arrivals.remove(entry.fileId)?.delete()

@@ -348,6 +348,27 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a song that arrived but could not be read to check is tried again, its part kept, then saved once`() = runTest {
+        val bytes = Random(43).nextBytes(300_000)
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, bytes, backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        receiver.phone.hashFails = true
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        assertEquals(FileStep.RETRY, files.receive(fileId))
+        assertTrue(files.incoming.value.getValue(fileId).stage != FileStage.FAILED)
+        assertTrue("the part kept", "$fileId.mp3" in receiver.dir.list().orEmpty())
+        assertTrue(receiver.phone.saves.isEmpty())
+        assertTrue(server.calls.none { it.startsWith("ack") })
+
+        receiver.phone.hashFails = false
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        assertEquals(FileStage.SAVED, files.incoming.value.getValue(fileId).stage)
+        assertEquals(1, receiver.phone.saves.size)
+    }
+
+    @Test
     fun `a file over 150 MB is not sent, and a card naming another server is never fetched`() = runTest {
         val server = FakeFiles { 1_000L }
         val sender = Side("sender", server, listOf(wren))
@@ -1906,6 +1927,7 @@ class SongFilesTest {
     private class FakePhone : FilePhone {
         var savedIn: File? = null
         var wrongHash = false
+        var hashFails = false
         var saveFails = false
         var room = true
         var free = Long.MAX_VALUE
@@ -1939,7 +1961,7 @@ class SongFilesTest {
 
         fun hashOf(bytes: ByteArray): String = "test:" + MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-        override suspend fun hash(path: String, size: Long): String? = if (wrongHash) "test:other" else File(path).takeIf { it.length() == size }?.readBytes()?.let(::hashOf)
+        override suspend fun hash(path: String, size: Long): String? = if (hashFails) null else if (wrongHash) "test:other" else File(path).takeIf { it.length() == size }?.readBytes()?.let(::hashOf)
 
         override suspend fun save(part: File, song: CardSong, ext: String, moved: suspend (String) -> Boolean): String? {
             if (saveFails) return null

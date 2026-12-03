@@ -10,6 +10,7 @@ import app.lyrify.backup.SectionJson.jsonObject
 import app.lyrify.backup.SectionJson.long
 import app.lyrify.backup.SectionJson.text
 import app.lyrify.backup.SongMatcher
+import app.lyrify.cut.CutFormats
 import app.lyrify.data.LyricsStatus
 import app.lyrify.downloads.CardAnswer
 import app.lyrify.downloads.DownloadItem
@@ -622,8 +623,8 @@ object Messages {
             val size = file.long(SIZE_KEY)?.takeIf { it in 1..FILE_MAX_BYTES } ?: return@let null
             SongFile(
                 hash = file.text(HASH_KEY)?.takeIf(HASH::matches) ?: return@let null,
-                // Part of the name the song is saved under: letters and digits only.
-                ext = file.text(EXT_KEY)?.takeIf(EXT::matches) ?: return@let null,
+                // Part of the name the song is saved under: letters and digits only, an audio's (u6: never an app or a page into Music).
+                ext = file.text(EXT_KEY)?.takeIf { EXT.matches(it) && CutFormats.reads("song.$it") } ?: return@let null,
                 fileId = file.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return@let null,
                 host = file.text(HOST_KEY)?.takeIf(HOST::matches) ?: return@let null,
                 size = size,
