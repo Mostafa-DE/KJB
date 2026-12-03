@@ -18,7 +18,7 @@ import kotlin.random.Random
  * The tap checker (design v11, 17.4, 18.6 and 18.16 item 6): the pure [Timeline] and a tiny room, its host and two members,
  * each phone holding the last state it took, its face (that state run forward, 17.1) and its last tap still unanswered
  * (18.2). The host's states reach each member in order with any delay, and may be lost; a member's taps reach its host in
- * order, and may come twice (a resend, rt1/fx1). Time moves in classes, never milliseconds (C4): a short step inside
+ * order, and may come twice (a resend, rt1/fx1) or fall behind the next one (lost once and resent, 18.20 items 4 and 5). Time moves in classes, never milliseconds (C4): a short step inside
  * COALESCE_MS, a long one past the 3 s rule and any start, into a song's boundary window, and over a natural boundary. The
  * host may turn Wren's control on and off and switch between Everyone and Host only (18.11); a member may ask to skip, which
  * its host answers with a Skip when the ask arrives. Any phone may pause and play again on its own (18.14): that moves
@@ -60,8 +60,11 @@ class TimelineCheckTest {
         /** A state from [from] reaches [to], or is [lost] on the way. */
         data class Deliver(val from: String, val to: String, val lost: Boolean = false) : Event
 
-        /** [phone]'s next tap reaches its host; [again] its resend comes once more later; [forwarded] one sent to a host that left reaches the new host (16.1, Rebuild). */
-        data class Post(val phone: String, val again: Boolean = false, val forwarded: Boolean = false) : Event
+        /**
+         * [phone]'s next tap reaches its host; [again] its resend comes once more later; [forwarded] one sent to a host that left reaches the new host (16.1,
+         * Rebuild); [late] it reaches no one yet and falls behind the tap after it: lost once and resent, or overtaken (18.20 items 4 and 5).
+         */
+        data class Post(val phone: String, val again: Boolean = false, val forwarded: Boolean = false, val late: Boolean = false) : Event
 
         data class Host(val doing: Doing) : Event
     }
@@ -264,7 +267,7 @@ class TimelineCheckTest {
             }
         }
         is Event.Deliver -> if (event.lost) copy(down = down + ((event.from to event.to) to down.getValue(event.from to event.to).drop(1))) else delivered(event.from, event.to)
-        is Event.Post -> posted(event.phone, event.again, event.forwarded)
+        is Event.Post -> if (event.late) copy(up = up + (event.phone to up.getValue(event.phone).let { listOf(it[1], it[0]) + it.drop(2) })) else posted(event.phone, event.again, event.forwarded)
         is Event.Host -> did(event.doing).let { it.copy(used = it.used + (event.doing to (it.used[event.doing] ?: 0) + 1)) }
     }.checked(this)
 
@@ -389,6 +392,11 @@ class TimelineCheckTest {
             // A resend of a tap already folded: answered as before, never applied twice (18.2).
             if (tl.rev != timeline.rev || tl.taps.count { it.by == by } != 1) broken("P1", "${say(by)} came again and was applied twice")
             return copy(timeline = tl)
+        }
+        // One that came in after a later tap of its phone's, at or below that phone's `k` and never in the log, is dropped with no new record (18.20 item 5).
+        if (truths.any { (key, other) -> key.phone == by.phone && key.t > by.t && other.epoch == host && other.outcome != null }) {
+            if (tl !== timeline) broken("18.20", "${say(by)} came in after a later tap of its phone's and was folded")
+            return this
         }
         val before = room.at(now)
         val judged = copy(room = before).judged(truth, by)
@@ -785,6 +793,7 @@ class TimelineCheckTest {
                 events += Event.Post(name)
                 if (profile.resends && !queue.first().again) events += Event.Post(name, again = true)
                 if (queue.first().to != host) events += Event.Post(name, forwarded = true)
+                if (profile.losses && queue.size > 1 && queue[0].to == queue[1].to && queue.take(2).none { it.command is Command.Skip }) events += Event.Post(name, late = true)
             }
         }
         val room = room.at(now)
@@ -880,7 +889,7 @@ class TimelineCheckTest {
             else -> setOf("now", "phone ${event.phone}") to setOf("phone ${event.phone}")
         }
         is Event.Deliver -> setOf("down ${event.from} ${event.to}", "phone ${event.to}").let { it to it }
-        is Event.Post -> setOf("now", "host", "up ${event.phone}") to setOf("host", "up ${event.phone}")
+        is Event.Post -> if (event.late) setOf("up ${event.phone}").let { it to it } else setOf("now", "host", "up ${event.phone}") to setOf("host", "up ${event.phone}")
         is Event.Host -> when (event.doing) {
             Doing.SEND -> setOf("now", "host", "phone $host") to setOf("host", "phone $host")
             Doing.SHORT, Doing.LONG -> setOf("now") to setOf("now")
@@ -1009,7 +1018,7 @@ class TimelineCheckTest {
             val said = "state ${sent.state.seq} (${title(sent.c)}#${sent.cn} at ${sent.state.positionMs} ms${if (sent.state.startMs != null) ", starts at ${sent.state.startMs}" else ""}, k ${sent.k[event.to]})"
             if (event.lost) "$said to ${event.to.cap()} is lost" else "${event.to.cap()} gets $said from ${event.from.cap()}"
         }
-        is Event.Post -> up.getValue(event.phone).first().let { "${if (event.forwarded) "${host.cap()} gets, sent to ${it.to.cap()} who left," else "${it.to.cap()} gets"} ${event.phone.cap()}'s ${if (it.command is Command.Skip) "ask to skip, and answers Skip" else "tap ${it.by.t}"}${if (event.again) ", and its resend comes again later" else ""}" }
+        is Event.Post -> if (event.late) up.getValue(event.phone).let { "${event.phone.cap()}'s tap ${it[0].by.t} is lost on the way, its resend behind its tap ${it[1].by.t}" } else up.getValue(event.phone).first().let { "${if (event.forwarded) "${host.cap()} gets, sent to ${it.to.cap()} who left," else "${it.to.cap()} gets"} ${event.phone.cap()}'s ${if (it.command is Command.Skip) "ask to skip, and answers Skip" else "tap ${it.by.t}"}${if (event.again) ", and its resend comes again later" else ""}" }
         is Event.Host -> when (event.doing) {
             Doing.SEND -> "${host.cap()} sends state ${seq + 1}"
             Doing.SHORT -> "100 ms pass"
