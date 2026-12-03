@@ -167,7 +167,16 @@ data class Timeline(
         val stamp = serverNow + Camp.COALESCE_MS + lead
         val changed = when (command) {
             is Command.Tapping -> now.tapped(command, serverNow, stamp)
-            is Command.Add -> now.added(command.songs, command.next, serverNow, stamp).first
+            is Command.Add -> now.added(command.songs, command.next).let { (added, first) ->
+                // Run out with nothing held, the room plays on from the first added (section 3): a read one after the song that
+                // ended walks there ([settled]); an unread one, or any with no song before, is a start, held as any cold start (18.19 item 4).
+                val entry = first?.takeIf { now.mode == Mode.RAN_OUT && now.held == null }?.let { added.entry(it) }
+                when {
+                    entry == null -> added
+                    now.current == null || entry.hash == null -> added.movedTo(entry, 0, serverNow, stamp)
+                    else -> added.copy(mode = Mode.PLAYING)
+                }
+            }
             is Command.Move -> now.reordered(command.id, command.beforeId)
             is Command.Shuffle -> now.shuffled(command.seed)
             Command.Unshuffle -> now.restored()
@@ -280,7 +289,7 @@ data class Timeline(
                 movedTo(entry, command.positionMs, serverNow, stamp).logged(entry.outcome, target = Start(entry.id, starts + 1), move = true)
             }
             is Command.PlayNow -> {
-                val (added, first) = added(command.songs, next = true, serverNow, stamp)
+                val (added, first) = added(command.songs, next = true)
                 // One that adds nothing (no songs, the queue full) changes nothing, and says so (18.13).
                 val entry = first?.let { added.entry(it) } ?: return logged(Outcome.ALREADY_THERE)
                 added.movedTo(entry, 0, serverNow, stamp).logged(entry.outcome, target = Start(entry.id, added.starts + 1), move = true)
@@ -491,10 +500,9 @@ data class Timeline(
     /**
      * [songs] added (section 3, 5.6), ids given from [nextId]: with Play next ([next]) after the cursor and its earlier Play
      * next songs, a song already coming moving there; else at the end before the songs Autoplay fed, a song already coming
-     * staying where it is. Up to CAMP_QUEUE_MAX. Run out, the room plays on from the first added ([settled]; with none
-     * before, its first start). With the id of the first song placed.
+     * staying where it is. Up to CAMP_QUEUE_MAX. With the id of the first song placed.
      */
-    private fun added(songs: List<Entry>, next: Boolean, serverNow: Long, stamp: Long): Pair<Timeline, Long?> {
+    private fun added(songs: List<Entry>, next: Boolean): Pair<Timeline, Long?> {
         val cursor = cursor()
         val coming = entries.drop(cursor + 1).filterNot { it.gone }
         var id = nextId
@@ -511,13 +519,7 @@ data class Timeline(
         val rest = entries.filterNot { entry -> going.any { it.id == entry.id } }
         val fed = rest.drop(cursor + 1).indexOfFirst { it.fed }.takeIf { it >= 0 && songs.none { song -> song.fed } }
         val at = if (next) cursor + 1 + rest.drop(cursor + 1).takeWhile { it.playNext }.size else fed?.let { cursor + 1 + it } ?: rest.size
-        val placed = copy(entries = rest.take(at) + going + rest.drop(at), nextId = id)
-        val playing = when {
-            mode != Mode.RAN_OUT -> placed
-            current == null -> placed.movedTo(first, 0, serverNow, stamp)
-            else -> placed.copy(mode = Mode.PLAYING)
-        }
-        return playing to first.id
+        return copy(entries = rest.take(at) + going + rest.drop(at), nextId = id) to first.id
     }
 
     /** [id] moved before [beforeId] (to the end with none), among the songs still to come only (section 3): never the song named. */

@@ -178,11 +178,11 @@ class TimelineCheckTest {
         /** [id] removed: the song sounding stays, removed, till the room moves on from it (section 3). */
         fun without(id: Long): Room = if (id == on?.start?.entryId) copy(songs = songs.map { if (it.id == id) it.copy(gone = true) else it }) else copy(songs = songs.filterNot { it.id == id })
 
-        /** A new song [ms] long, not read yet, added with Play next: after the song named and the Play next songs after it (section 3). */
+        /** A new song [ms] long, not read yet, added with Play next: after the song named and the Play next songs after it (section 3); run out, still silent. */
         fun added(ms: Long): Room {
             val cursor = songs.indexOfFirst { it.id == named?.start?.entryId }
             val at = cursor + 1 + songs.drop(cursor + 1).takeWhile { it.next }.size
-            return copy(songs = songs.take(at) + Song(nextId, ms, read = false, next = true) + songs.drop(at), nextId = nextId + 1, out = false)
+            return copy(songs = songs.take(at) + Song(nextId, ms, read = false, next = true) + songs.drop(at), nextId = nextId + 1)
         }
 
         /** The songs after the one named shuffled by [seed] (Kotlin's seeded shuffle; unlike Queues.toggleShuffle, the songs before it stay), Play next ones first and in order; run out, none (section 3). */
@@ -243,6 +243,7 @@ class TimelineCheckTest {
         val taps: Int = SEARCH_TAPS,
         val max: Map<Doing, Int> = SEARCH_MAX,
         val shallower: Int = 0,
+        val playing: Int = 0,
     )
 
     private class Broken(message: String) : Exception(message)
@@ -265,7 +266,8 @@ class TimelineCheckTest {
     private fun World.did(doing: Doing): World = when (doing) {
         Doing.PLAY_NOW -> tapped(host, Kind.PLAY_NOW, room.nextId)
         Doing.REMOVE_HELD -> tapped(host, Kind.REMOVE, room.at(now).held!!.start.entryId)
-        Doing.PLAY_NEXT -> changed(Command.Add(listOf(Entry(0, GORSE)), next = true)) { copy(room = room.added(GORSE.durationMs)) }
+        // From run out with nothing held the room starts the song added, unread so held as any cold start (section 3, 18.19 item 4).
+        Doing.PLAY_NEXT -> changed(Command.Add(listOf(Entry(0, GORSE)), next = true)) { copy(room = room.added(GORSE.durationMs)).let { if (room.out && room.held == null) it.movedTo(room.nextId, 0) else it } }
         Doing.MOVE_NEXT -> nextAfterCursor()!!.let { id ->
             changed(Command.Move(id, null)) {
                 // Only a song still to come after the one named moves (section 3).
@@ -817,8 +819,8 @@ class TimelineCheckTest {
 
     private fun Profile.start(): World {
         val songs = SONGS.mapIndexed { at, card -> Entry(at + 1L, card, hash = "h-${at + 1}".takeIf { at + 1L !in cold }) }
-        val room = Room(songs.map { Song(it.id, it.card.durationMs, read = it.hash != null) }, Spot(Start(1, 1), 1_000, 0), starts = 1, nextId = songs.size + 1L)
-        val world = World(now = 0, host = ROOK, timeline = Timeline.started(ROOK, songs, playing = 0, positionMs = 1_000, serverNow = 0), room = room, phones = listOf(ROOK, WREN, KIT).associateWith { Phone() })
+        val room = Room(songs.map { Song(it.id, it.card.durationMs, read = it.hash != null) }, Spot(Start(playing + 1L, 1), 1_000, 0), starts = 1, nextId = songs.size + 1L)
+        val world = World(now = 0, host = ROOK, timeline = Timeline.started(ROOK, songs, playing, positionMs = 1_000, serverNow = 0), room = room, phones = listOf(ROOK, WREN, KIT).associateWith { Phone() })
         var started = world.step(Event.Host(Doing.SEND))
         for (to in listOf(WREN, KIT)) started = started.step(Event.Deliver(ROOK, to))
         return started.copy(used = emptyMap())
@@ -867,6 +869,7 @@ class TimelineCheckTest {
     private fun search(profile: Profile, depth: Int): List<String> {
         val memo = AtomicLongArray(1 shl MEMO_BITS)
         val rooms = AtomicLong()
+        val ranOut = AtomicLong()
         val found = ConcurrentLinkedQueue<String>()
         var frontier: MutableList<Triple<World, List<Event>, Set<Event>>>? = mutableListOf()
 
@@ -913,6 +916,7 @@ class TimelineCheckTest {
                 found += script(profile, trace, broken, settled = true)
                 return@walk
             }
+            if (world.timeline.mode == Timeline.Mode.RAN_OUT) ranOut.incrementAndGet()
             if (left == 0) return@walk
             val split = frontier
             if (split != null && trace.size == SPLIT) split += Triple(world, trace, sleep) else onward(world, trace, sleep)
@@ -926,7 +930,7 @@ class TimelineCheckTest {
         } finally {
             pool.shutdown()
         }
-        println("${profile.name}: ${rooms.get()} rooms to $depth events")
+        println("${profile.name}: ${rooms.get()} rooms to $depth events, ${ranOut.get()} run out")
         return found.toList()
     }
 
@@ -1029,6 +1033,11 @@ class TimelineCheckTest {
 
     @Test
     fun `the host's edits racing taps break no promise`() = exhaustive(Profile("edits", setOf(3L), setOf(WREN, KIT), setOf(Kind.NEXT), setOf(Doing.SEND, Doing.PLAY_NEXT, Doing.MOVE_NEXT, Doing.END_NOW, Doing.HASH_READY, Doing.BOUNDARY)))
+
+    @Test
+    fun `run out, then adds, a play now and taps break no promise`() = exhaustive(
+        Profile("run out", emptySet(), setOf(ROOK, WREN), setOf(Kind.NEXT, Kind.PREVIOUS, Kind.PICK), setOf(Doing.SEND, Doing.PLAY_NEXT, Doing.PLAY_NOW, Doing.HASH_READY, Doing.BOUNDARY), playing = SONGS.lastIndex),
+    )
 
     @Test
     fun `the host's gate turned off and on, and asks to skip, racing taps break no promise`() = exhaustive(Profile("gate", setOf(2L), setOf(WREN, KIT), setOf(Kind.NEXT, Kind.PICK, Kind.SKIP), setOf(Doing.SEND, Doing.HOST_ONLY, Doing.LET_WREN, Doing.HASH_READY, Doing.BOUNDARY)))

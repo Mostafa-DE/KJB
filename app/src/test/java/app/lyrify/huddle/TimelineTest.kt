@@ -339,6 +339,24 @@ class TimelineTest {
     }
 
     @Test
+    fun `from run out an unread song added or played now is held, silent till it is read, and a second add leaves that hold (18_19 item 4, council r3 Grok P2)`() {
+        val added = ranOut.does(Command.Add(listOf(Entry(0, GORSE)), next = true), 10 * SONG_MS)
+        assertEquals(Mode.RAN_OUT, added.mode)
+        assertEquals(Place(6, 6, 0, 10 * SONG_MS), added.held)
+        assertEquals(null, added.pending)
+        val twice = added.does(Command.Add(listOf(Entry(0, FERN)), next = true), 10 * SONG_MS + 100)
+        assertEquals(Place(6, 6, 0, 10 * SONG_MS), twice.held)
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L, 6L, 7L), twice.ids)
+        val read = added.does(Command.Hashed(6, "h-g"), 10 * SONG_MS + 1_000)
+        assertEquals(Mode.PLAYING, read.mode)
+        assertEquals(Place(6, 6, 0, 10 * SONG_MS + 1_450), read.pending)
+        val now = ranOut.does(Command.PlayNow(Tapped(ROOK, 1), null, listOf(Entry(0, GORSE))), 10 * SONG_MS)
+        assertEquals(listOf(Outcome.HELD), now.outcomes)
+        assertEquals(Mode.RAN_OUT, now.mode)
+        assertEquals(Place(6, 6, 0, 10 * SONG_MS), now.held)
+    }
+
+    @Test
     fun `an add keeps what fits in CAMP_QUEUE_MAX songs`() {
         val full = camp().does(Command.Add(List(600) { Entry(0, FERN) }, next = false), 5_000)
         assertEquals(Timeline.CAMP_QUEUE_MAX, full.entries.size)
