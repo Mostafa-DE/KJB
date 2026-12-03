@@ -2,18 +2,26 @@ package app.lyrify.ui
 
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.library.LibraryGraph
@@ -34,6 +42,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -42,17 +51,21 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowMediaPlayer
 import org.robolectric.shadows.util.DataSource
 import java.io.File
 import java.time.Duration
 
 /**
- * The sync editor on screen (u5fix): Stamp takes the time as the finger lands. A made-up song of 3:20 whose `.lrc` holds
+ * The sync editor on screen (u5fix): Stamp takes the time as the finger lands, the lines fit at text twice the size, and
+ * the playhead survives a turn of the phone. A made-up song of 3:20 whose `.lrc` holds
  * plain lines, played by Robolectric's MediaPlayer, in a made-up library. Made-up names and lines only.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+// Text measured as the phone measures it, for the sizes at 2.0.
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SyncEditorViewTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
@@ -63,7 +76,7 @@ class SyncEditorViewTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var putBack: () -> Unit = {}
 
-    private val lines = listOf("Paper lanterns rise", "Over the harbour glass", "And the ferry hums")
+    private val lines = listOf("Paper lanterns rise over the harbour glass where the lanterns drift all night", "Over the harbour glass", "And the ferry hums")
 
     @After
     fun putBackTheLibrary() {
@@ -73,8 +86,11 @@ class SyncEditorViewTest {
 
     private fun words(id: Int) = compose.activity.getString(id)
 
-    /** The editor for "Lantern Keeper", once it plays: its library the made-up one, the player's connection made over it. */
-    private fun open() {
+    /**
+     * The editor for "Lantern Keeper", once it plays: its library the made-up one, the player's connection made over it;
+     * its text at [fontScale]; set in [restoration] to turn the phone, or in place.
+     */
+    private fun open(fontScale: Float = 1f, restoration: StateRestorationTester? = null) {
         val file = File(folder.root, "Lantern Keeper.mp3").apply { writeBytes(ByteArray(16)) }
         File(LrcFormat.sidecarPath(file.path)!!).writeText(lines.joinToString("\n"))
         ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(file.path), ShadowMediaPlayer.MediaInfo(200_000, 0))
@@ -93,17 +109,29 @@ class SyncEditorViewTest {
             made.set(PlayerGraph, connection)
             LibraryGraph.putRepository(library)
         }
-        compose.setContent {
+        val content = @Composable {
             val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
             val lyrics = LyricsUi(LedgerState(), PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
-            CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalToasts provides remember { ToastState() }) {
+            CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalToasts provides remember { ToastState() }, LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                 LyrifyTheme { SyncEditorView(FullScreen.SyncEditor(keeper.ref)) }
             }
         }
+        if (restoration != null) restoration.setContent(content) else compose.setContent(content)
+        ready()
+    }
+
+    /** Waits until the song is open and Stamp can stamp. */
+    private fun ready() {
         compose.waitUntil(30_000) {
             shadowOf(Looper.getMainLooper()).idle()
             compose.onAllNodes(hasText(words(R.string.sync_stamp)) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    /** The song to [share] of its length, as TalkBack's seek does. */
+    private fun seek(share: Float) {
+        compose.onNodeWithContentDescription(words(R.string.player_position)).performSemanticsAction(SemanticsActions.SetProgress) { it(share) }
+        compose.waitForIdle()
     }
 
     /** The first time a line shows, as text. */
@@ -116,8 +144,7 @@ class SyncEditorViewTest {
     fun stampTakesTheTimeAsTheFingerLandsNotAsItLiftsAndATapStampsOneLine() {
         open()
         // The song plays from 0:30.
-        compose.onNodeWithContentDescription(words(R.string.player_position)).performSemanticsAction(SemanticsActions.SetProgress) { it(0.15f) }
-        compose.waitForIdle()
+        seek(0.15f)
         val stamp = compose.onNodeWithText(words(R.string.sync_stamp))
         stamp.performTouchInput { down(center) }
         // A press held five seconds of the song.
@@ -131,5 +158,42 @@ class SyncEditorViewTest {
         stamp.performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         compose.onAllNodesWithText(words(R.string.sync_no_time)).assertCountEquals(lines.size - 2)
+    }
+
+    @Test
+    fun atTextTwiceTheSizeTheTimeStaysOnOneLineTheLineToolsWrapAndALongLineIsNeverCut() {
+        open(fontScale = 2f)
+        seek(0.15f)
+        compose.onNodeWithText(words(R.string.sync_stamp)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        // The first line picked again: its time, the nudges and Fix text under it.
+        compose.onNode(hasContentDescription(lines[0], substring = true)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        // The time and each tool's words whole on one line: none wrapped, cut or squeezed out of its row.
+        (listOf(firstTime()!!) + listOf(R.string.sync_earlier, R.string.sync_later, R.string.sync_fix).map(::words)).forEach { text ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(text).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            val layout = layouts.single()
+            val fits = layout.lineCount == 1 && !layout.isLineEllipsized(0) && layout.getLineRight(0) <= layout.size.width + 0.5f
+            assertTrue("$text: ${layout.lineCount} lines, ${layout.getLineRight(0)} px wide in ${layout.size.width}", fits)
+        }
+        // A line long enough to wrap wraps inside its row, never laid out past it and cut (a Row gives it the room left).
+        val row = compose.onNode(hasContentDescription(lines[0], substring = true)).getUnclippedBoundsInRoot()
+        val long = compose.onNodeWithText(lines[0]).getUnclippedBoundsInRoot()
+        assertTrue("the long line ends at ${long.right}, past its row's ${row.right}", long.right <= row.right)
+    }
+
+    @Test
+    fun theEditorsPlayheadSurvivesATurnOfThePhoneAndTheAppsDeath() {
+        val restoration = StateRestorationTester(compose)
+        open(restoration = restoration)
+        seek(0.3f)
+        // Paused at 1:00.
+        compose.onNodeWithContentDescription(words(R.string.player_pause)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        restoration.emulateSavedInstanceStateRestore()
+        ready()
+        val position = compose.onNodeWithContentDescription(words(R.string.player_position)).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        assertEquals("1:00 / 3:20", position)
     }
 }

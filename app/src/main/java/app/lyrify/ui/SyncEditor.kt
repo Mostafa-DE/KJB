@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,7 +31,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -351,7 +352,9 @@ fun SyncEditorView(view: FullScreen.SyncEditor) {
     }
     DisposableEffect(player) { onDispose { player.release() } }
     LaunchedEffect(player.playing) {
-        position = player.positionMs
+        // Never before the song is open: the 0 of a player not open yet took the place of a playhead brought back after a
+        // turn of the phone or the app's death (Grok, u5fix).
+        if (ready) position = player.positionMs
         if (!player.playing) previewing = false
         while (player.playing) {
             delay(TICK_MS)
@@ -684,6 +687,7 @@ private fun EditorLines(
                         .semantics { contentDescription = label }
                         .padding(horizontal = 12.dp, vertical = 13.dp),
                 ) {
+                    // Never wrapped, at any text size: it grows instead.
                     Text(
                         time?.let(::stampText) ?: stringResource(R.string.sync_no_time),
                         style = MaterialTheme.typography.bodyMedium.tabular(),
@@ -692,7 +696,8 @@ private fun EditorLines(
                             time == null -> colors.outline
                             else -> colors.onSurfaceVariant
                         },
-                        modifier = Modifier.width(64.dp),
+                        maxLines = 1,
+                        modifier = Modifier.widthIn(min = 64.dp),
                     )
                     Text(
                         words,
@@ -705,7 +710,8 @@ private fun EditorLines(
                     )
                 }
                 if (on && !previewing) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 88.dp, end = 12.dp, bottom = 8.dp)) {
+                    // On as many rows as they need at large text sizes, Fix text never squeezed off.
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 88.dp, end = 12.dp, bottom = 8.dp)) {
                         if (time != null) {
                             NudgeChip(R.string.sync_earlier, R.string.sync_earlier_cd) { onNudge(i, -SyncEdit.NUDGE_MS) }
                             NudgeChip(R.string.sync_later, R.string.sync_later_cd) { onNudge(i, SyncEdit.NUDGE_MS) }
