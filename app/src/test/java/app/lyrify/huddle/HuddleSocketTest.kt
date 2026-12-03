@@ -8,9 +8,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -63,7 +64,8 @@ class HuddleSocketTest {
 
     @After
     fun close() {
-        scope.cancel()
+        // Every job ends before the histories close: the linger keep may still be writing to one (int gate 85c06edd).
+        runBlocking { withTimeout(10_000) { scope.coroutineContext.job.cancelAndJoin() } }
         server.close()
         histories.forEach(JdbcHuddleLog::close)
     }
