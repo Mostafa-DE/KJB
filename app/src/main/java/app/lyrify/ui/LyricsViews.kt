@@ -402,11 +402,14 @@ fun SyncedLyrics(
 ) {
     val look = rememberLyricsLook()
     val shown = look.style(style, playing = false)
-    val list = rememberLazyListState()
     val reduced = LocalReducedMotion.current
     // The line playing, from the [position] as the clock ticks: the lines recompose only as it changes, never at each tick (u2fix).
     val latest by rememberUpdatedState(position)
     val at by remember(lines) { derivedStateOf { currentLine(lines, latest()) } }
+    // Opened at the line playing, never at the top to scroll from (u5fix).
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = at.coerceAtLeast(0))
+    // Until the lines first follow the song: that first follow is at once, so they open with the line playing in place.
+    val opening = remember { Kept(true) }
     var follow by remember { mutableStateOf(LyricsFollow()) }
     // The line the list last went toward, with the lines it is a place in: a jump from it (a seek) ends the wait.
     val last = remember { Kept(LinePlace(lines, at)) }
@@ -476,7 +479,8 @@ fun SyncedLyrics(
             // A finger still on the list: its release starts the wait again.
             // A finger still on the list: its lift starts the wait again.
             if (!follow.follows(SystemClock.elapsedRealtime())) return@LaunchedEffect
-            followLine(LazyLines(list), at, padTop, viewport, frame.anchor, smooth = !reduced)
+            followLine(LazyLines(list), at, padTop, viewport, frame.anchor, smooth = !reduced && !opening.value)
+            opening.value = false
         }
         val fade = with(density) { LYRICS_FADE.toPx() }
         LazyColumn(
@@ -569,9 +573,6 @@ private val LINE_SIDE = 8.dp
 interface LineList {
     fun laidOut(index: Int): Pair<Int, Int>?
 
-    /** The height of the first line laid out, to guess an unseen line's by. */
-    fun firstHeight(): Int
-
     suspend fun jumpTo(index: Int, offset: Int, smooth: Boolean)
 
     suspend fun moveBy(px: Int, smooth: Boolean)
@@ -579,13 +580,14 @@ interface LineList {
 
 /**
  * Scrolls to the line [at] until its middle sits at [anchor] of the [viewport]: from where it is when laid out, else
- * to its row first (its height guessed from the first line laid out), then by what is left once its own height is
- * known. Smooth on the standard curve, or at once. Before the first line ([at] below 0: the song's start, or the same
- * song again for Repeat one) the list goes back to its start, as a song just begun shows it.
+ * to its row first, at once, its top at the anchor (on screen whatever its height; one guessed from another line put a
+ * short line above the list, Grok P2), then by what is left once its own height is known. Smooth on the standard curve,
+ * or at once. Before the first line ([at] below 0: the song's start, or the same song again for Repeat one) the list
+ * goes back to its start, as a song just begun shows it.
  */
 suspend fun followLine(list: LineList, at: Int, padTop: Int, viewport: Int, anchor: Float, smooth: Boolean) {
     if (at < 0) return list.jumpTo(0, 0, smooth)
-    if (list.laidOut(at) == null) list.jumpTo(at, followOffset(padTop, list.firstHeight(), viewport, anchor), smooth)
+    if (list.laidOut(at) == null) list.jumpTo(at, followOffset(padTop, viewport, anchor), smooth = false)
     val (top, size) = list.laidOut(at) ?: return
     val delta = followDelta(top, size, viewport, anchor)
     if (delta != 0) list.moveBy(delta, smooth)
@@ -597,8 +599,6 @@ private class LazyLines(private val list: LazyListState) : LineList {
         val info = list.layoutInfo
         return info.visibleItemsInfo.firstOrNull { it.index == index }?.let { (it.offset - info.viewportStartOffset) to it.size }
     }
-
-    override fun firstHeight(): Int = list.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: 0
 
     override suspend fun jumpTo(index: Int, offset: Int, smooth: Boolean) {
         if (smooth) list.animateScrollToItem(index, offset) else list.scrollToItem(index, offset)
@@ -694,9 +694,9 @@ fun followDelta(itemTop: Int, itemSize: Int, viewport: Int, anchor: Float): Int 
 
 /**
  * The offset to scroll to a line not laid out yet (LazyListState.scrollToItem): its top lands under the list's top
- * padding ([padTop]) less the offset, so this puts its middle at [anchor], taking [rowSize] for its height.
+ * padding ([padTop]) less the offset, so this puts its top at [anchor] of the [viewport].
  */
-fun followOffset(padTop: Int, rowSize: Int, viewport: Int, anchor: Float): Int = padTop - (viewport * anchor - rowSize / 2f).roundToInt()
+fun followOffset(padTop: Int, viewport: Int, anchor: Float): Int = padTop - (viewport * anchor).roundToInt()
 
 // Full lyrics
 
