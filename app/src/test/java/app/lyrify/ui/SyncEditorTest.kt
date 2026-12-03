@@ -150,6 +150,16 @@ class SyncEditorTest {
     }
 
     @Test
+    fun `Undo after a nudge takes back the nudge on the line nudged, then the stamps before it`() {
+        // Council u5: Undo after a nudge of line 1 took back line 3's stamp and left the nudge.
+        val nudged = stampedAll(1_000, 4_000, 8_000, 12_000).select(1).nudge(1, SyncEdit.NUDGE_MS)
+        val back = nudged.undo()
+        assertEquals(listOf(1_000L, 4_000L, 8_000L, 12_000L), back.lines.map { it.timeMs })
+        assertEquals(1, back.cursor)
+        assertEquals(listOf(1_000L, 4_000L, 8_000L, null), back.undo().lines.map { it.timeMs })
+    }
+
+    @Test
     fun `Fix text changes a line's words and keeps its time`() {
         val edit = stampedAll(1_000).fix(0, "  Paper lanterns\u0007 rising \n")
         assertEquals(EditLine("Paper lanterns rising", 1_000), edit.lines[0])

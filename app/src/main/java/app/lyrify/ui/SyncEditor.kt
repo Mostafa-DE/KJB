@@ -109,7 +109,7 @@ import java.io.IOException
 @Serializable
 data class EditLine(val text: String, val timeMs: Long? = null)
 
-/** A stamp Undo can take back: line [index] had the time [before] (null: none) until it was stamped. */
+/** A stamp or a nudge Undo can take back: line [index] had the time [before] (null: none) until it was stamped or nudged. */
 @Serializable
 data class Stamp(val index: Int, val before: Long?)
 
@@ -142,7 +142,7 @@ sealed interface SaveCheck {
 
 /**
  * The editor's lines, pure: Stamp sets the time of the line at [cursor] and moves on, Undo takes back the last of
- * [stamps], a line can be nudged by [NUDGE_MS] and its words fixed. [changed] once anything was, so leaving asks first.
+ * [stamps] (a nudge's too), a line can be nudged by [NUDGE_MS] and its words fixed. [changed] once anything was, so leaving asks first.
  * Save writes the lines in their order, each with its time, once every line has one and none starts before the line
  * above ([check]). Kept across a turn of the phone ([EDIT_SAVER]).
  */
@@ -168,16 +168,16 @@ data class SyncEdit(
         return copy(lines = at(cursor) { it.copy(timeMs = time) }, cursor = cursor + 1, stamps = stamps + Stamp(cursor, lines[cursor].timeMs), changed = true)
     }
 
-    /** The last stamp taken back: its line gets its time before, and is up again. */
+    /** The last stamp or nudge taken back: its line gets its time before, and is up again. */
     fun undo(): SyncEdit {
         val last = stamps.lastOrNull() ?: return this
         return copy(lines = at(last.index) { it.copy(timeMs = last.before) }, cursor = last.index, stamps = stamps.dropLast(1))
     }
 
-    /** Line [index] [deltaMs] later (earlier when negative), never before the start; a line without a time stays. */
+    /** Line [index] [deltaMs] later (earlier when negative), never before the start; a line without a time stays. Undo takes it back. */
     fun nudge(index: Int, deltaMs: Long): SyncEdit {
         val time = lines.getOrNull(index)?.timeMs ?: return this
-        return copy(lines = at(index) { it.copy(timeMs = (time + deltaMs).coerceAtLeast(0)) }, changed = true)
+        return copy(lines = at(index) { it.copy(timeMs = (time + deltaMs).coerceAtLeast(0)) }, stamps = stamps + Stamp(index, time), changed = true)
     }
 
     /** Line [index] reads [text]: one line, without control characters. */
@@ -289,7 +289,7 @@ private val editorScope: CoroutineScope by lazy { CoroutineScope(SupervisorJob()
 /**
  * Make synced or Edit timing, over everything: the song plays in the editor's own player (KJB's queue, or another app,
  * pauses), with its lines listed. Stamp sets the line up to where the song is and moves on; a line picked plays from just
- * before its time, which can be nudged, and its words fixed; Undo takes back the last stamp; Preview plays the result
+ * before its time, which can be nudged, and its words fixed; Undo takes back the last stamp or nudge; Preview plays the result
  * with the lines lit by their new times. Save, once every line has a time, writes the `.lrc` ([LrcEdits]) and closes,
  * its message offering Undo. Leaving with changes asks first. The screen stays on meanwhile.
  */
