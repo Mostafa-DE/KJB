@@ -20,6 +20,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -437,7 +438,11 @@ class PlaceFile(private val file: File, private val log: (String) -> Unit = {}) 
         val aside = File(file.path + TMP)
         return try {
             file.parentFile?.mkdirs()
-            aside.writeText(PlaybackJson.encode(place))
+            // On storage before the move: a power cut after it must not leave an empty file, which loses Repeat.
+            FileOutputStream(aside).use { out ->
+                out.write(PlaybackJson.encode(place).encodeToByteArray())
+                out.fd.sync()
+            }
             Files.move(aside.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             true
         } catch (e: IOException) {
