@@ -569,6 +569,7 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
 
     override suspend fun install(): InstallOutcome = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
+        InstallReceiver.abandonLeftBehind(installer, context.packageName)
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
             setSize(file.length())

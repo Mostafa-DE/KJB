@@ -493,6 +493,7 @@ internal class AndroidInstallPort(private val context: Context, private val addo
 
     override suspend fun install(): InstallOutcome = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
+        InstallReceiver.abandonLeftBehind(installer, addon.packageName)
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(addon.packageName)
             setSize(apk.length())
@@ -628,5 +629,14 @@ class InstallReceiver : BroadcastReceiver() {
         internal fun expect(session: Int, target: InstallTarget): CompletableDeferred<InstallOutcome> = sessions.expect(session, target)
 
         internal fun forget(session: Int) = sessions.forget(session)
+
+        /**
+         * Abandons [packageName]'s install sessions this KJB made and waits on no more: a KJB killed while it copied the
+         * file or while Android asked left them, each holding an APK's bytes until Android's own clean-up. Before each install.
+         */
+        internal fun abandonLeftBehind(installer: PackageInstaller, packageName: String) {
+            installer.mySessions.filter { it.appPackageName == packageName && sessions.target(it.sessionId) == null }
+                .forEach { runCatching { installer.abandonSession(it.sessionId) } }
+        }
     }
 }
