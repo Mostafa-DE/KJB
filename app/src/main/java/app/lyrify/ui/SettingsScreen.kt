@@ -104,7 +104,7 @@ data class Grants(
 )
 
 /** The sheet open over Settings. */
-private enum class SettingsSheet { REMEMBER, PLAY_SHARE, SKIPS, LEVELLING, CROSSFADE, NOTIFICATION_BUTTONS, BOOST, START_WHEN_CONNECTED, THEME, CRASHES, WHATS_NEW, SONG_REQUESTS }
+private enum class SettingsSheet { REMEMBER, PLAY_SHARE, SKIPS, LEVELLING, CROSSFADE, NOTIFICATION_BUTTONS, BOOST, START_WHEN_CONNECTED, THEME, CRASHES, WHATS_NEW, SONG_REQUESTS, START_FRESH }
 
 /**
  * Tools > Settings: every option in its section (Playback, Library, Display, Lyrics, AI, Downloads, Backup, About), each
@@ -315,7 +315,7 @@ fun SettingsScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(stringResource(R.string.backup_lost_line))
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), modifier = Modifier.fillMaxWidth()) {
-                                    LyrifyButton(stringResource(R.string.backup_start_fresh), onClick = backup.startFresh, kind = ButtonKind.GHOST, compact = true, contentColor = MaterialTheme.colorScheme.onSurface)
+                                    LyrifyButton(stringResource(R.string.backup_start_fresh), onClick = { sheet = SettingsSheet.START_FRESH }, kind = ButtonKind.GHOST, compact = true, contentColor = MaterialTheme.colorScheme.onSurface)
                                     LyrifyButton(stringResource(R.string.restore_button), onClick = backup.restore, kind = ButtonKind.SECONDARY, compact = true)
                                 }
                             }
@@ -429,6 +429,19 @@ fun SettingsScreen(
             { if (it) R.string.set_huddle_ask_on else R.string.set_huddle_ask_off },
             close,
         ) { choice -> onChange { it.copy(huddle = it.huddle.copy(askFirst = choice)) } }
+        // Start fresh lets rotation delete the backups that still hold the lost data, so it asks first.
+        SettingsSheet.START_FRESH -> ConfirmDialog(
+            title = stringResource(R.string.backup_fresh_title),
+            confirm = stringResource(R.string.backup_start_fresh),
+            dismiss = stringResource(R.string.restore_cancel),
+            onConfirm = {
+                close()
+                backup.startFresh()
+            },
+            onDismiss = close,
+            text = stringResource(R.string.backup_fresh_line),
+            icon = R.drawable.ic_error,
+        )
         null -> Unit
     }
 }

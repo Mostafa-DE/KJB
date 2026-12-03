@@ -1,17 +1,86 @@
 package app.lyrify.ui
 
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import app.lyrify.R
 import app.lyrify.backup.BackupFixtures
 import app.lyrify.backup.RestoreResult
 import app.lyrify.backup.Section
+import app.lyrify.data.StartedOver
+import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsSection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 
 /** Settings > Backup and the restore summary: the rows, what each counts, and their words. Made-up names only. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
 class BackupScreensTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    @Test
+    fun `Start fresh asks first, Cancel keeps every note, and Start fresh in the dialog clears them`() {
+        val files = folder.newFolder("files")
+        val note = StartedOver(files, "plays.db").apply { mark() }
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) {
+                LyrifyTheme {
+                    SettingsScreen(
+                        settings = Settings(),
+                        onChange = {},
+                        grants = Grants(Access(notifications = true, allFiles = true), unrestricted = true, {}, {}, {}),
+                        ai = AiState(null, newEnough = true, models = null, enabled = false, progress = null, hold = null, pluggedIn = true, unrestricted = true, stopping = false),
+                        aiActions = AiActions({}, {}, {}, {}, { "" }),
+                        backup = BackupActions({}, {}, {}, {}, lost = true, startFresh = { StartedOver.all(files).forEach { it.clear() } }),
+                        versionName = "4.4",
+                        onOpen = {},
+                        section = SettingsSection.BACKUP,
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        val activity = compose.activity
+        val fresh = activity.getString(R.string.backup_start_fresh)
+        val asked = activity.getString(R.string.backup_fresh_title)
+
+        compose.onNodeWithText(fresh).performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText(asked).assertExists()
+        compose.onNodeWithText(activity.getString(R.string.backup_fresh_line)).assertExists()
+        compose.onNodeWithText(activity.getString(R.string.restore_cancel)).performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText(asked).assertDoesNotExist()
+        assertTrue(note.pending)
+
+        compose.onNodeWithText(fresh).performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        // The dialog's own Start fresh, the last of the two.
+        compose.onAllNodesWithText(fresh).onLast().performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        assertFalse(note.pending)
+    }
     @Test
     fun `Settings, Backup has Back up now, Restore and Automatic backup, each wired to its action`() {
         val settings = File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText()
@@ -44,7 +113,7 @@ class BackupScreensTest {
             "if (backup.lost) {",
             "stringResource(R.string.backup_lost_title)",
             "Text(stringResource(R.string.backup_lost_line))",
-            "LyrifyButton(stringResource(R.string.backup_start_fresh), onClick = backup.startFresh",
+            "LyrifyButton(stringResource(R.string.backup_start_fresh), onClick = { sheet = SettingsSheet.START_FRESH }",
             "LyrifyButton(stringResource(R.string.restore_button), onClick = backup.restore",
         ).forEach { assertTrue(it, settings.contains(it)) }
         // Looked for off the main thread as Settings opens and after a restore; Start fresh clears every note.
@@ -55,6 +124,8 @@ class BackupScreensTest {
         assertEquals("Some of your data could not be read", strings()["backup_lost_title"])
         assertEquals("Older backups are being kept. Restore from a backup to get it back, or start fresh.", strings()["backup_lost_line"])
         assertEquals("Start fresh", strings()["backup_start_fresh"])
+        assertEquals("Start fresh?", strings()["backup_fresh_title"])
+        assertEquals("Older backups will be cleaned up again as usual, so the data that could not be read may not come back.", strings()["backup_fresh_line"])
         assertEquals("Restore", strings()["restore_button"])
     }
 
