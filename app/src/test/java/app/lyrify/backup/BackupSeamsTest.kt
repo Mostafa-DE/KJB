@@ -25,6 +25,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -87,6 +88,22 @@ class BackupSeamsTest {
 
         assertEquals(broken, file.readText())
         assertTrue(logs.toString(), logs.isNotEmpty() && logs.all { "ledger not written" in it })
+    }
+
+    @Test
+    fun `playlists that cannot be read give a backup none, never empty ones, and their file stays as it was`() = runBlocking {
+        val readable = PlaylistsRepository(playlistsStore(File(folder.root, "playlists.json"), folder.newFolder("files"), scope, clock = { 1 }) {}, clock = { 1 }, newId = { "x" }) {}
+        assertTrue(readable.put(Playlist("a", "Kitchen", listOf(bell), 1)))
+        assertEquals(listOf("Kitchen"), readable.stored()?.playlists?.map { it.name })
+
+        val broken = "{ not playlists"
+        val file = File(folder.root, "broken.json").apply { writeText(broken) }
+        // Its copy cannot be kept aside, so the playlists cannot be read.
+        val noFolder = File(folder.root, "not-a-folder").apply { writeText("") }
+        val store = PlaylistsRepository(playlistsStore(file, noFolder, scope, clock = { 1 }) {}, clock = { 1 }, newId = { "x" }) {}
+
+        assertNull(store.stored())
+        assertEquals(broken, file.readText())
     }
 
     @Test

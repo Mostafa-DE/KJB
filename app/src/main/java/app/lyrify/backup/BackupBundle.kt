@@ -160,7 +160,14 @@ data class BackupSnapshot(
      */
     val huddle: String? = null,
     val downloads: DownloadsMemory? = null,
-)
+) {
+    /** What each store gave, null for one that could not be read. */
+    val stores: List<Any?>
+        get() = listOf(
+            playlists, queues, plays, songState, equalizer, ledger, settings, repeat, aiLyrics, tones, duplicates, coversTags, keptApart, searches, books,
+            interactions, bookPlays, huddle, downloads,
+        )
+}
 
 /**
  * A backup read and checked, before anything is written: each section this version can restore (null when the backup

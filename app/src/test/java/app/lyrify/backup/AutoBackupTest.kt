@@ -2,7 +2,9 @@ package app.lyrify.backup
 
 import app.lyrify.settings.BackupSettings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 
@@ -71,5 +73,18 @@ class AutoBackupTest {
 
         assertEquals(listOf(backup(35)), AutoBackups.toDelete(files))
         assertEquals(listOf(backup(7)), AutoBackups.toDelete(listOf(backup(7), backup(7, copy = 1), backup(3), backup(2), backup(1), backup(0))))
+    }
+
+    @Test
+    fun `an automatic backup is kept only when it holds the library and every store, so it never pushes out one that holds more`() {
+        val whole = BackupFixtures.snapshot.copy(interactions = emptyList(), huddle = "{}")
+
+        assertTrue(AutoBackups.keeps(whole, libraryRead = true))
+        // Audio access taken back: the library cannot be read, and the backup would name no song.
+        assertFalse(AutoBackups.keeps(whole, libraryRead = false))
+        // A store whose file fails is left out of a backup: not one to keep in place of an older one.
+        assertFalse(AutoBackups.keeps(whole.copy(playlists = null), libraryRead = true))
+        assertFalse(AutoBackups.keeps(whole.copy(ledger = null), libraryRead = true))
+        assertFalse(AutoBackups.keeps(whole.copy(huddle = null), libraryRead = true))
     }
 }

@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -278,6 +279,9 @@ interface PlaylistStore : FavouritesPort {
 
     /** A restore (backup/): [change] made to the whole state in one write, so a backup's playlists land together or not at all. */
     suspend fun update(change: (PlaylistsState) -> PlaylistsState): Boolean
+
+    /** A backup (backup/): the state as stored; null while the file cannot be read, so a backup leaves it out rather than save none. */
+    suspend fun stored(): PlaylistsState?
 }
 
 /**
@@ -395,6 +399,13 @@ class PlaylistsRepository internal constructor(
     override suspend fun forget(paths: Set<String>): Boolean = write { it.forget(paths) }
 
     override suspend fun update(change: (PlaylistsState) -> PlaylistsState): Boolean = write(change)
+
+    override suspend fun stored(): PlaylistsState? = try {
+        store.data.first()
+    } catch (e: IOException) {
+        log("playlists unreadable: ${e.javaClass.simpleName}")
+        null
+    }
 
     private suspend fun write(change: (PlaylistsState) -> PlaylistsState): Boolean =
         writeWithRetries(onFailure = { log("playlists not written: ${it.javaClass.simpleName}") }) { store.updateData(change) }

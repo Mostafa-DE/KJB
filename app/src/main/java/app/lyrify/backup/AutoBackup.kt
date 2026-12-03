@@ -124,6 +124,14 @@ object AutoBackups {
         .drop(KEEP)
         .map { it.file }
 
+    /**
+     * Whether an automatic backup of [snapshot] may be saved, and the oldest past [KEEP] deleted for it: only one that
+     * holds the library ([libraryRead]) and every store. One made while the library or a store could not be read (audio
+     * access taken back, a file that fails) names no song or leaves a store out, so it would restore less than the backups
+     * it pushes out: it is not saved, and they stay.
+     */
+    fun keeps(snapshot: BackupSnapshot, libraryRead: Boolean): Boolean = libraryRead && snapshot.stores.all { it != null }
+
     private data class Dated(val file: FolderFile, val date: LocalDate, val copy: Int)
 
     /** A provider's number for a copy of a name already there, `KJB backup 2026-11-10 (1).zip`; 0 for the first. */
@@ -143,7 +151,8 @@ class AppBackupStores(context: Context) : BackupStores {
     private val app = context.applicationContext
     private val ledger = LedgerRepository(app)
 
-    override suspend fun playlists(): PlaylistsState = LibraryGraph.playlists(app).state.first()
+    /** None while `playlists.json` cannot be read: a backup leaves them out rather than save none. */
+    override suspend fun playlists(): PlaylistsState? = LibraryGraph.playlists(app).stored()
 
     override suspend fun updatePlaylists(change: (PlaylistsState) -> PlaylistsState): Boolean = LibraryGraph.playlists(app).update(change)
 
@@ -278,19 +287,19 @@ class AppBackupStores(context: Context) : BackupStores {
 
 /** Making a backup of the app and reading one back. The log gets counts and section names only. */
 object Backups {
-    /** A backup of every store now, as the zip's bytes. */
-    suspend fun make(context: Context): ByteArray = withContext(Dispatchers.IO) {
+    /**
+     * A backup of every store now, as the zip's bytes. For the automatic backup ([whole]), null unless it holds the
+     * library and every store ([AutoBackups.keeps]): one that holds less is not saved, and no older one goes for it.
+     */
+    suspend fun make(context: Context, whole: Boolean = false): ByteArray? = withContext(Dispatchers.IO) {
         val app = context.applicationContext
         // Huddle always: sealed with the backup passphrase, plain without one (huddle/HuddleStore.kt, HuddleBackup).
         val snapshot = AppBackupStores(app).snapshot().copy(huddle = HuddleGraph.huddle(app).backupSection())
-        val songs = library(app)?.all.orEmpty()
-        val bytes = ByteArrayOutputStream().also { BackupBundle.write(snapshot, songs, BuildConfig.VERSION_NAME, System.currentTimeMillis(), it) }.toByteArray()
-        val read = listOfNotNull(
-            snapshot.playlists, snapshot.queues, snapshot.plays, snapshot.songState, snapshot.equalizer, snapshot.ledger, snapshot.settings, snapshot.tones,
-            snapshot.duplicates, snapshot.coversTags, snapshot.searches, snapshot.books, snapshot.bookPlays, snapshot.downloads, snapshot.huddle,
-        )
-        Log.i(LOG_TAG, "backup: ${bytes.size} bytes, ${read.size} stores read, ${songs.size} songs listed")
-        bytes
+        val songs = library(app)?.all
+        val bytes = ByteArrayOutputStream().also { BackupBundle.write(snapshot, songs.orEmpty(), BuildConfig.VERSION_NAME, System.currentTimeMillis(), it) }.toByteArray()
+        val read = snapshot.stores.count { it != null }
+        Log.i(LOG_TAG, "backup: ${bytes.size} bytes, $read of ${snapshot.stores.size} stores read, ${songs?.size?.let { "$it songs listed" } ?: "library not read"}")
+        bytes.takeUnless { whole && !AutoBackups.keeps(snapshot, libraryRead = songs != null) }
     }
 
     /** The backup in [document], picked in the open dialog; unreadable when it cannot be opened at all. */
@@ -427,8 +436,8 @@ class BackupDocuments(private val resolver: ContentResolver, private val writes:
 
 /**
  * Automatic backup's run, looked at every [LOOK_EVERY_HOURS] hours while the battery and storage are not low: once a
- * week while the phone is plugged in ([AutoBackups.step]), a new backup in the folder, then the oldest past [AutoBackups.KEEP]
- * deleted. "Plugged in" is the cable itself (`EXTRA_PLUGGED`), not WorkManager's charging, which Samsung's charge pause
+ * week while the phone is plugged in ([AutoBackups.step]), a new backup in the folder when it holds the library and every
+ * store ([AutoBackups.keeps]), then the oldest past [AutoBackups.KEEP] deleted. "Plugged in" is the cable itself (`EXTRA_PLUGGED`), not WorkManager's charging, which Samsung's charge pause
  * makes come and go (overnight/AiWorker.kt). A folder it cannot reach writes nothing; Settings turns the switch off.
  */
 class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -441,7 +450,12 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val step = AutoBackups.step(settings, pluggedIn(app), today, tree?.let(documents::list))
         Log.i(LOG_TAG, "auto backup: ${step.name.lowercase()}")
         if (step != AutoStep.BACK_UP || tree == null) return Result.success()
-        if (!documents.create(tree, BackupBundle.fileName(today), Backups.make(app))) return Result.success()
+        val bytes = Backups.make(app, whole = true)
+        if (bytes == null) {
+            Log.w(LOG_TAG, "auto backup: not saved, the library or a store could not be read; the older ones stay")
+            return Result.success()
+        }
+        if (!documents.create(tree, BackupBundle.fileName(today), bytes)) return Result.success()
         val old = AutoBackups.toDelete(documents.list(tree).orEmpty())
         Log.i(LOG_TAG, "auto backup: saved, ${old.count { documents.delete(tree, it) }} of ${old.size} old ones deleted")
         return Result.success()

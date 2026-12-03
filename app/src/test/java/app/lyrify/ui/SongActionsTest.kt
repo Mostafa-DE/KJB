@@ -54,6 +54,8 @@ class SongActionsTest {
             true
         }
 
+        override suspend fun stored(): PlaylistsState = now
+
         override suspend fun setSongs(songs: List<SongRef>, favourite: Boolean) = write { it.favourite(songs, favourite) }
 
         override suspend fun setCollection(collection: FavouriteCollection, favourite: Boolean) = write { it.favourite(collection, favourite) }
