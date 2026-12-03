@@ -26,6 +26,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -34,6 +35,10 @@ import java.security.MessageDigest
 /** Get AI: the add-on's APK downloaded, checked and installed, against a fake phone. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class AddonInstallTest {
+    /** Each test ends within this or fails: a try that waits for good would hang the run. */
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(30)
+
     private class FakePhone : InstallPort {
         val calls = mutableListOf<String>()
         var downloaded: Download = Download.Done
@@ -388,6 +393,28 @@ class AddonInstallTest {
         read.complete(Unit)
         runCurrent()
         assertEquals("download", next.calls.firstOrNull())
+    }
+
+    @Test
+    fun `a second replacement still waits for the first installer's try, never beside it`() = runTest {
+        // Opus's council round 3: the replaced installer never started, so the join looked back to nothing.
+        val read = CompletableDeferred<Unit>()
+        phone.blockingRead = read
+        val first = installer()
+        first.start()
+        runCurrent()
+        first.cancel()
+        val second = AddonInstaller(FakePhone(), pinned = true, backgroundScope, after = first)
+        second.cancel()
+
+        val third = FakePhone().apply { allowed = true }
+        AddonInstaller(third, pinned = true, backgroundScope, after = second).start()
+        runCurrent()
+        assertEquals(emptyList<String>(), third.calls)
+
+        read.complete(Unit)
+        runCurrent()
+        assertEquals("download", third.calls.firstOrNull())
     }
 
     @Test

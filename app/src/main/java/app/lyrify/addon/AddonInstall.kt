@@ -365,7 +365,10 @@ class AddonInstaller(
     private val pinned: Boolean,
     private val scope: CoroutineScope,
     private val onFailed: () -> Unit = {},
-    /** The installer this one replaces (another release's, cancelled): its try ends before this one's first starts. */
+    /**
+     * The installer this one replaces (another release's, cancelled): its try, or the try of the one it replaced in turn,
+     * ends before this one's first starts.
+     */
     private var after: AddonInstaller? = null,
 ) {
     private val _state = MutableStateFlow<InstallState>(InstallState.Idle)
@@ -390,7 +393,7 @@ class AddonInstaller(
     @Synchronized
     fun start() {
         if (work?.isActive == true) return
-        val before = work ?: after?.work
+        val before = work ?: generateSequence(after) { it.after }.firstNotNullOfOrNull { it.work }
         after = null
         work = scope.launch {
             withContext(NonCancellable) { before?.join() }
