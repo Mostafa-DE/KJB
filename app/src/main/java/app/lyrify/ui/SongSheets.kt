@@ -456,7 +456,7 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
                 AddTarget.NewQueue -> NewRow(stringResource(R.string.lib_new_queue)) { onTarget(target) }
                 AddTarget.Favourites -> {
                     val favourites = ui.playlists.favouriteSongs
-                    val all = favourites.mapTo(HashSet()) { it.path }.containsAll(paths)
+                    val all = remember(favourites, paths) { favourites.mapTo(HashSet()) { it.path }.containsAll(paths) }
                     NavRow(
                         title = stringResource(R.string.lib_favourites),
                         sub = pluralStringResource(R.plurals.lib_songs, favourites.size, favourites.size),
@@ -465,7 +465,7 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
                     ) { onTarget(target) }
                 }
                 is AddTarget.ToPlaylist -> {
-                    val all = target.playlist.songs.mapTo(HashSet()) { it.path }.containsAll(paths)
+                    val all = remember(target.playlist.songs, paths) { target.playlist.songs.mapTo(HashSet()) { it.path }.containsAll(paths) }
                     NavRow(
                         title = target.playlist.name,
                         sub = pluralStringResource(R.plurals.lib_songs, target.playlist.songs.size, target.playlist.songs.size),

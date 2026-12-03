@@ -404,16 +404,17 @@ class HuddleScreenTest {
 
     @Test
     fun `the friends row and a card a friend sent lead the tab Library opens on, any tab, once there is a friend`() {
-        val state = HuddleState(friends = listOf(friend("f1", "Wren")))
-        assertTrue(friendsRowShows(LibraryTab.ALBUMS, LibraryTab.ALBUMS, state))
-        assertFalse(friendsRowShows(LibraryTab.SONGS, LibraryTab.ALBUMS, state))
-        assertFalse(friendsRowShows(LibraryTab.ALBUMS, LibraryTab.ALBUMS, HuddleState(invites = listOf(PendingInvite("pk", "sk", "t", "o", 1)))))
+        // Changed on purpose (area council u4): Library reads whether there is a friend before its first row shows
+        // (LibraryHead); an invite alone is no friend. LibrarySmoothnessTest draws the row with a friend.
+        val everywhere = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText()
+        assertEquals(2, Regex(Regex.escape("if (tab == head.opensOn && head.friends) item(key = \"huddle\"")).findAll(everywhere).count())
+        assertTrue(File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().contains("LibraryHead(opensOn, recap, friends.isNotEmpty(), state, inbox)"))
         // Each tab's list has it at its top, right under the month's recap card when that shows (in1's first row).
         val lines = (File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText() + File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()).lines()
         LibraryTab.entries.forEach { tab ->
-            val row = lines.indexOfFirst { "huddleFriends(LibraryTab.$tab)" in it }
+            val row = lines.indexOfFirst { "huddleFriends(LibraryTab.$tab, head)" in it }
             assertTrue("$tab has the row", row > 0)
-            assertTrue("$tab: ${lines[row - 1]}", lines[row - 1].contains("recapCard(LibraryTab.$tab)") || lines[row - 2].contains("recapCard(LibraryTab.$tab)"))
+            assertTrue("$tab: ${lines[row - 1]}", lines[row - 1].contains("recapCard(LibraryTab.$tab, head)") || lines[row - 2].contains("recapCard(LibraryTab.$tab, head)"))
         }
     }
 

@@ -1,5 +1,6 @@
 package app.lyrify.player
 
+import app.lyrify.audio.FakeSlot
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
@@ -913,6 +914,35 @@ class QueueBridgeTest {
         runCurrent()
         assertTrue(ended.isDone)
         assertEquals("none", ended.get())
+    }
+
+    // The queue's end
+
+    @Test
+    fun `the queue's end parks the player at its first song, paused, but leaves it as it is while a live Camp's follower drives it`() {
+        // Camp sync (cs1 item 2): KJB 4.3 paused at a Camp's end and went back to the first song, which the follower took
+        // for the member's own Pause and stepped them out of the Camp.
+        val clock = { 0L }
+        val following = FakeSlot(0, clock, { 180_000L })
+        following.load(listOf(Projected(1, songs[0]), Projected(2, songs[1])), 1, 179_000)
+        following.setPlayWhenReady(true)
+        following.calls.clear()
+        parkAtEnd(following, following = true)
+        assertEquals(emptyList<String>(), following.calls)
+        assertTrue(following.playWhenReady)
+        assertEquals(1, following.index)
+        val alone = FakeSlot(1, clock, { 180_000L })
+        alone.load(listOf(Projected(1, songs[0]), Projected(2, songs[1])), 1, 179_000)
+        alone.setPlayWhenReady(true)
+        alone.calls.clear()
+        parkAtEnd(alone, following = false)
+        assertEquals(listOf("play false", "seek 0 0"), alone.calls)
+        // cs1 item 12: the pause at the queue's end is the player's own, never the user's, so a host whose queue ran out is
+        // not stepped out of its Camp; the user's own Pause still is.
+        assertEquals(PausedBy.CAMP, pausedBy(alone.pausedFor))
+        alone.setPlayWhenReady(true)
+        alone.setPlayWhenReady(false)
+        assertEquals(PausedBy.USER, pausedBy(alone.pausedFor))
     }
 
     // A song that cannot be played
