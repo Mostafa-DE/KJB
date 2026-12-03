@@ -566,6 +566,21 @@ class TimelineTest {
     }
 
     @Test
+    fun `the song playing that cannot be read ends now as a remove of it does, a seek of it dropped, the song after it stamped or held (18_20 item 6, council r4 Grok P2)`() {
+        val seeked = camp().tap(CampAction.SEEK, 5_000, positionMs = 12_000).does(Command.Unreadable(1), 5_100)
+        assertEquals(Place(2, 2, 0, 5_550), seeked.pending)
+        assertTrue(seeked.entries.first().gone)
+        val cold = camp(cold = setOf(2)).does(Command.Unreadable(1), 5_000)
+        assertEquals(Place(2, 2, 0, 5_000), cold.held)
+        // A Next from the song that could not be read is judged as after a remove of it: GONE.
+        assertEquals(listOf(Outcome.GONE), cold.tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0).outcomes)
+        // A start stamped to it (Previous restarting it) is a move waiting on it, so it goes on to the song after it, as for a remove (18.9).
+        val restart = camp().tap(CampAction.PREVIOUS, 1_000).does(Command.Unreadable(1), 1_100)
+        assertEquals(Place(2, 3, 0, 1_450), restart.pending)
+        assertEquals(listOf(Outcome.APPLIED), restart.outcomes)
+    }
+
+    @Test
     fun `removing a held target moves the hold on to the song after it, the remove a held move there too (18_19 item 3), and with none after it ends the move, LAST`() {
         val on = camp(cold = setOf(2, 3)).tap(CampAction.NEXT, 5_000).remove(2, 6_000)
         assertEquals(Place(3, 3, 0, 6_000), on.held)

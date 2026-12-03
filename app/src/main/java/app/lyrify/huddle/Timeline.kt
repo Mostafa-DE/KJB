@@ -297,8 +297,8 @@ data class Timeline(
             is Command.Remove -> {
                 val entry = live(command.id) ?: return logged(Outcome.GONE)
                 val current = current
-                // A move waiting on the song (held, or a start stamped to it, never a seek of the song playing) goes on to the song after it (18.9).
-                val waited = held?.takeIf { it.entryId == entry.id } ?: pending?.takeIf { it.entryId == entry.id && it.start != current?.start }
+                // A move waiting on the song goes on to the song after it (18.9).
+                val waited = waitingOn(entry.id)
                 if (waited != null) {
                     val moved = retargeted(waited, Outcome.LAST, serverNow, stamp).without(entry.id)
                     // A move waiting (the held one, or a tap's start) sent on to a new start: the remove is a move there, a tap chained on it based there (18.19 item 3).
@@ -307,15 +307,10 @@ data class Timeline(
                     val landed = listOfNotNull(moved.held, moved.pending).firstOrNull { move && moved.starts > starts && it.n == moved.starts }
                     return landed?.let { moved.logged(if (it === moved.held) Outcome.HELD else Outcome.APPLIED, target = it.start, move = true) } ?: moved.logged(Outcome.APPLIED)
                 }
-                // Any other song, or the song playing behind a move (it sounds on behind a held one, 14.3), a seek of it stamped dropped with it.
-                if (current?.entryId != entry.id || held != null || pending?.let { it.start != current.start } == true || mode == Mode.RAN_OUT) {
-                    return without(entry.id).copy(pending = pending?.takeUnless { it.entryId == entry.id }).logged(Outcome.APPLIED)
-                }
-                // The song playing removed, a seek of it stamped dropped: the room moves on to the song after it, a move from the start named (section 3, 17.3).
-                val next = after(entry.id) ?: return without(entry.id).copy(mode = Mode.RAN_OUT, pending = null, current = current.copy(positionMs = entry.card.durationMs, atMs = serverNow)).logged(Outcome.APPLIED, move = true)
-                val start = Place(next.id, starts + 1, 0, serverNow)
-                val cut = without(entry.id).copy(starts = start.n, pending = null)
-                (if (next.hash == null) cut.copy(held = start) else cut.began(start, stamp)).logged(next.outcome, target = start.start, move = true)
+                // The song playing removed is a move from the start named (section 3, 17.3); any other song, or the song playing behind a move
+                // (it sounds on behind a held one, 14.3), goes with a seek of it stamped.
+                val cut = cutOff(entry, serverNow, stamp) ?: return without(entry.id).copy(pending = pending?.takeUnless { it.entryId == entry.id }).logged(Outcome.APPLIED)
+                cut.logged(if (cut.held != null) Outcome.HELD else Outcome.APPLIED, target = (cut.held ?: cut.pending)?.start, move = true)
             }
             // Ask to skip is no tap; the host's Skip is a duplicate of another phone's move from the start asked about not shown
             // yet (18.18 item 4), else its own Next from that start, from its beginning, while the room still sends it, stamped or
@@ -455,9 +450,26 @@ data class Timeline(
 
     /** [id] cannot be read (section 4, 18.9): the held move on it moves on to the song after it; the song playing ends now; any other leaves. */
     private fun unreadable(id: Long, serverNow: Long, stamp: Long): Timeline {
-        live(id) ?: return this
-        val place = held?.takeIf { it.entryId == id } ?: return without(id)
-        return retargeted(place, Outcome.READ_FAILED, serverNow, stamp).without(id)
+        val entry = live(id) ?: return this
+        // A move waiting on it goes on to the song after it (18.9); the song playing ends now as a remove of it does (section 4, 18.20 item 6).
+        waitingOn(id)?.let { return retargeted(it, Outcome.READ_FAILED, serverNow, stamp).without(id) }
+        return cutOff(entry, serverNow, stamp) ?: without(id)
+    }
+
+    /** The move waiting on entry [id]: held, or a start stamped to it, never a seek of the song playing. */
+    private fun waitingOn(id: Long): Place? = held?.takeIf { it.entryId == id } ?: pending?.takeIf { it.entryId == id && it.start != current?.start }
+
+    /**
+     * The song playing, [entry], gone with no move waiting past it (section 3, 4, 17.3): a seek of it stamped dropped, the room on
+     * to the song after it from 0 (a stamped start if read, else held), or run out with none. Null while it sounds behind a move,
+     * or once the room ran out.
+     */
+    private fun cutOff(entry: Entry, serverNow: Long, stamp: Long): Timeline? {
+        val current = current?.takeIf { it.entryId == entry.id && held == null && pending?.let { waiting -> waiting.start != it.start } != true && mode != Mode.RAN_OUT } ?: return null
+        val next = after(entry.id) ?: return without(entry.id).copy(mode = Mode.RAN_OUT, pending = null, current = current.copy(positionMs = entry.card.durationMs, atMs = serverNow))
+        val start = Place(next.id, starts + 1, 0, serverNow)
+        val cut = without(entry.id).copy(starts = start.n, pending = null)
+        return if (next.hash == null) cut.copy(held = start) else cut.began(start, stamp)
     }
 
     /**

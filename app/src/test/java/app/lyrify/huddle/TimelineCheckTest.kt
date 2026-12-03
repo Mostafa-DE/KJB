@@ -123,6 +123,9 @@ class TimelineCheckTest {
 
         fun live(id: Long?): Song? = song(id)?.takeUnless { it.gone }
 
+        /** The move waiting on song [id]: held, or a start stamped to it, never a seek of the song sounding. */
+        fun waitingOn(id: Long): Spot? = held?.takeIf { it.start.entryId == id } ?: waiting?.takeIf { it.start.entryId == id && it.start != on?.start }
+
         fun after(id: Long): Song? = songs.dropWhile { it.id != id }.drop(1).firstOrNull { !it.gone }
 
         /** Where [spot] is at [t]: the place sounding runs on, past its end too; any other stands. */
@@ -293,11 +296,11 @@ class TimelineCheckTest {
                 room.held?.takeIf { it.start.entryId == id }?.let { read.copy(truths = fated(it.start, Outcome.APPLIED, null)) } ?: read
             }
         }
-        Doing.HASH_FAILS -> unhashed()!!.let { id ->
+        Doing.HASH_FAILS -> failing()!!.let { id ->
             changed(Command.Unreadable(id)) {
-                // A held move on a song that cannot be read moves on to the song after it (18.9); the song leaves.
-                val moved = room.held?.takeIf { it.start.entryId == id }?.let { retargeted(it, Outcome.READ_FAILED) } ?: this
-                moved.copy(room = moved.room.without(id))
+                // A move waiting on a song that cannot be read moves on to the song after it (18.9); the song sounding ends now as a remove of it does (section 4, 18.20 item 6); the song leaves.
+                room.waitingOn(id)?.let { waited -> retargeted(waited, Outcome.READ_FAILED).let { it.copy(room = it.room.without(id)) } }
+                    ?: cutOff(room.song(id)!!) ?: copy(room = room.without(id))
             }
         }
         Doing.HOST_ONLY -> copy(control = if (control == CampControl.EVERYONE) CampControl.HOST else CampControl.EVERYONE)
@@ -486,9 +489,8 @@ class TimelineCheckTest {
             }
             Kind.REMOVE -> {
                 val song = room.live(truth.x) ?: return judgedAs(Outcome.GONE, named?.start, namedMs)
-                val on = room.on
                 // The song a move waits on: the move goes on to the song after it (13.1, 18.9).
-                val waited = room.held?.takeIf { it.start.entryId == song.id } ?: room.waiting?.takeIf { it.start.entryId == song.id && it.start != on?.start }
+                val waited = room.waitingOn(song.id)
                 if (waited != null) {
                     val moved = retargeted(waited, Outcome.LAST).let { it.copy(room = it.room.without(song.id)) }
                     // A move waiting (the held one, or a tap's start) sent on to a new start: the remove is a move there, a tap chained on it based there (18.19 item 3).
@@ -497,15 +499,10 @@ class TimelineCheckTest {
                     val landed = listOfNotNull(moved.room.held, moved.room.waiting).firstOrNull { move && moved.room.starts > room.starts && it.start.n == moved.room.starts }
                     return landed?.let { moved.judgedAs(if (it == moved.room.held) Outcome.HELD else Outcome.APPLIED, named?.start, namedMs, it.start, move = true) } ?: moved.judgedAs(Outcome.APPLIED, named?.start, namedMs)
                 }
-                // Any other song, or the song sounding behind a move, a seek of it waiting dropped with it (section 3, 14.3).
-                if (on == null || on.start.entryId != song.id || room.held != null || room.out || room.waiting?.start?.let { it != on.start } == true) {
-                    return copy(room = room.copy(waiting = room.waiting?.takeUnless { it.start.entryId == song.id }).without(song.id)).judgedAs(Outcome.APPLIED, named?.start, namedMs)
-                }
-                // The song sounding removed, a seek of it waiting dropped: the room moves on to the song after it, a user move (section 3, 17.3).
-                val cut = copy(room = room.copy(waiting = null).without(song.id))
-                val next = room.after(song.id) ?: return cut.copy(room = cut.room.copy(on = on.copy(positionMs = song.ms, atMs = now), out = true)).judgedAs(Outcome.APPLIED, named?.start, namedMs, move = true)
-                val target = Start(next.id, room.starts + 1)
-                return cut.movedTo(next.id, 0).judgedAs(if (next.read) Outcome.APPLIED else Outcome.HELD, named?.start, namedMs, target, move = true)
+                // The song sounding removed is a user move (section 3, 17.3); any other song, or the song sounding behind a move, goes with a seek of it waiting (14.3).
+                val cut = cutOff(song) ?: return copy(room = room.copy(waiting = room.waiting?.takeUnless { it.start.entryId == song.id }).without(song.id)).judgedAs(Outcome.APPLIED, named?.start, namedMs)
+                val next = room.after(song.id)
+                return cut.judgedAs(if (next?.read == false) Outcome.HELD else Outcome.APPLIED, named?.start, namedMs, next?.let { Start(it.id, room.starts + 1) }, move = true)
             }
             else -> Unit
         }
@@ -564,6 +561,17 @@ class TimelineCheckTest {
             room.copy(held = Spot(start, positionMs, now), waiting = room.waiting?.takeIf { it.start == room.on?.start })
         }
         return copy(room = moved.copy(starts = start.n), truths = fates)
+    }
+
+    /**
+     * The oracle's room once [song], sounding with no move waiting past it, leaves (section 3, 4, 17.3): a seek of it waiting
+     * dropped, on to the song after it from 0 as a user move, or run out with none. Null while it sounds behind a move, or run out.
+     */
+    private fun World.cutOff(song: Song): World? {
+        val on = room.on?.takeIf { it.start.entryId == song.id && room.held == null && !room.out && room.waiting?.start?.let { waiting -> waiting != it.start } != true } ?: return null
+        val cut = copy(room = room.copy(waiting = null).without(song.id))
+        val next = room.after(song.id) ?: return cut.copy(room = cut.room.copy(on = on.copy(positionMs = song.ms, atMs = now), out = true))
+        return cut.movedTo(next.id, 0)
     }
 
     /**
@@ -774,7 +782,8 @@ class TimelineCheckTest {
                 Doing.END_NOW -> !room.out && room.on != null && room.waiting == null
                 Doing.SHUFFLE -> !room.out
                 Doing.UNSHUFFLE -> room.unshuffled != null
-                Doing.HASH_READY, Doing.HASH_FAILS -> unhashed() != null
+                Doing.HASH_READY -> unhashed() != null
+                Doing.HASH_FAILS -> failing() != null
                 Doing.HAND_OVER -> host == ROOK && phones.getValue(WREN).got != null
                 Doing.LET_WREN -> host != WREN
                 Doing.SHORT, Doing.LONG -> now < TIME_MAX
@@ -800,6 +809,9 @@ class TimelineCheckTest {
 
     /** The song a read would start on, in the oracle's room: the held target, else the first song still unread. */
     private fun World.unhashed(): Long? = room.at(now).let { room -> room.held?.start?.entryId?.takeIf { room.song(it)?.read == false } ?: room.songs.firstOrNull { !it.read && !it.gone }?.id }
+
+    /** The song whose read fails next: one not read yet, else the song sounding, which may still fail (18.20 item 6). */
+    private fun World.failing(): Long? = unhashed() ?: room.at(now).let { room -> room.on?.start?.entryId?.takeIf { !room.out && room.live(it) != null } }
 
     private fun World.nextAfterCursor(): Long? = room.at(now).let { room ->
         val cursor = room.sent?.start?.entryId ?: return null
@@ -987,7 +999,7 @@ class TimelineCheckTest {
             Doing.NEAR_END -> "to 500 ms before ${title(room.at(now).sent?.start?.entryId)} ends"
             Doing.BOUNDARY -> "past the end of ${title(room.at(now).sent?.start?.entryId)}"
             Doing.HASH_READY -> "${title(unhashed())} is read"
-            Doing.HASH_FAILS -> "${title(unhashed())} cannot be read"
+            Doing.HASH_FAILS -> "${title(failing())} cannot be read"
             Doing.PLAY_NEXT -> "${host.cap()} adds Gorse with Play next (unread)"
             Doing.MOVE_NEXT -> "${host.cap()} moves ${title(nextAfterCursor())} to the end"
             Doing.SHUFFLE -> "${host.cap()} shuffles the songs to come (seed $now)"
