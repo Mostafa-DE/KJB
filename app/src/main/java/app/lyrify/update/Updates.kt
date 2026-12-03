@@ -546,7 +546,8 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
     private val root = File(context.cacheDir, FOLDER)
     private val folder = File(root, apk.sha256)
     private val spec = ModelSpec(APK, apk.url, apk.sha256, apk.bytes)
-    private val store = ModelStore(folder, listOf(spec), folder)
+    // Room for the APK twice: the install session copies it.
+    private val store = ModelStore(folder, listOf(spec), folder, spareBytes = apk.bytes)
     private val file: File get() = store.file(spec)
 
     override suspend fun download(progress: suspend (Long, Long) -> Unit): Download {

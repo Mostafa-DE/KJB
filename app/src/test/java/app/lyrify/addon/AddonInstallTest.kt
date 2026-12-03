@@ -157,6 +157,19 @@ class AddonInstallTest {
     }
 
     @Test
+    fun `a download without room on the phone is its own failure, not the network's, and the part stays`() = runTest {
+        phone.downloaded = Download.Interrupted("not enough free space", noRoom = true)
+        val installer = installer()
+
+        installer.start()
+        runCurrent()
+
+        assertEquals(InstallState.Failed(InstallFailure.NO_ROOM), installer.state.value)
+        assertFalse("discard" in phone.calls)
+        assertEquals(1, failures)
+    }
+
+    @Test
     fun `a file that is not the pinned one is a failure, and nothing is installed`() = runTest {
         phone.downloaded = Download.Failed("checksum mismatch, download deleted")
         val installer = installer()

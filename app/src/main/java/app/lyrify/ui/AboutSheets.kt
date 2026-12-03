@@ -149,7 +149,7 @@ private fun addonUpdateTitle(update: AddonUpdate): String =
 
 /** What an install is doing, under its title; nothing while it waits for a tap. */
 @Composable
-private fun InstallLine(install: InstallState) {
+internal fun InstallLine(install: InstallState) {
     val context = LocalContext.current
     val line = when (install) {
         InstallState.Idle -> return
@@ -164,6 +164,7 @@ private fun InstallLine(install: InstallState) {
             when (install.reason) {
                 InstallFailure.NOT_PUBLISHED -> R.string.update_failed_not_published
                 InstallFailure.NETWORK -> R.string.update_failed_network
+                InstallFailure.NO_ROOM -> R.string.tags_no_space
                 InstallFailure.DOWNLOAD -> R.string.update_failed_download
                 InstallFailure.NOT_KJBS -> R.string.update_failed_not_kjbs
                 InstallFailure.INSTALL -> R.string.update_failed_install

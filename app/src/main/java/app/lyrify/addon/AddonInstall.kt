@@ -63,8 +63,11 @@ enum class InstallFailure {
     /** This build pins no add-on to download (the release value is still a placeholder). */
     NOT_PUBLISHED,
 
-    /** The download stopped (the network, a busy server, no room yet); trying again goes on from where it stopped. */
+    /** The download stopped (the network, a busy server); trying again goes on from where it stopped. */
     NETWORK,
+
+    /** Not enough free space on the phone for the download and its install: the user frees some and tries again. */
+    NO_ROOM,
 
     /** The file is gone from the release, or is not the pinned one (its size or SHA-256): deleted. */
     DOWNLOAD,
@@ -402,9 +405,9 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
     private suspend fun next(): InstallState {
         if (!pinned) return InstallState.Failed(InstallFailure.NOT_PUBLISHED)
         _state.value = InstallState.Downloading(0, 0)
-        when (port.download { done, total -> _state.value = InstallState.Downloading(done, total) }) {
+        when (val end = port.download { done, total -> _state.value = InstallState.Downloading(done, total) }) {
             Download.Done -> Unit
-            is Download.Interrupted -> return InstallState.Failed(InstallFailure.NETWORK)
+            is Download.Interrupted -> return InstallState.Failed(if (end.noRoom) InstallFailure.NO_ROOM else InstallFailure.NETWORK)
             // The downloader deleted a file that was not the pinned one.
             is Download.Failed -> return InstallState.Failed(InstallFailure.DOWNLOAD)
         }
@@ -473,7 +476,8 @@ internal object GitHubReleases : ModelHosts {
  */
 internal class AndroidInstallPort(private val context: Context, private val addon: KjbAddon) : InstallPort {
     private val folder = File(context.cacheDir, addon.folder)
-    private val store get() = ModelStore(folder, listOf(addon.apk.spec), folder)
+    // Room for the APK twice: the install session copies it.
+    private val store get() = ModelStore(folder, listOf(addon.apk.spec), folder, spareBytes = addon.apk.bytes)
     private val apk: File get() = store.file(addon.apk.spec)
 
     override suspend fun download(progress: suspend (Long, Long) -> Unit): Download {

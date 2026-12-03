@@ -212,6 +212,8 @@ class ModelStore(
     val specs: List<ModelSpec>,
     /** Where archives are downloaded: app-private cache. */
     val cache: File,
+    /** Room to leave free beyond the files: the models' [SPARE_BYTES], or an APK's size (its install session copies it). */
+    val spareBytes: Long = SPARE_BYTES,
 ) {
     val totalBytes: Long get() = specs.totalBytes()
 
@@ -249,7 +251,7 @@ class ModelStore(
     fun bytesOnDisk(): Long = specs.sumOf { if (has(it)) it.bytes else part(it).length().coerceAtMost(it.bytes) }
 
     /**
-     * Free space the download still needs at its fullest, plus [SPARE_BYTES]. The models come one after the other in
+     * Free space the download still needs at its fullest, plus [spareBytes]. The models come one after the other in
      * [specs] order, and an archive's zip and its files are on disk together until the zip is deleted once unpacked; so
      * the most the disk holds beyond today is, at some model, what the ones before it added plus its own rest (and an
      * archive's files). What a model not in place already has under its name (a folder whose unpacking was cut short)
@@ -271,7 +273,7 @@ class ModelStore(
             // In place: a file adds the rest of its bytes; an archive adds its files, and its zip (the part) is deleted.
             added += (if (spec.unpack == null) spec.bytes - onDisk else unpacked - onDisk) - replaced
         }
-        return peak + SPARE_BYTES
+        return peak + spareBytes
     }
 
     /**
@@ -349,10 +351,13 @@ sealed interface Download {
     @SerialName("done")
     data object Done : Download
 
-    /** Worth trying again later: the network, a busy server, no room yet. What was downloaded stays. */
+    /**
+     * Worth trying again later: the network, a busy server, no room yet ([noRoom]: not enough free space to start). What
+     * was downloaded stays. A KJB or add-on from before [noRoom] reads it as any other stop (Wire ignores unknown keys).
+     */
     @Serializable
     @SerialName("interrupted")
-    data class Interrupted(val reason: String) : Download
+    data class Interrupted(val reason: String, val noRoom: Boolean = false) : Download
 
     /** Will not get better by itself: a file that is not the pinned one (its part is deleted), a link gone or off Hugging Face. */
     @Serializable
@@ -419,7 +424,7 @@ class ModelDownloader(
         if (!store.removeRetired()) log("a model an earlier version used could not be deleted")
         val needed = store.bytesNeeded()
         if (needed > 0 && freeBytes(store.folder) < needed) {
-            return@withContext Download.Interrupted("not enough free space: $needed bytes needed")
+            return@withContext Download.Interrupted("not enough free space: $needed bytes needed", noRoom = true)
         }
         val total = store.totalBytes
         val meter = Meter(total, progress)
