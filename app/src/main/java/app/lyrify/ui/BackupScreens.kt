@@ -296,7 +296,8 @@ fun rememberBackupActions(setAutomatic: (Boolean) -> Unit): BackupActions {
             // The user lets the data go: every note is cleared, so backups are whole again and rotation resumes.
             startFresh = {
                 scope.launch {
-                    val notes = withContext(Dispatchers.IO) { StartedOver.all(app.filesDir).onEach { it.clear() } }
+                    // Finished even if Settings closes meanwhile, as a backup's write is.
+                    val notes = withContext(Dispatchers.IO + NonCancellable) { StartedOver.all(app.filesDir).onEach { it.clear() } }
                     Log.i(LOG_TAG, "backup: started fresh, ${notes.size} notes cleared")
                     lost.value = notes.any { it.pending }
                 }
