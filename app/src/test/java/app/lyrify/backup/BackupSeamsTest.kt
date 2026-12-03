@@ -327,7 +327,10 @@ class BackupSeamsTest {
         assertEquals("{ not covers", File(folder.root, "covers-tags.json.unreadable").readText())
         assertTrue(store.readable)
         note.clear()
-        assertTrue(CoversTagsStore(file).also { it.load() }.readable)
+        val next = CoversTagsStore(file)
+        // historySeen 0, not null (a file from before it was kept): History still rebuilds the Done rows from it.
+        assertEquals(0L, next.load().historySeen)
+        assertTrue(next.readable)
         assertFalse(note.pending)
     }
 

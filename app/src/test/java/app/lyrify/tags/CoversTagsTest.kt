@@ -944,7 +944,7 @@ class CoversTagsTest {
 
         assertEquals(1, again.state.value.done.size)
         assertTrue(StartedOver(storeFile.absoluteFile.parentFile, CoversTagsStore.NOTE).pending)
-        // A fresh file took its place, so Start fresh sticks; the next start rebuilds the Done rows from it the same way.
+        // A fresh file took its place, so Start fresh sticks, and the rebuilt Done rows are written to it for the next start.
         assertTrue(again.readable)
         val third = flow()
         advanceUntilIdle()

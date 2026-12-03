@@ -87,14 +87,16 @@ class RecentSearchesTest {
         assertTrue(recent.addAll(listOf("ferry", "lantern")))
         assertEquals(listOf("ferry", "lantern", "bell"), recent.state.value)
         assertEquals(listOf("ferry", "lantern", "bell"), RecentSearchesStore(file).load())
+        // One that changes nothing is written too: the file may be behind the list (a search whose write failed).
+        RecentSearchesStore(file).save(listOf("moss"))
+        assertTrue(recent.addAll(listOf("ferry")))
+        assertEquals(listOf("ferry", "lantern", "bell"), RecentSearchesStore(file).load())
 
         // Its folder is a file: nothing can be stored.
         val broken = File(temp.root, "not-a-folder").apply { writeText("") }
         val failing = RecentSearches(RecentSearchesStore(File(broken, "search-history.json")), backgroundScope, StandardTestDispatcher(testScheduler))
         assertFalse(failing.addAll(listOf("ferry")))
         assertEquals(emptyList<String>(), failing.state.value)
-        // One that changes nothing counts only once written too: a search whose write failed leaves the file behind.
-        assertFalse(failing.addAll(emptyList()))
     }
 
     @Test
