@@ -260,6 +260,60 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a song all here whose save did not go is never expired as KJB starts again, its part kept for the save`() = runTest {
+        val bytes = Random(52).nextBytes(300_000)
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, bytes, backgroundScope)
+        var now = 2_000L
+        val receiver = Side("receiver", server, listOf(juniper), clock = { now })
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        receiver.phone.saveFails = true
+        assertEquals(FileStep.RETRY, files.receive(fileId))
+        receiver.phone.saveFails = false
+        server.expire()
+        now = card.file!!.expiresAt + 1
+
+        val again = receiver.files(backgroundScope)
+        again.start()
+        assertEquals(FileStage.RECEIVING, again.incoming.value.getValue(fileId).stage)
+        assertEquals(FileStep.DONE, again.receive(fileId))
+        assertArrayEquals(bytes, File(receiver.phone.saves.single()).readBytes())
+    }
+
+    @Test
+    fun `a save that keeps failing stops as failed, or as no room on a full disk, while one waiting for All files access waits on`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        // Without All files access it waits for it, however long.
+        val (waiting, waitingCard) = sent(server, Random(53).nextBytes(200_000), backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, waitingCard))
+        receiver.phone.access = false
+        repeat(SongFiles.SAVE_TRIES + 2) { assertEquals(FileStep.RETRY, files.receive(waiting)) }
+        assertEquals(FileStage.RECEIVING, files.incoming.value.getValue(waiting).stage)
+        receiver.phone.access = true
+
+        // A save that cannot be made: failed after its last try, its part gone.
+        receiver.phone.saveFails = true
+        val (failing, failingCard) = sent(server, Random(54).nextBytes(200_000), backgroundScope)
+        files.received(juniper, Message.Share("m2", 3_000, failingCard))
+        repeat(SongFiles.SAVE_TRIES - 1) { assertEquals(FileStep.RETRY, files.receive(failing)) }
+        assertEquals(FileStep.FAILED, files.receive(failing))
+        assertEquals(FileStage.FAILED, files.incoming.value.getValue(failing).stage)
+        assertTrue(receiver.dir.listFiles().orEmpty().none { it.name.startsWith(failing) })
+
+        // The disk full by then: no room.
+        val (full, fullCard) = sent(server, Random(55).nextBytes(200_000), backgroundScope)
+        files.received(juniper, Message.Share("m3", 4_000, fullCard))
+        assertEquals(FileStep.RETRY, files.receive(full))
+        receiver.phone.room = false
+        repeat(SongFiles.SAVE_TRIES - 2) { assertEquals(FileStep.RETRY, files.receive(full)) }
+        assertEquals(FileStep.FAILED, files.receive(full))
+        assertEquals(FileStage.NO_ROOM, files.incoming.value.getValue(full).stage)
+    }
+
+    @Test
     fun `back in KJB, a song file still under way is queued again at once, so a save that waited for All files access goes on`() = runTest {
         // fx8, the trace's cause 4: without All files access the save is retried, at WorkManager's backoff of up to 5 h.
         val server = FakeFiles { 1_000L }
@@ -2050,6 +2104,9 @@ class SongFilesTest {
         var hashFails = false
         var saveFails = false
         var room = true
+
+        /** All files access ([canSave]): without it no save goes. */
+        var access = true
         var free = Long.MAX_VALUE
         var wifiOnly = false
         var askFirst = false
@@ -2088,7 +2145,7 @@ class SongFilesTest {
         override suspend fun hash(path: String, size: Long): String? = if (hashFails) null else if (wrongHash) "test:other" else File(path).takeIf { it.length() == size }?.readBytes()?.let(::hashOf)
 
         override suspend fun save(part: File, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? {
-            if (saveFails) return null
+            if (saveFails || !access) return null
             val folder = savedIn!!.apply { mkdirs() }
             // As PhoneFiles does: a path written down holding no song taken again, else the first free name, taken by creating it.
             val to = at?.let(::File)?.takeIf { it.parentFile == folder && it.length() == 0L } ?: DownloadFolders.free(folder, "${song.artist} - ${song.title}.$ext")
@@ -2104,6 +2161,8 @@ class SongFilesTest {
         }
 
         override fun room(size: Long): Boolean = room && size <= free
+
+        override fun canSave(): Boolean = access
 
         override fun receiveLater(fileId: String, wifiOnly: Boolean) {
             receives += fileId to wifiOnly

@@ -222,6 +222,9 @@ interface FilePhone {
     /** Whether a song of [size] bytes fits on the disk, with room to spare. */
     fun room(size: Long): Boolean
 
+    /** Whether songs may be saved into the kjb folder now: All files access given. */
+    fun canSave(): Boolean
+
     /** The download of [fileId] as a background job, on Wi-Fi only or any network. */
     fun receiveLater(fileId: String, wifiOnly: Boolean)
 
@@ -274,7 +277,8 @@ enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM, HELD
  * stands, how many of its records are [got], and the path it was [saved] at. A Camp's [temporary] copy (fx14) is saved in
  * the app's own folder instead of the kjb folder, and goes on leave, end or the next start. The synced [lyrics] that came
  * with it (4.3), till they go to the lyrics pipeline with the song saved; a temporary copy keeps them for Save. [had]: the
- * same audio was on this phone already (u6), [saved] names that copy, and nothing was fetched or saved for it.
+ * same audio was on this phone already (u6), [saved] names that copy, and nothing was fetched or saved for it. [tries]: the
+ * runs whose save did not go, All files access given (c5).
  */
 @Serializable
 data class IncomingFile(
@@ -289,6 +293,7 @@ data class IncomingFile(
     val temporary: Boolean = false,
     val lyrics: CardLyrics? = null,
     val had: Boolean = false,
+    val tries: Int = 0,
 )
 
 /**
@@ -739,12 +744,14 @@ class SongFiles(
      */
     suspend fun start() {
         val now = clock()
+        // All here, its save not gone yet (c5): never expired, as it needs nothing of the server but its ack.
+        val here = withContext(Dispatchers.IO) { book().incoming.filter { it.stage in UNDER_WAY && !it.temporary && arrival(it).complete }.mapTo(HashSet()) { it.fileId } }
         // A book not read or not written stops here: its parts stay, and what is under way goes on at the next start (fx17).
         val book = change { book ->
             book.copy(
                 sent = book.sent.filter { now - it.expiresAt < KEEP_MS }.map { if (it.expiresAt <= now) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList(), sealed = emptyMap()) else it },
                 // A Camp's temporary copies are over with the run they came in (fx14, a crash too).
-                incoming = book.incoming.filter { now - it.at < KEEP_MS && !it.temporary }.map { if ((it.stage in UNDER_WAY || it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY) && it.file.expiresAt <= now) it.copy(stage = FileStage.EXPIRED) else it },
+                incoming = book.incoming.filter { now - it.at < KEEP_MS && !it.temporary }.map { if ((it.stage in UNDER_WAY || it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY) && it.file.expiresAt <= now && it.fileId !in here) it.copy(stage = FileStage.EXPIRED) else it },
                 wants = book.wants.filter { now - it.at < KEEP_MS },
             )
         } ?: return
@@ -1188,7 +1195,16 @@ class SongFiles(
                 // must not write LRCLIB's first (Grok review).
                 had ?: (kept ?: phone.save(part, entry.song, entry.file.ext, at = now.saved, chosen = { path -> change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(saved = path) else it }) } != null }))
                     ?.also { if (now.lyrics != null) phone.lyrics(it, now.song, now.lyrics) }
-            } ?: return FileStep.RETRY
+            } ?: run {
+                // Tried again while All files access is not given; else only so often (c5): then failed, or no room on a full disk.
+                if (!now.temporary && !phone.canSave()) return FileStep.RETRY
+                if (now.tries + 1 < SAVE_TRIES) return FileStep.RETRY.also { change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(tries = it.tries + 1) else it }) } }
+                log("song file: not saved, given up")
+                arrival.failed = true
+                arrivals.remove(entry.fileId)?.delete()
+                stage(entry.fileId, if (phone.room(entry.file.size)) FileStage.FAILED else FileStage.NO_ROOM)
+                return FileStep.FAILED
+            }
             // The token stays till its ack went: the next run sends it again.
             val acked = entry.file.token?.let { server.ackFile(entry.fileId, it) } ?: true
             // Not written: the book stays as the disk has it, under way with its token, and the part stays for the next run (fx17);
@@ -1662,6 +1678,9 @@ class SongFiles(
         /** The most such songs read to tell (u6): each costs a whole read. */
         private const val SAME_LENGTH_MAX = 8
 
+        /** The runs a song all here is tried to be saved in, All files access given (c5): then it failed. */
+        internal const val SAVE_TRIES = 5
+
         private const val KJB = "kjb"
         private const val MUSIC = "Music"
         private const val KEY_BYTES = 32
@@ -1778,7 +1797,7 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
     }
 
     override suspend fun save(part: File, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? = withContext(Dispatchers.IO) {
-        if (!Environment.isExternalStorageManager()) return@withContext null
+        if (!canSave()) return@withContext null
         // A build that changes only its test folder keeps the same folders inside it, as Downloads does.
         val root = Environment.getExternalStorageDirectory().path.let { if (Lyrify.writes.testFolderOnly) "$it/${SharedWrites.TEST_FOLDER}" else it }
         val folder = SongFiles.kjbFolder(File(root))
@@ -1818,6 +1837,8 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
         LibraryGraph.repository(context).refresh()
         target.path
     }
+
+    override fun canSave(): Boolean = Environment.isExternalStorageManager()
 
     override fun room(size: Long): Boolean = listOf(context.noBackupFilesDir, Environment.getExternalStorageDirectory()).all { folder ->
         try {
