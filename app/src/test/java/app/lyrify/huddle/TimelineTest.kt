@@ -725,10 +725,32 @@ class TimelineTest {
     }
 
     @Test
+    fun `the duplicate check runs before any staleness check, and a chained tap is stale too once the room left its base, so it never pulls the room back (18_16 items 1 and 2, Grok review)`() {
+        // Below the log's start yet covered by a move still in the log: DUPLICATE, never STALE.
+        val log = camp().tap(CampAction.NEXT, 1_000, WREN, c = Start(1, 1), o = 0).tap(CampAction.SEEK, 1_500, positionMs = 2_000).tap(CampAction.SEEK, 1_600, positionMs = 3_000).sent()
+        val pruned = log.does(Command.Unshuffle, 62_000)
+        assertEquals(1, pruned.logFrom)
+        val late = pruned.tap(CampAction.NEXT, 62_100, KIT, c = Start(1, 1), positionMs = 18_000, o = 0)
+        assertEquals(Outcome.DUPLICATE, late.outcomes.last())
+        assertEquals(Start(2, 2), late.taps.last().target)
+        // A duplicate's chained tap after the room walked twice from the winner's target: STALE, the room stays on Driftwood.
+        val shown = camp().tap(CampAction.NEXT, 1_000, WREN, c = Start(1, 1), o = 0).sent()
+        val twice = shown.tap(CampAction.NEXT, 45_000, KIT, c = Start(1, 1), positionMs = 1_000, o = 0).tap(CampAction.NEXT, 45_000, KIT, c = Start(1, 1), positionMs = 1_000, o = 0, a = 1)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE, Outcome.STALE), twice.outcomes)
+        assertEquals(Start(4, 4), twice.current?.start)
+        assertNull(twice.pending)
+        // A pick lands between a member's two fast Nexts: the chained one duplicates the pick, a move from its base, and the picked song plays (17.3, 18.5).
+        val picked = camp().tap(CampAction.NEXT, 5_000, KIT, c = Start(1, 1), o = 0).pick(4, 5_100).tap(CampAction.NEXT, 5_200, KIT, c = Start(1, 1), o = 0, a = 1)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED, Outcome.DUPLICATE), picked.outcomes)
+        assertEquals(Place(4, 3, 0, 5_550), picked.pending)
+    }
+
+    @Test
     fun `a new host answers a member tap the old host applied as a no-op, applies one it never got, drops one chained to a tap it has no record of (CHAIN), and its first send answers no old tap (16_5, 18_3)`() {
         val applied = camp().tap(CampAction.NEXT, 5_000, KIT, c = Start(1, 1), o = 0).sent().wire(6_000)
         val resent = Command.Tap(Tapped(KIT, 1), null, CampAction.NEXT, 0, Start(1, 1), 5_000)
-        assertEquals(listOf(Outcome.STALE), Timeline.rebuilt(WREN, applied, seq = 100, rev = 1, serverNow = 6_500).does(resent, 6_500).outcomes)
+        // Its base song is not in the new host's timeline: GONE, checked before any staleness (18.16 item 2).
+        assertEquals(listOf(Outcome.GONE), Timeline.rebuilt(WREN, applied, seq = 100, rev = 1, serverNow = 6_500).does(resent, 6_500).outcomes)
         val rebuilt = Timeline.rebuilt(WREN, camp().wire(5_500), seq = 100, rev = 1, serverNow = 6_000)
         assertEquals(emptyMap<String, Timeline.Answer>(), rebuilt.wire(6_000).k)
         assertEquals(listOf(Outcome.APPLIED), rebuilt.does(resent, 6_000).outcomes)

@@ -470,10 +470,10 @@ class TimelineCheckTest {
         }
         if (base == null) return judgedAs(Outcome.GONE, null, 0)
         val song = room.live(base.entryId) ?: return judgedAs(Outcome.GONE, base, baseMs)
-        // A Next or Previous of its own (no tap before it unanswered) from a start neither named nor walked from into the one named is stale (18.4).
-        val stale = truth.a == null && base != named?.start && base != named?.from
+        // A tap from a start neither named nor walked from into the one named is stale (18.4), chained or not (18.16 item 2); the log's gate only for one of its own (18.2).
+        val stale = base != named?.start && base != named?.from
         if (truth.kind == Kind.SEEK) {
-            if (stale && truth.seen < logFrom) return judgedAs(Outcome.STALE, base, baseMs)
+            if (stale && truth.a == null && truth.seen < logFrom) return judgedAs(Outcome.STALE, base, baseMs)
             if (room.out || base != named?.start) return judgedAs(Outcome.NOT_NAMED, base, baseMs)
             // Where it was dragged, on its song's bar (a bar ends 1 ms before the song does, section 3), at the same start.
             val x = truth.x.coerceIn(0, song.ms - 1)

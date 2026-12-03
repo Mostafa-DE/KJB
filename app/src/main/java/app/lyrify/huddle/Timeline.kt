@@ -317,16 +317,17 @@ data class Timeline(
                 }
                 fun no(outcome: Outcome) = logged(outcome, base, baseMs)
                 if (base == null) return no(Outcome.GONE)
-                val stale = command.a == null && base != named?.start && base != named?.from
-                if (command.o < logFrom && stale) return no(Outcome.STALE)
                 val entry = live(base.entryId) ?: return no(Outcome.GONE)
+                // A base neither named nor walked from into the one named is stale (18.4), chained or not (18.16); the log's gate is for unchained taps only (18.2).
+                val stale = base != named?.start && base != named?.from
                 if (command.action == CampAction.SEEK) {
+                    if (command.a == null && command.o < logFrom && stale) return no(Outcome.STALE)
                     if (mode == Mode.RAN_OUT || base != named?.start) return no(Outcome.NOT_NAMED)
                     val lengthMs = entry.card.durationMs
                     val x = if (lengthMs > 0) command.positionMs.coerceIn(0, lengthMs - 1) else command.positionMs.coerceAtLeast(0)
                     return seeked(x, serverNow, stamp).logged(Outcome.APPLIED, base, baseMs, base, x)
                 }
-                // P1: the first move from this start by another phone, one this phone had not seen yet, wins.
+                // P1: the first move from this start by another phone, one this phone had not seen yet, wins, before any staleness (18.16).
                 taps.firstOrNull { it.by.phone != command.by.phone && it.move && it.base == base && (it.outcome == Outcome.HELD || it.outcome == Outcome.APPLIED) && (it.shownAt ?: Long.MAX_VALUE) > command.o }
                     ?.let { return logged(Outcome.DUPLICATE, base, baseMs, it.target, it.targetMs) }
                 if (stale) return no(Outcome.STALE)
