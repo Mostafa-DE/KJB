@@ -1695,6 +1695,31 @@ class SongFilesTest {
     }
 
     @Test
+    fun `the same audio under other tags, a rip named Track 07 with no artist, is found by its hash and never saved again`() = runTest {
+        val bytes = Random(48).nextBytes(200_000)
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, bytes, backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        // Same extension and length within 250 ms, nearest first: the rip, then songs that are not it.
+        val rip = receiver.song(bytes, at = "Music/Rips/Track 07.mp3").copy(title = "Track 07", artist = null, album = null, durationMs = lantern.durationMs + 120)
+        val other = receiver.song(Random(49).nextBytes(200_000), at = "Music/Rips/Track 08.mp3").copy(title = "Track 08", artist = null, album = null, durationMs = lantern.durationMs + 40)
+        // Another format, or a length further off: never read.
+        val flac = receiver.song(bytes, at = "Music/Rips/Track 07.flac").copy(title = "Track 07", artist = null, durationMs = lantern.durationMs)
+        val longer = receiver.song(bytes, at = "Music/Rips/Track 09.mp3").copy(title = "Track 09", artist = null, durationMs = lantern.durationMs + 400)
+        receiver.phone.library += listOf(rip, other, flac, longer)
+        val files = receiver.files(backgroundScope)
+
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        val entry = files.incoming.value.getValue(fileId)
+        assertEquals(FileStage.SAVED, entry.stage)
+        assertEquals(rip.path, entry.saved)
+        assertTrue(entry.had)
+        assertEquals(listOf(other.path, rip.path), receiver.phone.hashed.distinct())
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        assertTrue(receiver.phone.saves.isEmpty())
+    }
+
+    @Test
     fun `the same song sent again once it arrived, or by a second friend, is not saved twice`() = runTest {
         val bytes = Random(42).nextBytes(200_000)
         val server = FakeFiles { 1_000L }

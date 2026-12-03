@@ -1062,20 +1062,26 @@ class SongFiles(
 
     /**
      * This phone's copy of a friend's song file [file], the song [song] (u6), of the few songs that may be it only: a song
-     * file received before with its audio hash, then the library's songs of its title and artist within 2 s (another
-     * version of it, when none has that hash) and its [CardMatcher] match. Null for none, or with a library that cannot be
-     * read and none received.
+     * file received before with its audio hash, the library's songs of its format within [SAME_LENGTH_MS] whatever their
+     * tags (a rip named otherwise, nearest first, [SAME_LENGTH_MAX] at most), then its songs of its title and artist
+     * within 2 s (another version of it, when none has that hash) and its [CardMatcher] match. Null for none, or with a
+     * library that cannot be read and none received.
      */
     private suspend fun alreadyHere(song: CardSong, file: SongFile): Copy? {
         val received = book().incoming.filter { it.fileId != file.fileId && it.file.hash == file.hash && it.stage == FileStage.SAVED && !it.temporary }.mapNotNull { it.saved }
         val songs = phone.songs().orEmpty()
         val title = TrackNames.normalize(song.title)
-        val (versions, loose) = withContext(Dispatchers.Default) {
+        val (near, versions, loose) = withContext(Dispatchers.Default) {
             val match = CardMatcher(songs).match(song)
-            songs.filter { title.isNotEmpty() && abs(it.durationMs - song.durationMs) <= SongMatcher.LENGTH_TOLERANCE_MS && TrackNames.normalize(it.title) == title && TrackNames.normalize(it.artist.orEmpty()) == TrackNames.normalize(song.artist.orEmpty()) } +
-                listOfNotNull((match as? Match.Found)?.song) to (match as? Match.Maybe)?.song
+            Triple(
+                songs.filter { it.path.substringAfterLast('.', "").equals(file.ext, ignoreCase = true) && abs(it.durationMs - song.durationMs) <= SAME_LENGTH_MS }
+                    .sortedBy { abs(it.durationMs - song.durationMs) }.take(SAME_LENGTH_MAX),
+                songs.filter { title.isNotEmpty() && abs(it.durationMs - song.durationMs) <= SongMatcher.LENGTH_TOLERANCE_MS && TrackNames.normalize(it.title) == title && TrackNames.normalize(it.artist.orEmpty()) == TrackNames.normalize(song.artist.orEmpty()) } +
+                    listOfNotNull((match as? Match.Found)?.song),
+                (match as? Match.Maybe)?.song,
+            )
         }
-        phone.sameAudio(received + (versions + listOfNotNull(loose)).map { it.path }, file.hash)?.let { return Copy(it) }
+        phone.sameAudio(received + (near + versions + listOfNotNull(loose)).map { it.path }, file.hash)?.let { return Copy(it) }
         return Copy(null).takeIf { versions.isNotEmpty() }
     }
 
@@ -1646,6 +1652,12 @@ class SongFiles(
 
         /** A file sent is granted again only with this much of it left; else a new one. */
         private const val REUSE_MS: Long = 60 * 60_000
+
+        /** A song of this phone that may be a friend's file under other tags (u6): its format, and a length this close. */
+        private const val SAME_LENGTH_MS: Long = 250
+
+        /** The most such songs read to tell (u6): each costs a whole read. */
+        private const val SAME_LENGTH_MAX = 8
 
         private const val KJB = "kjb"
         private const val MUSIC = "Music"
