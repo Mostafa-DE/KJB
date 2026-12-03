@@ -117,7 +117,8 @@ data class Timeline(
         /**
          * A Next, Previous or SEEK ([action]) from [c] at [positionMs] (a SEEK's, where it was dragged) of the state [o] its
          * phone saw; [allowed] whether the host's gate ([campControls]) lets its phone in at the fold (18.11). A PAUSE or
-         * PLAY, an older KJB member's CONTROL, is never let in (18.14).
+         * PLAY, an older KJB member's CONTROL, is never let in (18.14). A tap with [a] may show a guess: [c] is then the
+         * guessed entry, with no start number of its own, at its guessed place, so only its entry counts (18.21 item 6).
          */
         data class Tap(override val by: Tapped, override val a: Long?, val action: CampAction, val o: Long, val c: Start?, val positionMs: Long, val allowed: Boolean = true) : Tapping
 
@@ -353,8 +354,9 @@ data class Timeline(
                         }?.let { it.target to it.targetMs }
                         ?: return logged(Outcome.CHAIN, null, 0)
                 }
-                // At its own place when its face shows that very start, as a phone alone runs on; else at the place tap `a` left it. A scrub is at its drag (18.21 item 2, 18.20 item 10).
-                val baseMs = if (command.action == CampAction.SEEK || base == command.c) command.positionMs else recordedMs
+                // At its own place when its face shows that song, a guess too, as a phone alone runs on; else at the place tap `a` left it. A scrub is at its drag
+                // (18.21 items 2 and 6, 18.20 item 10).
+                val baseMs = if (command.action == CampAction.SEEK || base?.entryId == command.c?.entryId) command.positionMs else recordedMs
                 fun no(outcome: Outcome) = logged(outcome, base, baseMs)
                 // The host's gate at the fold, once its base is resolved (18.11, 18.21 item 1): a tap it does not let in changes nothing, and no pause or play is for everyone (18.14).
                 if (!command.allowed || command.action == CampAction.PAUSE || command.action == CampAction.PLAY) return no(Outcome.NOT_ALLOWED)

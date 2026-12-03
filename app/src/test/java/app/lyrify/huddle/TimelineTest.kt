@@ -698,7 +698,8 @@ class TimelineTest {
         assertEquals(Place(1, 3, 0, 19_950), walked.pending)
         val restart = camp().rebased(25_000).tap(CampAction.PREVIOUS, 25_000).tap(CampAction.PREVIOUS, 25_100, WREN, c = Start(2, 2), positionMs = 6_100, o = 0)
         assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE), restart.outcomes)
-        val back = restart.tap(CampAction.PREVIOUS, 25_200, WREN, c = Start(2, 2), positionMs = 6_200, o = 0, a = 1)
+        // Its face shows its guess, Birch again at 100 ms, so its second Previous goes back (18.21 item 6).
+        val back = restart.tap(CampAction.PREVIOUS, 25_200, WREN, c = Start(2, 0), positionMs = 100, o = 0, a = 1)
         assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE, Outcome.APPLIED), back.outcomes)
         assertEquals(Place(1, 4, 0, 25_650), back.pending)
     }
@@ -709,10 +710,11 @@ class TimelineTest {
         assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), twice.outcomes)
         assertEquals(Place(3, 3, 0, 5_550), twice.pending)
         val birch = camp().rebased(25_000)
-        val back = birch.tap(CampAction.PREVIOUS, 25_000, WREN).tap(CampAction.PREVIOUS, 25_100, WREN, c = Start(2, 2), positionMs = 6_100, o = 0, a = 1)
+        // The chained tap's face shows its guess: Birch again, or Cedar, at 100 ms (18.21 item 6).
+        val back = birch.tap(CampAction.PREVIOUS, 25_000, WREN).tap(CampAction.PREVIOUS, 25_100, WREN, c = Start(2, 0), positionMs = 100, o = 0, a = 1)
         assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), back.outcomes)
         assertEquals(Place(1, 4, 0, 25_550), back.pending)
-        val returned = birch.tap(CampAction.NEXT, 25_000, WREN).tap(CampAction.PREVIOUS, 25_100, WREN, c = Start(2, 2), positionMs = 6_100, o = 0, a = 1)
+        val returned = birch.tap(CampAction.NEXT, 25_000, WREN).tap(CampAction.PREVIOUS, 25_100, WREN, c = Start(3, 0), positionMs = 100, o = 0, a = 1)
         assertEquals(Place(2, 4, 0, 25_550), returned.pending)
     }
 
@@ -902,6 +904,16 @@ class TimelineTest {
         assertEquals(Start(5, 5) to 1_000L, scrub.taps.last().let { it.base to it.baseMs })
         val back = scrub.tap(CampAction.PREVIOUS, 100_100, WREN, c = null, o = 0, a = 2)
         assertEquals(Place(4, 6, 0, 100_550), back.pending)
+    }
+
+    @Test
+    fun `a chained tap's face is its guess, an entry with no start number, so a Previous 3_5 s into a skipped-to song restarts it (18_21 item 6, council r5 Opus F1)`() {
+        // Kit's Next onto Ember, not sent yet; its Previous 3.5 s into the Ember its screen guesses, chained on it: Ember again, never back to Driftwood.
+        val skipped = camp().rebased(60_000).tap(CampAction.NEXT, 60_000, KIT, c = Start(4, 4), o = 0)
+        val back = skipped.tap(CampAction.PREVIOUS, 63_500, KIT, c = Start(5, 0), positionMs = 3_500, o = 0, a = 1)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), back.outcomes)
+        assertEquals(Start(5, 5) to 3_500L, back.taps.last().let { it.base to it.baseMs })
+        assertEquals(Place(5, 6, 0, 63_950), back.pending)
     }
 
     @Test
