@@ -532,12 +532,15 @@ object BackupBundle {
             songsVersion > SONGS_VERSION -> files[SONGS]?.decodeToString()?.let(::songs).orEmpty()
             else -> songs(files[SONGS]?.decodeToString() ?: return notABackup) ?: return notABackup
         }
+        val huddleRead = (manifest[HUDDLE_KEY] as? JsonObject)?.int(VERSION_KEY) in 1..HUDDLE_VERSION
+        // Named in a form this version reads, it must be there, as a listed section must: a zip cut just before it reads whole.
+        if (huddleRead && HUDDLE !in files) return notABackup
         var contents = BackupContents(
             createdAt = manifest.long(CREATED_AT_KEY) ?: 0,
             appVersion = manifest.text(APP_VERSION_KEY).orEmpty(),
             songs = songs,
             // Opened only with its passphrase, at the restore: here only that it is what it says. One of another form is left out.
-            huddle = files[HUDDLE]?.decodeToString()?.takeIf { (manifest[HUDDLE_KEY] as? JsonObject)?.int(VERSION_KEY) in 1..HUDDLE_VERSION && jsonObject(it) != null },
+            huddle = files[HUDDLE]?.decodeToString()?.takeIf { huddleRead && jsonObject(it) != null },
         )
         val tooNew = mutableListOf<Section>()
         var unknown = 0
