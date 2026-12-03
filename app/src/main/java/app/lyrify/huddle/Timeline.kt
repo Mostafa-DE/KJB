@@ -154,11 +154,12 @@ data class Timeline(
     /**
      * This timeline with [command] folded at the server's time [serverNow] (section 3), a start stamped [lead] past
      * COALESCE_MS: moved on to [serverNow] first ([rebased]), then changed, then [settled]. A tap is folded once (a resend is
-     * answered as before, 18.2) and logged with its outcome. [rev] rises when the place, the order, a hash, a length or the
+     * answered as before, 18.2), its phone's taps in order, so one at or below the phone's last logged counter is a resend
+     * even once the log dropped its record; logged with its outcome. [rev] rises when the place, the order, a hash, a length or the
      * mode changed. Once ENDED nothing changes.
      */
     fun apply(command: Command, serverNow: Long, lead: Long): Timeline {
-        if (mode == Mode.ENDED || command is Command.Tapping && taps.any { it.by == command.by }) return this
+        if (mode == Mode.ENDED || command is Command.Tapping && taps.any { it.by.phone == command.by.phone && it.by.t >= command.by.t }) return this
         val now = rebased(serverNow)
         val stamp = serverNow + Camp.COALESCE_MS + lead
         val changed = when (command) {

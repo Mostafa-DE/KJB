@@ -902,6 +902,15 @@ class TimelineTest {
         assertTrue(log.logFrom < pruned.logFrom)
     }
 
+    @Test
+    fun `a resend of a tap the log already dropped is answered as folded, never applied again (18_2, council F8)`() {
+        val seeks = camp().does(Command.Length(1, 200_000), 1_000).tap(CampAction.SEEK, 5_000, KIT, c = Start(1, 1), positionMs = 2_000, o = 0)
+            .tap(CampAction.SEEK, 5_100, KIT, c = Start(1, 1), positionMs = 3_000, o = 0).sent()
+        val pruned = seeks.does(Command.Unshuffle, 70_000)
+        assertEquals(listOf(Tapped(KIT, 2)), pruned.taps.map { it.by })
+        assertSame(pruned, pruned.does(Command.Tap(Tapped(KIT, 1), null, CampAction.SEEK, 0, Start(1, 1), 2_000), 70_100))
+    }
+
     private companion object {
         const val ROOK = "rook"
         const val WREN = "wren"
