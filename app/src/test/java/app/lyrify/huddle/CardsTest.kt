@@ -1022,6 +1022,126 @@ class CardsTest {
         assertNull("of no Camp", Messages.decode(boxed(head + """{"y":"pick","h":"$hash","n":0}}""")))
     }
 
+    // The timeline on the wire (4.4, tl2a, design-v11 18.27 item 5). No LEVEL bump: every new key is optional.
+
+    private val hashed = "audio-mp3:" + "a1".repeat(32)
+
+    private fun qOf(message: Message): JsonObject = Messages.encode(message).let { box -> Json.parseToJsonElement(box.copyOfRange(0, box.indexOf(0x80.toByte())).decodeToString()) as JsonObject }["q"] as JsonObject
+
+    private fun signal(type: CampSignalType, q: String) = Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"signal","q":{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"${type.name.lowercase()}"$q}}""")) as Message.CampSignal?
+
+    @Test
+    fun `a Timeline host's state names its song, start, rev and each next song's id, and tells each member its last answer (tl2a)`() {
+        val state = camp.copy(c = 7, cn = 3, rev = 41, k = Timeline.Answer(5, Timeline.Outcome.HELD), next = listOf(CampSong(bell, hashed, id = 8), CampSong(lantern, hashed, id = 9)))
+        assertEquals(state, Messages.decode(Messages.encode(state)))
+        for (outcome in Timeline.Outcome.entries) {
+            val answered = camp.copy(k = Timeline.Answer(2, outcome))
+            assertEquals(outcome.name, answered, Messages.decode(Messages.encode(answered)))
+        }
+        val q = qOf(state)
+        assertEquals(JsonPrimitive(7), q["i"])
+        assertEquals(JsonPrimitive(3), q["cn"])
+        assertEquals(JsonPrimitive(41), q["rv"])
+        assertEquals(JsonObject(mapOf("t" to JsonPrimitive(5), "e" to JsonPrimitive("held"))), q["ka"])
+        assertEquals(listOf(JsonPrimitive(8), JsonPrimitive(9)), (q["n"] as JsonArray).map { (it as JsonObject)["i"] })
+    }
+
+    @Test
+    fun `a member's control, pick, here and remove carry its tap, the tap before it and its face (tl2a)`() {
+        val control = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.CONTROL, action = CampAction.SEEK, positionMs = 61_000, seq = 12, t = 4, a = 3, face = Timeline.Start(7, 2))
+        assertEquals(control, Messages.decode(Messages.encode(control)))
+        val pick = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.PICK, hash = hashed, nth = 0, t = 5, a = 4, entry = 9)
+        assertEquals(pick, Messages.decode(Messages.encode(pick)))
+        val here = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.HERE, hash = hashed, leadMs = 420, length = Timeline.Command.Length(7, 211_500))
+        assertEquals(here, Messages.decode(Messages.encode(here)))
+        assertEquals(JsonArray(listOf(JsonPrimitive(7), JsonPrimitive(211_500))), qOf(here)["dl"])
+        val remove = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.REMOVE, entry = 9, t = 6, a = 5, face = Timeline.Start(7, 2))
+        assertEquals(remove, Messages.decode(Messages.encode(remove)))
+        assertEquals(JsonPrimitive("remove"), qOf(remove)["y"])
+        // From an older KJB a remove has no face (18.24 item 1), and a first tap none before it.
+        val bare = remove.copy(a = null, face = null)
+        assertEquals(bare, Messages.decode(Messages.encode(bare)))
+        assertNull("a remove without its song", signal(CampSignalType.REMOVE, ""","t":6"""))
+        assertNull("a remove without its tap", signal(CampSignalType.REMOVE, ""","i":9"""))
+        assertNull("a remove of no song", signal(CampSignalType.REMOVE, ""","i":0,"t":6"""))
+    }
+
+    @Test
+    fun `a state, control, pick or here as 4_4 sends them before tl2a reads exactly as before, and a field that does not read is none (tl2a)`() {
+        val today = listOf(
+            camp,
+            Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.CONTROL, action = CampAction.NEXT, positionMs = 3_000),
+            Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.PICK, hash = hashed, nth = 1),
+            Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.HERE, hash = hashed, leadMs = 420),
+        )
+        for (message in today) {
+            assertEquals(message, Messages.decode(Messages.encode(message)))
+            assertTrue("$message", qOf(message).keys.none { it in setOf("i", "cn", "rv", "ka", "t", "tb", "fi", "dl") })
+        }
+        assertTrue(qOf(camp)["n"].let { it as JsonArray }.none { "i" in (it as JsonObject) })
+        val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","o":3,"r":1000,"p":0,"b":true"""
+        fun state(q: String) = Messages.decode(boxed("$head$q}}")) as Message.CampState
+        assertEquals(state(""), state(""","i":0,"cn":-1,"rv":"x","ka":{"t":2,"e":"later"}"""))
+        assertNull("an answer without its tap", state(""","ka":{"e":"held"}""").k)
+        assertNull("a next song's id that is not one", state(""","n":[{"s":{"t":"Bell","d":1000},"h":"$hashed","i":-4}]""").next.single().id)
+        val control = signal(CampSignalType.CONTROL, ""","a":"next","t":0,"tb":"x","fi":0,"cn":2""")!!
+        assertEquals(listOf(null, null, null), listOf(control.t, control.a, control.face))
+        assertNull("a length that is not one", signal(CampSignalType.HERE, ""","dl":[7]""")!!.length)
+        assertNull("a length of no song", signal(CampSignalType.HERE, ""","dl":[0,1000]""")!!.length)
+        // A member's add carries no ids: its host gives them.
+        val add = signal(CampSignalType.ADD, ""","n":[{"s":{"t":"Bell","d":1000},"h":"$hashed","i":4}]""")!!
+        assertNull(add.songs.single().id)
+    }
+
+    @Test
+    fun `each Camp message's keys stay distinct, every field its own (18_27 item 5)`() {
+        val state = camp.copy(
+            by = "AAECAwQFBgcICQoLDA0ODw", favourite = true, membersAdd = true, autoSend = false, membersKeep = false, ended = true, join = CampJoin.FREE,
+            reactions = listOf(CampReaction("cmVhY3Qtb25lLTEyMzQ1NA", Messages.CAMP_REACTIONS.first(), 5)), startMs = 1_700_000_001_400,
+            c = 7, cn = 3, rev = 41, k = Timeline.Answer(5, Timeline.Outcome.APPLIED),
+            next = listOf(CampSong(bell, hashed, by = "AAECAwQFBgcICQoLDA0ODw", favourite = true, id = 8)),
+        )
+        assertEquals(state, Messages.decode(Messages.encode(state)))
+        assertEquals(setOf("c", "o", "r", "p", "b", "s", "h", "g", "w", "f", "n", "y", "d", "u", "k", "m", "z", "j", "x", "st", "i", "cn", "rv", "ka"), qOf(state).keys)
+        assertEquals(setOf("s", "h", "w", "f", "i"), (qOf(state)["n"] as JsonArray).single().let { it as JsonObject }.keys)
+        val signals = mapOf(
+            Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.CONTROL, action = CampAction.SEEK, positionMs = 61_000, seq = 12, t = 4, a = 3, face = Timeline.Start(7, 2)) to setOf("c", "y", "a", "p", "o", "t", "tb", "fi", "cn"),
+            Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.PICK, hash = hashed, nth = 0, t = 5, a = 4, entry = 9) to setOf("c", "y", "h", "n", "t", "tb", "i"),
+            Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.HERE, hash = hashed, leadMs = 420, length = Timeline.Command.Length(7, 211_500)) to setOf("c", "y", "h", "l", "dl"),
+            Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.REMOVE, entry = 9, t = 6, a = 5, face = Timeline.Start(7, 2)) to setOf("c", "y", "i", "t", "tb", "fi", "cn"),
+        )
+        for ((signal, keys) in signals) {
+            assertEquals(signal, Messages.decode(Messages.encode(signal)))
+            assertEquals("${signal.type}", keys, qOf(signal).keys)
+        }
+    }
+
+    @Test
+    fun `a Timeline host's state at its longest, every id at its largest, still fits the server's 8 KiB sealed (tl2a)`() {
+        val long = "𝄞".repeat(Messages.TEXT_MAX / 2)
+        val longest = CardSong(long, long, long, Long.MAX_VALUE)
+        val full = camp.copy(
+            song = longest, hash = "x".repeat(128), fileId = "Zm9vYmFyYmF6cXV4MTIzNA", by = "AAECAwQFBgcICQoLDA0ODw", favourite = true, join = CampJoin.FREE,
+            next = List(20) { CampSong(longest, "x".repeat(128), by = "AAECAwQFBgcICQoLDA0ODw", favourite = true, id = Long.MAX_VALUE) },
+            members = List(9) { CampMember("𝄞".repeat(Invites.NAME_MAX / 2), CampMemberState.STEPPED_OUT, self = "AAECAwQFBgcICQoLDA0ODw", getting = true, controls = true) },
+            c = Long.MAX_VALUE, cn = Long.MAX_VALUE, rev = Long.MAX_VALUE, k = Timeline.Answer(Long.MAX_VALUE, Timeline.Outcome.READ_FAILED), startMs = Long.MAX_VALUE,
+        )
+        val box = Messages.encode(full)
+        assertEquals(8_000, box.size)
+        val back = Messages.decode(box) as Message.CampState
+        assertEquals(full.next.map { it.id }, back.next.map { it.id })
+        assertEquals(listOf(full.c, full.cn, full.rev), listOf(back.c, back.cn, back.rev))
+        assertEquals(full.k, back.k)
+        assertEquals(full.members, back.members)
+        assertTrue(HuddleCrypto.seal(ByteArray(32), box, "b".repeat(43).encodeToByteArray(), SecureRandom()).size <= 8 * 1024)
+        // The ids, start, rev and answer take under 700 bytes even at their largest, beside the 6,500 the rest leaves at least.
+        val one = CardSong("a", "a", "a", Long.MAX_VALUE)
+        val least = full.copy(song = one, next = full.next.map { it.copy(song = one) })
+        val bare = least.copy(c = null, cn = null, rev = null, k = null, next = least.next.map { it.copy(id = null) })
+        val tl2a = Messages.encode(least).indexOfFirst { it == 0x80.toByte() } - Messages.encode(bare).indexOfFirst { it == 0x80.toByte() }
+        assertTrue("$tl2a bytes for the timeline's fields", tl2a < 700)
+    }
+
     // A song file's synced lyrics (4.3). Made-up lines only.
 
     private val lrc = "[00:10.00]Paper boats at dawn\n[00:20.5]Harbour lights below\n[00:31.25]Rowing home again\n"

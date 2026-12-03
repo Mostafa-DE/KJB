@@ -37,6 +37,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlin.math.abs
 
 /** A song as Huddle sends it: what a friend's KJB needs to find it in their own library, never the file. */
@@ -105,9 +106,10 @@ data class CampMember(val name: String, val state: CampMemberState, val self: St
 
 /**
  * A song a Camp plays next ([Message.CampState.next]), with its audio's [hash]: who added it ([by], their
- * [HuddleState.self]), and whether it was one of their [favourite]s when they added it (4.3; none from a KJB before).
+ * [HuddleState.self]), and whether it was one of their [favourite]s when they added it (4.3; none from a KJB before), and its
+ * Timeline entry [id] from a Timeline host (4.4, tl2a; none in an ADD).
  */
-data class CampSong(val song: CardSong, val hash: String, val by: String? = null, val favourite: Boolean = false)
+data class CampSong(val song: CardSong, val hash: String, val by: String? = null, val favourite: Boolean = false, val id: Long? = null)
 
 /**
  * One tap on a Camp's reactions (4.3, rx1): its random [id], one of [Messages.CAMP_REACTIONS], when on the server's clock
@@ -124,8 +126,9 @@ data class CampReaction(val id: String, val emoji: String, val at: Long, val sel
  * song it is getting, if any; only to a host at [Messages.LYRICS_LEVEL], as a KJB before 4.3 cannot open it and would
  * hold back what comes after it. [NOT_IN] (4.3, cm1): the host's Not now to a friend asking to join, at the same level.
  * [PICK] (4.3, pk1): a member who controls taps a song of the Camp queue, to play now for everyone, at the same level.
+ * [REMOVE] (4.4, tl2a): a member takes a song out of the Camp queue, by its entry id.
  */
-enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE, NOT_NOW, HERE, NOT_IN, PICK }
+enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE, NOT_NOW, HERE, NOT_IN, PICK, REMOVE }
 
 /** What a member's control asks the host's player to do, while everyone controls ([CampSignalType.CONTROL]). */
 enum class CampAction { PLAY, PAUSE, SEEK, NEXT, PREVIOUS }
@@ -203,7 +206,9 @@ sealed interface Message {
      * [members], and [ended] once it is over. To a member at [Messages.LYRICS_LEVEL], the [reactions] of the last moments
      * (4.3), everyone's; to any other, none. Who can [join] (4.3, cm1; a KJB before passes over it). A move of the host's
      * (another song, a seek) starts on every phone at [startMs] on the server's clock (4.4, ss1): its [positionMs] is the
-     * place then, and [serverMs] is still when the state went; null for a state whose place is at [serverMs].
+     * place then, and [serverMs] is still when the state went; null for a state whose place is at [serverMs]. From a
+     * Timeline host (4.4, tl2a, Timeline.Sent): the song's entry [c] in its start [cn], the [rev], and this member's last
+     * answer [k]; none from a host on its own queue.
      */
     data class CampState(
         override val id: String,
@@ -228,6 +233,10 @@ sealed interface Message {
         val join: CampJoin = CampJoin.INVITE,
         val reactions: List<CampReaction> = emptyList(),
         val startMs: Long? = null,
+        val c: Long? = null,
+        val cn: Long? = null,
+        val rev: Long? = null,
+        val k: Timeline.Answer? = null,
     ) : Message
 
     /**
@@ -249,8 +258,10 @@ sealed interface Message {
      * and start on its phone (its states' delivery and its player's put-on time), for how far ahead the host starts its
      * moves; an INVITE's [join], who can join its Camp (4.3, cm1: one of [CampJoin.ASK] or
      * [CampJoin.FREE] is to every friend, not by name; a KJB before passes over it); a PICK's [hash] and [nth], how many
-     * of the next songs after it are of that hash too (4.3, pk1: the same song may come twice). One without the extras its
-     * type takes does not open.
+     * of the next songs after it are of that hash too (4.3, pk1: the same song may come twice). A member's CONTROL, PICK
+     * and REMOVE carry its tap [t], its unanswered tap before it [a], and a CONTROL's or a REMOVE's [face], the start its
+     * screen showed; a CONTROL the [seq] it saw, a PICK's or a REMOVE's [entry], and a HERE the [length] it heard of a song
+     * (4.4, tl2a). One without the extras its type takes does not open.
      */
     data class CampSignal(
         override val id: String,
@@ -269,6 +280,11 @@ sealed interface Message {
         val nth: Int? = null,
         val songs: List<CampSong> = emptyList(),
         val leadMs: Long? = null,
+        val t: Long? = null,
+        val a: Long? = null,
+        val face: Timeline.Start? = null,
+        val entry: Long? = null,
+        val length: Timeline.Command.Length? = null,
     ) : Message
 }
 
@@ -302,7 +318,10 @@ class NowCover(val jpeg: ByteArray) {
  * "h", "w", "f"), "y" who controls or the signal's type, "d" members add, "u" the host sends songs, "k" members keep them
  * (fx14), "m" members ("n" name, "e" state, "w" who, "o" getting the song, 4.3), "z" ended, "a" a control's action, "f" an
  * add's favourite (4.3), "n" how many of a pick's song come after it (4.3, pk1), "x" a state's or a member's reactions ("i" id, "e" emoji, "r" time, "w" who; 4.3, kind "react"
- * for a member's), "l" a HERE's lead (4.4, ss1), "st" when a state's move starts on every phone (4.4, ss1; "r" stays when it went).
+ * for a member's), "l" a HERE's lead (4.4, ss1), "st" when a state's move starts on every phone (4.4, ss1; "r" stays when it went);
+ * from a Timeline host (4.4, tl2a) "i" the song's entry id (each next song's too), "cn" its start number, "rv" the rev and "ka" the
+ * member's last answer ("t" its tap, "e" the outcome); a member's tap "t", the tap before it "tb", the face "fi" with its "cn", a
+ * pick's or a remove's entry "i", a HERE's "dl" [entry id, length heard].
  * A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e" expiry, "k" key, "w"
  * token, "c" the Camp; its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not
  * know is passed over.
@@ -548,6 +567,14 @@ object Messages {
                     join = CampJoin.entries.firstOrNull { it.name.lowercase() == camp.text(JOIN_KEY) } ?: CampJoin.INVITE,
                     reactions = reactionsOf(camp[REACTIONS_KEY]),
                     startMs = camp.long(START_KEY),
+                    c = camp.long(ENTRY_KEY)?.takeIf { it >= 1 },
+                    cn = camp.long(START_N_KEY)?.takeIf { it >= 0 },
+                    rev = camp.long(REV_KEY)?.takeIf { it >= 0 },
+                    // An outcome a newer KJB tells reads as no answer: the member keeps its guess rule from before.
+                    k = (camp[ANSWER_KEY] as? JsonObject)?.let { answer ->
+                        val t = answer.long(TAP_KEY)?.takeIf { it >= 1 } ?: return@let null
+                        Timeline.Outcome.entries.firstOrNull { it.name.lowercase() == answer.text(STATE_KEY) }?.let { Timeline.Answer(t, it) }
+                    },
                 )
             }
             // A member's reactions to its host (4.3): a kind 4.2 does not know, never sent to it.
@@ -563,6 +590,10 @@ object Messages {
                 val campId = if (type == CampSignalType.RESEND || type == CampSignalType.WANT || type == CampSignalType.NOT_HERE || type == CampSignalType.NOT_NOW) null else signal.text(CAMP_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null
                 val song = (signal[SONG_KEY] as? JsonObject)?.let(::songOf)
                 val hash = signal.text(HASH_KEY)?.takeIf(HASH::matches)
+                val t = signal.long(TAP_KEY)?.takeIf { it >= 1 }
+                val a = signal.long(TAP_BEFORE_KEY)?.takeIf { it >= 1 }
+                val face = signal.long(FACE_KEY)?.takeIf { it >= 1 }?.let { Timeline.Start(it, signal.long(START_N_KEY)?.takeIf { n -> n >= 0 } ?: 0) }
+                val entry = signal.long(ENTRY_KEY)?.takeIf { it >= 1 }
                 // Only the extras its type takes, each one it takes there.
                 when (type) {
                     CampSignalType.INVITE -> Message.CampSignal(
@@ -578,21 +609,27 @@ object Messages {
                     CampSignalType.ADD -> if (song != null && hash != null) {
                         Message.CampSignal(id, at, campId, type, song = song, hash = hash, favourite = signal.flag(FAVOURITE_KEY) == true)
                     } else {
-                        Message.CampSignal(id, at, campId, type, songs = (signal[NEXT_KEY] as? JsonArray)?.mapNotNull { campSongOf(it)?.copy(by = null) }?.take(CAMP_ADD_MAX)?.ifEmpty { null } ?: return null)
+                        Message.CampSignal(id, at, campId, type, songs = (signal[NEXT_KEY] as? JsonArray)?.mapNotNull { campSongOf(it)?.copy(by = null, id = null) }?.take(CAMP_ADD_MAX)?.ifEmpty { null } ?: return null)
                     }
                     CampSignalType.NEED -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null)
                     CampSignalType.CONTROL -> Message.CampSignal(
                         id, at, campId, type,
                         action = CampAction.entries.firstOrNull { it.name.lowercase() == signal.text(ACTION_KEY) } ?: return null,
                         positionMs = signal.long(POSITION_KEY)?.takeIf { it >= 0 },
+                        seq = signal.long(SEQ_KEY)?.takeIf { it >= 0 }, t = t, a = a, face = face,
                     )
                     CampSignalType.RESEND -> Message.CampSignal(
                         id, at, null, type, song = song ?: return null, hash = hash ?: return null,
                         fileId = signal.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null,
                     )
                     CampSignalType.WANT, CampSignalType.NOT_HERE, CampSignalType.NOT_NOW -> Message.CampSignal(id, at, null, type, song = song ?: return null)
-                    CampSignalType.HERE -> Message.CampSignal(id, at, campId, type, hash = hash, leadMs = signal.long(LEAD_KEY)?.takeIf { it >= 0 })
-                    CampSignalType.PICK -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null, nth = signal.long(NTH_KEY)?.takeIf { it in 0 until CAMP_NEXT_MAX }?.toInt() ?: return null)
+                    CampSignalType.HERE -> Message.CampSignal(
+                        id, at, campId, type, hash = hash, leadMs = signal.long(LEAD_KEY)?.takeIf { it >= 0 },
+                        length = (signal[HEARD_LENGTH_KEY] as? JsonArray)?.map { (it as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.longOrNull }
+                            ?.takeIf { it.size == 2 }?.let { (song, ms) -> if (song != null && song >= 1 && ms != null && ms >= 1) Timeline.Command.Length(song, ms) else null },
+                    )
+                    CampSignalType.PICK -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null, nth = signal.long(NTH_KEY)?.takeIf { it in 0 until CAMP_NEXT_MAX }?.toInt() ?: return null, t = t, a = a, entry = entry)
+                    CampSignalType.REMOVE -> Message.CampSignal(id, at, campId, type, entry = entry ?: return null, t = t ?: return null, a = a, face = face)
                 }
             }
             else -> null
@@ -737,6 +774,10 @@ object Messages {
                                 if (message.join != CampJoin.INVITE) put(JOIN_KEY, JsonPrimitive(message.join.name.lowercase()))
                                 if (message.reactions.isNotEmpty()) put(REACTIONS_KEY, reactionsJson(message.reactions))
                                 message.startMs?.let { put(START_KEY, JsonPrimitive(it)) }
+                                message.c?.let { put(ENTRY_KEY, JsonPrimitive(it)) }
+                                message.cn?.let { put(START_N_KEY, JsonPrimitive(it)) }
+                                message.rev?.let { put(REV_KEY, JsonPrimitive(it)) }
+                                message.k?.let { put(ANSWER_KEY, JsonObject(mapOf(TAP_KEY to JsonPrimitive(it.t), STATE_KEY to JsonPrimitive(it.outcome.name.lowercase())))) }
                             },
                         ),
                     )
@@ -760,6 +801,14 @@ object Messages {
                                 if (message.favourite) put(FAVOURITE_KEY, JsonPrimitive(true))
                                 message.nth?.let { put(NTH_KEY, JsonPrimitive(it)) }
                                 message.leadMs?.let { put(LEAD_KEY, JsonPrimitive(it)) }
+                                message.t?.let { put(TAP_KEY, JsonPrimitive(it)) }
+                                message.a?.let { put(TAP_BEFORE_KEY, JsonPrimitive(it)) }
+                                message.face?.let {
+                                    put(FACE_KEY, JsonPrimitive(it.entryId))
+                                    put(START_N_KEY, JsonPrimitive(it.n))
+                                }
+                                message.entry?.let { put(ENTRY_KEY, JsonPrimitive(it)) }
+                                message.length?.let { put(HEARD_LENGTH_KEY, JsonArray(listOf(JsonPrimitive(it.id), JsonPrimitive(it.ms)))) }
                                 if (message.songs.isNotEmpty()) put(NEXT_KEY, JsonArray(message.songs.take(CAMP_ADD_MAX).map(::campSongJson)))
                             },
                         ),
@@ -799,13 +848,13 @@ object Messages {
 
     /** A Camp's next song or a song of an ADD: its tags, hash, who added it, when it says so, and their favourite. */
     private fun campSongJson(song: CampSong): JsonElement =
-        JsonObject(listOfNotNull(SONG_KEY to songJson(song.song), HASH_KEY to JsonPrimitive(song.hash), song.by?.let { SELF_KEY to JsonPrimitive(it) }, (FAVOURITE_KEY to JsonPrimitive(true)).takeIf { song.favourite }).toMap())
+        JsonObject(listOfNotNull(SONG_KEY to songJson(song.song), HASH_KEY to JsonPrimitive(song.hash), song.by?.let { SELF_KEY to JsonPrimitive(it) }, (FAVOURITE_KEY to JsonPrimitive(true)).takeIf { song.favourite }, song.id?.let { ENTRY_KEY to JsonPrimitive(it) }).toMap())
 
     /** The song [json] holds ([campSongJson]); null without its tags or hash. */
     private fun campSongOf(json: JsonElement): CampSong? {
         val next = json as? JsonObject ?: return null
         val song = (next[SONG_KEY] as? JsonObject)?.let(::songOf) ?: return null
-        return next.text(HASH_KEY)?.takeIf(HASH::matches)?.let { CampSong(song, it, next.text(SELF_KEY)?.takeIf(Invites.SELF::matches), next.flag(FAVOURITE_KEY) == true) }
+        return next.text(HASH_KEY)?.takeIf(HASH::matches)?.let { CampSong(song, it, next.text(SELF_KEY)?.takeIf(Invites.SELF::matches), next.flag(FAVOURITE_KEY) == true, next.long(ENTRY_KEY)?.takeIf { id -> id >= 1 }) }
     }
 
     private fun songOf(json: JsonObject): CardSong? = CardSong(
@@ -932,6 +981,14 @@ object Messages {
     private const val ACTION_KEY = "a"
     private const val NTH_KEY = "n"
     private const val LEAD_KEY = "l"
+    private const val ENTRY_KEY = "i"
+    private const val START_N_KEY = "cn"
+    private const val REV_KEY = "rv"
+    private const val ANSWER_KEY = "ka"
+    private const val TAP_KEY = "t"
+    private const val TAP_BEFORE_KEY = "tb"
+    private const val FACE_KEY = "fi"
+    private const val HEARD_LENGTH_KEY = "dl"
     private const val FILE_KEY = "f"
     private const val EXT_KEY = "x"
     private const val HOST_KEY = "o"
