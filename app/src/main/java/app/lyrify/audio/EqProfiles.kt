@@ -262,7 +262,7 @@ class EqProfilesStore(private val file: File, private val clock: () -> Long, pri
         }
         val copy = File(file.parentFile, "$CORRUPT_PREFIX${clock()}$CORRUPT_SUFFIX")
         try {
-            StartedOver(file.absoluteFile.parentFile, NOTE).mark()
+            StartedOver(file.absoluteFile.parentFile ?: throw IOException("no folder"), NOTE).mark()
             Files.move(file.toPath(), copy.toPath(), StandardCopyOption.REPLACE_EXISTING)
             log("eq profiles unreadable: kept as ${copy.name} (${text.length} chars), every output Flat")
         } catch (e: IOException) {

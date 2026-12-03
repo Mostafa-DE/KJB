@@ -20,7 +20,7 @@ class BackupScreensTest {
 
         listOf(
             "section(SettingsSection.BACKUP, sections)",
-            "SettingItem.BACKUP_NOW, first = true, onClick = backup.backUpNow",
+            "SettingItem.BACKUP_NOW, first = !backup.lost, onClick = backup.backUpNow",
             "SettingItem.RESTORE, onClick = backup.restore",
             "SettingItem.AUTO_BACKUP, stringResource(R.string.set_auto_backup_detail), settings.backup.automatic, onSwitch = backup.setAutomatic",
         ).forEach { assertTrue(it, settings.contains(it)) }
@@ -33,6 +33,27 @@ class BackupScreensTest {
         // The stub is gone: the save dialog (or a folder), the open dialog and the folder for automatic backup.
         assertFalse(screens.contains("Milestone B2 replaces this body"))
         listOf("ActivityResultContracts.CreateDocument(", "ActivityResultContracts.OpenDocument(", "ActivityResultContracts.OpenDocumentTree(").forEach { assertTrue(it, screens.contains(it)) }
+    }
+
+    @Test
+    fun `while a store's data could not be read, Backup says so first, with Start fresh and Restore, in plain words`() {
+        val settings = File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText()
+        val screens = File("src/main/java/app/lyrify/ui/BackupScreens.kt").readText()
+
+        listOf(
+            "if (backup.lost) {",
+            "stringResource(R.string.backup_lost_title)",
+            "Text(stringResource(R.string.backup_lost_line))",
+            "LyrifyButton(stringResource(R.string.backup_start_fresh), onClick = backup.startFresh",
+            "LyrifyButton(stringResource(R.string.restore_button), onClick = backup.restore",
+        ).forEach { assertTrue(it, settings.contains(it)) }
+        // Looked for off the main thread as Settings opens and after a restore; Start fresh clears every note.
+        assertTrue(screens.contains("lost.value = withContext(Dispatchers.IO) { StartedOver.all(app.filesDir).isNotEmpty() }"))
+        assertTrue(screens.contains("StartedOver.all(app.filesDir).onEach { it.clear() }"))
+        assertEquals("Some of your data could not be read", strings()["backup_lost_title"])
+        assertEquals("Older backups are being kept. Restore from a backup to get it back, or start fresh.", strings()["backup_lost_line"])
+        assertEquals("Start fresh", strings()["backup_start_fresh"])
+        assertEquals("Restore", strings()["restore_button"])
     }
 
     @Test
@@ -72,7 +93,7 @@ class BackupScreensTest {
     fun `labels are three words or fewer, the unreadable line is the spec's, and no text has an em-dash`() {
         val labels = listOf(
             "backup_saved", "backup_not_saved", "backup_folder_refused", "restore_title", "restore_button", "restore_cancel",
-            "restore_close", "restore_done", "restore_partly", "restore_missing_title",
+            "restore_close", "restore_done", "restore_partly", "restore_missing_title", "backup_start_fresh",
         ) + Section.entries.map { "restore_section_${it.key}" }
         labels.forEach { assertTrue(it, strings()[it]?.let { label -> label.split(' ').size <= 3 } == true) }
         // The spec's own words, a short sentence.

@@ -78,9 +78,20 @@ import app.lyrify.settings.SettingsSection
 import app.lyrify.settings.ThemeChoice
 import app.lyrify.update.Updates
 
-/** Settings > Backup's actions; milestone B2 fills them ([rememberBackupActions] in BackupScreens.kt), lane IM1 Import from app. */
+/**
+ * Settings > Backup's actions; milestone B2 fills them ([rememberBackupActions] in BackupScreens.kt), lane IM1 Import from
+ * app. [lost]: a store started over without the user's data (a started-over note), so Backup shows Restore and
+ * [startFresh].
+ */
 @Immutable
-data class BackupActions(val backUpNow: () -> Unit, val restore: () -> Unit, val setAutomatic: (Boolean) -> Unit, val importFromApp: () -> Unit)
+data class BackupActions(
+    val backUpNow: () -> Unit,
+    val restore: () -> Unit,
+    val setAutomatic: (Boolean) -> Unit,
+    val importFromApp: () -> Unit,
+    val lost: Boolean,
+    val startFresh: () -> Unit,
+)
 
 /** The phone's grants Settings shows, and where each is switched on. */
 @Immutable
@@ -292,7 +303,26 @@ fun SettingsScreen(
                 ValueRow(SettingItem.HUDDLE_ASK, stringResource(if (settings.huddle.askFirst) R.string.set_huddle_ask_me else R.string.set_huddle_ask_auto)) { sheet = SettingsSheet.SONG_REQUESTS }
             }
             section(SettingsSection.BACKUP, sections) {
-                ActionRow(SettingItem.BACKUP_NOW, first = true, onClick = backup.backUpNow)
+                // Data a store could not read: older backups are kept until a restore brings it back or the user starts fresh.
+                if (backup.lost) {
+                    GroupedRow(
+                        R.drawable.ic_error,
+                        stringResource(R.string.backup_lost_title),
+                        tile = MaterialTheme.colorScheme.errorContainer,
+                        onTile = MaterialTheme.colorScheme.onErrorContainer,
+                        first = true,
+                        supporting = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(stringResource(R.string.backup_lost_line))
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), modifier = Modifier.fillMaxWidth()) {
+                                    LyrifyButton(stringResource(R.string.backup_start_fresh), onClick = backup.startFresh, kind = ButtonKind.GHOST, compact = true, contentColor = MaterialTheme.colorScheme.onSurface)
+                                    LyrifyButton(stringResource(R.string.restore_button), onClick = backup.restore, kind = ButtonKind.SECONDARY, compact = true)
+                                }
+                            }
+                        },
+                    )
+                }
+                ActionRow(SettingItem.BACKUP_NOW, first = !backup.lost, onClick = backup.backUpNow)
                 ActionRow(SettingItem.RESTORE, onClick = backup.restore)
                 ValueRow(SettingItem.IMPORT, stringResource(R.string.import_row_detail), onClick = backup.importFromApp)
                 SwitchRow(SettingItem.AUTO_BACKUP, stringResource(R.string.set_auto_backup_detail), settings.backup.automatic, onSwitch = backup.setAutomatic)

@@ -351,7 +351,7 @@ suspend fun writeWithRetries(onFailure: (IOException) -> Unit, write: suspend ()
  * keep it: only a restore of its section ([clear], AppBackupStores.restored) or the user's Start fresh takes it away.
  */
 class StartedOver(dir: File, store: String) {
-    private val note = File(dir, "$store-started-over")
+    private val note = File(dir, "$store$SUFFIX")
 
     val pending: Boolean get() = note.isFile
 
@@ -362,6 +362,14 @@ class StartedOver(dir: File, store: String) {
 
     fun clear() {
         note.delete()
+    }
+
+    companion object {
+        private const val SUFFIX = "-started-over"
+
+        /** Every note in [dir] still there: Settings tells the user while there is one, and Start fresh clears them all. */
+        fun all(dir: File): List<StartedOver> =
+            dir.list().orEmpty().filter { it.endsWith(SUFFIX) }.map { StartedOver(dir, it.removeSuffix(SUFFIX)) }.filter { it.pending }
     }
 }
 

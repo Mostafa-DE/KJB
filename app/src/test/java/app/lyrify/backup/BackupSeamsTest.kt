@@ -387,6 +387,24 @@ class BackupSeamsTest {
     }
 
     @Test
+    fun `start fresh finds every started-over note and clears them, and the stores' files stay`() {
+        val files = folder.newFolder("files")
+        val playlists = File(files, "playlists.json").apply { writeText("{}") }
+        StartedOver(files, PlaylistsSerializer.NOTE).mark()
+        StartedOver(files, "plays.db").mark()
+
+        val notes = StartedOver.all(files)
+
+        assertEquals(2, notes.size)
+        assertTrue(notes.all { it.pending })
+        notes.forEach { it.clear() }
+        assertEquals(emptyList<StartedOver>(), StartedOver.all(files))
+        assertFalse(StartedOver(files, PlaylistsSerializer.NOTE).pending)
+        assertFalse(StartedOver(files, "plays.db").pending)
+        assertEquals("{}", playlists.readText())
+    }
+
+    @Test
     fun `an empty playlists file takes a restore as well`() = runBlocking {
         val file = File(folder.root, "playlists.json")
         val store = PlaylistsRepository(playlistsStore(file, folder.newFolder("files"), scope, clock = { 1 }) {}, clock = { 1 }, newId = { "x" }) {}

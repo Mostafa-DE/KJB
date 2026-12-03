@@ -171,6 +171,7 @@ fun rememberBackupActions(setAutomatic: (Boolean) -> Unit): BackupActions {
     val settings by remember(app) { Lyrify.settings(app).settings }.collectAsStateWithLifecycle(null)
     val picked = rememberSaveable { mutableStateOf<String?>(null) }
     val sheet = remember { mutableStateOf<RestoreSheet?>(null) }
+    val lost = remember { mutableStateOf(false) }
     val say = { text: Int, failed: Boolean ->
         scope.launch { toasts.show(if (failed) Toast(resources.getString(text), R.drawable.ic_error, Tone.ERROR) else Toast(resources.getString(text))) }
     }
@@ -209,6 +210,10 @@ fun rememberBackupActions(setAutomatic: (Boolean) -> Unit): BackupActions {
     LaunchedEffect(Unit) {
         val document = picked.value
         if (document != null && sheet.value == null) load(document)
+    }
+    // A started-over note, looked for again as the restore sheet opens and closes: a restore takes its sections' away.
+    LaunchedEffect(sheet.value) {
+        lost.value = withContext(Dispatchers.IO) { StartedOver.all(app.filesDir).isNotEmpty() }
     }
     // A folder KJB can no longer reach (its permission taken back in the phone's settings) turns automatic backup off.
     val backup = settings?.backup
@@ -281,12 +286,21 @@ fun rememberBackupActions(setAutomatic: (Boolean) -> Unit): BackupActions {
     )
 
     val importFromApp = rememberImportFromApp()
-    return remember(save, saveIn, open, folder, importFromApp) {
+    return remember(save, saveIn, open, folder, importFromApp, lost.value) {
         BackupActions(
             backUpNow = { if (documents.byFolder) saveIn.launch(null) else save.launch(BackupBundle.fileName(LocalDate.now())) },
             restore = { open.launch(BackupBundle.MIME_TYPES) },
             setAutomatic = { on -> if (on) folder.launch(null) else turnOff() },
             importFromApp = importFromApp,
+            lost = lost.value,
+            // The user lets the data go: every note is cleared, so backups are whole again and rotation resumes.
+            startFresh = {
+                scope.launch {
+                    val notes = withContext(Dispatchers.IO) { StartedOver.all(app.filesDir).onEach { it.clear() } }
+                    Log.i(LOG_TAG, "backup: started fresh, ${notes.size} notes cleared")
+                    lost.value = false
+                }
+            },
         )
     }
 }
