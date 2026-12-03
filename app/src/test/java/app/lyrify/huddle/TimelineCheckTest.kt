@@ -185,7 +185,7 @@ class TimelineCheckTest {
             return copy(songs = songs.take(at) + Song(nextId, ms, read = false, next = true) + songs.drop(at), nextId = nextId + 1, out = false)
         }
 
-        /** The songs after the one named shuffled by [seed] (Kotlin's seeded shuffle, as Queues.toggleShuffle), Play next ones first and in order; run out, none (section 3). */
+        /** The songs after the one named shuffled by [seed] (Kotlin's seeded shuffle; unlike Queues.toggleShuffle, the songs before it stay), Play next ones first and in order; run out, none (section 3). */
         fun shuffled(seed: Long): Room {
             if (out) return this
             val cursor = songs.indexOfFirst { it.id == named?.start?.entryId }
@@ -594,9 +594,10 @@ class TimelineCheckTest {
         if (!sent.state.playing) broken("18.14", "${host.cap()} sent state ${tl.seq} paused")
         if (sent.state.seq != seq + 1) broken("18.16", "${host.cap()} sent state ${sent.state.seq}, its ${seq + 1}th")
         val shown = truths.mapValues { (_, truth) -> if (truth.epoch == host && truth.outcome != null && truth.outcome != Outcome.HELD && truth.shownAt == null) truth.copy(shownAt = seq + 1) else truth }
-        // Each phone's `k` is what the oracle's own records say of its latest folded tap, HELD while a move of that phone is held (18.18 items 1-2), never taken on trust.
+        // Each phone's `k` is what the oracle's own records say of its latest folded tap, HELD while a move of that phone is in the oracle room's held slot (18.18 items 1-2), never taken on trust.
+        val holding = room.at(now).held?.start
         val k = shown.entries.filter { (_, truth) -> truth.epoch == host && truth.outcome != null }.groupBy { it.key.phone }.mapValues { (_, folded) ->
-            Timeline.Answer(folded.maxOf { it.key.t }, if (folded.any { it.value.outcome == Outcome.HELD }) Outcome.HELD else folded.maxBy { it.key.t }.value.outcome!!)
+            Timeline.Answer(folded.maxOf { it.key.t }, if (folded.any { it.value.move && it.value.outcome == Outcome.HELD && it.value.target == holding }) Outcome.HELD else folded.maxBy { it.key.t }.value.outcome!!)
         }
         if (sent.k != k) broken("18.18", "${host.cap()} sent k ${sent.k}, the oracle's records say $k")
         val members = phones.filter { (name, phone) -> name != host && !phone.out }.keys
@@ -776,8 +777,8 @@ class TimelineCheckTest {
 
     /** What [name]'s screen shows as it taps: the last send run forward; the host's own move not shown yet instead, its guess ("Skipping...", 18.5, 18.18 item 3). */
     private fun World.shows(name: String): Face? =
-        truths.entries.filter { (by, truth) -> name == host && by.phone == host && truth.epoch == host && truth.shownAt == null && (truth.outcome == Outcome.HELD || truth.outcome == Outcome.APPLIED) }
-            .maxByOrNull { it.key.t }?.value?.let { truth -> truth.target?.let { Face(it, truth.targetMs) } } ?: phones.getValue(name).face(now)
+        truths.entries.filter { (by, truth) -> name == host && by.phone == host && truth.epoch == host && truth.shownAt == null && truth.target != null && (truth.outcome == Outcome.HELD || truth.outcome == Outcome.APPLIED) }
+            .maxByOrNull { it.key.t }?.value?.let { Face(it.target!!, it.targetMs) } ?: phones.getValue(name).face(now)
 
     private fun Phone.face(now: Long): Face? {
         val sent = got ?: return null

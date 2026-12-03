@@ -515,7 +515,7 @@ data class Timeline(
         return copy(entries = rest.take(to) + entries[at] + rest.drop(to))
     }
 
-    /** The songs still to come shuffled by [seed], Play next ones first, the order before kept to undo (section 3, as Queues.toggleShuffle). */
+    /** The songs still to come shuffled by [seed], Play next ones first, the order before kept to undo (section 3; unlike Queues.toggleShuffle, the songs before the cursor stay). */
     private fun shuffled(seed: Long): Timeline {
         if (mode == Mode.RAN_OUT) return this
         val cursor = cursor()
