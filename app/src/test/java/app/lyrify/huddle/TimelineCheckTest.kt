@@ -1,5 +1,6 @@
 package app.lyrify.huddle
 
+import app.lyrify.audio.READS_AHEAD_MS
 import app.lyrify.huddle.Timeline.Command
 import app.lyrify.huddle.Timeline.Entry
 import app.lyrify.huddle.Timeline.Outcome
@@ -14,21 +15,26 @@ import java.util.concurrent.atomic.AtomicLongArray
 import kotlin.random.Random
 
 /**
- * The tap checker (design v11, 17.4 and 18.6): the pure [Timeline] and a tiny room, its host and two members, each phone
- * holding the last state it took, its face (that state run forward, 17.1) and its last tap still unanswered (18.2). The
- * host's states reach each member in order with any delay, and may be lost; a member's taps reach its host in order, and
- * may come twice (a resend, rt1/fx1). Time moves in classes, never milliseconds (C4): a short step inside COALESCE_MS, a
- * long one past the 3 s rule and any start, into a song's boundary window, and over a natural boundary. The host may turn
- * Wren's control on and off and switch between Everyone and Host only (18.11); a member may ask to skip, which its host
- * answers with a Skip when the ask arrives. Any phone may pause and play again on its own (18.14): that moves nothing for
- * any phone, and a member's PAUSE or PLAY CONTROL (an older KJB's) is a no-op, NOT_ALLOWED.
+ * The tap checker (design v11, 17.4, 18.6 and 18.16 item 6): the pure [Timeline] and a tiny room, its host and two members,
+ * each phone holding the last state it took, its face (that state run forward, 17.1) and its last tap still unanswered
+ * (18.2). The host's states reach each member in order with any delay, and may be lost; a member's taps reach its host in
+ * order, and may come twice (a resend, rt1/fx1). Time moves in classes, never milliseconds (C4): a short step inside
+ * COALESCE_MS, a long one past the 3 s rule and any start, into a song's boundary window, and over a natural boundary. The
+ * host may turn Wren's control on and off and switch between Everyone and Host only (18.11); a member may ask to skip, which
+ * its host answers with a Skip when the ask arrives. Any phone may pause and play again on its own (18.14): that moves
+ * nothing for any phone, and a member's PAUSE or PLAY CONTROL (an older KJB's) is a no-op, NOT_ALLOWED.
  *
- * Every tap the host folds is judged from the trace itself (C1): what its phone showed and had seen when it tapped, which of
- * its taps was still unanswered, which moves of other phones it could not have seen yet, whether its song is still there,
- * what the room names, whether the host's gate lets it in. That gives the outcome the promises call for, reason included,
- * and a phone alone's result for the rest (P2's solo model, C2); the timeline's own answer must be the same (P1-P5, P7). A
- * no-op or a drop changes no send at any time. Every start must be of a song still there (P5); once every message is in,
- * every song read and every start passed, every phone in the room names the same start at the same place (P6 at tl1, C5).
+ * The oracle is independent of the timeline (18.16 item 6): it never calls the timeline's fold and never reads its named
+ * place, its `from` or its start counter. It keeps its own room ([Room]), changed by every event from the design's rules:
+ * the songs, what sounds, a start stamped to come, the one held move, and the start numbers and the start each one was
+ * walked from, counted here from the walks, the moves and the retargets. Every tap the host folds is judged on that room and
+ * on the trace (C1): what its phone showed and had seen when it tapped, which of its taps was still unanswered, which moves
+ * of other phones it could not have seen yet, whether its song is still there, whether the host's gate lets it in. Each
+ * phone also has a solo player (P2): a plain list player fed only that phone's taps, from its face or from where its tap
+ * before left it. The timeline's answer must be the oracle's (P1, P3-P5, P7); every tap either leaves the room on the song
+ * the solo player is on, or has the true reason it does not (P2, C2); a no-op or a drop changes no send at any time; after
+ * every event the timeline names what the oracle's room names, walked from the same start, with the same songs; and a phone
+ * holding the host's last send, the room changed since only by the clock, shows the start the oracle's room sounds (P6).
  * A counterexample prints as a short script.
  *
  * Search: every trace of up to [GATE_DEPTH] events of each [Profile] within its bounds, by default [SEARCH_TAPS] and
@@ -73,7 +79,8 @@ class TimelineCheckTest {
      * What the trace says of one tap (C1): its [kind], what its phone showed ([face]) and the seq it had [seen] when it
      * tapped, its tap still unanswered then ([a]), and [x], a SEEK's drag or a PICK's or REMOVE's entry. Once its host folds
      * it ([epoch]): the [outcome] the promises call for, the [base] it is judged from, its [target], whether it is a user
-     * [move], its fold [order], and the first send that showed it ([shownAt]).
+     * [move], its fold [order], the first send that showed it ([shownAt]), and the song its phone's solo player is on after
+     * it ([soloId] at [soloMs], P2).
      */
     private data class Truth(
         val kind: Kind,
@@ -90,17 +97,111 @@ class TimelineCheckTest {
         val order: Int = 0,
         val shownAt: Long? = null,
         val epoch: String? = null,
+        val soloId: Long? = null,
+        val soloMs: Long = 0,
     )
 
-    /** The room: its server time [now], its [host] and that host's [timeline], each phone, what is on its way, every tap's truth, and the host's gate ([control], the members it lets control). */
+    /** A song of the oracle's room: [id], [ms] long, [read] once hashed, [next] while it is a Play next song, [gone] while removed but still sounding. */
+    private data class Song(val id: Long, val ms: Long, val read: Boolean, val next: Boolean = false, val gone: Boolean = false)
+
+    /** A place in the oracle's room: [start] at [positionMs] from the server's time [atMs] on, walked to from [from] (null for a stamped one). */
+    private data class Spot(val start: Start, val positionMs: Long, val atMs: Long, val from: Start? = null)
+
+    /**
+     * The oracle's own room (18.16 item 6), changed by the events alone and never read from the timeline: its [songs] in
+     * play order, the place sounding ([on], pinned at its end once [out]), a start stamped to come ([waiting]), the one held
+     * move ([held]), the last start number given ([starts]) and the next new song's id ([nextId]).
+     */
+    private data class Room(val songs: List<Song>, val on: Spot?, val waiting: Spot? = null, val held: Spot? = null, val out: Boolean = false, val starts: Long, val nextId: Long) {
+        /** What the room names (17.3): the held move, else the start stamped, else the place sounding. */
+        val named: Spot? get() = held ?: waiting ?: on
+
+        /** What a send names (section 6): the start stamped, else the place sounding; a hold is never on the wire. */
+        val sent: Spot? get() = waiting ?: on
+
+        fun song(id: Long?): Song? = songs.firstOrNull { it.id == id }
+
+        fun live(id: Long?): Song? = song(id)?.takeUnless { it.gone }
+
+        fun after(id: Long): Song? = songs.dropWhile { it.id != id }.drop(1).firstOrNull { !it.gone }
+
+        /** Where [spot] is at [t]: the place sounding runs on, past its end too; any other stands. */
+        fun ms(spot: Spot, t: Long): Long = if (spot == on && !out) spot.positionMs + (t - spot.atMs).coerceAtLeast(0) else spot.positionMs
+
+        /**
+         * The room at [t] (17.1, section 4): a stamped start begun once its time came, then the song after each one that ends,
+         * one start more each, walked from it; never into a song not read yet (the boundary wait) nor off a removed one;
+         * past the last song, run out. A removed song leaves once nothing sounds it.
+         */
+        fun at(t: Long): Room {
+            if (out) return this
+            var room = waiting?.takeIf { t >= it.atMs }?.let { copy(on = it, waiting = null) } ?: this
+            while (room.waiting == null) {
+                val on = room.on ?: break
+                val song = room.song(on.start.entryId) ?: break
+                val ends = on.atMs + song.ms - on.positionMs
+                if (t < ends || song.gone) break
+                val next = room.after(song.id)
+                if (next == null) room = room.copy(on = on.copy(positionMs = song.ms, atMs = ends), out = true)
+                if (next == null || !next.read) break
+                room = room.copy(on = Spot(Start(next.id, on.start.n + 1), 0, ends, from = on.start), starts = maxOf(room.starts, on.start.n + 1))
+            }
+            return room.copy(songs = room.songs.filter { !it.gone || it.id == room.on?.start?.entryId })
+        }
+
+        /**
+         * The room once a change is done at [t] (section 4, 13.1, 14.3), [before] the change: a held move whose song is read
+         * begins, stamped for [stamp]. With no start stamped, a removed song no move is held behind, or a song that has ended,
+         * goes on to the song after it, stamped, walked from it; a removed one with none after it runs out. A change to the
+         * song after the one sounding inside the last max(lead + COALESCE_MS, READS_AHEAD_MS) before its end makes that end
+         * a stamped start, walked from it.
+         */
+        fun settled(before: Room, t: Long, stamp: Long): Room {
+            held?.takeIf { song(it.start.entryId)?.read == true }?.let { return copy(held = null, waiting = it.copy(atMs = stamp), out = false).settled(before, t, stamp) }
+            val on = on
+            val song = song(on?.start?.entryId)
+            if (on == null || song == null || waiting != null || out) return at(t)
+            val next = after(song.id)
+            if (if (song.gone) held == null else song.ms <= ms(on, t)) {
+                if (next?.read == true) return copy(waiting = Spot(Start(next.id, starts + 1), 0, stamp, from = on.start), starts = starts + 1).settled(before, t, stamp)
+                if (next == null && song.gone) return copy(on = on.copy(positionMs = song.ms, atMs = t), out = true)
+            }
+            val ends = on.atMs + song.ms - on.positionMs
+            val was = before.after(song.id)
+            val window = ends - maxOf(LEAD + Camp.COALESCE_MS, READS_AHEAD_MS) until ends
+            if (!song.gone && before.on?.start?.entryId == song.id && t in window && next?.read == true && (was?.id != next.id || !was.read)) {
+                return copy(waiting = Spot(Start(next.id, starts + 1), 0, maxOf(stamp, ends), from = on.start), starts = starts + 1)
+            }
+            return at(t)
+        }
+
+        /** [id] removed: the song sounding stays, removed, till the room moves on from it (section 3). */
+        fun without(id: Long): Room = if (id == on?.start?.entryId) copy(songs = songs.map { if (it.id == id) it.copy(gone = true) else it }) else copy(songs = songs.filterNot { it.id == id })
+
+        /** A new song [ms] long, not read yet, added with Play next: after the song named and the Play next songs after it (section 3). */
+        fun added(ms: Long): Room {
+            val cursor = songs.indexOfFirst { it.id == named?.start?.entryId }
+            val at = cursor + 1 + songs.drop(cursor + 1).takeWhile { it.next }.size
+            return copy(songs = songs.take(at) + Song(nextId, ms, read = false, next = true) + songs.drop(at), nextId = nextId + 1, out = false)
+        }
+    }
+
+    /**
+     * The room: its server time [now], its [host], that host's [timeline] and its own seq ([seq], counted here), the
+     * oracle's [room] and that room when the host last sent ([sentRoom]), each phone, what is on its way, every tap's truth,
+     * and the host's gate ([control], the members it lets control).
+     */
     private data class World(
         val now: Long,
         val host: String,
         val timeline: Timeline,
+        val room: Room,
         val phones: Map<String, Phone>,
         val down: Map<Pair<String, String>, List<Timeline.Sent>> = emptyMap(),
         val up: Map<String, List<Post>> = emptyMap(),
         val truths: Map<Tapped, Truth> = emptyMap(),
+        val seq: Long = 0,
+        val sentRoom: Room? = null,
         val logFrom: Long = 0,
         val folds: Int = 0,
         val used: Map<Doing, Int> = emptyMap(),
@@ -143,14 +244,41 @@ class TimelineCheckTest {
         is Event.Host -> did(event.doing).let { it.copy(used = it.used + (event.doing to (it.used[event.doing] ?: 0) + 1)) }
     }.checked(this)
 
+    /** [doing]: the timeline's command and, beside it, the oracle's own change of its room. */
     private fun World.did(doing: Doing): World = when (doing) {
-        Doing.PLAY_NOW -> tapped(host, Kind.PLAY_NOW, timeline.nextId)
-        Doing.REMOVE_HELD -> tapped(host, Kind.REMOVE, timeline.rebased(now).held!!.entryId)
-        Doing.PLAY_NEXT -> changed(Command.Add(listOf(Entry(0, GORSE)), next = true))
-        Doing.MOVE_NEXT -> changed(Command.Move(nextAfterCursor()!!, null))
-        Doing.END_NOW -> changed(Command.Length(timeline.rebased(now).current!!.entryId, 1))
-        Doing.HASH_READY -> unhashed()!!.let { changed(Command.Hashed(it, "h-$it")) }
-        Doing.HASH_FAILS -> changed(Command.Unreadable(unhashed()!!))
+        Doing.PLAY_NOW -> tapped(host, Kind.PLAY_NOW, room.nextId)
+        Doing.REMOVE_HELD -> tapped(host, Kind.REMOVE, room.at(now).held!!.start.entryId)
+        Doing.PLAY_NEXT -> changed(Command.Add(listOf(Entry(0, GORSE)), next = true)) { copy(room = room.added(GORSE.durationMs)) }
+        Doing.MOVE_NEXT -> nextAfterCursor()!!.let { id ->
+            changed(Command.Move(id, null)) {
+                // Only a song still to come after the one named moves (section 3).
+                val song = room.live(id)!!
+                if (room.songs.indexOf(song) <= room.songs.indexOfFirst { it.id == room.named?.start?.entryId }) this else copy(room = room.copy(songs = room.songs - song + song))
+            }
+        }
+        Doing.END_NOW -> room.at(now).on!!.start.entryId.let { id ->
+            changed(Command.Length(id, 1)) {
+                // A length at or below the live place ends the song now; a later one is taken only before its last BOUNDARY_MS (section 7).
+                val on = room.on!!
+                val longer = room.copy(songs = room.songs.map { if (it.id == id) it.copy(ms = 1) else it })
+                val live = room.ms(on, now)
+                copy(room = if (live >= 1) longer.copy(on = on.copy(positionMs = 1, atMs = now)) else if (live < room.song(id)!!.ms - CampFollower.BOUNDARY_MS) longer else room)
+            }
+        }
+        Doing.HASH_READY -> unhashed()!!.let { id ->
+            changed(Command.Hashed(id, "h-$id")) {
+                // A held move whose song is read begins (section 4).
+                val read = copy(room = room.copy(songs = room.songs.map { if (it.id == id) it.copy(read = true) else it }))
+                room.held?.takeIf { it.start.entryId == id }?.let { read.copy(truths = fated(it.start, Outcome.APPLIED, null)) } ?: read
+            }
+        }
+        Doing.HASH_FAILS -> unhashed()!!.let { id ->
+            changed(Command.Unreadable(id)) {
+                // A held move on a song that cannot be read moves on to the song after it (18.9); the song leaves.
+                val moved = room.held?.takeIf { it.start.entryId == id }?.let { retargeted(it, Outcome.READ_FAILED) } ?: this
+                moved.copy(room = moved.room.without(id))
+            }
+        }
         Doing.HOST_ONLY -> copy(control = if (control == CampControl.EVERYONE) CampControl.HOST else CampControl.EVERYONE)
         Doing.LET_WREN -> copy(controls = if (WREN in controls) controls - WREN else controls + WREN)
         Doing.SEND -> sent()
@@ -159,6 +287,13 @@ class TimelineCheckTest {
         Doing.LONG -> copy(now = now + 4_000)
         Doing.NEAR_END -> copy(now = endsAt()!! - 500)
         Doing.BOUNDARY -> copy(now = endsAt()!! + 100)
+    }
+
+    /** The host's [command] that is no tap, folded by the timeline, and [oracle], the same change in the oracle's own room (with the fates of the moves it touches), then settled. */
+    private fun World.changed(command: Command, oracle: World.() -> World): World {
+        val before = copy(room = room.at(now))
+        val after = before.oracle()
+        return after.copy(timeline = timeline.apply(command, now, LEAD), room = after.room.settled(before.room, now, now + Camp.COALESCE_MS + LEAD))
     }
 
     /**
@@ -207,7 +342,11 @@ class TimelineCheckTest {
         }
     }
 
-    /** The host folds tap [by], a control or pick judged by its gate now (18.11): the timeline's answer must be the one the trace calls for (C1). */
+    /**
+     * The host folds tap [by], a control or pick judged by its gate now (18.11). The oracle judges it on its own room
+     * ([judged]); the timeline's answer must be the oracle's (C1), and the room the solo player's unless the true reason
+     * says otherwise (P2, C2).
+     */
     private fun World.folded(command: Command, by: Tapped): World {
         val truth = truths.getValue(by)
         val gated = when (command) {
@@ -221,22 +360,24 @@ class TimelineCheckTest {
             if (tl.rev != timeline.rev || tl.taps.count { it.by == by } != 1) broken("P1", "${say(by)} came again and was applied twice")
             return copy(timeline = tl)
         }
-        val expected = expect(truth, by).copy(epoch = host, order = folds)
+        val before = room.at(now)
+        val judged = copy(room = before).judged(truth, by)
+        val expected = judged.truths.getValue(by)
         val record = tl.taps.lastOrNull { it.by == by } ?: broken("P7", "${say(by)} left no answer: a tap silently lost")
         if (record.outcome != expected.outcome) broken(promiseOf(expected.outcome!!), "${say(by)} was ${record.outcome}, the trace says ${expected.outcome}")
         val moved = expected.outcome == Outcome.HELD || expected.outcome == Outcome.APPLIED
         // A no-op or a drop changes nothing in the room (P7, 18.11, 18.14).
         if (!moved && !timeline.sameAs(tl, now)) broken(promiseOf(expected.outcome), "${say(by)} was ${record.outcome} yet moved the room")
         if (moved && expected.move && record.target != expected.target) {
-            broken("P2", "${say(by)} moved the room to ${title(record.target?.entryId)}#${record.target?.n}, a phone alone goes to ${title(expected.target?.entryId)}#${expected.target?.n}")
+            broken("P2", "${say(by)} moved the room to ${title(record.target?.entryId)}#${record.target?.n}, the oracle's room to ${title(expected.target?.entryId)}#${expected.target?.n}")
         }
-        if (moved && truth.kind == Kind.SEEK && tl.rebased(now).namedMs(now) != expected.targetMs) broken("P3", "${say(by)} did not land at ${expected.targetMs} ms")
-        var fates = truths + (by to expected)
-        // A move takes the one slot: the move held there is replaced (18.3).
-        if (moved && expected.move) fates = fates.mapValues { (key, other) -> if (key != by && other.epoch == host && other.outcome == Outcome.HELD) other.copy(outcome = Outcome.REPLACED) else other }
-        // A REMOVE of the song a move waits on moves that move on to the song after it, as a failed read would (13.1).
-        if (truth.kind == Kind.REMOVE && expected.outcome != Outcome.GONE) fates = retargeted(fates, timeline.rebased(now), tl, truth.x, Outcome.LAST)
-        return copy(timeline = tl, truths = fates, folds = folds + 1)
+        val named = tl.rebased(now).let { it.named?.entryId to it.namedMs(now) }
+        if (moved && truth.kind == Kind.SEEK && named.second != expected.targetMs) broken("P3", "${say(by)} did not land at ${expected.targetMs} ms")
+        // P2 on every tap: one that moved the room or found it already there leaves it on the song the phone's solo player is on; any other has its true reason, checked above.
+        if ((moved && (expected.move || truth.kind == Kind.SEEK) || expected.outcome == Outcome.ALREADY_THERE) && named.first != expected.soloId) {
+            broken("P2", "${say(by)} left the room on ${title(named.first)}, a phone alone is on ${title(expected.soloId)}")
+        }
+        return judged.copy(timeline = tl, room = judged.room.settled(before, now, now + Camp.COALESCE_MS + LEAD))
     }
 
     /**
@@ -248,116 +389,183 @@ class TimelineCheckTest {
         rebased(now).let { listOf(it.mode, it.current, it.pending, it.held, it.entries, it.starts) } == after.rebased(now).let { listOf(it.mode, it.current, it.pending, it.held, it.entries, it.starts) } &&
             listOf(now, now + 450, now + 20_000, now + 60_000).all { at(it, TEMPLATE).copy(k = emptyMap()) == after.at(it, TEMPLATE).copy(k = emptyMap()) }
 
-    /** What the promises call for when the host folds [truth], from the trace (C1, C2). */
-    private fun World.expect(truth: Truth, by: Tapped): Truth {
-        val tl = timeline.rebased(now)
-        val named = tl.named
-        // A PAUSE or PLAY CONTROL is never let in, there is no pause for everyone (18.14); a control or pick the host's gate does not let in now
-        // changes nothing, whatever its phone showed (18.11).
-        if (truth.kind.own || truth.kind != Kind.REMOVE && truth.kind != Kind.PLAY_NOW && !lets(by.phone)) return truth.copy(outcome = Outcome.NOT_ALLOWED)
-        if (truth.kind == Kind.SKIP) {
-            // The host's Skip: STALE once the start asked about no longer plays, else the host's own Next from it, at its own seq (18.11).
-            val playing = tl.current
-            if (playing == null || playing.start != truth.face?.start) return truth.copy(outcome = Outcome.STALE, base = truth.face?.start)
-            val ms = if (tl.mode == Timeline.Mode.PLAYING) playing.positionMs + (now - playing.atMs).coerceAtLeast(0) else playing.positionMs
-            return expect(truth.copy(kind = Kind.NEXT, face = Face(playing.start, ms), seen = timeline.seq), by).copy(kind = Kind.SKIP)
+    /**
+     * The oracle's answer to [truth] (tap [by]) as its host folds it, judged on the oracle's own room (rebased to now) and the
+     * trace, never on the timeline (C1, 18.16): its outcome with the true reason, its base and target (a new start numbered
+     * here), every other tap's fate, the oracle's room after it, and where its phone's solo player then stands (P2).
+     */
+    private fun World.judged(truth: Truth, by: Tapped): World {
+        val named = room.named
+        val namedMs = named?.let { room.ms(it, now) } ?: 0
+        val earlier = truth.a?.let { truths[Tapped(by.phone, it)] }
+        // P2's solo player, a plain list player fed this phone's taps only: on from where its tap before left it while that one was unanswered, else from its face.
+        val solo = if (truth.a != null) earlier?.soloId?.let { it to earlier.soloMs } else truth.face?.let { it.start.entryId to it.positionMs }
+        val soloSong = room.live(solo?.first)
+        val (soloId, soloMs) = when (truth.kind) {
+            Kind.NEXT, Kind.PREVIOUS -> soloSong?.let { solo(room.songs, truth.kind == Kind.NEXT, it, solo!!.second) }?.id to 0L
+            Kind.SKIP -> room.live(truth.face?.start?.entryId)?.let { solo(room.songs, true, it, 0) }?.id to 0L
+            Kind.SEEK -> soloSong?.id to truth.x
+            Kind.PICK, Kind.PLAY_NOW -> truth.x to 0L
+            Kind.REMOVE -> if (solo?.first == truth.x) room.after(truth.x)?.id to 0L else solo?.first to (solo?.second ?: 0L)
+            Kind.PAUSE, Kind.PLAY -> solo?.first to (solo?.second ?: 0L)
         }
-        if (truth.kind == Kind.PICK || truth.kind == Kind.REMOVE || truth.kind == Kind.PLAY_NOW) {
-            // Based on the start the room names at the fold (18.5); never a duplicate.
-            val base = truth.copy(base = named?.start, baseMs = tl.namedMs(now))
-            if (truth.kind != Kind.PLAY_NOW && tl.entries.none { it.id == truth.x && !it.gone }) return base.copy(outcome = Outcome.GONE)
-            if (truth.kind == Kind.REMOVE) {
-                val cut = truth.x == tl.current?.entryId && tl.pending == null && tl.held == null && tl.mode == Timeline.Mode.PLAYING
-                if (!cut) return base.copy(outcome = Outcome.APPLIED)
-                val next = tl.entries.dropWhile { it.id != truth.x }.drop(1).firstOrNull { !it.gone }
-                return base.copy(outcome = if (next?.hash == null && next != null) Outcome.HELD else Outcome.APPLIED, target = next?.let { Start(it.id, tl.starts + 1) }, move = true)
+
+        fun World.judgedAs(outcome: Outcome, base: Start?, baseMs: Long, target: Start? = null, targetMs: Long = 0, move: Boolean = false): World {
+            // The solo player stands where the tap went (moved, already there, or would have, stale), on the winner's target after a duplicate (P1), else nowhere.
+            val stands = when (outcome) {
+                Outcome.DUPLICATE -> target?.entryId to targetMs
+                Outcome.HELD, Outcome.APPLIED, Outcome.ALREADY_THERE, Outcome.STALE -> soloId to soloMs
+                else -> null to 0L
             }
-            val hashed = truth.kind == Kind.PICK && tl.entries.first { it.id == truth.x }.hash != null
-            return base.copy(outcome = if (hashed) Outcome.APPLIED else Outcome.HELD, target = Start(truth.x, tl.starts + 1), move = true)
+            val judged = truth.copy(outcome = outcome, base = base, baseMs = baseMs, target = target, targetMs = targetMs, move = move, soloId = stands.first, soloMs = stands.second, epoch = host, order = folds)
+            return copy(truths = truths + (by to judged), folds = folds + 1)
         }
-        val record = truth.a?.let { truths[Tapped(by.phone, it)] }
-        // Chained on a tap the host has no answer for (lost, or folded by a host before a hand-over), or one dropped (18.2).
-        if (truth.a != null && (record?.outcome == null || record.epoch != host || record.outcome.dropped)) return truth.copy(outcome = Outcome.CHAIN)
-        // Chained on a tap not let in, it goes on from its own face (18.11).
-        val chained = record?.takeUnless { it.outcome == Outcome.NOT_ALLOWED }
+
+        // A PAUSE or PLAY CONTROL is never let in, there is no pause for everyone (18.14); a control or pick the host's gate does not let in now changes nothing (18.11).
+        if (truth.kind.own || truth.kind != Kind.REMOVE && truth.kind != Kind.PLAY_NOW && !lets(by.phone)) return judgedAs(Outcome.NOT_ALLOWED, truth.face?.start, truth.face?.positionMs ?: 0)
+        when (truth.kind) {
+            Kind.SKIP -> {
+                // The host's Skip: its own Next from the start asked about, from its beginning, while the room still sends that start; else STALE (18.11, 18.16).
+                val asked = truth.face!!.start
+                if (room.sent?.start != asked) return judgedAs(Outcome.STALE, asked, 0)
+                val next = judged(truth.copy(kind = Kind.NEXT, face = Face(asked, 0), seen = seq), by)
+                return next.copy(truths = next.truths + (by to next.truths.getValue(by).copy(kind = Kind.SKIP)))
+            }
+            // A pick, a playNow and a remove are based on the start the room names at the fold, never duplicates (18.5).
+            Kind.PICK -> {
+                val song = room.live(truth.x) ?: return judgedAs(Outcome.GONE, named?.start, namedMs)
+                val target = Start(song.id, room.starts + 1)
+                return movedTo(song.id, 0).judgedAs(if (song.read) Outcome.APPLIED else Outcome.HELD, named?.start, namedMs, target, move = true)
+            }
+            Kind.PLAY_NOW -> {
+                val target = Start(truth.x, room.starts + 1)
+                return copy(room = room.added(FERN.durationMs)).movedTo(truth.x, 0).judgedAs(Outcome.HELD, named?.start, namedMs, target, move = true)
+            }
+            Kind.REMOVE -> {
+                val song = room.live(truth.x) ?: return judgedAs(Outcome.GONE, named?.start, namedMs)
+                val on = room.on
+                // The song a move waits on: the move goes on to the song after it (13.1, 18.9).
+                val waited = room.held?.takeIf { it.start.entryId == song.id } ?: room.waiting?.takeIf { it.start.entryId == song.id && it.start != on?.start }
+                if (waited != null) return retargeted(waited, Outcome.LAST).let { it.copy(room = it.room.without(song.id)) }.judgedAs(Outcome.APPLIED, named?.start, namedMs)
+                if (on == null || on.start.entryId != song.id || room.held != null || room.out || room.waiting?.start?.let { it != on.start } == true) return copy(room = room.without(song.id)).judgedAs(Outcome.APPLIED, named?.start, namedMs)
+                // The song sounding removed, a seek of it waiting dropped: the room moves on to the song after it, a user move (section 3, 17.3).
+                val cut = copy(room = room.copy(waiting = null).without(song.id))
+                val next = room.after(song.id) ?: return cut.copy(room = cut.room.copy(on = on.copy(positionMs = song.ms, atMs = now), out = true)).judgedAs(Outcome.APPLIED, named?.start, namedMs, move = true)
+                val target = Start(next.id, room.starts + 1)
+                return cut.movedTo(next.id, 0).judgedAs(if (next.read) Outcome.APPLIED else Outcome.HELD, named?.start, namedMs, target, move = true)
+            }
+            else -> Unit
+        }
+        // A tap made before its phone saw the one before it answered goes on from that one's fate (18.2, 18.16).
         val (base, baseMs) = when {
-            chained == null -> truth.face?.let { it.start to if (truth.kind == Kind.SEEK) truth.x else it.positionMs } ?: (null to 0L)
-            chained.outcome == Outcome.HELD || chained.outcome == Outcome.APPLIED || chained.outcome == Outcome.DUPLICATE -> if (chained.target != null) chained.target to chained.targetMs else chained.base to chained.baseMs
-            else -> chained.base to chained.baseMs
+            truth.a == null -> truth.face?.start to if (truth.kind == Kind.SEEK) truth.x else truth.face?.positionMs ?: 0
+            earlier?.outcome == null || earlier.epoch != host || earlier.outcome.dropped -> return judgedAs(Outcome.CHAIN, null, 0)
+            earlier.outcome == Outcome.HELD || earlier.outcome == Outcome.APPLIED || earlier.outcome == Outcome.DUPLICATE ->
+                if (earlier.target != null) earlier.target to earlier.targetMs else earlier.base to earlier.baseMs
+            // One that did nothing: on from the start the room names, from its beginning, only if a walk or another phone's same move took the room there from that tap's base (18.16).
+            (earlier.outcome == Outcome.ALREADY_THERE || earlier.outcome == Outcome.STALE) && named != null && named.start.entryId == earlier.soloId &&
+                (named.from == earlier.base || truths.any { (key, other) -> key.phone != by.phone && other.epoch == host && other.move && other.base == earlier.base && other.target == named.start }) -> named.start to 0L
+            else -> return judgedAs(Outcome.CHAIN, null, 0)
         }
-        fun no(outcome: Outcome) = truth.copy(outcome = outcome, base = base, baseMs = baseMs)
-        if (base == null) return no(Outcome.GONE)
-        val stale = base != named?.start && base != named?.from
-        if (chained == null && truth.seen < logFrom && stale) return no(Outcome.STALE)
-        val entry = tl.entries.firstOrNull { it.id == base.entryId && !it.gone } ?: return no(Outcome.GONE)
+        if (base == null) return judgedAs(Outcome.GONE, null, 0)
+        val song = room.live(base.entryId) ?: return judgedAs(Outcome.GONE, base, baseMs)
+        // A Next or Previous of its own (no tap before it unanswered) from a start neither named nor walked from into the one named is stale (18.4).
+        val stale = truth.a == null && base != named?.start && base != named?.from
         if (truth.kind == Kind.SEEK) {
-            if (tl.mode == Timeline.Mode.RAN_OUT || base != named?.start) return no(Outcome.NOT_NAMED)
-            // Where it was dragged, on its song's bar (a bar ends 1 ms before the song does, section 3).
-            val lengthMs = entry.card.durationMs
-            return truth.copy(outcome = Outcome.APPLIED, base = base, baseMs = baseMs, target = base, targetMs = if (lengthMs > 0) truth.x.coerceIn(0, lengthMs - 1) else truth.x)
+            if (stale && truth.seen < logFrom) return judgedAs(Outcome.STALE, base, baseMs)
+            if (room.out || base != named?.start) return judgedAs(Outcome.NOT_NAMED, base, baseMs)
+            // Where it was dragged, on its song's bar (a bar ends 1 ms before the song does, section 3), at the same start.
+            val x = truth.x.coerceIn(0, song.ms - 1)
+            val held = room.held
+            val waiting = room.waiting
+            val seeked = when {
+                held != null -> room.copy(held = held.copy(positionMs = x))
+                waiting != null -> room.copy(waiting = waiting.copy(positionMs = x, atMs = now + Camp.COALESCE_MS + LEAD))
+                else -> room.copy(waiting = room.on!!.copy(positionMs = x, atMs = now + Camp.COALESCE_MS + LEAD))
+            }
+            return copy(room = seeked).judgedAs(Outcome.APPLIED, base, baseMs, base, x)
         }
-        // The first move from the same start by another phone, which this one could not have seen yet, wins (P1).
+        // The first move from the same start by another phone, which this one could not have seen yet, wins (P1); before any staleness (18.16).
         val winner = truths.entries.filter { (key, other) ->
             key.phone != by.phone && other.epoch == host && other.move && other.base == base && (other.outcome == Outcome.HELD || other.outcome == Outcome.APPLIED) && (other.shownAt ?: Long.MAX_VALUE) > truth.seen
         }.minByOrNull { it.value.order }?.value
-        if (winner != null) return truth.copy(outcome = Outcome.DUPLICATE, base = base, baseMs = baseMs, target = winner.target, targetMs = winner.targetMs)
-        if (chained == null && stale) return no(Outcome.STALE)
-        val to = solo(tl.entries.filterNot { it.gone }, truth.kind, entry, baseMs) ?: return no(Outcome.LAST)
-        if (to.id == named?.entryId && named.from == base) return no(Outcome.ALREADY_THERE)
-        return truth.copy(outcome = if (to.hash == null) Outcome.HELD else Outcome.APPLIED, base = base, baseMs = baseMs, target = Start(to.id, tl.starts + 1), move = true)
+        if (winner != null) return judgedAs(Outcome.DUPLICATE, base, baseMs, winner.target, winner.targetMs)
+        if (stale) return judgedAs(Outcome.STALE, base, baseMs)
+        val to = solo(room.songs, truth.kind == Kind.NEXT, song, baseMs) ?: return judgedAs(Outcome.LAST, base, baseMs)
+        // P4: where the room already is, walked there from this tap's base.
+        if (to.id == named?.start?.entryId && named.from == base) return judgedAs(Outcome.ALREADY_THERE, base, baseMs, named.start, 0)
+        val target = Start(to.id, room.starts + 1)
+        return movedTo(to.id, 0).judgedAs(if (to.read) Outcome.APPLIED else Outcome.HELD, base, baseMs, target, move = true)
+    }
+
+    /**
+     * The oracle's room after a user move to [id] at [positionMs] (section 3, 4, 18.1), its start numbered here: a read song
+     * a start stamped; one not read yet the one held move, the move held before it REPLACED (18.3), a start stamped to
+     * another song called off, a stamped seek of the song sounding kept.
+     */
+    private fun World.movedTo(id: Long, positionMs: Long): World {
+        val start = Start(id, room.starts + 1)
+        val fates = if (room.held == null) truths else truths.mapValues { (_, it) -> if (it.epoch == host && it.outcome == Outcome.HELD) it.copy(outcome = Outcome.REPLACED) else it }
+        val moved = if (room.song(id)!!.read) {
+            room.copy(held = null, waiting = Spot(start, positionMs, now + Camp.COALESCE_MS + LEAD), out = false)
+        } else {
+            room.copy(held = Spot(start, positionMs, now), waiting = room.waiting?.takeIf { it.start == room.on?.start })
+        }
+        return copy(room = moved.copy(starts = start.n), truths = fates)
+    }
+
+    /**
+     * The move waiting on [spot] (the held one, or a start stamped to another song) once its song is removed or cannot be
+     * read (13.1, 18.9), predicted here: on to the song after it from 0 as a new start, a stamped one keeping its time, the
+     * move's truth and its duplicates following it; with none after it, or none read after a start no tap made, called off,
+     * the move [why].
+     */
+    private fun World.retargeted(spot: Spot, why: Outcome): World {
+        val next = room.after(spot.start.entryId)
+        val slot = spot == room.held
+        val cleared = room.copy(held = room.held.takeUnless { slot }, waiting = room.waiting.takeIf { slot })
+        val tapped = slot || truths.values.any { it.epoch == host && it.move && it.target == spot.start }
+        if (next == null || !next.read && !tapped) return copy(room = cleared, truths = fated(spot.start, why, null))
+        val to = Spot(Start(next.id, room.starts + 1), 0, if (slot) now else spot.atMs)
+        val moved = when {
+            !next.read -> cleared.copy(held = to)
+            slot -> cleared.copy(waiting = to.copy(atMs = now + Camp.COALESCE_MS + LEAD), out = false)
+            else -> cleared.copy(waiting = to)
+        }
+        return copy(room = moved.copy(starts = to.start.n), truths = fated(spot.start, if (next.read) Outcome.APPLIED else Outcome.HELD, to.start))
+    }
+
+    /** Every tap's fate once the move to [start] came to [outcome] (and on to [to], a retarget, 18.9): that move's, and its duplicates', which go on from its target (18.2), their solo players with them. */
+    private fun World.fated(start: Start, outcome: Outcome, to: Start?): Map<Tapped, Truth> = truths.mapValues { (_, truth) ->
+        when {
+            truth.epoch != host || truth.target != start -> truth
+            truth.move && (truth.outcome == Outcome.HELD || truth.outcome == Outcome.APPLIED) -> truth.copy(outcome = outcome, target = to ?: start, soloId = to?.entryId ?: truth.soloId, soloMs = if (to != null) 0 else truth.soloMs)
+            truth.outcome == Outcome.DUPLICATE -> truth.copy(target = to ?: start, soloId = to?.entryId ?: truth.soloId, soloMs = if (to != null) 0 else truth.soloMs)
+            else -> truth
+        }
     }
 
     /** Whether the host's gate lets [name]'s control or pick in now: always its own, else today's [campControls] (18.11). */
     private fun World.lets(name: String): Boolean =
         name == host || campControls(TEMPLATE.copy(control = control, members = controls.map { CampMember(it, CampMemberState.LISTENING, self = it, controls = true) }), name)
 
-    /** A phone alone (P2): Next goes to the song after [entry] (an ended one's waiting song skipped), Previous restarts it past 3 s, else the song before. */
-    private fun solo(entries: List<Entry>, kind: Kind, entry: Entry, positionMs: Long): Entry? {
-        val at = entries.indexOf(entry)
-        val ended = entry.card.durationMs in 1..positionMs
-        return if (kind == Kind.NEXT) entries.getOrNull(at + if (ended) 2 else 1) else if (ended || positionMs > 3_000) entry else entries.getOrNull(at - 1) ?: entry
+    /** A phone alone (P2), a plain list player over [songs]: [next] to the song after [song] (an ended one's waiting song skipped too), else Previous: restart past 3 s or once ended, else the song before, or the first again. */
+    private fun solo(songs: List<Song>, next: Boolean, song: Song, positionMs: Long): Song? {
+        val live = songs.filterNot { it.gone }
+        val at = live.indexOf(song)
+        val ended = positionMs >= song.ms
+        return if (next) live.getOrNull(at + if (ended) 2 else 1) else if (ended || positionMs > 3_000) song else live.getOrNull(at - 1) ?: song
     }
 
-    /** The host's [command] that is no tap: a held move's fate follows it (18.3, 18.9). */
-    private fun World.changed(command: Command): World {
-        val before = timeline.rebased(now)
-        val tl = timeline.apply(command, now, LEAD)
-        if (command is Command.Unreadable) return copy(timeline = tl, truths = retargeted(truths, before, tl, command.id, Outcome.READ_FAILED))
-        val slot = truths.entries.firstOrNull { it.value.epoch == host && it.value.outcome == Outcome.HELD } ?: return copy(timeline = tl)
-        if (command !is Command.Hashed || command.id != slot.value.target?.entryId) return copy(timeline = tl)
-        return copy(timeline = tl, truths = truths + (slot.key to slot.value.copy(outcome = Outcome.APPLIED)))
-    }
-
-    /**
-     * The tap's move waiting on [id] in [before] (held, or a stamped start to another song) once [id] is removed or cannot be read
-     * (13.1, 18.9): on to the song after it from 0, held if that one is not read yet, its duplicates following it; with none
-     * after it the move ends, [why].
-     */
-    private fun World.retargeted(fates: Map<Tapped, Truth>, before: Timeline, tl: Timeline, id: Long, why: Outcome): Map<Tapped, Truth> {
-        val waiting = listOfNotNull(before.held?.start, before.pending?.start).firstOrNull { it.entryId == id && it != before.current?.start } ?: return fates
-        // A start no tap made (a walk on after an edit or a short length) has no move to keep.
-        if (fates.values.none { it.epoch == host && it.move && it.target == waiting && (it.outcome == Outcome.HELD || it.outcome == Outcome.APPLIED) }) return fates
-        val next = before.entries.dropWhile { it.id != id }.drop(1).firstOrNull { !it.gone }
-        val to = next?.let { song -> listOfNotNull(tl.held, tl.pending, tl.current).firstOrNull { it.entryId == song.id }?.start }
-        if (next != null && to == null) broken("P2", "the move to ${title(id)} did not go on to ${title(next.id)} when ${title(id)} left")
-        return fates.mapValues { (_, truth) ->
-            when {
-                truth.epoch != host || truth.target != waiting -> truth
-                truth.move && (truth.outcome == Outcome.HELD || truth.outcome == Outcome.APPLIED) -> truth.copy(outcome = next?.let { if (it.hash == null) Outcome.HELD else Outcome.APPLIED } ?: why, target = to ?: waiting)
-                truth.outcome == Outcome.DUPLICATE -> truth.copy(target = to ?: waiting)
-                else -> truth
-            }
-        }
-    }
-
-    /** The host sends: every move folded and out of the slot is shown from this seq on. Every send plays, even built on a template that says paused, as a host paused on its own phone has: there is no pause for everyone (18.14). */
+    /** The host sends: every move folded and out of the slot is shown from this seq on, the oracle's room kept as it sent. Every send plays, even built on a template that says paused, as a host paused on its own phone has: there is no pause for everyone (18.14). */
     private fun World.sent(): World {
         val tl = timeline.sent()
         val sent = tl.at(now, TEMPLATE.copy(playing = false))
         if (!sent.state.playing) broken("18.14", "${host.cap()} sent state ${tl.seq} paused")
-        val shown = truths.mapValues { (_, truth) -> if (truth.epoch == host && truth.outcome != null && truth.outcome != Outcome.HELD && truth.shownAt == null) truth.copy(shownAt = tl.seq) else truth }
+        if (sent.state.seq != seq + 1) broken("18.16", "${host.cap()} sent state ${sent.state.seq}, its ${seq + 1}th")
+        val shown = truths.mapValues { (_, truth) -> if (truth.epoch == host && truth.outcome != null && truth.outcome != Outcome.HELD && truth.shownAt == null) truth.copy(shownAt = seq + 1) else truth }
         val members = phones.filter { (name, phone) -> name != host && !phone.out }.keys
-        return copy(timeline = tl, truths = shown, down = down + members.associate { (host to it) to down[host to it].orEmpty() + sent }).took(host, host, sent)
+        return copy(timeline = tl, seq = seq + 1, sentRoom = room.at(now), truths = shown, down = down + members.associate { (host to it) to down[host to it].orEmpty() + sent }).took(host, host, sent)
     }
 
     private fun World.delivered(from: String, to: String): World {
@@ -378,37 +586,76 @@ class TimelineCheckTest {
         return copy(phones = phones + (to to phone.copy(got = sent, host = from, waiting = waiting)))
     }
 
-    /** The host hands the Camp over to [WREN] (5.2): everything it sent Wren arrives first, then Wren rebuilds from it; the old host leaves. */
+    /**
+     * The host hands the Camp over to [WREN] (5.2): everything it sent Wren arrives first, then Wren rebuilds from it; the old
+     * host leaves. The oracle's room is what Wren's last state names run forward (17.1): its songs, the start it names now
+     * counted on from its `cn` one per walk and walked from the one before it, or the start it waits on.
+     */
     private fun World.handedOver(): World {
         var world = this
         while (world.down[host to WREN].orEmpty().isNotEmpty()) world = world.delivered(host, WREN)
         val last = world.phones.getValue(WREN).got!!
         val seq = last.state.seq + HAND_OVER_GAP - 1
+        val ids = listOf(last.c!!) + last.ids
+        val songs = ids.zip(listOf(last.state.song!!) + last.state.next.map { it.song }) { id, card -> Song(id, card.durationMs, read = true) }
+        val place = campPlace(last.state, now)
+        val nextId = ids.max() + 1
+        val room = when {
+            last.state.startMs?.let { now < it } == true -> Room(songs, null, waiting = Spot(Start(ids[0], last.cn), last.state.positionMs, last.state.startMs!!), starts = last.cn, nextId = nextId)
+            place == null -> Room(songs, Spot(Start(ids.last(), last.cn + ids.lastIndex), songs.last().ms, now), out = true, starts = last.cn + ids.lastIndex, nextId = nextId)
+            else -> Room(songs, Spot(Start(ids[place.index], last.cn + place.index), place.positionMs, now, ids.getOrNull(place.index - 1)?.let { Start(it, last.cn + place.index - 1) }), starts = last.cn + place.index, nextId = nextId)
+        }
         return world.copy(
             host = WREN,
             timeline = Timeline.rebuilt(WREN, last, seq, last.rev + 1, now),
+            room = room,
+            seq = seq,
+            sentRoom = null,
             logFrom = seq + 1,
             phones = world.phones + (host to world.phones.getValue(host).copy(out = true)) + (WREN to world.phones.getValue(WREN).copy(host = WREN, waiting = null)),
             up = world.up - WREN,
         )
     }
 
-    /** P5 after every step: a new start is of a song still in the Camp; P7: every answer is still the one the trace calls for. */
+    /**
+     * After every step: P5, a new start is of a song still in the oracle's room; P7, every answer is still the one the trace
+     * calls for; 18.16, the timeline names what the oracle's room names, walked from the same start, at the same place, with
+     * the same songs read in the same order; P6, a phone holding the host's last send, the room changed since only by the
+     * clock, shows the start the oracle's room sounds.
+     */
     private fun World.checked(before: World): World {
-        val places = timeline.rebased(now).let { listOfNotNull(it.current, it.pending, it.held) }
+        val tl = timeline.rebased(now)
+        val room = room.at(now)
         val old = before.timeline.rebased(now).let { listOfNotNull(it.current, it.pending, it.held) }.map { it.start }
-        places.filter { it.start !in old }.forEach { place ->
-            if (timeline.entries.none { it.id == place.entryId && !it.gone }) broken("P5", "the room starts ${title(place.entryId)}, no longer in the Camp")
+        listOfNotNull(tl.current, tl.pending, tl.held).filter { it.start !in old }.forEach { place ->
+            if (room.live(place.entryId) == null) broken("P5", "the room starts ${title(place.entryId)}, no longer in the Camp")
         }
         truths.forEach { (by, truth) ->
             if (truth.epoch != host || truth.outcome == null) return@forEach
             val record = timeline.taps.lastOrNull { it.by == by } ?: broken("P7", "the answer to ${say(by)} is gone")
             if (record.outcome != truth.outcome) broken(promiseOf(truth.outcome), "${say(by)} is ${record.outcome} now, the trace says ${truth.outcome}")
         }
+        val told = Named(tl.named?.start, tl.named?.from, tl.namedMs(now), (tl.pending ?: tl.current)?.start, tl.mode == Timeline.Mode.RAN_OUT, tl.entries.filterNot { it.gone }.map { it.id to (it.hash != null) })
+        val mine = Named(room.named?.start, room.named?.from, room.named?.let { room.ms(it, now) } ?: 0, room.sent?.start, room.out, room.songs.filterNot { it.gone }.map { it.id to it.read })
+        if (told != mine) broken("18.16", "the timeline names ${say(told)}, the oracle's room ${say(mine)}")
+        if (sentRoom?.at(now) == room) {
+            phones.forEach { (name, phone) ->
+                val face = phone.face(now)
+                if (!phone.out && phone.host == host && phone.got?.state?.seq == seq && face?.start != room.sent?.start) {
+                    broken("P6", "${name.cap()} shows ${title(face?.start?.entryId)}#${face?.start?.n} from the last send, the room sounds ${title(room.sent?.start?.entryId)}#${room.sent?.start?.n}")
+                }
+            }
+        }
         return this
     }
 
-    /** Every message in, every song read, every start passed: P6. */
+    /** What a room names, as the 18.16 check compares it: the [start] named and the start it was walked [from], its place ([ms]), the start a send names ([sent]), whether it ran [out], and the songs in order, read or not. */
+    private data class Named(val start: Start?, val from: Start?, val ms: Long, val sent: Start?, val out: Boolean, val songs: List<Pair<Long, Boolean>>)
+
+    private fun World.say(named: Named): String =
+        "${title(named.start?.entryId)}#${named.start?.n} (from ${named.from?.let { "${title(it.entryId)}#${it.n}" }}) at ${named.ms} ms, sending ${title(named.sent?.entryId)}#${named.sent?.n}${if (named.out) ", run out" else ""}, songs ${named.songs.joinToString { (id, read) -> title(id) + if (read) "" else " (unread)" }}"
+
+    /** Every message in, every song read, every start passed: P6, every phone in the room on one start. */
     private fun World.settledRoom() {
         var world = this
         repeat(3) {
@@ -417,7 +664,7 @@ class TimelineCheckTest {
             world = world.step(Event.Host(Doing.SEND))
             while (world.down.values.any { it.isNotEmpty() }) world.down.entries.first { it.value.isNotEmpty() }.key.let { (from, to) -> world = world.step(Event.Deliver(from, to)) }
         }
-        world.timeline.rebased(world.now).pending?.let { world = world.copy(now = it.atMs + 1) }
+        world.room.at(world.now).waiting?.let { world = world.copy(now = it.atMs + 1) }
         world = world.step(Event.Host(Doing.SEND))
         while (world.down.values.any { it.isNotEmpty() }) world.down.entries.first { it.value.isNotEmpty() }.key.let { (from, to) -> world = world.step(Event.Deliver(from, to)) }
         val room = world.phones.filterValues { !it.out }
@@ -444,13 +691,13 @@ class TimelineCheckTest {
                 if (profile.resends && !queue.first().again) events += Event.Post(name, again = true)
             }
         }
-        val tl = timeline.rebased(now)
+        val room = room.at(now)
         for (doing in profile.doings) {
             if ((used[doing] ?: 0) >= (DOINGS_MAX[doing] ?: Int.MAX_VALUE)) continue
             val can = when (doing) {
-                Doing.REMOVE_HELD -> tl.held != null
+                Doing.REMOVE_HELD -> room.held != null
                 Doing.MOVE_NEXT -> nextAfterCursor() != null
-                Doing.END_NOW -> tl.mode == Timeline.Mode.PLAYING && tl.current != null && tl.pending == null
+                Doing.END_NOW -> !room.out && room.on != null && room.waiting == null
                 Doing.HASH_READY, Doing.HASH_FAILS -> unhashed() != null
                 Doing.HAND_OVER -> host == ROOK && phones.getValue(WREN).got != null
                 Doing.LET_WREN -> host != WREN
@@ -468,27 +715,25 @@ class TimelineCheckTest {
     private fun World.target(name: String, kind: Kind): Long? {
         val phone = phones.getValue(name)
         return when (kind) {
-            Kind.PICK -> if (name == host) timeline.entries.lastOrNull { !it.gone }?.id else phone.got?.ids?.lastOrNull()
+            Kind.PICK -> if (name == host) room.songs.lastOrNull { !it.gone }?.id else phone.got?.ids?.lastOrNull()
             Kind.REMOVE -> phone.face(now)?.start?.entryId
             Kind.SKIP -> phone.face(now)?.start?.entryId?.takeIf { name != host }
             else -> null
         }
     }
 
-    /** The song a read would start on: the held target, else the first song still unread. */
-    private fun World.unhashed(): Long? = timeline.rebased(now).let { tl -> tl.held?.entryId?.takeIf { id -> tl.entries.any { it.id == id && it.hash == null } } ?: tl.entries.firstOrNull { it.hash == null && !it.gone }?.id }
+    /** The song a read would start on, in the oracle's room: the held target, else the first song still unread. */
+    private fun World.unhashed(): Long? = room.at(now).let { room -> room.held?.start?.entryId?.takeIf { room.song(it)?.read == false } ?: room.songs.firstOrNull { !it.read && !it.gone }?.id }
 
-    private fun World.nextAfterCursor(): Long? = timeline.rebased(now).let { tl ->
-        val cursor = (tl.pending ?: tl.current)?.entryId ?: return null
-        tl.entries.dropWhile { it.id != cursor }.drop(1).firstOrNull { !it.gone && it.id != tl.held?.entryId }?.id
+    private fun World.nextAfterCursor(): Long? = room.at(now).let { room ->
+        val cursor = room.sent?.start?.entryId ?: return null
+        room.songs.dropWhile { it.id != cursor }.drop(1).firstOrNull { !it.gone && it.id != room.held?.start?.entryId }?.id
     }
 
-    /** When the song the room names now ends, on the server's clock. */
-    private fun World.endsAt(): Long? = timeline.rebased(now).let { tl ->
-        val place = tl.pending ?: tl.current ?: return null
-        if (tl.mode != Timeline.Mode.PLAYING) return null
-        val length = tl.entries.firstOrNull { it.id == place.entryId }?.card?.durationMs ?: return null
-        place.atMs + length - place.positionMs
+    /** When the song the oracle's room sends now ends, on the server's clock. */
+    private fun World.endsAt(): Long? = room.at(now).let { room ->
+        val spot = room.sent?.takeUnless { room.out } ?: return null
+        spot.atMs + room.song(spot.start.entryId)!!.ms - spot.positionMs
     }
 
     private fun Phone.face(now: Long): Face? {
@@ -504,16 +749,17 @@ class TimelineCheckTest {
 
     private fun Profile.start(): World {
         val songs = SONGS.mapIndexed { at, card -> Entry(at + 1L, card, hash = "h-${at + 1}".takeIf { at + 1L !in cold }) }
-        val world = World(now = 0, host = ROOK, timeline = Timeline.started(ROOK, songs, playing = 0, positionMs = 1_000, serverNow = 0), phones = listOf(ROOK, WREN, KIT).associateWith { Phone() })
+        val room = Room(songs.map { Song(it.id, it.card.durationMs, read = it.hash != null) }, Spot(Start(1, 1), 1_000, 0), starts = 1, nextId = songs.size + 1L)
+        val world = World(now = 0, host = ROOK, timeline = Timeline.started(ROOK, songs, playing = 0, positionMs = 1_000, serverNow = 0), room = room, phones = listOf(ROOK, WREN, KIT).associateWith { Phone() })
         var started = world.step(Event.Host(Doing.SEND))
         for (to in listOf(WREN, KIT)) started = started.step(Event.Deliver(ROOK, to))
         return started.copy(used = emptyMap())
     }
 
     /**
-     * What [event] reads and writes of the room, as (reads, writes): the clock, the host's side (its timeline and every
-     * tap's truth), each phone, each queue. Appending to a queue is left out: it commutes with taking the head off it, since
-     * that head was there before (an asleep event was possible when it fell asleep and stays so).
+     * What [event] reads and writes of the room, as (reads, writes): the clock, the host's side (its timeline, the oracle's
+     * room and every tap's truth), each phone, each queue. Appending to a queue is left out: it commutes with taking the
+     * head off it, since that head was there before (an asleep event was possible when it fell asleep and stays so).
      */
     private fun World.footprint(event: Event): Pair<Set<String>, Set<String>> = when (event) {
         is Event.Tap -> when {
@@ -652,17 +898,17 @@ class TimelineCheckTest {
         }
         is Event.Post -> up.getValue(event.phone).first().let { "${it.to.cap()} gets ${event.phone.cap()}'s ${if (it.command is Command.Skip) "ask to skip, and answers Skip" else "tap ${it.by.t}"}${if (event.again) ", and its resend comes again later" else ""}" }
         is Event.Host -> when (event.doing) {
-            Doing.SEND -> "${host.cap()} sends state ${timeline.seq + 1}"
+            Doing.SEND -> "${host.cap()} sends state ${seq + 1}"
             Doing.SHORT -> "100 ms pass"
             Doing.LONG -> "4 s pass"
-            Doing.NEAR_END -> "to 500 ms before ${title(timeline.rebased(now).let { it.pending ?: it.current }?.entryId)} ends"
-            Doing.BOUNDARY -> "past the end of ${title(timeline.rebased(now).let { it.pending ?: it.current }?.entryId)}"
+            Doing.NEAR_END -> "to 500 ms before ${title(room.at(now).sent?.start?.entryId)} ends"
+            Doing.BOUNDARY -> "past the end of ${title(room.at(now).sent?.start?.entryId)}"
             Doing.HASH_READY -> "${title(unhashed())} is read"
             Doing.HASH_FAILS -> "${title(unhashed())} cannot be read"
             Doing.PLAY_NEXT -> "${host.cap()} adds Gorse with Play next (unread)"
             Doing.MOVE_NEXT -> "${host.cap()} moves ${title(nextAfterCursor())} to the end"
-            Doing.REMOVE_HELD -> "${host.cap()} removes ${title(timeline.rebased(now).held?.entryId)}, the held target"
-            Doing.END_NOW -> "a length report ends ${title(timeline.rebased(now).current?.entryId)} now"
+            Doing.REMOVE_HELD -> "${host.cap()} removes ${title(room.at(now).held?.start?.entryId)}, the held target"
+            Doing.END_NOW -> "a length report ends ${title(room.at(now).on?.start?.entryId)} now"
             Doing.HAND_OVER -> "${host.cap()} hands the Camp over to Wren"
             Doing.HOST_ONLY -> "${host.cap()} switches control to ${if (control == CampControl.EVERYONE) "Host only" else "Everyone"}"
             Doing.LET_WREN -> "${host.cap()} turns Wren's control ${if (WREN in controls) "off" else "on"}"
@@ -672,7 +918,11 @@ class TimelineCheckTest {
 
     private fun World.say(by: Tapped): String = truths[by]?.let { "${by.phone.cap()}'s tap ${by.t} (${it.kind.name.lowercase()}${it.face?.let { face -> " on ${title(face.start.entryId)}#${face.start.n} at ${face.positionMs} ms" } ?: ""})" } ?: "${by.phone}'s tap ${by.t}"
 
-    private fun World.title(id: Long?): String = timeline.entries.firstOrNull { it.id == id }?.card?.title ?: SONGS.getOrNull((id ?: 0).toInt() - 1)?.title ?: "song $id"
+    private fun World.title(id: Long?): String = when (id) {
+        null -> "nothing"
+        in 1L..SONGS.size -> SONGS[id.toInt() - 1].title
+        else -> timeline.entries.firstOrNull { it.id == id }?.card?.title ?: "song $id"
+    }
 
     private fun String.cap() = replaceFirstChar { it.uppercase() }
 
