@@ -268,6 +268,11 @@ data class BackupSettings(
     val automatic: Boolean = false,
     /** Its folder: a Storage Access Framework tree URI with a persisted permission; null until one is picked. */
     val folderUri: String? = null,
+    /**
+     * The document ids of the automatic backups this phone made in the folder and that are still there: the only ones
+     * its rotation deletes, so another phone's backups in a shared folder stay.
+     */
+    val made: List<String> = emptyList(),
 )
 
 /** Settings > Advanced (collapsed): engine detail. */
@@ -577,7 +582,7 @@ object SettingsJson {
                 "playerUi" to settings.playerUi.let {
                     obj("showLyrics" to it.showLyrics, "flipHintShown" to it.flipHintShown, "recentQueueHintShown" to it.recentQueueHintShown)
                 },
-                "backup" to settings.backup.let { obj("automatic" to it.automatic, "folderUri" to it.folderUri) },
+                "backup" to settings.backup.let { obj("automatic" to it.automatic, "folderUri" to it.folderUri, "made" to JsonArray(it.made.map(::JsonPrimitive))) },
                 "advanced" to settings.advanced.let {
                     obj(
                         "gaplessPlayback" to it.gaplessPlayback,
@@ -719,7 +724,11 @@ object SettingsJson {
                 )
             } ?: d.playerUi,
             backup = root.section("backup")?.let {
-                BackupSettings(automatic = it.flag("automatic", d.backup.automatic), folderUri = if ("folderUri" in it) it["folderUri"]?.text() else d.backup.folderUri)
+                BackupSettings(
+                    automatic = it.flag("automatic", d.backup.automatic),
+                    folderUri = if ("folderUri" in it) it["folderUri"]?.text() else d.backup.folderUri,
+                    made = (it["made"] as? JsonArray)?.mapNotNull { id -> id.text() }?.distinct() ?: d.backup.made,
+                )
             } ?: d.backup,
             advanced = root.section("advanced")?.let {
                 AdvancedSettings(

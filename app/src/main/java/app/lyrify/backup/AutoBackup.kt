@@ -116,11 +116,13 @@ object AutoBackups {
     }
 
     /**
-     * The backups in [files] past the [KEEP] newest, by the day in their names, then a provider's numbered copy (made
-     * after the first of that name) before the first; other files are never deleted. A backup dated after [today], from a
+     * The backups this phone made in [files] (their document ids [own]) past the [KEEP] newest, by the day in their
+     * names, then a provider's numbered copy (made after the first of that name) before the first; other files, and
+     * another phone's backups in a shared folder, never count and are never deleted. A backup dated after [today], from a
      * clock that was wrong, counts for nothing, as in [step]: it never pushes out today's, and is never deleted.
      */
-    fun toDelete(files: List<FolderFile>, today: LocalDate): List<FolderFile> = files
+    fun toDelete(files: List<FolderFile>, today: LocalDate, own: Set<String>): List<FolderFile> = files
+        .filter { it.id in own }
         .mapNotNull { file -> dateOf(file.name)?.takeUnless { it.isAfter(today) }?.let { Dated(file, it, copyOf(file.name)) } }
         .sortedWith(compareByDescending(Dated::date).thenByDescending(Dated::copy))
         .drop(KEEP)
@@ -384,21 +386,24 @@ class BackupDocuments(private val resolver: ContentResolver, private val writes:
     /** Whether backups may be saved in the folder [tree] (a debug build: only its test folder). */
     fun allowsFolder(tree: Uri, name: String): Boolean = folder(tree)?.let { (_, path) -> writes.allows(SharedWrite.BACKUP_SAVE, path?.let { "$it/$name" } ?: "") } == true
 
-    /** A new document [name] in the folder [tree], holding [bytes]; false when refused or failed, and then no document is left. */
-    fun create(tree: Uri, name: String, bytes: ByteArray): Boolean {
-        val (folder, path) = folder(tree) ?: return false
+    /**
+     * A new document [name] in the folder [tree], holding [bytes]: its document id, as [list] gives it; null when refused
+     * or failed, and then no document is left.
+     */
+    fun create(tree: Uri, name: String, bytes: ByteArray): String? {
+        val (folder, path) = folder(tree) ?: return null
         val file = path?.let { "$it/$name" }
-        if (!writes.allows(SharedWrite.BACKUP_SAVE, file ?: "")) return false
+        if (!writes.allows(SharedWrite.BACKUP_SAVE, file ?: "")) return null
         val document = try {
             DocumentsContract.createDocument(resolver, folder, BackupBundle.MIME_TYPE, name)
         } catch (e: Exception) {
             // FileNotFoundException, SecurityException, or the provider's own.
             log("backup: document not made: ${e.javaClass.simpleName}")
             null
-        } ?: return false
-        if (writeBytes(document, bytes)) return true
+        } ?: return null
+        if (writeBytes(document, bytes)) return DocumentsContract.getDocumentId(document)
         delete(document, file)
-        return false
+        return null
     }
 
     /** The files in the folder [tree]; null when it cannot be listed (its permission was taken back, say). */
@@ -468,7 +473,7 @@ class BackupDocuments(private val resolver: ContentResolver, private val writes:
 /**
  * Automatic backup's run, looked at every [LOOK_EVERY_HOURS] hours while the battery and storage are not low: once a
  * week while the phone is plugged in ([AutoBackups.step]), a new backup in the folder when it holds the library and every
- * store ([AutoBackups.keeps]), then the oldest past [AutoBackups.KEEP] deleted. "Plugged in" is the cable itself
+ * store ([AutoBackups.keeps]), then the oldest of this phone's own past [AutoBackups.KEEP] deleted ([BackupSettings.made]). "Plugged in" is the cable itself
  * (`EXTRA_PLUGGED`), not WorkManager's charging, which Samsung's charge pause makes come and go (overnight/AiWorker.kt). A folder it cannot reach writes nothing; Settings turns the switch off.
  */
 class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -486,9 +491,15 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWo
             Log.w(LOG_TAG, "auto backup: not saved, the library or a store could not be read, or it would not read back; the older ones stay")
             return Result.success()
         }
-        if (!documents.create(tree, BackupBundle.fileName(today), bytes)) return Result.success()
-        val old = AutoBackups.toDelete(documents.list(tree).orEmpty(), today)
-        Log.i(LOG_TAG, "auto backup: saved, ${old.count { documents.delete(tree, it) }} of ${old.size} old ones deleted")
+        val made = documents.create(tree, BackupBundle.fileName(today), bytes) ?: return Result.success()
+        val own = settings.made + made
+        val listed = documents.list(tree)
+        val old = AutoBackups.toDelete(listed.orEmpty(), today, own.toSet())
+        val gone = old.filter { documents.delete(tree, it) }.mapTo(HashSet()) { it.id }
+        // This phone's backups still there, for the next run's rotation; all of them when the folder could not be listed.
+        val kept = listed?.map { it.id }?.filter { it in own && it !in gone } ?: own
+        if (!Lyrify.settings(app).update { it.copy(backup = it.backup.copy(made = kept)) }) Log.w(LOG_TAG, "auto backup: its own backups not noted")
+        Log.i(LOG_TAG, "auto backup: saved, ${gone.size} of ${old.size} old ones deleted")
         return Result.success()
     }
 
