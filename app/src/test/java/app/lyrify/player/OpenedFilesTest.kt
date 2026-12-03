@@ -14,8 +14,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -25,7 +27,9 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.io.IOException
 import java.lang.reflect.Proxy
+import kotlin.io.path.createTempDirectory
 
 /**
  * A file another app opens in KJB: only MediaStore's own address of an audio file names a library song (by its id); any
@@ -35,6 +39,17 @@ import java.lang.reflect.Proxy
 class OpenedFilesTest {
     @get:Rule
     val temp = TemporaryFolder()
+
+    private companion object {
+        /** KJB's cache for the sweep's tests, one for the run: OpenedFiles keeps the first cache folder it is given. */
+        val cache: File = createTempDirectory("kjb-cache").toFile()
+
+        val sweeping = object : ContextWrapper(null) {
+            override fun getApplicationContext(): Context = this
+
+            override fun getCacheDir(): File = cache
+        }
+    }
 
     @Test
     fun `MediaStore's address of an audio file names its id`() {
@@ -225,13 +240,7 @@ class OpenedFilesTest {
      */
     @Test
     fun `a cold start sweeps no copy a queue holds, not even before the queues are read`() = runBlocking {
-        val cache = temp.newFolder("cache")
-        val context = object : ContextWrapper(null) {
-            override fun getApplicationContext(): Context = this
-
-            override fun getCacheDir(): File = cache
-        }
-        val root = File(cache, "opened")
+        val root = File(cache, "opened").apply { deleteRecursively() }
         // A folder per open; the copies themselves are left out, so no tags are read here.
         val batches = listOf("1000", "2000", "3000", "4000", "5000").onEach { File(root, "$it/0").mkdirs() }
         fun open(book: QueueBook, batch: String) =
@@ -249,7 +258,7 @@ class OpenedFilesTest {
         }
         val life = CoroutineScope(Dispatchers.Default + SupervisorJob())
         try {
-            OpenedFiles.watch(context, PlayerCore(storage, life, wall = { 0 }), life)
+            OpenedFiles.watch(sweeping, PlayerCore(storage, life, wall = { 0 }), life)
             // Many times what a sweep takes: the empty book before the read holds no copy.
             delay(300)
             assertEquals(batches, root.list()!!.sorted())
@@ -257,6 +266,29 @@ class OpenedFilesTest {
             read.complete(Unit)
             withTimeout(5_000) { while (File(root, "4000").exists()) delay(10) }
             assertEquals(listOf("1000", "2000", "3000", "5000"), root.list()!!.sorted())
+        } finally {
+            life.cancel()
+        }
+    }
+
+    /** Queues that could not be read name no copy the sweep can trust: every batch stays, as `queues.json` does. */
+    @Test
+    fun `queues that could not be read sweep no copy`() = runBlocking {
+        val root = File(cache, "opened").apply { deleteRecursively() }
+        val batches = listOf("1000", "2000", "3000").onEach { File(root, "$it/0").mkdirs() }
+        val storage = object : QueueStorage {
+            override suspend fun load(): Pair<QueueBook, Repeat> = throw IOException("read failed")
+
+            override suspend fun saveBook(book: QueueBook) = Unit
+
+            override suspend fun savePlace(place: PlaybackPlace) = Unit
+        }
+        val life = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            OpenedFiles.watch(sweeping, PlayerCore(storage, life, wall = { 0 }), life)
+            // The read and the watch both end once the queues are known unreadable; a watch that sweeps goes on.
+            withTimeoutOrNull(2_000) { life.coroutineContext.job.children.forEach { it.join() } }
+            assertEquals(batches, root.list()!!.sorted())
         } finally {
             life.cancel()
         }

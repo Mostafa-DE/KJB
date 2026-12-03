@@ -438,22 +438,27 @@ object OpenedFiles {
         val songs = (state as? LibraryState.Ready)?.library?.all.orEmpty()
         val refs = withContext(Dispatchers.IO) { prepare(app, uris, songs) }
         if (refs.isNotEmpty()) Lyrify.playback(app).play(refs, 0, QueueSource(SourceKind.OPENED, SOURCE_KEY, ""))
-        // Not before the queues are read: the empty book till then holds no copy, and every batch but this one would go.
+        // Not before the queues are read, nor when they could not be: the empty book then holds no copy, and every batch
+        // but this one would go.
         val core = PlayerGraph.core(app)
         core.ready.first { it }
-        val queued = core.book.value.queuedPaths()
-        withContext(Dispatchers.IO) { sweep(folder(app), queued) }
+        if (core.stored) {
+            val queued = core.book.value.queuedPaths()
+            withContext(Dispatchers.IO) { sweep(folder(app), queued) }
+        }
         refs.size
     }
 
     /**
      * Sweeps the copies no queue holds any more, whenever the queues change ([core]'s book) once they are read, in [scope]
-     * (the playback service's): what the player left goes, never what it plays or keeps, even on a cold start.
+     * (the playback service's): what the player left goes, never what it plays or keeps, even on a cold start. Queues
+     * that could not be read sweep nothing.
      */
     fun watch(context: Context, core: PlayerCore, scope: CoroutineScope) {
         val root = folder(context)
         scope.launch(Dispatchers.Default) {
             core.ready.first { it }
+            if (!core.stored) return@launch
             core.book.map { it.queuedPaths().filterTo(HashSet()) { path -> path.startsWith(root.path + "/") } }.distinctUntilChanged().collect { queued ->
                 one.withLock {
                     withContext(Dispatchers.IO) {

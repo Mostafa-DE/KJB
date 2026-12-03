@@ -103,8 +103,9 @@ class PlayerCore(
     /** The place of the queue playing saved since the last change of the book (the book holds it after that). */
     val place: StateFlow<PlaybackPlace?> = live.asStateFlow()
 
-    /** False once the queues could not be read: nothing is written over them this run. */
-    private var stored = true
+    /** False once the queues could not be read: nothing is written over them this run, and nothing they name is let go. */
+    var stored = true
+        private set
 
     /** Counts [flush]es: [keep] writes a change still waiting when it moves. */
     private val flushes = MutableStateFlow(0L)
