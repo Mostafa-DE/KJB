@@ -653,7 +653,7 @@ class HuddleScreenTest {
         val menu = sheets.substringAfter("internal fun FriendMenuSheet(").substringBefore("private fun PrivatelySheet(")
         assertTrue(menu.contains("Page.HuddleThread(friend.id)"))
         // Outside the shell (HuddleHost) no page opens, so neither row shows there.
-        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("HuddleSheetsHost(sheet, ledger, onPlayer, onPage = null)"))
+        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("HuddleSheetsHost(sheet, rememberUpdatedState(ledger), onPlayer, onPage = null)"))
         val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().substringAfter("fun HuddlePage(")
         val sent = page.substringAfter("item(key = \"sent\"").substringBefore("item(key = \"postcards\"")
         assertTrue(sent.contains("nav.open(Page.HuddleCards)"))

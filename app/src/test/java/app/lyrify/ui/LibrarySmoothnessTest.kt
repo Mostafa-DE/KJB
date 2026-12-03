@@ -2,11 +2,21 @@ package app.lyrify.ui
 
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.CompositionTracer
+import androidx.compose.runtime.InternalComposeTracingApi
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -15,12 +25,23 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
@@ -48,7 +69,9 @@ import app.lyrify.settings.LyricsFilter
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SongList
 import app.lyrify.settings.SortSongs
+import app.lyrify.stats.PlayStats
 import app.lyrify.stats.SongPlays
+import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.recapMonthOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -162,7 +185,7 @@ class LibrarySmoothnessTest {
         // A turn of the phone or the process ending: the list's place is restored while the songs are still sorted, off
         // the main thread. Laid out with its header alone, it had lost that place and come back at the top.
         val many = (1..60).map { made("Kit made-up song %02d".format(it)) }
-        val ui = LibraryUi(LibraryState.Ready(Library.of(many, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
+        val ui = LibraryUi(LibraryState.Ready(Library.of(many, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
         var state: LazyListState? = null
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
@@ -193,7 +216,7 @@ class LibrarySmoothnessTest {
         val many = (1..60).map { made("Kit made-up song %02d".format(it)) }
         val settings = Settings().let { it.copy(library = it.library.copy(listSorts = mapOf(SongList.FAVOURITES to ListSort(SortSongs.TITLE)))) }
         val library = Library.of(many.reversed(), settings)
-        val ui = LibraryUi(LibraryState.Ready(library), settings, PlaylistsState(favouriteSongs = many.reversed().map { it.ref }), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
+        val ui = LibraryUi(LibraryState.Ready(library), settings, PlaylistsState(favouriteSongs = many.reversed().map { it.ref }), ledgerState = mutableStateOf(LedgerState()))
         val restoration = StateRestorationTester(compose)
         restoration.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { FavouritesPage(ui, library, root = false) } }
         compose.waitUntil(5_000) { rows().isNotEmpty() }
@@ -366,9 +389,223 @@ class LibrarySmoothnessTest {
         }
     }
 
-    /** A ledger's entries that tell [compared] each time they are compared with another map. */
+    @Test
+    fun aChangeThatKeepsTheOrderStillHeadsTheSongsAgain() {
+        // Council round 2 (Opus P3-A): a change that left the songs in the same order kept the old headings, as a ledger
+        // write may (Last played after a replay of the top song). Here Show file names: the same order, new letters.
+        val named = songs.mapIndexed { at, song -> song.copy(ref = SongRef("/storage/emulated/0/Music/KJB test/Made up/Wren ${at + 1}.mp3")) }
+        val activity = compose.activity
+        val before = runBlocking { Lyrify.settings(activity).settings.first() }.library
+        useLibrary(named)
+        try {
+            runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(library = it.library.copy(songFilter = LyricsFilter.ALL, songSort = SortSongs.TITLE, showFileNames = false)) }) }
+            compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { LibraryPage() } }
+            compose.waitUntil(10_000) { rows().size == 5 }
+            assertEquals(1, compose.onAllNodesWithText("K").fetchSemanticsNodes().size)
+            runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(library = it.library.copy(showFileNames = true)) }) }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("W").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(0, compose.onAllNodesWithText("K").fetchSemanticsNodes().size)
+        } finally {
+            runBlocking { Lyrify.settings(activity).update { it.copy(library = before) } }
+        }
+    }
+
+    @Test
+    fun theMonthsRecapAnswerKeptFromItsFirstReadShowsTheCardWithTheFirstSongs() {
+        // Council round 2 (Opus P3-C): each cold start of a month waited for a read of the whole play log before the
+        // first rows. The answer of the month's first read is kept: the card is in the first frame while the read is held,
+        // and the read, still made, sets it right (an empty log here: no recap, so the card goes and the answer is kept).
+        val activity = compose.activity
+        val held = PlayStats::class.java.getDeclaredField("held").apply { isAccessible = true }.get(StatsGraph.stats(activity)) as Mutex
+        val month = recapMonthOf(System.currentTimeMillis(), ZoneId.systemDefault())
+        val before = runBlocking { Lyrify.settings(activity).settings.first() }.nav
+        runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(recapSeen = null, recapRead = month, recapDue = true)) }) }
+        useLibrary(songs)
+        val ready = activity.getString(R.string.insights_recap_ready)
+        runBlocking { held.lock() }
+        try {
+            compose.mainClock.autoAdvance = false
+            compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { LibraryPage() } }
+            run {
+                repeat(500) {
+                    compose.mainClock.advanceTimeByFrame()
+                    if (rows().isNotEmpty()) {
+                        assertEquals("the recap card", 1, compose.onAllNodesWithText(ready).fetchSemanticsNodes().size)
+                        return@run
+                    }
+                    Thread.sleep(10)
+                }
+                fail("the songs never showed")
+            }
+            held.unlock()
+            compose.mainClock.autoAdvance = true
+            compose.waitUntil(10_000) { runBlocking { Lyrify.settings(activity).settings.first() }.nav.recapDue == false }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(ready).fetchSemanticsNodes().isEmpty() }
+            assertEquals(month, runBlocking { Lyrify.settings(activity).settings.first() }.nav.recapRead)
+        } finally {
+            if (held.isLocked) held.unlock()
+            compose.mainClock.autoAdvance = true
+            runBlocking { Lyrify.settings(activity).update { it.copy(nav = before) } }
+        }
+    }
+
+    @Test
+    fun aLedgerWriteLeavesTheFriendsRowAsItWas() {
+        // Council round 2 (Opus P3-D): the friends row read the whole ledger for its sheets, so each song a sweep looked
+        // up drew it again.
+        val activity = compose.activity
+        val storage = Huddle::class.java.getDeclaredField("storage").apply { isAccessible = true }.get(HuddleGraph.huddle(activity)) as HuddleStorage
+        val before = runBlocking { storage.state.first() }
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.LYRICS_LEVEL)
+        runBlocking { assertTrue(storage.change { it.copy(friends = listOf(kit)) }) }
+        val written = mutableStateOf(LedgerState(), referentialEqualityPolicy())
+        useLibrary(songs)
+        try {
+            compose.setContent { Shell(written) { LibraryPage() } }
+            compose.waitUntil(10_000) { rows().isNotEmpty() && compose.onAllNodesWithContentDescription(activity.getString(R.string.huddle_invite)).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
+            val drawn = composed("app.lyrify.ui.HuddleFriends") {
+                songs.forEach { song ->
+                    compose.runOnUiThread { written.value = written.value.put(synced(song)) }
+                    compose.waitForIdle()
+                }
+            }
+            assertEquals(mapOf("app.lyrify.ui.HuddleFriends" to 0), drawn)
+        } finally {
+            runBlocking { storage.change { before } }
+        }
+    }
+
+    @Test
+    fun theSortSheetCountsEachFilterOffTheMainThreadAndComparesNoLedgerByItsEntries() {
+        // Council round 2 (Grok P3): with the sort sheet open, each ledger write compared the ledger by its entries and
+        // counted every song's lyrics on the main thread.
+        val reads = Collections.synchronizedList(mutableListOf<Thread>())
+        val written = mutableStateOf(LedgerState(entries = Counted(mapOf(songs[0].path to synced(songs[0]))) { reads += Thread.currentThread() }), referentialEqualityPolicy())
+        val activity = compose.activity
+        val before = runBlocking { Lyrify.settings(activity).settings.first() }.library
+        useLibrary(songs)
+        try {
+            runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(library = it.library.copy(songFilter = LyricsFilter.ALL, songSort = SortSongs.TITLE)) }) }
+            compose.setContent { Shell(written, lyricsOnce = true) { LibraryPage() } }
+            compose.waitUntil(10_000) { rows().size == 5 }
+            compose.onAllNodesWithContentDescription(activity.getString(R.string.lib_sort_by, activity.getString(R.string.lib_sort_title))).onFirst().performClick()
+            val plain = activity.getString(R.string.lib_filter_plain)
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(plain, substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.runOnUiThread { written.value = LedgerState(entries = Counted(written.value.entries + (songs[1].path to synced(songs[1]))) { reads += Thread.currentThread() }) }
+            compose.waitForIdle()
+            compose.waitUntil(5_000) { reads.isNotEmpty() }
+            assertEquals(emptyList<Thread>(), reads.filter { it == Looper.getMainLooper().thread })
+        } finally {
+            runBlocking { Lyrify.settings(activity).update { it.copy(library = before) } }
+        }
+    }
+
+    @Test
+    fun aFlingPastTheRowsOfAListWithTheThumbLeavesTheThumbAsItWasButItsWordsFollow() {
+        // Council round 2 (Grok P3): the thumb worked out its words (the row, or the month by date added) as it was
+        // drawn, so it was drawn again for every row a fling passed, while they show only in a drag and to TalkBack.
+        val names = (1..300).map { "Kit made-up row $it" }
+        val state = LazyListState()
+        compose.setContent {
+            Shell(remember { mutableStateOf(LedgerState()) }) {
+                val index = remember { listIndex(names) { null } }
+                IndexedList(index, state, PaddingValues()) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state) {
+                        items(names, key = { it }) { name -> Text(name, Modifier.height(64.dp)) }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        // One fling: the thumb shows and fades, and is drawn only for that.
+        val drawn = composed("app.lyrify.ui.ListHandle") {
+            compose.onRoot().performTouchInput { swipeUp(startY = bottom * 0.9f, endY = bottom * 0.1f, durationMillis = 300) }
+            compose.waitForIdle()
+        }
+        val first = state.firstVisibleItemIndex
+        assertTrue("$first", first > 20)
+        assertTrue("$drawn", drawn.getValue("app.lyrify.ui.ListHandle") <= 6)
+        val words = compose.onNodeWithContentDescription(compose.activity.getString(R.string.index_handle)).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        assertEquals(compose.activity.getString(R.string.index_row_state, first + 1, 300), words)
+    }
+
+    @Test
+    fun anAlbumCardsCoverFillsItsWidthWithoutASubcompositionPerCard() {
+        // Council round 2 (Grok P3): each card measured its width in a subcomposition of its own (BoxWithConstraints),
+        // once per cell on an Albums fling.
+        val drawn = composed("androidx.compose.foundation.layout.BoxWithConstraints") {
+            compose.setContent {
+                Column {
+                    repeat(3) { at -> AlbumCard("Made-up album $at", "Made-up artist", songs[at], Modifier.width(160.dp)) {} }
+                }
+            }
+            compose.waitForIdle()
+        }
+        assertEquals(mapOf("androidx.compose.foundation.layout.BoxWithConstraints" to 0), drawn)
+        // The cover square across the card, then 8 dp, the title's 20 and the line's 18, and 8 dp under them.
+        val card = compose.onAllNodesWithTag(ALBUM_CARD_TAG).onFirst().getBoundsInRoot()
+        assertEquals(160f, (card.right - card.left).value, 0.5f)
+        assertEquals(160f + 8f + 20f + 18f + 8f, (card.bottom - card.top).value, 1f)
+    }
+
+    @Test
+    fun theBuiltInListsCountsNeverReadNoughtBeforeTheyAreRead() {
+        // Council round 2 (Grok P3): Recently added and Not played started at 0 songs and read their counts after the
+        // list showed. Until they are read, their rows say no count, as the Queues row does.
+        val now = System.currentTimeMillis()
+        useLibrary(songs.map { it.copy(addedAt = now) })
+        val activity = compose.activity
+        val added = activity.getString(R.string.lib_recently_added)
+        val unplayed = activity.getString(R.string.lib_not_played)
+        val nought = activity.resources.getQuantityString(R.plurals.lib_songs, 0, 0)
+        val five = activity.resources.getQuantityString(R.plurals.lib_songs, 5, 5)
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { PlaylistsPage() } }
+            val until = System.currentTimeMillis() + 10_000
+            while (System.currentTimeMillis() < until) {
+                compose.mainClock.advanceTimeByFrame()
+                listOf(added, unplayed).forEach { list -> assertEquals(list, 0, compose.onAllNodesWithContentDescription("$list, $nought").fetchSemanticsNodes().size) }
+                if (listOf(added, unplayed).all { compose.onAllNodesWithContentDescription("$it, $five").fetchSemanticsNodes().isNotEmpty() }) return
+                Thread.sleep(10)
+            }
+            fail("the counts were never read")
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    /**
+     * How many times each composable named in [names] (its full name) ran its body while [block] ran, from the trace
+     * markers Compose's compiler puts in each one.
+     */
+    @OptIn(InternalComposeTracingApi::class)
+    private fun composed(vararg names: String, block: () -> Unit): Map<String, Int> {
+        val counts = names.associateWith { AtomicInteger() }
+        var on = true
+        Composer.setTracer(object : CompositionTracer {
+            override fun isTraceInProgress(): Boolean = on
+
+            override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
+                names.firstOrNull { info.startsWith("$it ") }?.let { counts.getValue(it).incrementAndGet() }
+            }
+
+            override fun traceEventEnd() = Unit
+        })
+        try {
+            block()
+        } finally {
+            on = false
+        }
+        return counts.mapValues { it.value.get() }
+    }
+
+    /** A ledger's entries that tell [compared] each time they are compared with another map, or read for the sort sheet's counts. */
     private class Counted(entries: Map<String, LedgerEntry>, private val compared: () -> Unit) : HashMap<String, LedgerEntry>(entries) {
         override fun equals(other: Any?): Boolean = super.equals(other).also { compared() }
+
+        override fun get(key: String): LedgerEntry? = super.get(key).also { if (Throwable().stackTrace.any { "filterCounts" in it.methodName }) compared() }
 
         override fun hashCode(): Int = super.hashCode()
     }

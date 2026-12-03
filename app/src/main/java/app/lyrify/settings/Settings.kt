@@ -329,6 +329,12 @@ data class NavSettings(
     val settingsSections: Map<SettingsSection, Boolean> = emptyMap(),
     /** The month whose recap card the user opened or closed (Insights, KJB 3.2): the start screen shows it no more. */
     val recapSeen: YearMonth? = null,
+    /**
+     * The month whose recap Library last read the play log for, and whether that read found it due ([recapDue]): a
+     * later cold start that month shows or leaves out the card at once, and the read, made again meanwhile, corrects it.
+     */
+    val recapRead: YearMonth? = null,
+    val recapDue: Boolean = false,
 ) {
     /** Whether Settings shows [section]'s rows: as the user left it, else as [SettingsSection.openAtFirst] says. */
     fun opens(section: SettingsSection): Boolean = settingsSections[section] ?: section.openAtFirst
@@ -603,6 +609,8 @@ object SettingsJson {
                         "huddleNotificationsAsked" to it.huddleNotificationsAsked,
                         "settingsSections" to JsonObject(it.settingsSections.entries.associate { (section, open) -> section.name to JsonPrimitive(open) }),
                         "recapSeen" to it.recapSeen?.toString(),
+                        "recapRead" to it.recapRead?.toString(),
+                        "recapDue" to it.recapDue,
                     )
                 },
                 "display" to settings.display.let {
@@ -750,6 +758,8 @@ object SettingsJson {
                     huddleNotificationsAsked = it.flag("huddleNotificationsAsked", d.nav.huddleNotificationsAsked),
                     settingsSections = (it["settingsSections"] as? JsonObject)?.let(::settingsSections) ?: d.nav.settingsSections,
                     recapSeen = it["recapSeen"]?.text()?.let { month -> runCatching { YearMonth.parse(month) }.getOrNull() } ?: d.nav.recapSeen,
+                    recapRead = it["recapRead"]?.text()?.let { month -> runCatching { YearMonth.parse(month) }.getOrNull() } ?: d.nav.recapRead,
+                    recapDue = it.flag("recapDue", d.nav.recapDue),
                 )
             } ?: d.nav,
             display = root.section("display")?.let {

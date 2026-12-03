@@ -58,7 +58,7 @@ class SongRowsTest {
                 plays += start
             }
         }
-        val ui = LibraryUi(LibraryState.Ready(library), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
+        val ui = LibraryUi(LibraryState.Ready(library), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
         return PageSongs(ui, songs, QueueSource(SourceKind.SONGS, "songs", "Songs"), SongSheets(), selection, onSelection, playback, "Songs")
     }
 

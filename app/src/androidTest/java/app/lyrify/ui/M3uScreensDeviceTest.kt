@@ -89,7 +89,7 @@ class M3uScreensDeviceTest {
     fun aPlaylistsMenuHasExport() {
         val playlist = Playlist("road-trip", "Road Trip", songs = emptyList(), createdAt = 1_000)
         val library = Library.of(emptyList(), Settings())
-        val ui = LibraryUi(LibraryState.Ready(library), Settings(), PlaylistsState(listOf(playlist)), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
+        val ui = LibraryUi(LibraryState.Ready(library), Settings(), PlaylistsState(listOf(playlist)), ledgerState = mutableStateOf(LedgerState()))
         val pickers = FakePickers()
         compose.setContent { Shell(pickers) { PlaylistPage(ui, library, playlist.id) } }
 

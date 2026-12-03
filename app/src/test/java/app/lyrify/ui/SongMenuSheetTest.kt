@@ -53,7 +53,7 @@ class SongMenuSheetTest {
 
     private val lantern = made("01 Paper Lantern", "Paper Lantern")
     private val bell = made("02 Tide Bell", "Tide Bell")
-    private val ui = LibraryUi(LibraryState.Ready(Library.of(listOf(lantern, bell), Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
+    private val ui = LibraryUi(LibraryState.Ready(Library.of(listOf(lantern, bell), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
 
     private fun text(id: Int) = compose.activity.getString(id)
 

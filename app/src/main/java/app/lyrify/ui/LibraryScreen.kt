@@ -103,6 +103,7 @@ import app.lyrify.huddle.Received
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.withContext
 import java.text.Collator
 import java.time.ZoneId
@@ -204,14 +205,25 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
     val months by produceState<List<YearMonth>?>(null, month, settings.library.leftOutOfInsights, open) {
         value = if (open) withContext(Dispatchers.Default) { StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) } else value.orEmpty()
     }
+    // What the month's first read found, kept in settings: a later cold start that month waits for no read of the play
+    // log (council round 2). The read still runs, and what it finds is shown and kept.
+    val kept = settings.nav.recapDue.takeIf { settings.nav.recapRead == month }
+    LaunchedEffect(month, open, seen) {
+        if (open) {
+            snapshotFlow { months }.filterNotNull().collect { read ->
+                val due = recapDue(month, read, seen)
+                Lyrify.settings(context).update { if (it.nav.recapRead == month && it.nav.recapDue == due) it else it.copy(nav = it.nav.copy(recapRead = month, recapDue = due)) }
+            }
+        }
+    }
     val waited by produceState(false) {
         delay(HEAD_WAIT_MS)
         value = true
     }
-    return remember(opensOn, month, seen, open) {
+    return remember(opensOn, month, seen, open, kept) {
         derivedStateOf(structuralEqualityPolicy()) {
-            if (!waited && (state.value == null || inbox.value == null || (open && months == null))) return@derivedStateOf null
-            val recap = if (open) months?.let { read -> month.takeIf { recapDue(month, read, seen) } } else null
+            if (!waited && (state.value == null || inbox.value == null || (open && months == null && kept == null))) return@derivedStateOf null
+            val recap = if (open) month.takeIf { (months?.let { read -> recapDue(month, read, seen) } ?: kept) == true } else null
             LibraryHead(opensOn, recap, state.value?.friends.orEmpty().isNotEmpty(), state, inbox)
         }
     }.value
@@ -381,10 +393,12 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
             val inputs = listOf(library, ledger, settings, known, today)
             if (sortedFor.value?.zip(inputs)?.all { (kept, now) -> kept === now } == true) return@collectLatest
             val before = value
-            val sameDay = sortedFor.value?.last() === today
+            // Only a ledger write may leave the list as it was: a play, a setting or a new day can head the same songs
+            // differently (Last played after a replay of the top song, council round 2).
+            val onlyLedger = sortedFor.value?.let { it[0] === library && it[2] === settings && it[3] === known && it[4] === today } == true
             value = withContext(Dispatchers.Default) {
                 val songs = songsTab(library.songs, { ledger?.entries?.get(it.path)?.status }, settings, known, sorted = all)
-                if (songs == before?.first && sameDay) return@withContext before
+                if (onlyLedger && songs == before?.first) return@withContext before
                 val sections = sectionsOf(songs, settings, now, ZoneId.systemDefault(), known)
                 val heads = sections.filter { it.first != ListSection.None }.mapTo(HashSet()) { it.second }
                 Triple(songs, sections, listIndex(songs, headed = { it in heads }) { songIndexKey(it, settings.songSort, settings) })
@@ -435,8 +449,10 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
         }
     }
     if (sorting) {
-        val ledger = ui.ledger
-        val counts = remember(library, ledger) { filterCounts(library.songs) { ledger.entries[it.path]?.status } }
+        // Counted off the main thread on each ledger write while the sheet is open, each told apart by which ledger it is.
+        val counts by produceState<Map<LyricsFilter, Int>?>(null, library) {
+            snapshotFlow { Kept(ui.ledger) }.collectLatest { kept -> value = withContext(Dispatchers.Default) { filterCounts(library.songs) { kept.value.entries[it.path]?.status } } }
+        }
         SortSheet(
             title = stringResource(R.string.lib_sort_filter),
             options = SortSongs.entries.map { it to stringResource(it.words) },
@@ -452,7 +468,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
                         selected = settings.songFilter == filter,
                         onClick = { change { it.copy(library = it.library.copy(songFilter = filter)) } },
                         role = Role.RadioButton,
-                        count = counts[filter] ?: 0,
+                        count = counts?.get(filter),
                     ) {
                         Text(stringResource(filter.words), maxLines = 1)
                     }
@@ -790,22 +806,23 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
     // Counted again on each play logged and as the day turns, each over the period its list was left on.
     val written by remember(context) { StatsGraph.counter(context).written }.collectAsState()
     val today = rememberToday()
-    val most by produceState(0, library, written, ui.settings.library, today) {
+    // Null until read, so no row reads 0 first.
+    val most by produceState<Int?>(null, library, written, ui.settings.library, today) {
         value = mostPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.MOST_PLAYED), System.currentTimeMillis(), ZoneId.systemDefault())).size
     }
-    val played by produceState(0, library, written, ui.settings.library, today) {
+    val played by produceState<Int?>(null, library, written, ui.settings.library, today) {
         value = recentlyPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.RECENTLY_PLAYED), System.currentTimeMillis(), ZoneId.systemDefault())).size
     }
     // Off the main thread: over all time each may be the whole library.
-    val added by produceState(0, library, ui.settings.library, today) {
+    val added by produceState<Int?>(null, library, ui.settings.library, today) {
         value = withContext(Dispatchers.Default) { recentlyAdded(library, sinceOf(ui.settings.library.periodOf(SongList.RECENTLY_ADDED), System.currentTimeMillis(), ZoneId.systemDefault())).size }
     }
-    val unplayed by produceState(0, library, written, ui.settings.library, today) {
+    val unplayed by produceState<Int?>(null, library, written, ui.settings.library, today) {
         value = withContext(Dispatchers.Default) { notPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.NOT_PLAYED), System.currentTimeMillis(), ZoneId.systemDefault())).size }
     }
     val weekly = rememberWeekly(library, ui.settings.suggestions)
     val repeat = rememberOnRepeat(library)
-    val queues = queuesCount(ui.queues)
+    val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()
     val source = QueueSource(SourceKind.SONGS, "tab:playlists", stringResource(R.string.library_tab_playlists))
     val state = rememberLazyListState()
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
@@ -825,7 +842,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
                 Box(rowMotion(reduced)) { ListHeader(playlists.size + BuiltInList.entries.size + if (ui.settings.suggestions.weeklyMix) 2 else 1, R.plurals.lib_noun_playlists, { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
             }
             item(key = "queues", contentType = "row") {
-                NavRow(stringResource(R.string.lib_queues), queues?.let { pluralStringResource(R.plurals.lib_queues_count, it, it) }, rowMotion(reduced), lead = { Tile(R.drawable.ic_queues, brand.highlightContainer, brand.onHighlightContainer) }) {
+                NavRow(stringResource(R.string.lib_queues), queuesCount(queues)?.let { pluralStringResource(R.plurals.lib_queues_count, it, it) }, rowMotion(reduced), lead = { Tile(R.drawable.ic_queues, brand.highlightContainer, brand.onHighlightContainer) }) {
                     nav.open(Page.Queues)
                 }
             }
@@ -881,9 +898,9 @@ internal fun queuesCount(queues: List<QueueTarget>): Int? = queues.size.takeIf {
 
 /** A Built for you row: its tile, its name and how many songs it holds. */
 @Composable
-private fun BuiltInRow(list: BuiltInList, count: Int) {
+private fun BuiltInRow(list: BuiltInList, count: Int?) {
     val nav = LocalNavigator.current
-    NavRow(stringResource(list.words), pluralStringResource(R.plurals.lib_songs, count, count), lead = { BuiltInTile(list) }) { nav.open(Page.BuiltIn(list)) }
+    NavRow(stringResource(list.words), count?.let { pluralStringResource(R.plurals.lib_songs, it, it) }, lead = { BuiltInTile(list) }) { nav.open(Page.BuiltIn(list)) }
 }
 
 /** A Built for you list's tile: the heart on the brand's container for Favourites, an icon for the others; [corner] as [Tile]'s. */
