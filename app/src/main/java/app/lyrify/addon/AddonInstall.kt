@@ -519,14 +519,15 @@ internal object GitHubReleases : ModelHosts {
 }
 
 /**
- * An add-on's APK through Android, the same way for each add-on: downloaded into KJB's cache with the models' verified
+ * An add-on's APK through Android, the same way for each add-on: downloaded into KJB's no-backup files with the models' verified
  * downloader ([ModelDownloader]: the pinned size and SHA-256, resumed with HTTP Range, GitHub only), checked again whole
  * and for the add-on's package and KJB's certificate ([verifiedAddon], the older signatures field too before Android 13),
  * and installed with a PackageInstaller session. The result comes back to [InstallReceiver]. Get AI and Get Downloads
  * install this way, and so does the update sheet's Update for either add-on.
  */
 internal class AndroidInstallPort(private val context: Context, private val addon: KjbAddon) : InstallPort {
-    private val folder = File(context.cacheDir, addon.folder)
+    // Not the cache: Android clears that when space runs low, the APK waiting to be installed included.
+    private val folder = File(context.noBackupFilesDir, addon.folder)
     // Room for the APK twice: the install session copies it.
     private val store get() = ModelStore(folder, listOf(addon.apk.spec), folder, spareBytes = addon.apk.bytes)
     private val apk: File get() = store.file(addon.apk.spec)
@@ -534,7 +535,10 @@ internal class AndroidInstallPort(private val context: Context, private val addo
     override suspend fun download(progress: suspend (Long, Long) -> Unit): Download {
         // What an earlier KJB downloaded for another pin goes first.
         val keep = setOf(apk.name, store.part(addon.apk.spec).name)
-        withContext(Dispatchers.IO) { folder.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() } }
+        withContext(Dispatchers.IO) {
+            folder.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
+            File(context.cacheDir, addon.folder).deleteRecursively()
+        }
         return ModelDownloader(store, USER_AGENT, hosts = GitHubReleases, log = { Log.d(LOG_TAG, "${addon.label}: $it") }).downloadAll(progress)
     }
 
@@ -567,8 +571,11 @@ internal class AndroidInstallPort(private val context: Context, private val addo
         try {
             val whole = installer.openSession(session).use { open ->
                 // The bytes the installer gets are the pinned ones: hashed and counted as they go, else never committed.
-                val copied = open.openWrite(INSTALL_NAME, 0, apk.length()).use { out ->
-                    apk.inputStream().use { copyVerified(it, out, addon.apk.sha256, addon.apk.bytes) }.also { if (it) open.fsync(out) }
+                // Open first: room Android clears for the write can never take the APK from under the copy.
+                val copied = apk.inputStream().use { input ->
+                    open.openWrite(INSTALL_NAME, 0, apk.length()).use { out ->
+                        copyVerified(input, out, addon.apk.sha256, addon.apk.bytes).also { if (it) open.fsync(out) }
+                    }
                 }
                 if (copied && mayCommit()) {
                     val status = Intent(context, InstallReceiver::class.java).putExtra(InstallReceiver.EXTRA_SESSION, session)

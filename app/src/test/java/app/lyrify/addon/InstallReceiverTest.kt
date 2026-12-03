@@ -4,22 +4,43 @@ import android.content.Context
 import android.content.pm.PackageInstaller
 import android.os.storage.StorageManager
 import androidx.test.core.app.ApplicationProvider
+import app.lyrify.models.Download
+import app.lyrify.update.ReleaseApk
+import app.lyrify.update.SelfInstallPort
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowPackageInstaller
 import org.robolectric.shadows.ShadowStatFs
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
+import java.security.MessageDigest
 import java.util.UUID
 
 /** What an install asks of the phone (Robolectric's): its installer's sessions, as KJB leaves them or waits on them, and room. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class InstallReceiverTest {
+    /** Each test ends within this or fails: an install that waits on Android's answer for good would hang the run. */
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(60)
+
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val installer: PackageInstaller = context.packageManager.packageInstaller
 
@@ -63,9 +84,74 @@ class InstallReceiverTest {
         assertEquals(false, noRoomFor(context, context.cacheDir, 99L * 4096))
     }
 
+    /** An add-on and an update pinned to [APK]'s bytes, at an address the download refuses, so no test goes online. */
+    private val apkSha = MessageDigest.getInstance("SHA-256").digest(APK).joinToString("") { "%02x".format(it) }
+    private val addon = KjbAddons.AI.copy(apk = AddonApk("KJB-AI", OFFLINE, apkSha, APK.size.toLong()))
+    private val release = ReleaseApk(OFFLINE, APK.size.toLong(), apkSha)
+
+    /** Where each port keeps its APK, and the port. */
+    private fun ports(): List<Pair<File, InstallPort>> = listOf(
+        File(context.noBackupFilesDir, "ai-addon/${addon.apk.spec.name}") to AndroidInstallPort(context, addon),
+        File(context.noBackupFilesDir, "kjb-update/$apkSha/KJB.apk") to SelfInstallPort(context, release),
+    )
+
+    @Test
+    fun `the downloaded APK is kept where Android's low-storage cache clearing cannot reach, and what is left in the cache goes`() = runBlocking {
+        // Opus's council round 3: Android clears app caches when space runs low, the APK waiting there included.
+        val oldAddon = File(context.cacheDir, "ai-addon/KJB-AI-0123456789abcdef.apk").apply { parentFile!!.mkdirs(); writeText("old") }
+        val oldUpdate = File(context.cacheDir, "kjb-update/${"0".repeat(64)}/KJB.apk").apply { parentFile!!.mkdirs(); writeText("old") }
+        val otherRelease = File(context.noBackupFilesDir, "kjb-update/${"1".repeat(64)}").apply { mkdirs() }
+        val otherPin = File(context.noBackupFilesDir, "ai-addon/KJB-AI-fedcba9876543210.apk").apply { parentFile!!.mkdirs(); writeText("old") }
+        for ((apk, port) in ports()) {
+            apk.parentFile!!.mkdirs()
+            apk.writeBytes(APK)
+
+            assertEquals(apk.path, Download.Done, port.download { _, _ -> })
+        }
+        assertEquals(listOf(false, false, false, false), listOf(oldAddon, oldUpdate, otherRelease, otherPin).map { it.exists() })
+        assertEquals(listOf(false, false), listOf("ai-addon", "kjb-update").map { File(context.cacheDir, it).exists() })
+    }
+
+    @Test
+    @Config(shadows = [ApkClearedOnWrite::class])
+    fun `the APK is open before the install session takes its room, so Android clearing space then cannot take it from the copy`() = runBlocking {
+        // Opus's council round 3: the session's room can come from deleting the APK that is still to be copied.
+        for ((apk, port) in ports()) {
+            apk.parentFile!!.mkdirs()
+            apk.writeBytes(APK)
+            ApkClearedOnWrite.apk = apk
+            val copied = CompletableDeferred<Unit>()
+            val install = async(Dispatchers.IO) { port.install { copied.complete(Unit).let { false } } }
+            try {
+                withTimeout(10_000) { select { copied.onAwait {}; install.onAwait {} } }
+
+                assertTrue("${apk.path}: copied whole, then asked to commit (${install.isCompleted})", copied.isCompleted)
+                assertFalse(apk.exists())
+            } finally {
+                install.cancelAndJoin()
+            }
+        }
+    }
+
     private companion object {
         val ADDON = KjbAddons.AI.packageName
         val DOWNLOADS = KjbAddons.DOWNLOADS.packageName
+        const val OFFLINE = "https://example.invalid/KJB.apk"
+        val APK = ByteArray(4_096) { it.toByte() }
+    }
+}
+
+/** An install session whose write makes room the way Android may: by deleting [apk], the file still to be copied. */
+@Implements(PackageInstaller.Session::class)
+class ApkClearedOnWrite : ShadowPackageInstaller.ShadowSession() {
+    @Implementation
+    override fun openWrite(name: String, offsetBytes: Long, lengthBytes: Long): OutputStream {
+        apk?.delete()
+        return super.openWrite(name, offsetBytes, lengthBytes)
+    }
+
+    companion object {
+        var apk: File? = null
     }
 }
 
