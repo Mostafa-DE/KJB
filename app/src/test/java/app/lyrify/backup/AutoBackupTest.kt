@@ -15,6 +15,9 @@ class AutoBackupTest {
 
     private fun file(name: String) = FolderFile("id:$name", name)
 
+    /** A backup of every store. */
+    private val whole = BackupFixtures.snapshot.copy(interactions = emptyList(), huddle = "{}")
+
     private fun backup(daysAgo: Long, copy: Int? = null) = file("KJB backup ${today.minusDays(daysAgo)}${copy?.let { " ($it)" } ?: ""}.zip")
 
     @Test
@@ -84,14 +87,22 @@ class AutoBackupTest {
 
     @Test
     fun `an automatic backup is kept only when it holds the library and every store, so it never pushes out one that holds more`() {
-        val whole = BackupFixtures.snapshot.copy(interactions = emptyList(), huddle = "{}")
+        val bytes = BackupFixtures.zip(whole)
 
-        assertTrue(AutoBackups.keeps(whole, libraryRead = true))
+        assertTrue(AutoBackups.keeps(whole, libraryRead = true, bytes))
         // Audio access taken back: the library cannot be read, and the backup would name no song.
-        assertFalse(AutoBackups.keeps(whole, libraryRead = false))
+        assertFalse(AutoBackups.keeps(whole, libraryRead = false, bytes))
         // A store whose file fails is left out of a backup: not one to keep in place of an older one.
-        assertFalse(AutoBackups.keeps(whole.copy(playlists = null), libraryRead = true))
-        assertFalse(AutoBackups.keeps(whole.copy(ledger = null), libraryRead = true))
-        assertFalse(AutoBackups.keeps(whole.copy(huddle = null), libraryRead = true))
+        assertFalse(AutoBackups.keeps(whole.copy(playlists = null), libraryRead = true, bytes))
+        assertFalse(AutoBackups.keeps(whole.copy(ledger = null), libraryRead = true, bytes))
+        assertFalse(AutoBackups.keeps(whole.copy(huddle = null), libraryRead = true, bytes))
+    }
+
+    @Test
+    fun `an automatic backup a restore could not read, past the reader's limits, is not kept`() {
+        val bytes = BackupFixtures.zip(whole)
+
+        assertFalse(AutoBackups.keeps(whole, libraryRead = true, bytes, ZipLimits(entryBytes = 100)))
+        assertFalse(AutoBackups.keeps(whole, libraryRead = true, bytes.copyOf(bytes.size / 2)))
     }
 }

@@ -127,12 +127,14 @@ object AutoBackups {
         .map { it.file }
 
     /**
-     * Whether an automatic backup of [snapshot] may be saved, and the oldest past [KEEP] deleted for it: only one that
-     * holds the library ([libraryRead]) and every store. One made while the library or a store could not be read (audio
-     * access taken back, a file that fails) names no song or leaves a store out, so it would restore less than the backups
-     * it pushes out: it is not saved, and they stay.
+     * Whether an automatic backup of [snapshot], its zip [bytes], may be saved, and the oldest past [KEEP] deleted for
+     * it: only one that holds the library ([libraryRead]) and every store, and reads back as a restore reads it, within
+     * its [limits]. One made while the library or a store could not be read (audio access taken back, a file that fails)
+     * names no song or leaves a store out, and one past the limits (a play log of many years) restores nothing, so either
+     * would restore less than the backups it pushes out: it is not saved, and they stay.
      */
-    fun keeps(snapshot: BackupSnapshot, libraryRead: Boolean): Boolean = libraryRead && snapshot.stores.all { it != null }
+    fun keeps(snapshot: BackupSnapshot, libraryRead: Boolean, bytes: ByteArray, limits: ZipLimits = ZipLimits()): Boolean =
+        libraryRead && snapshot.stores.all { it != null } && BackupBundle.read(bytes.inputStream(), limits) is BackupRead.Read
 
     private data class Dated(val file: FolderFile, val date: LocalDate, val copy: Int)
 
@@ -291,7 +293,8 @@ class AppBackupStores(context: Context) : BackupStores {
 object Backups {
     /**
      * A backup of every store now, as the zip's bytes. For the automatic backup ([whole]), null unless it holds the
-     * library and every store ([AutoBackups.keeps]): one that holds less is not saved, and no older one goes for it.
+     * library and every store and reads back ([AutoBackups.keeps]): one that holds less is not saved, and no older one
+     * goes for it.
      */
     suspend fun make(context: Context, whole: Boolean = false): ByteArray? = withContext(Dispatchers.IO) {
         val app = context.applicationContext
@@ -301,7 +304,7 @@ object Backups {
         val bytes = ByteArrayOutputStream().also { BackupBundle.write(snapshot, songs.orEmpty(), BuildConfig.VERSION_NAME, System.currentTimeMillis(), it) }.toByteArray()
         val read = snapshot.stores.count { it != null }
         Log.i(LOG_TAG, "backup: ${bytes.size} bytes, $read of ${snapshot.stores.size} stores read, ${songs?.size?.let { "$it songs listed" } ?: "library not read"}")
-        bytes.takeUnless { whole && !AutoBackups.keeps(snapshot, libraryRead = songs != null) }
+        bytes.takeUnless { whole && !AutoBackups.keeps(snapshot, libraryRead = songs != null, bytes) }
     }
 
     /** The backup in [document], picked in the open dialog; unreadable when it cannot be opened at all. */
@@ -480,7 +483,7 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWo
         if (step != AutoStep.BACK_UP || tree == null) return Result.success()
         val bytes = Backups.make(app, whole = true)
         if (bytes == null) {
-            Log.w(LOG_TAG, "auto backup: not saved, the library or a store could not be read; the older ones stay")
+            Log.w(LOG_TAG, "auto backup: not saved, the library or a store could not be read, or it would not read back; the older ones stay")
             return Result.success()
         }
         if (!documents.create(tree, BackupBundle.fileName(today), bytes)) return Result.success()
