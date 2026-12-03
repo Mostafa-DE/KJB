@@ -1601,7 +1601,11 @@ class SongFilesTest {
             assertEquals(KeepAnswer.NOT_SAVED, files.keep(file.fileId))
             assertTrue("still the temporary copy", files.incoming.value.getValue(file.fileId).temporary)
             assertTrue("its file stays", File(landed.saved!!).isFile)
+            // Its save not written down: none left in the kjb folder, so Save again is one copy (Grok review, u6).
+            assertTrue(receiver.phone.saves.isEmpty())
             receiver.full(false)
+            assertEquals(KeepAnswer.SAVED, files.keep(file.fileId))
+            assertEquals(1, receiver.phone.saves.size)
         } finally {
             scope.cancel()
         }
@@ -1848,6 +1852,64 @@ class SongFilesTest {
         scope.cancel()
     }
 
+    @Test
+    fun `No thanks after Get it, or with it at once, leaves their file coming`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val bytes = Random(44).nextBytes(300_000)
+        val (fileId, card) = sent(server, bytes, backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        receiver.phone.library += receiver.song(Random(45).nextBytes(290_000), at = "Music/Rips/Paper Lantern.mp3")
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        assertEquals(FileStage.OTHER_COPY, files.incoming.value.getValue(fileId).stage)
+        // Get it lands while No thanks goes to the server.
+        server.beforeAck = { files.download(fileId) }
+
+        assertTrue(files.decline(fileId))
+        assertEquals(FileStage.WAITING, files.incoming.value[fileId]?.stage)
+    }
+
+    @Test
+    fun `Not now while Send again goes waits for it, and tells the friend nothing once it sent`() = runBlocking {
+        val server = FakeFiles { 1_000L }
+        val owner = Side("owner", server, listOf(wren))
+        owner.phone.askFirst = true
+        owner.phone.library += owner.song(Random(46).nextBytes(110_000))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val files = owner.files(scope)
+        files.received(wren, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern))
+        val ask = files.asks.value.single()
+        val creating = CompletableDeferred<Unit>()
+        val go = CompletableDeferred<Unit>()
+        server.beforeCreate = { if (creating.complete(Unit)) go.await() }
+        val send = scope.async { files.sendAgain(ask) }
+        creating.await()
+        val notNow = scope.async { files.dismiss(ask) }
+        delay(500)
+        go.complete(Unit)
+
+        assertTrue(send.await())
+        assertTrue(notNow.await())
+        assertTrue("no Not now after the song went", owner.friends.posts.isEmpty())
+        assertTrue(files.asks.value.isEmpty())
+        scope.cancel()
+    }
+
+    @Test
+    fun `this phone's audio is the same only with its start and then its whole hash the card's`() = runBlocking {
+        val phone = PhoneFiles(object : ContextWrapper(null) {})
+        val bytes = Random(47).nextBytes(300_000)
+        val mine = File(folder.root, "Paper Lantern.mp3").apply { writeBytes(bytes) }
+        val hash = phone.hash(mine.path, mine.length())!!
+        val other = File(folder.root, "Paper Lantern (live).mp3").apply { writeBytes(bytes.copyOf().also { it[150_000] = (it[150_000] + 1).toByte() }) }
+        val longer = File(folder.root, "Paper Lantern (long).mp3").apply { writeBytes(bytes + 1) }
+
+        assertEquals(mine.path, phone.sameAudio(listOf(other.path, longer.path, File(folder.root, "gone.mp3").path, mine.path), hash))
+        assertNull("the same start, another middle", phone.sameAudio(listOf(other.path), hash))
+        assertNull(phone.sameAudio(listOf(longer.path), hash))
+        assertNull(phone.sameAudio(listOf(mine.path), hash.substringBeforeLast(':') + ":" + "0".repeat(64)))
+    }
+
     // Helpers
 
     /** A song file sent and uploaded by a sender: its id and the card a friend gets. */
@@ -2035,6 +2097,7 @@ class SongFilesTest {
         var tamper: (String, ByteArray) -> ByteArray = { _, part -> part }
         var afterPut: () -> Unit = {}
         var beforeCreate: suspend () -> Unit = {}
+        var beforeAck: suspend () -> Unit = {}
 
         fun expire() {
             synchronized(this) {
@@ -2088,6 +2151,7 @@ class SongFilesTest {
         }
 
         override suspend fun ackFile(file: String, token: String): Boolean {
+            beforeAck()
             synchronized(this) {
                 calls += "ack $file"
                 if (acksLeft-- <= 0) return false

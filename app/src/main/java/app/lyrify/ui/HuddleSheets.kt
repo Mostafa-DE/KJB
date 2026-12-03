@@ -300,7 +300,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
     val matcher = rememberCardMatcher()
     val found = remember(matcher, kept?.card) { kept?.card?.let { card -> matcher?.let { card.songs.map(it::match) } } }
     var asking by rememberSaveable { mutableStateOf<Int?>(null) }
-    // One Get it at a time: a second tap while it asks is not a second ask (u6).
+    // One Get it, or No thanks, at a time: a second tap while one goes does nothing (u6).
     var getting by remember { mutableStateOf(false) }
     LaunchedEffect(id) { if (!mine) huddle.opened(id) }
     if (kept == null || (friend == null && past == null)) {
@@ -356,10 +356,31 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                 when {
                     // Asked for, it is done even if the sheet closes meanwhile, as Download is.
                     other != null -> {
-                        LyrifyButton(stringResource(R.string.huddle_get_it), onClick = { scope.launch { withContext(NonCancellable) { files.download(other.fileId) } } }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_download)
+                        LyrifyButton(
+                            stringResource(R.string.huddle_get_it),
+                            onClick = {
+                                if (!getting) {
+                                    getting = true
+                                    scope.launch {
+                                        withContext(NonCancellable) { files.download(other.fileId) }
+                                        getting = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            icon = R.drawable.ic_download,
+                        )
                         LyrifyButton(
                             stringResource(R.string.huddle_file_no_thanks),
-                            onClick = { scope.launch { withContext(NonCancellable) { if (!files.decline(other.fileId)) toasts.say(resources, R.string.huddle_no_answer) } } },
+                            onClick = {
+                                if (!getting) {
+                                    getting = true
+                                    scope.launch {
+                                        withContext(NonCancellable) { if (!files.decline(other.fileId)) toasts.say(resources, R.string.huddle_no_answer) }
+                                        getting = false
+                                    }
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             kind = ButtonKind.SECONDARY,
                         )

@@ -659,8 +659,8 @@ fun HuddlePage(onBack: (() -> Unit)?) {
             items(asks.filter { it.friendId in names }, key = { "ask ${it.friendId} ${it.fileId} ${it.song}" }, contentType = { "banner" }) { ask ->
                 val name = names.getValue(ask.friendId)
                 val have by produceState<Boolean?>(null, ask, library) { value = files.canSend(ask) }
-                // One send at a time: a second tap while it goes is not a second card (u6).
-                var sending by remember { mutableStateOf(false) }
+                // One answer at a time: a second tap while Send goes is not a second card, nor Not now after it (u6).
+                var busy by remember { mutableStateOf(false) }
                 LyrifyCard(Modifier.padding(horizontal = ScreenPadding).fillMaxWidth(), color = LocalBrandColors.current.highlightContainer, contentColor = LocalBrandColors.current.onHighlightContainer) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(stringResource(if (ask.fileId == null) R.string.huddle_file_wants else R.string.huddle_file_asks, name, ask.song.title), style = MaterialTheme.typography.bodyLarge)
@@ -668,16 +668,24 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (have == true) {
                                 LyrifyButton(stringResource(R.string.huddle_file_send_again), onClick = {
-                                    if (!sending) {
-                                        sending = true
+                                    if (!busy) {
+                                        busy = true
                                         scope.launch {
                                             if (files.sendAgain(ask)) toasts.show(resources.getString(R.string.huddle_sent, name)) else toasts.say(resources, R.string.huddle_file_not_sent)
-                                            sending = false
+                                            busy = false
                                         }
                                     }
                                 }, compact = true, icon = R.drawable.ic_send)
                             }
-                            LyrifyButton(stringResource(R.string.huddle_file_not_now), onClick = { scope.launch { if (!files.dismiss(ask)) toasts.say(resources, R.string.huddle_no_answer) } }, compact = true, kind = ButtonKind.SECONDARY)
+                            LyrifyButton(stringResource(R.string.huddle_file_not_now), onClick = {
+                                if (!busy) {
+                                    busy = true
+                                    scope.launch {
+                                        if (!files.dismiss(ask)) toasts.say(resources, R.string.huddle_no_answer)
+                                        busy = false
+                                    }
+                                }
+                            }, compact = true, kind = ButtonKind.SECONDARY)
                         }
                     }
                 }

@@ -299,7 +299,11 @@ class HuddleScreenTest {
         val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
         val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
         // u6: each tap is let through only while none goes, so a double tap is one send or one ask (the notification's Send: SongFilesTest).
-        assertTrue(screen.substringAfter("R.string.huddle_file_send_again").substringBefore("files.sendAgain(").contains("if (!sending)"))
+        assertTrue(screen.substringAfter("R.string.huddle_file_send_again").substringBefore("files.sendAgain(").contains("if (!busy)"))
+        // Nor Not now while Send goes, nor No thanks while Get it does (Grok review).
+        assertTrue(screen.substringAfter("R.string.huddle_file_not_now").substringBefore("files.dismiss(").contains("if (!busy)"))
+        assertTrue(sheets.substringAfter("other != null -> {").substringBefore("files.download(").contains("if (!getting)"))
+        assertTrue(sheets.substringAfter("R.string.huddle_file_no_thanks").substringBefore("files.decline(").contains("if (!getting)"))
         assertTrue(sheets.substringAfter("getIt = if (copy?.offered == true)").substringBefore("files.getCopy(").contains("if (!getting)"))
         assertTrue(sheets.substringAfter("val get: () -> Unit =").substringBefore("files.getCopy(").contains("if (!getting)"))
         assertTrue(history.substringAfter("Match.Missing -> if (copy?.offered == true").substringBefore("files.getCopy(").contains("!getting"))

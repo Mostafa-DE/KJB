@@ -1360,13 +1360,15 @@ class SongFiles(
      * Not now: [ask] goes; a friend's Get <name>'s copy hears it first, so their card says so (fx13). False, the ask kept,
      * when that could not reach them.
      */
-    suspend fun dismiss(ask: ResendAsk): Boolean {
+    suspend fun dismiss(ask: ResendAsk): Boolean = answering.getOrPut(ask) { Mutex() }.withLock {
+        // Sent meanwhile (Send again, or the notification's): nothing to tell them (Grok review).
+        if (lock.withLock { loaded() }?.asks?.contains(ask) == false) return@withLock true
         if (ask.fileId == null) {
             val answer = friends.post(ask.friendId, wake = false) { id, at -> Message.CampSignal(id, at, campId = null, type = CampSignalType.NOT_NOW, song = ask.song) }
             if (answer != PostAnswer.POSTED && answer != PostAnswer.WAKE_GONE) return false
         }
         change { book -> book.copy(asks = book.asks - ask) }
-        return true
+        true
     }
 
     /**
@@ -1377,7 +1379,8 @@ class SongFiles(
         val entry = book().incoming.firstOrNull { it.fileId == fileId && it.stage == FileStage.OTHER_COPY } ?: return true
         val token = entry.file.token?.takeIf { entry.file.expiresAt > clock() }
         if (token != null && !server.ackFile(fileId, token)) return false
-        return change { book -> book.copy(incoming = book.incoming.filterNot { it.fileId == fileId }) } != null
+        // Get it meanwhile (Grok review): theirs still comes.
+        return change { book -> book.copy(incoming = book.incoming.filterNot { it.fileId == fileId && it.stage == FileStage.OTHER_COPY }) } != null
     }
 
     /** Settings' Wi-Fi only switched to [on]: the downloads still to come wait for it, or not, from now on. */
@@ -1479,7 +1482,11 @@ class SongFiles(
         val saved = when {
             !here -> entry.saved
             copy?.path != null -> copy.path
-            else -> phone.save(File(entry.saved ?: return KeepAnswer.NOT_SAVED), entry.song, entry.file.ext) { true }?.also { if (entry.lyrics != null) phone.lyrics(it, entry.song, entry.lyrics) } ?: return KeepAnswer.NOT_SAVED
+            // Written down as it lands (Grok review, u6): not written, it goes, and Save again is one copy.
+            else -> phone.save(File(entry.saved ?: return KeepAnswer.NOT_SAVED), entry.song, entry.file.ext) { path ->
+                if (entry.lyrics != null) phone.lyrics(path, entry.song, entry.lyrics)
+                change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = path) else it }) } != null
+            } ?: return KeepAnswer.NOT_SAVED
         }
         // Not kept: still the temporary copy, its file too (Grok review).
         change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = saved, lyrics = it.lyrics.takeUnless { here }, had = here && copy?.path != null) else it }) } ?: return KeepAnswer.NOT_SAVED
