@@ -361,6 +361,13 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
     private val _ready = MutableStateFlow(false)
     val ready: StateFlow<Boolean> = _ready.asStateFlow()
 
+    /**
+     * Whether `song-state.json` was read: false when it could not be, and then nothing is written over it, so a backup
+     * leaves the song state out and a restore of it fails.
+     */
+    var readable: Boolean = false
+        private set
+
     /** The sleep timer: set from the player, run and ended by the service ([SleepDriver]). */
     val sleep: MutableStateFlow<SleepTimer?> = MutableStateFlow(null)
 
@@ -388,6 +395,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
                 null
             }
             read?.let { _state.value = it }
+            readable = read != null
             // Listening before the changes that waited for the read come in.
             if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { _state.drop(1).collect { storage.save(it) } }
             _ready.value = true

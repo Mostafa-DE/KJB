@@ -162,17 +162,21 @@ class AppBackupStores(context: Context) : BackupStores {
 
     override suspend fun updatePlaylists(change: (PlaylistsState) -> PlaylistsState): Boolean = LibraryGraph.playlists(app).update(change)
 
-    /** The book with the place of the queue playing now folded in, so a backup holds its song and second. */
-    override suspend fun queues(): QueueBook = withContext(Dispatchers.Main) {
+    /**
+     * The book with the place of the queue playing now folded in, so a backup holds its song and second. Null while
+     * `queues.json` could not be read (PlayerCore.stored): a backup leaves the queues out rather than save none.
+     */
+    override suspend fun queues(): QueueBook? = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
         core.ready.first { it }
-        core.edit { it to it } ?: core.book.value
+        if (core.stored) core.edit { it to it } ?: core.book.value else null
     }
 
+    /** False while `queues.json` could not be read: the change would live in memory only, and be lost. */
     override suspend fun updateQueues(change: (QueueBook) -> QueueBook): Boolean = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
         core.ready.first { it }
-        core.edit { change(it) to Unit } != null
+        core.stored && core.edit { change(it) to Unit } != null
     }
 
     override suspend fun plays(): List<LoggedPlay>? = StatsGraph.log(app).all()
@@ -181,19 +185,21 @@ class AppBackupStores(context: Context) : BackupStores {
 
     override suspend fun addPlays(plays: List<LoggedPlay>, interactions: List<Interaction>): Boolean = StatsGraph.log(app).putAll(plays, interactions)
 
-    override suspend fun songState(): SongState = withContext(Dispatchers.Main) {
+    /** Null while `song-state.json` could not be read ([PlayerExtras.readable]), as [books]. */
+    override suspend fun songState(): SongState? = withContext(Dispatchers.Main) {
         val extras = PlayerExtras.of(app)
         extras.ready.first { it }
-        extras.state.value
+        extras.state.value.takeIf { extras.readable }
     }
 
     /**
      * [change] worked out off the main thread (a restore's merge of up to a thousand bookmarks copies the song state's
      * maps over and over), then put in on it unless the state changed meanwhile, when it is worked out again; after
-     * [MERGE_TRIES] such changes, on the main thread.
+     * [MERGE_TRIES] such changes, on the main thread. False while `song-state.json` could not be read: nothing is stored.
      */
     override suspend fun updateSongState(change: (SongState) -> SongState): Boolean {
         val extras = withContext(Dispatchers.Main) { PlayerExtras.of(app).also { extras -> extras.ready.first { it } } }
+        if (!extras.readable) return false
         for (attempt in 1..MERGE_TRIES) {
             val before = extras.state.value
             val after = withContext(Dispatchers.Default) { change(before) }
@@ -215,17 +221,19 @@ class AppBackupStores(context: Context) : BackupStores {
 
     override suspend fun updateSettings(change: (Settings) -> Settings): Boolean = Lyrify.settings(app).update(change)
 
-    override suspend fun repeat(): Repeat = withContext(Dispatchers.Main) {
+    /** Null while the queues could not be read, Repeat read with them, as [queues]. */
+    override suspend fun repeat(): Repeat? = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
         core.ready.first { it }
-        core.repeat.value
+        core.repeat.value.takeIf { core.stored }
     }
 
+    /** False while the queues could not be read, as [updateQueues]. */
     override suspend fun replaceRepeat(repeat: Repeat): Boolean = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
         core.ready.first { it }
-        core.setRepeat(repeat)
-        true
+        if (core.stored) core.setRepeat(repeat)
+        core.stored
     }
 
     override suspend fun aiLyrics(): Boolean = AiLyrics.enabled(app).value

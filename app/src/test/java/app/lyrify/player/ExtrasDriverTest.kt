@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -72,6 +73,7 @@ class ExtrasDriverTest {
         assertNull(extras.edit { it to 1 })
         runCurrent()
         assertTrue(extras.ready.value)
+        assertTrue(extras.readable)
         assertEquals(Speed(1.5f, keepPitch = false, semitones = 2), extras.state.value.usual)
         assertEquals(extras.state.value, storage.stored)
         val mark = extras.edit { it.withBookmark(short.song, 61_000, "Bridge") }
@@ -92,7 +94,7 @@ class ExtrasDriverTest {
     }
 
     @Test
-    fun `song state that fails to read is never written over, and the player still gets its extras`() = runTest {
+    fun `song state that fails to read is never written over, nor read for a backup, and the player still gets its extras`() = runTest {
         val disk = FailingRead()
         val logs = mutableListOf<String>()
         val extras = PlayerExtras(SongStateFiles(disk, StandardTestDispatcher(testScheduler)) { logs += it }, backgroundScope) { logs += it }
@@ -105,6 +107,7 @@ class ExtrasDriverTest {
         assertEquals(1.5f, extras.state.value.usual.speed, 0f)
         assertEquals(Bookmark(1, 61_000, "Bridge"), mark)
         assertEquals(0, disk.writes)
+        assertFalse(extras.readable)
         assertEquals(listOf("song state not read: IOException"), logs)
     }
 
