@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import app.lyrify.data.StartedOver
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -300,6 +302,9 @@ class EqProfilesTest {
         val other = context(folder.newFolder("other"))
         assertSame(EqProfilesStore.of(one), EqProfilesStore.of(other))
         assertSame(LiveEq.of(one), LiveEq.of(other))
+        // Its read on the IO threads ends before the folder goes: a read after it would log through Android's Log, which
+        // a JVM test lacks, and fail whichever test runs then.
+        runBlocking { LiveEq.of(one).profiles.first { it != null } }
         // Whichever context came first, the file is the app's: a save lands in files/eq-profiles.json.
         val store = EqProfilesStore.of(one)
         assertTrue(store.save(profiles))
