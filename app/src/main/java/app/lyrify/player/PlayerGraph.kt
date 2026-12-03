@@ -307,7 +307,11 @@ object PlayerGraph {
                 created.ready.first { it }
                 LibraryGraph.repository(app).state.collect { state ->
                     val library = (state as? LibraryState.Ready)?.library ?: return@collect
-                    created.change { book -> book.refresh { ref -> library.resolver.find(ref)?.ref } }
+                    // Every queued song (Recent alone keeps up to 20,000) looked up off the main thread; on it only the
+                    // answers are taken, and a song queued meanwhile is looked up there.
+                    val queued = created.book.value
+                    val found = withContext(Dispatchers.Default) { queued.queues.flatMap { it.items }.associate { it.song to library.resolver.find(it.song)?.ref } }
+                    created.change { book -> book.refresh { ref -> if (ref in found) found[ref] else library.resolver.find(ref)?.ref } }
                 }
             }
         }
