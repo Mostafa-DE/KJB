@@ -13,6 +13,7 @@ import app.lyrify.dupes.DuplicatesStore
 import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistsJson
 import app.lyrify.library.PlaylistsRepository
+import app.lyrify.library.PlaylistsSerializer
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.playlistsStore
 import app.lyrify.library.search.RecentSearchesStore
@@ -123,15 +124,19 @@ class BackupSeamsTest {
     fun `playlists started over from a corrupt file give a backup none, until a playlist is stored`() = runBlocking {
         val file = File(folder.root, "playlists.json").apply { writeText("{ not playlists") }
         val files = folder.newFolder("files")
-        val store = PlaylistsRepository(playlistsStore(file, files, scope, clock = { 1 }) {}, clock = { 1 }, newId = { "x" }, log = {}, backupDir = files)
+        val store = PlaylistsRepository(playlistsStore(file, files, scope, clock = { 1 }) {}, clock = { 1 }, newId = { "x" }, log = {}, startedOver = File(files, PlaylistsSerializer.STARTED_OVER))
 
         assertNull(store.stored())
         // Another process: the file holds the empty playlists the store started over with (one DataStore per file here).
         val next = file.copyTo(File(folder.root, "next.json"))
-        val again = PlaylistsRepository(playlistsStore(next, files, scope, clock = { 2 }) {}, clock = { 2 }, newId = { "y" }, log = {}, backupDir = files)
+        val again = PlaylistsRepository(playlistsStore(next, files, scope, clock = { 2 }) {}, clock = { 2 }, newId = { "y" }, log = {}, startedOver = File(files, PlaylistsSerializer.STARTED_OVER))
         assertNull(again.stored())
         assertTrue(again.put(Playlist("a", "Kitchen", listOf(bell), 1)))
         assertEquals(listOf("Kitchen"), again.stored()?.playlists?.map { it.name })
+        // Emptied by the user later, with the copy still kept: read, as no playlists.
+        assertTrue(again.delete("a"))
+        assertEquals(PlaylistsState(), again.stored())
+        assertTrue(files.listFiles().orEmpty().any { it.name.startsWith("playlists-corrupt-") })
     }
 
     @Test

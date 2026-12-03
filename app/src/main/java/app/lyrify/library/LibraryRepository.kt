@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.measureTimedValue
@@ -138,7 +139,7 @@ object LibraryGraph {
         val app = context.applicationContext
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
         val store = playlistsStore(app.dataStoreFile("playlists.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
-        PlaylistsRepository(store, clock = System::currentTimeMillis, newId = { UUID.randomUUID().toString() }, backupDir = app.filesDir, log = log)
+        PlaylistsRepository(store, clock = System::currentTimeMillis, newId = { UUID.randomUUID().toString() }, startedOver = File(app.filesDir, PlaylistsSerializer.STARTED_OVER), log = log)
     }.also { playlists = it }
 
     fun favourites(context: Context): FavouritesPort = playlists(context)
