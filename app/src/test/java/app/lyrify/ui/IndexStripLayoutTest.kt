@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -116,7 +117,7 @@ class IndexStripLayoutTest {
 
     @Test
     fun aLongSongPageKeepsEveryItemFullWidthAndItsStripSitsAtTheScreensEdge() {
-        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
         val state = LazyListState()
         backEdges(32.dp)
         compose.setContent {
@@ -288,7 +289,7 @@ class IndexStripLayoutTest {
     @Test
     fun theStripNeverShowsAtRestOrWhileTheAppMovesTheListAndTheMoreUnderItTakesTaps() {
         // The owner's r8: near the top of Songs the strip sat over the rows' "⋯", and a tap meant for one moved the list.
-        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
         // Opened with the rows at the top, as a page coming back to its place is.
         val state = LazyListState(firstVisibleItemIndex = 2)
         lateinit var sheets: SongSheets
@@ -350,7 +351,7 @@ class IndexStripLayoutTest {
 
     @Test
     fun aFingerOnTheListShowsTheStripItHidesASecondAfterTheListStopsAndTheMoreThenTakesTaps() {
-        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
         val state = LazyListState(firstVisibleItemIndex = 2)
         lateinit var sheets: SongSheets
         backEdges(32.dp)
@@ -445,7 +446,7 @@ class IndexStripLayoutTest {
     @Test
     fun theStripStaysHiddenWhileAnyOfTheHeaderShowsEvenWhileTheListMoves() {
         // The owner's r3: near the top of Songs, with the tiles and the header on screen, the strip faded in over them.
-        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
         val state = LazyListState()
         backEdges(32.dp)
         compose.setContent {
@@ -1056,7 +1057,7 @@ class IndexStripLayoutTest {
     private fun Shell(content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
         val toasts = remember { ToastState() }
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalToasts provides toasts, content = content)
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, content = content)
     }
 
     private fun lyrics() = LyricsUi(

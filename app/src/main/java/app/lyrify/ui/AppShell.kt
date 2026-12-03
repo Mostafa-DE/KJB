@@ -292,6 +292,7 @@ fun AppShell(
     CompositionLocalProvider(
         LocalNavigator provides nav,
         LocalLyrics provides lyrics,
+        LocalLedger provides rememberUpdatedState(lyrics.ledger),
         LocalPlayingPath provides (bar as? NowBarShows.Own)?.now?.path,
         LocalDockBar provides DockBar(items, dot, offers, huddleLive),
         LocalDoubleTaps provides doubleTaps,

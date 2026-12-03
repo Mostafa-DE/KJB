@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -521,7 +522,7 @@ class ReorderHandleTest {
     @Composable
     private fun Rows(songs: List<Song>, moves: MutableList<List<SongRef>>, rows: LazyListState = rememberLazyListState()) {
         var stored by remember { mutableStateOf(songs.map { it.ref }) }
-        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
         val ordered = remember { OrderedEntries() }
         val (entries, keys) = remember(stored, ordered.version) { ordered.of(stored) }
         val shown = entries.map { ref -> songs.first { it.ref == ref } }
@@ -540,7 +541,7 @@ class ReorderHandleTest {
     private fun Shell(content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
         val toasts = remember { ToastState() }
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalToasts provides toasts, content = content)
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, content = content)
     }
 
     private fun lyrics() = LyricsUi(

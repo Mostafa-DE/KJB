@@ -3,10 +3,25 @@ package app.lyrify.ui
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import app.lyrify.R
+import app.lyrify.data.LedgerEntry
+import app.lyrify.data.LedgerState
+import app.lyrify.data.LyricsStatus
+import app.lyrify.library.Song
+import app.lyrify.library.SongRef
+import app.lyrify.player.QueueSource
+import app.lyrify.player.SourceKind
+import app.lyrify.settings.DockTab
 import app.lyrify.stats.SongPlays
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
@@ -62,4 +77,67 @@ class LibrarySmoothnessTest {
         assertEquals("sorts by name", 1, byName.size)
         assertNotSame(Looper.getMainLooper().thread, byName.single())
     }
+
+    @Test
+    fun aLedgerWriteRedrawsTheRowWhoseLyricsItChangedNeverThePageAroundIt() {
+        val ledger = mutableStateOf(LedgerState())
+        var pages = 0
+        compose.setContent {
+            Shell(ledger) {
+                val ui = rememberLibraryUi() ?: return@Shell
+                SideEffect { pages++ }
+                SongListFrame(ui, songs, QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }) { list -> songRows(list) }
+            }
+        }
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Kit made-up song 1", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        val before = pages
+        val synced = compose.activity.getString(R.string.lib_mark_synced)
+        assertEquals(0, compose.onAllNodesWithContentDescription(synced, substring = true).fetchSemanticsNodes().size)
+        // A sweep looks one song up: its row says so, and the page with every other row is left as it was.
+        val song = songs.first()
+        compose.runOnUiThread { ledger.value = ledger.value.put(LedgerEntry(song.path, song.title, durationMs = song.durationMs, status = LyricsStatus.SYNCED, updatedAt = 1L)) }
+        compose.waitForIdle()
+        assertEquals(1, compose.onAllNodesWithContentDescription(synced, substring = true).fetchSemanticsNodes().size)
+        assertEquals("the page composed again", before, pages)
+    }
+
+    /** The shell's locals a page needs: a navigator, the lyrics with [ledger] and the ledger itself, and messages. */
+    @Composable
+    private fun Shell(ledger: State<LedgerState>, content: @Composable () -> Unit) {
+        val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+        val toasts = remember { ToastState() }
+        val lyrics = LyricsUi(
+            ledger = ledger.value,
+            timing = PlainTiming.NO_AI,
+            removal = RemovalState(leftOnDisk = { emptySet() }, remove = {}),
+            connected = true,
+            retrying = false,
+            onRetryFailed = {},
+            notWatching = false,
+            onOpenNotificationAccess = {},
+        )
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides ledger, LocalToasts provides toasts, content = content)
+    }
+
+    /** Five made-up songs. */
+    private val songs = (1..5).map { made("Kit made-up song $it") }
+
+    private fun made(title: String): Song = Song(
+        ref = SongRef("/storage/emulated/0/Music/KJB test/Made up/$title.mp3"),
+        title = title,
+        artist = "Made-up artist",
+        album = "Made up",
+        albumArtist = null,
+        durationMs = 200_000,
+        track = null,
+        disc = null,
+        year = null,
+        genre = null,
+        folder = "Music/KJB test/Made up/",
+        addedAt = null,
+        modifiedAt = null,
+        sizeBytes = 4_000_000,
+        mimeType = "audio/mpeg",
+    )
 }
