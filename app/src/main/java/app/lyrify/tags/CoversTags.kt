@@ -466,6 +466,9 @@ class CoversTags(
     private val _state = MutableStateFlow(CoversTagsState())
     val state: StateFlow<CoversTagsState> = _state.asStateFlow()
 
+    /** Whether the stored memory was read ([CoversTagsStore.readable]), for a backup. */
+    val readable: Boolean get() = store.readable
+
     /** "MusicBrainz is busy": a 503 being waited out. */
     val busy: StateFlow<Boolean> get() = source.busy
 
@@ -475,7 +478,8 @@ class CoversTags(
     private val loading: Job = scope.launch(io) {
         val stored = store.load()
         val memory = withLostDone(stored)
-        if (memory != stored) store.save(memory)
+        // Never over a file that could not be read: the next change writes it, and only then it counts as read.
+        if (memory != stored && store.readable) store.save(memory)
         _state.update { it.copy(loaded = true, memory = memory) }
         readHistory()
     }

@@ -18,9 +18,9 @@ import kotlin.math.abs
  *    the songs moved to other folders. When several songs of the phone fit, the one with the same size in bytes is taken
  *    if exactly one has it.
  *
- * A path only finds a song the backup knows the tags of, and only when the length agrees and so does the title, the
- * artist or the size ([samePlace]): another song put at that path is not taken, and the one that moved is still found
- * by its tags. Never a guess: a pass that finds several songs, or a song of the phone that two songs of the backup would
+ * A path only finds a song the backup knows the tags of, and only when the length agrees and so does the title (a
+ * version tag such as "(Remaster)" aside) or the size ([samePlace]): another song put at that path is not taken, the
+ * artist's own another song neither, and the one that moved is still found by its tags. Never a guess: a pass that finds several songs, or a song of the phone that two songs of the backup would
  * take, matches none of them, and those songs of the phone are out of the later passes too. A song found neither way is
  * listed as not found.
  *
@@ -198,11 +198,12 @@ class SongMatcher(phone: List<Song>, private val preferred: (Song) -> Boolean = 
     }
 
     /**
-     * Whether [phone], at [song]'s path, is that song: the same length, and the same title, or artist, or size in bytes,
-     * as far as the backup knows them (a retag changes the title or the size, seldom the artist with them).
+     * Whether [phone], at [song]'s path, is that song: the same length, and the same title, version tags aside (a retag
+     * that adds "(Remaster)"), or the same size in bytes (a title rewritten in the tag's padding keeps it). The artist
+     * alone is not enough: another song of the album put at that path has it too (review grok-r1).
      */
     private fun samePlace(song: BackupSong, phone: Song): Boolean = sameLength(song, phone) &&
-        (same(song.title, phone.title) || (song.artist != null && same(song.artist, phone.artist)) || (song.sizeBytes != null && song.sizeBytes == phone.sizeBytes))
+        (same(TrackNames.withoutVersionTags(song.title), TrackNames.withoutVersionTags(phone.title)) || (song.sizeBytes != null && song.sizeBytes == phone.sizeBytes))
 
     private fun same(a: String?, b: String?): Boolean = a?.let(TrackNames::normalize).orEmpty() == b?.let(TrackNames::normalize).orEmpty()
 

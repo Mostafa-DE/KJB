@@ -7,6 +7,7 @@ import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.books.BookMarks
 import app.lyrify.books.BooksGraph
+import app.lyrify.data.StartedOver
 import app.lyrify.logFailures
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CoroutineDispatcher
@@ -138,7 +139,7 @@ object LibraryGraph {
         val app = context.applicationContext
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
         val store = playlistsStore(app.dataStoreFile("playlists.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
-        PlaylistsRepository(store, clock = System::currentTimeMillis, newId = { UUID.randomUUID().toString() }, log = log)
+        PlaylistsRepository(store, clock = System::currentTimeMillis, newId = { UUID.randomUUID().toString() }, startedOver = StartedOver(app.filesDir, PlaylistsSerializer.NOTE), log = log)
     }.also { playlists = it }
 
     fun favourites(context: Context): FavouritesPort = playlists(context)

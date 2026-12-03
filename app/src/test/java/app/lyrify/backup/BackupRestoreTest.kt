@@ -260,6 +260,20 @@ class BackupRestoreTest {
     }
 
     @Test
+    fun `Repeat comes back with the backup's queue playing, never over the queue the phone plays`() {
+        val mine = Queue("q1", QueueSource(SourceKind.SONGS, "songs", "Songs"), listOf(QueueItem(1, water.ref, 0)), updatedAt = T0)
+        val playing = MemoryStores(queues = QueueBook(listOf(mine), currentId = "q1", nextId = 2, nextUid = 2), repeat = Repeat.ONE)
+        val empty = MemoryStores()
+
+        restore(playing, chosen = setOf(Section.QUEUES))
+        restore(empty, chosen = setOf(Section.QUEUES))
+
+        assertEquals("q1", playing.queues.currentId)
+        assertEquals(Repeat.ONE, playing.repeat)
+        assertEquals(Repeat.ALL, empty.repeat)
+    }
+
+    @Test
     fun `a restore keeps the backup's pins on their queues, new ids and all, and drops a pin whose queue is not here`() {
         val pinned = contents().let { it.copy(queues = it.queues!!.copy(pinned = listOf("q2"))) }
         // An empty phone: the book as it was, pin and all.
@@ -291,6 +305,37 @@ class BackupRestoreTest {
         assertEquals(listOf("q1", "q2"), RestorePlan.mergeQueues(now, backup).recent)
         // With room for it, a small one comes in.
         assertEquals(3, RestorePlan.mergeQueues(now, backup.copy(recent = listOf("q2"))).recent.size)
+    }
+
+    @Test
+    fun `a saved queue with no name of its own is never taken for another with no name`() {
+        val now = QueueBook(listOf(Queue("q1", QueueSource(SourceKind.SONGS, "songs", "Songs"), listOf(QueueItem(1, water.ref)), updatedAt = T0)), saved = listOf("q1"), nextId = 2, nextUid = 2)
+        val artist = QueueSource(SourceKind.ARTIST, "artist:Mira Solen", "Mira Solen")
+        val backup = QueueBook(listOf(Queue("q1", artist, listOf(QueueItem(1, water.ref), QueueItem(2, bell.ref)), updatedAt = T0)), saved = listOf("q1"), nextId = 2, nextUid = 3)
+
+        val book = RestorePlan.mergeQueues(now, backup)
+
+        assertEquals(listOf(listOf(water.ref), listOf(water.ref, bell.ref)), book.saved.map { id -> book.queue(id)!!.items.map { it.song } })
+    }
+
+    @Test
+    fun `a recent queue is matched against a saved queue as the restore grows it`() {
+        val source = QueueSource(SourceKind.ARTIST, "artist:Mira Solen", "Mira Solen")
+        val now = QueueBook(listOf(Queue("q1", source, listOf(QueueItem(1, water.ref)), name = "Ferry songs", updatedAt = T0)), saved = listOf("q1"), nextId = 2, nextUid = 2)
+        val both = listOf(QueueItem(1, water.ref), QueueItem(2, bell.ref))
+        val backup = QueueBook(
+            listOf(Queue("q1", source, both, name = "Ferry songs", updatedAt = T0), Queue("q2", source, both, updatedAt = T0), Queue("q3", source, listOf(QueueItem(3, water.ref)), updatedAt = T0)),
+            recent = listOf("q2", "q3"),
+            saved = listOf("q1"),
+            nextId = 4,
+            nextUid = 4,
+        )
+
+        val book = RestorePlan.mergeQueues(now, backup)
+
+        // The saved queue holds both songs now: the recent one with both is there already, the one with Water's alone is not.
+        assertEquals(listOf(listOf(water.ref, bell.ref)), book.saved.map { id -> book.queue(id)!!.items.map { it.song } })
+        assertEquals(listOf(listOf(water.ref)), book.recent.map { id -> book.queue(id)!!.items.map { it.song } })
     }
 
     @Test
@@ -432,6 +477,28 @@ class BackupRestoreTest {
 
         assertEquals(once, listOf(stores.playlists, stores.queues, stores.log.plays.toSet(), stores.songState, stores.ledger, stores.settings, stores.equalizer, stores.books))
         assertEquals(BackupFixtures.plays.size, stores.log.plays.size)
+    }
+
+    @Test
+    fun `a second restore once more songs are found adds them to what the first one made, never a second copy`() {
+        // The phone's own Road trip, so the backup's comes back as Road trip (restored); a saved queue of two songs.
+        val stores = MemoryStores(PlaylistsState(listOf(Playlist("mine", "Road trip", listOf(water.ref), createdAt = T0 - 1))))
+        val ferry = Queue("q2", QueueSource(SourceKind.ARTIST, "artist:Mira Solen", "Mira Solen"), listOf(QueueItem(3, water.ref, 0), QueueItem(6, bell.ref, 1)), name = "Ferry songs", updatedAt = T0 + 1)
+        val queues = BackupFixtures.queues.copy(queues = BackupFixtures.queues.queues.map { if (it.id == "q2") ferry else it }, nextUid = 7)
+        val backup = contents(BackupFixtures.zip(BackupFixtures.snapshot.copy(queues = queues)))
+        val chosen = setOf(Section.PLAYLISTS, Section.QUEUES)
+        // Tide Bell not found yet: the new phone was still reading its songs.
+        runBlocking { RestorePlan(backup, BackupFixtures.library - bell).apply(chosen, stores, newId) }
+        assertEquals(listOf(lantern.ref, lantern.ref), stores.playlists.playlists.single { it.name == "Road trip (restored)" }.songs)
+
+        runBlocking { RestorePlan(backup, BackupFixtures.library).apply(chosen, stores, newId) }
+
+        assertEquals(listOf("Road trip", "Road trip (restored)", "Night drive"), stores.playlists.playlists.map { it.name })
+        assertEquals(listOf(lantern.ref, bell.ref, lantern.ref), stores.playlists.playlists[1].songs)
+        assertEquals(1, stores.playlists.favouriteCollections.count { it.kind == CollectionKind.PLAYLIST })
+        assertEquals(listOf(listOf(water.path, bell.path)), stores.queues.saved.mapNotNull(stores.queues::queue).map { queue -> queue.items.map { it.song.path } })
+        val uids = stores.queues.queues.flatMap { queue -> queue.items.map { it.uid } }
+        assertEquals(uids.size, uids.distinct().size)
     }
 
     // A new phone

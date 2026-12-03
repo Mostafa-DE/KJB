@@ -25,15 +25,20 @@ import app.lyrify.Lyrify
 import app.lyrify.audio.EqProfiles
 import app.lyrify.audio.EqProfilesStore
 import app.lyrify.books.BookState
+import app.lyrify.books.BookStateSerializer
 import app.lyrify.books.BooksGraph
 import app.lyrify.data.LedgerRepository
+import app.lyrify.data.LedgerSerializer
 import app.lyrify.data.LedgerState
 import app.lyrify.data.SharedWrite
 import app.lyrify.data.SharedWrites
+import app.lyrify.data.StartedOver
 import app.lyrify.downloads.Downloads
 import app.lyrify.downloads.DownloadsMemory
 import app.lyrify.dupes.duplicates
+import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddleSerializer
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
@@ -42,10 +47,14 @@ import app.lyrify.overnight.AiLyrics
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueBook
+import app.lyrify.player.QueuesSerializer
 import app.lyrify.player.Repeat
 import app.lyrify.player.SongState
+import app.lyrify.player.SongStateSerializer
 import app.lyrify.settings.BackupSettings
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsRepository
+import app.lyrify.settings.SettingsSerializer
 import app.lyrify.stats.Interaction
 import app.lyrify.stats.LoggedPlay
 import app.lyrify.stats.StatsGraph
@@ -57,6 +66,7 @@ import app.lyrify.tags.TagsGraph
 import app.lyrify.tags.fileMark as markOf
 import app.lyrify.tones.SavedTone
 import app.lyrify.tones.ToneListStore
+import app.lyrify.tones.TonesSerializer
 import app.lyrify.tones.TonesState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -116,13 +126,27 @@ object AutoBackups {
     }
 
     /**
-     * The backups in [files] past the [KEEP] newest, by the day in their names, then a provider's numbered copy (made
-     * after the first of that name) before the first; other files are never deleted.
+     * The backups this phone made in [files] (their document ids [own]) past the [KEEP] newest, by the day in their
+     * names, then a provider's numbered copy (made after the first of that name) before the first; other files, and
+     * another phone's backups in a shared folder, never count and are never deleted. A backup dated after [today], from a
+     * clock that was wrong, counts for nothing, as in [step]: it never pushes out today's, and is never deleted.
      */
-    fun toDelete(files: List<FolderFile>): List<FolderFile> = files.mapNotNull { file -> dateOf(file.name)?.let { Dated(file, it, copyOf(file.name)) } }
+    fun toDelete(files: List<FolderFile>, today: LocalDate, own: Set<String>): List<FolderFile> = files
+        .filter { it.id in own }
+        .mapNotNull { file -> dateOf(file.name)?.takeUnless { it.isAfter(today) }?.let { Dated(file, it, copyOf(file.name)) } }
         .sortedWith(compareByDescending(Dated::date).thenByDescending(Dated::copy))
         .drop(KEEP)
         .map { it.file }
+
+    /**
+     * Whether an automatic backup of [snapshot], its zip [bytes], may be saved, and the oldest past [KEEP] deleted for
+     * it: only one that holds the library ([libraryRead]) and every store, and reads back as a restore reads it, within
+     * its [limits]. One made while the library or a store could not be read (audio access taken back, a file that fails)
+     * names no song or leaves a store out, and one past the limits (a play log of many years) restores nothing, so either
+     * would restore less than the backups it pushes out: it is not saved, and they stay.
+     */
+    fun keeps(snapshot: BackupSnapshot, libraryRead: Boolean, bytes: ByteArray, limits: ZipLimits = ZipLimits()): Boolean =
+        libraryRead && snapshot.stores.all { it != null } && BackupBundle.read(bytes.inputStream(), limits) is BackupRead.Read
 
     private data class Dated(val file: FolderFile, val date: LocalDate, val copy: Int)
 
@@ -143,21 +167,27 @@ class AppBackupStores(context: Context) : BackupStores {
     private val app = context.applicationContext
     private val ledger = LedgerRepository(app)
 
-    override suspend fun playlists(): PlaylistsState = LibraryGraph.playlists(app).state.first()
+    /** None while `playlists.json` cannot be read: a backup leaves them out rather than save none. */
+    override suspend fun playlists(): PlaylistsState? = LibraryGraph.playlists(app).stored()
 
     override suspend fun updatePlaylists(change: (PlaylistsState) -> PlaylistsState): Boolean = LibraryGraph.playlists(app).update(change)
 
-    /** The book with the place of the queue playing now folded in, so a backup holds its song and second. */
-    override suspend fun queues(): QueueBook = withContext(Dispatchers.Main) {
+    /**
+     * The book with the place of the queue playing now folded in, so a backup holds its song and second. Null while
+     * `queues.json` could not be read (PlayerCore.stored), or the queues started over from it ([startedOver]): a backup
+     * leaves the queues out rather than save none.
+     */
+    override suspend fun queues(): QueueBook? = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
         core.ready.first { it }
-        core.edit { it to it } ?: core.book.value
+        if (core.stored && !startedOver(QueuesSerializer.NOTE)) core.edit { it to it } ?: core.book.value else null
     }
 
+    /** False while `queues.json` could not be read: the change would live in memory only, and be lost. */
     override suspend fun updateQueues(change: (QueueBook) -> QueueBook): Boolean = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
         core.ready.first { it }
-        core.edit { change(it) to Unit } != null
+        core.stored && core.edit { change(it) to Unit } != null
     }
 
     override suspend fun plays(): List<LoggedPlay>? = StatsGraph.log(app).all()
@@ -166,42 +196,56 @@ class AppBackupStores(context: Context) : BackupStores {
 
     override suspend fun addPlays(plays: List<LoggedPlay>, interactions: List<Interaction>): Boolean = StatsGraph.log(app).putAll(plays, interactions)
 
-    override suspend fun songState(): SongState = withContext(Dispatchers.Main) {
+    /** Null while `song-state.json` could not be read ([PlayerExtras.readable]) or the state started over, as [books]. */
+    override suspend fun songState(): SongState? = withContext(Dispatchers.Main) {
         val extras = PlayerExtras.of(app)
         extras.ready.first { it }
-        extras.state.value
+        extras.state.value.takeIf { extras.readable && !startedOver(SongStateSerializer.NOTE) }
     }
 
-    override suspend fun updateSongState(change: (SongState) -> SongState): Boolean = withContext(Dispatchers.Main) {
-        val extras = PlayerExtras.of(app)
-        extras.ready.first { it }
-        extras.edit { change(it) to Unit } != null
+    /**
+     * [change] worked out off the main thread (a restore's merge of up to a thousand bookmarks copies the song state's
+     * maps over and over), then put in on it unless the state changed meanwhile, when it is worked out again; after
+     * [MERGE_TRIES] such changes, on the main thread. False while `song-state.json` could not be read: nothing is stored.
+     */
+    override suspend fun updateSongState(change: (SongState) -> SongState): Boolean {
+        val extras = withContext(Dispatchers.Main) { PlayerExtras.of(app).also { extras -> extras.ready.first { it } } }
+        if (!extras.readable) return false
+        for (attempt in 1..MERGE_TRIES) {
+            val before = extras.state.value
+            val after = withContext(Dispatchers.Default) { change(before) }
+            if (withContext(Dispatchers.Main) { extras.edit { now -> (after to Unit).takeIf { now === before } } } != null) return true
+        }
+        return withContext(Dispatchers.Main) { extras.edit { change(it) to Unit } != null }
     }
 
     override suspend fun equalizer(): EqProfiles = withContext(Dispatchers.IO) { EqProfilesStore.of(app).load() }
 
     override suspend fun replaceEqualizer(profiles: EqProfiles): Boolean = withContext(Dispatchers.IO) { EqProfilesStore.of(app).save(profiles) }
 
-    /** None while the ledger cannot be read: a backup leaves it out rather than save it empty. */
-    override suspend fun ledger(): LedgerState? = ledger.ledger.first().takeIf { it.readable }
+    /** None while the ledger cannot be read, or started over: a backup leaves it out rather than save it empty. */
+    override suspend fun ledger(): LedgerState? = ledger.ledger.first().takeIf { it.readable && !startedOver(LedgerSerializer.NOTE) }
 
     override suspend fun updateLedger(change: (LedgerState) -> LedgerState): Boolean = ledger.update(change)
 
-    override suspend fun settings(): Settings = Lyrify.settings(app).settings.first()
+    /** None while the settings cannot be read or started over, as [ledger]. */
+    override suspend fun settings(): Settings? = SettingsRepository(app).let { store -> store.settings.first().takeIf { store.readable && !startedOver(SettingsSerializer.NOTE) } }
 
     override suspend fun updateSettings(change: (Settings) -> Settings): Boolean = Lyrify.settings(app).update(change)
 
-    override suspend fun repeat(): Repeat = withContext(Dispatchers.Main) {
+    /** Null while the queues could not be read, Repeat read with them, as [queues]. */
+    override suspend fun repeat(): Repeat? = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
         core.ready.first { it }
-        core.repeat.value
+        core.repeat.value.takeIf { core.stored }
     }
 
+    /** False while the queues could not be read, as [updateQueues]. */
     override suspend fun replaceRepeat(repeat: Repeat): Boolean = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
         core.ready.first { it }
-        core.setRepeat(repeat)
-        true
+        if (core.stored) core.setRepeat(repeat)
+        core.stored
     }
 
     override suspend fun aiLyrics(): Boolean = AiLyrics.enabled(app).value
@@ -211,7 +255,8 @@ class AppBackupStores(context: Context) : BackupStores {
         return true
     }
 
-    override suspend fun tones(): TonesState = ToneListStore.of(app).state.first()
+    /** None while the tones cannot be read or started over, as [ledger]. */
+    override suspend fun tones(): TonesState? = ToneListStore.of(app).let { store -> store.state.first().takeIf { store.readable && !startedOver(TonesSerializer.NOTE) } }
 
     override suspend fun addTones(tones: List<SavedTone>): Boolean = ToneListStore.of(app).putAll(tones)
 
@@ -229,30 +274,33 @@ class AppBackupStores(context: Context) : BackupStores {
         }
     }
 
-    override suspend fun duplicates(): DuplicateChoices = duplicates(app).state.first { it.loaded }.memory.let { DuplicateChoices(it.notDuplicates, it.reviewed) }
+    /** Null while the stored choices cannot be read (a file there the tab started over from); so for the others below. */
+    override suspend fun duplicates(): DuplicateChoices? = duplicates(app).let { dupes ->
+        dupes.state.first { it.loaded }.memory.takeIf { dupes.readable }?.let { DuplicateChoices(it.notDuplicates, it.reviewed) }
+    }
 
     override suspend fun addDuplicates(choices: DuplicateChoices): Boolean = duplicates(app).restoreChoices(choices.notDuplicates, choices.reviewed)
 
-    override suspend fun coversTags(): CoversTagsMemory = TagsGraph.coversTags(app).state.first { it.loaded }.memory
+    override suspend fun coversTags(): CoversTagsMemory? = TagsGraph.coversTags(app).let { tags -> tags.state.first { it.loaded }.memory.takeIf { tags.readable } }
 
     override suspend fun addSettledAlbums(albums: List<AlbumRecord>, checkedOnce: Boolean, noted: Boolean): Boolean =
         TagsGraph.coversTags(app).restoreSettled(albums, checkedOnce, noted)
 
-    override suspend fun keptApart(): Set<NamePair> = TagsGraph.keptApart(app).load()
+    override suspend fun keptApart(): Set<NamePair>? = TagsGraph.keptApart(app).let { apart -> apart.load().takeIf { apart.readable } }
 
     override suspend fun addKeptApart(pairs: Set<NamePair>): Boolean = TagsGraph.keptApart(app).addAll(pairs)
 
-    override suspend fun searches(): List<String> = SearchGraph.recent(app).state.first { it != null }.orEmpty()
+    override suspend fun searches(): List<String>? = SearchGraph.recent(app).let { recent -> recent.state.first { it != null }.takeIf { recent.readable } }
 
     override suspend fun addSearches(searches: List<String>): Boolean = SearchGraph.recent(app).addAll(searches)
 
     override suspend fun fileMark(path: String): FileMark? = withContext(Dispatchers.IO) { markOf(path) }
 
-    /** Null when `books.json` could not be read: a backup leaves the books out rather than keep none. */
+    /** Null when `books.json` could not be read, or the books started over: a backup leaves them out rather than keep none. */
     override suspend fun books(): BookState? = withContext(Dispatchers.Main) {
         val store = BooksGraph.store(app)
         store.ready.first { it }
-        store.state.value.takeIf { store.readable }
+        store.state.value.takeIf { store.readable && !startedOver(BookStateSerializer.NOTE) }
     }
 
     /** False when `books.json` could not be read: nothing is written over it. */
@@ -267,30 +315,41 @@ class AppBackupStores(context: Context) : BackupStores {
 
     override suspend fun addBookPlays(plays: List<LoggedPlay>): Boolean = StatsGraph.bookLog(app).putAll(plays)
 
-    /** Read once for the screens if they have not yet; one that cannot be read starts over, as Downloads does. */
-    override suspend fun downloads(): DownloadsMemory {
+    /** Read once for the screens if they have not yet; null while `downloads.json` cannot be read (the screens start over). */
+    override suspend fun downloads(): DownloadsMemory? {
         Downloads.load(app)
-        return Downloads.state.first { it.loaded }.let { DownloadsMemory(it.settings, it.items, it.answers) }
+        return Downloads.state.first { it.loaded }.takeIf { Downloads.readable }?.let { DownloadsMemory(it.settings, it.items, it.answers) }
     }
 
     override suspend fun updateDownloads(change: (DownloadsMemory) -> DownloadsMemory): Boolean = Downloads.change(app, change)
+
+    /** Whether the store whose [StartedOver] note is [note] started over from a file it could not read, and wrote none since. */
+    private fun startedOver(note: String): Boolean = StartedOver(app.filesDir, note).pending
+
+    private companion object {
+        const val MERGE_TRIES: Int = 3
+    }
 }
 
 /** Making a backup of the app and reading one back. The log gets counts and section names only. */
 object Backups {
-    /** A backup of every store now, as the zip's bytes. */
-    suspend fun make(context: Context): ByteArray = withContext(Dispatchers.IO) {
+    /**
+     * A backup of every store now, as the zip's bytes. For the automatic backup ([whole]), null unless it holds the
+     * library and every store and reads back ([AutoBackups.keeps]): one that holds less is not saved, and no older one
+     * goes for it.
+     */
+    suspend fun make(context: Context, whole: Boolean = false): ByteArray? = withContext(Dispatchers.IO) {
         val app = context.applicationContext
-        // Huddle always: sealed with the backup passphrase, plain without one (huddle/HuddleStore.kt, HuddleBackup).
-        val snapshot = AppBackupStores(app).snapshot().copy(huddle = HuddleGraph.huddle(app).backupSection())
-        val songs = library(app)?.all.orEmpty()
-        val bytes = ByteArrayOutputStream().also { BackupBundle.write(snapshot, songs, BuildConfig.VERSION_NAME, System.currentTimeMillis(), it) }.toByteArray()
-        val read = listOfNotNull(
-            snapshot.playlists, snapshot.queues, snapshot.plays, snapshot.songState, snapshot.equalizer, snapshot.ledger, snapshot.settings, snapshot.tones,
-            snapshot.duplicates, snapshot.coversTags, snapshot.searches, snapshot.books, snapshot.bookPlays, snapshot.downloads, snapshot.huddle,
-        )
-        Log.i(LOG_TAG, "backup: ${bytes.size} bytes, ${read.size} stores read, ${songs.size} songs listed")
-        bytes
+        // Huddle always: sealed with the backup passphrase, plain without one (huddle/HuddleStore.kt, HuddleBackup); none
+        // while its file cannot be read or it started over from one (StartedOver), as the other stores; the flag is checked
+        // after the section's own read.
+        val huddle = HuddleGraph.huddle(app).backupSection().takeIf { HuddleFiles.of(app).readable && !StartedOver(app.filesDir, HuddleSerializer.NOTE).pending }
+        val snapshot = AppBackupStores(app).snapshot().copy(huddle = huddle)
+        val songs = library(app)?.all
+        val bytes = ByteArrayOutputStream().also { BackupBundle.write(snapshot, songs.orEmpty(), BuildConfig.VERSION_NAME, System.currentTimeMillis(), it) }.toByteArray()
+        val read = snapshot.stores.count { it != null }
+        Log.i(LOG_TAG, "backup: ${bytes.size} bytes, $read of ${snapshot.stores.size} stores read, ${songs?.size?.let { "$it songs listed" } ?: "library not read"}")
+        bytes.takeUnless { whole && !AutoBackups.keeps(snapshot, libraryRead = songs != null, bytes) }
     }
 
     /** The backup in [document], picked in the open dialog; unreadable when it cannot be opened at all. */
@@ -338,33 +397,57 @@ class BackupDocuments(private val resolver: ContentResolver, private val writes:
      */
     val byFolder: Boolean get() = writes.testFolderOnly
 
-    /** Writes [bytes] into [document], made in the save dialog; a document left empty is deleted. False when refused or failed. */
+    /**
+     * Writes [bytes] into [document], made in the save dialog or picked there to be replaced; false when refused or
+     * failed. One the dialog made (empty) is deleted when it cannot be written. One that held a file (up to [KEPT_BYTES])
+     * gets it back: its bytes are read first and put back, as the dialog gives no folder to write a new file in and swap.
+     * One bigger, or not read, is never deleted.
+     */
     fun write(document: Uri, bytes: ByteArray): Boolean {
         val path = documentPath(document)
         if (!writes.allows(SharedWrite.BACKUP_SAVE, path ?: "")) return false
+        val before = try {
+            resolver.openInputStream(document)?.use { input ->
+                val read = ByteArrayOutputStream()
+                val buffer = ByteArray(BUFFER)
+                while (read.size() <= KEPT_BYTES) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    read.write(buffer, 0, count)
+                }
+                read.toByteArray().takeIf { it.size <= KEPT_BYTES }
+            }
+        } catch (e: Exception) {
+            // FileNotFoundException, SecurityException, or the provider's own: written over as before.
+            log("backup: file picked not read: ${e.javaClass.simpleName}")
+            null
+        }
         if (writeBytes(document, bytes)) return true
-        delete(document, path)
+        if (before?.isEmpty() == true) delete(document, path) else if (before != null && writeBytes(document, before)) log("backup: file picked put back as it was")
         return false
     }
 
     /** Whether backups may be saved in the folder [tree] (a debug build: only its test folder). */
     fun allowsFolder(tree: Uri, name: String): Boolean = folder(tree)?.let { (_, path) -> writes.allows(SharedWrite.BACKUP_SAVE, path?.let { "$it/$name" } ?: "") } == true
 
-    /** A new document [name] in the folder [tree], holding [bytes]; false when refused or failed, and then no document is left. */
-    fun create(tree: Uri, name: String, bytes: ByteArray): Boolean {
-        val (folder, path) = folder(tree) ?: return false
+    /**
+     * A new document [name] in the folder [tree], holding [bytes]: its document id, as [list] gives it; null when refused
+     * or failed, and then no document is left.
+     */
+    fun create(tree: Uri, name: String, bytes: ByteArray): String? {
+        val (folder, path) = folder(tree) ?: return null
         val file = path?.let { "$it/$name" }
-        if (!writes.allows(SharedWrite.BACKUP_SAVE, file ?: "")) return false
+        if (!writes.allows(SharedWrite.BACKUP_SAVE, file ?: "")) return null
         val document = try {
             DocumentsContract.createDocument(resolver, folder, BackupBundle.MIME_TYPE, name)
         } catch (e: Exception) {
             // FileNotFoundException, SecurityException, or the provider's own.
             log("backup: document not made: ${e.javaClass.simpleName}")
             null
-        } ?: return false
-        if (writeBytes(document, bytes)) return true
+        } ?: return null
+        if (writeBytes(document, bytes)) return DocumentsContract.getDocumentId(document)
         delete(document, file)
-        return false
+        return null
     }
 
     /** The files in the folder [tree]; null when it cannot be listed (its permission was taken back, say). */
@@ -423,13 +506,19 @@ class BackupDocuments(private val resolver: ContentResolver, private val writes:
     }
 
     private fun primaryRoot(): String = Environment.getExternalStorageDirectory().absolutePath
+
+    private companion object {
+        /** The most of a file picked to be replaced that is kept to put back: past it, it is written over as before. */
+        const val KEPT_BYTES: Int = 32 * 1024 * 1024
+        const val BUFFER: Int = 64 * 1024
+    }
 }
 
 /**
  * Automatic backup's run, looked at every [LOOK_EVERY_HOURS] hours while the battery and storage are not low: once a
- * week while the phone is plugged in ([AutoBackups.step]), a new backup in the folder, then the oldest past [AutoBackups.KEEP]
- * deleted. "Plugged in" is the cable itself (`EXTRA_PLUGGED`), not WorkManager's charging, which Samsung's charge pause
- * makes come and go (overnight/AiWorker.kt). A folder it cannot reach writes nothing; Settings turns the switch off.
+ * week while the phone is plugged in ([AutoBackups.step]), a new backup in the folder when it holds the library and every
+ * store ([AutoBackups.keeps]), then the oldest of this phone's own past [AutoBackups.KEEP] deleted ([BackupSettings.made]). "Plugged in" is the cable itself
+ * (`EXTRA_PLUGGED`), not WorkManager's charging, which Samsung's charge pause makes come and go (overnight/AiWorker.kt). A folder it cannot reach writes nothing; Settings turns the switch off.
  */
 class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
@@ -441,9 +530,20 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val step = AutoBackups.step(settings, pluggedIn(app), today, tree?.let(documents::list))
         Log.i(LOG_TAG, "auto backup: ${step.name.lowercase()}")
         if (step != AutoStep.BACK_UP || tree == null) return Result.success()
-        if (!documents.create(tree, BackupBundle.fileName(today), Backups.make(app))) return Result.success()
-        val old = AutoBackups.toDelete(documents.list(tree).orEmpty())
-        Log.i(LOG_TAG, "auto backup: saved, ${old.count { documents.delete(tree, it) }} of ${old.size} old ones deleted")
+        val bytes = Backups.make(app, whole = true)
+        if (bytes == null) {
+            Log.w(LOG_TAG, "auto backup: not saved, the library or a store could not be read, or it would not read back; the older ones stay")
+            return Result.success()
+        }
+        val made = documents.create(tree, BackupBundle.fileName(today), bytes) ?: return Result.success()
+        val own = settings.made + made
+        val listed = documents.list(tree)
+        val old = AutoBackups.toDelete(listed.orEmpty(), today, own.toSet())
+        val gone = old.filter { documents.delete(tree, it) }.mapTo(HashSet()) { it.id }
+        // This phone's backups still there, for the next run's rotation; all of them when the folder could not be listed.
+        val kept = listed?.map { it.id }?.filter { it in own && it !in gone } ?: own
+        if (!Lyrify.settings(app).update { it.copy(backup = it.backup.copy(made = kept)) }) Log.w(LOG_TAG, "auto backup: its own backups not noted")
+        Log.i(LOG_TAG, "auto backup: saved, ${gone.size} of ${old.size} old ones deleted")
         return Result.success()
     }
 

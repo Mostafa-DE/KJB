@@ -16,6 +16,7 @@ import app.lyrify.backup.SectionJson.int
 import app.lyrify.backup.SectionJson.jsonObject
 import app.lyrify.backup.SectionJson.text
 import app.lyrify.backup.ZipLimits
+import app.lyrify.data.StartedOver
 import app.lyrify.data.writeWithRetries
 import app.lyrify.stats.PlayRow
 import app.lyrify.stats.PlaysSchema
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -579,6 +581,7 @@ internal class HuddleSerializer(private val backupDir: File, private val clock: 
     }
 
     private fun keep(bytes: ByteArray): String {
+        StartedOver(backupDir, NOTE).mark()
         val copies = backupDir.listFiles().orEmpty().filter { it.name.startsWith(BACKUP_PREFIX) && it.name.endsWith(BACKUP_SUFFIX) }
         copies.firstOrNull { it.length() == bytes.size.toLong() && it.readBytes().contentEquals(bytes) }?.let { return it.name }
         val copy = File(backupDir, "$BACKUP_PREFIX${clock()}$BACKUP_SUFFIX")
@@ -595,9 +598,11 @@ internal class HuddleSerializer(private val backupDir: File, private val clock: 
         return copy.name
     }
 
-    private companion object {
-        const val BACKUP_PREFIX: String = "huddle-corrupt-"
-        const val BACKUP_SUFFIX: String = ".json"
+    companion object {
+        /** Its [StartedOver] note's name. */
+        const val NOTE: String = "huddle"
+        private const val BACKUP_PREFIX: String = "huddle-corrupt-"
+        private const val BACKUP_SUFFIX: String = ".json"
     }
 }
 
@@ -611,15 +616,21 @@ internal fun huddleStore(file: File, backupDir: File, scope: CoroutineScope, clo
     )
 
 /** [HuddleStorage] on a DataStore; a failed write is retried a few times, then reported. */
-class HuddleFiles internal constructor(private val store: DataStore<HuddleState>, private val log: (String) -> Unit) : HuddleStorage {
-    override val state: Flow<HuddleState> = store.data.catch { e ->
+class HuddleFiles internal constructor(private val store: DataStore<HuddleState>, private val startedOver: StartedOver? = null, private val log: (String) -> Unit) : HuddleStorage {
+    /** False while `huddle.json` cannot be read (an empty Huddle stands in), so a backup leaves Huddle out, as [SettingsRepository.readable]. */
+    @Volatile
+    var readable: Boolean = false
+        private set
+
+    override val state: Flow<HuddleState> = store.data.onEach { readable = true }.catch { e ->
         if (e !is IOException) throw e
+        readable = false
         log("huddle unreadable: ${e.javaClass.simpleName}")
         emit(HuddleState())
     }
 
     override suspend fun change(change: (HuddleState) -> HuddleState): Boolean =
-        writeWithRetries(onFailure = { log("huddle not written: ${it.javaClass.simpleName}") }) { store.updateData(change) }
+        writeWithRetries(onFailure = { log("huddle not written: ${it.javaClass.simpleName}") }, startedOver) { store.updateData(change) }
 
     companion object {
         private var shared: HuddleFiles? = null
@@ -632,7 +643,7 @@ class HuddleFiles internal constructor(private val store: DataStore<HuddleState>
         fun of(context: Context): HuddleFiles = shared ?: run {
             val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
             val file = context.applicationContext.dataStoreFile("huddle.json")
-            HuddleFiles(huddleStore(file, context.applicationContext.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log), log)
+            HuddleFiles(huddleStore(file, context.applicationContext.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log), StartedOver(context.applicationContext.filesDir, HuddleSerializer.NOTE), log)
         }.also { shared = it }
     }
 }

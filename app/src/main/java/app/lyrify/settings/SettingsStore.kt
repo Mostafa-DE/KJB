@@ -9,12 +9,14 @@ import androidx.datastore.core.Serializer
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.dataStoreFile
 import app.lyrify.LOG_TAG
+import app.lyrify.data.StartedOver
 import app.lyrify.data.writeWithRetries
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.onEach
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -53,6 +55,7 @@ internal class SettingsSerializer(private val backupDir: File, private val clock
 
     /** The name of the copy of [bytes] in [backupDir]: the one there when it holds them, else a new one replacing it. */
     private fun keep(bytes: ByteArray): String {
+        StartedOver(backupDir, NOTE).mark()
         val copies = backupDir.listFiles().orEmpty().filter { it.name.startsWith(BACKUP_PREFIX) && it.name.endsWith(BACKUP_SUFFIX) }
         copies.firstOrNull { it.length() == bytes.size.toLong() && it.readBytes().contentEquals(bytes) }?.let { return it.name }
         val copy = File(backupDir, "$BACKUP_PREFIX${clock()}$BACKUP_SUFFIX")
@@ -69,9 +72,11 @@ internal class SettingsSerializer(private val backupDir: File, private val clock
         return copy.name
     }
 
-    private companion object {
-        const val BACKUP_PREFIX: String = "settings-corrupt-"
-        const val BACKUP_SUFFIX: String = ".json"
+    companion object {
+        /** Its [StartedOver] note's name. */
+        const val NOTE: String = "settings"
+        private const val BACKUP_PREFIX: String = "settings-corrupt-"
+        private const val BACKUP_SUFFIX: String = ".json"
     }
 }
 
@@ -83,13 +88,6 @@ internal fun settingsStore(file: File, backupDir: File, scope: CoroutineScope, c
         scope = scope,
         produceFile = { file },
     )
-
-/** The settings as [data] gives them, or the defaults when the file cannot be read (storage fails): the app keeps working. */
-internal fun readableSettings(data: Flow<Settings>, log: (String) -> Unit): Flow<Settings> = data.catch { e ->
-    if (e !is IOException) throw e
-    log("settings unreadable: ${e.javaClass.simpleName}, using the defaults")
-    emit(Settings())
-}
 
 /**
  * The app's settings: app-private `files/datastore/settings.json`, copies of an unreadable one in `files`; never backed
@@ -109,14 +107,32 @@ private object SettingsFile {
 }
 
 /** The settings in a typed DataStore; one file per process however many repositories are made. */
-class SettingsRepository(context: Context) : SettingsStore {
-    private val store: DataStore<Settings> = SettingsFile.store(context)
+class SettingsRepository internal constructor(
+    private val store: DataStore<Settings>,
+    private val startedOver: StartedOver?,
+    private val log: (String) -> Unit,
+) : SettingsStore {
+    constructor(context: Context) : this(SettingsFile.store(context), StartedOver(context.applicationContext.filesDir, SettingsSerializer.NOTE), { Log.w(LOG_TAG, it) })
 
-    override val settings: Flow<Settings> = readableSettings(store.data) { Log.w(LOG_TAG, it) }
+    /**
+     * False while `settings.json` cannot be read (the defaults stand in), so a backup leaves the settings out; true once
+     * it was read, or when there is none. As books' BookStore.readable.
+     */
+    @Volatile
+    var readable: Boolean = false
+        private set
+
+    /** The defaults when the file cannot be read (storage fails): the app keeps working. */
+    override val settings: Flow<Settings> = store.data.onEach { readable = true }.catch { e ->
+        if (e !is IOException) throw e
+        readable = false
+        log("settings unreadable: ${e.javaClass.simpleName}, using the defaults")
+        emit(Settings())
+    }
 
     /** A failed write is retried a few times, then reported. */
     override suspend fun update(change: (Settings) -> Settings): Boolean =
-        writeWithRetries(onFailure = { Log.w(LOG_TAG, "settings not written: ${it.javaClass.simpleName}") }) {
+        writeWithRetries(onFailure = { log("settings not written: ${it.javaClass.simpleName}") }, startedOver) {
             store.updateData(change)
         }
 }

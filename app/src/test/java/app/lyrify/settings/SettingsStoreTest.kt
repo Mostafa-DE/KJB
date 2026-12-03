@@ -85,7 +85,7 @@ class SettingsStoreTest {
         ),
         lyrics = LyricsSettings(showWhenLocked = true, textSize = LyricsSize.XL, textWeight = LyricsWeight.REGULAR, textAlign = LyricsAlign.CENTRE),
         playerUi = PlayerUiSettings(showLyrics = true, flipHintShown = true, recentQueueHintShown = true),
-        backup = BackupSettings(automatic = true, folderUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups"),
+        backup = BackupSettings(automatic = true, folderUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups", made = listOf("primary:Backups/KJB backup 2026-11-10.zip")),
         advanced = AdvancedSettings(
             gaplessPlayback = false,
             audioOffload = true,
@@ -631,7 +631,7 @@ class SettingsStoreTest {
 
         assertEquals(Settings(), store(settingsFile("not settings")).data.first())
 
-        assertEquals(listOf("other.json", "settings-corrupt-$NOW.json"), backupDir.list().orEmpty().sorted())
+        assertEquals(listOf("other.json", "settings-corrupt-$NOW.json", "settings-started-over"), backupDir.list().orEmpty().sorted())
     }
 
     private companion object {

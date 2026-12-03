@@ -174,7 +174,7 @@ fun rememberBackupActions(setAutomatic: (Boolean) -> Unit): BackupActions {
     }
     val backUp = { write: suspend (ByteArray) -> Boolean ->
         scope.launch {
-            val saved = withContext(Dispatchers.IO + NonCancellable) { write(Backups.make(app)) }
+            val saved = withContext(Dispatchers.IO + NonCancellable) { Backups.make(app)?.let { write(it) } == true }
             Log.i(LOG_TAG, "backup: ${if (saved) "saved" else "not saved"}")
             say(if (saved) R.string.backup_saved else R.string.backup_not_saved, !saved)
         }
@@ -222,7 +222,7 @@ fun rememberBackupActions(setAutomatic: (Boolean) -> Unit): BackupActions {
         document?.let { backUp { bytes -> documents.write(it, bytes) } }
     }
     val saveIn = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-        tree?.let { backUp { bytes -> documents.create(it, BackupBundle.fileName(LocalDate.now()), bytes) } }
+        tree?.let { backUp { bytes -> documents.create(it, BackupBundle.fileName(LocalDate.now()), bytes) != null } }
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { document ->
         document?.toString()?.let {

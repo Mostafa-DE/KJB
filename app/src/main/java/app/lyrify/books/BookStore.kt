@@ -9,6 +9,7 @@ import androidx.datastore.core.Serializer
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.dataStoreFile
 import app.lyrify.LOG_TAG
+import app.lyrify.data.StartedOver
 import app.lyrify.data.writeWithRetries
 import app.lyrify.library.Song
 import app.lyrify.logFailures
@@ -392,12 +393,13 @@ interface BookStorage {
 class BookFiles internal constructor(
     private val store: DataStore<BookState>,
     private val io: CoroutineDispatcher,
+    private val startedOver: StartedOver? = null,
     private val log: (String) -> Unit,
 ) : BookStorage {
     override suspend fun load(): BookState = withContext(io) { store.data.first() }
 
     override suspend fun save(state: BookState) {
-        writeWithRetries(onFailure = { log("books not written: ${it.javaClass.simpleName}") }) { store.updateData { state } }
+        writeWithRetries(onFailure = { log("books not written: ${it.javaClass.simpleName}") }, startedOver) { store.updateData { state } }
     }
 }
 
@@ -419,6 +421,7 @@ internal class BookStateSerializer(private val backupDir: File, private val cloc
 
     /** The newest unreadable file only, kept in [backupDir] before the store starts over. */
     private fun keep(bytes: ByteArray): String {
+        StartedOver(backupDir, NOTE).mark()
         val copies = backupDir.listFiles().orEmpty().filter { it.name.startsWith(BACKUP_PREFIX) && it.name.endsWith(BACKUP_SUFFIX) }
         copies.firstOrNull { it.length() == bytes.size.toLong() && it.readBytes().contentEquals(bytes) }?.let { return it.name }
         val copy = File(backupDir, "$BACKUP_PREFIX${clock()}$BACKUP_SUFFIX")
@@ -434,9 +437,11 @@ internal class BookStateSerializer(private val backupDir: File, private val cloc
         return copy.name
     }
 
-    private companion object {
-        const val BACKUP_PREFIX: String = "books-corrupt-"
-        const val BACKUP_SUFFIX: String = ".json"
+    companion object {
+        /** Its [StartedOver] note's name. */
+        const val NOTE: String = "books"
+        private const val BACKUP_PREFIX: String = "books-corrupt-"
+        private const val BACKUP_SUFFIX: String = ".json"
     }
 }
 
@@ -513,7 +518,7 @@ object BooksGraph {
         val app = context.applicationContext
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
         val files = booksStore(app.dataStoreFile("books.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
-        BookStore(BookFiles(files, Dispatchers.IO, log), CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures), log)
+        BookStore(BookFiles(files, Dispatchers.IO, StartedOver(app.filesDir, BookStateSerializer.NOTE), log), CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures), log)
     }.also { store = it }
 
     /** The single files' chapters, read by Media3 and kept in `books.json`. */

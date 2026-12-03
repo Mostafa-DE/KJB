@@ -929,6 +929,23 @@ class CoversTagsTest {
         assertEquals(1, source.checked.size)
     }
 
+    @Test
+    fun `a corrupt covers-tags file stays not read for a backup though History rebuilds its Done rows`() = runTest {
+        library = lanternsSongs()
+        answers("Lanterns" to lanterns)
+        val flow = flow()
+        flow.applyWhole(checked(flow).waiting("Lanterns"))
+        advanceUntilIdle()
+        storeFile.writeText("{ not covers")
+
+        val again = flow()
+        advanceUntilIdle()
+
+        assertEquals(1, again.state.value.done.size)
+        assertFalse(again.readable)
+        assertFalse(storeFile.isFile)
+    }
+
     /** A second Covers & tags History entry for the album of [first], newer by [later] ms, with the same songs. */
     private fun again(first: HistoryEntry, later: Long): HistoryEntry {
         val entry = EntryInfo(first.id + later, first.kind, first.label, first.at + later)

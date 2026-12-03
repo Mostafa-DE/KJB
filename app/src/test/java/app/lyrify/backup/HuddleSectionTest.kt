@@ -68,6 +68,15 @@ class HuddleSectionTest {
         }
     }
 
+    @Test
+    fun `a zip cut just before the Huddle part the manifest names is unreadable, never read as one without it`() {
+        val bytes = zip(snapshot.copy(huddle = sealed))
+        // The zip's last entry gone with the rest of the file: what a copy cut at that entry's start reads as.
+        val cut = zipOf(entries(bytes).filterNot { it.first == BackupBundle.HUDDLE }.map { (name, text) -> name to text.encodeToByteArray() })
+
+        assertEquals(BackupRead.Unreadable(BackupRead.Why.NOT_A_BACKUP), BackupFixtures.read(cut))
+    }
+
     private fun manifest(bytes: ByteArray): JsonObject = Json.parseToJsonElement(entries(bytes).single { it.first == BackupBundle.MANIFEST }.second).jsonObject
 
     /** [bytes] with its manifest changed by [change] and its Huddle part replaced by [huddle]. */

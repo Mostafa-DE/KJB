@@ -724,6 +724,18 @@ class BackupNewPhoneTest {
     }
 
     @Test
+    fun `another song by the same artist put at the same path, of about the same length, is not taken for it`() {
+        // Where Salt Road was, another Mira Solen song a second shorter and of another size (review grok-r1).
+        val impostor = at(NEW, "Music/Night Ferry/02 Salt Road.mp3", "Harbour Lights", "Mira Solen", "Night Ferry", 198_500, 950, 4_000_000)
+        val phone = newPhone()
+
+        val result = move(phone = phone, phoneLibrary = newLibrary - newRoad + impostor)
+
+        assertEquals(1, result.notFound)
+        assertEquals(listOf(newWater.ref), phone.playlists.playlists.first { it.name == "Night drive" }.songs)
+    }
+
+    @Test
     fun `a song the backup has no tags for is not taken by its path alone`() {
         // Gone from the old phone's library, still named by a playlist; another file sits at that path on the new phone.
         val gone = SongRef(OLD + "Music/Gone/Lost Road.mp3")

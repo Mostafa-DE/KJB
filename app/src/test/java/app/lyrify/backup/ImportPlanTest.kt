@@ -441,6 +441,25 @@ class ImportPlanTest {
     }
 
     @Test
+    fun `a finished import whose journal cannot be cleared is marked finished, and the next start leaves it`() = runTest {
+        val stores = FakeStores().apply { clearFails = true }
+        val bundle = ImportBundle(listOf(ImportPlaylist("Mix", listOf(line(lantern)))), plays = listOf(ImportPlays(line(road), 2)))
+        val outcome = ImportPlan(bundle, phone).apply(ImportKind.entries.toSet(), stores, ids(), NOW, UNTITLED)!!
+        assertTrue(outcome.complete)
+        val imported = stores.state
+
+        stores.clearFails = false
+        assertTrue(ImportPlan.recover(stores))
+
+        assertEquals(imported, stores.state)
+        assertEquals(2, stores.log.plays.size)
+        assertNull(stores.journal)
+        // Its Undo still takes it all back.
+        assertTrue(ImportPlan.undo(outcome.undo, stores))
+        assertEquals(PlaylistsState(), stores.state)
+    }
+
+    @Test
     fun `an Undo the app's death cuts short is finished on the next start`() = runTest {
         val stores = FakeStores()
         val bundle = ImportBundle(listOf(ImportPlaylist("Mix", listOf(line(lantern)))), plays = listOf(ImportPlays(line(road), 2)))
@@ -467,6 +486,7 @@ class ImportPlanTest {
         )
 
         assertEquals(undo, ImportJournal.decode(ImportJournal.encode(undo)))
+        assertEquals(undo.copy(finished = true), ImportJournal.decode(ImportJournal.encode(undo.copy(finished = true))))
         listOf("", "not json", "[]", """{"created":"x"}""").forEach { assertNull(it, ImportJournal.decode(it)) }
     }
 
@@ -621,6 +641,8 @@ class ImportPlanTest {
         /** The app dies at this store's next write. */
         var dieAtQueues = false
         var dieAtPlaylists = false
+        /** The journal cannot be deleted; it can still be written. */
+        var clearFails = false
         var writes = 0
 
         override suspend fun updatePlaylists(change: (PlaylistsState) -> PlaylistsState): Boolean {
@@ -639,6 +661,7 @@ class ImportPlanTest {
         }
 
         override suspend fun journal(undo: ImportUndo?): Boolean {
+            if (clearFails && (undo == null || undo.isEmpty)) return false
             journal = undo?.takeUnless { it.isEmpty }
             return true
         }

@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.Serializer
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import app.lyrify.data.StartedOver
 import app.lyrify.data.writeWithRetries
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -187,12 +188,13 @@ interface SongStateStorage {
 class SongStateFiles internal constructor(
     private val store: DataStore<SongState>,
     private val io: CoroutineDispatcher,
+    private val startedOver: StartedOver? = null,
     private val log: (String) -> Unit,
 ) : SongStateStorage {
     override suspend fun load(): SongState = withContext(io) { store.data.first() }
 
     override suspend fun save(state: SongState) {
-        writeWithRetries(onFailure = { log("song state not written: ${it.javaClass.simpleName}") }) { store.updateData { state } }
+        writeWithRetries(onFailure = { log("song state not written: ${it.javaClass.simpleName}") }, startedOver) { store.updateData { state } }
     }
 }
 
@@ -211,6 +213,7 @@ internal class SongStateSerializer(private val backupDir: File, private val cloc
 
     /** The newest unreadable file only, kept in [backupDir] before the store starts over. */
     private fun keep(bytes: ByteArray): String {
+        StartedOver(backupDir, NOTE).mark()
         val copies = backupDir.listFiles().orEmpty().filter { it.name.startsWith(BACKUP_PREFIX) && it.name.endsWith(BACKUP_SUFFIX) }
         copies.firstOrNull { it.length() == bytes.size.toLong() && it.readBytes().contentEquals(bytes) }?.let { return it.name }
         val copy = File(backupDir, "$BACKUP_PREFIX${clock()}$BACKUP_SUFFIX")
@@ -226,9 +229,11 @@ internal class SongStateSerializer(private val backupDir: File, private val cloc
         return copy.name
     }
 
-    private companion object {
-        const val BACKUP_PREFIX: String = "song-state-corrupt-"
-        const val BACKUP_SUFFIX: String = ".json"
+    companion object {
+        /** Its [StartedOver] note's name. */
+        const val NOTE: String = "song-state"
+        private const val BACKUP_PREFIX: String = "song-state-corrupt-"
+        private const val BACKUP_SUFFIX: String = ".json"
     }
 }
 

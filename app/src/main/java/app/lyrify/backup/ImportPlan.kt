@@ -58,6 +58,8 @@ data class ImportUndo(
     val favourites: List<SongRef> = emptyList(),
     val plays: List<LoggedPlay> = emptyList(),
     val queues: Map<String, List<Long>> = emptyMap(),
+    /** In the journal: the import is done, so the next start never takes it back ([ImportPlan.recover]). */
+    val finished: Boolean = false,
 ) {
     val isEmpty: Boolean get() = created.isEmpty() && added.isEmpty() && favourites.isEmpty() && plays.isEmpty() && queues.isEmpty()
 }
@@ -96,6 +98,7 @@ object ImportJournal {
             FAVOURITES_KEY to refs(undo.favourites),
             PLAYS_KEY to JsonArray(undo.plays.map { play -> JsonObject(ref(play.song) + mapOf(STARTED_KEY to JsonPrimitive(play.startedAt), HEARD_KEY to JsonPrimitive(play.heardMs), COUNTED_KEY to JsonPrimitive(play.counted))) }),
             QUEUES_KEY to JsonObject(undo.queues.mapValues { (_, uids) -> JsonArray(uids.map(::JsonPrimitive)) }),
+            FINISHED_KEY to JsonPrimitive(undo.finished),
         ),
     ).toString()
 
@@ -111,6 +114,8 @@ object ImportJournal {
                 LoggedPlay(ref(play) ?: return null, play.number(STARTED_KEY) ?: return null, play.number(HEARD_KEY) ?: 0, (play[COUNTED_KEY] as? JsonPrimitive)?.booleanOrNull ?: return null)
             },
             queues = (root[QUEUES_KEY] as? JsonObject ?: return null).mapValues { (_, uids) -> (uids as? JsonArray ?: return null).map { (it as? JsonPrimitive)?.longOrNull ?: return null } },
+            // Not in a journal of 4.3 and before: one under way.
+            finished = (root[FINISHED_KEY] as? JsonPrimitive)?.booleanOrNull ?: false,
         )
     } catch (_: SerializationException) {
         null
@@ -137,6 +142,7 @@ object ImportJournal {
     private const val FAVOURITES_KEY: String = "favourites"
     private const val PLAYS_KEY: String = "plays"
     private const val QUEUES_KEY: String = "queues"
+    private const val FINISHED_KEY: String = "finished"
     private const val PATH_KEY: String = "path"
     private const val ID_KEY: String = "id"
     private const val STARTED_KEY: String = "startedAt"
@@ -244,7 +250,8 @@ class ImportPlan(val bundle: ImportBundle, phone: List<Song>) {
             written = written.copy(plays = plays)
             if (!stores.journal(written) || !stores.addPlays(plays)) return failed("plays")
         }
-        if (!stores.journal(null)) log("import: journal not cleared")
+        // A journal left behind would have the next start take a finished import back: then it says it is finished.
+        if (!stores.journal(null) && !stores.journal(written.copy(finished = true))) log("import: journal not cleared")
         return outcome(written).also { done ->
             log("import: ${done.created} playlists made, ${done.extended} added to, ${done.favouritesAdded} favourites, ${done.countsRaised} counts raised, ${done.queuesAdded} queues")
         }
@@ -316,9 +323,16 @@ class ImportPlan(val bundle: ImportBundle, phone: List<Song>) {
             return ImportUndo()
         }
 
-        /** On start: takes back an import or an Undo the app's death cut short, as the journal kept it; true when there is none left. */
+        /**
+         * On start: takes back an import or an Undo the app's death cut short, as the journal kept it; true when there is
+         * none left. A finished import's journal that could not be cleared is cleared, never taken back.
+         */
         suspend fun recover(stores: ImportStores, log: (String) -> Unit = {}): Boolean {
             val left = stores.journaled() ?: return true
+            if (left.finished) {
+                if (!stores.journal(null)) log("import: journal not cleared")
+                return true
+            }
             log("import: an import cut short is taken back")
             return undo(left, stores, log)
         }

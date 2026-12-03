@@ -402,12 +402,13 @@ object DownloadsJson {
 
     fun encodeItem(item: DownloadItem): String = json.encodeToString(DownloadItem.serializer(), item)
 
-    fun decode(text: String): DownloadsMemory {
+    /** Null when [text] is not a JSON object. */
+    fun decode(text: String): DownloadsMemory? {
         val root = try {
             json.parseToJsonElement(text) as? JsonObject
         } catch (_: SerializationException) {
             null
-        } ?: return DownloadsMemory()
+        } ?: return null
         val items = (root["items"] as? JsonArray).orEmpty().mapNotNull { element ->
             try {
                 json.decodeFromJsonElement(DownloadItem.serializer(), element)
@@ -446,7 +447,16 @@ object DownloadsJson {
  * cannot be read starts over, logged by its size only. Blocking.
  */
 class DownloadsStore(private val file: File, private val log: (String) -> Unit = {}) {
+    /**
+     * Whether the file was read, or there is none: false while the one there cannot be, until a save writes over it, so
+     * a backup leaves the downloads out rather than keep none.
+     */
+    @Volatile
+    var readable: Boolean = false
+        private set
+
     fun load(): DownloadsMemory {
+        readable = !file.isFile
         if (!file.isFile) return DownloadsMemory()
         val text = try {
             file.readText()
@@ -454,7 +464,9 @@ class DownloadsStore(private val file: File, private val log: (String) -> Unit =
             log("downloads: not readable (${e.javaClass.simpleName}), starting over")
             return DownloadsMemory()
         }
-        return DownloadsJson.decode(text)
+        val memory = DownloadsJson.decode(text) ?: return DownloadsMemory().also { log("downloads: stored file unreadable (${text.length} chars), starting over") }
+        readable = true
+        return memory
     }
 
     /** False when it could not be written; the file before stays then. */
@@ -464,6 +476,7 @@ class DownloadsStore(private val file: File, private val log: (String) -> Unit =
             file.parentFile?.mkdirs()
             aside.writeText(DownloadsJson.encode(memory.capped()))
             Files.move(aside.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            readable = true
             true
         } catch (e: IOException) {
             aside.delete()

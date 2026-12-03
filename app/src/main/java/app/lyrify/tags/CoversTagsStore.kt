@@ -99,7 +99,17 @@ data class CoversTagsMemory(
 class CoversTagsStore(private val file: File, private val log: (String) -> Unit = {}) {
     private val checks = File(file.parentFile, CHECKS)
 
+    /**
+     * Whether `covers-tags.json` was read, or there never was one: false while it cannot be, or once one that could not
+     * was set aside, until a save writes a new one, so a backup leaves it out rather than keep none.
+     */
+    @Volatile
+    var readable: Boolean = false
+        private set
+
     fun load(): CoversTagsMemory {
+        // None, or one that could not be read set aside since (until a save writes a new one).
+        readable = !file.isFile && !File(file.path + UndoStore.ASIDE).isFile
         if (!file.isFile) return CoversTagsMemory()
         val text = try {
             file.readText()
@@ -119,6 +129,7 @@ class CoversTagsStore(private val file: File, private val log: (String) -> Unit 
         }
         val items = root[ALBUMS] as? JsonArray ?: JsonArray(emptyList())
         val albums = items.mapNotNull { decode(it, AlbumRecord.serializer()) }
+        readable = true
         if (albums.size < items.size) log("tags: ${items.size - albums.size} stored albums unreadable, left out")
         // No historySeen: a file from before it was kept (null, never 0, which would take every History entry for lost).
         return CoversTagsMemory(
@@ -151,6 +162,7 @@ class CoversTagsStore(private val file: File, private val log: (String) -> Unit 
                 out.fd.sync()
             }
             Files.move(aside.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            readable = true
             true
         } catch (e: IOException) {
             aside.delete()

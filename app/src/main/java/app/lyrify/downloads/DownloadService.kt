@@ -109,6 +109,9 @@ object Downloads {
     @Volatile
     private var store: DownloadsStore? = null
 
+    /** Whether `downloads.json` was read ([DownloadsStore.readable]), for a backup. */
+    val readable: Boolean get() = store?.readable == true
+
     /** The download the service runs now and its job: Cancel stops it. */
     @Volatile
     private var current: Pair<String, Job>? = null

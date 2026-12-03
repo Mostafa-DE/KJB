@@ -51,6 +51,7 @@ internal class LedgerSerializer(private val backupDir: File, private val clock: 
 
     /** The name of a copy of [bytes] in [backupDir]: one already there, or a new one. Throws an IOException when it cannot make one. */
     private fun keep(bytes: ByteArray): String {
+        StartedOver(backupDir, NOTE).mark()
         backups().firstOrNull { (_, copy) -> copy.length() == bytes.size.toLong() && copy.readBytes().contentEquals(bytes) }?.let { return it.second.name }
         val copy = File(backupDir, "$BACKUP_PREFIX${clock()}$BACKUP_SUFFIX")
         // On storage before the store starts over.
@@ -77,6 +78,9 @@ internal class LedgerSerializer(private val backupDir: File, private val clock: 
 
     companion object {
         const val MAX_BACKUPS: Int = 3
+
+        /** Its [StartedOver] note's name. */
+        const val NOTE: String = "ledger"
         private const val BACKUP_PREFIX: String = "ledger-corrupt-"
         private const val BACKUP_SUFFIX: String = ".json"
     }
@@ -122,8 +126,8 @@ internal fun readableLedger(data: Flow<LedgerState>, log: (String) -> Unit): Flo
 }
 
 /** The ledger in a typed DataStore; one file per process however many repositories are made. */
-class LedgerRepository internal constructor(private val store: DataStore<LedgerState>, private val log: (String) -> Unit) : LedgerStore {
-    constructor(context: Context) : this(LedgerFile.store(context), { Log.w(LOG_TAG, it) })
+class LedgerRepository internal constructor(private val store: DataStore<LedgerState>, private val startedOver: StartedOver? = null, private val log: (String) -> Unit) : LedgerStore {
+    constructor(context: Context) : this(LedgerFile.store(context), StartedOver(context.applicationContext.filesDir, LedgerSerializer.NOTE), { Log.w(LOG_TAG, it) })
 
     override val ledger: Flow<LedgerState> = readableLedger(store.data, log)
 
@@ -131,12 +135,12 @@ class LedgerRepository internal constructor(private val store: DataStore<LedgerS
 
     /** A failed write is retried a few times, then reported; the track is handled again next time it is seen. */
     override suspend fun put(entry: LedgerEntry): Boolean =
-        writeWithRetries(onFailure = { log("ledger not written: ${it.javaClass.simpleName}") }) {
+        writeWithRetries(onFailure = { log("ledger not written: ${it.javaClass.simpleName}") }, startedOver) {
             store.updateData { it.put(entry) }
         }
 
     override suspend fun drop(path: String): Boolean =
-        writeWithRetries(onFailure = { log("ledger not written: ${it.javaClass.simpleName}") }) {
+        writeWithRetries(onFailure = { log("ledger not written: ${it.javaClass.simpleName}") }, startedOver) {
             store.updateData { it.drop(path) }
         }
 
@@ -145,7 +149,7 @@ class LedgerRepository internal constructor(private val store: DataStore<LedgerS
      * not at all. False when it could not be written, or the ledger cannot be read; then nothing changed.
      */
     suspend fun update(change: (LedgerState) -> LedgerState): Boolean =
-        writeWithRetries(onFailure = { log("ledger not written: ${it.javaClass.simpleName}") }) {
+        writeWithRetries(onFailure = { log("ledger not written: ${it.javaClass.simpleName}") }, startedOver) {
             store.updateData(change)
         }
 }
