@@ -98,7 +98,7 @@ private fun ThreadPage(friendId: String, onBack: () -> Unit) {
     val matcher = rememberCardMatcher()
     val list = rememberLazyListState()
     val written by huddle.cardsWritten.collectAsStateWithLifecycle()
-    val cards = rememberPages(list, written) { from, limit -> huddle.thread(friendId, from, limit) }
+    val cards = rememberPages(list, written, { it.id }) { from, limit -> huddle.thread(friendId, from, limit) }
     var sheet by rememberSaveable(stateSaver = HuddleSheetSaver) { mutableStateOf<HuddleSheet?>(null) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var playNow by rememberSaveable { mutableStateOf(false) }
@@ -221,7 +221,7 @@ private fun CardsPage(onBack: () -> Unit) {
     val matcher = rememberCardMatcher()
     val list = rememberLazyListState()
     val written by huddle.cardsWritten.collectAsStateWithLifecycle()
-    val cards = rememberPages(list, written) { from, limit -> huddle.received(from, limit) }
+    val cards = rememberPages(list, written, { it.id }) { from, limit -> huddle.received(from, limit) }
     var sheet by rememberSaveable(stateSaver = HuddleSheetSaver) { mutableStateOf<HuddleSheet?>(null) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var playNow by rememberSaveable { mutableStateOf(false) }
@@ -287,7 +287,7 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
     val list = rememberLazyListState()
     val today = rememberToday()
     val written by huddle.playsWritten.collectAsStateWithLifecycle()
-    val plays = rememberPages(list, written) { from, limit -> huddle.friendPlays(friendId, from, limit) }
+    val plays = rememberPages(list, written, { play -> "play ${play.at} ${play.song} ${play.favourite}" }) { from, limit -> huddle.friendPlays(friendId, from, limit) }
     val resources = LocalResources.current
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
@@ -453,7 +453,7 @@ private fun PastPage(onBack: () -> Unit) {
  * (one kept at the top between two pages moves the next page down by one) shows once: the lists' keys must not repeat.
  */
 @Composable
-private fun <T> rememberPages(list: LazyListState, written: Int, read: suspend (from: Int, limit: Int) -> List<T>): List<T>? {
+private fun <T> rememberPages(list: LazyListState, written: Int, key: (T) -> Any, read: suspend (from: Int, limit: Int) -> List<T>): List<T>? {
     // How many rows were read, kept across a turn of the phone: read again at once, the list comes back where it was.
     var reached by rememberSaveable { mutableIntStateOf(0) }
     return produceState<List<T>?>(null, written) {
@@ -467,7 +467,8 @@ private fun <T> rememberPages(list: LazyListState, written: Int, read: suspend (
             val shown = rows.size
             snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.first { it >= shown - PAGE / 2 }
             val page = read(shown, PAGE)
-            rows = withContext(Dispatchers.Default) { (rows + page).distinct() }
+            // One row per key the list keys it by (c5): a row read again, changed meanwhile, is not a second.
+            rows = withContext(Dispatchers.Default) { (rows + page).distinctBy(key) }
             value = rows
             reached = rows.size
             more = page.size == PAGE

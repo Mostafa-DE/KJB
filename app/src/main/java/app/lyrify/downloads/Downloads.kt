@@ -277,6 +277,7 @@ object DownloadFolders {
     private const val MAX_DEPTH = 4
     private const val MAX_NAME = 64
     private const val MAX_FILE_NAME = 120
+    private const val MAX_FILE_NAME_BYTES = 200
     private const val FALLBACK = "download"
 
     /** A folder ("Music/KJB Downloads") for [kind]: a top folder it may use, then plain names, at most 4 deep. */
@@ -302,7 +303,10 @@ object DownloadFolders {
      */
     fun safeName(name: String, ext: String): String {
         val stem = name.substringAfterLast('.', "").takeIf(EXTENSION_LIKE::matches)?.let { name.substringBeforeLast('.') } ?: name
-        val base = stem.replace(NOT_IN_NAMES, "_").replace(Regex("\\s+"), " ").trim { it == ' ' || it == '.' }.take(MAX_FILE_NAME).trim()
+        val base = stem.replace(NOT_IN_NAMES, "_").replace(Regex("\\s+"), " ").trim { it == ' ' || it == '.' }.take(MAX_FILE_NAME)
+            // Counted as the disk counts a name too, in UTF-8 bytes, with room for " (2)" and a hidden ".part" (c5); never half a character.
+            .let { name -> generateSequence(name) { it.dropLast(1) }.first { it.toByteArray().size <= MAX_FILE_NAME_BYTES && it.lastOrNull()?.isHighSurrogate() != true } }
+            .trim()
         return "${base.ifEmpty { FALLBACK }}.$ext"
     }
 
