@@ -349,12 +349,32 @@ class BackupDocuments(private val resolver: ContentResolver, private val writes:
      */
     val byFolder: Boolean get() = writes.testFolderOnly
 
-    /** Writes [bytes] into [document], made in the save dialog; a document left empty is deleted. False when refused or failed. */
+    /**
+     * Writes [bytes] into [document], made in the save dialog or picked there to be replaced; false when refused or
+     * failed. One the dialog made is deleted when it cannot be written. One that held a file (up to [KEPT_BYTES]) gets it
+     * back: its bytes are read first and put back, as the dialog gives no folder to write a new file in and swap.
+     */
     fun write(document: Uri, bytes: ByteArray): Boolean {
         val path = documentPath(document)
         if (!writes.allows(SharedWrite.BACKUP_SAVE, path ?: "")) return false
+        val before = try {
+            resolver.openInputStream(document)?.use { input ->
+                val read = ByteArrayOutputStream()
+                val buffer = ByteArray(BUFFER)
+                while (read.size() <= KEPT_BYTES) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    read.write(buffer, 0, count)
+                }
+                read.toByteArray().takeIf { it.size <= KEPT_BYTES }
+            }
+        } catch (e: Exception) {
+            // FileNotFoundException, SecurityException, or the provider's own: written over as before.
+            log("backup: file picked not read: ${e.javaClass.simpleName}")
+            null
+        }
         if (writeBytes(document, bytes)) return true
-        delete(document, path)
+        if (before == null || before.isEmpty()) delete(document, path) else if (writeBytes(document, before)) log("backup: file picked put back as it was")
         return false
     }
 
@@ -434,6 +454,12 @@ class BackupDocuments(private val resolver: ContentResolver, private val writes:
     }
 
     private fun primaryRoot(): String = Environment.getExternalStorageDirectory().absolutePath
+
+    private companion object {
+        /** The most of a file picked to be replaced that is kept to put back: past it, it is written over as before. */
+        const val KEPT_BYTES: Int = 32 * 1024 * 1024
+        const val BUFFER: Int = 64 * 1024
+    }
 }
 
 /**
