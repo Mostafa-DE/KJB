@@ -861,13 +861,15 @@ class TimelineCheckTest {
     }
 
     /**
-     * What [name]'s screen shows as it taps: a member's, the last send run forward; the host's, its own move not shown yet, its guess ("Skipping...", 18.5, 18.18
-     * item 3), else the room as it would send it now (17.3, 18.20 item 7).
+     * What [name]'s screen shows as it taps: a member's, the last send run forward; the host's, the room as it would send it now (17.3, 18.20 item 7), or its
+     * own move held, which no send carries, at its place: its guess ("Skipping...", 18.5, 18.18 item 3). A start of its own stamped runs on as the room's does.
      */
-    private fun World.shows(name: String): Face? =
-        truths.entries.filter { (by, truth) -> name == host && by.phone == host && truth.epoch == host && truth.shownAt == null && truth.target != null && (truth.outcome == Outcome.HELD || truth.outcome == Outcome.APPLIED) }
-            .maxByOrNull { it.key.t }?.value?.let { Face(it.target!!, it.targetMs) }
-            ?: if (name == host) room.at(now).heard(now) else phones.getValue(name).face(now)
+    private fun World.shows(name: String): Face? {
+        if (name != host) return phones.getValue(name).face(now)
+        val room = room.at(now)
+        return room.held?.takeIf { held -> truths.any { (by, truth) -> by.phone == host && truth.epoch == host && truth.move && truth.outcome == Outcome.HELD && truth.target == held.start } }
+            ?.let { Face(it.start, it.positionMs) } ?: room.heard(now)
+    }
 
     private fun Phone.face(now: Long): Face? {
         val sent = got ?: return null
