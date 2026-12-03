@@ -379,6 +379,13 @@ class TimelineTest {
     }
 
     @Test
+    fun `a length report for the removed song still sounding ends it now like any song playing, the move on still held (section 7, checker seeds 267 and 726)`() {
+        val ended = camp(cold = setOf(2)).remove(1, 5_000).does(Command.Length(1, 3_000), 6_000)
+        assertEquals(3_000, ended.wire(6_000).state.positionMs)
+        assertEquals(Place(2, 2, 0, 5_000), ended.held)
+    }
+
+    @Test
     fun `removing the song playing behind a waiting start leaves the start`() {
         val waiting = camp().tap(CampAction.NEXT, 5_000).remove(1, 5_100)
         assertEquals(Place(2, 2, 0, 5_450), waiting.pending)

@@ -388,7 +388,8 @@ data class Timeline(
      * never jumps back.
      */
     private fun lengthened(id: Long, ms: Long, serverNow: Long): Timeline {
-        val entry = live(id)?.takeIf { ms > 0 } ?: return this
+        // The song sounding counts though removed: it plays till the room moves on from it (section 3).
+        val entry = entry(id)?.takeIf { ms > 0 } ?: return this
         val relengthed = copy(entries = entries.map { if (it.id == id) it.copy(card = it.card.copy(durationMs = ms)) else it })
         val place = current?.takeIf { it.entryId == id && pending == null && mode == Mode.PLAYING } ?: return relengthed
         val liveMs = msOf(place, serverNow)
