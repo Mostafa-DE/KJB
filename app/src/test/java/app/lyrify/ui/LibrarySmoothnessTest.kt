@@ -11,18 +11,31 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
+import app.lyrify.library.LibraryGraph
+import app.lyrify.library.LibraryRepository
+import app.lyrify.library.LibrarySource
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.SongsRead
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
 import app.lyrify.stats.SongPlays
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -100,6 +113,49 @@ class LibrarySmoothnessTest {
         compose.waitForIdle()
         assertEquals(1, compose.onAllNodesWithContentDescription(synced, substring = true).fetchSemanticsNodes().size)
         assertEquals("the page composed again", before, pages)
+    }
+
+    @Test
+    fun songsWithALyricsStatusListByTitleAndTakeInALedgerWrite() {
+        val ledger = mutableStateOf(LedgerState().put(synced(songs[3])))
+        useLibrary(songs.reversed())
+        compose.setContent { Shell(ledger) { SongsPage(Page.Songs(status = LyricsStatus.SYNCED)) } }
+        compose.waitUntil(10_000) { rows().isNotEmpty() }
+        assertEquals(listOf("Kit made-up song 4"), rows())
+        // A sweep finds synced lyrics for another song: filtered in off the main thread, in its place by title.
+        compose.runOnUiThread { ledger.value = ledger.value.put(synced(songs[1])) }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { rows().size == 2 }
+        assertEquals(listOf("Kit made-up song 2", "Kit made-up song 4"), rows())
+    }
+
+    /** The song rows shown, top first, by their titles. */
+    private fun rows(): List<String> = compose.onAllNodesWithContentDescription("Kit made-up song", substring = true).fetchSemanticsNodes()
+        .map { it.boundsInRoot.top to it.config[SemanticsProperties.ContentDescription].first() }
+        .filter { (_, words) -> words.startsWith("Kit made-up song") }
+        .sortedBy { (top, _) -> top }
+        .map { (_, words) -> words.substringBefore(",") }
+
+    private fun synced(song: Song) = LedgerEntry(song.path, song.title, durationMs = song.durationMs, status = LyricsStatus.SYNCED, updatedAt = 1L)
+
+    /** The app's library is [songs], read as the phone's would be. */
+    private fun useLibrary(songs: List<Song>) {
+        val source = object : LibrarySource {
+            override fun read() = SongsRead.Songs(songs)
+            override fun stamp(): String? = "1"
+            override val changes = emptyFlow<Unit>()
+        }
+        val before = LibraryGraph.putRepository(LibraryRepository(source, flowOf(Settings()), scope))
+        libraryBack = { LibraryGraph.putRepository(before) }
+    }
+
+    private var libraryBack: () -> Unit = {}
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @After
+    fun putTheLibraryBack() {
+        libraryBack()
+        scope.cancel()
     }
 
     /** The shell's locals a page needs: a navigator, the lyrics with [ledger] and the ledger itself, and messages. */

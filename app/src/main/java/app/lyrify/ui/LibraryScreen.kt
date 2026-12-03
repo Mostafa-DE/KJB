@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalResources
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -90,6 +91,7 @@ import app.lyrify.stats.sinceOf
 import app.lyrify.suggestions.WeeklyMix
 import app.lyrify.tags.NameKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 import java.text.Collator
 import java.time.ZoneId
@@ -286,7 +288,6 @@ internal fun ReselectToTop(reselect: Int, top: suspend () -> Unit) {
 @Composable
 private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Composable (Boolean, GlassBackdrop) -> Unit) {
     val settings = ui.settings.library
-    val ledger = ui.ledger
     val change = rememberSettingsChange()
     val plays = rememberPlays(settings.songSort.needsPlays)
     val now = remember(library) { System.currentTimeMillis() }
@@ -296,21 +297,34 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
     // sweep looks up) sorts nothing, and the list it had stays until one catch-up sort as it shows again, none when
     // nothing changed meanwhile (the same inputs, told apart by identity: comparing a ledger by its entries would cost
     // the main thread on every write while Library shows). Its focus, Back and TalkBack follow the page layer as before.
+    // The ledger is read only under a "Show" filter, here and not by the tab, and a write filters the library's sort
+    // kept from before ([songsTab]): it sorts nothing, and leaves the list as it was unless its songs changed (area
+    // council u4).
     val nav = LocalNavigator.current
     val uncovered by remember(nav) { derivedStateOf { nav.state.views.isEmpty() } }
     val shown = LocalLayerHeaded.current && uncovered
     val sortedFor = remember { Kept<List<Any?>?>(null) }
-    val listed by produceState<Triple<List<Song>, List<Triple<ListSection, Int, List<Song>>>, ListIndex>?>(null, library, ledger, settings, plays, shown) {
+    val inOrder = remember { Kept<Pair<List<Any?>, List<Song>>?>(null) }
+    val listed by produceState<Triple<List<Song>, List<Triple<ListSection, Int, List<Song>>>, ListIndex>?>(null, library, settings, plays, shown) {
         val known = plays ?: return@produceState
-        val inputs = listOf(library, ledger, settings, known)
-        if (!shown || sortedFor.value?.zip(inputs)?.all { (kept, now) -> kept === now } == true) return@produceState
-        value = withContext(Dispatchers.Default) {
-            val songs = songsTab(library.songs, { ledger.entries[it.path]?.status }, settings, known)
-            val sections = sectionsOf(songs, settings, now, ZoneId.systemDefault(), known)
-            val heads = sections.filter { it.first != ListSection.None }.mapTo(HashSet()) { it.second }
-            Triple(songs, sections, listIndex(songs, headed = { it in heads }) { songIndexKey(it, settings.songSort, settings) })
+        if (!shown) return@produceState
+        snapshotFlow { ui.ledger.takeIf { settings.songFilter != LyricsFilter.ALL } }.collectLatest { ledger ->
+            val inputs = listOf(library, ledger, settings, known)
+            if (sortedFor.value?.zip(inputs)?.all { (kept, now) -> kept === now } == true) return@collectLatest
+            val order = listOf(library, settings, known)
+            val before = value
+            val (all, next) = withContext(Dispatchers.Default) {
+                val all = inOrder.value?.takeIf { it.first == order }?.second ?: sortSongs(library.songs, settings.songSort, settings, settings.songReversed, known)
+                val songs = songsTab(library.songs, { ledger?.entries?.get(it.path)?.status }, settings, known, sorted = all)
+                if (songs == before?.first) return@withContext all to before
+                val sections = sectionsOf(songs, settings, now, ZoneId.systemDefault(), known)
+                val heads = sections.filter { it.first != ListSection.None }.mapTo(HashSet()) { it.second }
+                all to Triple(songs, sections, listIndex(songs, headed = { it in heads }) { songIndexKey(it, settings.songSort, settings) })
+            }
+            inOrder.value = order to all
+            value = next
+            sortedFor.value = inputs
         }
-        sortedFor.value = inputs
     }
     val songs = listed?.first.orEmpty()
     val sections = listed?.second.orEmpty()
@@ -353,6 +367,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, reselect: Int, topBar: @Co
         }
     }
     if (sorting) {
+        val ledger = ui.ledger
         val counts = remember(library, ledger) { filterCounts(library.songs) { ledger.entries[it.path]?.status } }
         SortSheet(
             title = stringResource(R.string.lib_sort_filter),
@@ -851,18 +866,27 @@ fun SongsPage(page: Page.Songs) {
     val ui = rememberLibraryUi() ?: return
     val library = ui.library
     val title = stringResource(page.status?.style?.label ?: page.group?.label ?: R.string.songs_title)
-    val songs = remember(library, ui.ledger, page, ui.settings.library) {
-        val matching = library?.songs.orEmpty().filter { song ->
-            val status = ui.ledger.entries[song.path]?.status
-            (page.group == null || status?.group == page.group) && (page.status == null || status == page.status)
+    val settings = ui.settings.library
+    // By title once, off the main thread; each ledger write (the AI's run or a sweep this page was opened from) filters
+    // that again there, and the list changes only when its songs do (area council u4).
+    val matching by produceState<List<Song>?>(null, library, page, settings) {
+        if (library == null) return@produceState
+        val all = withContext(Dispatchers.Default) { sortSongs(library.songs, SortSongs.TITLE, settings) }
+        snapshotFlow { ui.ledger }.collectLatest { ledger ->
+            value = withContext(Dispatchers.Default) {
+                all.filter { song ->
+                    val status = ledger.entries[song.path]?.status
+                    (page.group == null || status?.group == page.group) && (page.status == null || status == page.status)
+                }
+            }
         }
-        sortSongs(matching, SortSongs.TITLE, ui.settings.library)
     }
+    val songs = matching.orEmpty()
     val source = QueueSource(SourceKind.SONGS, "status:${page.group}:${page.status}", title)
     val reduced = LocalReducedMotion.current
-    SongListFrame(ui, songs, source, topBar = { under, backdrop -> BackTopBar(title, under, backdrop) { nav.back() } }, loaded = library != null, index = rememberSongIndex(songs, SortSongs.TITLE, ui.settings.library)) { list ->
+    SongListFrame(ui, songs, source, topBar = { under, backdrop -> BackTopBar(title, under, backdrop) { nav.back() } }, loaded = matching != null, index = rememberSongIndex(songs, SortSongs.TITLE, settings)) { list ->
         item(key = "header", contentType = "header") { Box(rowMotion(reduced)) { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, onAddAll = list::addAll) } }
-        if (library != null && songs.isEmpty()) item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_search_off), stringResource(R.string.songs_no_match), rowMotion(reduced)) }
+        if (matching != null && songs.isEmpty()) item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_search_off), stringResource(R.string.songs_no_match), rowMotion(reduced)) }
         songRows(list)
     }
 }
@@ -941,10 +965,16 @@ fun LyricsFilter.shows(mark: LyricsMark): Boolean = when (this) {
 
 /**
  * The Songs tab: [songs] that pass the filter, in the sort, either way round ([LibrarySettings.songFilter],
- * [LibrarySettings.songSort], [LibrarySettings.songReversed]); [plays] by path for the plays' keys.
+ * [LibrarySettings.songSort], [LibrarySettings.songReversed]); [plays] by path for the plays' keys. [sorted]: [songs] in
+ * that sort already, kept from before, so a ledger write only filters them and sorts nothing (area council u4).
  */
-fun songsTab(songs: List<Song>, statuses: (Song) -> LyricsStatus?, settings: LibrarySettings, plays: Map<String, SongPlays> = emptyMap()): List<Song> =
-    sortSongs(songs.filter { settings.songFilter.shows(lyricsMark(statuses(it))) }, settings.songSort, settings, settings.songReversed, plays)
+fun songsTab(
+    songs: List<Song>,
+    statuses: (Song) -> LyricsStatus?,
+    settings: LibrarySettings,
+    plays: Map<String, SongPlays> = emptyMap(),
+    sorted: List<Song> = sortSongs(songs, settings.songSort, settings, settings.songReversed, plays),
+): List<Song> = sorted.filter { settings.songFilter.shows(lyricsMark(statuses(it))) }
 
 /** How many of [songs] each "Show" filter shows, for the sort and filter sheet. */
 fun filterCounts(songs: List<Song>, statuses: (Song) -> LyricsStatus?): Map<LyricsFilter, Int> {

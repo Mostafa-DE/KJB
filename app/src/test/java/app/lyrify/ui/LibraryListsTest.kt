@@ -104,6 +104,14 @@ class LibraryListsTest {
     }
 
     @Test
+    fun `a ledger write filters the Songs tab's kept sort again and sorts nothing`() {
+        // The sort kept from before (area council u4), here in an order no sort gives: a write only filters it.
+        val kept = listOf(water, bell, lantern, clock)
+        assertEquals(kept, songsTab(songs, status, LibrarySettings(songSort = SortSongs.TITLE), sorted = kept))
+        assertEquals(listOf(water, clock), songsTab(songs, status, LibrarySettings(songSort = SortSongs.TITLE, songFilter = LyricsFilter.NONE), sorted = kept))
+    }
+
+    @Test
     fun `the Songs tab goes the other way round when reversed, and sorts by plays it is given`() {
         assertEquals(listOf(clock, water, lantern, bell).reversed(), songsTab(songs, status, LibrarySettings(songSort = SortSongs.TITLE, songReversed = true)))
         assertEquals(listOf(bell, water, lantern, clock), songsTab(songs, status, LibrarySettings(songSort = SortSongs.RECENTLY_ADDED, songReversed = true)))
@@ -236,10 +244,27 @@ class LibraryListsTest {
             "val uncovered by remember(nav) { derivedStateOf { nav.state.views.isEmpty() } }",
             "val shown = LocalLayerHeaded.current && uncovered",
             "val keys = remember(sections) { sections.map { songRowKeys(it.third) } }",
-            "(null, library, ledger, settings, plays, shown) {",
-            "if (!shown || sortedFor.value?.zip(inputs)?.all { (kept, now) -> kept === now } == true) return@produceState",
+            "(null, library, settings, plays, shown) {",
+            "if (sortedFor.value?.zip(inputs)?.all { (kept, now) -> kept === now } == true) return@collectLatest",
             "sortedFor.value = inputs",
         ).forEach { assertTrue(it, songsTab.contains(it)) }
+        // The ledger is read only under a "Show" filter, in the producer, never by the tab itself; a write filters the
+        // sort kept and sorts nothing, and leaves the list as it was unless its songs changed (area council u4).
+        listOf(
+            "snapshotFlow { ui.ledger.takeIf { settings.songFilter != LyricsFilter.ALL } }.collectLatest { ledger ->",
+            "val all = inOrder.value?.takeIf { it.first == order }?.second ?: sortSongs(library.songs, settings.songSort, settings, settings.songReversed, known)",
+            "if (songs == before?.first) return@withContext all to before",
+        ).forEach { assertTrue(it, songsTab.contains(it)) }
+        // Only the open sort sheet reads it, for its counts.
+        assertFalse(songsTab.substringBefore("if (sorting) {").contains("val ledger = ui.ledger"))
+        // Library > Songs with a lyrics filter: by title once, off the main thread, a write filtering it again there.
+        val page = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("fun SongsPage(").substringBefore("\n}\n")
+        listOf(
+            "val all = withContext(Dispatchers.Default) { sortSongs(library.songs, SortSongs.TITLE, settings) }",
+            "snapshotFlow { ui.ledger }.collectLatest { ledger ->",
+            "value = withContext(Dispatchers.Default) {",
+        ).forEach { assertTrue(it, page.contains(it)) }
+        assertFalse(page.contains("ui.ledger,"))
     }
 
     private companion object {
