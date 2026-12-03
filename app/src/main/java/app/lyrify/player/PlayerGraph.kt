@@ -24,7 +24,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -32,7 +31,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
-import java.io.IOException
 import kotlin.random.Random
 
 /** Where the player is: the song [uid] of the queue playing, [positionMs] in. */
@@ -55,12 +53,9 @@ class QueueFiles internal constructor(
     private val io: CoroutineDispatcher,
     private val log: (String) -> Unit,
 ) : QueueStorage {
+    /** Throws when `queues.json` cannot be read (an IOException too): [PlayerCore] then writes nothing over it. */
     override suspend fun load(): Pair<QueueBook, Repeat> = withContext(io) {
-        val book = store.data.catch { e ->
-            if (e !is IOException) throw e
-            log("queues unreadable: ${e.javaClass.simpleName}")
-            emit(QueueBook())
-        }.first()
+        val book = store.data.first()
         val place = places.load()
         withPlace(book, place) to (place?.repeat ?: Repeat.OFF)
     }

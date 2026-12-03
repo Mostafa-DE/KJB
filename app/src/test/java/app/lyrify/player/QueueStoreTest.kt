@@ -1,5 +1,6 @@
 package app.lyrify.player
 
+import androidx.datastore.core.DataStore
 import app.lyrify.library.SongRef
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -9,9 +10,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
@@ -26,6 +30,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import kotlin.random.Random
 
 /** `queues.json` and `playback.json`: every field stored reads back, and any old or broken file reads as much as it can. Made-up names only. */
@@ -550,5 +555,41 @@ class QueueStoreTest {
         core.switch { it.play(album, 0, albumSource, currentTime) }
         runCurrent()
         assertEquals(0, saved)
+    }
+
+    /** `queues.json` on disk whose first read fails, as a busy or failing disk does; the writes after it reach the file. */
+    private class FailingRead(private val disk: DataStore<QueueBook>) : DataStore<QueueBook> by disk {
+        var writes = 0
+        override val data: Flow<QueueBook> = flow { throw IOException("read failed") }
+
+        override suspend fun updateData(transform: suspend (t: QueueBook) -> QueueBook): QueueBook {
+            writes++
+            return disk.updateData(transform)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `queues json that fails to read is never written over, whatever plays, Repeat or a pause`() = runTest {
+        val file = File(folder.root, "queues.json")
+        val stored = book()
+        val disk = FailingRead(queuesStore(file, folder.root, scope, clock = { 7 }) {}.also { it.updateData { stored } })
+        val before = file.readText()
+        val places = File(folder.root, "playback.json")
+        val core = PlayerCore(QueueFiles(disk, PlaceFile(places), StandardTestDispatcher(testScheduler)) { logs += it }, backgroundScope, wall = { currentTime }, log = { logs += it })
+        runCurrent()
+
+        core.switch { it.play(album, 0, albumSource, currentTime) }
+        runCurrent()
+        core.setRepeat(Repeat.ALL)
+        core.savePlace(core.book.value.current!!.items[0].uid, 4_000)
+        core.flush()
+        advanceTimeBy(20_000)
+        runCurrent()
+
+        assertEquals(0, disk.writes)
+        assertEquals(before, file.readText())
+        assertFalse(places.exists())
+        assertEquals(listOf("queues not read: IOException"), logs)
     }
 }
