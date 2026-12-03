@@ -83,9 +83,11 @@ class DownloadsRowTest {
     }
 
     @Test
-    fun `a KJB with no add-on to download says so, as the AI page does, and the rest still say to try again`() {
+    fun `a KJB with no add-on to download says so, as the AI page does, no room says so, and the rest still say to try again`() {
         assertEquals(R.string.dl_addon_not_published, addonFailedText(InstallFailure.NOT_PUBLISHED))
-        InstallFailure.entries.filter { it != InstallFailure.NOT_PUBLISHED }.forEach { assertEquals(it.name, R.string.dl_addon_failed, addonFailedText(it)) }
+        assertEquals(R.string.tags_no_space, addonFailedText(InstallFailure.NO_ROOM))
+        InstallFailure.entries.filter { it != InstallFailure.NOT_PUBLISHED && it != InstallFailure.NO_ROOM }
+            .forEach { assertEquals(it.name, R.string.dl_addon_failed, addonFailedText(it)) }
     }
 
     @Test
