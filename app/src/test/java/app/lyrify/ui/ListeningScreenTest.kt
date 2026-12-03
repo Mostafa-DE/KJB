@@ -212,6 +212,7 @@ class ListeningScreenTest {
         // The months are read again when a song is left out of Insights or let back in (IN4): a month whose plays all left
         // has no recap, so no card.
         assertTrue(library.contains("produceState<List<YearMonth>?>(null, month, settings.library.leftOutOfInsights, open) {"))
+        assertTrue(library.contains("value = if (open) withContext(Dispatchers.Default) { StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) } else value.orEmpty()"))
         // Changed on purpose (IN2U): a tap played the month's story; again in KJB 4.2 (rp1, item 148): it opens the month's
         // recap page, which plays the story from its top.
         assertTrue(card.contains("nav.open(Page.MonthRecap(month.toString()))"))

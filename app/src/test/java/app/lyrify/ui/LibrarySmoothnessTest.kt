@@ -12,12 +12,14 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
@@ -41,6 +43,7 @@ import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.stats.SongPlays
+import app.lyrify.stats.recapMonthOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -60,6 +63,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.ZoneId
 import java.util.Collections
 
 /**
@@ -154,7 +158,7 @@ class LibrarySmoothnessTest {
         var state: LazyListState? = null
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
-            Shell(mutableStateOf(LedgerState())) {
+            Shell(remember { mutableStateOf(LedgerState()) }) {
                 // Sorted after the first frame, as every sorted list is.
                 val sorted by produceState<List<Song>?>(null) { value = many }
                 val list = rememberLazyListState().also { state = it }
@@ -187,7 +191,7 @@ class LibrarySmoothnessTest {
         val invite = activity.getString(R.string.huddle_invite)
         try {
             compose.mainClock.autoAdvance = false
-            compose.setContent { Shell(mutableStateOf(LedgerState())) { LibraryPage() } }
+            compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { LibraryPage() } }
             repeat(500) {
                 compose.mainClock.advanceTimeByFrame()
                 if (rows().isNotEmpty()) {
@@ -200,6 +204,55 @@ class LibrarySmoothnessTest {
         } finally {
             runBlocking { storage.change { before } }
         }
+    }
+
+    @Test
+    fun aLedgerWriteOnASongsPageComparesNoLedgerByItsEntries() {
+        // Grok's review of u4fix: telling a written ledger from the last by its entries walks every song's on the main
+        // thread, once per song a sweep looks up. The page tells them apart by which ledger it is.
+        val compares = Collections.synchronizedList(mutableListOf<Thread>())
+        // Written as the shell writes it: by which ledger it is.
+        val ledger = mutableStateOf(LedgerState(entries = Counted(mapOf(songs[3].path to synced(songs[3]))) { compares += Thread.currentThread() }), referentialEqualityPolicy())
+        useLibrary(songs)
+        compose.setContent { Shell(ledger, lyricsOnce = true) { SongsPage(Page.Songs(status = LyricsStatus.SYNCED)) } }
+        compose.waitUntil(10_000) { rows().isNotEmpty() }
+        compose.runOnUiThread {
+            ledger.value = LedgerState(entries = Counted(ledger.value.entries + (songs[1].path to synced(songs[1]))) { compares += Thread.currentThread() })
+        }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { rows().size == 2 }
+        assertEquals(emptyList<Thread>(), compares.filter { it == Looper.getMainLooper().thread })
+    }
+
+    @Test
+    fun theRecapCardBecomingDueWhileLibraryShowsLeavesItsSongsShowing() {
+        // Grok's review of u4fix: a month whose card was closed skips reading the recaps; when the next month's card
+        // becomes due with the app still running, Library waited for that read with no rows at all, and lost its place.
+        val activity = compose.activity
+        val month = recapMonthOf(System.currentTimeMillis(), ZoneId.systemDefault())
+        val before = runBlocking { Lyrify.settings(activity).settings.first() }.nav.recapSeen
+        runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(recapSeen = month)) }) }
+        useLibrary(songs)
+        try {
+            compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { LibraryPage() } }
+            compose.waitUntil(10_000) { rows().isNotEmpty() }
+            compose.mainClock.autoAdvance = false
+            runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(recapSeen = null)) }) }
+            repeat(100) {
+                compose.mainClock.advanceTimeByFrame()
+                assertEquals("frame $it", 5, rows().size)
+                Thread.sleep(10)
+            }
+        } finally {
+            runBlocking { Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(recapSeen = before)) } }
+        }
+    }
+
+    /** A ledger's entries that tell [compared] each time they are compared with another map. */
+    private class Counted(entries: Map<String, LedgerEntry>, private val compared: () -> Unit) : HashMap<String, LedgerEntry>(entries) {
+        override fun equals(other: Any?): Boolean = super.equals(other).also { compared() }
+
+        override fun hashCode(): Int = super.hashCode()
     }
 
     /** The song rows shown, top first, by their titles. */
@@ -231,13 +284,17 @@ class LibrarySmoothnessTest {
         scope.cancel()
     }
 
-    /** The shell's locals a page needs: a navigator, the lyrics with [ledger] and the ledger itself, and messages. */
+    /**
+     * The shell's locals a page needs: a navigator, the lyrics with [ledger] and the ledger itself, and messages. With
+     * [lyricsOnce], the lyrics keep the first ledger, so only the page reads the ledger's writes.
+     */
     @Composable
-    private fun Shell(ledger: State<LedgerState>, content: @Composable () -> Unit) {
+    private fun Shell(ledger: State<LedgerState>, lyricsOnce: Boolean = false, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
         val toasts = remember { ToastState() }
+        val first = remember { ledger.value }
         val lyrics = LyricsUi(
-            ledger = ledger.value,
+            ledger = if (lyricsOnce) first else ledger.value,
             timing = PlainTiming.NO_AI,
             removal = RemovalState(leftOnDisk = { emptySet() }, remove = {}),
             connected = true,

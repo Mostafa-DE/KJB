@@ -197,7 +197,11 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
     // Opened or closed already this month: no need to read the plays.
     val open = seen?.let { it >= month } != true
     // Read again when a song is left out of Insights or let back in: a month whose plays all left has no recap.
-    val months by produceState<List<YearMonth>?>(null, month, settings.library.leftOutOfInsights, open) { if (open) value = StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) }
+    // Read off the main thread; never null again once read or skipped, so a card coming due while the app runs leaves
+    // the tabs showing while it is read.
+    val months by produceState<List<YearMonth>?>(null, month, settings.library.leftOutOfInsights, open) {
+        value = if (open) withContext(Dispatchers.Default) { StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) } else value.orEmpty()
+    }
     return remember(opensOn, month, seen, open) {
         derivedStateOf(structuralEqualityPolicy()) {
             val friends = state.value?.friends ?: return@derivedStateOf null
@@ -361,7 +365,9 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
     val listed by produceState<Triple<List<Song>, List<Triple<ListSection, Int, List<Song>>>, ListIndex>?>(null, library, settings, plays, shown, now) {
         val known = plays ?: return@produceState
         if (!shown) return@produceState
-        snapshotFlow { ui.ledger.takeIf { settings.songFilter != LyricsFilter.ALL } }.collectLatest { ledger ->
+        // Each write told apart by which ledger it is ([Kept]), never by its entries, which would walk every song's.
+        snapshotFlow { Kept(if (settings.songFilter != LyricsFilter.ALL) ui.ledger else null) }.collectLatest { kept ->
+            val ledger = kept.value
             val inputs = listOf(library, ledger, settings, known, today)
             if (sortedFor.value?.zip(inputs)?.all { (kept, now) -> kept === now } == true) return@collectLatest
             val order = listOf(library, settings, known)
@@ -946,7 +952,9 @@ fun SongsPage(page: Page.Songs) {
     val matching by produceState<List<Song>?>(null, library, page, settings) {
         if (library == null) return@produceState
         val all = withContext(Dispatchers.Default) { sortSongs(library.songs, SortSongs.TITLE, settings) }
-        snapshotFlow { ui.ledger }.collectLatest { ledger ->
+        // Each write told apart by which ledger it is ([Kept]), never by its entries, which would walk every song's.
+        snapshotFlow { Kept(ui.ledger) }.collectLatest { kept ->
+            val ledger = kept.value
             value = withContext(Dispatchers.Default) {
                 all.filter { song ->
                     val status = ledger.entries[song.path]?.status

@@ -251,7 +251,7 @@ class LibraryListsTest {
         // The ledger is read only under a "Show" filter, in the producer, never by the tab itself; a write filters the
         // sort kept and sorts nothing, and leaves the list as it was unless its songs changed (area council u4).
         listOf(
-            "snapshotFlow { ui.ledger.takeIf { settings.songFilter != LyricsFilter.ALL } }.collectLatest { ledger ->",
+            "snapshotFlow { Kept(if (settings.songFilter != LyricsFilter.ALL) ui.ledger else null) }.collectLatest { kept ->",
             "val all = inOrder.value?.takeIf { it.first == order }?.second ?: sortSongs(library.songs, settings.songSort, settings, settings.songReversed, known)",
             "if (songs == before?.first && sameDay) return@withContext all to before",
         ).forEach { assertTrue(it, songsTab.contains(it)) }
@@ -261,7 +261,7 @@ class LibraryListsTest {
         val page = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("fun SongsPage(").substringBefore("\n}\n")
         listOf(
             "val all = withContext(Dispatchers.Default) { sortSongs(library.songs, SortSongs.TITLE, settings) }",
-            "snapshotFlow { ui.ledger }.collectLatest { ledger ->",
+            "snapshotFlow { Kept(ui.ledger) }.collectLatest { kept ->",
             "value = withContext(Dispatchers.Default) {",
         ).forEach { assertTrue(it, page.contains(it)) }
         assertFalse(page.contains("ui.ledger,"))
