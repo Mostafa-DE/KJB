@@ -377,32 +377,47 @@ class InsightsCacheTest {
     }
 
     @Test
-    fun `on 100,000 plays every page is worked out in a few seconds, and one more play costs a small part of that`() = runBlocking {
+    fun `on 100,000 plays every page is read once and worked out in time that grows with the plays, and one more play costs a small part of that`() = runBlocking {
         val many = (1..3_000).map { song("Music/KJB test/Many $it.mp3", artist = "Made Up Band ${it % 40}", album = "Made Up Album ${it % 60}", genre = "Genre ${it % 9}", year = 1970 + it % 55, id = 1_000L + it, addedAt = it.toLong()) }
         val big = Library.of(many, Settings())
-        val start = now - PLAYS * 20 * MINUTE
         val ways = listOf(PlayStart(StartedBy.PICKED, SourceKind.SONGS, false, null), PlayStart(StartedBy.AUTO, SourceKind.ALBUM, false, null), PlayStart(StartedBy.AUTO, SourceKind.SONGS, true, null))
-        val log = FakePlayLog(
-            List(PLAYS) { i ->
-                LoggedPlay(many[(i * 7_919) % many.size].ref, start + i * 20 * MINUTE, 150_000, counted = i % 5 != 0, ways[i % 3], 60, PlayEnded(if (i % 4 == 0) PlayEnd.NEXT else PlayEnd.FINISHED, 20_000), clockMs = 140_000)
-            },
-        )
-        val read = Counted(log)
-        val stats = PlayStats(read, { big }, Dispatchers.Unconfined)
-        val written = WatchedPlayLog(log, stats::changed)
-
-        val cold = cpuMs {
-            ListeningPeriod.entries.forEach { stats.page(it, now, calendar) }
-            stats.page(YearMonth.of(2026, 10), now, calendar)
+        fun plays(count: Int): FakePlayLog {
+            val start = now - count * 20 * MINUTE
+            return FakePlayLog(
+                List(count) { i ->
+                    LoggedPlay(many[(i * 7_919) % many.size].ref, start + i * 20 * MINUTE, 150_000, counted = i % 5 != 0, ways[i % 3], 60, PlayEnded(if (i % 4 == 0) PlayEnd.NEXT else PlayEnd.FINISHED, 20_000), clockMs = 140_000)
+                },
+            )
         }
-        written.put(LoggedPlay(many[7].ref, now - MINUTE, 150_000, counted = true, zoneOffsetMinutes = 60, clockMs = 140_000))
-        read.rows = 0
-        val warm = cpuMs { stats.page(ListeningPeriod.MONTH, now, calendar) }
-        println("IN2D measure: the Insights page on $PLAYS plays, every period and a month's story from cold: $cold ms of CPU; this month again after one play: $warm ms")
 
-        assertEquals(1, read.rows)
-        assertTrue("from cold: $cold ms", cold < PAGES_COLD_MS)
-        assertTrue("after one play: $warm ms", warm < PAGE_WARM_MS)
+        // Every period and a month's story from cold, with the Insights that worked them out.
+        suspend fun cold(log: PlayLogStore): Pair<PlayStats, Long> {
+            val stats = PlayStats(log, { big }, Dispatchers.Unconfined)
+            return stats to cpuMs {
+                ListeningPeriod.entries.forEach { stats.page(it, now, calendar) }
+                stats.page(YearMonth.of(2026, 10), now, calendar)
+            }
+        }
+        // Each time is the least of two tries: a loaded machine only ever adds to a try, so the least is the work's own
+        // (8,070 ms against 3,058 ms for the same head at load average 9, 2026-12-03). The first run is the JIT's, not counted.
+        val quarterLog = plays(PLAYS / 4)
+        cold(quarterLog)
+        val quarter = minOf(cold(quarterLog).second, cold(quarterLog).second)
+        val log = plays(PLAYS)
+        val read = Counted(log)
+        val (stats, first) = cold(read)
+        assertEquals(PLAYS, read.rows)
+        val whole = minOf(first, cold(log).second)
+        val written = WatchedPlayLog(log, stats::changed)
+        val warm = listOf(now - MINUTE, now - MINUTE / 2).minOf { at ->
+            written.put(LoggedPlay(many[7].ref, at, 150_000, counted = true, zoneOffsetMinutes = 60, clockMs = 140_000))
+            read.rows = 0
+            cpuMs { stats.page(ListeningPeriod.MONTH, now, calendar) }.also { assertEquals(1, read.rows) }
+        }
+        println("IN2D measure: the Insights page, every period and a month's story from cold: ${PLAYS / 4} plays $quarter ms of CPU, $PLAYS plays $whole ms; this month again after one play: $warm ms")
+
+        assertTrue("$PLAYS plays $whole ms, ${PLAYS / 4} plays $quarter ms", whole < quarter * PAGES_GROWTH)
+        assertTrue("after one play $warm ms, from cold $whole ms", warm * PAGE_WARM_SHARE < whole)
     }
 
     @Test
@@ -451,11 +466,14 @@ class InsightsCacheTest {
         const val WARM_MS: Long = 400
 
         /**
-         * The same for the Insights page (in2d), every card. Measured on the laptop (2026-11-23, in2d's report): 2,211 ms
-         * for the four periods and a month's story from cold, 268 ms for this month after one play.
+         * The same for the Insights page (in2d), every card, measured against itself so a loaded machine does not count
+         * (flake1, 2026-12-03, on legion): the four periods and a month's story took 434 to 462 ms on 25,000 plays and
+         * 1,043 to 1,118 ms on 100,000, 2.5 times as much (some of it does not grow with the plays). Work that grew with
+         * the plays squared would take about 8 times as much. This month after one play took 173 to 184 ms, a sixth of
+         * every page from cold; working every page out again would take all of it.
          */
-        const val PAGES_COLD_MS: Long = 8_000
-        const val PAGE_WARM_MS: Long = 1_200
+        const val PAGES_GROWTH: Int = 6
+        const val PAGE_WARM_SHARE: Int = 3
 
         /** A song played every 30 s for days, yours and a friend's (in2d's review), and what a friend's may add to the page. */
         const val SAME_SONG_PLAYS: Int = 10_000
