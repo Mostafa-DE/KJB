@@ -462,7 +462,9 @@ class TimelineCheckTest {
         val solo = if (truth.a != null) stood?.let { it.first.entryId to it.second } ?: earlier?.soloId?.let { it to earlier.soloMs } else truth.face?.let { it.start.entryId to it.positionMs }
         val soloSong = room.live(solo?.first)
         val (soloId, soloMs) = when (truth.kind) {
-            Kind.NEXT, Kind.PREVIOUS -> soloSong?.let { solo(room.songs, truth.kind == Kind.NEXT, it, solo!!.second) }?.id to 0L
+            // Run out on a song removed, a phone alone goes on from the last song still in its list, at its end (17.3 nit 12, 18.21 item 4).
+            Kind.NEXT, Kind.PREVIOUS -> (soloSong?.let { it to solo!!.second } ?: room.songs.lastOrNull { !it.gone }?.takeIf { room.out && solo?.first == named?.start?.entryId }?.let { it to it.ms })
+                ?.let { (song, at) -> solo(room.songs, truth.kind == Kind.NEXT, song, at) }?.id to 0L
             Kind.SKIP -> room.live(truth.face?.start?.entryId)?.let { solo(room.songs, true, it, 0) }?.id to 0L
             // Dragged on the song's bar, which ends 1 ms before the song does (section 3).
             Kind.SEEK -> soloSong?.id to truth.x.coerceIn(0, (soloSong?.ms ?: 1) - 1)
@@ -551,7 +553,9 @@ class TimelineCheckTest {
             else -> stood ?: return judgedAs(Outcome.CHAIN, null, 0)
         }
         if (base == null) return judgedAs(Outcome.GONE, null, 0)
-        val song = room.live(base.entryId) ?: return judgedAs(Outcome.GONE, base, baseMs)
+        // Run out on a song removed, a Next or Previous from it goes on from the last song still in the Camp, at its end (17.3 nit 12, 18.21 item 4).
+        val out = room.songs.lastOrNull { !it.gone }?.takeIf { room.out && base == named?.start && truth.kind != Kind.SEEK && room.live(base.entryId) == null }
+        val song = room.live(base.entryId) ?: out ?: return judgedAs(Outcome.GONE, base, baseMs)
         // A tap from a start neither named nor walked from into the one named is stale (18.4), chained or not (18.16 item 2); the log's gate only for one of its own (18.2).
         val stale = base != named?.start && base != named?.from
         if (truth.kind == Kind.SEEK) {
@@ -572,7 +576,7 @@ class TimelineCheckTest {
         // The first move from the same start by another phone, which this one could not have seen yet, wins (P1); before any staleness (18.16).
         winner(by, base, truth.seen)?.let { return judgedAs(Outcome.DUPLICATE, base, baseMs, it.target, it.targetMs) }
         if (stale) return judgedAs(Outcome.STALE, base, baseMs)
-        val to = solo(room.songs, truth.kind == Kind.NEXT, song, baseMs) ?: return judgedAs(Outcome.LAST, base, baseMs)
+        val to = solo(room.songs, truth.kind == Kind.NEXT, song, out?.ms ?: baseMs) ?: return judgedAs(Outcome.LAST, base, baseMs)
         // P4: where the room already is, walked there from this tap's base.
         if (to.id == named?.start?.entryId && named.from == base) return judgedAs(Outcome.ALREADY_THERE, base, baseMs, named.start, 0)
         val target = Start(to.id, room.starts + 1)

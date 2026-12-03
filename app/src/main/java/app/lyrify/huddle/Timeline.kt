@@ -356,7 +356,9 @@ data class Timeline(
                 }
                 fun no(outcome: Outcome) = logged(outcome, base, baseMs)
                 if (base == null) return no(Outcome.GONE)
-                val entry = live(base.entryId) ?: return no(Outcome.GONE)
+                // Run out on a song removed, a Next or Previous from it goes on from the last song still in the Camp, at its end (17.3 nit 12, 18.21 item 4).
+                val out = entries.lastOrNull { !it.gone }?.takeIf { mode == Mode.RAN_OUT && base == named?.start && command.action != CampAction.SEEK && live(base.entryId) == null }
+                val entry = live(base.entryId) ?: out ?: return no(Outcome.GONE)
                 // A base neither named nor walked from into the one named is stale (18.4), chained or not (18.16); the log's gate is for unchained taps only (18.2).
                 val stale = base != named?.start && base != named?.from
                 if (command.action == CampAction.SEEK) {
@@ -368,7 +370,7 @@ data class Timeline(
                 }
                 // P1, before any staleness (18.16).
                 winner(command.by.phone, base, command.o)?.let { return logged(Outcome.DUPLICATE, base, baseMs, it.target, it.targetMs) }
-                val solo = solo(entry, command.action, baseMs)
+                val solo = solo(entry, command.action, out?.card?.durationMs ?: baseMs)
                 if (stale) return logged(Outcome.STALE, base, baseMs, toward = solo?.id)
                 val to = solo ?: return no(Outcome.LAST)
                 // Where the room already is, walked there from this tap's base (P4): a tap chained on this one goes on from there (18.16).

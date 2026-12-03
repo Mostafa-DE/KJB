@@ -245,6 +245,17 @@ class TimelineTest {
         assertEquals(Place(5, 6, 0, 10 * SONG_MS + 450), again.pending)
     }
 
+    @Test
+    fun `run out on a song removed, Previous plays the last song still in the Camp again and Next is LAST, never GONE (17_3 nit 12, 18_21 item 4, council r5 Opus F4)`() {
+        // Ember playing is removed: the Camp runs out pinned on the removed Ember's end.
+        val out = camp().rebased(81_000).remove(5, 81_000).sent()
+        assertEquals(Mode.RAN_OUT, out.mode)
+        val back = out.tap(CampAction.PREVIOUS, 82_000, KIT, c = Start(5, 5), positionMs = SONG_MS)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), back.outcomes)
+        assertEquals(Place(4, 6, 0, 82_450), back.pending)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.LAST), out.tap(CampAction.NEXT, 82_000, KIT, c = Start(5, 5), positionMs = SONG_MS).outcomes)
+    }
+
     // SEEK
 
     @Test
