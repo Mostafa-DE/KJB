@@ -8,6 +8,7 @@ import app.lyrify.huddle.Timeline.Place
 import app.lyrify.huddle.Timeline.Start
 import app.lyrify.huddle.Timeline.Tapped
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -41,7 +42,8 @@ class TimelineTest {
 
     private fun Timeline.pick(id: Long, serverNow: Long, positionMs: Long = 0) = does(Command.Pick(by(), null, id, positionMs), serverNow)
 
-    private fun Timeline.remove(id: Long, serverNow: Long) = does(Command.Remove(by(), null, id), serverNow)
+    /** A remove of [id] from a face showing [c], by default the start the room names. */
+    private fun Timeline.remove(id: Long, serverNow: Long, c: Start? = rebased(serverNow).named?.start) = does(Command.Remove(by(), null, id, c), serverNow)
 
     private fun Timeline.playNow(serverNow: Long) = does(Command.PlayNow(by(), null, listOf(Entry(0, FERN, "h-f"))), serverNow)
 
@@ -504,7 +506,7 @@ class TimelineTest {
     @Test
     fun `removing the song playing while a seek of it is stamped drops the seek and is the remover's move on, so its chained Next goes on from it (council F7)`() {
         val seeked = camp().tap(CampAction.SEEK, 5_000, positionMs = 8_000)
-        val removed = seeked.does(Command.Remove(Tapped(WREN, 1), null, 1), 5_100)
+        val removed = seeked.does(Command.Remove(Tapped(WREN, 1), null, 1, Start(1, 1)), 5_100)
         assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), removed.outcomes)
         assertEquals(Start(2, 2), removed.taps.last().target)
         assertEquals(Place(2, 2, 0, 5_550), removed.pending)
@@ -676,14 +678,23 @@ class TimelineTest {
     }
 
     @Test
-    fun `removing the song a stamped walk goes to, no other move held, is a move to where the walk landed, so a Next chained on it goes one past (18_23 item 3, council r7 Opus F4)`() {
+    fun `removing the song a stamped walk goes to from a face showing it, no other move held, is a move to where the walk landed, so a Next chained on it goes one past, and from the queue list it is no move (18_23 item 3, 18_24 item 1)`() {
         // Alder ends while Birch is read late: a walk to Birch stamped; Birch removed sends it on to Cedar.
-        val removed = camp(cold = setOf(2)).does(Command.Hashed(2, "h-2"), 21_000).remove(2, 21_100)
+        val walk = camp(cold = setOf(2)).does(Command.Hashed(2, "h-2"), 21_000)
+        val removed = walk.remove(2, 21_100, c = Start(2, 2))
         assertEquals(Start(3, 3), removed.taps.single().target)
         assertTrue(removed.taps.single().move)
         val next = removed.tap(CampAction.NEXT, 21_200, a = 1)
         assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), next.outcomes)
         assertEquals(Place(4, 4, 0, 21_650), next.pending)
+        // From the queue list while the face still shows Alder, or from an older KJB with no face, it is no move: a chained Next never goes past Cedar.
+        for (c in listOf(Start(1, 1), null)) {
+            val listed = walk.remove(2, 21_100, c)
+            assertNull(listed.taps.single().target)
+            assertFalse(listed.taps.single().move)
+            val after = listed.tap(CampAction.NEXT, 21_200, a = 1)
+            assertEquals(3L, after.rebased(21_700).named?.entryId)
+        }
     }
 
     @Test
@@ -1132,7 +1143,7 @@ class TimelineTest {
 
     @Test
     fun `a member's remove the host's gate does not let in is NOT_ALLOWED from the start the room names, the song playing, the held move's or any other, and one it lets in applies (18_20 items 3 and 8)`() {
-        fun Timeline.out(id: Long, allowed: Boolean) = does(Command.Remove(Tapped(WREN, 1), null, id, allowed), 5_000)
+        fun Timeline.out(id: Long, allowed: Boolean) = does(Command.Remove(Tapped(WREN, 1), null, id, rebased(5_000).named?.start, allowed), 5_000)
         val held = camp(cold = setOf(2)).tap(CampAction.NEXT, 4_000)
         for (room in listOf(camp(), held)) for (id in listOf(1L, 2L, 4L)) {
             val refused = room.out(id, allowed = false)
@@ -1189,7 +1200,7 @@ class TimelineTest {
     fun `a Skip that duplicates another phone's move follows its retarget, so the host's Next chained on it goes one song past the retarget (18_18 item 4, council r2 Grok P2)`() {
         val skipped = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).does(Command.Skip(Tapped(ROOK, 1), null, Start(1, 1)), 5_100)
         // Kit removes Birch, the start waiting: Wren's move, and the Skip with it, go on to Cedar (18.9).
-        val retargeted = skipped.does(Command.Remove(Tapped(KIT, 1), null, 2), 5_200)
+        val retargeted = skipped.does(Command.Remove(Tapped(KIT, 1), null, 2, Start(2, 2)), 5_200)
         assertEquals(Start(3, 3), retargeted.taps.first { it.by == Tapped(ROOK, 1) }.target)
         val next = retargeted.tap(CampAction.NEXT, 5_300, c = Start(1, 1), o = 0, a = 1)
         assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE, Outcome.APPLIED, Outcome.APPLIED), next.outcomes)

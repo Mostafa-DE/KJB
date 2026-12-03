@@ -133,8 +133,11 @@ data class Timeline(
 
         data class PlayNow(override val by: Tapped, override val a: Long?, val songs: List<Entry>) : Tapping
 
-        /** A remove of entry [id]; [allowed] as a [Tap]'s, for every remove: the song playing or any other (18.20 items 3 and 8). */
-        data class Remove(override val by: Tapped, override val a: Long?, val id: Long, val allowed: Boolean = true) : Tapping
+        /**
+         * A remove of entry [id] from a face showing [c] (only its entry counts, as a [Tap]'s; null from an older KJB, 18.24 item 1); [allowed] as a [Tap]'s,
+         * for every remove: the song playing or any other (18.20 items 3 and 8).
+         */
+        data class Remove(override val by: Tapped, override val a: Long?, val id: Long, val c: Start?, val allowed: Boolean = true) : Tapping
 
         /** [songs] (the timeline gives their ids) after the cursor's earlier Play next ones ([next]), else at the end before Autoplay's. */
         data class Add(val songs: List<Entry>, val next: Boolean) : Command
@@ -311,9 +314,10 @@ data class Timeline(
                 val waited = waitingOn(entry.id)
                 if (waited != null) {
                     val moved = retargeted(waited, Outcome.LAST, serverNow, stamp).without(entry.id)
-                    // A move waiting (the held one, a tap's start, or a stamped walk with no move held) sent on to a new start: the remove is a move there, a tap
-                    // chained on it based there (18.19 item 3, 18.23 item 3). One that ended the move, or a walk sent on behind a held move, is no move.
-                    val move = waited === held || held == null || taps.any { it.move && it.target == waited.start }
+                    // A move waiting (the held one, a tap's start, or a stamped walk with no move held, removed from a face showing its song) sent on to a new
+                    // start: the remove is a move there, a tap chained on it based there (18.19 item 3, 18.23 item 3, 18.24 item 1). One that ended the move,
+                    // a walk sent on behind a held move, or one removed from the queue list or by an older KJB with no face, is no move.
+                    val move = waited === held || held == null && command.c?.entryId == entry.id || taps.any { it.move && it.target == waited.start }
                     val landed = listOfNotNull(moved.held, moved.pending).firstOrNull { move && moved.starts > starts && it.n == moved.starts }
                     return landed?.let { moved.logged(if (it === moved.held) Outcome.HELD else Outcome.APPLIED, target = it.start, move = true) } ?: moved.logged(Outcome.APPLIED)
                 }

@@ -366,7 +366,7 @@ class TimelineCheckTest {
             Kind.PREVIOUS -> Command.Tap(by, a, CampAction.PREVIOUS, seen, face?.start, face?.positionMs ?: 0)
             Kind.SEEK -> Command.Tap(by, a, CampAction.SEEK, seen, face?.start, x)
             Kind.PICK -> Command.Pick(by, a, x, PICK_MS)
-            Kind.REMOVE -> Command.Remove(by, a, x)
+            Kind.REMOVE -> Command.Remove(by, a, x, face?.start)
             Kind.PLAY_NOW -> Command.PlayNow(by, a, listOf(Entry(0, FERN)))
             Kind.SKIP -> Command.Skip(by, a.takeIf { name == host }, face!!.start)
             Kind.PAUSE -> Command.Tap(by, a, CampAction.PAUSE, seen, face?.start, face?.positionMs ?: 0)
@@ -567,9 +567,10 @@ class TimelineCheckTest {
                 val waited = room.waitingOn(song.id)
                 if (waited != null) {
                     val moved = retargeted(waited, Outcome.LAST).let { it.copy(room = it.room.without(song.id)) }
-                    // A move waiting (the held one, a tap's start, or a stamped walk with no move held) sent on to a new start: the remove is a move there, a tap
-                    // chained on it based there (18.19 item 3, 18.23 item 3). One that ended the move, or a walk sent on behind a held move, is no move.
-                    val move = waited == room.held || room.held == null || truths.values.any { it.epoch == host && it.move && it.target == waited.start }
+                    // A move waiting (the held one, a tap's start, or a stamped walk with no move held, removed from a face showing its song) sent on to a new
+                    // start: the remove is a move there, a tap chained on it based there (18.19 item 3, 18.23 item 3, 18.24 item 1). One that ended the move,
+                    // a walk sent on behind a held move, or one removed from a face showing another song, is no move.
+                    val move = waited == room.held || room.held == null && truth.face?.start?.entryId == song.id || truths.values.any { it.epoch == host && it.move && it.target == waited.start }
                     val landed = listOfNotNull(moved.room.held, moved.room.waiting).firstOrNull { move && moved.room.starts > room.starts && it.start.n == moved.room.starts }
                     return landed?.let { moved.judgedAs(if (it == moved.room.held) Outcome.HELD else Outcome.APPLIED, named?.start, namedMs, it.start, move = true) } ?: moved.judgedAs(Outcome.APPLIED, named?.start, namedMs)
                 }
