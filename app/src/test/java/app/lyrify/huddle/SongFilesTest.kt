@@ -1698,6 +1698,38 @@ class SongFilesTest {
         assertEquals(FileStage.WAITING, files.incoming.value.getValue(wanted).stage)
     }
 
+    @Test
+    fun `a song saved whose book write then failed, or whose run was stopped right after, is never saved a second time`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(48).nextBytes(250_000), backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        // The book cannot be written once the song is saved: the run tries again.
+        receiver.phone.afterSave = { receiver.full(true) }
+        assertEquals(FileStep.RETRY, files.receive(fileId))
+        receiver.phone.afterSave = {}
+        receiver.full(false)
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        assertEquals("one copy", 1, receiver.phone.saves.size)
+        val saved = files.incoming.value.getValue(fileId)
+        assertEquals(FileStage.SAVED, saved.stage)
+        assertEquals(receiver.phone.saves.single(), saved.saved)
+        assertFalse(saved.had)
+
+        // KJB stopped right after the save, before the book said so: the next start finds that copy.
+        val (other, otherCard) = sent(server, Random(49).nextBytes(250_000), backgroundScope)
+        files.received(juniper, Message.Share("m2", 3_000, otherCard))
+        receiver.phone.afterSave = { throw IllegalStateException("stopped") }
+        assertTrue(runCatching { files.receive(other) }.isFailure)
+        receiver.phone.afterSave = {}
+        val again = receiver.files(backgroundScope)
+        assertEquals(FileStep.DONE, again.receive(other))
+        assertEquals("one copy each", 2, receiver.phone.saves.size)
+        assertEquals(receiver.phone.saves.last(), again.incoming.value.getValue(other).saved)
+        assertEquals(FileStage.SAVED, again.incoming.value.getValue(other).stage)
+    }
+
     // Helpers
 
     /** A song file sent and uploaded by a sender: its id and the card a friend gets. */
@@ -1799,6 +1831,9 @@ class SongFilesTest {
         /** Each received song handed to the lyrics pipeline: where it was saved, as what, with the lyrics that came with it. */
         val pipeline = java.util.Collections.synchronizedList(ArrayList<Triple<String, CardSong, CardLyrics?>>())
 
+        /** Heard as each song is saved, its path written down: a full disk, or KJB stopped there (u6). */
+        var afterSave: () -> Unit = {}
+
         /** Heard as each song goes to the pipeline: what the book says of it then. */
         var onLyrics: () -> Unit = {}
 
@@ -1809,11 +1844,13 @@ class SongFilesTest {
 
         override suspend fun hash(path: String, size: Long): String? = if (wrongHash) "test:other" else File(path).takeIf { it.length() == size }?.readBytes()?.let(::hashOf)
 
-        override suspend fun save(part: File, song: CardSong, ext: String): String? {
+        override suspend fun save(part: File, song: CardSong, ext: String, moved: suspend (String) -> Boolean): String? {
             if (saveFails) return null
             val to = File(savedIn!!.apply { mkdirs() }, "${song.artist} - ${song.title}.$ext")
             part.copyTo(to, overwrite = true)
+            if (!moved(to.path)) return null.also { to.delete() }
             saves += to.path
+            afterSave()
             return to.path
         }
 
