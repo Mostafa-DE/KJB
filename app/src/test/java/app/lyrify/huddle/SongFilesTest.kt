@@ -1596,6 +1596,69 @@ class SongFilesTest {
         assertTrue(save.substringAfter("Files.createFile(target.toPath())").substringBefore("return@withContext null").contains("if (Lyrify.writes.allows(SharedWrite.RECEIVED_DELETE, target.path)) target.delete()"))
     }
 
+    // A song this phone has already (u6). Made-up names only.
+
+    @Test
+    fun `a song already here, the same audio, is neither fetched nor saved, and the server lets its file go`() = runTest {
+        val bytes = Random(40).nextBytes(200_000)
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, bytes, backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        val own = receiver.song(bytes, at = "Music/Rips/Paper Lantern.mp3")
+        receiver.phone.library += own
+        // Another song of the same length: never read.
+        receiver.phone.library += receiver.song(Random(41).nextBytes(1_000), at = "Music/Other/Ember Gate.mp3").copy(title = "Ember Gate", artist = "Rook Vale")
+        val files = receiver.files(backgroundScope)
+
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        val entry = files.incoming.value.getValue(fileId)
+        assertEquals(FileStage.SAVED, entry.stage)
+        assertEquals(own.path, entry.saved)
+        assertTrue(entry.had)
+        assertEquals("only the songs that may be it are hashed", listOf(own.path), receiver.phone.hashed.distinct())
+        // Its job only acknowledges it: nothing fetched, nothing saved.
+        assertEquals(listOf(fileId to false), receiver.phone.receives)
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        assertTrue(server.gets.isEmpty())
+        assertTrue(receiver.phone.saves.isEmpty())
+        assertNull("its ack went", files.incoming.value.getValue(fileId).file.token)
+        assertTrue("every recipient has it: the file ends", fileId !in server.files)
+        assertEquals("Play plays this phone's own copy", SongRef(own.path), files.playable(card.file!!.hash))
+    }
+
+    @Test
+    fun `the same song sent again once it arrived, or by a second friend, is not saved twice`() = runTest {
+        val bytes = Random(42).nextBytes(200_000)
+        val server = FakeFiles { 1_000L }
+        val receiver = Side("receiver", server, listOf(juniper, robbet))
+        val files = receiver.files(backgroundScope)
+        val (first, card) = sent(server, bytes, backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        assertEquals(FileStep.DONE, files.receive(first))
+        val saved = files.incoming.value.getValue(first).saved!!
+        // Sent again after the first one arrived and its file ended: a new file, the song here already.
+        val (again, cardAgain) = sent(server, bytes, backgroundScope)
+        files.received(juniper, Message.Share("m2", 3_000, cardAgain))
+        assertEquals(saved, files.incoming.value.getValue(again).saved)
+        assertEquals(FileStep.DONE, files.receive(again))
+        assertEquals(listOf(saved), receiver.phone.saves)
+
+        // Two friends' copies of another song, both on their way before either lands: the second lands as the first.
+        val other = Random(43).nextBytes(150_000)
+        val (one, cardOne) = sent(server, other, backgroundScope)
+        val (two, cardTwo) = sent(server, other, backgroundScope)
+        files.received(juniper, Message.Share("m3", 4_000, cardOne))
+        files.received(robbet, Message.Share("m4", 4_000, cardTwo))
+        assertEquals(FileStage.WAITING, files.incoming.value.getValue(two).stage)
+        assertEquals(FileStep.DONE, files.receive(one))
+        assertEquals(FileStep.DONE, files.receive(two))
+        assertEquals(2, receiver.phone.saves.size)
+        val landed = files.incoming.value.getValue(two)
+        assertEquals(files.incoming.value.getValue(one).saved, landed.saved)
+        assertTrue(landed.had)
+        assertTrue("both files end on the server", one !in server.files && two !in server.files)
+    }
+
     // Helpers
 
     /** A song file sent and uploaded by a sender: its id and the card a friend gets. */
@@ -1684,6 +1747,9 @@ class SongFilesTest {
         var unreadable = false
         val library = ArrayList<Song>()
         val saves = ArrayList<String>()
+
+        /** Each song whose audio was hashed to be compared with a friend's ([sameAudio], u6). */
+        val hashed = ArrayList<String>()
         val uploads = ArrayList<String>()
         val receives = ArrayList<Pair<String, Boolean>>()
 
@@ -1730,6 +1796,11 @@ class SongFilesTest {
         override suspend fun autoDownload(): Boolean = autoDownload
 
         override suspend fun songs(): List<Song>? = library.takeUnless { unreadable }
+
+        override suspend fun sameAudio(paths: List<String>, hash: String): String? = paths.firstOrNull { path ->
+            hashed += path
+            File(path).takeIf { it.isFile }?.readBytes()?.let(::hashOf) == hash
+        }
 
         override suspend fun song(ref: SongRef): Song? = library.firstOrNull { it.ref == ref }
 
