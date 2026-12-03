@@ -703,8 +703,10 @@ class TimelineCheckTest {
         if (sentRoom?.at(now) == room) {
             phones.forEach { (name, phone) ->
                 val face = phone.face(now)
-                if (!phone.out && phone.host == host && phone.got?.state?.seq == seq && face?.start != room.sent?.start) {
-                    broken("P6", "${name.cap()} shows ${title(face?.start?.entryId)}#${face?.start?.n} from the last send, the room sounds ${title(room.sent?.start?.entryId)}#${room.sent?.start?.n}")
+                // Where the room sounds as a phone hears it: never past the song's end (a boundary wait), a removed song no move runs behind at its end (14.3, 15.3).
+                val sounds = room.sent?.let { spot -> room.song(spot.start.entryId)!!.let { song -> Face(spot.start, if (song.gone && room.held == null) song.ms else room.ms(spot, now).coerceAtMost(song.ms)) } }
+                if (!phone.out && phone.host == host && phone.got?.state?.seq == seq && face != sounds) {
+                    broken("P6", "${name.cap()} shows ${title(face?.start?.entryId)}#${face?.start?.n} at ${face?.positionMs} ms from the last send, the room sounds ${title(sounds?.start?.entryId)}#${sounds?.start?.n} at ${sounds?.positionMs} ms")
                 }
             }
         }
