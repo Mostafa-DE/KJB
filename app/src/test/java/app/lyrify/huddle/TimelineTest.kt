@@ -78,6 +78,7 @@ class TimelineTest {
         assertEquals(5_000, sent.state.serverMs)
         assertNull(sent.state.startMs)
         assertEquals(listOf("h-2", "h-3"), sent.state.next.map { it.hash })
+        assertEquals(listOf("Birch", "Cedar"), sent.state.next.map { it.song.title })
         assertEquals(listOf(2L, 3L), sent.ids)
         assertEquals(1L, sent.c)
         assertEquals(1, sent.cn)

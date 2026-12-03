@@ -106,8 +106,11 @@ class TimelineCheckTest {
         val soloMs: Long = 0,
     )
 
-    /** A song of the oracle's room: [id], [ms] long, [read] once hashed, [next] while it is a Play next song, [gone] while removed but still sounding. */
-    private data class Song(val id: Long, val ms: Long, val read: Boolean, val next: Boolean = false, val gone: Boolean = false) {
+    /**
+     * A song of the oracle's room: [id], [title], [ms] long, [read] once hashed, added [by] a phone or none, [next] while it is a Play next song, [gone] while
+     * removed but still sounding.
+     */
+    private data class Song(val id: Long, val title: String, val ms: Long, val read: Boolean, val by: String? = null, val next: Boolean = false, val gone: Boolean = false) {
         /** [x] on this song's bar, which ends 1 ms before the song does; a song of unknown length has no end (section 3, as the core's `Entry.bar`). */
         fun bar(x: Long): Long = if (ms > 0) x.coerceIn(0, ms - 1) else x.coerceAtLeast(0)
     }
@@ -195,11 +198,11 @@ class TimelineCheckTest {
         /** [id] removed: the song sounding stays, removed, till the room moves on from it (section 3). */
         fun without(id: Long): Room = if (id == on?.start?.entryId) copy(songs = songs.map { if (it.id == id) it.copy(gone = true) else it }) else copy(songs = songs.filterNot { it.id == id })
 
-        /** A new song [ms] long, [read] or not yet, added with Play next: after the song named and the Play next songs after it (section 3); run out, still silent. */
-        fun added(ms: Long, read: Boolean): Room {
+        /** A new song [card], [read] or not yet, added [by] a phone with Play next: after the song named and the Play next songs after it (section 3); run out, still silent. */
+        fun added(card: CardSong, read: Boolean, by: String): Room {
             val cursor = songs.indexOfFirst { it.id == named?.start?.entryId }
             val at = cursor + 1 + songs.drop(cursor + 1).takeWhile { it.next }.size
-            return copy(songs = songs.take(at) + Song(nextId, ms, read, next = true) + songs.drop(at), nextId = nextId + 1)
+            return copy(songs = songs.take(at) + Song(nextId, card.title, card.durationMs, read, by, next = true) + songs.drop(at), nextId = nextId + 1)
         }
 
         /** The songs after the one named shuffled by [seed] (Kotlin's seeded shuffle; unlike Queues.toggleShuffle, the songs before it stay), Play next ones first and in order; run out, none (section 3). */
@@ -287,8 +290,8 @@ class TimelineCheckTest {
         // the song that ended, a walk from run out (18.23 item 4). The read one is Heath, 2 s, so 4 s pass it to its end and the room walks on (18.25 item 1).
         Doing.PLAY_NEXT, Doing.PLAY_NEXT_READ -> (if (doing == Doing.PLAY_NEXT_READ) HEATH else GORSE).let { card ->
             val read = card == HEATH
-            changed(Command.Add(listOf(Entry(0, card, if (read) "h-h${room.nextId}" else null)), next = true)) {
-                val added = copy(room = room.added(card.durationMs, read))
+            changed(Command.Add(listOf(Entry(0, card, if (read) "h-h${room.nextId}" else null, by = host)), next = true)) {
+                val added = copy(room = room.added(card, read, host))
                 when {
                     !room.out || room.held != null -> added
                     read -> added.copy(room = added.room.copy(waiting = Spot(Start(room.nextId, room.starts + 1), 0, now + Camp.COALESCE_MS + LEAD, from = room.on!!.start, fromOut = true), out = false, starts = room.starts + 1))
@@ -368,7 +371,7 @@ class TimelineCheckTest {
             Kind.SEEK -> Command.Tap(by, a, CampAction.SEEK, seen, face?.start, x)
             Kind.PICK -> Command.Pick(by, a, x, PICK_MS)
             Kind.REMOVE -> Command.Remove(by, a, x, face?.start)
-            Kind.PLAY_NOW -> Command.PlayNow(by, a, listOf(Entry(0, FERN)))
+            Kind.PLAY_NOW -> Command.PlayNow(by, a, listOf(Entry(0, FERN, by = name)))
             Kind.SKIP -> Command.Skip(by, a.takeIf { name == host }, face!!.start)
             Kind.PAUSE -> Command.Tap(by, a, CampAction.PAUSE, seen, face?.start, face?.positionMs ?: 0)
             Kind.PLAY -> Command.Tap(by, a, CampAction.PLAY, seen, face?.start, face?.positionMs ?: 0)
@@ -560,7 +563,7 @@ class TimelineCheckTest {
             }
             Kind.PLAY_NOW -> {
                 val target = Start(truth.x, room.starts + 1)
-                return copy(room = room.added(FERN.durationMs, read = false)).movedTo(truth.x, 0).judgedAs(Outcome.HELD, named?.start, namedMs, target, move = true)
+                return copy(room = room.added(FERN, read = false, by.phone)).movedTo(truth.x, 0).judgedAs(Outcome.HELD, named?.start, namedMs, target, move = true)
             }
             Kind.REMOVE -> {
                 val song = room.live(truth.x) ?: return judgedAs(Outcome.GONE, named?.start, namedMs)
@@ -737,9 +740,12 @@ class TimelineCheckTest {
         val window = if (spot == null || song == null || sounding.out || song.gone || song.ms in 1..sounding.ms(spot, now)) {
             emptyList()
         } else {
-            sounding.songs.dropWhile { it.id != song.id }.drop(1).filterNot { it.gone }.takeWhile { it.read }.take(Messages.CAMP_NEXT_MAX).map { it.id }
+            sounding.songs.dropWhile { it.id != song.id }.drop(1).filterNot { it.gone }.takeWhile { it.read }.take(Messages.CAMP_NEXT_MAX)
         }
-        if (sent.ids != window) broken("P6", "${host.cap()} sent next songs ${sent.ids.map { title(it) }}, the oracle's room ${window.map { title(it) }}")
+        if (sent.ids != window.map { it.id }) broken("P6", "${host.cap()} sent next songs ${sent.ids.map { title(it) }}, the oracle's room ${window.map { it.title }}")
+        // Each next song's card as the oracle's room has it: its title, its length and who added it (18.25 item 2).
+        val cards = sent.state.next.map { Triple(it.song.title, it.song.durationMs, it.by) }
+        if (cards != window.map { Triple(it.title, it.ms, it.by) }) broken("P6", "${host.cap()} sent next cards $cards, the oracle's room ${window.map { Triple(it.title, it.ms, it.by) }}")
         val members = phones.filter { (name, phone) -> name != host && !phone.out }.keys
         return copy(timeline = tl, seq = seq + 1, sentRoom = room.at(now), truths = shown, down = down + members.associate { (host to it) to down[host to it].orEmpty() + sent }).took(host, host, sent)
     }
@@ -781,7 +787,7 @@ class TimelineCheckTest {
         val last = world.phones.getValue(WREN).got!!
         val seq = last.state.seq + HAND_OVER_GAP - 1
         val ids = listOf(last.c!!) + last.ids
-        val songs = ids.zip(listOf(last.state.song!!) + last.state.next.map { it.song }) { id, card -> Song(id, card.durationMs, read = true) }
+        val songs = ids.zip(listOf(CampSong(last.state.song!!, last.state.hash!!, last.state.by)) + last.state.next) { id, next -> Song(id, next.song.title, next.song.durationMs, read = true, by = next.by) }
         val place = campPlace(last.state, now)
         val nextId = ids.max() + 1
         val room = when {
@@ -971,7 +977,7 @@ class TimelineCheckTest {
 
     private fun Profile.start(): World {
         val songs = SONGS.mapIndexed { at, card -> Entry(at + 1L, card, hash = "h-${at + 1}".takeIf { at + 1L !in cold }) }
-        val room = Room(songs.map { Song(it.id, it.card.durationMs, read = it.hash != null) }, Spot(Start(playing + 1L, 1), 1_000, 0), starts = 1, nextId = songs.size + 1L)
+        val room = Room(songs.map { Song(it.id, it.card.title, it.card.durationMs, read = it.hash != null) }, Spot(Start(playing + 1L, 1), 1_000, 0), starts = 1, nextId = songs.size + 1L)
         val world = World(now = 0, host = ROOK, timeline = Timeline.started(ROOK, songs, playing, positionMs = 1_000, serverNow = 0), room = room, phones = listOf(ROOK, WREN, KIT).associateWith { Phone() })
         var started = world.step(Event.Host(Doing.SEND))
         for (to in listOf(WREN, KIT)) started = started.step(Event.Deliver(ROOK, to))
@@ -1222,7 +1228,7 @@ class TimelineCheckTest {
     @Test
     fun `the oracle's room stands on a song of unknown length as the core does, heard where it runs, and Next from it goes to the song after it (18_22 item 7)`() {
         val core = Timeline.started(ROOK, SONGS.mapIndexed { at, card -> Entry(at + 1L, if (at == 0) card.copy(durationMs = 0) else card, hash = "h-${at + 1}") }, playing = 0, positionMs = 1_000, serverNow = 0)
-        val room = Room(SONGS.mapIndexed { at, card -> Song(at + 1L, if (at == 0) 0 else card.durationMs, read = true) }, Spot(Start(1, 1), 1_000, 0), starts = 1, nextId = SONGS.size + 1L)
+        val room = Room(SONGS.mapIndexed { at, card -> Song(at + 1L, card.title, if (at == 0) 0 else card.durationMs, read = true) }, Spot(Start(1, 1), 1_000, 0), starts = 1, nextId = SONGS.size + 1L)
         val t = 60_000L
         assertEquals(core.rebased(t).named?.start, room.settled(room, t, t).named?.start)
         assertEquals(campPlace(core.at(t, TEMPLATE).state, t)?.positionMs, room.at(t).heard(t)?.positionMs)
@@ -1347,9 +1353,10 @@ class TimelineCheckTest {
             Doing.HOST_ONLY to 2, Doing.LET_WREN to 2, Doing.HAND_OVER to 1,
         )
 
-        val SONGS = listOf("Alder", "Birch", "Cedar", "Driftwood", "Ember").map { CardSong(it, "Juniper Vale", "Low Tide", 20_000) }
+        // Each song its own length, so a send that gives one song another's card fails (18.25 item 2).
+        val SONGS = listOf("Alder" to 20_000L, "Birch" to 23_000L, "Cedar" to 17_000L, "Driftwood" to 26_000L, "Ember" to 21_000L).map { (title, ms) -> CardSong(title, "Juniper Vale", "Low Tide", ms) }
         val FERN = CardSong("Fern", "Rook Avery", "Low Tide", 20_000)
-        val GORSE = CardSong("Gorse", "Rook Avery", "Low Tide", 20_000)
+        val GORSE = CardSong("Gorse", "Rook Avery", "Low Tide", 19_000)
         val HEATH = CardSong("Heath", "Rook Avery", "Low Tide", 2_000)
 
         val TEMPLATE = Message.CampState(id = "", at = 0, campId = "camp", seq = 0, serverMs = 0, positionMs = 0, playing = true, song = null, hash = null)
