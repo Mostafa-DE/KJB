@@ -82,8 +82,9 @@ class TimelineCheckTest {
      * What the trace says of one tap (C1): its [kind], what its phone showed ([face]) and the seq it had [seen] when it
      * tapped [at], its tap still unanswered then ([a]), [x], a SEEK's drag or a PICK's or REMOVE's entry, and what its screen guesses after it ([guess]). Once its host folds
      * it ([epoch]): the [outcome] the promises call for, the [base] it is judged from, its [target], whether it is a user
-     * [move], its fold [order], the first send that showed it ([shownAt]), and the song its phone's solo player is on after
-     * it ([soloId] at [soloMs], P2).
+     * [move], its fold [order], the first send that showed it ([shownAt]), the song its phone's solo player is on after
+     * it ([soloId] at [soloMs], P2), and for a STALE or ALREADY_THERE tap the song it was heading to at its fold ([toward],
+     * which a retarget it rides leaves as it was, 18.26 item 2).
      */
     private data class Truth(
         val kind: Kind,
@@ -104,6 +105,7 @@ class TimelineCheckTest {
         val epoch: String? = null,
         val soloId: Long? = null,
         val soloMs: Long = 0,
+        val toward: Long? = null,
     )
 
     /**
@@ -466,8 +468,8 @@ class TimelineCheckTest {
         if (record.target != expected.target || record.targetMs != expected.targetMs || record.move != expected.move) {
             broken(promiseOf(expected.outcome), "${say(by)} went to ${title(record.target?.entryId)}#${record.target?.n} at ${record.targetMs} ms (move ${record.move}), the trace says ${title(expected.target?.entryId)}#${expected.target?.n} at ${expected.targetMs} ms (move ${expected.move})")
         }
-        if ((expected.outcome == Outcome.STALE || expected.outcome == Outcome.ALREADY_THERE) && truth.kind != Kind.SEEK && record.toward != expected.soloId) {
-            broken(promiseOf(expected.outcome), "${say(by)} was heading to ${title(record.toward)}, a phone alone to ${title(expected.soloId)}")
+        if ((expected.outcome == Outcome.STALE || expected.outcome == Outcome.ALREADY_THERE) && truth.kind != Kind.SEEK && record.toward != expected.toward) {
+            broken(promiseOf(expected.outcome), "${say(by)} was heading to ${title(record.toward)}, a phone alone to ${title(expected.toward)}")
         }
         val moved = expected.outcome == Outcome.HELD || expected.outcome == Outcome.APPLIED
         // A no-op or a drop changes nothing in the room (P7, 18.11, 18.14).
@@ -540,7 +542,8 @@ class TimelineCheckTest {
                 else -> null to 0L
             }
             // Folded again by a new host (a resend after a hand-over), it is that host's own record, which none of its sends has shown yet.
-            val judged = truth.copy(outcome = outcome, base = base, baseMs = baseMs, target = target, targetMs = targetMs, move = move, shownAt = null, soloId = stands.first, soloMs = stands.second, epoch = host, order = folds)
+            val judged = truth.copy(outcome = outcome, base = base, baseMs = baseMs, target = target, targetMs = targetMs, move = move, shownAt = null, soloId = stands.first, soloMs = stands.second,
+                toward = stands.first.takeIf { outcome == Outcome.STALE || outcome == Outcome.ALREADY_THERE }, epoch = host, order = folds)
             return copy(truths = truths + (by to judged), folds = folds + 1)
         }
 
@@ -600,7 +603,7 @@ class TimelineCheckTest {
             earlier.outcome == Outcome.ALREADY_THERE && named != null && earlier.target == named.start -> named.start to 0L
             // One that did nothing: on from the start the room names, from its beginning, if a walk or another phone's same move took the room there from that tap's base (18.16),
             // never after a SEEK, which no other phone's move makes (17.3, 18.18 item 5); else where its face shows ([stood]: 18.20 item 1, 18.19 items 1 and 6).
-            earlier.kind != Kind.SEEK && (earlier.outcome == Outcome.ALREADY_THERE || earlier.outcome == Outcome.STALE) && named != null && named.start.entryId == earlier.soloId &&
+            earlier.kind != Kind.SEEK && (earlier.outcome == Outcome.ALREADY_THERE || earlier.outcome == Outcome.STALE) && named != null && named.start.entryId == earlier.toward &&
                 (named.from == earlier.base || truths.any { (key, other) -> key.phone != by.phone && other.epoch == host && other.move && other.base == earlier.base && other.target == named.start }) -> named.start to 0L
             else -> stood ?: return judgedAs(Outcome.CHAIN, null, 0)
         }
@@ -691,8 +694,8 @@ class TimelineCheckTest {
     }
 
     /**
-     * Every tap's fate once the move to [start] came to [outcome] (and on to [to], a retarget, 18.9): that move's, its duplicates', which go on from its target
-     * (18.2), and a scrub's that rode it (18.23 item 1), their solo players with them.
+     * Every tap's fate once the move to [start] came to [outcome] (and on to [to], a retarget, 18.9): that move's, its duplicates' and the taps that found the
+     * room already there, which go on from its target (18.2, 18.26 item 2), and a scrub's that rode it (18.23 item 1), their solo players with them.
      */
     private fun World.fated(start: Start, outcome: Outcome, to: Start?): Map<Tapped, Truth> = truths.mapValues { (_, truth) ->
         when {
