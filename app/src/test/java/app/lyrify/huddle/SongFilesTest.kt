@@ -2385,6 +2385,69 @@ class SongFilesTest {
     // Helpers
 
     /** A song file sent and uploaded by a sender: its id and the card a friend gets. */
+    // A song's file on request (u6 round 3): never uploaded to a friend who has the song. Made-up names only.
+
+    @Test
+    fun `a song to a friend on 4_4 goes as its card at once, its file up once they need it, never once they have it, else after a while`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
+                val sender = Side("sender", server, listOf(kit, wren))
+                val files = sender.files(scope, askMs = 60_000)
+
+                // Have it: the card went at once, its file on request; nothing goes up, and the file goes from the server.
+                assertEquals(SendAnswer.SENT, files.send(sender.song(Random(60).nextBytes(200_000)), listOf(kit.id)))
+                assertEquals("the card went at once", listOf(kit.id), sender.friends.cards.map { it.first })
+                val card = sender.friends.cards.single().second
+                assertTrue(card.file!!.onRequest)
+                val had = card.file!!.fileId
+                files.received(kit, Message.CampSignal("a1", 2_000, null, CampSignalType.HAVE, fileId = had))
+                assertEquals(FileStep.DONE, files.upload(had))
+                assertTrue(server.puts.isEmpty())
+                assertTrue("the server lets it go", had !in server.files)
+
+                // Need it: the upload waiting for the answer goes at once, and no second card follows it.
+                assertEquals(SendAnswer.SENT, files.send(sender.song(Random(61).nextBytes(200_000), at = "Ember Gate.mp3"), listOf(kit.id)))
+                val needed = sender.friends.cards.last().second.file!!.fileId
+                val up = async(Dispatchers.Default) { files.upload(needed) }
+                assertNull("it waits for the answer", withTimeoutOrNull(300) { up.await() })
+                assertTrue(server.puts.isEmpty())
+                files.received(kit, Message.CampSignal("a2", 3_000, null, CampSignalType.WANT, song = lantern, fileId = needed))
+                assertEquals(FileStep.DONE, up.await())
+                assertTrue(server.files.getValue(needed).complete)
+                assertEquals("one card a send", 2, sender.friends.cards.size)
+                assertTrue("a want naming the file asks nothing of the owner", files.asks.value.isEmpty())
+
+                // With a friend before 4.4 too: no wait, theirs after the upload as ever, Kit's at once on request.
+                assertEquals(SendAnswer.SENT, files.send(sender.song(Random(62).nextBytes(200_000), at = "Harbour Bell.mp3"), listOf(kit.id, wren.id)))
+                val both = sender.friends.cards.last().second.file!!
+                assertEquals(kit.id, sender.friends.cards.last().first)
+                assertTrue(both.onRequest)
+                assertEquals(FileStep.DONE, files.upload(both.fileId))
+                assertEquals(wren.id, sender.friends.cards.last().first)
+                assertFalse(sender.friends.cards.last().second.file!!.onRequest)
+                assertEquals(4, sender.friends.cards.size)
+
+                // A Camp's card is never on request: the member streams while the host uploads.
+                assertEquals(SendAnswer.SENT, files.send(sender.song(Random(63).nextBytes(200_000), at = "Glass Rooms.mp3"), listOf(kit.id), campId = "Y2FtcC1vbmUtMTIzNDU2Nw"))
+                assertFalse(sender.friends.cards.last().second.file!!.onRequest)
+
+                // No answer: after a while it goes up as today, its card already there.
+                val later = sender.files(scope, askMs = 200)
+                assertEquals(SendAnswer.SENT, later.send(sender.song(Random(64).nextBytes(200_000), at = "Quiet Pier.mp3"), listOf(kit.id)))
+                val quiet = sender.friends.cards.last().second.file!!
+                assertTrue(quiet.onRequest)
+                assertEquals(FileStep.DONE, later.upload(quiet.fileId))
+                assertTrue(server.files.getValue(quiet.fileId).complete)
+                assertEquals(6, sender.friends.cards.size)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
     private suspend fun sent(server: FakeFiles, bytes: ByteArray, scope: CoroutineScope): Pair<String, Card> {
         val sender = Side("sender-${server.files.size}", server, listOf(wren))
         val files = sender.files(scope)
@@ -2406,7 +2469,7 @@ class SongFilesTest {
         val dir = File(root, "received")
         val friends = FakeFriends(friends)
 
-        fun files(scope: CoroutineScope, windowRecords: Int = 64, io: CoroutineDispatcher = Dispatchers.IO) = SongFiles(
+        fun files(scope: CoroutineScope, windowRecords: Int = 64, io: CoroutineDispatcher = Dispatchers.IO, askMs: Long = 60_000) = SongFiles(
             this.friends,
             server,
             server,
@@ -2422,6 +2485,7 @@ class SongFilesTest {
             waitMs = 2_000,
             windowRecords = windowRecords,
             io = io,
+            askMs = askMs,
         )
 
         /** A full disk for the book ([on]): its next copy cannot be written beside it. */
