@@ -620,7 +620,7 @@ class TimelineCheckTest {
      */
     private fun World.movedTo(id: Long, positionMs: Long): World {
         val start = Start(id, room.starts + 1)
-        val fates = if (room.held == null) truths else truths.mapValues { (_, it) -> if (it.epoch == host && it.outcome == Outcome.HELD) it.copy(outcome = Outcome.REPLACED) else it }
+        val fates = room.held?.let { fated(it.start, Outcome.REPLACED, null) } ?: truths
         val moved = if (room.song(id)!!.read) {
             room.copy(held = null, waiting = Spot(start, positionMs, now + Camp.COALESCE_MS + LEAD), out = false)
         } else {
@@ -661,12 +661,17 @@ class TimelineCheckTest {
         return copy(room = moved.copy(starts = to.start.n), truths = fated(spot.start, if (next.read) Outcome.APPLIED else Outcome.HELD, to.start))
     }
 
-    /** Every tap's fate once the move to [start] came to [outcome] (and on to [to], a retarget, 18.9): that move's, and its duplicates', which go on from its target (18.2), their solo players with them. */
+    /**
+     * Every tap's fate once the move to [start] came to [outcome] (and on to [to], a retarget, 18.9): that move's, its duplicates', which go on from its target
+     * (18.2), and a scrub's that rode it (18.23 item 1), their solo players with them.
+     */
     private fun World.fated(start: Start, outcome: Outcome, to: Start?): Map<Tapped, Truth> = truths.mapValues { (_, truth) ->
         when {
             truth.epoch != host || truth.target != start -> truth
             truth.move && (truth.outcome == Outcome.HELD || truth.outcome == Outcome.APPLIED) -> truth.copy(outcome = outcome, target = to ?: start, targetMs = if (to != null) 0 else truth.targetMs, soloId = to?.entryId ?: truth.soloId, soloMs = if (to != null) 0 else truth.soloMs)
             truth.outcome == Outcome.DUPLICATE -> truth.copy(target = to ?: start, targetMs = if (to != null) 0 else truth.targetMs, soloId = to?.entryId ?: truth.soloId, soloMs = if (to != null) 0 else truth.soloMs)
+            // A scrub of it rides it too, and takes its outcome once it ends with nowhere to go (18.23 item 1).
+            truth.outcome == Outcome.APPLIED -> if (to != null) truth.copy(target = to, targetMs = 0, soloId = to.entryId, soloMs = 0) else truth.copy(outcome = outcome)
             else -> truth
         }
     }

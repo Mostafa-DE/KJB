@@ -845,8 +845,9 @@ class TimelineTest {
         assertEquals(listOf(Outcome.HELD, Outcome.APPLIED), scrubbed.outcomes)
         assertEquals(Timeline.Answer(2, Outcome.HELD), scrubbed.wire(5_200).k[WREN])
         // Still waiting on its Next, the phone's next Next chains on the scrub's target: Cedar, as on a phone alone.
+        // Its move replaced by that Next, the scrub that rode it is REPLACED too (18.23 item 1).
         val next = scrubbed.tap(CampAction.NEXT, 5_300, WREN, c = Start(1, 1), o = 1, a = 2)
-        assertEquals(listOf(Outcome.REPLACED, Outcome.APPLIED, Outcome.APPLIED), next.outcomes)
+        assertEquals(listOf(Outcome.REPLACED, Outcome.REPLACED, Outcome.APPLIED), next.outcomes)
         assertEquals(Timeline.Answer(3, Outcome.APPLIED), next.wire(5_300).k[WREN])
         // Once the held song is read and starts, k gives the latest tap's own outcome.
         assertEquals(Timeline.Answer(2, Outcome.APPLIED), scrubbed.does(Command.Hashed(2, "h-2"), 6_000).wire(6_000).k[WREN])
@@ -918,6 +919,24 @@ class TimelineTest {
         assertEquals(Start(5, 5) to 1_000L, scrub.taps.last().let { it.base to it.baseMs })
         val back = scrub.tap(CampAction.PREVIOUS, 100_100, WREN, c = null, o = 0, a = 2)
         assertEquals(Place(4, 6, 0, 100_550), back.pending)
+    }
+
+    @Test
+    fun `a scrub applied on its phone's held move rides that move, on through a retarget or a remove and dropped with a replace (18_23 item 1, council r7 Opus F1)`() {
+        // Wren's Next onto cold Birch is held and Wren scrubs Birch to 8 s; Birch fails, or Rook removes it, and the move goes on to Cedar: Wren's Next chained on
+        // the scrub goes on from Cedar to Driftwood, as one chained on the Next would.
+        val scrubbed = camp(cold = setOf(2)).tap(CampAction.NEXT, 1_000, WREN, c = Start(1, 1), o = 0).tap(CampAction.SEEK, 1_100, WREN, c = Start(2, 0), positionMs = 8_000, o = 0, a = 1)
+        assertEquals(listOf(Outcome.HELD, Outcome.APPLIED), scrubbed.outcomes)
+        for (moved in listOf(scrubbed.does(Command.Unreadable(2), 2_000), scrubbed.remove(2, 2_000))) {
+            assertEquals(Start(3, 3) to 0L, moved.taps.single { it.by == Tapped(WREN, 2) }.let { it.target to it.targetMs })
+            val next = moved.tap(CampAction.NEXT, 2_100, WREN, c = Start(2, 0), positionMs = 8_000, o = 0, a = 2)
+            assertEquals(Outcome.APPLIED, next.taps.last().outcome)
+            assertEquals(4L, next.pending?.entryId)
+        }
+        // Kit's pick of Driftwood replaces the hold: the scrub is dropped with it, and Wren's Next chained on it is CHAIN (18.2).
+        val replaced = scrubbed.does(Command.Pick(Tapped(KIT, 1), null, 4, 0), 2_000)
+        assertEquals(Outcome.REPLACED, replaced.taps.single { it.by == Tapped(WREN, 2) }.outcome)
+        assertEquals(Outcome.CHAIN, replaced.tap(CampAction.NEXT, 2_100, WREN, c = Start(2, 0), positionMs = 8_000, o = 0, a = 2).taps.last().outcome)
     }
 
     @Test
