@@ -5,6 +5,7 @@ import app.lyrify.data.LedgerJson
 import app.lyrify.data.LedgerRepository
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
+import app.lyrify.data.StartedOver
 import app.lyrify.data.ledgerStore
 import app.lyrify.downloads.DownloadsMemory
 import app.lyrify.downloads.DownloadsStore
@@ -124,12 +125,12 @@ class BackupSeamsTest {
     fun `playlists started over from a corrupt file give a backup none, until a playlist is stored`() = runBlocking {
         val file = File(folder.root, "playlists.json").apply { writeText("{ not playlists") }
         val files = folder.newFolder("files")
-        val store = PlaylistsRepository(playlistsStore(file, files, scope, clock = { 1 }) {}, clock = { 1 }, newId = { "x" }, log = {}, startedOver = File(files, PlaylistsSerializer.STARTED_OVER))
+        val store = PlaylistsRepository(playlistsStore(file, files, scope, clock = { 1 }) {}, clock = { 1 }, newId = { "x" }, log = {}, startedOver = StartedOver(files, PlaylistsSerializer.NOTE))
 
         assertNull(store.stored())
         // Another process: the file holds the empty playlists the store started over with (one DataStore per file here).
         val next = file.copyTo(File(folder.root, "next.json"))
-        val again = PlaylistsRepository(playlistsStore(next, files, scope, clock = { 2 }) {}, clock = { 2 }, newId = { "y" }, log = {}, startedOver = File(files, PlaylistsSerializer.STARTED_OVER))
+        val again = PlaylistsRepository(playlistsStore(next, files, scope, clock = { 2 }) {}, clock = { 2 }, newId = { "y" }, log = {}, startedOver = StartedOver(files, PlaylistsSerializer.NOTE))
         assertNull(again.stored())
         assertTrue(again.put(Playlist("a", "Kitchen", listOf(bell), 1)))
         assertEquals(listOf("Kitchen"), again.stored()?.playlists?.map { it.name })

@@ -12,7 +12,10 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 
 /** What happened to a track's lyrics. */
 @Serializable
@@ -324,13 +327,14 @@ object Retry {
 /**
  * Runs [write] until it works, at most [Retry.LEDGER_RETRIES] more times after an
  * IOException, waiting a little longer each time. False when every try failed; [onFailure]
- * hears each failure.
+ * hears each failure. Once it works, the store's [startedOver] note is taken away.
  */
-suspend fun writeWithRetries(onFailure: (IOException) -> Unit, write: suspend () -> Unit): Boolean {
+suspend fun writeWithRetries(onFailure: (IOException) -> Unit, startedOver: StartedOver? = null, write: suspend () -> Unit): Boolean {
     var retry = 0
     while (true) {
         try {
             write()
+            startedOver?.clear()
             return true
         } catch (e: IOException) {
             onFailure(e)
@@ -338,6 +342,27 @@ suspend fun writeWithRetries(onFailure: (IOException) -> Unit, write: suspend ()
             delay(Retry.LEDGER_FIRST_DELAY_MS shl retry)
             retry++
         }
+    }
+}
+
+/**
+ * The note a store's serializer leaves in [dir] ([mark]) with its copy of a file that is not that store at all, before
+ * DataStore starts the store over empty. While it is there ([pending]) the store holds none of the user's data, so an
+ * automatic backup leaves the store out (backup/AutoBackup.kt) and rotation keeps the backups that still have it. The
+ * store's next write takes it away ([writeWithRetries]).
+ */
+class StartedOver(dir: File, store: String) {
+    private val note = File(dir, "$store-started-over")
+
+    val pending: Boolean get() = note.isFile
+
+    /** Throws an IOException when it cannot be made: the read then fails as one, and the file stays as it is. */
+    fun mark() {
+        Files.write(note.toPath(), ByteArray(0), StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.SYNC)
+    }
+
+    fun clear() {
+        note.delete()
     }
 }
 

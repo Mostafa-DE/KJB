@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.Serializer
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import app.lyrify.data.StartedOver
 import app.lyrify.data.writeWithRetries
 import app.lyrify.stats.PlaysQuery
 import app.lyrify.stats.SongPlays
@@ -289,7 +290,7 @@ interface PlaylistStore : FavouritesPort {
 
 /**
  * Reads and writes [PlaylistsState]. A file that is not playlists at all is first copied to [backupDir] as
- * `playlists-corrupt-<epochMillis>.json` (the [MAX_BACKUPS] newest copies are kept) beside a [STARTED_OVER] note, and
+ * `playlists-corrupt-<epochMillis>.json` (the [MAX_BACKUPS] newest copies are kept) with a [StartedOver] note, and
  * only then reported as corrupt, so the store starts over without losing the user's playlists. When they cannot be made, the read fails with a
  * plain IOException instead and the file stays as it is. DataStore reads a corrupt file twice before it starts over: the
  * second read finds the copy of the first. The log gets counts, sizes and names of copies only.
@@ -313,7 +314,7 @@ internal class PlaylistsSerializer(private val backupDir: File, private val cloc
 
     /** The name of a copy of [bytes] in [backupDir]: one already there, or a new one. Throws an IOException when it cannot make one. */
     private fun keep(bytes: ByteArray): String {
-        Files.write(File(backupDir, STARTED_OVER).toPath(), ByteArray(0), StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.SYNC)
+        StartedOver(backupDir, NOTE).mark()
         backups().firstOrNull { (_, copy) -> copy.length() == bytes.size.toLong() && copy.readBytes().contentEquals(bytes) }?.let { return it.second.name }
         val copy = File(backupDir, "$BACKUP_PREFIX${clock()}$BACKUP_SUFFIX")
         // On storage before the store starts over.
@@ -340,8 +341,8 @@ internal class PlaylistsSerializer(private val backupDir: File, private val cloc
     companion object {
         const val MAX_BACKUPS: Int = 3
 
-        /** Made in the backup folder with a copy, there until the store writes its own state ([PlaylistsRepository.stored]). */
-        const val STARTED_OVER: String = "playlists-started-over"
+        /** Its [StartedOver] note's name. */
+        const val NOTE: String = "playlists"
         private const val BACKUP_PREFIX: String = "playlists-corrupt-"
         private const val BACKUP_SUFFIX: String = ".json"
     }
@@ -360,13 +361,13 @@ internal fun playlistsStore(file: File, backupDir: File, scope: CoroutineScope, 
  * [PlaylistStore] and [FavouritesPort] on a DataStore: app-private `files/datastore/playlists.json`, never backed up by
  * the phone (allowBackup is off; KJB's own backup holds it from 3.0). A failed write is retried a few times, then
  * reported. Built once per process by [LibraryGraph]. [startedOver]: the note [PlaylistsSerializer] leaves when it starts
- * over ([PlaylistsSerializer.STARTED_OVER]), for [stored]; the next write takes it away.
+ * over, for [stored]; the next write takes it away.
  */
 class PlaylistsRepository internal constructor(
     private val store: DataStore<PlaylistsState>,
     private val clock: () -> Long,
     private val newId: () -> String,
-    private val startedOver: File? = null,
+    private val startedOver: StartedOver? = null,
     private val log: (String) -> Unit,
 ) : PlaylistStore {
     override val state: Flow<PlaylistsState> = store.data.catch { e ->
@@ -410,15 +411,14 @@ class PlaylistsRepository internal constructor(
     override suspend fun update(change: (PlaylistsState) -> PlaylistsState): Boolean = write(change)
 
     override suspend fun stored(): PlaylistsState? = try {
-        store.data.first().takeUnless { startedOver?.isFile == true }
+        store.data.first().takeUnless { startedOver?.pending == true }
     } catch (e: IOException) {
         log("playlists unreadable: ${e.javaClass.simpleName}")
         null
     }
 
     private suspend fun write(change: (PlaylistsState) -> PlaylistsState): Boolean =
-        writeWithRetries(onFailure = { log("playlists not written: ${it.javaClass.simpleName}") }) { store.updateData(change) }
-            .also { written -> if (written) startedOver?.delete() }
+        writeWithRetries(onFailure = { log("playlists not written: ${it.javaClass.simpleName}") }, startedOver) { store.updateData(change) }
 }
 
 /** The Songs tab's "This month" run of its Recently added order: the last 30 days, today one of them. */

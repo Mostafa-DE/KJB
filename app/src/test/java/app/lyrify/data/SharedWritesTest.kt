@@ -431,6 +431,8 @@ class SharedWritesTest {
             "books/BookStore.kt",
             // The crash reports in the app's files.
             "crash/CrashLog.kt",
+            // A store's started-over note (StartedOver) in the app's files.
+            "data/Ledger.kt",
             "data/LedgerRepository.kt",
             // Downloads: downloads.json, written aside and moved over.
             "downloads/Downloads.kt",
