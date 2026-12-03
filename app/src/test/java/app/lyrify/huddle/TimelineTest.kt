@@ -39,7 +39,7 @@ class TimelineTest {
     /** [phone]'s next tap: one past its last logged counter, which the log keeps however much it dropped. */
     private fun Timeline.by(phone: String = ROOK) = Tapped(phone, (taps.filter { it.by.phone == phone }.maxOfOrNull { it.by.t } ?: 0) + 1)
 
-    private fun Timeline.pick(id: Long, serverNow: Long) = does(Command.Pick(by(), null, id), serverNow)
+    private fun Timeline.pick(id: Long, serverNow: Long, positionMs: Long = 0) = does(Command.Pick(by(), null, id, positionMs), serverNow)
 
     private fun Timeline.remove(id: Long, serverNow: Long) = does(Command.Remove(by(), null, id), serverNow)
 
@@ -227,9 +227,11 @@ class TimelineTest {
     // Previous
 
     @Test
-    fun `previous past 3 s restarts the song, a new start, inside 3 s goes back a song, or restarts the first`() {
+    fun `previous past 3 s restarts the song, a new start, at 3 s or inside goes back a song, or restarts the first`() {
         assertEquals(Place(1, 2, 0, 5_450), camp().tap(CampAction.PREVIOUS, 5_000).pending)
         assertEquals(Place(1, 3, 0, 20_450), camp().tap(CampAction.PREVIOUS, 20_000).pending)
+        assertEquals(Place(1, 3, 0, 22_450), camp().tap(CampAction.PREVIOUS, 22_000).pending)
+        assertEquals(Place(2, 3, 0, 22_451), camp().tap(CampAction.PREVIOUS, 22_001).pending)
         assertEquals(Place(1, 2, 0, 1_450), camp().tap(CampAction.PREVIOUS, 1_000).pending)
     }
 
@@ -260,6 +262,7 @@ class TimelineTest {
     fun `a pick stamps its song from its place, a new stamp over a waiting start, and plays again from run out`() {
         assertEquals(Place(4, 2, 0, 5_450), camp().pick(4, 5_000).pending)
         assertEquals(Place(4, 3, 0, 5_550), camp().tap(CampAction.NEXT, 5_000).pick(4, 5_100).pending)
+        assertEquals(Place(4, 2, 7_000, 5_450), camp().pick(4, 5_000, positionMs = 7_000).pending)
         val again = ranOut.pick(3, 10 * SONG_MS)
         assertEquals(Mode.PLAYING, again.mode)
         assertEquals(Place(3, 6, 0, 10 * SONG_MS + 450), again.pending)
@@ -453,15 +456,15 @@ class TimelineTest {
 
     @Test
     fun `shuffle mixes the songs to come only, Play next ones first, and unshuffle restores the order, Play next songs added since right after the cursor`() {
-        val shuffled = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f")), next = true), 4_000).does(Command.Shuffle(7), 5_000)
-        assertEquals(listOf(1L, 6L), shuffled.ids.take(2))
-        assertEquals(setOf(2L, 3L, 4L, 5L), shuffled.ids.drop(2).toSet())
+        // Seed 7 happens to leave Birch, Cedar, Driftwood and Ember in place, so seed 8 shows the songs to come really move.
+        val shuffled = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f")), next = true), 4_000).does(Command.Shuffle(8), 5_000)
+        assertEquals(listOf(1L, 6L, 3L, 5L, 2L, 4L), shuffled.ids)
         assertEquals(shuffled.current, camp().does(Command.Add(listOf(Entry(0, FERN, "h-f")), next = true), 4_000).rebased(5_000).current)
         val added = shuffled.does(Command.Add(listOf(Entry(0, GORSE, "h-g")), next = true), 5_100)
         val restored = added.does(Command.Unshuffle, 5_200)
         assertEquals(listOf(1L, 7L, 6L, 2L, 3L, 4L, 5L), restored.ids)
         assertNull(restored.unshuffled)
-        assertEquals(ranOut.entries, ranOut.does(Command.Shuffle(7), 10 * SONG_MS).entries)
+        assertEquals(ranOut.entries, ranOut.does(Command.Shuffle(8), 10 * SONG_MS).entries)
     }
 
     // Lengths (section 7, 14.8)
