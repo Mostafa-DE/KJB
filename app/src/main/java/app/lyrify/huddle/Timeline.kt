@@ -294,11 +294,11 @@ data class Timeline(
                 val cut = without(entry.id).copy(starts = start.n)
                 (if (next.hash == null) cut.copy(held = start) else cut.began(start, stamp)).logged(next.outcome, target = start.start, move = true)
             }
-            // Ask to skip is no tap; the host's Skip is its own Next from the start playing when asked, while that one plays (18.11).
+            // Ask to skip is no tap; the host's Skip is its own Next from the start asked about, from its beginning, while the
+            // room still sends that start, stamped or sounding (18.11, 18.16 item 3).
             is Command.Skip -> {
-                val playing = current
-                if (playing == null || command.asked != playing.start) return logged(Outcome.STALE, command.asked, 0)
-                tapped(Command.Tap(command.by, null, CampAction.NEXT, seq, command.asked, msOf(playing, serverNow)), serverNow, stamp)
+                if (command.asked != (pending ?: current)?.start) return logged(Outcome.STALE, command.asked, 0)
+                tapped(Command.Tap(command.by, null, CampAction.NEXT, seq, command.asked, 0), serverNow, stamp)
             }
             is Command.Tap -> {
                 // The host's gate at the fold (18.11): a tap it does not let in changes nothing, and no pause or play is for everyone (18.14).

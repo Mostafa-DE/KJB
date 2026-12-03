@@ -790,18 +790,27 @@ class TimelineTest {
     }
 
     @Test
-    fun `the host's Skip answer is its Next from the asked start, a duplicate of a move already made on it, and STALE once another song plays (18_11)`() {
-        val skip = Command.Skip(Tapped(ROOK, 1), null, Start(1, 1))
-        val alone = camp().does(skip, 5_000)
+    fun `the host's Skip answer is its Next from the start the room sends, from its beginning, and STALE once the room names a later start, never judged on the host's current (18_11, 18_16 item 3)`() {
+        fun Timeline.skip(asked: Start, serverNow: Long) = does(Command.Skip(by(), null, asked), serverNow)
+        val alone = camp().skip(Start(1, 1), 5_000)
         assertEquals(listOf(Outcome.APPLIED), alone.outcomes)
         assertEquals(Place(2, 2, 0, 5_450), alone.pending)
-        val waiting = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).does(skip, 5_100)
-        assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE), waiting.outcomes)
+        // Another phone's move from the asked start is already stamped: the room names a later start.
+        val waiting = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).skip(Start(1, 1), 5_100)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.STALE), waiting.outcomes)
         assertEquals(Place(2, 2, 0, 5_450), waiting.pending)
-        val late = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).does(skip, 6_000)
+        val late = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).skip(Start(1, 1), 6_000)
         assertEquals(listOf(Outcome.APPLIED, Outcome.STALE), late.outcomes)
         assertEquals(Place(2, 2, 0, 5_450), late.current)
         assertNull(late.pending)
+        // Asked about the start the room sends before it begins (picked, stamped): it applies, though the host still sounds Alder.
+        val stamped = camp().pick(2, 5_000).skip(Start(2, 2), 5_100)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), stamped.outcomes)
+        assertEquals(Place(3, 3, 0, 5_550), stamped.pending)
+        // Asked about Alder while the room waits at its end for Birch to be read: Birch is the song skipped to, never passed over (council F6).
+        val wait = camp(cold = setOf(2)).skip(Start(1, 1), 22_000)
+        assertEquals(listOf(Outcome.HELD), wait.outcomes)
+        assertEquals(Start(2, 2), wait.held?.start)
     }
 
     @Test
