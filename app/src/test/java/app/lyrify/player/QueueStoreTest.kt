@@ -362,10 +362,17 @@ class QueueStoreTest {
         var book = QueueBook()
         var place: PlaybackPlace? = null
 
+        /** False: every write of the queues fails, as on a full disk. */
+        var writes = true
+        var written = 0
+
         override suspend fun load(): Pair<QueueBook, Repeat> = withPlace(book, place) to (place?.repeat ?: Repeat.OFF)
 
-        override suspend fun saveBook(book: QueueBook) {
+        override suspend fun saveBook(book: QueueBook): Boolean {
+            if (!writes) return false
+            written++
             this.book = book
+            return true
         }
 
         override suspend fun savePlace(place: PlaybackPlace) {
@@ -377,6 +384,21 @@ class QueueStoreTest {
     private fun PlayerCore.started(uid: Long, now: Long) {
         change { it.at(uid, now) }
         savePlace(uid, 0)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a restore's queues are written at once, and say when every write fails, so their note stays`() = runTest {
+        val files = Files().apply { writes = false }
+        val core = PlayerCore(files, backgroundScope, wall = { currentTime })
+        runCurrent()
+
+        assertFalse(core.writeNow())
+        assertEquals(0, files.written)
+        files.writes = true
+        assertTrue(core.writeNow())
+        assertEquals(1, files.written)
+        assertEquals(core.book.value, files.book)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -539,7 +561,7 @@ class QueueStoreTest {
             val files = object : QueueStorage {
                 override suspend fun load(): Pair<QueueBook, Repeat> = read.await().let { stored to Repeat.OFF }
 
-                override suspend fun saveBook(book: QueueBook) = Unit
+                override suspend fun saveBook(book: QueueBook): Boolean = true
 
                 override suspend fun savePlace(place: PlaybackPlace) = Unit
             }
@@ -567,8 +589,9 @@ class QueueStoreTest {
         val files = object : QueueStorage {
             override suspend fun load(): Pair<QueueBook, Repeat> = throw IllegalStateException("a book this version can't read")
 
-            override suspend fun saveBook(book: QueueBook) {
+            override suspend fun saveBook(book: QueueBook): Boolean {
                 saved++
+                return true
             }
 
             override suspend fun savePlace(place: PlaybackPlace) = Unit

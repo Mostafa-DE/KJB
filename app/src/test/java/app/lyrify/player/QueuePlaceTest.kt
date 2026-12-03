@@ -46,8 +46,9 @@ class QueuePlaceTest {
 
         override suspend fun load(): Pair<QueueBook, Repeat> = withPlace(book, place) to (place?.repeat ?: Repeat.OFF)
 
-        override suspend fun saveBook(book: QueueBook) {
+        override suspend fun saveBook(book: QueueBook): Boolean {
             this.book = book
+            return true
         }
 
         override suspend fun savePlace(place: PlaybackPlace) {

@@ -139,7 +139,7 @@ class PlayerDeviceTest {
     private class MemoryStorage : QueueStorage {
         override suspend fun load(): Pair<QueueBook, Repeat> = QueueBook() to Repeat.OFF
 
-        override suspend fun saveBook(book: QueueBook) = Unit
+        override suspend fun saveBook(book: QueueBook): Boolean = true
 
         override suspend fun savePlace(place: PlaybackPlace) = Unit
     }

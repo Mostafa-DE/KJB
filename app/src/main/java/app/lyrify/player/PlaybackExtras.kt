@@ -414,6 +414,12 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
         }
     }
 
+    /**
+     * The state written now, not after the change as usual: a restore waits for it, and only once it is in the file does
+     * the store's started-over note go (backup/). False when it was not written.
+     */
+    suspend fun writeNow(): Boolean = storage.save(_state.value)
+
     /** [change] applied now, for a result the caller shows; null and nothing changed before the state is read, or when [change] says null. */
     fun <T> edit(change: (SongState) -> Pair<SongState, T>?): T? {
         if (!_ready.value) return null

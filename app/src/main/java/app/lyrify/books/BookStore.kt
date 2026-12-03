@@ -382,7 +382,8 @@ object BooksJson {
 interface BookStorage {
     suspend fun load(): BookState
 
-    suspend fun save(state: BookState)
+    /** False when it was not written. */
+    suspend fun save(state: BookState): Boolean
 }
 
 /**
@@ -397,9 +398,8 @@ class BookFiles internal constructor(
 ) : BookStorage {
     override suspend fun load(): BookState = withContext(io) { store.data.first() }
 
-    override suspend fun save(state: BookState) {
+    override suspend fun save(state: BookState): Boolean =
         writeWithRetries(onFailure = { log("books not written: ${it.javaClass.simpleName}") }) { store.updateData { state } }
-    }
 }
 
 internal class BookStateSerializer(private val backupDir: File, private val clock: () -> Long, private val log: (String) -> Unit) : Serializer<BookState> {
@@ -492,6 +492,12 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
             _ready.value = true
         }
     }
+
+    /**
+     * The state written now, not after the change as usual: a restore waits for it, and only once it is in the file does
+     * the store's started-over note go (backup/). False when it was not written.
+     */
+    suspend fun writeNow(): Boolean = storage.save(_state.value)
 
     /** [change] applied to the state; before it is read, once it is. */
     fun change(change: (BookState) -> BookState) {

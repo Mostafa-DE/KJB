@@ -191,11 +191,14 @@ class AppBackupStores(context: Context) : BackupStores {
         if (core.stored && !startedOver(QueuesSerializer.NOTE)) core.edit { it to it } ?: core.book.value else null
     }
 
-    /** False while `queues.json` could not be read: the change would live in memory only, and be lost. */
+    /**
+     * False while `queues.json` could not be read (the change would live in memory only, and be lost), or when it was not
+     * written: the restore waits for the file, so the queues' note goes only once they are in it.
+     */
     override suspend fun updateQueues(change: (QueueBook) -> QueueBook): Boolean = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
         core.ready.first { it }
-        core.stored && core.edit { change(it) to Unit } != null
+        core.stored && core.edit { change(it) to Unit } != null && core.writeNow()
     }
 
     /** None while `plays.db` started over (its [StartedOver] note), as [ledger]; the interactions are kept with them. */
@@ -215,7 +218,8 @@ class AppBackupStores(context: Context) : BackupStores {
     /**
      * [change] worked out off the main thread (a restore's merge of up to a thousand bookmarks copies the song state's
      * maps over and over), then put in on it unless the state changed meanwhile, when it is worked out again; after
-     * [MERGE_TRIES] such changes, on the main thread. False while `song-state.json` could not be read: nothing is stored.
+     * [MERGE_TRIES] such changes, on the main thread. False while `song-state.json` could not be read (nothing is stored),
+     * or when it was not written: the restore waits for the file, as [updateQueues].
      */
     override suspend fun updateSongState(change: (SongState) -> SongState): Boolean {
         val extras = withContext(Dispatchers.Main) { PlayerExtras.of(app).also { extras -> extras.ready.first { it } } }
@@ -223,9 +227,9 @@ class AppBackupStores(context: Context) : BackupStores {
         for (attempt in 1..MERGE_TRIES) {
             val before = extras.state.value
             val after = withContext(Dispatchers.Default) { change(before) }
-            if (withContext(Dispatchers.Main) { extras.edit { now -> (after to Unit).takeIf { now === before } } } != null) return true
+            if (withContext(Dispatchers.Main) { extras.edit { now -> (after to Unit).takeIf { now === before } } } != null) return extras.writeNow()
         }
-        return withContext(Dispatchers.Main) { extras.edit { change(it) to Unit } != null }
+        return withContext(Dispatchers.Main) { extras.edit { change(it) to Unit } != null } && extras.writeNow()
     }
 
     /** None while `eq-profiles.json` cannot be read or started over, as [ledger]: never every output Flat in its place. */
@@ -315,12 +319,12 @@ class AppBackupStores(context: Context) : BackupStores {
         store.state.value.takeIf { store.readable && !startedOver(BookStateSerializer.NOTE) }
     }
 
-    /** False when `books.json` could not be read: nothing is written over it. */
+    /** False when `books.json` could not be read (nothing is written over it), or when it was not written, as [updateQueues]. */
     override suspend fun updateBooks(change: (BookState) -> BookState): Boolean = withContext(Dispatchers.Main) {
         val store = BooksGraph.store(app)
         store.ready.first { it }
         if (store.readable) store.change(change)
-        store.readable
+        store.readable && store.writeNow()
     }
 
     /** None while `book-plays.db` started over, as [plays]. */

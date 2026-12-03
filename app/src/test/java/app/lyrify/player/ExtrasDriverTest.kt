@@ -33,11 +33,16 @@ class ExtrasDriverTest {
     private class MemoryStorage(var stored: SongState = SongState()) : SongStateStorage {
         var saves = 0
 
+        /** False: every write fails, as on a full disk. */
+        var writes = true
+
         override suspend fun load(): SongState = stored
 
-        override suspend fun save(state: SongState) {
+        override suspend fun save(state: SongState): Boolean {
+            if (!writes) return false
             stored = state
             saves++
+            return true
         }
     }
 
@@ -64,6 +69,20 @@ class ExtrasDriverTest {
     }
 
     // The shared extras
+
+    @Test
+    fun `a restore's song state is written at once, and says when every write fails, so its note stays`() = runTest {
+        val storage = MemoryStorage().apply { writes = false }
+        val extras = PlayerExtras(storage, backgroundScope)
+        runCurrent()
+        extras.edit { it.copy(places = mapOf(long.song.path to 60_000L)) to Unit }
+
+        assertFalse(extras.writeNow())
+        assertEquals(SongState(), storage.stored)
+        storage.writes = true
+        assertTrue(extras.writeNow())
+        assertEquals(extras.state.value, storage.stored)
+    }
 
     @Test
     fun `the extras are read once, then every change is stored, and a change asked for early waits for the read`() = runTest {

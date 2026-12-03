@@ -495,7 +495,7 @@ class BookStartTest {
     private class Stored(private val book: QueueBook) : QueueStorage {
         override suspend fun load(): Pair<QueueBook, Repeat> = book to Repeat.OFF
 
-        override suspend fun saveBook(book: QueueBook) = Unit
+        override suspend fun saveBook(book: QueueBook): Boolean = true
 
         override suspend fun savePlace(place: PlaybackPlace) = Unit
     }
@@ -504,7 +504,7 @@ class BookStartTest {
     private fun TestScope.storedBooks(): BookStore = BookStore(object : BookStorage {
         override suspend fun load(): BookState = state
 
-        override suspend fun save(state: BookState) = Unit
+        override suspend fun save(state: BookState): Boolean = true
     }, backgroundScope)
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -551,7 +551,7 @@ class BookStartTest {
         val core = PlayerCore(object : QueueStorage {
             override suspend fun load(): Pair<QueueBook, Repeat> = read.await().let { stored to Repeat.OFF }
 
-            override suspend fun saveBook(book: QueueBook) = Unit
+            override suspend fun saveBook(book: QueueBook): Boolean = true
 
             override suspend fun savePlace(place: PlaybackPlace) = Unit
         }, backgroundScope, wall = { 300 })

@@ -41,7 +41,8 @@ interface QueueStorage {
     /** The queues as stored, with the place of the one playing applied, and Repeat. */
     suspend fun load(): Pair<QueueBook, Repeat>
 
-    suspend fun saveBook(book: QueueBook)
+    /** False when it was not written. */
+    suspend fun saveBook(book: QueueBook): Boolean
 
     suspend fun savePlace(place: PlaybackPlace)
 }
@@ -60,9 +61,8 @@ class QueueFiles internal constructor(
         withPlace(book, place) to (place?.repeat ?: Repeat.OFF)
     }
 
-    override suspend fun saveBook(book: QueueBook) {
+    override suspend fun saveBook(book: QueueBook): Boolean =
         writeWithRetries(onFailure = { log("queues not written: ${it.javaClass.simpleName}") }) { store.updateData { book } }
-    }
 
     override suspend fun savePlace(place: PlaybackPlace) {
         withContext(io) { places.save(place) }
@@ -147,6 +147,12 @@ class PlayerCore(
             withTimeoutOrNull(PLACES_EVERY_MS) { combine(_book, flushes) { now, flushed -> flushed != asked || !placesOnly(book, now) }.first { it } }
         }
     }
+
+    /**
+     * The queues written now, not after the change as [keep] does: a restore waits for it, and only once they are in the
+     * file does their started-over note go (backup/). False when they were not written.
+     */
+    suspend fun writeNow(): Boolean = storage.saveBook(_book.value)
 
     /** A change still waiting to be written ([keep]) is written now: the player pausing, the app going to the background, the service ending. */
     fun flush() {

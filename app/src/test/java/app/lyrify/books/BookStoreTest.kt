@@ -33,15 +33,34 @@ class BookStoreTest {
     private class MemoryBooks(var stored: BookState = BookState(), val fails: Boolean = false) : BookStorage {
         val saved = mutableListOf<BookState>()
 
+        /** False: every write fails, as on a full disk. */
+        var writes = true
+
         override suspend fun load(): BookState = if (fails) error("damaged") else stored
 
-        override suspend fun save(state: BookState) {
+        override suspend fun save(state: BookState): Boolean {
+            if (!writes) return false
             saved += state
             stored = state
+            return true
         }
     }
 
     private fun TestScope.store(storage: BookStorage): BookStore = BookStore(storage, TestScope(StandardTestDispatcher(testScheduler)))
+
+    @Test
+    fun `a restore's change is written at once, and says when every write fails, so the books' note stays`() = runTest {
+        val storage = MemoryBooks().apply { writes = false }
+        val store = store(storage)
+        runCurrent()
+        store.change { it.markFolder("Music/Rips", emptyList(), on = true) }
+
+        assertFalse(store.writeNow())
+        assertEquals(BookState(), storage.stored)
+        storage.writes = true
+        assertTrue(store.writeNow())
+        assertEquals(store.state.value, storage.stored)
+    }
 
     @Test
     fun `a change asked for before the read waits for it, and is stored`() = runTest {
