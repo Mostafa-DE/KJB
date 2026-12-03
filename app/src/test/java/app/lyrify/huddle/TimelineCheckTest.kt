@@ -107,7 +107,10 @@ class TimelineCheckTest {
     )
 
     /** A song of the oracle's room: [id], [ms] long, [read] once hashed, [next] while it is a Play next song, [gone] while removed but still sounding. */
-    private data class Song(val id: Long, val ms: Long, val read: Boolean, val next: Boolean = false, val gone: Boolean = false)
+    private data class Song(val id: Long, val ms: Long, val read: Boolean, val next: Boolean = false, val gone: Boolean = false) {
+        /** [x] on this song's bar, which ends 1 ms before the song does; a song of unknown length has no end (section 3, as the core's `Entry.bar`). */
+        fun bar(x: Long): Long = if (ms > 0) x.coerceIn(0, ms - 1) else x.coerceAtLeast(0)
+    }
 
     /** A place in the oracle's room: [start] at [positionMs] from the server's time [atMs] on, walked to from [from] (null for a stamped one). */
     private data class Spot(val start: Start, val positionMs: Long, val atMs: Long, val from: Start? = null)
@@ -129,7 +132,7 @@ class TimelineCheckTest {
         fun live(id: Long?): Song? = song(id)?.takeUnless { it.gone }
 
         /** Where a phone hears the room at [t]: the start sent, never past its song's end (a boundary wait), a removed song no move runs behind at its end (14.3, 15.3). */
-        fun heard(t: Long): Face? = sent?.let { spot -> song(spot.start.entryId)!!.let { song -> Face(spot.start, if (song.gone && held == null) song.ms else ms(spot, t).coerceAtMost(song.ms)) } }
+        fun heard(t: Long): Face? = sent?.let { spot -> song(spot.start.entryId)!!.let { song -> Face(spot.start, if (song.gone && held == null) song.ms else if (song.ms > 0) ms(spot, t).coerceAtMost(song.ms) else ms(spot, t)) } }
 
         /** The move waiting on song [id]: held, or a start stamped to it, never a seek of the song sounding. */
         fun waitingOn(id: Long): Spot? = held?.takeIf { it.start.entryId == id } ?: waiting?.takeIf { it.start.entryId == id && it.start != on?.start }
@@ -173,7 +176,7 @@ class TimelineCheckTest {
             val song = song(on?.start?.entryId)
             if (on == null || song == null || waiting != null || out) return at(t)
             val next = after(song.id)
-            if (if (song.gone) held == null else song.ms <= ms(on, t)) {
+            if (if (song.gone) held == null else song.ms in 1..ms(on, t)) {
                 if (next?.read == true) return copy(waiting = Spot(Start(next.id, starts + 1), 0, stamp, from = on.start), starts = starts + 1).settled(before, t, stamp)
                 if (next == null && song.gone) return copy(on = on.copy(positionMs = song.ms, atMs = t), out = true)
             }
@@ -363,7 +366,7 @@ class TimelineCheckTest {
         val guess = when (kind) {
             Kind.SEEK -> face?.copy(positionMs = x)
             Kind.NEXT, Kind.PREVIOUS -> room.live(face?.start?.entryId)?.let { solo(room.songs, kind == Kind.NEXT, it, face!!.positionMs) }?.let { Face(Start(it.id, 0), 0) } ?: face
-            Kind.PICK -> room.live(x)?.let { Face(Start(it.id, 0), PICK_MS.coerceIn(0, it.ms - 1)) } ?: face
+            Kind.PICK -> room.live(x)?.let { Face(Start(it.id, 0), it.bar(PICK_MS)) } ?: face
             Kind.REMOVE -> if (x == face?.start?.entryId) room.after(x)?.let { Face(Start(it.id, 0), 0) } else face
             else -> face
         }
@@ -433,6 +436,10 @@ class TimelineCheckTest {
         if (record.base != expected.base || record.baseMs != expected.baseMs) {
             broken(promiseOf(expected.outcome), "${say(by)} was based on ${title(record.base?.entryId)}#${record.base?.n} at ${record.baseMs} ms, the trace says ${title(expected.base?.entryId)}#${expected.base?.n} at ${expected.baseMs} ms")
         }
+        // A move goes where a phone alone goes (P2).
+        if (expected.move && (expected.outcome == Outcome.HELD || expected.outcome == Outcome.APPLIED) && record.target != expected.target) {
+            broken("P2", "${say(by)} moved the room to ${title(record.target?.entryId)}#${record.target?.n}, the oracle's room to ${title(expected.target?.entryId)}#${expected.target?.n}")
+        }
         // Every field a tap chained on it reads: its target and place, whether it is a move, and where a STALE or ALREADY_THERE move was heading (18.22 item 4);
         // a scrub heads nowhere, as a tap chained on one never goes on from where the room walked (17.3, 18.18 item 5).
         if (record.target != expected.target || record.targetMs != expected.targetMs || record.move != expected.move) {
@@ -444,9 +451,6 @@ class TimelineCheckTest {
         val moved = expected.outcome == Outcome.HELD || expected.outcome == Outcome.APPLIED
         // A no-op or a drop changes nothing in the room (P7, 18.11, 18.14).
         if (!moved && !timeline.sameAs(tl, now)) broken(promiseOf(expected.outcome), "${say(by)} was ${record.outcome} yet moved the room")
-        if (moved && expected.move && record.target != expected.target) {
-            broken("P2", "${say(by)} moved the room to ${title(record.target?.entryId)}#${record.target?.n}, the oracle's room to ${title(expected.target?.entryId)}#${expected.target?.n}")
-        }
         val named = tl.rebased(now).let { it.named?.entryId to it.namedMs(now) }
         if (moved && truth.kind == Kind.SEEK && named.second != expected.targetMs) broken("P3", "${say(by)} did not land at ${expected.targetMs} ms")
         // A scrub moves only the song whose bar was dragged (P3, 18.22 item 1).
@@ -496,8 +500,8 @@ class TimelineCheckTest {
                 ?.let { (song, at) -> solo(room.songs, truth.kind == Kind.NEXT, song, at) }?.id to 0L
             Kind.SKIP -> room.live(truth.face?.start?.entryId)?.let { solo(room.songs, true, it, 0) }?.id to 0L
             // Dragged on the song's bar, which ends 1 ms before the song does (section 3).
-            Kind.SEEK -> soloSong?.id to truth.x.coerceIn(0, (soloSong?.ms ?: 1) - 1)
-            Kind.PICK -> truth.x to PICK_MS.coerceIn(0, (room.live(truth.x)?.ms ?: 1) - 1)
+            Kind.SEEK -> soloSong?.id to (soloSong?.bar(truth.x) ?: 0)
+            Kind.PICK -> truth.x to (room.live(truth.x)?.bar(PICK_MS) ?: 0)
             Kind.PLAY_NOW -> truth.x to 0L
             Kind.REMOVE, Kind.PAUSE, Kind.PLAY -> null to 0L
         }
@@ -534,7 +538,7 @@ class TimelineCheckTest {
                 val song = room.live(truth.x) ?: return judgedAs(Outcome.GONE, named?.start, namedMs)
                 val target = Start(song.id, room.starts + 1)
                 // On the song's bar by the length known at the fold (18.20 item 9).
-                val x = PICK_MS.coerceIn(0, song.ms - 1)
+                val x = song.bar(PICK_MS)
                 return movedTo(song.id, x).judgedAs(if (song.read) Outcome.APPLIED else Outcome.HELD, named?.start, namedMs, target, x, move = true)
             }
             Kind.PLAY_NOW -> {
@@ -589,7 +593,7 @@ class TimelineCheckTest {
             // Only the song whose bar was dragged seeks (P3, 18.22 item 1). Run out, only a song added and held there is named to seek; the ended one never replays (18.15).
             if (base != named?.start || base.entryId != truth.face?.start?.entryId || room.out && room.held == null) return judgedAs(Outcome.NOT_NAMED, base, baseMs)
             // Where it was dragged, on its song's bar (a bar ends 1 ms before the song does, section 3), at the same start.
-            val x = truth.x.coerceIn(0, song.ms - 1)
+            val x = song.bar(truth.x)
             val held = room.held
             val waiting = room.waiting
             val seeked = when {
@@ -688,7 +692,7 @@ class TimelineCheckTest {
     private fun solo(songs: List<Song>, next: Boolean, song: Song, positionMs: Long): Song? {
         val live = songs.filterNot { it.gone }
         val at = live.indexOf(song)
-        val ended = positionMs >= song.ms
+        val ended = song.ms in 1..positionMs
         return if (next) live.getOrNull(at + if (ended) 2 else 1) else if (ended || positionMs > Camp.PREVIOUS_RESTARTS_MS) song else live.getOrNull(at - 1) ?: song
     }
 
@@ -1151,6 +1155,17 @@ class TimelineCheckTest {
         val (byHost, byMember) = listOf(host, member).map { events -> events.fold(cold) { world, event -> world.step(event) }.let { it.timeline.rebased(it.now).named?.entryId } }
         assertEquals(1L, byHost)
         assertEquals(byHost, byMember)
+    }
+
+    @Test
+    fun `the oracle's room stands on a song of unknown length as the core does, heard where it runs, and Next from it goes to the song after it (18_22 item 7)`() {
+        val core = Timeline.started(ROOK, SONGS.mapIndexed { at, card -> Entry(at + 1L, if (at == 0) card.copy(durationMs = 0) else card, hash = "h-${at + 1}") }, playing = 0, positionMs = 1_000, serverNow = 0)
+        val room = Room(SONGS.mapIndexed { at, card -> Song(at + 1L, if (at == 0) 0 else card.durationMs, read = true) }, Spot(Start(1, 1), 1_000, 0), starts = 1, nextId = SONGS.size + 1L)
+        val t = 60_000L
+        assertEquals(core.rebased(t).named?.start, room.settled(room, t, t).named?.start)
+        assertEquals(campPlace(core.at(t, TEMPLATE).state, t)?.positionMs, room.at(t).heard(t)?.positionMs)
+        val next = core.apply(Command.Tap(Tapped(ROOK, 1), null, CampAction.NEXT, core.seq, Start(1, 1), 61_000), t, LEAD)
+        assertEquals(next.taps.single().target?.entryId, solo(room.songs, true, room.songs.first(), 61_000)?.id)
     }
 
     @Test
