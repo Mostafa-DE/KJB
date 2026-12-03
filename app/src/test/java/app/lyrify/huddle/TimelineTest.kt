@@ -274,6 +274,16 @@ class TimelineTest {
         assertEquals(Triple("h-1", 61_000L, -1_000L), read(later.wire(60_000).state, 60_000))
     }
 
+    @Test
+    fun `a song of unknown length playing takes a length sent for it and walks on at its end, and a seek or pick of one goes anywhere past 0 (18_23 item 6, council r7 Opus F2)`() {
+        val unknown = Timeline.started(ROOK, songs.map { it.copy(card = if (it.id <= 2L) it.card.copy(durationMs = 0) else it.card, hash = "h-${it.id}") }, playing = 0, positionMs = 1_000, serverNow = 0)
+        val known = unknown.does(Command.Length(1, 30_000), 5_000)
+        assertEquals(Place(2, 2, 0, 29_000, from = Start(1, 1)), known.rebased(29_100).current)
+        assertEquals(Place(1, 1, 90_000, 5_450), unknown.tap(CampAction.SEEK, 5_000, positionMs = 90_000).pending)
+        assertEquals(Place(1, 1, 0, 5_450), unknown.tap(CampAction.SEEK, 5_000, positionMs = -500).pending)
+        assertEquals(Place(2, 2, 50_000, 5_450), unknown.pick(2, 5_000, positionMs = 50_000).pending)
+    }
+
     // SEEK
 
     @Test
