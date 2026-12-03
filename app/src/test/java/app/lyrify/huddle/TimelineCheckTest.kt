@@ -569,6 +569,10 @@ class TimelineCheckTest {
         if (!sent.state.playing) broken("18.14", "${host.cap()} sent state ${tl.seq} paused")
         if (sent.state.seq != seq + 1) broken("18.16", "${host.cap()} sent state ${sent.state.seq}, its ${seq + 1}th")
         val shown = truths.mapValues { (_, truth) -> if (truth.epoch == host && truth.outcome != null && truth.outcome != Outcome.HELD && truth.shownAt == null) truth.copy(shownAt = seq + 1) else truth }
+        // Each phone's `k` is what the oracle's own records say of its latest folded tap (18.18 item 2), never taken on trust.
+        val k = shown.entries.filter { (_, truth) -> truth.epoch == host && truth.outcome != null }.groupBy { it.key.phone }
+            .mapValues { (_, folded) -> folded.maxBy { it.key.t }.let { Timeline.Answer(it.key.t, it.value.outcome!!) } }
+        if (sent.k != k) broken("18.18", "${host.cap()} sent k ${sent.k}, the oracle's records say $k")
         val members = phones.filter { (name, phone) -> name != host && !phone.out }.keys
         return copy(timeline = tl, seq = seq + 1, sentRoom = room.at(now), truths = shown, down = down + members.associate { (host to it) to down[host to it].orEmpty() + sent }).took(host, host, sent)
     }
