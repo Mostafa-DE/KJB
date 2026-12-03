@@ -618,6 +618,20 @@ class BackupRestoreTest {
     }
 
     @Test
+    fun `plays keep their note while Huddle's history, in the same file, did not come back with them`() {
+        val stores = MemoryStores()
+        val withHuddle = plan(contents = contents().copy(huddle = "sealed"))
+
+        runBlocking { withHuddle.apply(setOf(Section.PLAYS), stores, newId, huddleBack = false) }
+        assertEquals(emptyList<Section>(), stores.restored)
+        runBlocking { withHuddle.apply(setOf(Section.PLAYS), stores, newId, huddleBack = true) }
+        assertEquals(listOf(Section.PLAYS), stores.restored)
+        // A backup with no Huddle has none to bring back.
+        runBlocking { plan().apply(setOf(Section.PLAYS), stores, newId, huddleBack = false) }
+        assertEquals(listOf(Section.PLAYS, Section.PLAYS), stores.restored)
+    }
+
+    @Test
     fun `a section a newer KJB wrote, or the backup lacks, is never restored`() {
         val stores = MemoryStores()
         val contents = contents().copy(plays = null, tooNew = listOf(Section.PLAYS), equalizer = null)

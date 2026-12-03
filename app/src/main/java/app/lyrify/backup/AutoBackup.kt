@@ -413,10 +413,10 @@ object Backups {
 
     /**
      * Restores the [chosen] sections of [plan] into the app's stores; the queues, the song state and the books on the
-     * main thread.
+     * main thread. [huddleBack]: Huddle came back first ([RestorePlan.apply]).
      */
-    suspend fun restore(context: Context, plan: RestorePlan, chosen: Set<Section>): RestoreResult = withContext(Dispatchers.Default) {
-        plan.apply(chosen, AppBackupStores(context), newId = { UUID.randomUUID().toString() }) { Log.i(LOG_TAG, it) }
+    suspend fun restore(context: Context, plan: RestorePlan, chosen: Set<Section>, huddleBack: Boolean): RestoreResult = withContext(Dispatchers.Default) {
+        plan.apply(chosen, AppBackupStores(context), newId = { UUID.randomUUID().toString() }, huddleBack = huddleBack) { Log.i(LOG_TAG, it) }
     }
 
     private suspend fun library(app: Context) = (LibraryGraph.repository(app).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library

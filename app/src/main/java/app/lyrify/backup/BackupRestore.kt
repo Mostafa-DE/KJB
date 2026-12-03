@@ -239,9 +239,10 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
      * on a phone that plays none) replace what is there;
      * the rest is merged in, and on a phone with nothing yet the result is the old phone's. Every section is matched to
      * this phone before the first write. A section that fails leaves its store as it was, and the ones before it stay
-     * restored. [newId] names new playlists. The log gets section names and counts only.
+     * restored. [newId] names new playlists. [huddleBack]: Huddle came back in this restore, so did its history, which
+     * `plays.db` holds with the plays. The log gets section names and counts only.
      */
-    suspend fun apply(chosen: Set<Section>, stores: BackupStores, newId: () -> String, log: (String) -> Unit = {}): RestoreResult {
+    suspend fun apply(chosen: Set<Section>, stores: BackupStores, newId: () -> String, huddleBack: Boolean = false, log: (String) -> Unit = {}): RestoreResult {
         val ready = chosen(chosen).map { it to prepare(it) }
         val restored = mutableListOf<Section>()
         val failed = mutableListOf<Section>()
@@ -264,7 +265,11 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
                 counts[section] = count
                 // Its note goes only when it brought something back (a row, or a song of it found here), or names no
                 // song: one restored with its songs missing (the card out) keeps it, so the backups that hold them stay.
-                if (count > 0 || paths(section).let { paths -> paths.isEmpty() || paths.any { it in found } }) stores.restored(section)
+                // The plays' note is plays.db's, Huddle's history's too: it goes once that came back as well, or the
+                // backup holds no Huddle.
+                if ((count > 0 || paths(section).let { paths -> paths.isEmpty() || paths.any { it in found } }) && (section != Section.PLAYS || huddleBack || contents.huddle == null)) {
+                    stores.restored(section)
+                }
             }
         }
         val notFound = missing(chosen).size

@@ -272,7 +272,7 @@ fun rememberBackupActions(setAutomatic: (Boolean) -> Unit): BackupActions {
                 }
                 // Huddle came back: its started-over note goes, as AppBackupStores.restored takes the sections' away.
                 if (friends != null) StartedOver(app.filesDir, HuddleSerializer.NOTE).clear()
-                val result = withContext(NonCancellable) { Backups.restore(app, summary.plan, summary.chosen) }
+                val result = withContext(NonCancellable) { Backups.restore(app, summary.plan, summary.chosen, huddleBack = friends != null) }
                 val missing = withContext(Dispatchers.Default) { summary.plan.missing(summary.chosen) }
                 val ai = Section.SETTINGS in result.restored && summary.plan.contents.aiLyrics == true
                 picked.value = null
