@@ -534,6 +534,29 @@ class SongFilesTest {
         assertEquals("a new file, as the old one ended", 2, server.calls.count { it == "create" })
     }
 
+    @Test
+    fun `a friend's asks to send one song again are one, the newest, and one older than 30 days goes as KJB starts`() = runTest {
+        var now = 1_000L
+        val owner = Side("owner", FakeFiles { 1_000L }, listOf(wren), clock = { now })
+        val files = owner.files(backgroundScope)
+        val song = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000)
+        val (first, second) = "a".repeat(22) to "b".repeat(22)
+        fun resend(id: String, fileId: String) = Message.CampSignal(id, now, campId = null, type = CampSignalType.RESEND, song = song, hash = "test:x", fileId = fileId)
+        files.received(wren, resend("m1", first))
+        now = 2_000
+        files.received(wren, resend("m2", second))
+        assertEquals(listOf(second), files.asks.value.map { it.fileId })
+        // The same ask again is the same ask.
+        now = 3_000
+        files.received(wren, resend("m3", second))
+        assertEquals(2_000L, files.asks.value.single().at)
+
+        now = 2_000 + SongFiles.KEEP_MS
+        val again = owner.files(backgroundScope)
+        again.start()
+        assertTrue(again.asks.value.isEmpty())
+    }
+
     // Get <name>'s copy (item 140)
 
     @Test

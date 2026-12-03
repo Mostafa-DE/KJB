@@ -753,6 +753,7 @@ class SongFiles(
                 // A Camp's temporary copies are over with the run they came in (fx14, a crash too).
                 incoming = book.incoming.filter { now - it.at < KEEP_MS && !it.temporary }.map { if ((it.stage in UNDER_WAY || it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY) && it.file.expiresAt <= now && it.fileId !in here) it.copy(stage = FileStage.EXPIRED) else it },
                 wants = book.wants.filter { now - it.at < KEEP_MS },
+                asks = book.asks.filter { now - it.at < KEEP_MS },
             )
         } ?: return
         val live = book.incoming.filter { it.stage in UNDER_WAY }.mapTo(HashSet()) { it.fileId }
@@ -1040,9 +1041,15 @@ class SongFiles(
         }
     }
 
-    /** [ask] kept for the Huddle page, once: the same ask again is the same ask. */
+    /**
+     * [ask] kept for the Huddle page, once: the same ask again is the same ask, and a friend's newer ask to send a song
+     * again stands for their older ones of that song (c5). A want stays apart from those, as Not now answers it.
+     */
     private suspend fun keep(ask: ResendAsk) {
-        change { book -> if (book.asks.any { it.friendId == ask.friendId && it.fileId == ask.fileId && it.song == ask.song }) book else book.copy(asks = book.asks + ask) }
+        change { book ->
+            val same = book.asks.filter { it.friendId == ask.friendId && it.song == ask.song && (it.fileId == null) == (ask.fileId == null) }
+            if (same.any { it.fileId == ask.fileId }) book else book.copy(asks = book.asks - same.toSet() + ask)
+        }
     }
 
     /**
