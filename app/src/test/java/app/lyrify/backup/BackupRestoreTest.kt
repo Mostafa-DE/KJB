@@ -260,6 +260,20 @@ class BackupRestoreTest {
     }
 
     @Test
+    fun `Repeat comes back with the backup's queue playing, never over the queue the phone plays`() {
+        val mine = Queue("q1", QueueSource(SourceKind.SONGS, "songs", "Songs"), listOf(QueueItem(1, water.ref, 0)), updatedAt = T0)
+        val playing = MemoryStores(queues = QueueBook(listOf(mine), currentId = "q1", nextId = 2, nextUid = 2), repeat = Repeat.ONE)
+        val empty = MemoryStores()
+
+        restore(playing, chosen = setOf(Section.QUEUES))
+        restore(empty, chosen = setOf(Section.QUEUES))
+
+        assertEquals("q1", playing.queues.currentId)
+        assertEquals(Repeat.ONE, playing.repeat)
+        assertEquals(Repeat.ALL, empty.repeat)
+    }
+
+    @Test
     fun `a restore keeps the backup's pins on their queues, new ids and all, and drops a pin whose queue is not here`() {
         val pinned = contents().let { it.copy(queues = it.queues!!.copy(pinned = listOf("q2"))) }
         // An empty phone: the book as it was, pin and all.

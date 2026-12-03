@@ -232,7 +232,8 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
 
     /**
      * Restores the [chosen] sections the backup holds, one after another, each in one write of its store (and Repeat,
-     * the AI switch beside theirs, all or nothing): settings, Repeat and the equalizer replace what is there;
+     * the AI switch beside theirs, all or nothing): settings, the equalizer and Repeat (with the backup's queue playing,
+     * on a phone that plays none) replace what is there;
      * the rest is merged in, and on a phone with nothing yet the result is the old phone's. Every section is matched to
      * this phone before the first write. A section that fails leaves its store as it was, and the ones before it stay
      * restored. [newId] names new playlists. The log gets section names and counts only.
@@ -464,9 +465,11 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         is Prepared.Playlists -> counted(stores.updatePlaylists { mergePlaylists(it, prepared.state, newId) }, prepared.state.playlists.size)
         is Prepared.Queues -> {
             var before: QueueBook? = null
-            // Repeat after the queues: it keeps the place of the queue playing now with it.
+            // Repeat after the queues: it keeps the place of the queue playing now with it. Only with the backup's queue
+            // playing again, on a phone that played none: the phone's own queue keeps its Repeat.
             val queued = stores.updateQueues { now -> mergeQueues(now, prepared.book).also { before = now } }
-            val written = queued && (prepared.repeat == null || stores.replaceRepeat(prepared.repeat))
+            val repeat = prepared.repeat?.takeIf { before?.currentId == null }
+            val written = queued && (repeat == null || stores.replaceRepeat(repeat))
             if (queued && !written) before?.let { book -> stores.updateQueues { book } }
             counted(written, prepared.book.queues.size)
         }
