@@ -655,6 +655,17 @@ class TimelineTest {
     }
 
     @Test
+    fun `removing the song a stamped walk goes to, no other move held, is a move to where the walk landed, so a Next chained on it goes one past (18_23 item 3, council r7 Opus F4)`() {
+        // Alder ends while Birch is read late: a walk to Birch stamped; Birch removed sends it on to Cedar.
+        val removed = camp(cold = setOf(2)).does(Command.Hashed(2, "h-2"), 21_000).remove(2, 21_100)
+        assertEquals(Start(3, 3), removed.taps.single().target)
+        assertTrue(removed.taps.single().move)
+        val next = removed.tap(CampAction.NEXT, 21_200, a = 1)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), next.outcomes)
+        assertEquals(Place(4, 4, 0, 21_650), next.pending)
+    }
+
+    @Test
     fun `a start no tap made, its song removed, goes on only to a song read, else it is called off and a user's held move stays (checker)`() {
         val held = camp(cold = setOf(2, 3, 4)).does(Command.Hashed(2, "h-2"), 21_000).pick(4, 21_100)
         assertEquals(Place(2, 4, 0, 21_550, from = Start(1, 1)), held.pending)

@@ -551,9 +551,9 @@ class TimelineCheckTest {
                 val waited = room.waitingOn(song.id)
                 if (waited != null) {
                     val moved = retargeted(waited, Outcome.LAST).let { it.copy(room = it.room.without(song.id)) }
-                    // A move waiting (the held one, or a tap's start) sent on to a new start: the remove is a move there, a tap chained on it based there (18.19 item 3).
-                    // One that ended the move, or a walk sent on, is no move.
-                    val move = waited == room.held || truths.values.any { it.epoch == host && it.move && it.target == waited.start }
+                    // A move waiting (the held one, a tap's start, or a stamped walk with no move held) sent on to a new start: the remove is a move there, a tap
+                    // chained on it based there (18.19 item 3, 18.23 item 3). One that ended the move, or a walk sent on behind a held move, is no move.
+                    val move = waited == room.held || room.held == null || truths.values.any { it.epoch == host && it.move && it.target == waited.start }
                     val landed = listOfNotNull(moved.room.held, moved.room.waiting).firstOrNull { move && moved.room.starts > room.starts && it.start.n == moved.room.starts }
                     return landed?.let { moved.judgedAs(if (it == moved.room.held) Outcome.HELD else Outcome.APPLIED, named?.start, namedMs, it.start, move = true) } ?: moved.judgedAs(Outcome.APPLIED, named?.start, namedMs)
                 }
