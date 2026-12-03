@@ -52,7 +52,7 @@ class TimelineCheckTest {
     private enum class Kind(val own: Boolean = false) { NEXT, PREVIOUS, SEEK, PICK, REMOVE, PLAY_NOW, SKIP, PAUSE(own = true), PLAY(own = true) }
 
     /** What a host does, or what happens to the room, apart from a member's tap and the network; HOST_ONLY and LET_WREN flip the host's gate (18.11). */
-    private enum class Doing { PLAY_NOW, PLAY_NEXT, MOVE_NEXT, REMOVE_HELD, END_NOW, SHUFFLE, UNSHUFFLE, HASH_READY, HASH_FAILS, PLAYING_FAILS, HOST_ONLY, LET_WREN, SEND, HAND_OVER, SHORT, LONG, NEAR_END, BOUNDARY }
+    private enum class Doing { PLAY_NOW, PLAY_NEXT, PLAY_NEXT_READ, MOVE_NEXT, REMOVE_HELD, END_NOW, SHUFFLE, UNSHUFFLE, HASH_READY, HASH_FAILS, PLAYING_FAILS, HOST_ONLY, LET_WREN, SEND, HAND_OVER, SHORT, LONG, NEAR_END, BOUNDARY }
 
     private sealed interface Event {
         data class Tap(val phone: String, val kind: Kind) : Event
@@ -112,8 +112,11 @@ class TimelineCheckTest {
         fun bar(x: Long): Long = if (ms > 0) x.coerceIn(0, ms - 1) else x.coerceAtLeast(0)
     }
 
-    /** A place in the oracle's room: [start] at [positionMs] from the server's time [atMs] on, walked to from [from] (null for a stamped one). */
-    private data class Spot(val start: Start, val positionMs: Long, val atMs: Long, val from: Start? = null)
+    /**
+     * A place in the oracle's room: [start] at [positionMs] from the server's time [atMs] on, walked to from [from] (null for a stamped one), [fromOut] from
+     * the start the room ran out on, by an add (18.23 item 4).
+     */
+    private data class Spot(val start: Start, val positionMs: Long, val atMs: Long, val from: Start? = null, val fromOut: Boolean = false)
 
     /**
      * The oracle's own room (18.16 item 6), changed by the events alone and never read from the timeline: its [songs] in
@@ -192,11 +195,11 @@ class TimelineCheckTest {
         /** [id] removed: the song sounding stays, removed, till the room moves on from it (section 3). */
         fun without(id: Long): Room = if (id == on?.start?.entryId) copy(songs = songs.map { if (it.id == id) it.copy(gone = true) else it }) else copy(songs = songs.filterNot { it.id == id })
 
-        /** A new song [ms] long, not read yet, added with Play next: after the song named and the Play next songs after it (section 3); run out, still silent. */
-        fun added(ms: Long): Room {
+        /** A new song [ms] long, [read] or not yet, added with Play next: after the song named and the Play next songs after it (section 3); run out, still silent. */
+        fun added(ms: Long, read: Boolean): Room {
             val cursor = songs.indexOfFirst { it.id == named?.start?.entryId }
             val at = cursor + 1 + songs.drop(cursor + 1).takeWhile { it.next }.size
-            return copy(songs = songs.take(at) + Song(nextId, ms, read = false, next = true) + songs.drop(at), nextId = nextId + 1)
+            return copy(songs = songs.take(at) + Song(nextId, ms, read, next = true) + songs.drop(at), nextId = nextId + 1)
         }
 
         /** The songs after the one named shuffled by [seed] (Kotlin's seeded shuffle; unlike Queues.toggleShuffle, the songs before it stay), Play next ones first and in order; run out, none (section 3). */
@@ -280,8 +283,18 @@ class TimelineCheckTest {
     private fun World.did(doing: Doing): World = when (doing) {
         Doing.PLAY_NOW -> tapped(host, Kind.PLAY_NOW, room.nextId)
         Doing.REMOVE_HELD -> tapped(host, Kind.REMOVE, room.at(now).held!!.start.entryId)
-        // From run out with nothing held the room starts the song added, unread so held as any cold start (section 3, 18.19 item 4).
-        Doing.PLAY_NEXT -> changed(Command.Add(listOf(Entry(0, GORSE)), next = true)) { copy(room = room.added(GORSE.durationMs)).let { if (room.out && room.held == null) it.movedTo(room.nextId, 0) else it } }
+        // From run out with nothing held the room plays on from the song added (section 3): unread, held as any cold start (18.19 item 4); read, walked to from
+        // the song that ended, a walk from run out (18.23 item 4).
+        Doing.PLAY_NEXT, Doing.PLAY_NEXT_READ -> (doing == Doing.PLAY_NEXT_READ).let { read ->
+            changed(Command.Add(listOf(Entry(0, GORSE, if (read) "h-g${room.nextId}" else null)), next = true)) {
+                val added = copy(room = room.added(GORSE.durationMs, read))
+                when {
+                    !room.out || room.held != null -> added
+                    read -> added.copy(room = added.room.copy(waiting = Spot(Start(room.nextId, room.starts + 1), 0, now + Camp.COALESCE_MS + LEAD, from = room.on!!.start, fromOut = true), out = false, starts = room.starts + 1))
+                    else -> added.movedTo(room.nextId, 0)
+                }
+            }
+        }
         Doing.MOVE_NEXT -> nextAfterCursor()!!.let { id ->
             changed(Command.Move(id, null)) {
                 // Only a song still to come after the one named moves (section 3).
@@ -497,7 +510,10 @@ class TimelineCheckTest {
         val (soloId, soloMs) = when (truth.kind) {
             // Run out on a song removed, a phone alone goes on from the last song still in its list, at its end (17.3 nit 12, 18.21 item 4).
             Kind.NEXT, Kind.PREVIOUS -> (soloSong?.let { it to solo!!.second } ?: room.songs.lastOrNull { !it.gone }?.takeIf { room.out && solo?.first == named?.start?.entryId }?.let { it to it.ms })
-                ?.let { (song, at) -> solo(room.songs, truth.kind == Kind.NEXT, song, at) }?.id to 0L
+                ?.let { (song, at) ->
+                    // From the song the room ran out on, the one song on is the walk an add started (18.23 item 4).
+                    named?.takeIf { it.fromOut && it.from?.entryId == song.id && truth.kind == Kind.NEXT }?.let { room.live(it.start.entryId) } ?: solo(room.songs, truth.kind == Kind.NEXT, song, at)
+                }?.id to 0L
             Kind.SKIP -> room.live(truth.face?.start?.entryId)?.let { solo(room.songs, true, it, 0) }?.id to 0L
             // Dragged on the song's bar, which ends 1 ms before the song does (section 3).
             Kind.SEEK -> soloSong?.id to (soloSong?.bar(truth.x) ?: 0)
@@ -543,7 +559,7 @@ class TimelineCheckTest {
             }
             Kind.PLAY_NOW -> {
                 val target = Start(truth.x, room.starts + 1)
-                return copy(room = room.added(FERN.durationMs)).movedTo(truth.x, 0).judgedAs(Outcome.HELD, named?.start, namedMs, target, move = true)
+                return copy(room = room.added(FERN.durationMs, read = false)).movedTo(truth.x, 0).judgedAs(Outcome.HELD, named?.start, namedMs, target, move = true)
             }
             Kind.REMOVE -> {
                 val song = room.live(truth.x) ?: return judgedAs(Outcome.GONE, named?.start, namedMs)
@@ -606,7 +622,9 @@ class TimelineCheckTest {
         // The first move from the same start by another phone, which this one could not have seen yet, wins (P1); before any staleness (18.16).
         winner(by, base, truth.seen)?.let { return judgedAs(Outcome.DUPLICATE, base, baseMs, it.target, it.targetMs) }
         if (stale) return judgedAs(Outcome.STALE, base, baseMs)
-        val to = solo(room.songs, truth.kind == Kind.NEXT, song, out?.ms ?: baseMs) ?: return judgedAs(Outcome.LAST, base, baseMs)
+        // From the song the room ran out on, the walk an add started is the one song on: no song waited there to pass over (18.23 item 4).
+        val to = named?.takeIf { it.fromOut && it.from?.entryId == base.entryId && truth.kind == Kind.NEXT }?.let { room.live(it.start.entryId) }
+            ?: solo(room.songs, truth.kind == Kind.NEXT, song, out?.ms ?: baseMs) ?: return judgedAs(Outcome.LAST, base, baseMs)
         // P4: where the room already is, walked there from this tap's base.
         if (to.id == named?.start?.entryId && named.from == base) return judgedAs(Outcome.ALREADY_THERE, base, baseMs, named.start, 0)
         val target = Start(to.id, room.starts + 1)
@@ -1109,6 +1127,7 @@ class TimelineCheckTest {
             Doing.HASH_READY -> "${title(unhashed())} is read"
             Doing.HASH_FAILS, Doing.PLAYING_FAILS -> "${title(failing(event.doing))} cannot be read"
             Doing.PLAY_NEXT -> "${host.cap()} adds Gorse with Play next (unread)"
+            Doing.PLAY_NEXT_READ -> "${host.cap()} adds Gorse with Play next (read)"
             Doing.MOVE_NEXT -> "${host.cap()} moves ${title(nextAfterCursor())} to the end"
             Doing.SHUFFLE -> "${host.cap()} shuffles the songs to come (seed $now)"
             Doing.UNSHUFFLE -> "${host.cap()} turns shuffle off"
@@ -1212,6 +1231,11 @@ class TimelineCheckTest {
     )
 
     @Test
+    fun `run out, then songs added already read and taps from the run-out face break no promise (18_23 item 4)`() = exhaustive(
+        Profile("read adds", emptySet(), setOf(ROOK, KIT), setOf(Kind.NEXT, Kind.PREVIOUS), setOf(Doing.SEND, Doing.PLAY_NEXT_READ, Doing.BOUNDARY), playing = SONGS.lastIndex),
+    )
+
+    @Test
     fun `the host's gate turned off and on, and asks to skip, racing taps break no promise`() = exhaustive(Profile("gate", setOf(2L), setOf(WREN, KIT), setOf(Kind.NEXT, Kind.SEEK, Kind.PICK, Kind.REMOVE, Kind.SKIP), setOf(Doing.SEND, Doing.HOST_ONLY, Doing.LET_WREN, Doing.HASH_READY, Doing.BOUNDARY)))
 
     @Test
@@ -1305,7 +1329,7 @@ class TimelineCheckTest {
         val SEARCH_MAX = mapOf(Doing.SEND to 2, Doing.SHORT to 0, Doing.LONG to 2, Doing.NEAR_END to 1, Doing.BOUNDARY to 1, Doing.HASH_FAILS to 1, Doing.PLAYING_FAILS to 1, Doing.HOST_ONLY to 1, Doing.LET_WREN to 1)
 
         val DOINGS_MAX = mapOf(
-            Doing.PLAY_NOW to 1, Doing.PLAY_NEXT to 1, Doing.MOVE_NEXT to 1, Doing.REMOVE_HELD to 1, Doing.END_NOW to 1, Doing.SHUFFLE to 2, Doing.UNSHUFFLE to 1, Doing.HASH_FAILS to 2, Doing.PLAYING_FAILS to 1,
+            Doing.PLAY_NOW to 1, Doing.PLAY_NEXT to 1, Doing.PLAY_NEXT_READ to 2, Doing.MOVE_NEXT to 1, Doing.REMOVE_HELD to 1, Doing.END_NOW to 1, Doing.SHUFFLE to 2, Doing.UNSHUFFLE to 1, Doing.HASH_FAILS to 2, Doing.PLAYING_FAILS to 1,
             Doing.HOST_ONLY to 2, Doing.LET_WREN to 2, Doing.HAND_OVER to 1,
         )
 

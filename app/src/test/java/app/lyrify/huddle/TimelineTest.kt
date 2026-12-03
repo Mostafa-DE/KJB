@@ -374,7 +374,18 @@ class TimelineTest {
         assertEquals(listOf(1L, 2L, 3L, 4L, 5L), camp().does(Command.Add(listOf(Entry(0, songs[3].card, "h-4")), next = false), 5_000).ids)
         val again = ranOut.does(Command.Add(listOf(Entry(0, FERN, "h-f")), next = false), 10 * SONG_MS)
         assertEquals(Mode.PLAYING, again.mode)
-        assertEquals(Place(6, 6, 0, 10 * SONG_MS + 450, from = Start(5, 5)), again.pending)
+        assertEquals(Place(6, 6, 0, 10 * SONG_MS + 450, from = Start(5, 5), fromOut = true), again.pending)
+    }
+
+    @Test
+    fun `from run out, a Next from the run-out face goes one song on to the first song added, ALREADY_THERE while the room walks there or plays it (18_23 item 4, council r7 Opus F5)`() {
+        val added = ranOut.does(Command.Add(listOf(Entry(0, FERN, "h-f"), Entry(0, GORSE, "h-g")), next = false), 10 * SONG_MS)
+        for (at in listOf(10 * SONG_MS + 100, 10 * SONG_MS + 1_000)) {
+            val next = added.tap(CampAction.NEXT, at, KIT, c = Start(5, 5), positionMs = SONG_MS)
+            assertEquals(listOf(Outcome.ALREADY_THERE), next.outcomes)
+            assertEquals(Start(6, 6), next.taps.single().target)
+            assertEquals(Start(6, 6), next.rebased(at).named?.start)
+        }
     }
 
     @Test

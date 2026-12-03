@@ -58,10 +58,10 @@ data class Timeline(
 
     /**
      * A place on the timeline: entry [entryId] in its start [n], at [positionMs] at the server's time [atMs] and running from
-     * then (a pending start, from then on). [from] is the start it was reached from by a
-     * natural walk, null for a stamped one.
+     * then (a pending start, from then on). [from] is the start it was reached from by a natural walk, null for a stamped
+     * one; [fromOut] when that start is the one the room ran out on, the walk an add started (18.23 item 4).
      */
-    data class Place(val entryId: Long, val n: Long, val positionMs: Long, val atMs: Long, val from: Start? = null) {
+    data class Place(val entryId: Long, val n: Long, val positionMs: Long, val atMs: Long, val from: Start? = null, val fromOut: Boolean = false) {
         val start: Start get() = Start(entryId, n)
     }
 
@@ -171,13 +171,13 @@ data class Timeline(
         val changed = when (command) {
             is Command.Tapping -> now.tapped(command, serverNow, stamp)
             is Command.Add -> now.added(command.songs, command.next).let { (added, first) ->
-                // Run out with nothing held, the room plays on from the first added (section 3): a read one after the song that
-                // ended walks there ([settled]); an unread one, or any with no song before, is a start, held as any cold start (18.19 item 4).
+                // Run out with nothing held, the room plays on from the first added (section 3): a read one is walked to from the song
+                // that ended, a walk from run out (18.23 item 4); an unread one, or any with no song before, is a start, held as any cold start (18.19 item 4).
                 val entry = first?.takeIf { now.mode == Mode.RAN_OUT && now.held == null }?.let { added.entry(it) }
                 when {
                     entry == null -> added
                     now.current == null || entry.hash == null -> added.movedTo(entry, 0, serverNow, stamp)
-                    else -> added.copy(mode = Mode.PLAYING)
+                    else -> added.copy(mode = Mode.PLAYING, pending = Place(entry.id, now.starts + 1, 0, stamp, from = now.current.start, fromOut = true), starts = now.starts + 1)
                 }
             }
             is Command.Move -> now.reordered(command.id, command.beforeId)
@@ -376,7 +376,9 @@ data class Timeline(
                 }
                 // P1, before any staleness (18.16).
                 winner(command.by.phone, base, command.o)?.let { return logged(Outcome.DUPLICATE, base, baseMs, it.target, it.targetMs) }
-                val solo = solo(entry, command.action, out?.card?.durationMs ?: baseMs)
+                // From the song the room ran out on, the walk an add started is the one song on: no song waited there to pass over (18.23 item 4).
+                val solo = named?.takeIf { it.fromOut && it.from?.entryId == base.entryId && command.action == CampAction.NEXT }?.let { live(it.entryId) }
+                    ?: solo(entry, command.action, out?.card?.durationMs ?: baseMs)
                 if (stale) return logged(Outcome.STALE, base, baseMs, toward = solo?.id)
                 val to = solo ?: return no(Outcome.LAST)
                 // Where the room already is, walked there from this tap's base (P4): a tap chained on this one goes on from there (18.16).
