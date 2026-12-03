@@ -466,10 +466,12 @@ class DownloadsStore(private val file: File, private val log: (String) -> Unit =
             return DownloadsMemory()
         }
         val memory = DownloadsJson.decode(text) ?: return DownloadsMemory().also {
-            // No copy is kept: the note tells a backup the downloads are lost, so the backups that hold them stay.
+            // No copy is kept: the note tells a backup the downloads are lost, so the backups that hold them stay. The file
+            // starts over too, so the note alone keeps them out and Start fresh sticks.
             try {
                 StartedOver(file.absoluteFile.parentFile ?: throw IOException("no folder"), NOTE).mark()
                 log("downloads: stored file unreadable (${text.length} chars), starting over")
+                save(DownloadsMemory())
             } catch (e: IOException) {
                 log("downloads: stored file unreadable (${text.length} chars), starting over, no note made (${e.javaClass.simpleName})")
             }

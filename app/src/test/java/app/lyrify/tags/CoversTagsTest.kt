@@ -1,5 +1,6 @@
 package app.lyrify.tags
 
+import app.lyrify.data.StartedOver
 import app.lyrify.library.CollectionKind
 import app.lyrify.library.FavouriteCollection
 import app.lyrify.library.Library
@@ -930,7 +931,7 @@ class CoversTagsTest {
     }
 
     @Test
-    fun `a corrupt covers-tags file stays not read for a backup though History rebuilds its Done rows`() = runTest {
+    fun `a corrupt covers-tags file stays out of backups by its note though History rebuilds its Done rows, each start`() = runTest {
         library = lanternsSongs()
         answers("Lanterns" to lanterns)
         val flow = flow()
@@ -942,8 +943,12 @@ class CoversTagsTest {
         advanceUntilIdle()
 
         assertEquals(1, again.state.value.done.size)
-        assertFalse(again.readable)
-        assertFalse(storeFile.isFile)
+        assertTrue(StartedOver(storeFile.absoluteFile.parentFile, CoversTagsStore.NOTE).pending)
+        // A fresh file took its place, so Start fresh sticks, and the rebuilt Done rows are written to it for the next start.
+        assertTrue(again.readable)
+        val third = flow()
+        advanceUntilIdle()
+        assertEquals(1, third.state.value.done.size)
     }
 
     /** A second Covers & tags History entry for the album of [first], newer by [later] ms, with the same songs. */

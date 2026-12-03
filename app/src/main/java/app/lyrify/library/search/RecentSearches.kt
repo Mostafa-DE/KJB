@@ -92,10 +92,12 @@ class RecentSearchesStore(private val file: File, private val log: (String) -> U
             return emptyList()
         }
         val searches = RecentSearchesJson.decode(text) ?: return emptyList<String>().also {
-            // No copy is kept: the note tells a backup the searches are lost, so the backups that hold them stay.
+            // No copy is kept: the note tells a backup the searches are lost, so the backups that hold them stay. The file
+            // starts over too, so the note alone keeps them out and Start fresh sticks.
             try {
                 StartedOver(file.absoluteFile.parentFile ?: throw IOException("no folder"), NOTE).mark()
                 log("recent searches: stored file unreadable (${text.length} chars), starting over")
+                save(emptyList())
             } catch (e: IOException) {
                 log("recent searches: stored file unreadable (${text.length} chars), starting over, no note made (${e.javaClass.simpleName})")
             }
@@ -151,10 +153,8 @@ class RecentSearches(private val store: RecentSearchesStore, scope: CoroutineSco
             _state.value = searches
             for (change in changes) {
                 val changed = change.apply(searches)
-                if (changed == searches) {
-                    change.stored?.complete(true)
-                    continue
-                }
+                // A restore's writes even when the list is the same: a search whose write failed left the file behind it.
+                if (changed == searches && change.stored == null) continue
                 if (change.stored == null) {
                     searches = changed
                     _state.value = changed

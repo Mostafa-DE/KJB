@@ -101,17 +101,30 @@ class CoversTagsStore(private val file: File, private val log: (String) -> Unit 
     private val checks = File(file.parentFile, CHECKS)
 
     /**
-     * Whether `covers-tags.json` was read, or there never was one: false while it cannot be, or once one that could not
-     * was set aside, until a save writes a new one, so a backup leaves it out rather than keep none.
+     * Whether `covers-tags.json` was read, or there is none: false while it cannot be, until a save writes over it, so a
+     * backup leaves it out rather than keep none. One set aside keeps them out through its [StartedOver] note, or, when no
+     * note could be made, by this staying false.
      */
     @Volatile
     var readable: Boolean = false
         private set
 
     fun load(): CoversTagsMemory {
-        // None, or one that could not be read set aside since (until a save writes a new one).
-        readable = !file.isFile && !File(file.path + UndoStore.ASIDE).isFile
-        if (!file.isFile) return CoversTagsMemory()
+        readable = !file.isFile
+        if (!file.isFile) {
+            // One set aside with none in its place (by KJB 4.3, or the fresh file below could not be written) started
+            // over the same way: the note first, then a fresh file.
+            if (File(file.path + UndoStore.ASIDE).isFile) {
+                try {
+                    StartedOver(file.absoluteFile.parentFile ?: throw IOException("no folder"), NOTE).mark()
+                    save(CoversTagsMemory())
+                } catch (e: IOException) {
+                    log("tags: covers-tags.json set aside, no note made (${e.javaClass.simpleName})")
+                    readable = false
+                }
+            }
+            return CoversTagsMemory()
+        }
         val text = try {
             file.readText()
         } catch (e: IOException) {
@@ -131,7 +144,8 @@ class CoversTagsStore(private val file: File, private val log: (String) -> Unit 
                 log("tags: covers-tags.json unreadable (${text.length} chars), no note made (${e.javaClass.simpleName}), kept as it is")
                 return CoversTagsMemory()
             }
-            file.renameTo(File(file.path + UndoStore.ASIDE))
+            // Set aside, a fresh file takes its place: the note alone keeps them out, and Start fresh sticks.
+            if (file.renameTo(File(file.path + UndoStore.ASIDE))) save(CoversTagsMemory())
             log("tags: covers-tags.json unreadable (${text.length} chars), kept aside")
             return CoversTagsMemory()
         }

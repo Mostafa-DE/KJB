@@ -859,10 +859,12 @@ class KeptApart(private val file: File, private val log: (String) -> Unit = {}, 
             null
         }
         val items = (root?.get(APART_KEY) as? JsonArray) ?: return emptySet<NamePair>().also {
-            // No copy is kept: the note tells a backup the pairs are lost, so the backups that hold them stay.
+            // No copy is kept: the note tells a backup the pairs are lost, so the backups that hold them stay. The file
+            // starts over too, so the note alone keeps them out and Start fresh sticks.
             try {
                 StartedOver(file.absoluteFile.parentFile ?: throw IOException("no folder"), NOTE).mark()
                 log("same names: stored file unreadable, started over")
+                write(emptySet())
             } catch (e: IOException) {
                 log("same names: stored file unreadable, started over, no note made (${e.javaClass.simpleName})")
             }

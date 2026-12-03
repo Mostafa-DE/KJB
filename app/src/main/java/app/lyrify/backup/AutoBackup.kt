@@ -197,14 +197,11 @@ class AppBackupStores(context: Context) : BackupStores {
     }
 
     /**
-     * False while `queues.json` could not be read (the change would live in memory only, and be lost), or when it was not
-     * written: the restore waits for the file, so the queues' note goes only once they are in it.
+     * The merge off the main thread ([app.lyrify.player.PlayerCore.changeNow]). False while `queues.json` could not be
+     * read (the change would live in memory only, and be lost), or when it was not written: the restore waits for the
+     * file, so the queues' note goes only once they are in it.
      */
-    override suspend fun updateQueues(change: (QueueBook) -> QueueBook): Boolean = withContext(Dispatchers.Main) {
-        val core = PlayerGraph.core(app)
-        core.ready.first { it }
-        core.stored && core.edit { change(it) to Unit } != null && core.writeNow()
-    }
+    override suspend fun updateQueues(change: (QueueBook) -> QueueBook): Boolean = withContext(Dispatchers.Main) { PlayerGraph.core(app).changeNow(MERGE_TRIES, change = change) }
 
     /** None while `plays.db` started over (its [StartedOver] note), as [ledger]; the interactions are kept with them. */
     override suspend fun plays(): List<LoggedPlay>? = StatsGraph.log(app).all()?.takeUnless { startedOver(PlaysSchema.NAME) }
@@ -324,13 +321,8 @@ class AppBackupStores(context: Context) : BackupStores {
         store.state.value.takeIf { store.readable && !startedOver(BookStateSerializer.NOTE) }
     }
 
-    /** False when `books.json` could not be read (nothing is written over it), or when it was not written, as [updateQueues]. */
-    override suspend fun updateBooks(change: (BookState) -> BookState): Boolean = withContext(Dispatchers.Main) {
-        val store = BooksGraph.store(app)
-        store.ready.first { it }
-        if (store.readable) store.change(change)
-        store.readable && store.writeNow()
-    }
+    /** The merge off the main thread ([app.lyrify.books.BookStore.changeNow]); false when `books.json` could not be read, or was not written, as [updateQueues]. */
+    override suspend fun updateBooks(change: (BookState) -> BookState): Boolean = withContext(Dispatchers.Main) { BooksGraph.store(app).changeNow(MERGE_TRIES, change = change) }
 
     /** None while `book-plays.db` started over, as [plays]. */
     override suspend fun bookPlays(): List<LoggedPlay>? = StatsGraph.bookLog(app).all()?.takeUnless { startedOver(StatsGraph.BOOK_PLAYS) }
@@ -421,10 +413,10 @@ object Backups {
 
     /**
      * Restores the [chosen] sections of [plan] into the app's stores; the queues, the song state and the books on the
-     * main thread.
+     * main thread. [huddleBack]: Huddle came back first ([RestorePlan.apply]).
      */
-    suspend fun restore(context: Context, plan: RestorePlan, chosen: Set<Section>): RestoreResult = withContext(Dispatchers.Default) {
-        plan.apply(chosen, AppBackupStores(context), newId = { UUID.randomUUID().toString() }) { Log.i(LOG_TAG, it) }
+    suspend fun restore(context: Context, plan: RestorePlan, chosen: Set<Section>, huddleBack: Boolean): RestoreResult = withContext(Dispatchers.Default) {
+        plan.apply(chosen, AppBackupStores(context), newId = { UUID.randomUUID().toString() }, huddleBack = huddleBack) { Log.i(LOG_TAG, it) }
     }
 
     private suspend fun library(app: Context) = (LibraryGraph.repository(app).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library

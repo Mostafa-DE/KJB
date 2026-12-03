@@ -69,6 +69,35 @@ class BookStoreTest {
     }
 
     @Test
+    fun `a restore's books that could not be written are taken back, so a later write never stores them unreported`() = runTest {
+        val storage = MemoryBooks().apply { writes = false }
+        val store = store(storage)
+        runCurrent()
+
+        assertFalse(store.changeNow(3, StandardTestDispatcher(testScheduler)) { it.markFolder("Music/Rips", emptyList(), on = true) })
+        assertEquals(BookState(), store.state.value)
+    }
+
+    @Test
+    fun `a restore's merge is worked out off the main thread, and again when the books changed meanwhile`() = runTest {
+        val storage = MemoryBooks()
+        val store = store(storage)
+        runCurrent()
+        var merges = 0
+
+        val changed = store.changeNow(3, StandardTestDispatcher(testScheduler)) { state ->
+            // The user marks a folder while the first merge is worked out.
+            if (++merges == 1) store.change { it.markFolder("Music/Tapes", emptyList(), on = true) }
+            state.markFolder("Music/Rips", emptyList(), on = true)
+        }
+
+        assertTrue(changed)
+        assertEquals(2, merges)
+        assertEquals(BookState().markFolder("Music/Tapes", emptyList(), on = true).markFolder("Music/Rips", emptyList(), on = true), store.state.value)
+        assertEquals(store.state.value, storage.stored)
+    }
+
+    @Test
     fun `a restore's write waits for a write already under way, so the older state never lands after it`() = runTest {
         val storage = MemoryBooks()
         val store = store(storage)
