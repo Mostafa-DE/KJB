@@ -131,7 +131,8 @@ class CoversTagsStore(private val file: File, private val log: (String) -> Unit 
                 log("tags: covers-tags.json unreadable (${text.length} chars), no note made (${e.javaClass.simpleName}), kept as it is")
                 return CoversTagsMemory()
             }
-            file.renameTo(File(file.path + UndoStore.ASIDE))
+            // Set aside, a fresh file takes its place: the note alone keeps them out, and Start fresh sticks.
+            if (file.renameTo(File(file.path + UndoStore.ASIDE))) save(CoversTagsMemory())
             log("tags: covers-tags.json unreadable (${text.length} chars), kept aside")
             return CoversTagsMemory()
         }

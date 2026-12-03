@@ -173,6 +173,8 @@ class DuplicatesStore(private val file: File, private val clock: () -> Long = Sy
             return DuplicatesMemory()
         }
         held = !keep(bytes)
+        // Kept aside: the file starts over too, so the note alone keeps the choices out and Start fresh sticks.
+        if (!held) save(DuplicatesMemory())
         return DuplicatesMemory()
     }
 
