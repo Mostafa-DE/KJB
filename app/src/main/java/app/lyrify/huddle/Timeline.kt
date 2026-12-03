@@ -106,9 +106,13 @@ data class Timeline(
 
     /**
      * One send of the timeline (section 6): [state] in today's wire form, the entry it names ([c], `c`) in its start [cn],
-     * the ids of its next songs ([ids], `i`), [rev], and each phone's last answer ([k]). tl2a puts the four on the wire.
+     * the ids of its next songs ([ids], `i`), [rev], and each phone's last answer ([k]), on the wire as [wire] puts them.
      */
-    data class Sent(val state: Message.CampState, val c: Long?, val cn: Long, val ids: List<Long>, val rev: Long, val k: Map<String, Answer>)
+    data class Sent(val state: Message.CampState, val c: Long?, val cn: Long, val ids: List<Long>, val rev: Long, val k: Map<String, Answer>) {
+        /** This send as it goes to a phone whose last answer is [answer] (tl2a): its entry, start, ids and rev on the state. */
+        fun wire(answer: Answer?): Message.CampState =
+            state.copy(c = c, cn = cn.takeIf { c != null }, rev = rev, k = answer, next = state.next.zip(ids) { song, id -> song.copy(id = id) })
+    }
 
     /** A change to the timeline (section 3). */
     sealed interface Command {
