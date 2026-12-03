@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -474,6 +476,9 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     /** The user's marks, from the moment `books.json` is read: the library groups by them ([app.lyrify.library.LibraryRepository]). */
     val marks: Flow<BookMarks> = combine(_ready, _state) { ready, state -> state.marks.takeIf { ready } }.filterNotNull().distinctUntilChanged()
 
+    /** One write at a time, each of the state as it is then: an older one never lands after a newer one. */
+    private val writing = Mutex()
+
     init {
         scope.launch {
             val read = try {
@@ -488,7 +493,7 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
             read?.let { _state.value = it }
             readable = read != null
             // Listening before the changes that waited for the read come in.
-            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { _state.drop(1).collect { storage.save(it) } }
+            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { _state.drop(1).collect { writing.withLock { storage.save(_state.value) } } }
             _ready.value = true
         }
     }
@@ -497,7 +502,7 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
      * The state written now, not after the change as usual: a restore waits for it, and only once it is in the file does
      * the store's started-over note go (backup/). False when it was not written.
      */
-    suspend fun writeNow(): Boolean = storage.save(_state.value)
+    suspend fun writeNow(): Boolean = writing.withLock { storage.save(_state.value) }
 
     /** [change] applied to the state; before it is read, once it is. */
     fun change(change: (BookState) -> BookState) {

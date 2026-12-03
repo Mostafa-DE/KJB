@@ -365,12 +365,18 @@ class QueueStoreTest {
         /** False: every write of the queues fails, as on a full disk. */
         var writes = true
         var written = 0
+        val landed = mutableListOf<QueueBook>()
+
+        /** A write under way waits for it, as one in its retry wait does. */
+        var hold: CompletableDeferred<Unit>? = null
 
         override suspend fun load(): Pair<QueueBook, Repeat> = withPlace(book, place) to (place?.repeat ?: Repeat.OFF)
 
         override suspend fun saveBook(book: QueueBook): Boolean {
+            hold?.await()
             if (!writes) return false
             written++
+            landed += book
             this.book = book
             return true
         }
@@ -399,6 +405,28 @@ class QueueStoreTest {
         assertTrue(core.writeNow())
         assertEquals(1, files.written)
         assertEquals(core.book.value, files.book)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a restore's queues wait for a write already under way, so the older queues never land after them`() = runTest {
+        val files = Files()
+        val core = PlayerCore(files, backgroundScope, wall = { currentTime })
+        runCurrent()
+        val held = CompletableDeferred<Unit>()
+        files.hold = held
+        core.edit { it.copy(recent = listOf("q-1")) to Unit }
+        runCurrent()
+        val before = core.book.value
+        files.hold = null
+        core.edit { it.copy(recent = listOf("q-2")) to Unit }
+        val written = async { core.writeNow() }
+        runCurrent()
+        held.complete(Unit)
+        runCurrent()
+
+        assertTrue(written.await())
+        assertEquals(listOf(before, core.book.value), files.landed.take(2))
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

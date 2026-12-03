@@ -3,7 +3,9 @@ package app.lyrify.player
 import androidx.datastore.core.DataStore
 import app.lyrify.library.SongRef
 import app.lyrify.settings.RememberPlace
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -35,11 +37,17 @@ class ExtrasDriverTest {
 
         /** False: every write fails, as on a full disk. */
         var writes = true
+        val landed = mutableListOf<SongState>()
+
+        /** A write under way waits for it, as one in its retry wait does. */
+        var hold: CompletableDeferred<Unit>? = null
 
         override suspend fun load(): SongState = stored
 
         override suspend fun save(state: SongState): Boolean {
+            hold?.await()
             if (!writes) return false
+            landed += state
             stored = state
             saves++
             return true
@@ -69,6 +77,27 @@ class ExtrasDriverTest {
     }
 
     // The shared extras
+
+    @Test
+    fun `a restore's song state waits for a write already under way, so the older state never lands after it`() = runTest {
+        val storage = MemoryStorage()
+        val extras = PlayerExtras(storage, backgroundScope)
+        runCurrent()
+        val held = CompletableDeferred<Unit>()
+        storage.hold = held
+        extras.edit { it.copy(places = mapOf(long.song.path to 60_000L)) to Unit }
+        runCurrent()
+        val before = extras.state.value
+        storage.hold = null
+        extras.edit { it.copy(places = mapOf(long.song.path to 90_000L)) to Unit }
+        val written = async { extras.writeNow() }
+        runCurrent()
+        held.complete(Unit)
+        runCurrent()
+
+        assertTrue(written.await())
+        assertEquals(listOf(before, extras.state.value), storage.landed.take(2))
+    }
 
     @Test
     fun `a restore's song state is written at once, and says when every write fails, so its note stays`() = runTest {

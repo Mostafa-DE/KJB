@@ -2,10 +2,12 @@ package app.lyrify.books
 
 import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -36,9 +38,13 @@ class BookStoreTest {
         /** False: every write fails, as on a full disk. */
         var writes = true
 
+        /** A write under way waits for it, as one in its retry wait does. */
+        var hold: CompletableDeferred<Unit>? = null
+
         override suspend fun load(): BookState = if (fails) error("damaged") else stored
 
         override suspend fun save(state: BookState): Boolean {
+            hold?.await()
             if (!writes) return false
             saved += state
             stored = state
@@ -60,6 +66,27 @@ class BookStoreTest {
         storage.writes = true
         assertTrue(store.writeNow())
         assertEquals(store.state.value, storage.stored)
+    }
+
+    @Test
+    fun `a restore's write waits for a write already under way, so the older state never lands after it`() = runTest {
+        val storage = MemoryBooks()
+        val store = store(storage)
+        runCurrent()
+        val held = CompletableDeferred<Unit>()
+        storage.hold = held
+        store.change { it.markFolder("Music/Rips", emptyList(), on = true) }
+        runCurrent()
+        val before = store.state.value
+        storage.hold = null
+        store.change { it.markFolder("Music/Tapes", emptyList(), on = true) }
+        val written = async { store.writeNow() }
+        runCurrent()
+        held.complete(Unit)
+        runCurrent()
+
+        assertTrue(written.await())
+        assertEquals(listOf(before, store.state.value), storage.saved.take(2))
     }
 
     @Test

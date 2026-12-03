@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -110,6 +112,9 @@ class PlayerCore(
     /** Counts [flush]es: [keep] writes a change still waiting when it moves. */
     private val flushes = MutableStateFlow(0L)
 
+    /** One write of the queues at a time, each of them as they are then: older ones never land after newer ones. */
+    private val writing = Mutex()
+
     init {
         scope.launch {
             val read = try {
@@ -142,7 +147,7 @@ class PlayerCore(
         while (true) {
             val book = _book.first { it !== written }
             val asked = flushes.value
-            storage.saveBook(book)
+            writing.withLock { storage.saveBook(_book.value) }
             written = book
             withTimeoutOrNull(PLACES_EVERY_MS) { combine(_book, flushes) { now, flushed -> flushed != asked || !placesOnly(book, now) }.first { it } }
         }
@@ -152,7 +157,7 @@ class PlayerCore(
      * The queues written now, not after the change as [keep] does: a restore waits for it, and only once they are in the
      * file does their started-over note go (backup/). False when they were not written.
      */
-    suspend fun writeNow(): Boolean = storage.saveBook(_book.value)
+    suspend fun writeNow(): Boolean = writing.withLock { storage.saveBook(_book.value) }
 
     /** A change still waiting to be written ([keep]) is written now: the player pausing, the app going to the background, the service ending. */
     fun flush() {
