@@ -41,6 +41,7 @@ import app.lyrify.library.SongsRead
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LyricsFilter
 import app.lyrify.settings.Settings
 import app.lyrify.stats.SongPlays
 import app.lyrify.stats.recapMonthOf
@@ -52,6 +53,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
@@ -65,6 +67,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.ZoneId
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Library at 7,000 songs (area council u4, 2026-12-03): its lists sort off the main thread, once per change the user
@@ -245,6 +248,63 @@ class LibrarySmoothnessTest {
             }
         } finally {
             runBlocking { Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(recapSeen = before)) } }
+        }
+    }
+
+    @Test
+    fun underShowAllALedgerWriteSortsNothingAndMakesNoNewList() {
+        // The lead's condition (2026-12-04): under Show All the Songs tab does not read a ledger write at all, so it
+        // neither sorts nor lists again. A sort cannot be counted from outside, so this watches whether the tab reads the
+        // write; under a Show filter it does (the filter of the kept sort), which shows the watch works.
+        val reads = AtomicInteger()
+        val written = mutableStateOf(LedgerState(), referentialEqualityPolicy())
+        val ledger = object : State<LedgerState> {
+            override val value: LedgerState
+                get() = written.value.also { if (Throwable().stackTrace.any { "SongsTab" in it.className || "SongsTab" in it.methodName }) reads.incrementAndGet() }
+        }
+        val activity = compose.activity
+        val before = runBlocking { Lyrify.settings(activity).settings.first() }.library.songFilter
+        useLibrary(songs)
+        try {
+            runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(library = it.library.copy(songFilter = LyricsFilter.ALL)) }) }
+            compose.setContent { Shell(ledger) { LibraryPage() } }
+            compose.waitUntil(10_000) { rows().size == 5 }
+            reads.set(0)
+            compose.runOnUiThread { written.value = LedgerState().put(synced(songs[1])) }
+            compose.waitForIdle()
+            assertEquals("reads under Show All", 0, reads.get())
+            assertEquals(5, rows().size)
+            runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(library = it.library.copy(songFilter = LyricsFilter.SYNCED)) }) }
+            compose.waitUntil(5_000) { rows().size == 1 }
+            reads.set(0)
+            compose.runOnUiThread { written.value = written.value.put(synced(songs[2])) }
+            compose.waitUntil(5_000) { rows().size == 2 }
+            assertTrue("reads under Show Synced", reads.get() > 0)
+        } finally {
+            runBlocking { Lyrify.settings(activity).update { it.copy(library = it.library.copy(songFilter = before)) } }
+        }
+    }
+
+    @Test
+    fun aSlowReadOfTheCardsFriendsSentNeverHoldsLibrarysSongsBack() {
+        // The lead's condition (2026-12-04): what leads the list is read from the phone only, and a piece slow to read at
+        // a cold start (here the cards friends sent, held behind the history's move) is left out until it is read.
+        val huddle = HuddleGraph.huddle(compose.activity)
+        val moving = Huddle::class.java.getDeclaredField("moving").apply { isAccessible = true }.get(huddle) as Mutex
+        val inHistory = Huddle::class.java.getDeclaredField("inHistory").apply { isAccessible = true }
+        runBlocking { moving.lock() }
+        inHistory.setBoolean(huddle, false)
+        useLibrary(songs)
+        try {
+            compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { LibraryPage() } }
+            val until = System.currentTimeMillis() + 3_000
+            while (rows().isEmpty() && System.currentTimeMillis() < until) {
+                compose.mainClock.advanceTimeBy(50)
+                Thread.sleep(20)
+            }
+            assertEquals(5, rows().size)
+        } finally {
+            moving.unlock()
         }
     }
 

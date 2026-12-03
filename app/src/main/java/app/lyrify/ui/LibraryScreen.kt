@@ -101,6 +101,7 @@ import app.lyrify.tags.NameKind
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Received
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 import java.text.Collator
@@ -180,8 +181,9 @@ data class LibraryHead(val opensOn: LibraryTab, val recap: YearMonth?, val frien
 /**
  * [LibraryHead], null until Huddle, the cards friends sent and the month's recap are read: the tabs show no row until
  * then, so the friends row, a friend's card and the recap card are in the first frame with the songs and never push
- * them down a moment later (area council u4). Space kept for them instead would leave a gap for a user with no friends;
- * the wait is for a settings file and two small reads, done while the songs are sorted.
+ * them down a moment later (area council u4). Space kept for them instead would leave a gap for a user with no friends.
+ * All three are read from the phone, never the network, while the songs are sorted; one still unread after
+ * [HEAD_WAIT_MS] (the recap reads the whole play log) is left out until it is read, so it never holds the songs back.
  */
 @Composable
 private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): LibraryHead? {
@@ -202,12 +204,15 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
     val months by produceState<List<YearMonth>?>(null, month, settings.library.leftOutOfInsights, open) {
         value = if (open) withContext(Dispatchers.Default) { StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) } else value.orEmpty()
     }
+    val waited by produceState(false) {
+        delay(HEAD_WAIT_MS)
+        value = true
+    }
     return remember(opensOn, month, seen, open) {
         derivedStateOf(structuralEqualityPolicy()) {
-            val friends = state.value?.friends ?: return@derivedStateOf null
-            if (inbox.value == null) return@derivedStateOf null
-            val recap = if (open) month.takeIf { recapDue(month, months ?: return@derivedStateOf null, seen) } else null
-            LibraryHead(opensOn, recap, friends.isNotEmpty(), state, inbox)
+            if (!waited && (state.value == null || inbox.value == null || (open && months == null))) return@derivedStateOf null
+            val recap = if (open) months?.let { read -> month.takeIf { recapDue(month, read, seen) } } else null
+            LibraryHead(opensOn, recap, state.value?.friends.orEmpty().isNotEmpty(), state, inbox)
         }
     }.value
 }
@@ -370,6 +375,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
             val ledger = kept.value
             val inputs = listOf(library, ledger, settings, known, today)
             if (sortedFor.value?.zip(inputs)?.all { (kept, now) -> kept === now } == true) return@collectLatest
+            // No sort reads the ledger (sortSongs takes none); one that did would keep it here, and only filters skip a sort.
             val order = listOf(library, settings, known)
             val before = value
             val sameDay = sortedFor.value?.last() === today
@@ -1063,3 +1069,6 @@ fun filterCounts(songs: List<Song>, statuses: (Song) -> LyricsStatus?): Map<Lyri
     val marks = songs.groupingBy { lyricsMark(statuses(it)) }.eachCount()
     return LyricsFilter.entries.associateWith { filter -> marks.filterKeys(filter::shows).values.sum() }
 }
+
+/** The longest Library waits for what leads its list before it shows the songs without it. */
+private const val HEAD_WAIT_MS: Long = 250
