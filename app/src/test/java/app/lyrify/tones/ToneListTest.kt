@@ -140,7 +140,7 @@ class ToneListTest {
 
         assertEquals(TonesState(), store(file).state.first())
 
-        assertEquals(listOf("tones-corrupt-$NOW.json"), backupDir.list()?.toList())
+        assertEquals(listOf("tones-corrupt-$NOW.json", "tones-started-over"), backupDir.list().orEmpty().sorted())
         assertEquals(broken, File(backupDir, "tones-corrupt-$NOW.json").readText())
         // The log names the copy and its size, never what the list holds.
         assertTrue(logs.toString(), logs.any { "tones-corrupt-$NOW.json" in it && "${broken.length} bytes" in it })
@@ -155,7 +155,7 @@ class ToneListTest {
 
         store(second, now = NOW + 1).state.first()
 
-        assertEquals(listOf("tones-corrupt-${NOW + 1}.json"), backupDir.list()?.toList())
+        assertEquals(listOf("tones-corrupt-${NOW + 1}.json", "tones-started-over"), backupDir.list().orEmpty().sorted())
         assertEquals("not json either", File(backupDir, "tones-corrupt-${NOW + 1}.json").readText())
     }
 

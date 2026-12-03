@@ -25,15 +25,19 @@ import app.lyrify.Lyrify
 import app.lyrify.audio.EqProfiles
 import app.lyrify.audio.EqProfilesStore
 import app.lyrify.books.BookState
+import app.lyrify.books.BookStateSerializer
 import app.lyrify.books.BooksGraph
 import app.lyrify.data.LedgerRepository
+import app.lyrify.data.LedgerSerializer
 import app.lyrify.data.LedgerState
 import app.lyrify.data.SharedWrite
 import app.lyrify.data.SharedWrites
+import app.lyrify.data.StartedOver
 import app.lyrify.downloads.Downloads
 import app.lyrify.downloads.DownloadsMemory
 import app.lyrify.dupes.duplicates
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddleSerializer
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
@@ -42,10 +46,13 @@ import app.lyrify.overnight.AiLyrics
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueBook
+import app.lyrify.player.QueuesSerializer
 import app.lyrify.player.Repeat
 import app.lyrify.player.SongState
+import app.lyrify.player.SongStateSerializer
 import app.lyrify.settings.BackupSettings
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsSerializer
 import app.lyrify.stats.Interaction
 import app.lyrify.stats.LoggedPlay
 import app.lyrify.stats.StatsGraph
@@ -57,6 +64,7 @@ import app.lyrify.tags.TagsGraph
 import app.lyrify.tags.fileMark as markOf
 import app.lyrify.tones.SavedTone
 import app.lyrify.tones.ToneListStore
+import app.lyrify.tones.TonesSerializer
 import app.lyrify.tones.TonesState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -164,12 +172,13 @@ class AppBackupStores(context: Context) : BackupStores {
 
     /**
      * The book with the place of the queue playing now folded in, so a backup holds its song and second. Null while
-     * `queues.json` could not be read (PlayerCore.stored): a backup leaves the queues out rather than save none.
+     * `queues.json` could not be read (PlayerCore.stored), or the queues started over from it ([startedOver]): a backup
+     * leaves the queues out rather than save none.
      */
     override suspend fun queues(): QueueBook? = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
         core.ready.first { it }
-        if (core.stored) core.edit { it to it } ?: core.book.value else null
+        if (core.stored && !startedOver(QueuesSerializer.NOTE)) core.edit { it to it } ?: core.book.value else null
     }
 
     /** False while `queues.json` could not be read: the change would live in memory only, and be lost. */
@@ -185,11 +194,11 @@ class AppBackupStores(context: Context) : BackupStores {
 
     override suspend fun addPlays(plays: List<LoggedPlay>, interactions: List<Interaction>): Boolean = StatsGraph.log(app).putAll(plays, interactions)
 
-    /** Null while `song-state.json` could not be read ([PlayerExtras.readable]), as [books]. */
+    /** Null while `song-state.json` could not be read ([PlayerExtras.readable]) or the state started over, as [books]. */
     override suspend fun songState(): SongState? = withContext(Dispatchers.Main) {
         val extras = PlayerExtras.of(app)
         extras.ready.first { it }
-        extras.state.value.takeIf { extras.readable }
+        extras.state.value.takeIf { extras.readable && !startedOver(SongStateSerializer.NOTE) }
     }
 
     /**
@@ -212,12 +221,13 @@ class AppBackupStores(context: Context) : BackupStores {
 
     override suspend fun replaceEqualizer(profiles: EqProfiles): Boolean = withContext(Dispatchers.IO) { EqProfilesStore.of(app).save(profiles) }
 
-    /** None while the ledger cannot be read: a backup leaves it out rather than save it empty. */
-    override suspend fun ledger(): LedgerState? = ledger.ledger.first().takeIf { it.readable }
+    /** None while the ledger cannot be read, or started over: a backup leaves it out rather than save it empty. */
+    override suspend fun ledger(): LedgerState? = ledger.ledger.first().takeIf { it.readable && !startedOver(LedgerSerializer.NOTE) }
 
     override suspend fun updateLedger(change: (LedgerState) -> LedgerState): Boolean = ledger.update(change)
 
-    override suspend fun settings(): Settings = Lyrify.settings(app).settings.first()
+    /** None while the settings started over, as [ledger]. */
+    override suspend fun settings(): Settings? = Lyrify.settings(app).settings.first().takeUnless { startedOver(SettingsSerializer.NOTE) }
 
     override suspend fun updateSettings(change: (Settings) -> Settings): Boolean = Lyrify.settings(app).update(change)
 
@@ -243,7 +253,8 @@ class AppBackupStores(context: Context) : BackupStores {
         return true
     }
 
-    override suspend fun tones(): TonesState = ToneListStore.of(app).state.first()
+    /** None while the tones started over, as [ledger]. */
+    override suspend fun tones(): TonesState? = ToneListStore.of(app).state.first().takeUnless { startedOver(TonesSerializer.NOTE) }
 
     override suspend fun addTones(tones: List<SavedTone>): Boolean = ToneListStore.of(app).putAll(tones)
 
@@ -283,11 +294,11 @@ class AppBackupStores(context: Context) : BackupStores {
 
     override suspend fun fileMark(path: String): FileMark? = withContext(Dispatchers.IO) { markOf(path) }
 
-    /** Null when `books.json` could not be read: a backup leaves the books out rather than keep none. */
+    /** Null when `books.json` could not be read, or the books started over: a backup leaves them out rather than keep none. */
     override suspend fun books(): BookState? = withContext(Dispatchers.Main) {
         val store = BooksGraph.store(app)
         store.ready.first { it }
-        store.state.value.takeIf { store.readable }
+        store.state.value.takeIf { store.readable && !startedOver(BookStateSerializer.NOTE) }
     }
 
     /** False when `books.json` could not be read: nothing is written over it. */
@@ -310,6 +321,9 @@ class AppBackupStores(context: Context) : BackupStores {
 
     override suspend fun updateDownloads(change: (DownloadsMemory) -> DownloadsMemory): Boolean = Downloads.change(app, change)
 
+    /** Whether the store whose [StartedOver] note is [note] started over from a file it could not read, and wrote none since. */
+    private fun startedOver(note: String): Boolean = StartedOver(app.filesDir, note).pending
+
     private companion object {
         const val MERGE_TRIES: Int = 3
     }
@@ -324,8 +338,10 @@ object Backups {
      */
     suspend fun make(context: Context, whole: Boolean = false): ByteArray? = withContext(Dispatchers.IO) {
         val app = context.applicationContext
-        // Huddle always: sealed with the backup passphrase, plain without one (huddle/HuddleStore.kt, HuddleBackup).
-        val snapshot = AppBackupStores(app).snapshot().copy(huddle = HuddleGraph.huddle(app).backupSection())
+        // Huddle always: sealed with the backup passphrase, plain without one (huddle/HuddleStore.kt, HuddleBackup); none
+        // while it started over from a file it could not read (StartedOver), as the other stores.
+        val huddle = if (StartedOver(app.filesDir, HuddleSerializer.NOTE).pending) null else HuddleGraph.huddle(app).backupSection()
+        val snapshot = AppBackupStores(app).snapshot().copy(huddle = huddle)
         val songs = library(app)?.all
         val bytes = ByteArrayOutputStream().also { BackupBundle.write(snapshot, songs.orEmpty(), BuildConfig.VERSION_NAME, System.currentTimeMillis(), it) }.toByteArray()
         val read = snapshot.stores.count { it != null }

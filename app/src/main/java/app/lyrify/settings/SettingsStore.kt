@@ -9,6 +9,7 @@ import androidx.datastore.core.Serializer
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.dataStoreFile
 import app.lyrify.LOG_TAG
+import app.lyrify.data.StartedOver
 import app.lyrify.data.writeWithRetries
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +54,7 @@ internal class SettingsSerializer(private val backupDir: File, private val clock
 
     /** The name of the copy of [bytes] in [backupDir]: the one there when it holds them, else a new one replacing it. */
     private fun keep(bytes: ByteArray): String {
+        StartedOver(backupDir, NOTE).mark()
         val copies = backupDir.listFiles().orEmpty().filter { it.name.startsWith(BACKUP_PREFIX) && it.name.endsWith(BACKUP_SUFFIX) }
         copies.firstOrNull { it.length() == bytes.size.toLong() && it.readBytes().contentEquals(bytes) }?.let { return it.name }
         val copy = File(backupDir, "$BACKUP_PREFIX${clock()}$BACKUP_SUFFIX")
@@ -69,9 +71,11 @@ internal class SettingsSerializer(private val backupDir: File, private val clock
         return copy.name
     }
 
-    private companion object {
-        const val BACKUP_PREFIX: String = "settings-corrupt-"
-        const val BACKUP_SUFFIX: String = ".json"
+    companion object {
+        /** Its [StartedOver] note's name. */
+        const val NOTE: String = "settings"
+        private const val BACKUP_PREFIX: String = "settings-corrupt-"
+        private const val BACKUP_SUFFIX: String = ".json"
     }
 }
 
@@ -109,14 +113,18 @@ private object SettingsFile {
 }
 
 /** The settings in a typed DataStore; one file per process however many repositories are made. */
-class SettingsRepository(context: Context) : SettingsStore {
-    private val store: DataStore<Settings> = SettingsFile.store(context)
+class SettingsRepository internal constructor(
+    private val store: DataStore<Settings>,
+    private val startedOver: StartedOver?,
+    private val log: (String) -> Unit,
+) : SettingsStore {
+    constructor(context: Context) : this(SettingsFile.store(context), StartedOver(context.applicationContext.filesDir, SettingsSerializer.NOTE), { Log.w(LOG_TAG, it) })
 
-    override val settings: Flow<Settings> = readableSettings(store.data) { Log.w(LOG_TAG, it) }
+    override val settings: Flow<Settings> = readableSettings(store.data, log)
 
     /** A failed write is retried a few times, then reported. */
     override suspend fun update(change: (Settings) -> Settings): Boolean =
-        writeWithRetries(onFailure = { Log.w(LOG_TAG, "settings not written: ${it.javaClass.simpleName}") }) {
+        writeWithRetries(onFailure = { log("settings not written: ${it.javaClass.simpleName}") }, startedOver) {
             store.updateData(change)
         }
 }

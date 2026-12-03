@@ -631,7 +631,7 @@ class SettingsStoreTest {
 
         assertEquals(Settings(), store(settingsFile("not settings")).data.first())
 
-        assertEquals(listOf("other.json", "settings-corrupt-$NOW.json"), backupDir.list().orEmpty().sorted())
+        assertEquals(listOf("other.json", "settings-corrupt-$NOW.json", "settings-started-over"), backupDir.list().orEmpty().sorted())
     }
 
     private companion object {

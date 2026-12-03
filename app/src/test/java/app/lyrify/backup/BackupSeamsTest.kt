@@ -1,8 +1,13 @@
 package app.lyrify.backup
 
+import app.lyrify.books.BookFiles
+import app.lyrify.books.BookState
+import app.lyrify.books.BookStateSerializer
+import app.lyrify.books.booksStore
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerJson
 import app.lyrify.data.LedgerRepository
+import app.lyrify.data.LedgerSerializer
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
 import app.lyrify.data.StartedOver
@@ -11,6 +16,10 @@ import app.lyrify.downloads.DownloadsMemory
 import app.lyrify.downloads.DownloadsStore
 import app.lyrify.dupes.DuplicatesMemory
 import app.lyrify.dupes.DuplicatesStore
+import app.lyrify.huddle.HuddleFiles
+import app.lyrify.huddle.HuddleSerializer
+import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.huddleStore
 import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistsJson
 import app.lyrify.library.PlaylistsRepository
@@ -18,6 +27,20 @@ import app.lyrify.library.PlaylistsSerializer
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.playlistsStore
 import app.lyrify.library.search.RecentSearchesStore
+import app.lyrify.player.PlaceFile
+import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueFiles
+import app.lyrify.player.QueuesSerializer
+import app.lyrify.player.SongState
+import app.lyrify.player.SongStateFiles
+import app.lyrify.player.SongStateSerializer
+import app.lyrify.player.Speed
+import app.lyrify.player.queuesStore
+import app.lyrify.player.songStateStore
+import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsRepository
+import app.lyrify.settings.SettingsSerializer
+import app.lyrify.settings.settingsStore
 import app.lyrify.stats.FakePlayLog
 import app.lyrify.stats.LoggedPlay
 import app.lyrify.tags.CoversTagsMemory
@@ -27,6 +50,8 @@ import app.lyrify.tags.NameKind
 import app.lyrify.tags.NamePair
 import app.lyrify.tones.ToneListStore
 import app.lyrify.tones.TonesJson
+import app.lyrify.tones.TonesSerializer
+import app.lyrify.tones.TonesState
 import app.lyrify.tones.tonesStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -138,6 +163,100 @@ class BackupSeamsTest {
         assertTrue(again.delete("a"))
         assertEquals(PlaylistsState(), again.stored())
         assertTrue(files.listFiles().orEmpty().any { it.name.startsWith("playlists-corrupt-") })
+    }
+
+    // The other stores that start over keep the same note (StartedOver): made when the file is set aside, gone at the
+    // store's first write; while it is there AppBackupStores reads the store as none.
+
+    @Test
+    fun `settings started over from a corrupt file leave a note, until they are written`() = runBlocking {
+        val file = File(folder.root, "settings.json").apply { writeText("{ not settings") }
+        val files = folder.newFolder("files")
+        val note = StartedOver(files, SettingsSerializer.NOTE)
+        val store = SettingsRepository(settingsStore(file, files, scope, clock = { 1 }) {}, note) {}
+
+        assertEquals(Settings(), store.settings.first())
+        assertTrue(note.pending)
+        assertTrue(store.update { it.copy(playerUi = it.playerUi.copy(showLyrics = false)) })
+        assertFalse(note.pending)
+    }
+
+    @Test
+    fun `queues started over from a corrupt file leave a note, until they are written`() = runBlocking {
+        val file = File(folder.root, "queues.json").apply { writeText("{ not queues") }
+        val files = folder.newFolder("files")
+        val note = StartedOver(files, QueuesSerializer.NOTE)
+        val queues = QueueFiles(queuesStore(file, files, scope, clock = { 1 }) {}, PlaceFile(File(folder.root, "playback.json")), Dispatchers.IO, note) {}
+
+        assertEquals(QueueBook(), queues.load().first)
+        assertTrue(note.pending)
+        queues.saveBook(QueueBook(jumps = 1))
+        assertFalse(note.pending)
+    }
+
+    @Test
+    fun `tones started over from a corrupt file leave a note, until a tone is stored`() = runBlocking {
+        val file = File(folder.root, "tones.json").apply { writeText("{ not tones") }
+        val files = folder.newFolder("files")
+        val note = StartedOver(files, TonesSerializer.NOTE)
+        val store = ToneListStore(tonesStore(file, files, scope, clock = { 1 }) {}, note) {}
+
+        assertEquals(TonesState(), store.state.first())
+        assertTrue(note.pending)
+        assertTrue(store.put(BackupFixtures.tone))
+        assertFalse(note.pending)
+    }
+
+    @Test
+    fun `a ledger started over from a corrupt file leaves a note, until an entry is stored`() = runBlocking {
+        val file = File(folder.root, "ledger.json").apply { writeText("{ not a ledger") }
+        val files = folder.newFolder("files")
+        val note = StartedOver(files, LedgerSerializer.NOTE)
+        val store = LedgerRepository(ledgerStore(file, files, scope, clock = { 1 }) {}, note) {}
+
+        assertEquals(emptyMap<String, LedgerEntry>(), store.ledger.first().entries)
+        assertTrue(note.pending)
+        assertTrue(store.update { it.put(LedgerEntry(lantern.path, "Paper Lantern", "Kit Calloway", null, 201_000, LyricsStatus.NOT_FOUND, updatedAt = 1)) })
+        assertFalse(note.pending)
+    }
+
+    @Test
+    fun `books started over from a corrupt file leave a note, until they are written`() = runBlocking {
+        val file = File(folder.root, "books.json").apply { writeText("{ not books") }
+        val files = folder.newFolder("files")
+        val note = StartedOver(files, BookStateSerializer.NOTE)
+        val books = BookFiles(booksStore(file, files, scope, clock = { 1 }) {}, Dispatchers.IO, note) {}
+
+        assertEquals(BookState(), books.load())
+        assertTrue(note.pending)
+        books.save(BookState().markSongs(listOf(lantern.path), on = true))
+        assertFalse(note.pending)
+    }
+
+    @Test
+    fun `song state started over from a corrupt file leaves a note, until it is written`() = runBlocking {
+        val file = File(folder.root, "song-state.json").apply { writeText("{ not a song state") }
+        val files = folder.newFolder("files")
+        val note = StartedOver(files, SongStateSerializer.NOTE)
+        val songs = SongStateFiles(songStateStore(file, files, scope, clock = { 1 }) {}, Dispatchers.IO, note) {}
+
+        assertEquals(SongState(), songs.load())
+        assertTrue(note.pending)
+        songs.save(SongState(usual = Speed(1.25f)))
+        assertFalse(note.pending)
+    }
+
+    @Test
+    fun `huddle started over from a corrupt file leaves a note, until it is written`() = runBlocking {
+        val file = File(folder.root, "huddle.json").apply { writeText("{ not a huddle") }
+        val files = folder.newFolder("files")
+        val note = StartedOver(files, HuddleSerializer.NOTE)
+        val huddle = HuddleFiles(huddleStore(file, files, scope, clock = { 1 }) {}, note) {}
+
+        assertEquals(HuddleState(), huddle.state.first())
+        assertTrue(note.pending)
+        assertTrue(huddle.change { it.copy(name = "Juniper") })
+        assertFalse(note.pending)
     }
 
     @Test

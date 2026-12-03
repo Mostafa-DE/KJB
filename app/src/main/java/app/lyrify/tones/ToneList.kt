@@ -9,6 +9,7 @@ import androidx.datastore.core.Serializer
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.dataStoreFile
 import app.lyrify.LOG_TAG
+import app.lyrify.data.StartedOver
 import app.lyrify.data.writeWithRetries
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -145,6 +146,7 @@ internal class TonesSerializer(private val backupDir: File, private val clock: (
     }
 
     private fun keep(bytes: ByteArray): String {
+        StartedOver(backupDir, NOTE).mark()
         val copies = backupDir.listFiles().orEmpty().filter { it.name.startsWith(BACKUP_PREFIX) && it.name.endsWith(BACKUP_SUFFIX) }
         copies.firstOrNull { it.length() == bytes.size.toLong() && it.readBytes().contentEquals(bytes) }?.let { return it.name }
         val copy = File(backupDir, "$BACKUP_PREFIX${clock()}$BACKUP_SUFFIX")
@@ -161,9 +163,11 @@ internal class TonesSerializer(private val backupDir: File, private val clock: (
         return copy.name
     }
 
-    private companion object {
-        const val BACKUP_PREFIX: String = "tones-corrupt-"
-        const val BACKUP_SUFFIX: String = ".json"
+    companion object {
+        /** Its [StartedOver] note's name. */
+        const val NOTE: String = "tones"
+        private const val BACKUP_PREFIX: String = "tones-corrupt-"
+        private const val BACKUP_SUFFIX: String = ".json"
     }
 }
 
@@ -177,7 +181,7 @@ internal fun tonesStore(file: File, backupDir: File, scope: CoroutineScope, cloc
     )
 
 /** [ToneList] on a DataStore; a failed write is retried a few times, then reported. */
-class ToneListStore internal constructor(private val store: DataStore<TonesState>, private val log: (String) -> Unit) : ToneList {
+class ToneListStore internal constructor(private val store: DataStore<TonesState>, private val startedOver: StartedOver? = null, private val log: (String) -> Unit) : ToneList {
     override val state: Flow<TonesState> = store.data.catch { e ->
         if (e !is IOException) throw e
         log("tones list unreadable: ${e.javaClass.simpleName}")
@@ -194,7 +198,7 @@ class ToneListStore internal constructor(private val store: DataStore<TonesState
     override suspend fun retain(ids: Set<Long>): Boolean = write { it.retain(ids) }
 
     private suspend fun write(change: (TonesState) -> TonesState): Boolean =
-        writeWithRetries(onFailure = { log("tones list not written: ${it.javaClass.simpleName}") }) { store.updateData(change) }
+        writeWithRetries(onFailure = { log("tones list not written: ${it.javaClass.simpleName}") }, startedOver) { store.updateData(change) }
 
     companion object {
         private var shared: ToneListStore? = null
@@ -208,7 +212,7 @@ class ToneListStore internal constructor(private val store: DataStore<TonesState
             val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
             val file = context.applicationContext.dataStoreFile("tones.json")
             val store = tonesStore(file, context.applicationContext.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
-            ToneListStore(store, log)
+            ToneListStore(store, StartedOver(context.applicationContext.filesDir, TonesSerializer.NOTE), log)
         }.also { shared = it }
     }
 }

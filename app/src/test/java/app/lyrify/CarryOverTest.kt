@@ -145,7 +145,7 @@ class CarryOverTest {
         val text = fixture("tones.json")
         val file = placed("datastore/tones.json", text)
 
-        val state = ToneListStore(tonesStore(file, files, scope, clock = { NOW }, log = ::log), ::log).state.first()
+        val state = ToneListStore(tonesStore(file, files, scope, clock = { NOW }, log = ::log), log = ::log).state.first()
 
         assertEquals(setOf(5001L, 5002L, 5003L, 4001L), state.tones.keys)
         assertTrue(state.unknown.isEmpty())
@@ -268,7 +268,7 @@ class CarryOverTest {
         val duplicates = fixture("duplicates.json").take(900)
 
         assertEquals(LedgerState(), ledgerStore(placed("datastore/ledger.json", ledger), files, scope, clock = { NOW }, log = ::log).data.first())
-        assertEquals(TonesState(), ToneListStore(tonesStore(placed("datastore/tones.json", tones), files, scope, clock = { NOW }, log = ::log), ::log).state.first())
+        assertEquals(TonesState(), ToneListStore(tonesStore(placed("datastore/tones.json", tones), files, scope, clock = { NOW }, log = ::log), log = ::log).state.first())
         assertEquals(DuplicatesMemory(), DuplicatesStore(placed("duplicates.json", duplicates), clock = { NOW }, log = ::log).load())
 
         val kept = mapOf("ledger" to ledger, "tones" to tones, "duplicates" to duplicates).filter { (store, text) ->

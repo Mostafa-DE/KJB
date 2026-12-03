@@ -7,6 +7,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.dataStoreFile
 import app.lyrify.LOG_TAG
 import app.lyrify.books.BooksGraph
+import app.lyrify.data.StartedOver
 import app.lyrify.data.writeWithRetries
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
@@ -51,6 +52,7 @@ class QueueFiles internal constructor(
     private val store: DataStore<QueueBook>,
     private val places: PlaceFile,
     private val io: CoroutineDispatcher,
+    private val startedOver: StartedOver? = null,
     private val log: (String) -> Unit,
 ) : QueueStorage {
     /** Throws when `queues.json` cannot be read (an IOException too): [PlayerCore] then writes nothing over it. */
@@ -61,7 +63,7 @@ class QueueFiles internal constructor(
     }
 
     override suspend fun saveBook(book: QueueBook) {
-        writeWithRetries(onFailure = { log("queues not written: ${it.javaClass.simpleName}") }) { store.updateData { book } }
+        writeWithRetries(onFailure = { log("queues not written: ${it.javaClass.simpleName}") }, startedOver) { store.updateData { book } }
     }
 
     override suspend fun savePlace(place: PlaybackPlace) {
@@ -302,7 +304,7 @@ object PlayerGraph {
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
         val io = Dispatchers.IO.limitedParallelism(1)
         val store = queuesStore(app.dataStoreFile("queues.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
-        PlayerCore(QueueFiles(store, PlaceFile(File(app.filesDir, "playback.json"), log), io, log), scope, System::currentTimeMillis, log = log).also { created ->
+        PlayerCore(QueueFiles(store, PlaceFile(File(app.filesDir, "playback.json"), log), io, StartedOver(app.filesDir, QueuesSerializer.NOTE), log), scope, System::currentTimeMillis, log = log).also { created ->
             // Each library read: moved songs take their new path, and songs gone leave the saved queues.
             scope.launch {
                 created.ready.first { it }

@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.Serializer
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import app.lyrify.data.StartedOver
 import app.lyrify.library.SongRef
 import app.lyrify.library.search.searchSource
 import kotlinx.coroutines.CoroutineScope
@@ -388,6 +389,7 @@ internal class QueuesSerializer(private val backupDir: File, private val clock: 
     }
 
     private fun keep(bytes: ByteArray): String {
+        StartedOver(backupDir, NOTE).mark()
         val copies = backupDir.listFiles().orEmpty().filter { it.name.startsWith(BACKUP_PREFIX) && it.name.endsWith(BACKUP_SUFFIX) }
         copies.firstOrNull { it.length() == bytes.size.toLong() && it.readBytes().contentEquals(bytes) }?.let { return it.name }
         val copy = File(backupDir, "$BACKUP_PREFIX${clock()}$BACKUP_SUFFIX")
@@ -404,9 +406,11 @@ internal class QueuesSerializer(private val backupDir: File, private val clock: 
         return copy.name
     }
 
-    private companion object {
-        const val BACKUP_PREFIX: String = "queues-corrupt-"
-        const val BACKUP_SUFFIX: String = ".json"
+    companion object {
+        /** Its [StartedOver] note's name. */
+        const val NOTE: String = "queues"
+        private const val BACKUP_PREFIX: String = "queues-corrupt-"
+        private const val BACKUP_SUFFIX: String = ".json"
     }
 }
 

@@ -48,7 +48,7 @@ class LedgerStoreTest {
 
         assertEquals(LedgerState(), store(file).data.first())
 
-        assertEquals(listOf("ledger-corrupt-$NOW.json"), backups())
+        assertEquals(listOf("ledger-corrupt-$NOW.json", "ledger-started-over"), backups())
         assertArrayEquals(broken.toByteArray(), backup(NOW).readBytes())
         assertEquals(LedgerState(), LedgerJson.decode(file.readText()))
         // The log names the copy and its size, never what the ledger holds.
@@ -63,7 +63,7 @@ class LedgerStoreTest {
 
         assertEquals(LedgerState(), store(ledgerFile("not a ledger")).data.first())
 
-        assertEquals(listOf("ledger-corrupt-${NOW - 2}.json", "ledger-corrupt-${NOW - 1}.json", "ledger-corrupt-$NOW.json", "other.json"), backups())
+        assertEquals(listOf("ledger-corrupt-${NOW - 2}.json", "ledger-corrupt-${NOW - 1}.json", "ledger-corrupt-$NOW.json", "ledger-started-over", "other.json"), backups())
     }
 
     @Test
@@ -90,7 +90,7 @@ class LedgerStoreTest {
 
         assertEquals(LedgerState(), store(ledgerFile("not a ledger")).data.first())
 
-        assertEquals(listOf("ledger-corrupt-$NOW.json", "ledger-corrupt-${NOW + 2}.json", "ledger-corrupt-${NOW + 3}.json"), backups())
+        assertEquals(listOf("ledger-corrupt-$NOW.json", "ledger-corrupt-${NOW + 2}.json", "ledger-corrupt-${NOW + 3}.json", "ledger-started-over"), backups())
         assertEquals("not a ledger", backup(NOW).readText())
     }
 
