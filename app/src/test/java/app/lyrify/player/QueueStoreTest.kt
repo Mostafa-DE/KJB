@@ -216,6 +216,17 @@ class QueueStoreTest {
     }
 
     @Test
+    fun `a song an older KJB stored twice is read once, and the queue resumes at the song its index named`() {
+        fun item(uid: Int, name: String) = """{"uid":$uid,"path":"/storage/emulated/0/Music/$name.mp3"}"""
+        val text = """{"schemaVersion":1,"current":"q1","queues":[{"id":"q1","source":{"kind":"ALBUM","key":"album:lantern","name":"Paper Lantern"},""" +
+            """"index":3,"positionMs":61000,"items":[${item(1, "a")},${item(2, "a")},{"uid":7},${item(3, "b")},${item(4, "c")}]}]}"""
+        val queue = QueuesJson.decode(text)!!.current!!
+        assertEquals(listOf(1L, 3L, 4L), queue.items.map { it.uid })
+        assertEquals(3L, queue.current!!.uid)
+        assertEquals(61_000L, queue.positionMs)
+    }
+
+    @Test
     fun `queues saved with Keep before read back whole and show among the others, by when each was left`() {
         val text = """
             {"schemaVersion":1,"current":"q3","recent":["q2"],"saved":["q1","q4"],"nextId":5,"nextUid":9,

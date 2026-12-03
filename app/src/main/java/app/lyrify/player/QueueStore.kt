@@ -211,7 +211,10 @@ object QueuesJson {
         val items = all.mapNotNull(::item).distinctBy { it.uid }.distinctBy { it.song.path }
         if (items.size < all.size) onDropped(all.size - items.size)
         if (items.isEmpty()) return null
-        val index = stored.int(INDEX_KEY)?.takeIf { it >= 0 }
+        val storedIndex = stored.int(INDEX_KEY)?.takeIf { it >= 0 }
+        // The song the stored index names, where it is now that songs stored twice (older KJBs) or unreadable are left out.
+        val index = storedIndex?.let { all.getOrNull(it) }?.let(::item)?.let { at -> items.indexOfFirst { it.uid == at.uid || it.song.path == at.song.path } }
+            ?.takeIf { it >= 0 } ?: storedIndex
         val inRange = index != null && index < items.size
         val uids = items.map { it.uid }.toSet()
         return Queue(
