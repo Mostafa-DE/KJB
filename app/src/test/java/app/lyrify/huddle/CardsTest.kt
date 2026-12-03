@@ -321,6 +321,9 @@ class CardsTest {
         // Received twice: the newer one, last on Huddle's list.
         val again = song("Music/kjb/Kit Calloway - Paper Lantern (1).mp3", title = "Track 01", artist = null, durationMs = 199_000)
         assertEquals(Match.Found(again), CardMatcher(listOf(file, again), received = listOf(received(lantern, file.path), received(lantern, again.path, fileId = "b2"))).match(lantern))
+        // Its audio on this phone already (u6): the card plays the user's own copy, whatever its tags, never a file of theirs.
+        val own = song("Music/Rips/Track 07.mp3", title = "Track 07", artist = null, durationMs = 199_000)
+        assertEquals(Match.Found(own), CardMatcher(listOf(own), received = listOf(received(lantern, own.path).copy(had = true))).match(lantern))
     }
 
     @Test

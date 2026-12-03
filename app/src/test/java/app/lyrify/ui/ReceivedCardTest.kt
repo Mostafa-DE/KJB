@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -89,6 +90,28 @@ class ReceivedCardTest {
         compose.onNodeWithText("Available to download for 3 days").assertExists()
         compose.onNodeWithText("Download").assertIsEnabled()
         assertEquals(0, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_not_found))).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun aSongWhoseAudioIsAlreadyHereSaysSoWithTheCheckAndItsButtonIsPlayNeverTheWordsAgain() {
+        // u6, the lead's render check: "Already in your library" where it said Saved, with the check of In your library.
+        val had = IncomingFile(file.fileId, "f-wren", lantern, file, FileStage.SAVED, saved = "/storage/emulated/0/Music/Rips/Paper Lantern.mp3", had = true)
+        val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = 2)
+        val words = compose.activity.getString(R.string.huddle_file_had)
+        compose.setContent {
+            Shell {
+                Column {
+                    // Found: the library has the copy (CardMatcher's saved map), Play plays it.
+                    HaveChip(Match.Found(app.lyrify.library.song("Music/Rips/Paper Lantern.mp3")), had = true)
+                    // Before the library lists it: the same words, and Play to come, not the words again.
+                    HaveChip(Match.Missing, file = had.stage to copyWords(CopyState.File(had), "Wren", wifiOnly = false), had = true)
+                    FriendSongButton(wren, lantern, PeekOffer.Missing, CopyState.File(had), onPlay = {})
+                }
+            }
+        }
+        assertEquals(2, compose.onAllNodes(hasText(words)).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_found))).fetchSemanticsNodes().size)
+        compose.onNodeWithText(compose.activity.getString(R.string.huddle_play)).assertIsNotEnabled()
     }
 
     @Composable
