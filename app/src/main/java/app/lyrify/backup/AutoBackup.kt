@@ -187,10 +187,19 @@ class AppBackupStores(context: Context) : BackupStores {
         extras.state.value
     }
 
-    override suspend fun updateSongState(change: (SongState) -> SongState): Boolean = withContext(Dispatchers.Main) {
-        val extras = PlayerExtras.of(app)
-        extras.ready.first { it }
-        extras.edit { change(it) to Unit } != null
+    /**
+     * [change] worked out off the main thread (a restore's merge of up to a thousand bookmarks copies the song state's
+     * maps over and over), then put in on it unless the state changed meanwhile, when it is worked out again; after
+     * [MERGE_TRIES] such changes, on the main thread.
+     */
+    override suspend fun updateSongState(change: (SongState) -> SongState): Boolean {
+        val extras = withContext(Dispatchers.Main) { PlayerExtras.of(app).also { extras -> extras.ready.first { it } } }
+        for (attempt in 1..MERGE_TRIES) {
+            val before = extras.state.value
+            val after = withContext(Dispatchers.Default) { change(before) }
+            if (withContext(Dispatchers.Main) { extras.edit { now -> (after to Unit).takeIf { now === before } } } != null) return true
+        }
+        return withContext(Dispatchers.Main) { extras.edit { change(it) to Unit } != null }
     }
 
     override suspend fun equalizer(): EqProfiles = withContext(Dispatchers.IO) { EqProfilesStore.of(app).load() }
@@ -289,6 +298,10 @@ class AppBackupStores(context: Context) : BackupStores {
     }
 
     override suspend fun updateDownloads(change: (DownloadsMemory) -> DownloadsMemory): Boolean = Downloads.change(app, change)
+
+    private companion object {
+        const val MERGE_TRIES: Int = 3
+    }
 }
 
 /** Making a backup of the app and reading one back. The log gets counts and section names only. */
