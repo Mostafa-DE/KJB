@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,6 +48,7 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
@@ -88,15 +90,17 @@ import kotlinx.coroutines.launch
 /**
  * The progress bar: a 6 dp track in a 48 dp touch area, a tap or a sideways drag seeks (on release), and the times under
  * it. A mostly vertical drag on it is the player's ([detectSidewaysDrag]). The fill and the knob read the clock as they
- * are drawn and placed, every frame while it plays; only the second shown (the time, and what TalkBack hears) recomposes
- * it, once a second (u2fix). [onTop]: its view is the top one, not under another.
+ * are drawn and placed, about a pixel at a time while it plays; only the second shown (the time, and what TalkBack hears)
+ * recomposes it, once a second (u2fix). [onTop]: its view is the top one, not under another.
  */
 @Composable
 internal fun ProgressBar(ui: PlayerUi, onTop: Boolean, onSeek: (Long) -> Unit, marks: @Composable () -> Unit = {}) {
-    // On every frame the fill and the knob glide (they read it as they are drawn and placed; nothing recomposes for it),
-    // with reduced motion, or under another view (where a back swipe's peek still finds them in place), they step twice a
-    // second; paused, the clock stops and so do they (council u2, round 2).
-    val now = rememberClockState(ui.playing, everyMs = if (LocalReducedMotion.current || !onTop) 500 else EVERY_FRAME)
+    var width by remember { mutableIntStateOf(0) }
+    // The fill and the knob move on about a pixel at a time, as the lock screen's bar does ([lockBarTickMs]): on a short
+    // clip they glide, on a song they draw a few times a second, not on every frame (they read it as they are drawn and
+    // placed; nothing recomposes for it). With reduced motion, or under another view (where a back swipe's peek still
+    // finds them in place), they step twice a second; paused, the clock stops and so do they (council u2, rounds 2 and 3).
+    val now = rememberClockState(ui.playing, everyMs = if (LocalReducedMotion.current || !onTop) 500 else lockBarTickMs(ui.durationMs, width))
     val position by remember(ui) { derivedStateOf { ui.positionAt(now.value) / 1_000 * 1_000 } }
     val duration = ui.durationMs
     var dragging by remember { mutableStateOf<Float?>(null) }
@@ -114,6 +118,7 @@ internal fun ProgressBar(ui: PlayerUi, onTop: Boolean, onSeek: (Long) -> Unit, m
             modifier = Modifier
                 .fillMaxWidth()
                 .height(TOUCH)
+                .onSizeChanged { width = it.width }
                 .semantics {
                     contentDescription = label
                     stateDescription = state
@@ -137,7 +142,8 @@ internal fun ProgressBar(ui: PlayerUi, onTop: Boolean, onSeek: (Long) -> Unit, m
                 },
         ) {
             Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(highlight.copy(alpha = 0.16f)))
-            Box(Modifier.fillMaxWidth().height(6.dp).drawBehind { drawRoundRect(highlight, size = size.copy(width = size.width * drawn()), cornerRadius = CornerRadius(size.height / 2)) })
+            // On a layer of its own: a tick draws this strip again, never the player's column that holds it.
+            Box(Modifier.fillMaxWidth().height(6.dp).graphicsLayer().drawBehind { drawRoundRect(highlight, size = size.copy(width = size.width * drawn()), cornerRadius = CornerRadius(size.height / 2)) })
             // P2: the bookmarks' ticks and the part repeating.
             marks()
             BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -231,36 +237,40 @@ internal fun MainRow(ui: PlayerUi, settings: Settings, connection: PlayerConnect
     val back = if (book != null) BOOK_SKIP_S else settings.playback.skipBackSeconds
     val forward = if (book != null) BOOK_SKIP_S else settings.playback.skipForwardSeconds
     val icons = stepIcons(book != null)
-    Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        SeekJump(seekIcon(back = true, back), pluralStringResource(R.plurals.player_back_seconds, back, back)) {
-            if (steer != null) steer(CampAction.SEEK, (ui.positionAt(SystemClock.elapsedRealtime()) - back * 1_000L).coerceAtLeast(0)) else connection.seekBy(-back * 1_000L)
-        }
-        if (book != null) {
-            RoundButton(icons.first, stringResource(R.string.book_previous_chapter), size = 56.dp, iconSize = 38.dp) { chapterStep(connection, ui, book, forward = false) }
-        } else {
-            RoundButton(icons.first, stringResource(R.string.player_previous), size = 56.dp, iconSize = 38.dp) { if (steer != null) steer(CampAction.PREVIOUS, null) else connection.previous() }
-        }
-        val chrome = LocalChromeColors.current
-        val label = stringResource(if (ui.playing) R.string.player_pause else R.string.player_play)
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(76.dp)
-                .shadow(12.dp, CircleShape, ambientColor = chrome.shadowStrong, spotColor = chrome.shadowStrong)
-                .clip(CircleShape)
-                .background(chrome.action, CircleShape)
-                .clickable(interactionSource = null, indication = PressIndication(tint = chrome.onAction), role = Role.Button, onClick = connection::playPause)
-                .semantics { contentDescription = label },
-        ) {
-            PlayPauseIcon(ui.playing, tint = chrome.onAction, modifier = Modifier.size(40.dp))
-        }
-        if (book != null) {
-            RoundButton(icons.second, stringResource(R.string.book_next_chapter), size = 56.dp, iconSize = 38.dp) { chapterStep(connection, ui, book, forward = true) }
-        } else {
-            RoundButton(icons.second, stringResource(R.string.player_next), size = 56.dp, iconSize = 38.dp) { if (steer != null) steer(CampAction.NEXT, null) else connection.next() }
-        }
-        SeekJump(seekIcon(back = false, forward), pluralStringResource(R.plurals.player_forward_seconds, forward, forward)) {
-            if (steer != null) steer(CampAction.SEEK, ui.positionAt(SystemClock.elapsedRealtime()) + forward * 1_000L) else connection.seekBy(forward * 1_000L)
+    // Left to right in every language, as the progress bar above it and Material's playback controls are: back, Previous,
+    // Play, Next, forward (council u2, round 3).
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            SeekJump(seekIcon(back = true, back), pluralStringResource(R.plurals.player_back_seconds, back, back)) {
+                if (steer != null) steer(CampAction.SEEK, (ui.positionAt(SystemClock.elapsedRealtime()) - back * 1_000L).coerceAtLeast(0)) else connection.seekBy(-back * 1_000L)
+            }
+            if (book != null) {
+                RoundButton(icons.first, stringResource(R.string.book_previous_chapter), size = 56.dp, iconSize = 38.dp) { chapterStep(connection, ui, book, forward = false) }
+            } else {
+                RoundButton(icons.first, stringResource(R.string.player_previous), size = 56.dp, iconSize = 38.dp) { if (steer != null) steer(CampAction.PREVIOUS, null) else connection.previous() }
+            }
+            val chrome = LocalChromeColors.current
+            val label = stringResource(if (ui.playing) R.string.player_pause else R.string.player_play)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(76.dp)
+                    .shadow(12.dp, CircleShape, ambientColor = chrome.shadowStrong, spotColor = chrome.shadowStrong)
+                    .clip(CircleShape)
+                    .background(chrome.action, CircleShape)
+                    .clickable(interactionSource = null, indication = PressIndication(tint = chrome.onAction), role = Role.Button, onClick = connection::playPause)
+                    .semantics { contentDescription = label },
+            ) {
+                PlayPauseIcon(ui.playing, tint = chrome.onAction, modifier = Modifier.size(40.dp))
+            }
+            if (book != null) {
+                RoundButton(icons.second, stringResource(R.string.book_next_chapter), size = 56.dp, iconSize = 38.dp) { chapterStep(connection, ui, book, forward = true) }
+            } else {
+                RoundButton(icons.second, stringResource(R.string.player_next), size = 56.dp, iconSize = 38.dp) { if (steer != null) steer(CampAction.NEXT, null) else connection.next() }
+            }
+            SeekJump(seekIcon(back = false, forward), pluralStringResource(R.plurals.player_forward_seconds, forward, forward)) {
+                if (steer != null) steer(CampAction.SEEK, ui.positionAt(SystemClock.elapsedRealtime()) + forward * 1_000L) else connection.seekBy(forward * 1_000L)
+            }
         }
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -17,6 +18,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -42,6 +44,7 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
@@ -269,6 +272,31 @@ class PlayerViewTest {
     }
 
     @Test
+    fun inARightToLeftLayoutThePlayButtonsKeepTheirOrderWithPreviousOnTheLeft() {
+        // Council u2, round 3: media controls stay left to right in every language, as the progress bar above them does
+        // (Material's rule for playback), but the row mirrored, so Previous and the jump back sat on the right.
+        load()
+        val connection = PlayerGraph.connection(compose.activity)
+        val ui = connection.ui.value!!
+        val settings = Settings()
+        compose.setContent {
+            Shell { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { MainRow(ui, settings, connection) } }
+        }
+        val resources = compose.activity.resources
+        val back = settings.playback.skipBackSeconds
+        val forward = settings.playback.skipForwardSeconds
+        val order = listOf(
+            resources.getQuantityString(R.plurals.player_back_seconds, back, back),
+            compose.activity.getString(R.string.player_previous),
+            compose.activity.getString(R.string.player_play),
+            compose.activity.getString(R.string.player_next),
+            resources.getQuantityString(R.plurals.player_forward_seconds, forward, forward),
+        )
+        val xs = order.map { compose.onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot.center.x }
+        assertEquals(order.toString(), xs.sorted(), xs)
+    }
+
+    @Test
     fun whileItPlaysTheProgressKnobGlidesBetweenTheHalfSecondsAndPausedItStaysStill() {
         // Council u2, round 2 (P3-1): the fill and the knob moved on a half-second clock, a jump of several dp each time
         // on a short clip. Here a 2 s clip, 100 ms on: a twentieth of the bar, short of the half-second tick.
@@ -348,6 +376,71 @@ class PlayerViewTest {
         compose.setContent { Shell { ProgressBar(clip, onTop = true, onSeek = {}) } }
         compose.waitForIdle()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_position)).assertExists()
+    }
+
+    @Test
+    fun aPlayingSongMovesItsBarAboutAPixelAtATimeNotOnEveryFrame() {
+        // Council u2, round 3 (P2): the glide ticked on every frame (60 to 120 a second), though on a 3:20 song the
+        // knob moves a pixel about every 200 ms. Every tick is a state written and a bar drawn again.
+        load()
+        val song = PlayerGraph.connection(compose.activity).ui.value!!.copy(positionMs = 0, at = SystemClock.elapsedRealtime(), durationMs = 200_000, playing = true)
+        var highlight = Color.Unspecified
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Shell {
+                highlight = LocalBrandColors.current.highlight
+                Column(Modifier.fillMaxWidth().testTag(BAR)) { ProgressBar(song, onTop = true, onSeek = {}) }
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        // Where the bar's highlight ends, in px: the knob's right edge.
+        fun knob(): Int {
+            val shot = compose.onNodeWithTag(BAR).captureToImage().asAndroidBitmap()
+            val middle = with(compose.density) { (TOUCH / 2).roundToPx() }
+            return (0 until shot.width).last { x -> Color(shot.getPixel(x, middle)).let { abs(it.red - highlight.red) + abs(it.green - highlight.green) + abs(it.blue - highlight.blue) < 0.05f } }
+        }
+        val first = knob()
+        var ticks = 0
+        val watching = Snapshot.registerApplyObserver { changed, _ -> if (changed.isNotEmpty()) ticks++ }
+        // A second of frames at 60 Hz.
+        try {
+            repeat(60) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+                compose.mainClock.advanceTimeByFrame()
+            }
+        } finally {
+            watching.dispose()
+        }
+        assertTrue("$ticks ticks in a second", ticks in 3..8)
+        // And each tick moves the knob on about a pixel (the lane's review, Grok): the ticks are the bar's.
+        assertTrue("from $first to ${knob()} for $ticks ticks", knob() - first in ticks - 1..ticks + 1)
+    }
+
+    @Test
+    fun theHalfSecondClocksStopWakingTheAppOnceItIsStoppedAndGoOnWhenItComesBack() {
+        // Council u2, round 3 (P3-2): the 250 ms and 500 ms clocks waited on `delay`, which the frame clock's pause when
+        // the app stops does not reach, so with the screen off and a song playing they still woke the app 2 to 4 times a
+        // second.
+        var clock: State<Long>? = null
+        compose.mainClock.autoAdvance = false
+        compose.setContent { clock = rememberClockState(true) }
+        compose.mainClock.advanceTimeByFrame()
+        fun later(ms: Long) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+            compose.mainClock.advanceTimeBy(ms)
+            compose.mainClock.advanceTimeByFrame()
+        }
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        later(300)
+        val stopped = clock!!.value
+        later(1_000)
+        assertEquals(stopped, clock!!.value)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        later(300)
+        // Not only the catch-up as it starts: it ticks again after that (the lane's review, Grok).
+        val resumed = clock!!.value
+        later(600)
+        assertTrue("${clock!!.value - resumed} ms on", clock!!.value > resumed)
     }
 
     @Test

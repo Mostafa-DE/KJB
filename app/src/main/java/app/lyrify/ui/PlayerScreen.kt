@@ -140,8 +140,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.huddle.CampAction
@@ -650,21 +653,27 @@ internal fun rememberClock(running: Boolean, everyMs: Long = 250): Long = rememb
 
 /**
  * [rememberClock] as a state, for a reader that draws or derives: read in a draw lambda, a tick redraws without
- * recomposing; read in a derivedStateOf, only a change of what it derives recomposes. [EVERY_FRAME] ticks on each frame,
- * for a reader that draws something moving smoothly.
+ * recomposing; read in a derivedStateOf, only a change of what it derives recomposes. Each tick lands on the frame after
+ * [everyMs], so a reader that draws moves as the screen draws.
  */
 @Composable
-internal fun rememberClockState(running: Boolean, everyMs: Long = 250): State<Long> = produceState(SystemClock.elapsedRealtime(), running, everyMs) {
-    value = SystemClock.elapsedRealtime()
-    while (running) {
-        // A frame wait that never ends while it plays: a Compose or Espresso test lets it go, so the screen can settle.
-        if (everyMs == EVERY_FRAME) withInfiniteAnimationFrameMillis {} else delay(everyMs)
-        value = SystemClock.elapsedRealtime()
+internal fun rememberClockState(running: Boolean, everyMs: Long = 250): State<Long> {
+    // Only while the app is started: with the screen off or the app in the background it never wakes the app, and it
+    // catches up as the app comes back (council u2, round 3).
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return produceState(SystemClock.elapsedRealtime(), running, everyMs, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            value = SystemClock.elapsedRealtime()
+            while (running) {
+                delay(everyMs)
+                // A frame wait that never ends while it plays: a Compose or Espresso test lets it go, so the screen can
+                // settle even on a short clip's 16 ms tick.
+                withInfiniteAnimationFrameMillis {}
+                value = SystemClock.elapsedRealtime()
+            }
+        }
     }
 }
-
-/** [rememberClockState]'s tick on every frame the screen draws. */
-internal const val EVERY_FRAME = 0L
 
 // The player
 
@@ -829,10 +838,12 @@ fun PlayerView(settings: Settings) {
                                 PlayerChips(ui, extras)
                                 Spacer(Modifier.height(LINKS_GAP))
                             },
-                            // The part's handles go with the bar their stems reach into.
+                            // The part's handles go with the bar their stems reach into. The bar is not on top under another view,
+                            // nor under the queue's panel, which covers it whole (council u2, round 3); read here, the queue
+                            // starting and ending recomposes this slot alone.
                             seek = {
                                 PartHandles(ui, extras)
-                                ProgressBar(ui, onTop = nav.state.views.lastOrNull() == FullScreen.Player, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
+                                ProgressBar(ui, onTop = nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
                             },
                         )
                         QueueSwipe(ui, settings.library, queue) {
