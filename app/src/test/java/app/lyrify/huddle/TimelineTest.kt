@@ -1003,6 +1003,16 @@ class TimelineTest {
     }
 
     @Test
+    fun `a move still held is never shown, so the log keeps it past LOG_MS and another phone's same move stays its duplicate (council r3 Grok, the pruned mutant)`() {
+        val held = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000, KIT, c = Start(1, 1), o = 0).tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0).sent()
+        val pruned = held.does(Command.Unshuffle, 70_000)
+        assertEquals(listOf(Tapped(KIT, 1), Tapped(KIT, 2)), pruned.taps.map { it.by })
+        val again = pruned.tap(CampAction.NEXT, 70_100, WREN, c = Start(1, 1), o = 0)
+        assertEquals(Outcome.DUPLICATE, again.taps.last().outcome)
+        assertEquals(Start(2, 2), again.held?.start)
+    }
+
+    @Test
     fun `a resend of a tap the log already dropped is answered as folded, never applied again (18_2, council F8)`() {
         val seeks = camp().does(Command.Length(1, 200_000), 1_000).tap(CampAction.SEEK, 5_000, KIT, c = Start(1, 1), positionMs = 2_000, o = 0)
             .tap(CampAction.SEEK, 5_100, KIT, c = Start(1, 1), positionMs = 3_000, o = 0).sent()
