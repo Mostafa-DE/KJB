@@ -471,6 +471,18 @@ class QueueStoreTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
+    fun `a restore's or an import's queues that could not be written are taken back, so they are not kept unreported`() = runTest {
+        val files = Files().apply { writes = false }
+        val core = PlayerCore(files, backgroundScope, wall = { currentTime })
+        runCurrent()
+        val before = core.book.value
+
+        assertFalse(core.changeNow(3, StandardTestDispatcher(testScheduler)) { it.copy(recent = listOf("q-1")) })
+        assertEquals(before, core.book.value)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
     fun `a restore's or an import's queues count only once they are in the file`() = runTest {
         val files = Files()
         val core = PlayerCore(files, backgroundScope, wall = { currentTime })

@@ -508,21 +508,21 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
      * [change] for a restore, worked out on [work] (off the main thread: a merge walks every book) from the state as it is,
      * and put in unless the state changed meanwhile, when it is worked out again; after [tries] such changes, here.
      * Written at once ([writeNow]). False when `books.json` could not be read (nothing is written over it), or when it was
-     * not written.
+     * not written: then it is taken back, so a later write never stores what the restore reported not restored.
      */
     suspend fun changeNow(tries: Int, work: CoroutineDispatcher = Dispatchers.Default, change: (BookState) -> BookState): Boolean {
         _ready.first { it }
         if (!readable) return false
-        repeat(tries) {
+        var attempt = 0
+        while (true) {
             val before = _state.value
-            val after = withContext(work) { change(before) }
-            if (_state.value === before) {
-                _state.value = after
-                return writeNow()
-            }
+            val after = if (++attempt > tries) change(before) else withContext(work) { change(before) }
+            if (_state.value !== before) continue
+            _state.value = after
+            if (writeNow()) return true
+            if (_state.value === after) _state.value = before
+            return false
         }
-        _state.value = change(_state.value)
-        return writeNow()
     }
 
     /** [change] applied to the state; before it is read, once it is. */
