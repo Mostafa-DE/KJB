@@ -935,8 +935,11 @@ class TimelineTest {
         assertEquals(Place(3, 3, 0, 5_650), third.pending)
         // The second comes in after the third: at or below Kit's `k` and never in the log, it is dropped and changes nothing.
         assertSame(third, third.does(Command.Tap(Tapped(KIT, 2), 1, CampAction.NEXT, 0, Start(1, 1), 5_100), 5_300))
-        // With no move of Kit's named, the third is CHAIN.
-        assertEquals(listOf(Outcome.CHAIN), camp().does(Command.Tap(Tapped(KIT, 3), 2, CampAction.NEXT, 0, Start(1, 1), 5_000), 5_200).outcomes)
+        // With no move of Kit's named, the third is CHAIN, and the second, never folded and below Kit's latest `t`, is dropped when it comes (18.21 item 3,
+        // council r5 Opus F2): a phone posts its taps in `t` order, so only a tap already settled arrives this late.
+        val chained = camp().does(Command.Tap(Tapped(KIT, 3), 2, CampAction.NEXT, 0, Start(1, 1), 5_000), 5_200)
+        assertEquals(listOf(Outcome.CHAIN), chained.outcomes)
+        assertSame(chained, chained.does(Command.Tap(Tapped(KIT, 2), null, CampAction.NEXT, 0, Start(1, 1), 5_100), 5_300))
     }
 
     @Test
