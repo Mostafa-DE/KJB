@@ -1001,7 +1001,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a NOT_ALLOWED tap is no P1 winner, a tap chained on it is dropped (CHAIN), and a move held before control was turned off still runs (18_11, 18_16)`() {
+    fun `a NOT_ALLOWED tap is no P1 winner, a tap chained on it once the room left its base is dropped (CHAIN), and a move held before control was turned off still runs (18_11, 18_16, 18_20 item 1)`() {
         val other = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0, allowed = false).tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0)
         assertEquals(listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), other.outcomes)
         assertEquals(Place(2, 2, 0, 5_550), other.pending)
