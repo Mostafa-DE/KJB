@@ -180,7 +180,7 @@ class PlaybackService : MediaLibraryService() {
         super.onCreate()
         core = PlayerGraph.core(this)
         // Copies of files other apps opened go once no queue holds them.
-        OpenedFiles.watch(this, core.book, scope)
+        OpenedFiles.watch(this, core, scope)
         settings = Lyrify.settings(this).settings.stateIn(scope, SharingStarted.Eagerly, Settings())
         library = LibraryGraph.repository(this).state.map { (it as? LibraryState.Ready)?.library }.stateIn(scope, SharingStarted.Eagerly, null)
         val levels = Levels()
@@ -439,7 +439,9 @@ class PlaybackService : MediaLibraryService() {
             PlayerGraph.audioSessionId = engine.audioSessionId
             tracker.position(engine.positionMs, playing)
             this@PlaybackService.playing.value = playing
-            if (!playing) core.flush()
+            // A real pause only: a skip stops playing for a moment too (the next song loading), and a run of skips is two
+            // writes of the queues, not one each (PlayerCore.keep).
+            if (!playing && !engine.playWhenReady) core.flush()
         }
 
         override fun onSeeked(fromMs: Long, toMs: Long) = tracker.seeked(fromMs, toMs)

@@ -1,9 +1,13 @@
 package app.lyrify.player
 
+import androidx.datastore.core.DataStore
 import app.lyrify.library.SongRef
 import app.lyrify.settings.RememberPlace
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -12,6 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 /**
  * The shared extras ([PlayerExtras], stored on change) and their driver on a fake player: each song at its speed, the
@@ -73,6 +78,34 @@ class ExtrasDriverTest {
         runCurrent()
         assertEquals(Bookmark(1, 61_000, "Bridge"), mark)
         assertEquals(listOf(mark), storage.stored.bookmarksOf(short.path))
+    }
+
+    /** `song-state.json` whose read fails, as a busy or failing disk does: nothing may be written after such a read. */
+    private class FailingRead : DataStore<SongState> {
+        var writes = 0
+        override val data: Flow<SongState> = flow { throw IOException("read failed") }
+
+        override suspend fun updateData(transform: suspend (t: SongState) -> SongState): SongState {
+            writes++
+            return transform(SongState())
+        }
+    }
+
+    @Test
+    fun `song state that fails to read is never written over, and the player still gets its extras`() = runTest {
+        val disk = FailingRead()
+        val logs = mutableListOf<String>()
+        val extras = PlayerExtras(SongStateFiles(disk, StandardTestDispatcher(testScheduler)) { logs += it }, backgroundScope) { logs += it }
+        runCurrent()
+        extras.change { it.withSpeed(null) { speed -> speed.copy(speed = 1.5f) } }
+        val mark = extras.edit { it.withBookmark(short.song, 61_000, "Bridge") }
+        runCurrent()
+
+        assertTrue(extras.ready.value)
+        assertEquals(1.5f, extras.state.value.usual.speed, 0f)
+        assertEquals(Bookmark(1, 61_000, "Bridge"), mark)
+        assertEquals(0, disk.writes)
+        assertEquals(listOf("song state not read: IOException"), logs)
     }
 
     // Books (books/BookPlayback.kt)

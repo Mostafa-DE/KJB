@@ -24,7 +24,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -32,7 +31,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
-import java.io.IOException
 import kotlin.random.Random
 
 /** Where the player is: the song [uid] of the queue playing, [positionMs] in. */
@@ -55,12 +53,9 @@ class QueueFiles internal constructor(
     private val io: CoroutineDispatcher,
     private val log: (String) -> Unit,
 ) : QueueStorage {
+    /** Throws when `queues.json` cannot be read (an IOException too): [PlayerCore] then writes nothing over it. */
     override suspend fun load(): Pair<QueueBook, Repeat> = withContext(io) {
-        val book = store.data.catch { e ->
-            if (e !is IOException) throw e
-            log("queues unreadable: ${e.javaClass.simpleName}")
-            emit(QueueBook())
-        }.first()
+        val book = store.data.first()
         val place = places.load()
         withPlace(book, place) to (place?.repeat ?: Repeat.OFF)
     }
@@ -108,8 +103,9 @@ class PlayerCore(
     /** The place of the queue playing saved since the last change of the book (the book holds it after that). */
     val place: StateFlow<PlaybackPlace?> = live.asStateFlow()
 
-    /** False once the queues could not be read: nothing is written over them this run. */
-    private var stored = true
+    /** False once the queues could not be read: nothing is written over them this run, and nothing they name is let go. */
+    var stored = true
+        private set
 
     /** Counts [flush]es: [keep] writes a change still waiting when it moves. */
     private val flushes = MutableStateFlow(0L)
@@ -227,7 +223,9 @@ class PlayerCore(
     fun setRepeat(repeat: Repeat) {
         _repeat.value = repeat
         val book = _book.value
-        val place = live.value ?: book.current?.let { PlaybackPlace(it.id, it.current?.uid, it.positionMs) } ?: PlaybackPlace(null, null, 0)
+        // The player's own place first: the one saved last, or the book's, may be 10 s old, and this one is written as now.
+        val place = player?.invoke()?.let { PlaybackPlace(book.currentId, it.uid, it.positionMs) } ?: live.value
+            ?: book.current?.let { PlaybackPlace(it.id, it.current?.uid, it.positionMs) } ?: return
         savePlace(place.uid ?: return, place.positionMs, place.queueId)
     }
 
@@ -310,7 +308,11 @@ object PlayerGraph {
                 created.ready.first { it }
                 LibraryGraph.repository(app).state.collect { state ->
                     val library = (state as? LibraryState.Ready)?.library ?: return@collect
-                    created.change { book -> book.refresh { ref -> library.resolver.find(ref)?.ref } }
+                    // Every queued song (Recent alone keeps up to 20,000) looked up off the main thread; on it only the
+                    // answers are taken, and a song queued meanwhile is looked up there.
+                    val queued = created.book.value
+                    val found = withContext(Dispatchers.Default) { queued.queues.flatMap { it.items }.associate { it.song to library.resolver.find(it.song)?.ref } }
+                    created.change { book -> book.refresh { ref -> if (ref in found) found[ref] else library.resolver.find(ref)?.ref } }
                 }
             }
         }
