@@ -300,7 +300,7 @@ class BackupSeamsTest {
     }
 
     @Test
-    fun `duplicate choices from a corrupt file leave a note and start over on disk, so Start fresh sticks`() {
+    fun `duplicate choices from a corrupt file leave a note and start over on disk, so Start fresh sticks`() = runBlocking {
         val file = File(folder.root, "duplicates.json").apply { writeText("{ not a memory") }
         val note = StartedOver(folder.root, DuplicatesStore.NOTE)
         val store = DuplicatesStore(file)
@@ -310,13 +310,13 @@ class BackupSeamsTest {
         // The note keeps the choices out of backups; the file holds the fresh start now.
         assertTrue(store.readable)
         // Start fresh, then the next start: the fresh file is read and no note comes back.
-        note.clear()
+        assertTrue(StartedOver.startFresh(folder.root) { store.readable }.isEmpty())
         assertTrue(DuplicatesStore(file).also { it.load() }.readable)
         assertFalse(note.pending)
     }
 
     @Test
-    fun `covers and tags from a corrupt file leave a note and start over on disk, so Start fresh sticks`() {
+    fun `covers and tags from a corrupt file leave a note and start over on disk, so Start fresh sticks`() = runBlocking {
         val file = File(folder.root, "covers-tags.json").apply { writeText("{ not covers") }
         val note = StartedOver(folder.root, CoversTagsStore.NOTE)
         val store = CoversTagsStore(file)
@@ -326,7 +326,7 @@ class BackupSeamsTest {
         // Set aside, and a fresh file in its place: the note keeps covers and tags out of backups.
         assertEquals("{ not covers", File(folder.root, "covers-tags.json.unreadable").readText())
         assertTrue(store.readable)
-        note.clear()
+        assertTrue(StartedOver.startFresh(folder.root) { store.readable }.isEmpty())
         val next = CoversTagsStore(file)
         // historySeen 0, not null (a file from before it was kept): History still rebuilds the Done rows from it.
         assertEquals(0L, next.load().historySeen)
@@ -335,19 +335,31 @@ class BackupSeamsTest {
     }
 
     @Test
-    fun `a covers and tags file set aside with none in its place starts over as a corrupt one does`() {
-        // Set aside by KJB 4.3, or its fresh file could not be written.
+    fun `a covers and tags file set aside with none in its place keeps them out only while its note is there`() {
         File(folder.root, "covers-tags.json.unreadable").writeText("{ not covers")
-        val file = File(folder.root, "covers-tags.json")
+        val store = CoversTagsStore(File(folder.root, "covers-tags.json"))
+
+        assertEquals(CoversTagsMemory(), store.load())
+        assertTrue(store.readable)
+        assertFalse(StartedOver(folder.root, CoversTagsStore.NOTE).pending)
+    }
+
+    @Test
+    fun `Start fresh keeps the note of covers and tags whose fresh file could not be written`() = runBlocking {
+        val file = File(folder.root, "covers-tags.json").apply { writeText("{ not covers") }
+        val blocked = File(folder.root, "covers-tags.json.tmp").apply { mkdir() }
         val note = StartedOver(folder.root, CoversTagsStore.NOTE)
         val store = CoversTagsStore(file)
 
         assertEquals(CoversTagsMemory(), store.load())
+        assertFalse(store.readable)
+        // The note and the notice stay: Start fresh does not take covers and tags for read with no file to read.
+        assertEquals(listOf(CoversTagsStore.NOTE), StartedOver.startFresh(folder.root) { store.readable }.map { it.store })
         assertTrue(note.pending)
-        assertTrue(store.readable)
-        // Start fresh, then the next start: the fresh file is read and no note comes back.
-        note.clear()
-        assertTrue(CoversTagsStore(file).also { it.load() }.readable)
+        // Once the fresh file is written, Start fresh lets the note go.
+        blocked.delete()
+        assertTrue(store.save(CoversTagsMemory()))
+        assertTrue(StartedOver.startFresh(folder.root) { store.readable }.isEmpty())
         assertFalse(note.pending)
     }
 
@@ -360,13 +372,13 @@ class BackupSeamsTest {
         assertEquals(emptySet<NamePair>(), apart.load())
         assertTrue(note.pending)
         assertTrue(apart.readable)
-        note.clear()
+        assertTrue(StartedOver.startFresh(folder.root) { apart.readable }.isEmpty())
         assertTrue(KeptApart(file).also { it.load() }.readable)
         assertFalse(note.pending)
     }
 
     @Test
-    fun `recent searches from a corrupt file leave a note and start over on disk, so Start fresh sticks`() {
+    fun `recent searches from a corrupt file leave a note and start over on disk, so Start fresh sticks`() = runBlocking {
         val file = File(folder.root, "recent-searches.json").apply { writeText("not searches") }
         val note = StartedOver(folder.root, RecentSearchesStore.NOTE)
         val store = RecentSearchesStore(file)
@@ -374,13 +386,13 @@ class BackupSeamsTest {
         assertEquals(emptyList<String>(), store.load())
         assertTrue(note.pending)
         assertTrue(store.readable)
-        note.clear()
+        assertTrue(StartedOver.startFresh(folder.root) { store.readable }.isEmpty())
         assertTrue(RecentSearchesStore(file).also { it.load() }.readable)
         assertFalse(note.pending)
     }
 
     @Test
-    fun `downloads from a corrupt file leave a note and start over on disk, so Start fresh sticks`() {
+    fun `downloads from a corrupt file leave a note and start over on disk, so Start fresh sticks`() = runBlocking {
         val file = File(folder.root, "downloads.json").apply { writeText("not downloads") }
         val note = StartedOver(folder.root, DownloadsStore.NOTE)
         val store = DownloadsStore(file)
@@ -388,7 +400,7 @@ class BackupSeamsTest {
         assertEquals(DownloadsMemory(), store.load())
         assertTrue(note.pending)
         assertTrue(store.readable)
-        note.clear()
+        assertTrue(StartedOver.startFresh(folder.root) { store.readable }.isEmpty())
         assertTrue(DownloadsStore(file).also { it.load() }.readable)
         assertFalse(note.pending)
     }

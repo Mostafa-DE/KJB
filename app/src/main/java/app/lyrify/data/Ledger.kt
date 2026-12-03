@@ -351,7 +351,7 @@ suspend fun writeWithRetries(onFailure: (IOException) -> Unit, write: suspend ()
  * leaves the store out and rotation keeps the backups that still have it (backup/AutoBackup.kt). The store's own writes
  * keep it: only a restore of its section ([clear], AppBackupStores.restored) or the user's Start fresh takes it away.
  */
-class StartedOver(dir: File, store: String) {
+class StartedOver(dir: File, val store: String) {
     private val note = File(dir, "$store$SUFFIX")
 
     val pending: Boolean get() = note.isFile
@@ -371,6 +371,22 @@ class StartedOver(dir: File, store: String) {
         /** Every note in [dir] still there: Settings tells the user while there is one, and Start fresh clears them all. */
         fun all(dir: File): List<StartedOver> =
             dir.list().orEmpty().filter { it.endsWith(SUFFIX) }.map { StartedOver(dir, it.removeSuffix(SUFFIX)) }.filter { it.pending }
+
+        /**
+         * Start fresh: every note in [dir] goes, but for a store that still [reads] none (its fresh file could not be
+         * written), whose note is made again, so the notice stays. The notes still there.
+         */
+        suspend fun startFresh(dir: File, reads: suspend (StartedOver) -> Boolean): List<StartedOver> = all(dir).filter { note ->
+            note.clear()
+            if (!reads(note)) {
+                try {
+                    note.mark()
+                } catch (_: IOException) {
+                    // Gone then, the notice with it; the store still reads as none, so backups leave it out.
+                }
+            }
+            note.pending
+        }
     }
 }
 

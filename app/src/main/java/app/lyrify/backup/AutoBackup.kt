@@ -339,24 +339,57 @@ class AppBackupStores(context: Context) : BackupStores {
 
     /** The store [section] was restored into holds the user's data again: its [StartedOver] note goes. */
     override fun restored(section: Section) {
-        val note = when (section) {
-            Section.PLAYLISTS -> PlaylistsSerializer.NOTE
-            Section.QUEUES -> QueuesSerializer.NOTE
-            Section.PLAYS -> PlaysSchema.NAME
-            Section.BOOKMARKS -> SongStateSerializer.NOTE
-            Section.EQUALIZER -> EqProfilesStore.NOTE
-            Section.LYRICS -> LedgerSerializer.NOTE
-            Section.SETTINGS -> SettingsSerializer.NOTE
-            Section.TONES -> TonesSerializer.NOTE
-            Section.BOOKS -> BookStateSerializer.NOTE
-            Section.BOOK_PLAYS -> StatsGraph.BOOK_PLAYS
-            Section.DUPLICATES -> DuplicatesStore.NOTE
-            Section.COVERS -> CoversTagsStore.NOTE
-            Section.NAMES -> KeptApart.NOTE
-            Section.SEARCHES -> RecentSearchesStore.NOTE
-            Section.DOWNLOADS -> DownloadsStore.NOTE
+        StartedOver(app.filesDir, note(section)).clear()
+    }
+
+    /**
+     * Start fresh ([StartedOver.startFresh]): the user lets the data lost go, so backups are whole again and rotation
+     * resumes, but a store that still reads as none (its fresh file could not be written) keeps its note. The notes left.
+     */
+    suspend fun startFresh(): List<StartedOver> = StartedOver.startFresh(app.filesDir) { note ->
+        if (note.store == HuddleSerializer.NOTE) {
+            // Read first, as a backup reads it.
+            HuddleGraph.huddle(app).backupSection() != null && HuddleFiles.of(app).readable
+        } else {
+            Section.entries.filter { note(it) == note.store }.all { section ->
+                when (section) {
+                    Section.PLAYLISTS -> playlists()
+                    Section.QUEUES -> queues()
+                    Section.PLAYS -> plays()
+                    Section.BOOKMARKS -> songState()
+                    Section.EQUALIZER -> equalizer()
+                    Section.LYRICS -> ledger()
+                    Section.SETTINGS -> settings()
+                    Section.TONES -> tones()
+                    Section.BOOKS -> books()
+                    Section.BOOK_PLAYS -> bookPlays()
+                    Section.DUPLICATES -> duplicates()
+                    Section.COVERS -> coversTags()
+                    Section.NAMES -> keptApart()
+                    Section.SEARCHES -> searches()
+                    Section.DOWNLOADS -> downloads()
+                } != null
+            }
         }
-        StartedOver(app.filesDir, note).clear()
+    }
+
+    /** The [StartedOver] note of the store [section] is restored into. */
+    private fun note(section: Section): String = when (section) {
+        Section.PLAYLISTS -> PlaylistsSerializer.NOTE
+        Section.QUEUES -> QueuesSerializer.NOTE
+        Section.PLAYS -> PlaysSchema.NAME
+        Section.BOOKMARKS -> SongStateSerializer.NOTE
+        Section.EQUALIZER -> EqProfilesStore.NOTE
+        Section.LYRICS -> LedgerSerializer.NOTE
+        Section.SETTINGS -> SettingsSerializer.NOTE
+        Section.TONES -> TonesSerializer.NOTE
+        Section.BOOKS -> BookStateSerializer.NOTE
+        Section.BOOK_PLAYS -> StatsGraph.BOOK_PLAYS
+        Section.DUPLICATES -> DuplicatesStore.NOTE
+        Section.COVERS -> CoversTagsStore.NOTE
+        Section.NAMES -> KeptApart.NOTE
+        Section.SEARCHES -> RecentSearchesStore.NOTE
+        Section.DOWNLOADS -> DownloadsStore.NOTE
     }
 
     /** Whether the store whose [StartedOver] note is [note] started over from a file it could not read, and wrote none since. */
