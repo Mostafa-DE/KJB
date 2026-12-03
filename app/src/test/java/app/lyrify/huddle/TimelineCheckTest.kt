@@ -449,7 +449,10 @@ class TimelineCheckTest {
                 // The song a move waits on: the move goes on to the song after it (13.1, 18.9).
                 val waited = room.held?.takeIf { it.start.entryId == song.id } ?: room.waiting?.takeIf { it.start.entryId == song.id && it.start != on?.start }
                 if (waited != null) return retargeted(waited, Outcome.LAST).let { it.copy(room = it.room.without(song.id)) }.judgedAs(Outcome.APPLIED, named?.start, namedMs)
-                if (on == null || on.start.entryId != song.id || room.held != null || room.out || room.waiting?.start?.let { it != on.start } == true) return copy(room = room.without(song.id)).judgedAs(Outcome.APPLIED, named?.start, namedMs)
+                // Any other song, or the song sounding behind a move, a seek of it waiting dropped with it (section 3, 14.3).
+                if (on == null || on.start.entryId != song.id || room.held != null || room.out || room.waiting?.start?.let { it != on.start } == true) {
+                    return copy(room = room.copy(waiting = room.waiting?.takeUnless { it.start.entryId == song.id }).without(song.id)).judgedAs(Outcome.APPLIED, named?.start, namedMs)
+                }
                 // The song sounding removed, a seek of it waiting dropped: the room moves on to the song after it, a user move (section 3, 17.3).
                 val cut = copy(room = room.copy(waiting = null).without(song.id))
                 val next = room.after(song.id) ?: return cut.copy(room = cut.room.copy(on = on.copy(positionMs = song.ms, atMs = now), out = true)).judgedAs(Outcome.APPLIED, named?.start, namedMs, move = true)

@@ -399,6 +399,16 @@ class TimelineTest {
     }
 
     @Test
+    fun `removing the song playing behind a held move drops a seek of it stamped, so once the held move fails the room goes on at once, never stuck on the removed song (checker seeds 147173 and 165399)`() {
+        val removed = camp(cold = setOf(5)).tap(CampAction.SEEK, 5_000, positionMs = 8_000).pick(5, 5_100).remove(1, 5_200)
+        assertEquals(Place(5, 2, 0, 5_100), removed.held)
+        assertNull(removed.pending)
+        // The last song cannot be read: the held move ends with nothing after it.
+        val failed = removed.does(Command.Unreadable(5), 6_000)
+        assertEquals(Place(2, 3, 0, 6_450, from = Start(1, 1)), failed.pending)
+    }
+
+    @Test
     fun `removing the song playing behind a waiting start leaves the start`() {
         val waiting = camp().tap(CampAction.NEXT, 5_000).remove(1, 5_100)
         assertEquals(Place(2, 2, 0, 5_450), waiting.pending)

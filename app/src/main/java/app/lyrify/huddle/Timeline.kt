@@ -287,7 +287,10 @@ data class Timeline(
                 // A move waiting on the song (held, or a start stamped to it, never a seek of the song playing) goes on to the song after it (18.9).
                 val waited = held?.takeIf { it.entryId == entry.id } ?: pending?.takeIf { it.entryId == entry.id && it.start != current?.start }
                 if (waited != null) return retargeted(waited, Outcome.LAST, serverNow, stamp).without(entry.id).logged(Outcome.APPLIED)
-                if (current?.entryId != entry.id || held != null || pending?.let { it.start != current.start } == true || mode == Mode.RAN_OUT) return without(entry.id).logged(Outcome.APPLIED)
+                // Any other song, or the song playing behind a move (it sounds on behind a held one, 14.3), a seek of it stamped dropped with it.
+                if (current?.entryId != entry.id || held != null || pending?.let { it.start != current.start } == true || mode == Mode.RAN_OUT) {
+                    return without(entry.id).copy(pending = pending?.takeUnless { it.entryId == entry.id }).logged(Outcome.APPLIED)
+                }
                 // The song playing removed, a seek of it stamped dropped: the room moves on to the song after it, a move from the start named (section 3, 17.3).
                 val next = after(entry.id) ?: return without(entry.id).copy(mode = Mode.RAN_OUT, pending = null, current = current.copy(positionMs = entry.card.durationMs, atMs = serverNow)).logged(Outcome.APPLIED, move = true)
                 val start = Place(next.id, starts + 1, 0, serverNow)
