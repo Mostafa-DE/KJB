@@ -481,9 +481,14 @@ class TimelineCheckTest {
         }
 
         // A PAUSE or PLAY CONTROL is never let in, there is no pause for everyone (18.14); a control, pick or remove the host's gate does not let in now changes nothing
-        // (18.11, 18.20 items 3 and 8), based where any tap of its kind is: a control on its face, a pick or a remove on the start named at the fold (18.5).
+        // (18.11, 18.20 items 3 and 8), based where any tap of its kind is: a control on its face (a SEEK at its drag), a pick or a remove on the start named at
+        // the fold (18.5). A tap chained on it goes on from there while the room still names it (18.20 items 1 and 2).
         if (truth.kind.own || truth.kind != Kind.PLAY_NOW && !lets(by.phone)) {
-            return if (truth.kind == Kind.PICK || truth.kind == Kind.REMOVE) judgedAs(Outcome.NOT_ALLOWED, named?.start, namedMs) else judgedAs(Outcome.NOT_ALLOWED, truth.face?.start, truth.face?.positionMs ?: 0)
+            return if (truth.kind == Kind.PICK || truth.kind == Kind.REMOVE) {
+                judgedAs(Outcome.NOT_ALLOWED, named?.start, namedMs)
+            } else {
+                judgedAs(Outcome.NOT_ALLOWED, truth.face?.start, if (truth.kind == Kind.SEEK) truth.x else truth.face?.positionMs ?: 0)
+            }
         }
         when (truth.kind) {
             Kind.SKIP -> {
@@ -920,7 +925,9 @@ class TimelineCheckTest {
      * the search fits a test JVM, and the rooms [SPLIT] events in are walked on [SEARCH_THREADS] threads.
      */
     private fun search(profile: Profile, depth: Int): List<String> {
-        val memo = AtomicLongArray(1 shl MEMO_BITS)
+        // Past the gate's depth (the full run, its JVM given 2 GB) the memo is twice as large.
+        val bits = if (depth > GATE_DEPTH) MEMO_BITS + 1 else MEMO_BITS
+        val memo = AtomicLongArray(1 shl bits)
         val rooms = AtomicLong()
         val ranOut = AtomicLong()
         val found = ConcurrentLinkedQueue<String>()
@@ -929,15 +936,15 @@ class TimelineCheckTest {
         /** Whether [print] is new with [left] events to go, or was walked with fewer: its top 60 bits and [left] share a slot. */
         fun fresh(print: Long, left: Int): Boolean {
             val key = (print and 0xfL.inv()).takeIf { it != 0L } ?: 0x10L
-            var slot = (print * -7046029254386353131L ushr (64 - MEMO_BITS)).toInt()
+            var slot = (print * -7046029254386353131L ushr (64 - bits)).toInt()
             while (true) {
                 val had = memo.get(slot)
                 when {
                     had == 0L -> if (memo.compareAndSet(slot, 0, key or left.toLong())) {
-                        check(rooms.incrementAndGet() < (1L shl MEMO_BITS) / 4 * 3) { "the room memo is full, raise MEMO_BITS" }
+                        check(rooms.incrementAndGet() < (1L shl bits) / 4 * 3) { "the room memo is full, raise MEMO_BITS" }
                         return true
                     }
-                    had and 0xfL.inv() != key -> slot = (slot + 1) and ((1 shl MEMO_BITS) - 1)
+                    had and 0xfL.inv() != key -> slot = (slot + 1) and ((1 shl bits) - 1)
                     had and 0xf >= left -> return false
                     memo.compareAndSet(slot, had, key or left.toLong()) -> return true
                 }
@@ -1174,7 +1181,7 @@ class TimelineCheckTest {
         /** Time stops here, inside the log's minute (17.3) with a start's lead to spare, so a trace never outlives the log. */
         const val TIME_MAX: Long = 50_000
 
-        /** The search walks the rooms this many events in on [SEARCH_THREADS] threads; its memo has 2^[MEMO_BITS] slots (256 MB). */
+        /** The search walks the rooms this many events in on [SEARCH_THREADS] threads; its memo has 2^[MEMO_BITS] slots (256 MB) at the gate, twice that past it. */
         const val SPLIT = 4
         const val SEARCH_THREADS = 8
         const val MEMO_BITS = 25

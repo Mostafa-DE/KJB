@@ -971,6 +971,12 @@ class TimelineTest {
             assertEquals(camp().wire(t), pick.wire(t).copy(k = emptyMap()))
         }
         assertEquals(listOf(Outcome.APPLIED), camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0, allowed = true).outcomes)
+        // A refused scrub is based at its drag, as any scrub is; a Previous chained on it while the room names Alder goes on from there and restarts it (18.20 items 1 and 2, checker seeds 257184 and 479511).
+        val scrub = camp().tap(CampAction.SEEK, 5_000, WREN, c = Start(1, 1), positionMs = 9_000, o = 0, allowed = false)
+        assertEquals(Start(1, 1) to 9_000L, scrub.taps.single().let { it.base to it.baseMs })
+        val back = scrub.tap(CampAction.PREVIOUS, 5_100, WREN, c = Start(1, 1), positionMs = 1_100, o = 0, a = 1)
+        assertEquals(listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), back.outcomes)
+        assertEquals(Place(1, 2, 0, 5_550), back.pending)
     }
 
     @Test
