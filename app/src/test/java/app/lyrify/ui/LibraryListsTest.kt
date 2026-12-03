@@ -292,6 +292,21 @@ class LibraryListsTest {
         ).forEach { assertTrue(it, sheet.contains(it)) }
     }
 
+    @Test
+    fun `the Playlists tab finds its songs and counts off the main thread, and shows once they are found`() {
+        // Favourites, every playlist's songs and each row's count were found on the main thread, a row's on each draw
+        // (area council u4, P3-6). Found together off it, the rows never read 0 first.
+        val tab = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun PlaylistsTab(").substringBefore("\n}\n")
+        val found = tab.substringAfter("val listed by produceState<").substringBefore("\n    }\n")
+        assertTrue(found.contains("value = withContext(Dispatchers.Default) {"))
+        // Every lookup is in that producer.
+        val lookups = Regex(Regex.escape("library.listed("))
+        assertEquals(2, lookups.findAll(found).count())
+        assertEquals(2, lookups.findAll(tab).count())
+        assertTrue(tab.contains("val (favourites, songs) = listed ?: return@LazyColumn"))
+        assertTrue(tab.contains("items(playlists, key = { \"playlist \${it.first.id}\" }, contentType = { \"row\" }) { (playlist, count) ->"))
+    }
+
     private companion object {
         const val DAY: Long = 24 * 60 * 60_000L
     }

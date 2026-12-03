@@ -67,6 +67,7 @@ import app.lyrify.library.FolderRow
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Playlist
 import app.lyrify.library.Song
 import app.lyrify.library.mostPlayed
 import app.lyrify.library.notPlayed
@@ -763,9 +764,17 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
     val context = LocalContext.current
     val playback = rememberPlayback()
     val brand = LocalBrandColors.current
-    val playlists = remember(ui.playlists.playlists) { ui.playlists.playlists.sortedWith(compareBy(Collator.getInstance()) { it.name }) }
-    val favourites = remember(library, ui.playlists) { library.listed(ui.playlists.favouriteSongs) }
-    val songs = remember(library, ui.playlists) { (favourites + playlists.flatMap { library.listed(it.songs) }).distinctBy { it.path } }
+    // Favourites, every song in a playlist and each playlist by name with its count, found off the main thread once per
+    // change: several long playlists are thousands of lookups (area council u4). The list shows once they are found, so
+    // no count reads 0 first.
+    val listed by produceState<Triple<List<Song>, List<Song>, List<Pair<Playlist, Int>>>?>(null, library, ui.playlists) {
+        value = withContext(Dispatchers.Default) {
+            val favourites = library.listed(ui.playlists.favouriteSongs)
+            val playlists = ui.playlists.playlists.sortedWith(compareBy(Collator.getInstance()) { it.name }).map { it to library.listed(it.songs) }
+            Triple(favourites, (favourites + playlists.flatMap { it.second }).distinctBy { it.path }, playlists.map { (playlist, songs) -> playlist to songs.size })
+        }
+    }
+    val playlists = listed?.third.orEmpty()
     // Counted again on each play logged and as the day turns, each over the period its list was left on.
     val written by remember(context) { StatsGraph.counter(context).written }.collectAsState()
     val today = rememberToday()
@@ -790,8 +799,9 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
     // New playlist comes after the playlists the strip goes by.
-    IndexedList(rememberListIndex(playlists) { IndexKey.Name(it.name) }, state, padding, after = 1) {
+    IndexedList(rememberListIndex(playlists) { IndexKey.Name(it.first.name) }, state, padding, after = 1) {
         LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
+            val (favourites, songs) = listed ?: return@LazyColumn
             if (inLibrary) {
                 // Nothing until what leads the list is known, so it never moves in above the playlists.
                 if (head == null) return@LazyColumn
@@ -844,8 +854,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
             item(key = "added", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.RECENTLY_ADDED, added) } }
             item(key = "unplayed", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.NOT_PLAYED, unplayed) } }
             item(key = "yours heading", contentType = "heading") { Box(rowMotion(reduced)) { ListHeading(stringResource(R.string.lib_your_playlists)) } }
-            items(playlists, key = { "playlist ${it.id}" }, contentType = { "row" }) { playlist ->
-                val count = library.listed(playlist.songs).size
+            items(playlists, key = { "playlist ${it.first.id}" }, contentType = { "row" }) { (playlist, count) ->
                 NavRow(playlist.name, pluralStringResource(R.plurals.lib_songs, count, count), rowMotion(reduced), favourite = FavouriteTarget.playlist(playlist.id), lead = { PlaylistTile(playlist) }) {
                     nav.open(Page.Playlist(playlist.id))
                 }
