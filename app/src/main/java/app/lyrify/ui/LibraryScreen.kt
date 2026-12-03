@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
@@ -871,28 +870,6 @@ internal fun BackTopBar(title: String, under: Boolean, backdrop: GlassBackdrop, 
         navigation = { ChromeIconButton(R.drawable.ic_arrow_back, stringResource(R.string.check_back), onBack) },
         actions = actions,
     )
-}
-
-/** 2.0's song list over the ledger, with its status bar and chips, for Library and Search until L1 and L2. */
-@Composable
-internal fun LedgerSongs(query: SongQuery, onQuery: (SongQuery) -> Unit, reselect: Int, modifier: Modifier) {
-    val nav = LocalNavigator.current
-    val lyrics = LocalLyrics.current
-    Box(modifier.fillMaxSize().imePadding()) {
-        SongsScreen(
-            ledger = lyrics.ledger,
-            query = query,
-            onQuery = onQuery,
-            timing = lyrics.timing,
-            removal = lyrics.removal,
-            retrying = lyrics.retrying,
-            connected = lyrics.connected,
-            reselect = reselect,
-            onRetryFailed = lyrics.onRetryFailed,
-            onPickLyrics = { nav.open(Page.Check(it)) },
-            banner = { LyricsBanners(lyrics, Modifier.padding(start = ScreenPadding, end = ScreenPadding, bottom = 8.dp), listener = false) },
-        )
-    }
 }
 
 // The lists, as pure functions
