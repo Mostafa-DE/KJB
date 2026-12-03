@@ -35,6 +35,9 @@ class AddonInstallTest {
         var downloadWaits: CompletableDeferred<Unit>? = null
         var onDisk = false
 
+        /** What happens while the file is checked (a blocking hash that does not notice cancelling): the user's Cancel, say. */
+        var duringVerify: () -> Unit = {}
+
         override suspend fun download(progress: suspend (Long, Long) -> Unit): Download {
             calls += "download"
             this.progress.forEach { progress(it, 69) }
@@ -43,7 +46,10 @@ class AddonInstallTest {
             return downloaded
         }
 
-        override fun verified(): Boolean = verified.also { calls += "verify" }
+        override fun verified(): Boolean = verified.also {
+            calls += "verify"
+            duringVerify()
+        }
 
         override fun discard() {
             calls += "discard"
@@ -219,6 +225,30 @@ class AddonInstallTest {
         runCurrent()
 
         assertEquals(InstallState.Idle, installer.state.value)
+    }
+
+    @Test
+    fun `Cancel while the file is checked goes back to the start, the check's end asks for nothing`() = runTest {
+        val installer = installer()
+        phone.duringVerify = { installer.cancel() }
+
+        installer.start()
+        runCurrent()
+
+        assertEquals(InstallState.Idle, installer.state.value)
+    }
+
+    @Test
+    fun `Cancel while a file that is not KJB's is checked counts no failed try`() = runTest {
+        phone.verified = false
+        val installer = installer()
+        phone.duringVerify = { installer.cancel() }
+
+        installer.start()
+        runCurrent()
+
+        assertEquals(InstallState.Idle, installer.state.value)
+        assertEquals(0, failures)
     }
 
     @Test

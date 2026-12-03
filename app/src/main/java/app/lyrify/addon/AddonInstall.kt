@@ -28,6 +28,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -400,7 +402,10 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
             // The downloader deleted a file that was not the pinned one.
             is Download.Failed -> return InstallState.Failed(InstallFailure.DOWNLOAD)
         }
-        if (!port.verified()) {
+        val verified = port.verified()
+        // The check is a blocking hash that does not notice Cancel: a run cancelled meanwhile ends here, at the start.
+        currentCoroutineContext().ensureActive()
+        if (!verified) {
             port.discard()
             return InstallState.Failed(InstallFailure.NOT_KJBS)
         }
