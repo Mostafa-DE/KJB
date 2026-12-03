@@ -111,6 +111,9 @@ class Duplicates(
     private val _state = MutableStateFlow(DuplicatesState())
     val state: StateFlow<DuplicatesState> = _state.asStateFlow()
 
+    /** Whether the stored memory was read ([DuplicatesStore.readable]), for a backup. */
+    val readable: Boolean get() = store.readable
+
     /** One write of [store] at a time, each of the memory as it is then. */
     private val saving = Mutex()
 

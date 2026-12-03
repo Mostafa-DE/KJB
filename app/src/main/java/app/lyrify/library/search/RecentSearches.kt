@@ -73,7 +73,16 @@ object RecentSearchesJson {
  * Blocking.
  */
 class RecentSearchesStore(private val file: File, private val log: (String) -> Unit = {}) {
+    /**
+     * Whether the file was read, or there is none: false while the one there cannot be, until a save writes over it, so
+     * a backup leaves the searches out rather than keep none.
+     */
+    @Volatile
+    var readable: Boolean = false
+        private set
+
     fun load(): List<String> {
+        readable = !file.isFile
         if (!file.isFile) return emptyList()
         val text = try {
             file.readText()
@@ -81,7 +90,9 @@ class RecentSearchesStore(private val file: File, private val log: (String) -> U
             log("recent searches: not readable (${e.javaClass.simpleName}), starting over")
             return emptyList()
         }
-        return RecentSearchesJson.decode(text) ?: emptyList<String>().also { log("recent searches: stored file unreadable (${text.length} chars), starting over") }
+        val searches = RecentSearchesJson.decode(text) ?: return emptyList<String>().also { log("recent searches: stored file unreadable (${text.length} chars), starting over") }
+        readable = true
+        return searches
     }
 
     /** False when they could not be written; the file before stays then. */
@@ -91,6 +102,7 @@ class RecentSearchesStore(private val file: File, private val log: (String) -> U
             file.parentFile?.mkdirs()
             aside.writeText(RecentSearchesJson.encode(searches))
             Files.move(aside.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            readable = true
             true
         } catch (e: IOException) {
             aside.delete()
@@ -113,6 +125,9 @@ class RecentSearches(private val store: RecentSearchesStore, scope: CoroutineSco
 
     /** The newest first; null until the stored ones are read. */
     val state: StateFlow<List<String>?> = _state.asStateFlow()
+
+    /** Whether the stored ones were read ([RecentSearchesStore.readable]), for a backup. */
+    val readable: Boolean get() = store.readable
 
     /** A change, and for one that counts only once stored (a restore's), where to say whether it was. */
     private class Change(val apply: (List<String>) -> List<String>, val stored: CompletableDeferred<Boolean>? = null)

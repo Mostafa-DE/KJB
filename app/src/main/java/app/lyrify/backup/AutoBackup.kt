@@ -253,20 +253,23 @@ class AppBackupStores(context: Context) : BackupStores {
         }
     }
 
-    override suspend fun duplicates(): DuplicateChoices = duplicates(app).state.first { it.loaded }.memory.let { DuplicateChoices(it.notDuplicates, it.reviewed) }
+    /** Null while the stored choices cannot be read (a file there the tab started over from); so for the others below. */
+    override suspend fun duplicates(): DuplicateChoices? = duplicates(app).let { dupes ->
+        dupes.state.first { it.loaded }.memory.takeIf { dupes.readable }?.let { DuplicateChoices(it.notDuplicates, it.reviewed) }
+    }
 
     override suspend fun addDuplicates(choices: DuplicateChoices): Boolean = duplicates(app).restoreChoices(choices.notDuplicates, choices.reviewed)
 
-    override suspend fun coversTags(): CoversTagsMemory = TagsGraph.coversTags(app).state.first { it.loaded }.memory
+    override suspend fun coversTags(): CoversTagsMemory? = TagsGraph.coversTags(app).let { tags -> tags.state.first { it.loaded }.memory.takeIf { tags.readable } }
 
     override suspend fun addSettledAlbums(albums: List<AlbumRecord>, checkedOnce: Boolean, noted: Boolean): Boolean =
         TagsGraph.coversTags(app).restoreSettled(albums, checkedOnce, noted)
 
-    override suspend fun keptApart(): Set<NamePair> = TagsGraph.keptApart(app).load()
+    override suspend fun keptApart(): Set<NamePair>? = TagsGraph.keptApart(app).let { apart -> apart.load().takeIf { apart.readable } }
 
     override suspend fun addKeptApart(pairs: Set<NamePair>): Boolean = TagsGraph.keptApart(app).addAll(pairs)
 
-    override suspend fun searches(): List<String> = SearchGraph.recent(app).state.first { it != null }.orEmpty()
+    override suspend fun searches(): List<String>? = SearchGraph.recent(app).let { recent -> recent.state.first { it != null }.takeIf { recent.readable } }
 
     override suspend fun addSearches(searches: List<String>): Boolean = SearchGraph.recent(app).addAll(searches)
 
@@ -291,10 +294,10 @@ class AppBackupStores(context: Context) : BackupStores {
 
     override suspend fun addBookPlays(plays: List<LoggedPlay>): Boolean = StatsGraph.bookLog(app).putAll(plays)
 
-    /** Read once for the screens if they have not yet; one that cannot be read starts over, as Downloads does. */
-    override suspend fun downloads(): DownloadsMemory {
+    /** Read once for the screens if they have not yet; null while `downloads.json` cannot be read (the screens start over). */
+    override suspend fun downloads(): DownloadsMemory? {
         Downloads.load(app)
-        return Downloads.state.first { it.loaded }.let { DownloadsMemory(it.settings, it.items, it.answers) }
+        return Downloads.state.first { it.loaded }.takeIf { Downloads.readable }?.let { DownloadsMemory(it.settings, it.items, it.answers) }
     }
 
     override suspend fun updateDownloads(change: (DownloadsMemory) -> DownloadsMemory): Boolean = Downloads.change(app, change)

@@ -623,7 +623,7 @@ object BackupBundle {
         Section.SEARCHES -> SectionJson.searches(text)?.let { contents.copy(searches = it) }
         Section.BOOKS -> BooksJson.decode(text)?.let { contents.copy(books = bare(it)) }
         Section.BOOK_PLAYS -> SectionJson.plays(text)?.let { contents.copy(bookPlays = it.plays) }
-        Section.DOWNLOADS -> jsonObject(text)?.let { contents.copy(downloads = bare(DownloadsJson.decode(text))) }
+        Section.DOWNLOADS -> DownloadsJson.decode(text)?.let { contents.copy(downloads = bare(it)) }
     }
 
     private fun ledger(text: String): LedgerState? = try {

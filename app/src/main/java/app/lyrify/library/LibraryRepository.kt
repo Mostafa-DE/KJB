@@ -138,7 +138,7 @@ object LibraryGraph {
         val app = context.applicationContext
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
         val store = playlistsStore(app.dataStoreFile("playlists.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
-        PlaylistsRepository(store, clock = System::currentTimeMillis, newId = { UUID.randomUUID().toString() }, log = log)
+        PlaylistsRepository(store, clock = System::currentTimeMillis, newId = { UUID.randomUUID().toString() }, backupDir = app.filesDir, log = log)
     }.also { playlists = it }
 
     fun favourites(context: Context): FavouritesPort = playlists(context)

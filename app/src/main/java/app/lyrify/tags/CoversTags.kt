@@ -466,6 +466,9 @@ class CoversTags(
     private val _state = MutableStateFlow(CoversTagsState())
     val state: StateFlow<CoversTagsState> = _state.asStateFlow()
 
+    /** Whether the stored memory was read ([CoversTagsStore.readable]), for a backup. */
+    val readable: Boolean get() = store.readable
+
     /** "MusicBrainz is busy": a 503 being waited out. */
     val busy: StateFlow<Boolean> get() = source.busy
 

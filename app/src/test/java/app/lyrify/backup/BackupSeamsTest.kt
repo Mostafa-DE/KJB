@@ -6,13 +6,23 @@ import app.lyrify.data.LedgerRepository
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
 import app.lyrify.data.ledgerStore
+import app.lyrify.downloads.DownloadsMemory
+import app.lyrify.downloads.DownloadsStore
+import app.lyrify.dupes.DuplicatesMemory
+import app.lyrify.dupes.DuplicatesStore
 import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistsJson
 import app.lyrify.library.PlaylistsRepository
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.playlistsStore
+import app.lyrify.library.search.RecentSearchesStore
 import app.lyrify.stats.FakePlayLog
 import app.lyrify.stats.LoggedPlay
+import app.lyrify.tags.CoversTagsMemory
+import app.lyrify.tags.CoversTagsStore
+import app.lyrify.tags.KeptApart
+import app.lyrify.tags.NameKind
+import app.lyrify.tags.NamePair
 import app.lyrify.tones.ToneListStore
 import app.lyrify.tones.TonesJson
 import app.lyrify.tones.tonesStore
@@ -104,6 +114,84 @@ class BackupSeamsTest {
 
         assertNull(store.stored())
         assertEquals(broken, file.readText())
+    }
+
+    // A store that starts over from a file it cannot read is not read for a backup (null), until it writes its own
+    // file, so an automatic backup is not kept and rotation never drops the backups that still hold it (AutoBackups.keeps).
+
+    @Test
+    fun `playlists started over from a corrupt file give a backup none, until a playlist is stored`() = runBlocking {
+        val file = File(folder.root, "playlists.json").apply { writeText("{ not playlists") }
+        val files = folder.newFolder("files")
+        val store = PlaylistsRepository(playlistsStore(file, files, scope, clock = { 1 }) {}, clock = { 1 }, newId = { "x" }, log = {}, backupDir = files)
+
+        assertNull(store.stored())
+        // Another process: the file holds the empty playlists the store started over with (one DataStore per file here).
+        val next = file.copyTo(File(folder.root, "next.json"))
+        val again = PlaylistsRepository(playlistsStore(next, files, scope, clock = { 2 }) {}, clock = { 2 }, newId = { "y" }, log = {}, backupDir = files)
+        assertNull(again.stored())
+        assertTrue(again.put(Playlist("a", "Kitchen", listOf(bell), 1)))
+        assertEquals(listOf("Kitchen"), again.stored()?.playlists?.map { it.name })
+    }
+
+    @Test
+    fun `duplicate choices from a corrupt file are not read for a backup, until the tab writes its own`() {
+        val file = File(folder.root, "duplicates.json").apply { writeText("{ not a memory") }
+        val store = DuplicatesStore(file)
+
+        assertEquals(DuplicatesMemory(), store.load())
+        assertFalse(store.readable)
+        // Another process: the file is still the corrupt one.
+        assertFalse(DuplicatesStore(file).also { it.load() }.readable)
+        assertTrue(store.save(DuplicatesMemory()))
+        assertTrue(store.readable)
+        assertTrue(DuplicatesStore(File(folder.root, "none.json")).also { it.load() }.readable)
+    }
+
+    @Test
+    fun `covers and tags from a corrupt file are not read for a backup, until they are written again`() {
+        val file = File(folder.root, "covers-tags.json").apply { writeText("{ not covers") }
+        val store = CoversTagsStore(file)
+
+        assertEquals(CoversTagsMemory(), store.load())
+        assertFalse(store.readable)
+        // Another process: the corrupt file was set aside, none in its place.
+        assertFalse(CoversTagsStore(file).also { it.load() }.readable)
+        assertTrue(store.save(CoversTagsMemory()))
+        assertTrue(CoversTagsStore(file).also { it.load() }.readable)
+    }
+
+    @Test
+    fun `names kept apart from a corrupt file are not read for a backup, until a pair is stored`() = runBlocking {
+        val file = File(folder.root, "same-names.json").apply { writeText("{ not pairs") }
+        val apart = KeptApart(file)
+
+        assertEquals(emptySet<NamePair>(), apart.load())
+        assertFalse(apart.readable)
+        assertTrue(apart.add(NamePair.of(NameKind.ARTIST, "Kit Calloway", "Kit Caloway")))
+        assertTrue(apart.readable)
+    }
+
+    @Test
+    fun `recent searches from a corrupt file are not read for a backup, until they are written again`() {
+        val file = File(folder.root, "recent-searches.json").apply { writeText("not searches") }
+        val store = RecentSearchesStore(file)
+
+        assertEquals(emptyList<String>(), store.load())
+        assertFalse(store.readable)
+        assertTrue(store.save(listOf("tide")))
+        assertTrue(store.readable)
+    }
+
+    @Test
+    fun `downloads from a corrupt file are not read for a backup, until they are written again`() {
+        val file = File(folder.root, "downloads.json").apply { writeText("not downloads") }
+        val store = DownloadsStore(file)
+
+        assertEquals(DownloadsMemory(), store.load())
+        assertFalse(store.readable)
+        assertTrue(store.save(DownloadsMemory()))
+        assertTrue(store.readable)
     }
 
     @Test

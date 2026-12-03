@@ -810,6 +810,14 @@ class KeptApart(private val file: File, private val log: (String) -> Unit = {}, 
 
     val pairs: StateFlow<Set<NamePair>> = current.asStateFlow()
 
+    /**
+     * Whether [file] was read, or there is none: false while the one there cannot be, until a write goes over it, so a
+     * backup leaves the pairs out rather than keep none.
+     */
+    @Volatile
+    var readable: Boolean = false
+        private set
+
     /** The pairs, read from [file] the first time. */
     suspend fun load(): Set<NamePair> = mutex.withLock {
         if (!loaded) {
@@ -839,6 +847,7 @@ class KeptApart(private val file: File, private val log: (String) -> Unit = {}, 
     }
 
     private fun read(): Set<NamePair> {
+        readable = !file.isFile
         if (!file.isFile) return emptySet()
         val root = try {
             json.parseToJsonElement(file.readText()) as? JsonObject
@@ -858,6 +867,7 @@ class KeptApart(private val file: File, private val log: (String) -> Unit = {}, 
             }
         }
         if (pairs.size < items.size) log("same names: ${items.size - pairs.size} stored items unreadable, left out")
+        readable = true
         return pairs.toSet()
     }
 
@@ -871,6 +881,7 @@ class KeptApart(private val file: File, private val log: (String) -> Unit = {}, 
                 out.fd.sync()
             }
             Files.move(aside.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            readable = true
             true
         } catch (e: IOException) {
             aside.delete()

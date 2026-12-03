@@ -140,7 +140,16 @@ class DuplicatesStore(private val file: File, private val clock: () -> Long = Sy
     @Volatile
     private var held = false
 
+    /**
+     * Whether the file was read, or there is none: false while the one there cannot be, until a save writes over it, so
+     * a backup leaves the choices out rather than keep none.
+     */
+    @Volatile
+    var readable: Boolean = false
+        private set
+
     fun load(): DuplicatesMemory {
+        readable = !file.isFile
         if (!file.isFile) return DuplicatesMemory().also { held = false }
         val bytes = try {
             file.readBytes()
@@ -151,6 +160,7 @@ class DuplicatesStore(private val file: File, private val clock: () -> Long = Sy
         }
         DuplicatesJson.decode(bytes.decodeToString())?.let { memory ->
             held = false
+            readable = true
             return memory
         }
         held = !keep(bytes)
@@ -191,6 +201,7 @@ class DuplicatesStore(private val file: File, private val clock: () -> Long = Sy
             file.parentFile?.mkdirs()
             aside.writeText(DuplicatesJson.encode(memory))
             Files.move(aside.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            readable = true
             true
         } catch (e: IOException) {
             aside.delete()

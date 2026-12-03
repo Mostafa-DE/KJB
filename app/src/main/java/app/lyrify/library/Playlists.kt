@@ -280,7 +280,10 @@ interface PlaylistStore : FavouritesPort {
     /** A restore (backup/): [change] made to the whole state in one write, so a backup's playlists land together or not at all. */
     suspend fun update(change: (PlaylistsState) -> PlaylistsState): Boolean
 
-    /** A backup (backup/): the state as stored; null while the file cannot be read, so a backup leaves it out rather than save none. */
+    /**
+     * A backup (backup/): the state as stored; null while the file cannot be read, or while the store holds only what it
+     * started over with from an unreadable one (a copy of it kept), so a backup leaves it out rather than save none.
+     */
     suspend fun stored(): PlaylistsState?
 }
 
@@ -310,13 +313,13 @@ internal class PlaylistsSerializer(private val backupDir: File, private val cloc
 
     /** The name of a copy of [bytes] in [backupDir]: one already there, or a new one. Throws an IOException when it cannot make one. */
     private fun keep(bytes: ByteArray): String {
-        backups().firstOrNull { (_, copy) -> copy.length() == bytes.size.toLong() && copy.readBytes().contentEquals(bytes) }?.let { return it.second.name }
+        copies(backupDir).firstOrNull { (_, copy) -> copy.length() == bytes.size.toLong() && copy.readBytes().contentEquals(bytes) }?.let { return it.second.name }
         val copy = File(backupDir, "$BACKUP_PREFIX${clock()}$BACKUP_SUFFIX")
         // On storage before the store starts over.
         Files.write(copy.toPath(), bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, StandardOpenOption.SYNC)
         log("playlists unreadable: kept as ${copy.name} (${bytes.size} bytes), starting over")
         // The new copy always stays, even when the clock stepped back and it is not the newest by its name.
-        backups().filter { it.second != copy }.sortedByDescending { it.first }.drop(MAX_BACKUPS - 1).forEach { (_, old) ->
+        copies(backupDir).filter { it.second != copy }.sortedByDescending { it.first }.drop(MAX_BACKUPS - 1).forEach { (_, old) ->
             try {
                 Files.deleteIfExists(old.toPath())
             } catch (e: IOException) {
@@ -326,15 +329,16 @@ internal class PlaylistsSerializer(private val backupDir: File, private val cloc
         return copy.name
     }
 
-    /** The copies in [backupDir], with the time in their names. */
-    private fun backups(): List<Pair<Long, File>> = backupDir.listFiles().orEmpty().mapNotNull { file ->
-        val time = file.name.takeIf { it.startsWith(BACKUP_PREFIX) && it.endsWith(BACKUP_SUFFIX) }
-            ?.removePrefix(BACKUP_PREFIX)?.removeSuffix(BACKUP_SUFFIX)?.toLongOrNull()
-        time?.let { it to file }
-    }
-
     companion object {
         const val MAX_BACKUPS: Int = 3
+
+        /** The copies of unreadable playlists in [dir], with the time in their names. */
+        internal fun copies(dir: File): List<Pair<Long, File>> = dir.listFiles().orEmpty().mapNotNull { file ->
+            val time = file.name.takeIf { it.startsWith(BACKUP_PREFIX) && it.endsWith(BACKUP_SUFFIX) }
+                ?.removePrefix(BACKUP_PREFIX)?.removeSuffix(BACKUP_SUFFIX)?.toLongOrNull()
+            time?.let { it to file }
+        }
+
         private const val BACKUP_PREFIX: String = "playlists-corrupt-"
         private const val BACKUP_SUFFIX: String = ".json"
     }
@@ -352,12 +356,14 @@ internal fun playlistsStore(file: File, backupDir: File, scope: CoroutineScope, 
 /**
  * [PlaylistStore] and [FavouritesPort] on a DataStore: app-private `files/datastore/playlists.json`, never backed up by
  * the phone (allowBackup is off; KJB's own backup holds it from 3.0). A failed write is retried a few times, then
- * reported. Built once per process by [LibraryGraph].
+ * reported. Built once per process by [LibraryGraph]. [backupDir]: where [PlaylistsSerializer] keeps copies of an unreadable
+ * file, for [stored].
  */
 class PlaylistsRepository internal constructor(
     private val store: DataStore<PlaylistsState>,
     private val clock: () -> Long,
     private val newId: () -> String,
+    private val backupDir: File? = null,
     private val log: (String) -> Unit,
 ) : PlaylistStore {
     override val state: Flow<PlaylistsState> = store.data.catch { e ->
@@ -401,7 +407,8 @@ class PlaylistsRepository internal constructor(
     override suspend fun update(change: (PlaylistsState) -> PlaylistsState): Boolean = write(change)
 
     override suspend fun stored(): PlaylistsState? = try {
-        store.data.first()
+        // Started over: the empty state the store wrote over an unreadable file, kept in [backupDir].
+        store.data.first().takeUnless { state -> state == PlaylistsState() && backupDir != null && PlaylistsSerializer.copies(backupDir).isNotEmpty() }
     } catch (e: IOException) {
         log("playlists unreadable: ${e.javaClass.simpleName}")
         null

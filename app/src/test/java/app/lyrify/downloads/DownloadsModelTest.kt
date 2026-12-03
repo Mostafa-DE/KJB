@@ -94,7 +94,7 @@ class DownloadsModelTest {
             .forEach { assertFalse(it, DownloadFolders.valid(it, DlKind.AUDIO)) }
         assertTrue(DownloadFolders.valid("Podcasts/KJB Downloads", DlKind.AUDIO))
         // A folder stored before this rule reads as the usual one.
-        assertEquals(DownloadFolders.AUDIO, DownloadsJson.decode("""{"settings":{"audioFolder":"Audiobooks/Saved"}}""").settings.audioFolder)
+        assertEquals(DownloadFolders.AUDIO, DownloadsJson.decode("""{"settings":{"audioFolder":"Audiobooks/Saved"}}""")?.settings?.audioFolder)
         // A song saved in the usual folder is music.
         val saved = song("${DownloadFolders.AUDIO}/Paper Lantern.mp3")
         assertFalse(inAudiobooksFolder(saved.folder))
@@ -152,35 +152,35 @@ class DownloadsModelTest {
             ),
         )
 
-        val read = DownloadsJson.decode(DownloadsJson.encode(memory))
+        val read = checkNotNull(DownloadsJson.decode(DownloadsJson.encode(memory)))
 
         assertEquals(memory.settings, read.settings)
         assertEquals(listOf(DownloadState.Queued, DownloadState.Queued, memory.items[2].state, memory.items[3].state), read.items.map { it.state })
     }
 
     @Test
-    fun `an unreadable item is dropped, an unreadable field reads as its default, and junk is an empty store`() {
+    fun `an unreadable item is dropped, an unreadable field reads as its default, and junk is not read`() {
         val text = """{"version":1,"settings":{"audioQuality":"FLAC","audioFolder":"../etc","videoFolder":"Movies/Mine"},"items":[{"key":"x"},""" +
             DownloadsJson.encodeItem(item) + "]}"
 
-        val read = DownloadsJson.decode(text)
+        val read = checkNotNull(DownloadsJson.decode(text))
 
         assertEquals(AudioQuality.MP3_320, read.settings.audioQuality)
         assertEquals(DownloadSettings().audioFolder, read.settings.audioFolder)
         assertEquals("Movies/Mine", read.settings.videoFolder)
         assertEquals(listOf(item), read.items)
-        assertEquals(DownloadsMemory(), DownloadsJson.decode("not json"))
+        assertNull(DownloadsJson.decode("not json"))
     }
 
     @Test
     fun `a playlist's song reads back with its playlist, and one stored before playlists has none`() {
         val song = item.copy(key = "d5", playlist = DownloadPlaylist("p1", "Harbour Nights"))
 
-        assertEquals(listOf(song), DownloadsJson.decode(DownloadsJson.encode(DownloadsMemory(items = listOf(song)))).items)
+        assertEquals(listOf(song), DownloadsJson.decode(DownloadsJson.encode(DownloadsMemory(items = listOf(song))))?.items)
         // KJB 3.1's own item, written before a download could be a playlist's song.
         val stored = """{"key":"d1a2b3","url":"https://video.example.com/watch?v=abc","kind":"AUDIO","audio":"MP3_320","height":null,""" +
             """"originalLanguage":true,"title":"Paper Lantern","artist":"The Quiet Hours","thumbnail":null,"durationSec":214,"addedAt":1800000000000,"state":{"type":"queued"}}"""
-        assertEquals(listOf(item), DownloadsJson.decode("""{"version":1,"items":[$stored]}""").items)
+        assertEquals(listOf(item), DownloadsJson.decode("""{"version":1,"items":[$stored]}""")?.items)
     }
 
     // A playlist, saved song by song
@@ -244,7 +244,7 @@ class DownloadsModelTest {
         val one = DownloadsMemory().queue(songs.take(1), DlKind.AUDIO, null, null, null, 7) { "k1" }.items.single()
         assertNull(one.card)
         val saved = one.copy(card = card)
-        assertEquals(listOf(saved), DownloadsJson.decode(DownloadsJson.encode(DownloadsMemory(items = listOf(saved)))).items)
+        assertEquals(listOf(saved), DownloadsJson.decode(DownloadsJson.encode(DownloadsMemory(items = listOf(saved))))?.items)
     }
 
     @Test
@@ -260,7 +260,7 @@ class DownloadsModelTest {
         val many = (1..DownloadsMemory.ANSWERS + 5).fold(DownloadsMemory()) { kept, at -> kept.answered(card, "Music/$at.mp3", yes = false) }
         assertEquals((DownloadsMemory.ANSWERS + 5 downTo 6).map { "Music/$it.mp3" }, many.capped().answers.map { it.path })
         // A downloads.json from before KJB 4.2 has none.
-        assertEquals(emptyList<CardAnswer>(), DownloadsJson.decode("""{"version":1,"settings":{},"items":[]}""").answers)
+        assertEquals(emptyList<CardAnswer>(), DownloadsJson.decode("""{"version":1,"settings":{},"items":[]}""")?.answers)
     }
 
     @Test
@@ -352,7 +352,7 @@ class DownloadsModelTest {
     fun `a download that failed before KJB told a site that changed by the update still reads with the updated words`() {
         val stored = DownloadsJson.encodeItem(item.copy(state = DownloadState.Failed(DownloadFailure.SITE_CHANGED)))
 
-        assertEquals(DownloadState.Failed(DownloadFailure.SITE_CHANGED), DownloadsJson.decode("""{"version":1,"items":[$stored]}""").items.single().state)
+        assertEquals(DownloadState.Failed(DownloadFailure.SITE_CHANGED), DownloadsJson.decode("""{"version":1,"items":[$stored]}""")?.items?.single()?.state)
     }
 
     // The tags KJB writes
