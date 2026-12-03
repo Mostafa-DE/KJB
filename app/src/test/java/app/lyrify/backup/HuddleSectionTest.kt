@@ -5,6 +5,7 @@ import app.lyrify.backup.BackupFixtures.entries
 import app.lyrify.backup.BackupFixtures.snapshot
 import app.lyrify.backup.BackupFixtures.zip
 import app.lyrify.backup.BackupFixtures.zipOf
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -58,6 +59,21 @@ class HuddleSectionTest {
         assertEquals(contents().sections, contents(newer).sections)
         assertNull(contents(rewrite(bytes, huddle = "[1,2]")).huddle)
         assertNull(contents(rewrite(bytes, change = { it - "huddle" })).huddle)
+    }
+
+    @Test
+    fun `plays restored from a backup whose Huddle part this version skips keep their note, its history not back`() {
+        val bytes = zip(snapshot.copy(huddle = sealed))
+        val stores = MemoryStores()
+        val newer = rewrite(bytes, change = { it + ("huddle" to JsonObject(mapOf("version" to JsonPrimitive(BackupBundle.HUDDLE_VERSION + 1)))) })
+
+        listOf(newer, rewrite(bytes, huddle = "[1,2]")).forEach { skipped ->
+            runBlocking { RestorePlan(contents(skipped), BackupFixtures.library).apply(setOf(Section.PLAYS), stores, { "x" }) }
+        }
+        assertEquals(emptyList<Section>(), stores.restored)
+        // One the manifest names no Huddle in has none to bring back.
+        runBlocking { RestorePlan(contents(rewrite(bytes, change = { it - "huddle" })), BackupFixtures.library).apply(setOf(Section.PLAYS), stores, { "x" }) }
+        assertEquals(listOf(Section.PLAYS), stores.restored)
     }
 
     @Test
