@@ -36,8 +36,8 @@ class TimelineTest {
     private fun Timeline.tap(action: CampAction, serverNow: Long, phone: String = ROOK, positionMs: Long? = null, c: Start? = rebased(serverNow).named?.start, o: Long = seq, a: Long? = null, allowed: Boolean = true): Timeline =
         does(Command.Tap(by(phone), a, action, o, c, positionMs ?: rebased(serverNow).namedMs(serverNow), allowed), serverNow)
 
-    /** [phone]'s next tap. */
-    private fun Timeline.by(phone: String = ROOK) = Tapped(phone, taps.count { it.by.phone == phone } + 1L)
+    /** [phone]'s next tap: one past its last logged counter, which the log keeps however much it dropped. */
+    private fun Timeline.by(phone: String = ROOK) = Tapped(phone, (taps.filter { it.by.phone == phone }.maxOfOrNull { it.by.t } ?: 0) + 1)
 
     private fun Timeline.pick(id: Long, serverNow: Long) = does(Command.Pick(by(), null, id), serverNow)
 
@@ -904,12 +904,13 @@ class TimelineTest {
     }
 
     @Test
-    fun `the log drops taps past LOG_MS, each phone's last kept, and the log is whole from past the last send that showed one dropped`() {
+    fun `the log drops taps past LOG_MS, each phone's last kept, the log is whole from the last send that showed one dropped, and that phone's next tap folds`() {
         val log = camp().tap(CampAction.SEEK, 5_000, positionMs = 2_000).tap(CampAction.SEEK, 5_100, positionMs = 3_000).sent()
         val pruned = log.does(Command.Unshuffle, 70_000)
         assertEquals(listOf(Tapped(ROOK, 2)), pruned.taps.map { it.by })
         assertEquals(1, pruned.logFrom)
         assertTrue(log.logFrom < pruned.logFrom)
+        assertEquals(listOf(Tapped(ROOK, 3)), pruned.tap(CampAction.NEXT, 70_100).taps.map { it.by })
     }
 
     @Test

@@ -559,7 +559,7 @@ class TimelineCheckTest {
         val live = songs.filterNot { it.gone }
         val at = live.indexOf(song)
         val ended = positionMs >= song.ms
-        return if (next) live.getOrNull(at + if (ended) 2 else 1) else if (ended || positionMs > 3_000) song else live.getOrNull(at - 1) ?: song
+        return if (next) live.getOrNull(at + if (ended) 2 else 1) else if (ended || positionMs > Camp.PREVIOUS_RESTARTS_MS) song else live.getOrNull(at - 1) ?: song
     }
 
     /** The host sends: every move folded and out of the slot is shown from this seq on, the oracle's room kept as it sent. Every send plays, even built on a template that says paused, as a host paused on its own phone has: there is no pause for everyone (18.14). */

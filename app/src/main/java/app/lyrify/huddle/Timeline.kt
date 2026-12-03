@@ -560,7 +560,7 @@ data class Timeline(
         return rebased(serverNow)
     }
 
-    /** The log past LOG_MS dropped (16.1), each phone's last answer kept for `k`; [logFrom] rises past every send that showed one dropped. */
+    /** The log past LOG_MS dropped (16.1), each phone's last answer kept for `k`; [logFrom] rises to the last send that showed one dropped, the log whole for a tap that saw it. */
     private fun pruned(serverNow: Long): Timeline {
         val last = taps.groupBy { it.by.phone }.values.map { it.last() }
         val (old, kept) = taps.partition { it.foldedAt + LOG_MS <= serverNow && it.shownAt != null && it !in last }
