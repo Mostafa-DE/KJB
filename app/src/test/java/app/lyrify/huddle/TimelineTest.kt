@@ -717,6 +717,20 @@ class TimelineTest {
     }
 
     @Test
+    fun `k gives a phone's latest folded tap, HELD while a move of that phone is held, so a scrub chained on a held Next keeps the hold and the next Next chains on it (18_18 items 1 and 2, council r2 Opus P1 and P2)`() {
+        val held = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0)
+        val scrubbed = held.tap(CampAction.SEEK, 5_100, WREN, c = Start(2, 2), positionMs = 8_000, o = 0, a = 1).sent()
+        assertEquals(listOf(Outcome.HELD, Outcome.APPLIED), scrubbed.outcomes)
+        assertEquals(Timeline.Answer(2, Outcome.HELD), scrubbed.wire(5_200).k[WREN])
+        // Still waiting on its Next, the phone's next Next chains on the scrub's target: Cedar, as on a phone alone.
+        val next = scrubbed.tap(CampAction.NEXT, 5_300, WREN, c = Start(1, 1), o = 1, a = 2)
+        assertEquals(listOf(Outcome.REPLACED, Outcome.APPLIED, Outcome.APPLIED), next.outcomes)
+        assertEquals(Timeline.Answer(3, Outcome.APPLIED), next.wire(5_300).k[WREN])
+        // Once the held song is read and starts, k gives the latest tap's own outcome.
+        assertEquals(Timeline.Answer(2, Outcome.APPLIED), scrubbed.does(Command.Hashed(2, "h-2"), 6_000).wire(6_000).k[WREN])
+    }
+
+    @Test
     fun `a state sent while a move is held does not show it, the same phone's second Next still chains and another phone's tap is still a duplicate (16_5)`() {
         val sent = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).sent()
         val other = sent.tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 1)

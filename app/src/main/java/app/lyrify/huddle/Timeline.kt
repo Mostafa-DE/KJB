@@ -97,7 +97,7 @@ data class Timeline(
         val toward: Long? = null,
     )
 
-    /** A phone's last folded tap and its outcome, as every send tells it (`k`, 17.3). */
+    /** A phone's last folded tap and its outcome, HELD while a move of that phone is held, as every send tells it (`k`, 17.3, 18.18). */
     data class Answer(val t: Long, val outcome: Outcome)
 
     /**
@@ -189,7 +189,8 @@ data class Timeline(
         val now = rebased(serverNow)
         val place = now.pending ?: now.current
         val entry = place?.let { now.entry(it.entryId) }
-        val k = taps.groupBy { it.by.phone }.mapValues { (_, records) -> records.last().let { Answer(it.by.t, it.outcome) } }
+        // A phone's latest folded tap, HELD while a move of that phone waits in the held slot, so its guess and its next tap's chain keep the hold (18.18).
+        val k = taps.groupBy { it.by.phone }.mapValues { (_, records) -> Answer(records.last().by.t, if (records.any { it.outcome == Outcome.HELD }) Outcome.HELD else records.last().outcome) }
         val stopped = template.copy(seq = seq, serverMs = serverNow, startMs = null, positionMs = 0, playing = true, ended = now.mode == Mode.ENDED)
         if (place == null || entry == null) return Sent(stopped.copy(song = null, hash = null, fileId = null, next = emptyList()), null, 0, emptyList(), rev, k)
         val positionMs = now.msOf(place, serverNow)

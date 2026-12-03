@@ -300,7 +300,7 @@ class TimelineCheckTest {
      * A tap by [name] ([kind], on entry [id] for a PICK or REMOVE) showing [face]: the host folds its own at once, a member's
      * goes to its host. A member's ask to skip goes the same way but is no tap: nothing waits on it (18.11).
      */
-    private fun World.tapped(name: String, kind: Kind, id: Long?, face: Face? = phones.getValue(name).face(now)): World {
+    private fun World.tapped(name: String, kind: Kind, id: Long?, face: Face? = shows(name)): World {
         // The host's pause or play never leaves its phone: no tap, nothing to fold (18.14).
         if (kind.own && name == host) return this
         val phone = phones.getValue(name)
@@ -569,9 +569,10 @@ class TimelineCheckTest {
         if (!sent.state.playing) broken("18.14", "${host.cap()} sent state ${tl.seq} paused")
         if (sent.state.seq != seq + 1) broken("18.16", "${host.cap()} sent state ${sent.state.seq}, its ${seq + 1}th")
         val shown = truths.mapValues { (_, truth) -> if (truth.epoch == host && truth.outcome != null && truth.outcome != Outcome.HELD && truth.shownAt == null) truth.copy(shownAt = seq + 1) else truth }
-        // Each phone's `k` is what the oracle's own records say of its latest folded tap (18.18 item 2), never taken on trust.
-        val k = shown.entries.filter { (_, truth) -> truth.epoch == host && truth.outcome != null }.groupBy { it.key.phone }
-            .mapValues { (_, folded) -> folded.maxBy { it.key.t }.let { Timeline.Answer(it.key.t, it.value.outcome!!) } }
+        // Each phone's `k` is what the oracle's own records say of its latest folded tap, HELD while a move of that phone is held (18.18 items 1-2), never taken on trust.
+        val k = shown.entries.filter { (_, truth) -> truth.epoch == host && truth.outcome != null }.groupBy { it.key.phone }.mapValues { (_, folded) ->
+            Timeline.Answer(folded.maxOf { it.key.t }, if (folded.any { it.value.outcome == Outcome.HELD }) Outcome.HELD else folded.maxBy { it.key.t }.value.outcome!!)
+        }
         if (sent.k != k) broken("18.18", "${host.cap()} sent k ${sent.k}, the oracle's records say $k")
         val members = phones.filter { (name, phone) -> name != host && !phone.out }.keys
         return copy(timeline = tl, seq = seq + 1, sentRoom = room.at(now), truths = shown, down = down + members.associate { (host to it) to down[host to it].orEmpty() + sent }).took(host, host, sent)
@@ -745,6 +746,11 @@ class TimelineCheckTest {
         spot.atMs + room.song(spot.start.entryId)!!.ms - spot.positionMs
     }
 
+    /** What [name]'s screen shows as it taps: the last send run forward; the host's own move not shown yet instead, its guess ("Skipping...", 18.5, 18.18 item 3). */
+    private fun World.shows(name: String): Face? =
+        truths.entries.filter { (by, truth) -> name == host && by.phone == host && truth.epoch == host && truth.shownAt == null && (truth.outcome == Outcome.HELD || truth.outcome == Outcome.APPLIED) }
+            .maxByOrNull { it.key.t }?.value?.let { truth -> truth.target?.let { Face(it, truth.targetMs) } } ?: phones.getValue(name).face(now)
+
     private fun Phone.face(now: Long): Face? {
         val sent = got ?: return null
         val c = sent.c ?: return null
@@ -890,7 +896,7 @@ class TimelineCheckTest {
     private fun World.say(event: Event): String = when (event) {
         is Event.Tap -> {
             val phone = phones.getValue(event.phone)
-            val face = phone.face(now)?.let { "${title(it.start.entryId)}#${it.start.n} at ${it.positionMs} ms" } ?: "nothing"
+            val face = shows(event.phone)?.let { "${title(it.start.entryId)}#${it.start.n} at ${it.positionMs} ms" } ?: "nothing"
             val what = when (event.kind) {
                 Kind.PICK, Kind.REMOVE -> "${event.kind.name.lowercase()}s ${title(target(event.phone, event.kind))}"
                 Kind.PLAY_NOW -> "plays Fern now for everyone"
