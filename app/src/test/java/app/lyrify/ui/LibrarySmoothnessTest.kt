@@ -2,6 +2,8 @@ package app.lyrify.ui
 
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -9,18 +11,23 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
+import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibrarySource
+import app.lyrify.library.LibraryState
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
@@ -35,6 +42,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
@@ -127,6 +135,35 @@ class LibrarySmoothnessTest {
         compose.waitForIdle()
         compose.waitUntil(5_000) { rows().size == 2 }
         assertEquals(listOf("Kit made-up song 2", "Kit made-up song 4"), rows())
+    }
+
+    @Test
+    fun aSongListKeepsItsPlaceOverATurnOfThePhoneWhileItsSongsAreSortedAgain() {
+        // A turn of the phone or the process ending: the list's place is restored while the songs are still sorted, off
+        // the main thread. Laid out with its header alone, it had lost that place and come back at the top.
+        val many = (1..60).map { made("Kit made-up song %02d".format(it)) }
+        val ui = LibraryUi(LibraryState.Ready(Library.of(many, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
+        var state: LazyListState? = null
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            Shell(mutableStateOf(LedgerState())) {
+                // Sorted after the first frame, as every sorted list is.
+                val sorted by produceState<List<Song>?>(null) { value = many }
+                val list = rememberLazyListState().also { state = it }
+                SongListFrame(ui, sorted.orEmpty(), QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }, state = list, loaded = sorted != null) { page ->
+                    item(key = "header") { ListHeader(page.songs.size, R.plurals.lib_noun_songs, page::shuffle, { page.play() }) }
+                    songRows(page)
+                }
+            }
+        }
+        compose.waitUntil(5_000) { rows().isNotEmpty() }
+        compose.runOnIdle { runBlocking { state!!.scrollToItem(41) } }
+        compose.waitForIdle()
+        assertEquals("Kit made-up song 41", rows().first())
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { rows().isNotEmpty() }
+        assertEquals("Kit made-up song 41", rows().first())
     }
 
     /** The song rows shown, top first, by their titles. */

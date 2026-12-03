@@ -200,8 +200,9 @@ class PageSongs(
  * A page of songs under its own top bar ([topBar], or the selection's while it selects): the list, its selection and
  * its sheets. [content] adds the list's items, the header and the rows ([songRows]) among them, the rows last; [index]
  * is theirs for the index strip of a long list ([IndexedList]). [loaded] false: [songs] is empty only because the list
- * is still being read. [sheet] is the page's own sheet on its songs (an album's or an artist's "⋯"), always in the
- * composition.
+ * is still being read, and it has no items yet, so a place restored after a turn of the phone or the process ending
+ * lands where it was, never on the header alone (area council u4). [sheet] is the page's own sheet on its songs (an
+ * album's or an artist's "⋯"), always in the composition.
  */
 @Composable
 fun SongListFrame(
@@ -218,7 +219,7 @@ fun SongListFrame(
     SongPageFrame(ui, songs, source, topBar, loaded, sheet) { list, padding ->
         IndexedList(index, state, padding) {
             LazyColumn(state = state, modifier = Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
-                content(list)
+                if (loaded) content(list)
             }
         }
     }
