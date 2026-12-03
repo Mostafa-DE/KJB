@@ -148,7 +148,8 @@ class HuddlePush(
      * could not keep is tried again as [keepAddress] tries, with the address Firebase has then, so an older one never
      * replaces a newer (council c2 round 2): by one retry at a time, the first after [RETRY_MS], and only while an address
      * is kept. With none kept, [keepAddress] is already trying, and a retry here would delete the new address
-     * ([address]), so Firebase would make another and call this again (council c2 round 3).
+     * ([address]), so Firebase would make another and call this again (council c2 round 3). One kept that the server did
+     * not take is told by [keepAddress], which the changed address starts (council c2 round 4).
      */
     fun newToken(token: String): Job = scope.launch {
         if (huddle.setPush(token) || huddle.state.first().push == null || !retrying.tryLock()) return@launch
@@ -182,8 +183,9 @@ class HuddlePush(
     /**
      * Without an address ([HuddleState.push] null: none yet, or a friend who went knew it) Firebase's goes and a new one is
      * made, once Firebase runs; then, with friends, the address Firebase has now is told ([Huddle.setPush], nothing when
-     * it is the one told). False when the old address could not be deleted, or, with friends, Firebase gave none or it could
-     * not be written. [whileKept] ([newToken]'s retry): done once none is kept, as [keepAddress] makes one then and a
+     * it is the one told) and the outbox posted, so a profile the server did not take is sent with [keepAddress]'s waits
+     * (council c2 round 4). False when the old address could not be deleted, or, with friends, Firebase gave none, it could
+     * not be written or the server did not answer. [whileKept] ([newToken]'s retry): done once none is kept, as [keepAddress] makes one then and a
      * second try beside it would delete one more (Grok review, c2fix round 3).
      */
     private suspend fun address(whileKept: Boolean = false): Boolean = addressing.withLock {
@@ -198,7 +200,12 @@ class HuddlePush(
             log("huddle push: no wake-up address (no_answer), tried again later")
             return@withLock false
         }
-        huddle.setPush(token).also { kept -> if (!kept) log("huddle push: wake-up address not kept (not_written), tried again later") }
+        if (!huddle.setPush(token)) {
+            log("huddle push: wake-up address not kept (not_written), tried again later")
+            return@withLock false
+        }
+        // Told once the profile went: setPush of the address kept tells nobody, so one the server did not take is sent here.
+        huddle.flush().also { told -> if (!told) log("huddle push: wake-up address not told (no_answer), tried again later") }
     }
 
     override suspend fun received(friend: Friend, message: Message) {

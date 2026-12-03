@@ -366,6 +366,30 @@ class HuddlePushTest {
     }
 
     @Test
+    fun `a new address from Firebase the server did not take is told once it answers, without KJB coming to the front`() = runTest {
+        // Council c2 round 4 (Grok): kept was counted as told, and a later setPush of the same address told nobody, so
+        // friends kept the dead address and no wake-up came to tell them the new one.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        friends(wren, juniper)
+        backgroundScope.launch { wren.push.keepAddress() }
+        runCurrent()
+        assertEquals(address(1), wren.state.now.push)
+        server.online = false
+        wren.tokens.current = address(7)
+        wren.push.newToken(address(7))
+        runCurrent()
+        assertEquals(address(7), wren.state.now.push)
+        server.online = true
+        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        juniper.huddle.sync()
+        assertEquals(address(7), juniper.state.now.friends.single().push)
+        val sends = server.requests.count { it == "send" }
+        advanceTimeBy(2 * 60 * 60_000)
+        assertEquals("told once, then no more tries", sends, server.requests.count { it == "send" })
+    }
+
+    @Test
     fun `a new address huddle json cannot keep while none is kept never starts a loop that deletes address after address`() = runTest {
         // Council c2 round 3 (Claude): with no address kept, each retry of a new one deleted it, so Firebase made another,
         // which started one more retry, never cancelled.
