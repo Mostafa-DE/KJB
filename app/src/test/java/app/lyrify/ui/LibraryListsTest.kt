@@ -281,6 +281,17 @@ class LibraryListsTest {
         ).forEach { assertTrue(it, songsTab.contains(it)) }
     }
 
+    @Test
+    fun `Add to works out whether a playlist holds every song once per change, not on each draw`() {
+        // Each playlist's songs made a set of paths on every draw of the sheet, a ledger write included (area council
+        // u4, P3-7).
+        val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
+        listOf(
+            "val all = remember(favourites, paths) { favourites.mapTo(HashSet()) { it.path }.containsAll(paths) }",
+            "val all = remember(target.playlist.songs, paths) { target.playlist.songs.mapTo(HashSet()) { it.path }.containsAll(paths) }",
+        ).forEach { assertTrue(it, sheet.contains(it)) }
+    }
+
     private companion object {
         const val DAY: Long = 24 * 60 * 60_000L
     }
