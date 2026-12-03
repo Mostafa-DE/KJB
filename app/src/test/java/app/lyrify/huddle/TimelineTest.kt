@@ -269,6 +269,16 @@ class TimelineTest {
     }
 
     @Test
+    fun `a pick's place is held to its song's bar by the length known at fold, as a seek's is (18_20 item 9, checker seed 13327)`() {
+        // Driftwood turns out 5 s long before Rook's pick at 15 s folds: it starts 1 ms before its end, and the record says so.
+        val short = camp().does(Command.Length(4, 5_000), 1_000).pick(4, 5_000, positionMs = 15_000)
+        assertEquals(Place(4, 2, 4_999, 5_450), short.pending)
+        assertEquals(Start(4, 2) to 4_999L, short.taps.single().let { it.target to it.targetMs })
+        // Not read yet, the held place is held to the bar too.
+        assertEquals(Place(4, 2, 4_999, 5_000), camp(cold = setOf(4)).does(Command.Length(4, 5_000), 1_000).pick(4, 5_000, positionMs = 15_000).held)
+    }
+
+    @Test
     fun `playNow adds its songs next and starts the first under one stamp, and plays again from run out`() {
         val now = camp().playNow(5_000)
         assertEquals(listOf(1L, 6L, 2L, 3L, 4L, 5L), now.ids)

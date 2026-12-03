@@ -460,7 +460,7 @@ class TimelineCheckTest {
             Kind.SKIP -> room.live(truth.face?.start?.entryId)?.let { solo(room.songs, true, it, 0) }?.id to 0L
             // Dragged on the song's bar, which ends 1 ms before the song does (section 3).
             Kind.SEEK -> soloSong?.id to truth.x.coerceIn(0, (soloSong?.ms ?: 1) - 1)
-            Kind.PICK -> truth.x to PICK_MS
+            Kind.PICK -> truth.x to PICK_MS.coerceIn(0, (room.live(truth.x)?.ms ?: 1) - 1)
             Kind.PLAY_NOW -> truth.x to 0L
             Kind.REMOVE, Kind.PAUSE, Kind.PLAY -> null to 0L
         }
@@ -499,7 +499,9 @@ class TimelineCheckTest {
             Kind.PICK -> {
                 val song = room.live(truth.x) ?: return judgedAs(Outcome.GONE, named?.start, namedMs)
                 val target = Start(song.id, room.starts + 1)
-                return movedTo(song.id, PICK_MS).judgedAs(if (song.read) Outcome.APPLIED else Outcome.HELD, named?.start, namedMs, target, PICK_MS, move = true)
+                // On the song's bar by the length known at the fold (18.20 item 9).
+                val x = PICK_MS.coerceIn(0, song.ms - 1)
+                return movedTo(song.id, x).judgedAs(if (song.read) Outcome.APPLIED else Outcome.HELD, named?.start, namedMs, target, x, move = true)
             }
             Kind.PLAY_NOW -> {
                 val target = Start(truth.x, room.starts + 1)

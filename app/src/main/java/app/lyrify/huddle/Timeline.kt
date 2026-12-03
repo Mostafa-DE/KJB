@@ -272,6 +272,9 @@ data class Timeline(
     /** Where the cursor stands in [entries] (section 3): at the song the room names; -1 with none. */
     private fun cursor(): Int = entries.indexOfFirst { it.id == named?.entryId }
 
+    /** Place [x] on this song's bar, which ends 1 ms before the song does (section 3); any place from 0 while its length is unknown. */
+    private fun Entry.bar(x: Long): Long = card.durationMs.let { if (it > 0) x.coerceIn(0, it - 1) else x.coerceAtLeast(0) }
+
     /** What a move to this song is at its fold: held till its hash, else applied. */
     private val Entry.outcome: Outcome get() = if (hash == null) Outcome.HELD else Outcome.APPLIED
 
@@ -286,7 +289,9 @@ data class Timeline(
             is Command.Pick -> {
                 if (!command.allowed) return logged(Outcome.NOT_ALLOWED)
                 val entry = live(command.id) ?: return logged(Outcome.GONE)
-                movedTo(entry, command.positionMs, serverNow, stamp).logged(entry.outcome, target = Start(entry.id, starts + 1), targetMs = command.positionMs, move = true)
+                // On the song's bar by the length known now, as a seek's place (18.20 item 9).
+                val x = entry.bar(command.positionMs)
+                movedTo(entry, x, serverNow, stamp).logged(entry.outcome, target = Start(entry.id, starts + 1), targetMs = x, move = true)
             }
             is Command.PlayNow -> {
                 val (added, first) = added(command.songs, next = true)
@@ -355,8 +360,7 @@ data class Timeline(
                     if (command.a == null && command.o < logFrom && stale) return no(Outcome.STALE)
                     // Run out, only a song added and held there is named to seek (P3); the ended one never replays (18.15).
                     if (base != named?.start || mode == Mode.RAN_OUT && held == null) return no(Outcome.NOT_NAMED)
-                    val lengthMs = entry.card.durationMs
-                    val x = if (lengthMs > 0) command.positionMs.coerceIn(0, lengthMs - 1) else command.positionMs.coerceAtLeast(0)
+                    val x = entry.bar(command.positionMs)
                     return seeked(x, serverNow, stamp).logged(Outcome.APPLIED, base, baseMs, base, x)
                 }
                 // P1, before any staleness (18.16).
