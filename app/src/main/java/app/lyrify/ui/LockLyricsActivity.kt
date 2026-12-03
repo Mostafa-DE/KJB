@@ -307,9 +307,7 @@ private fun LockLyricsScreen(ledger: LedgerState, onClose: () -> Unit) {
                 }
             },
             lyrics = {
-                // The clock is read as the lines derive the one playing, so they recompose as it changes, not every tick (u2fix).
-                val now = rememberClockState(playing)
-                LockLines(rememberSongLyrics(path, ledger.entries, knownBookPart(path, ui.library)), { ui.positionAt(now.value) }) { line ->
+                LockLines(rememberSongLyrics(path, ledger.entries, knownBookPart(path, ui.library)), ui::positionAt, playing) { line ->
                     val tap = lineTap(line, playing)
                     connection.seekTo(tap.seekMs)
                     if (tap.play) connection.play()
@@ -402,12 +400,12 @@ private fun rememberLockLinePx(): Int {
  * or "No lyrics yet"; for a book's part, "No lyrics for books".
  */
 @Composable
-internal fun LockLines(lyrics: PanelLyrics?, position: () -> Long, onLine: (LrcLine) -> Unit) {
+internal fun LockLines(lyrics: PanelLyrics?, position: (now: Long) -> Long, playing: Boolean, onLine: (LrcLine) -> Unit) {
     val look = rememberLyricsLook()
     when (lyrics) {
         is PanelLyrics.Synced -> BoxWithConstraints(Modifier.fillMaxSize()) {
             val frame = lockFrame(constraints.maxHeight, rememberLockLinePx(), with(LocalDensity.current) { LYRICS_FADE.roundToPx() })
-            SyncedLyrics(lyrics.lines, position, enabled = true, LockLine, frame, LockTones, ui = null, entry = null, quote = remember { mutableStateOf(null) }, onLine = onLine)
+            SyncedLyrics(lyrics.lines, position, playing, enabled = true, LockLine, frame, LockTones, ui = null, entry = null, quote = remember { mutableStateOf(null) }, onLine = onLine)
         }
         is PanelLyrics.Plain -> Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             lyrics.lines.forEach {

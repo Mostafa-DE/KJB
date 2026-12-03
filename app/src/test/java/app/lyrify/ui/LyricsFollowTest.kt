@@ -37,15 +37,17 @@ import app.lyrify.player.playerUi
 import app.lyrify.settings.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlin.math.abs
 
 /**
  * The synced lines following the song on screen (u5fix): where the line playing is in the first frames after the lines
- * open, and the wait after words were selected. Made-up names and lines only.
+ * open, the wait after words were selected, and the line playing changing as its line starts. Made-up names and lines only.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
@@ -61,13 +63,13 @@ class LyricsFollowTest {
         return compose.onAllNodesWithText(words).fetchSemanticsNodes().singleOrNull()?.boundsInRoot?.center?.y?.minus(box.top)
     }
 
-    @Test
+    @Test(timeout = TIMEOUT_MS)
     fun linesOpenedMidSongShowTheLinePlayingAtItsPlaceFromTheFirstFramesWithNoScroll() {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             LyrifyTheme {
                 Box(Modifier.fillMaxWidth().height(600.dp).testTag("lines")) {
-                    SyncedLyrics(lines, { 160_500L }, enabled = true, PanelLine, PanelFrame, ui = null, entry = null, quote = remember { mutableStateOf(null) }) {}
+                    SyncedLyrics(lines, { 160_500L }, playing = false, enabled = true, PanelLine, PanelFrame, ui = null, entry = null, quote = remember { mutableStateOf(null) }) {}
                 }
             }
         }
@@ -96,14 +98,14 @@ class LyricsFollowTest {
         return find(compose.activity.window.decorView)
     }
 
-    @Test
+    @Test(timeout = TIMEOUT_MS)
     fun linesLeftAfterSelectingWordsWaitBeforeFollowingTheSongAgainEvenIfItMovedOnSeveralLinesMeanwhile() {
         var position by mutableLongStateOf(40_500L)
         compose.setContent {
             CompositionLocalProvider(LocalToasts provides remember { ToastState() }) {
                 LyrifyTheme {
                     Box(Modifier.fillMaxWidth().height(600.dp).testTag("lines")) {
-                        SyncedLyrics(lines, { position }, enabled = true, PanelLine, PanelFrame, ui = playing, entry = null, quote = remember { mutableStateOf(null) }) {}
+                        SyncedLyrics(lines, { position }, playing = false, enabled = true, PanelLine, PanelFrame, ui = playing, entry = null, quote = remember { mutableStateOf(null) }) {}
                     }
                 }
             }
@@ -130,5 +132,37 @@ class LyricsFollowTest {
         }
         compose.mainClock.advanceTimeBy(1_000)
         assertEquals("the lines followed the song at once", viewport * PanelFrame.anchor, middleOf("Lantern line 10") ?: Float.NaN, 2f)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theLinePlayingChangesAsItsLineStartsNotAtTheClocksNextTick() {
+        // Lines a second apart, off the clock's quarter seconds, the song playing from 0 with the screen's frames (a test's
+        // phone time runs on its own). The 250 ms clock alone lit each line up to a tick late (council u5).
+        val harbour = (0 until 60).map { LrcLine(it * 1_000L + 130, "Harbour line $it") }
+        compose.mainClock.autoAdvance = false
+        val start = compose.mainClock.currentTime
+        compose.setContent {
+            LyrifyTheme {
+                Box(Modifier.fillMaxWidth().height(600.dp).testTag("lines")) {
+                    SyncedLyrics(harbour, { compose.mainClock.currentTime - start }, playing = true, enabled = true, PanelLine, PanelFrame, ui = null, entry = null, quote = remember { mutableStateOf(null) }) {}
+                }
+            }
+        }
+        // How late each line starts toward the anchor (its follow, as it becomes the line playing) after its time: from
+        // where it rests, the line before's follow done. Lines 0 and 1 rest above the anchor already, at the list's top.
+        // A frame at a time, a bounded number of them; the follow shows from its third frame on.
+        val late = (2..5).map { n ->
+            val time = harbour[n].timeMs
+            repeat(100) { if (compose.mainClock.currentTime - start < time - 100) compose.mainClock.advanceTimeByFrame() }
+            val rest = middleOf("Harbour line $n")!!
+            repeat(40) { if (abs(middleOf("Harbour line $n")!! - rest) < 1f) compose.mainClock.advanceTimeByFrame() }
+            compose.mainClock.currentTime - start - time
+        }
+        assertTrue("late by $late ms", late.all { it <= 80 })
+    }
+
+    private companion object {
+        /** Each test ends within this or fails: a wait on the song's clock that never settles once held the build for half an hour. */
+        const val TIMEOUT_MS = 60_000L
     }
 }
