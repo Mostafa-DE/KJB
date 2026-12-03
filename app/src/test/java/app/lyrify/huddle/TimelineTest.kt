@@ -503,7 +503,11 @@ class TimelineTest {
         val ended = camp().does(Command.Length(1, 5_000), 5_000)
         assertEquals(Place(2, 2, 0, 5_450, from = Start(1, 1)), ended.pending)
         assertEquals(5_000, ended.entries.first().card.durationMs)
-        val waiting = camp().tap(CampAction.NEXT, 5_000).does(Command.Length(1, 1), 5_100)
+        // One equal to the live place inside the last BOUNDARY_MS still ends it (council r3 P3: `ms <= liveMs`).
+        val at = camp().does(Command.Length(1, 19_000), 18_000)
+        assertEquals(Place(2, 2, 0, 18_450, from = Start(1, 1)), at.pending)
+        assertEquals(19_000, at.entries.first().card.durationMs)
+        val waiting =camp().tap(CampAction.NEXT, 5_000).does(Command.Length(1, 1), 5_100)
         assertEquals(Place(2, 2, 0, 5_450), waiting.pending)
     }
 
