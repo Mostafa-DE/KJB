@@ -124,7 +124,10 @@ data class Timeline(
         /** A pick of [id] at [positionMs]; [allowed] as a [Tap]'s. */
         data class Pick(override val by: Tapped, override val a: Long?, val id: Long, val positionMs: Long = 0, val allowed: Boolean = true) : Tapping
 
-        /** The host's Skip answer to a member's ask (18.11): its own Next from [asked], the start playing when the member asked. */
+        /**
+         * The host's Skip answer to a member's ask (18.11): its own Next from [asked], the start playing when the member asked. A
+         * host tap with its `t` and [a] like any (18.19 item 2), a later tap may chain on it; [a] never moves its base off [asked] (18.17).
+         */
         data class Skip(override val by: Tapped, override val a: Long?, val asked: Start) : Tapping
 
         data class PlayNow(override val by: Tapped, override val a: Long?, val songs: List<Entry>) : Tapping

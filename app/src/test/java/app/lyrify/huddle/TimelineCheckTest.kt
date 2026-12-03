@@ -338,12 +338,13 @@ class TimelineCheckTest {
             Kind.PICK -> Command.Pick(by, phone.waiting, x)
             Kind.REMOVE -> Command.Remove(by, phone.waiting, x)
             Kind.PLAY_NOW -> Command.PlayNow(by, phone.waiting, listOf(Entry(0, FERN)))
-            Kind.SKIP -> Command.Skip(by, null, face!!.start)
+            Kind.SKIP -> Command.Skip(by, phone.waiting.takeIf { name == host }, face!!.start)
             Kind.PAUSE -> Command.Tap(by, phone.waiting, CampAction.PAUSE, seen, face?.start, face?.positionMs ?: 0)
             Kind.PLAY -> Command.Tap(by, phone.waiting, CampAction.PLAY, seen, face?.start, face?.positionMs ?: 0)
         }
+        // A member's ask is no tap and waits on nothing; the host's Skip is a host tap with its `t` and `a` (18.11, 18.19 item 2).
         val asks = kind == Kind.SKIP && name != host
-        val made = copy(phones = phones + (name to phone.copy(count = t, waiting = if (asks) phone.waiting else t)), truths = truths + (by to Truth(kind, face, seen, phone.waiting.takeUnless { kind == Kind.SKIP }, x)))
+        val made = copy(phones = phones + (name to phone.copy(count = t, waiting = if (asks) phone.waiting else t)), truths = truths + (by to Truth(kind, face, seen, phone.waiting.takeUnless { asks }, x)))
         return if (name == host) made.folded(command, by) else made.copy(up = up + (name to up[name].orEmpty() + Post(phone.host, command, by)))
     }
 
@@ -459,8 +460,9 @@ class TimelineCheckTest {
                 val asked = truth.face!!.start
                 winner(by, asked, seq)?.let { return judgedAs(Outcome.DUPLICATE, asked, 0, it.target, it.targetMs) }
                 if (room.sent?.start != asked) return judgedAs(Outcome.STALE, asked, 0)
-                val next = judged(truth.copy(kind = Kind.NEXT, face = Face(asked, 0), seen = seq), by)
-                return next.copy(truths = next.truths + (by to next.truths.getValue(by).copy(kind = Kind.SKIP)))
+                // Its own Next from the asked start, never from its `a` (18.17).
+                val next = judged(truth.copy(kind = Kind.NEXT, face = Face(asked, 0), seen = seq, a = null), by)
+                return next.copy(truths = next.truths + (by to next.truths.getValue(by).copy(kind = Kind.SKIP, a = truth.a)))
             }
             // A pick, a playNow and a remove are based on the start the room names at the fold, never duplicates (18.5).
             Kind.PICK -> {

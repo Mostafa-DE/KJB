@@ -910,7 +910,7 @@ class TimelineTest {
 
     @Test
     fun `a tap chained on a stale Skip goes on from the start the room names when a walk or another phone's same move took it there from the asked start, else CHAIN (18_16 items 1 and 3, checker seeds 416 and 11054)`() {
-        fun Timeline.skip(asked: Start, serverNow: Long) = does(Command.Skip(by(), null, asked), serverNow)
+        fun Timeline.skip(asked: Start, serverNow: Long, a: Long? = null) = does(Command.Skip(by(), a, asked), serverNow)
         // The room walked on from Alder before the ask came: the Skip is STALE, the host's seek made meanwhile lands on Birch.
         val walked = camp().skip(Start(1, 1), 22_500).tap(CampAction.SEEK, 22_500, c = Start(2, 2), positionMs = 3_500, o = 0, a = 1)
         assertEquals(listOf(Outcome.STALE, Outcome.APPLIED), walked.outcomes)
@@ -923,8 +923,9 @@ class TimelineTest {
         val picked = camp().does(Command.Pick(Tapped(WREN, 1), null, 4), 5_000).sent().skip(Start(1, 1), 6_000).tap(CampAction.NEXT, 6_000, c = Start(1, 1), o = 0, a = 1)
         assertEquals(listOf(Outcome.APPLIED, Outcome.STALE, Outcome.CHAIN), picked.outcomes)
         assertEquals(Start(4, 2), picked.current?.start)
-        // The host's own held Next names Birch: its Next chained on the stale Skip goes on from Birch, what its face shows (18.19 item 1, council r3 Opus F1 trace C).
-        val own = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000).skip(Start(1, 1), 5_100).tap(CampAction.NEXT, 5_200, o = 0, a = 2)
+        // The host's own held Next names Birch: its Skip, chained on that Next by its `a`, is still STALE (18.17, 18.19 item 2), and its Next chained on the Skip goes
+        // on from Birch, what its face shows (18.19 item 1, council r3 Opus F1 trace C).
+        val own = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000).skip(Start(1, 1), 5_100, a = 1).tap(CampAction.NEXT, 5_200, o = 0, a = 2)
         assertEquals(listOf(Outcome.REPLACED, Outcome.STALE, Outcome.APPLIED), own.outcomes)
         assertEquals(Place(3, 3, 0, 5_650), own.pending)
         // Judged when the chained tap folds, not when the Skip did: the host's held pick named Ember then, yet it could not be
