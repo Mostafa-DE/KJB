@@ -899,12 +899,15 @@ class TimelineCheckTest {
         return events
     }
 
-    /** The entry a PICK, REMOVE or ask to skip of [name]'s names: a member picks the last song its state shows next, the host the Camp's last; a REMOVE and a member's ask are of the song its face shows. */
+    /**
+     * The entry a PICK, REMOVE or ask to skip of [name]'s names: a member picks the last song its state shows next, the host the Camp's last; a REMOVE is of
+     * the song its screen shows ([shows]), a guess too, so a remove is shown on the remover's face (18.23 item 3); a member's ask is of the song its state shows.
+     */
     private fun World.target(name: String, kind: Kind): Long? {
         val phone = phones.getValue(name)
         return when (kind) {
             Kind.PICK -> if (name == host) room.songs.lastOrNull { !it.gone }?.id else phone.got?.ids?.lastOrNull()
-            Kind.REMOVE -> phone.face(now)?.start?.entryId
+            Kind.REMOVE -> shows(name)?.start?.entryId
             Kind.SKIP -> phone.face(now)?.start?.entryId?.takeIf { name != host }
             else -> null
         }
@@ -1203,6 +1206,15 @@ class TimelineCheckTest {
         // Only the entry: a member's guess has no start number (18.21 item 6).
         assertEquals(2L to 5_000L, byHost)
         assertEquals(byHost, byMember)
+    }
+
+    @Test
+    fun `a member removes the song its screen shows, its guess while a tap waits, never a song only its last send shows (18_23 item 3, Grok r10 review)`() {
+        // Wren's Next waits: its screen guesses Birch while its last send still shows Alder.
+        val waiting = Profile("picks", emptySet(), setOf(WREN), setOf(Kind.NEXT, Kind.REMOVE), setOf(Doing.SEND)).start().step(Event.Tap(WREN, Kind.NEXT))
+        val removed = waiting.step(Event.Tap(WREN, Kind.REMOVE)).truths.getValue(Tapped(WREN, 2))
+        assertEquals(2L, waiting.shows(WREN)?.start?.entryId)
+        assertEquals(2L, removed.x)
     }
 
     @Test
