@@ -460,7 +460,9 @@ fun SyncedLyrics(
                 held = holdingLine,
             ) {
                 held = null
-                // Back to the lines, left alone a while as after any touch.
+                // Back to the lines, left alone a while as after any touch: the lines the song went on to meanwhile are no
+                // seek, which would follow at once (council u5).
+                last.value = LinePlace(lines, at)
                 follow = follow.touched(SystemClock.elapsedRealtime())
             }
             return@BoxWithConstraints
