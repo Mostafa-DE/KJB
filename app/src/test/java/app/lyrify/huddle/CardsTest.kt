@@ -680,13 +680,48 @@ class CardsTest {
         assertNull("a not here without its song", Messages.decode(boxed(head + """{"y":"not_here"}}""")))
         assertNull("a want with a song that does not read", Messages.decode(boxed(head + """{"y":"want","s":{"d":1}}}""")))
         val song = CardSong("Paper Lantern", null, null, 1)
+        // A want with a file (u6) is the need it to a card on request: its file read too.
         assertEquals(
-            Message.CampSignal("m1", 1, null, CampSignalType.WANT, song = song),
+            Message.CampSignal("m1", 1, null, CampSignalType.WANT, song = song, fileId = "Zm9vYmFyYmF6cXV4MTIzNA"),
             Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"want","s":{"t":"Paper Lantern","d":1},"h":"x","g":"Zm9vYmFyYmF6cXV4MTIzNA","later":true}}""")),
         )
         assertEquals(Message.CampSignal("m1", 1, null, CampSignalType.NOT_HERE, song = song), Messages.decode(boxed(head + """{"y":"not_here","s":{"t":"Paper Lantern","d":1}}}""")))
         assertNull("a not now without its song", Messages.decode(boxed(head + """{"y":"not_now"}}""")))
         assertEquals(Message.CampSignal("m1", 1, null, CampSignalType.NOT_NOW, song = song), Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"not_now","s":{"t":"Paper Lantern","d":1}}}""")))
+    }
+
+    @Test
+    fun `a song's file on request and the answers have it and need it read back, and an older card, answer or key read as before`() {
+        // u6: a 4.4 card whose file goes up only on request, "r" in its file; one without "r" is today's, uploaded as ever.
+        val asked = file.copy(campId = null, onRequest = true)
+        val share = Messages.encode(Message.Share("m1", 1, Card(CardKind.SONG, listOf(lantern), file = asked)))
+        assertEquals(1024, share.size)
+        assertEquals(asked, (Messages.decode(share) as Message.Share).card.file)
+        assertTrue(share.decodeToString().contains(""""r":true"""))
+        assertFalse((Messages.decode(Messages.encode(Message.Share("m2", 2, Card(CardKind.SONG, listOf(lantern), file = asked.copy(onRequest = false))))) as Message.Share).card.file!!.onRequest)
+        // A KJB before reads past "r", as any key it does not know: its card and file are the ones it always read.
+        val head = """{"v":1,"i":"m1","t":1,"k":"share","c":{"k":"song","s":[{"t":"Paper Lantern","d":1}],"f":"""
+        val older = """{"h":"x","x":"mp3","g":"Zm9vYmFyYmF6cXV4MTIzNA","o":"kjb-huddle.up.railway.app","z":10,"b":1,"e":5"""
+        assertFalse((Messages.decode(boxed("$head$older}}}")) as Message.Share).card.file!!.onRequest)
+        assertEquals(
+            SongFile("x", "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 10, 1, 5, onRequest = true),
+            (Messages.decode(boxed("""$head$older,"r":true,"later":1},"later":2},"later":3}""")) as Message.Share).card.file,
+        )
+
+        // The answers name that file alone: have it, a signal of no Camp; need it, a want as Get <name>'s copy is, with the file.
+        val fileId = "Zm9vYmFyYmF6cXV4MTIzNA"
+        val have = Message.CampSignal("m3", 3, null, CampSignalType.HAVE, fileId = fileId)
+        val need = Message.CampSignal("m4", 4, null, CampSignalType.WANT, song = lantern, fileId = fileId)
+        for (answer in listOf(have, need)) {
+            val box = Messages.encode(answer)
+            assertEquals(1024, box.size)
+            assertEquals(answer, Messages.decode(box))
+        }
+        val signal = """{"v":1,"i":"m1","t":1,"k":"signal","q":"""
+        assertEquals(have, Messages.decode(boxed("""{"v":1,"i":"m3","t":3,"k":"signal","q":{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"have","g":"$fileId","s":{"t":"Paper Lantern","d":1},"later":1}}""")))
+        assertNull("a have it without its file", Messages.decode(boxed(signal + """{"y":"have"}}""")))
+        // An older want, without the file: Get <name>'s copy as ever.
+        assertEquals(Message.CampSignal("m1", 1, null, CampSignalType.WANT, song = CardSong("Paper Lantern", null, null, 1)), Messages.decode(boxed(signal + """{"y":"want","s":{"t":"Paper Lantern","d":1}}}""")))
     }
 
     @Test
