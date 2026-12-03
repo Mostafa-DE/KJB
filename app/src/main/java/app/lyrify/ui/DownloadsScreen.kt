@@ -405,11 +405,13 @@ private fun Banner(@DrawableRes icon: Int, text: String, action: String?, onActi
 
 /**
  * The add-on card's sentence when getting the add-on failed: a KJB built with no add-on to download says so, as the AI
- * page does (asking for the connection would send the user looking for a fault that is not there), else the connection.
+ * page does (asking for the connection would send the user looking for a fault that is not there), and so does a phone
+ * without room for it; else the connection.
  */
 @StringRes
 internal fun addonFailedText(reason: InstallFailure): Int = when (reason) {
     InstallFailure.NOT_PUBLISHED -> R.string.dl_addon_not_published
+    InstallFailure.NO_ROOM -> R.string.tags_no_space
     InstallFailure.NETWORK, InstallFailure.DOWNLOAD, InstallFailure.NOT_KJBS, InstallFailure.INSTALL -> R.string.dl_addon_failed
 }
 
@@ -427,7 +429,7 @@ private fun AddonCard(addon: AddonState?, install: InstallState, onGet: () -> Un
         InstallState.NeedsPermission -> Banner(R.drawable.ic_lock, stringResource(R.string.dl_addon_allow), stringResource(R.string.dl_addon_allow_action)) {
             context.startFirst(listOf(AddonInstalls.installSettings(context)))
         }
-        InstallState.Installing -> Banner(R.drawable.ic_system_update, stringResource(R.string.dl_addon_confirm), stringResource(R.string.dl_cancel), onCancel)
+        InstallState.Installing -> Banner(R.drawable.ic_system_update, stringResource(R.string.dl_addon_confirm), null) {}
         is InstallState.Failed -> Banner(R.drawable.ic_error, stringResource(addonFailedText(install.reason)), stringResource(R.string.dl_try_again), onGet)
         InstallState.Idle -> when (addon) {
             null, AddonState.Ready -> Unit

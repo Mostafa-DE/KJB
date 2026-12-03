@@ -53,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
@@ -292,6 +293,8 @@ fun AppShell(
     CompositionLocalProvider(
         LocalNavigator provides nav,
         LocalLyrics provides lyrics,
+        // Told apart by which ledger it is: comparing entries would walk every song's on each write.
+        LocalLedger provides remember { mutableStateOf(lyrics.ledger, referentialEqualityPolicy()) }.apply { value = lyrics.ledger },
         LocalPlayingPath provides (bar as? NowBarShows.Own)?.now?.path,
         LocalDockBar provides DockBar(items, dot, offers, huddleLive),
         LocalDoubleTaps provides doubleTaps,

@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -40,6 +41,7 @@ class ToolsScreenDeviceTest {
             // Huddle opens with the shell's navigator (HH1).
             CompositionLocalProvider(
                 LocalLyrics provides shellLyrics(failed, onRetryFailed = { retried++ }),
+                LocalLedger provides rememberUpdatedState(failed),
                 LocalNavigator provides remember { Navigator(NavState.start(DockTab.TOOLS)) },
             ) {
                 ToolsScreen(rows = emptyList(), onOpen = {})

@@ -294,6 +294,15 @@ class HuddleScreenTest {
     }
 
     @Test
+    fun `the history keeps one row per key, and an invite's note is cut short`() {
+        // c5: rows were told apart whole while the list keys them by id, so a row read twice could be one key twice.
+        val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
+        assertTrue(history.contains("rows = withContext(Dispatchers.Default) { (rows + page).distinctBy(key) }"))
+        val invite = File("src/main/java/app/lyrify/ui/HuddleInvite.kt").readText()
+        assertTrue(invite.contains("Fact(R.drawable.ic_notes, stringResource(R.string.huddle_note_quoted, note), maxLines = 4)"))
+    }
+
+    @Test
     fun `Send again and Get a friend's copy ignore a second tap while the first goes`() {
         val screen = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText()
         val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
@@ -404,16 +413,17 @@ class HuddleScreenTest {
 
     @Test
     fun `the friends row and a card a friend sent lead the tab Library opens on, any tab, once there is a friend`() {
-        val state = HuddleState(friends = listOf(friend("f1", "Wren")))
-        assertTrue(friendsRowShows(LibraryTab.ALBUMS, LibraryTab.ALBUMS, state))
-        assertFalse(friendsRowShows(LibraryTab.SONGS, LibraryTab.ALBUMS, state))
-        assertFalse(friendsRowShows(LibraryTab.ALBUMS, LibraryTab.ALBUMS, HuddleState(invites = listOf(PendingInvite("pk", "sk", "t", "o", 1)))))
+        // Changed on purpose (area council u4): Library reads whether there is a friend before its first row shows
+        // (LibraryHead); an invite alone is no friend. LibrarySmoothnessTest draws the row with a friend.
+        val everywhere = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText()
+        assertEquals(2, Regex(Regex.escape("if (tab == head.opensOn && head.friends) item(key = \"huddle\"")).findAll(everywhere).count())
+        assertTrue(File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().contains("LibraryHead(opensOn, recap, friends.isNotEmpty(), state, inbox)"))
         // Each tab's list has it at its top, right under the month's recap card when that shows (in1's first row).
         val lines = (File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText() + File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()).lines()
         LibraryTab.entries.forEach { tab ->
-            val row = lines.indexOfFirst { "huddleFriends(LibraryTab.$tab)" in it }
+            val row = lines.indexOfFirst { "huddleFriends(LibraryTab.$tab, head)" in it }
             assertTrue("$tab has the row", row > 0)
-            assertTrue("$tab: ${lines[row - 1]}", lines[row - 1].contains("recapCard(LibraryTab.$tab)") || lines[row - 2].contains("recapCard(LibraryTab.$tab)"))
+            assertTrue("$tab: ${lines[row - 1]}", lines[row - 1].contains("recapCard(LibraryTab.$tab, head)") || lines[row - 2].contains("recapCard(LibraryTab.$tab, head)"))
         }
     }
 
@@ -668,7 +678,6 @@ class HuddleScreenTest {
         assertTrue(history.contains("playIt(context, "))
         // A card or play kept at the top between two pages moves the next page down: what was read already shows once,
         // sorted out off the main thread.
-        assertTrue(history.contains("rows = withContext(Dispatchers.Default) { (rows + page).distinct() }"))
         // After a turn of the phone as many rows as were read come back at once, so the list is where it was.
         assertTrue(history.contains("var reached by rememberSaveable { mutableIntStateOf(0) }"))
         assertTrue(history.contains("val asked = maxOf(PAGE, value?.size ?: reached)"))

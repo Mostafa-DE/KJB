@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -84,7 +85,7 @@ class SortedListsDeviceTest {
         assertTrue(shows(lantern) && shows(bell))
     }
 
-    private fun ui(playlists: PlaylistsState) = LibraryUi(LibraryState.Ready(library), byTitle, playlists, queues = emptyList(), ledger = LedgerState())
+    private fun ui(playlists: PlaylistsState) = LibraryUi(LibraryState.Ready(library), byTitle, playlists, queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
 
     /** Whether [song]'s row is there, as TalkBack reads it with its length in words. */
     private fun shows(song: Song): Boolean = compose.onAllNodesWithContentDescription("${song.title}, Kit Calloway, 3 minutes 20 seconds").fetchSemanticsNodes().isNotEmpty()
@@ -94,7 +95,7 @@ class SortedListsDeviceTest {
     private fun Shell(content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
         val toasts = remember { ToastState() }
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides shellLyrics(), LocalToasts provides toasts, content = content)
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides shellLyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, content = content)
     }
 
     /** A made-up song in the test folder, which nothing on the phone has. */

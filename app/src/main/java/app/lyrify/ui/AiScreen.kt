@@ -334,7 +334,7 @@ private fun installGlance(install: InstallState): AiGlance? = when (install) {
         Centre.Icon(R.drawable.ic_system_update),
         GlanceText(R.string.ai_addon_confirm),
         GlanceText(R.string.ai_addon_confirm_detail),
-        GlanceAction(AiActionKind.CANCEL_INSTALL, GlanceText(R.string.ai_addon_cancel)),
+        null,
     )
     is InstallState.Failed -> AiGlance(
         Ring(1f, RingColor.ERROR),
@@ -344,6 +344,7 @@ private fun installGlance(install: InstallState): AiGlance? = when (install) {
             when (install.reason) {
                 InstallFailure.NOT_PUBLISHED -> R.string.ai_addon_failed_not_published
                 InstallFailure.NETWORK -> R.string.ai_addon_failed_network
+                InstallFailure.NO_ROOM -> R.string.tags_no_space
                 InstallFailure.DOWNLOAD -> R.string.ai_addon_failed_download
                 InstallFailure.NOT_KJBS -> R.string.ai_addon_failed_not_kjbs
                 InstallFailure.INSTALL -> R.string.ai_addon_failed_install

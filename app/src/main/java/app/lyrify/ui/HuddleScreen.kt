@@ -113,7 +113,6 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.Song
 import app.lyrify.lyrics.TrackNames
 import app.lyrify.settings.DockTab
-import app.lyrify.settings.LibraryTab
 import java.text.Collator
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
@@ -371,9 +370,6 @@ data class HuddleLive(val joined: Boolean = true, val playing: List<String> = em
 /** [HuddleLive] for [state] at [now] ([friendsNow]). */
 fun huddleLive(state: HuddleState, now: Long): HuddleLive =
     HuddleLive(joined = state.name != null, playing = friendsNow(state, now).filter { it.playing }.map { it.friend.shownName })
-
-/** Whether Library's [tab] leads with the friends row: the tab Library [opensOn], once there is a friend. */
-fun friendsRowShows(tab: LibraryTab, opensOn: LibraryTab, state: HuddleState): Boolean = tab == opensOn && state.friends.isNotEmpty()
 
 /** A paused friend leaves Listening now this long after the pause. */
 private const val PAUSED_KEPT_MS: Long = 10 * 60_000L

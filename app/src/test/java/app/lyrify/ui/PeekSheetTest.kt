@@ -27,6 +27,7 @@ import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
+import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowState
 import app.lyrify.huddle.SongFile
 import app.lyrify.library.song
@@ -58,7 +59,7 @@ class PeekSheetTest {
 
     private val tide = song("Music/Made up/Made-up Tide.mp3", title = "Made-up Tide", artist = "Made-up Band", album = "Made-up Album", durationMs = 300_000)
     private val tideCard = CardSong("Made-up Tide", "Made-up Band", "Made-up Album", 300_000)
-    private val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = 2)
+    private val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = Messages.LEVEL)
 
     /** What the sheet showed before fx13 and no longer does, in any state. */
     private val gone = listOf("Play along", "Play it", "Send back", "Find on YouTube", "Ask Wren")
@@ -113,7 +114,7 @@ class PeekSheetTest {
     }
 
     @Test
-    fun theFriendsMenuStartsACampWithThemAndAnOlderKjbSaysItNeeds42() {
+    fun theFriendsMenuStartsACampWithThemAndAnOlderKjbSaysItNeeds44() {
         var friend by mutableStateOf(wren)
         var camp by mutableStateOf(true)
         var started = 0
@@ -124,12 +125,12 @@ class PeekSheetTest {
             assertEquals(1, started)
             assertTrue(closed)
         }
-        assertEquals(0, count("Needs KJB 4.2"))
-        // A friend on KJB 4.1 cannot join a Camp: the row says why and does nothing.
-        friend = wren.copy(level = 1)
+        assertEquals(0, count("Needs KJB 4.4"))
+        // A friend on KJB 4.3 cannot join a Camp (ss1): the row says why and does nothing.
+        friend = wren.copy(level = Messages.LYRICS_LEVEL)
         compose.waitForIdle()
         compose.onNodeWithText("Start a Camp with Wren").assertIsNotEnabled().performClick()
-        compose.onNodeWithText("Needs KJB 4.2").assertExists()
+        compose.onNodeWithText("Needs KJB 4.4").assertExists()
         compose.runOnIdle { assertEquals(1, started) }
         // In a Camp already, or outside the shell: no row.
         camp = false
@@ -159,15 +160,33 @@ class PeekSheetTest {
     }
 
     @Test
+    fun aHostOnAKjbBefore44ShowsItsOpenCampAsNeedingKjb44AndATapJoinsNothing() {
+        // ss1: a Camp's moves start at one time on every phone, which a host before 4.4 cannot do.
+        val camp = HuddleGraph.camp(compose.activity)
+        val older = wren.copy(level = Messages.LYRICS_LEVEL)
+        camp.putView(CampView(CampPhase.INVITED, invites = listOf(CampInvite("Y2FtcC1vbmUtMTIzNDU2Nw", older.id, "Wren", tideCard, System.currentTimeMillis() - 60_000, CampJoin.FREE))))
+        compose.setContent { Shell { PeekSheet(older, state(friend = older), CardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {}) } }
+        compose.waitForIdle()
+        compose.onNodeWithText("Wren's Camp").assertExists()
+        // On this phone, already on 4.4, it is the host who needs it (ss1, Opus review).
+        assertEquals(0, count("Needs KJB 4.4"))
+        compose.onNode(hasText("Host needs KJB 4.4") and hasClickAction()).performClick()
+        compose.waitForIdle()
+        assertEquals(0, count("Join"))
+        assertEquals(CampPhase.INVITED, camp.view.value.phase)
+        camp.putView(CampView())
+    }
+
+    @Test
     fun aMembersFaceJoinsTheOpenCampTheirNowNamesThroughItsHost() {
         val camp = HuddleGraph.camp(compose.activity)
         val id = "Y2FtcC1vbmUtMTIzNDU2Nw"
-        // Kit hosts; Wren, a member, plays along and says so in her now.
+        // Kit hosts (a friend on 4.4 too); Wren, a member, plays along and says so in her now.
         camp.putView(CampView(CampPhase.INVITED, invites = listOf(CampInvite(id, "f-kit", "Kit", tideCard, System.currentTimeMillis() - 60_000, CampJoin.ASK))))
         var inCamp by mutableStateOf<String?>(id)
         compose.setContent {
             val now = System.currentTimeMillis()
-            val state = state().let { it.copy(live = mapOf(wren.id to it.live.getValue(wren.id).copy(at = now - 10_000, openCamp = inCamp))) }
+            val state = state().let { it.copy(friends = it.friends + wren.copy(id = "f-kit", name = "Kit", self = "s-kit"), live = mapOf(wren.id to it.live.getValue(wren.id).copy(at = now - 10_000, openCamp = inCamp))) }
             Shell { PeekSheet(wren, state, CardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {}) }
         }
         compose.waitForIdle()

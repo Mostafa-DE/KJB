@@ -1,5 +1,9 @@
 package app.lyrify.addon
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import androidx.test.core.app.ApplicationProvider
 import app.lyrify.ai.AiModels
 import app.lyrify.ai.api.ImportReply
 import app.lyrify.models.ModelStore
@@ -11,10 +15,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 import java.security.MessageDigest
 
 /** KJB 2.0's models handed over to the add-on: never a file deleted before the add-on confirmed every one. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class ModelHandoverTest {
     @get:Rule
     val folder = TemporaryFolder()
@@ -144,5 +153,28 @@ class ModelHandoverTest {
         val total = 300L + 200 + AiModels.WHISPER_FILES.indices.sumOf { 100L + it } + File(folder.root, "m").apply { writeText("""{"archiveSha256":"ab","files":{}}""") }.length()
         assertEquals(0L to total, seen.first())
         assertEquals(total to total, seen.last())
+    }
+
+    @Test
+    fun `the start reads its files off the caller's thread, the main thread at app start`() = runTest {
+        val readers = mutableSetOf<Thread>()
+        val app = object : ContextWrapper(ApplicationProvider.getApplicationContext()) {
+            override fun getApplicationContext(): Context = this
+
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences {
+                synchronized(readers) { readers += Thread.currentThread() }
+                return super.getSharedPreferences(name, mode)
+            }
+
+            override fun getFilesDir(): File {
+                synchronized(readers) { readers += Thread.currentThread() }
+                return super.getFilesDir()
+            }
+        }
+
+        ModelHandover.startIfNeeded(app)
+
+        assertTrue("read something", readers.isNotEmpty())
+        assertFalse("read on the caller's thread", Thread.currentThread() in readers)
     }
 }

@@ -27,6 +27,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import app.lyrify.R
+import app.lyrify.addon.InstallFailure
+import app.lyrify.addon.InstallState
 import app.lyrify.addon.KjbAddons
 import app.lyrify.update.AddonUpdate
 import app.lyrify.update.Release
@@ -174,5 +176,14 @@ class UpdateSheetTest {
 
         assertEquals(1, later)
         assertEquals(0, dismissed)
+    }
+
+    @Test
+    fun noRoomOnThePhoneSaysSoNotThatTheDownloadStopped() {
+        compose.setContent { LyrifyTheme { InstallLine(InstallState.Failed(InstallFailure.NO_ROOM)) } }
+        settle()
+
+        compose.onNodeWithText(text(R.string.tags_no_space)).assertIsDisplayed()
+        compose.onAllNodesWithText(text(R.string.update_failed_network)).assertCountEquals(0)
     }
 }

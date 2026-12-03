@@ -67,18 +67,17 @@ object ModelHandover {
     /**
      * At the start and after the add-on's install: a handover that ended is tidied up (KJB's copies go after a done one
      * whose delete was cut short, or after one given up once the add-on has its own models), and one still to do starts
-     * once the add-on is installed and KJB's own.
+     * once the add-on is installed and KJB's own. All of it on IO: it runs at app start on the main thread, and it reads
+     * files, calls the add-on (binder calls) and asks PackageManager.
      */
-    suspend fun startIfNeeded(context: Context) {
+    suspend fun startIfNeeded(context: Context): Unit = withContext(Dispatchers.IO) {
         val app = context.applicationContext
         val outcome = outcome(app)
-        withContext(Dispatchers.IO) {
-            if (outcome == DONE && legacyFolder(app).exists()) deleteLegacy(app)
+        if (outcome == DONE && legacyFolder(app).exists()) deleteLegacy(app)
+        if (outcome == GAVE_UP && legacyBytes(app) > 0) {
+            if (Addon.withPort(app) { it.status()?.models is ModelState.Ready } == true) deleteLegacy(app)
         }
-        if (outcome == GAVE_UP && withContext(Dispatchers.IO) { legacyBytes(app) } > 0) {
-            if (Addon.withPort(app) { it.status()?.models is ModelState.Ready } == true) withContext(Dispatchers.IO) { deleteLegacy(app) }
-        }
-        if (!withContext(Dispatchers.IO) { pending(app) } || Addon.client(app).peek() != null) return
+        if (!pending(app) || Addon.client(app).peek() != null) return@withContext
         val request = OneTimeWorkRequestBuilder<HandoverWorker>().setBackoffCriteria(BackoffPolicy.EXPONENTIAL, RETRY_MINUTES, TimeUnit.MINUTES).build()
         WorkManager.getInstance(app).enqueueUniqueWork(WORK, ExistingWorkPolicy.KEEP, request)
     }

@@ -8,6 +8,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -56,7 +57,7 @@ class SongMenuSheetTest {
 
     private val lantern = made("01 Paper Lantern", "Paper Lantern")
     private val bell = made("02 Tide Bell", "Tide Bell")
-    private val ui = LibraryUi(LibraryState.Ready(Library.of(listOf(lantern, bell), Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+    private val ui = LibraryUi(LibraryState.Ready(Library.of(listOf(lantern, bell), Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
 
     private fun text(id: Int) = compose.activity.getString(id)
 
@@ -220,7 +221,7 @@ class SongMenuSheetTest {
     private fun Shell(content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
         val toasts = remember { ToastState() }
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalToasts provides toasts, content = content)
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, content = content)
     }
 
     private fun lyrics() = LyricsUi(

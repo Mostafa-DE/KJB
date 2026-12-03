@@ -613,7 +613,8 @@ class Huddle(
                         async {
                             // Checked again once this friend's last send is through: they never get an older now after a newer one.
                             nowSends.computeIfAbsent(friend.id) { Mutex() }.withLock {
-                                if (nows.get() == told) outgoing(friend, message, Kind.NOW, notBefore = clock())?.let { sendTo(it.box, Kind.NOW, it.data, wake = null) } else null
+                                // The open Camp only to a friend whose KJB can join it (ss1): a KJB before 4.4 shows no Join it cannot use.
+                                if (nows.get() == told) outgoing(friend, if (friend.level >= Messages.CAMP_LEVEL) message else message.copy(openCamp = null), Kind.NOW, notBefore = clock())?.let { sendTo(it.box, Kind.NOW, it.data, wake = null) } else null
                             }
                         }
                     }.awaitAll()

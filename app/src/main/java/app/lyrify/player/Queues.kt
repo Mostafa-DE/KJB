@@ -198,6 +198,24 @@ data class QueueBook(
         return Added(book.copy(nextUid = nextUid + items.size), queueId, add.size, all.size - add.size, uids)
     }
 
+    /**
+     * A live Camp's queue [queueId] as the Camp goes on (player/CampPart.kt): its song playing, then exactly the Camp's
+     * [next] song, or none. An earlier copy of [next] moves there (a queue never holds a song twice), the songs after the
+     * one playing that the Camp no longer plays next go, and the song playing stays as it is. Null when nothing changes.
+     */
+    fun campNext(queueId: String, next: SongRef?): QueueBook? {
+        val queue = queue(queueId) ?: return null
+        val playing = queue.current ?: return null
+        val moved = queue.items.firstOrNull { it.uid != playing.uid && it.song.path == next?.path }
+        val kept = queue.items.take(queue.index + 1).filter { it !== moved }
+        val added = next?.takeIf { it.path != playing.song.path && moved == null }?.let { QueueItem(nextUid, it) }
+        val items = kept + listOfNotNull(moved ?: added)
+        if (items == queue.items) return null
+        val uids = items.mapTo(HashSet()) { it.uid }
+        val book = edit(queueId) { it.copy(items = items, index = kept.lastIndex, unshuffled = it.unshuffled?.filter { uid -> uid in uids }?.plus(listOfNotNull(added?.uid))) }
+        return if (added == null) book else book.copy(nextUid = nextUid + 1)
+    }
+
     /** Add to queue: [songs] at the end of the queue playing now; without one, a new queue of them ([picked]). */
     fun addToCurrent(songs: List<SongRef>, picked: QueueSource, now: Long): Added? {
         val id = currentId ?: return startWith(songs, picked, now)?.let { switched ->
