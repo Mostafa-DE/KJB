@@ -327,16 +327,17 @@ data class Timeline(
                 // or the winner it lost to, moved the room; for one that changed nothing, the start the room names now if it came
                 // from that tap's base to where it would have led (18.16); else where that phone's face shows: that tap's base at its
                 // place while the room still names it (18.20 item 1, a NOT_ALLOWED tap too, item 2), or this phone's own move, held,
-                // stamped or playing unseen (18.19 item 1), at that move's target as a chain on the move itself (item 6). Else it is
-                // dropped and never pulls the room back.
+                // stamped or playing unseen (18.19 item 1), at that move's target as a chain on the move itself (item 6), that move
+                // too for a tap with no record here (a lost post, a hand-over, 18.20 item 4). Else it is dropped and never pulls the
+                // room back.
                 val record = command.a?.let { a -> taps.lastOrNull { it.by == Tapped(command.by.phone, a) } }
                 val (base, baseMs) = when {
                     command.a == null -> command.c to command.positionMs
-                    record == null || record.outcome.dropped -> return logged(Outcome.CHAIN, null, 0)
-                    record.outcome == Outcome.HELD || record.outcome == Outcome.APPLIED || record.outcome == Outcome.DUPLICATE ->
+                    record?.outcome?.dropped == true -> return logged(Outcome.CHAIN, null, 0)
+                    record != null && (record.outcome == Outcome.HELD || record.outcome == Outcome.APPLIED || record.outcome == Outcome.DUPLICATE) ->
                         (record.target ?: record.base) to if (record.target != null) record.targetMs else record.baseMs
-                    else -> record.base?.let { reached(command.by.phone, it, record.toward) }?.to(0L)
-                        ?: record.base?.takeIf { it == named?.start }?.to(record.baseMs)
+                    else -> record?.base?.let { reached(command.by.phone, it, record.toward) }?.to(0L)
+                        ?: record?.base?.takeIf { it == named?.start }?.to(record.baseMs)
                         ?: named?.let { place ->
                             taps.lastOrNull {
                                 it.by.phone == command.by.phone && it.move && (it.outcome == Outcome.HELD || it.outcome == Outcome.APPLIED) && it.target == place.start &&

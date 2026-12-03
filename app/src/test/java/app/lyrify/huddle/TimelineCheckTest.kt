@@ -395,9 +395,12 @@ class TimelineCheckTest {
         val expected = judged.truths.getValue(by)
         val record = tl.taps.lastOrNull { it.by == by } ?: broken("P7", "${say(by)} left no answer: a tap silently lost")
         // A tap chained on one of its phone's that did nothing is never dropped as CHAIN while the room still names that tap's base, or that phone's own move,
-        // where its face shows (18.19 item 1, 18.20 item 1); one chained on a tap dropped or never folded here (a lost post) is (18.2).
-        val earlier = truth.a?.let { truths[Tapped(by.phone, it)] }?.takeIf { it.epoch == host && it.outcome?.let { outcome -> outcome.noOp && outcome != Outcome.DUPLICATE } == true }
-        if (record.outcome == Outcome.CHAIN && earlier != null && (earlier.base?.let { it == before.named?.start } == true || copy(room = before).own(by.phone, truth.seen) != null)) {
+        // where its face shows (18.19 item 1, 18.20 item 1), nor one chained on a tap never folded here (a lost post, a hand-over) while that phone's own move is
+        // named (18.20 item 4); one chained on a tap dropped is (18.2).
+        val earlier = truth.a?.let { truths[Tapped(by.phone, it)] }
+        val missing = earlier != null && (earlier.outcome == null || earlier.epoch != host)
+        val noOp = earlier?.takeIf { it.epoch == host && it.outcome?.let { outcome -> outcome.noOp && outcome != Outcome.DUPLICATE } == true }
+        if (record.outcome == Outcome.CHAIN && (noOp != null || missing) && (noOp?.base?.let { it == before.named?.start } == true || copy(room = before).own(by.phone, truth.seen) != null)) {
             broken("P2", "${say(by)} was CHAIN while the room names where ${by.phone.cap()}'s face shows")
         }
         if (record.outcome != expected.outcome) broken(promiseOf(expected.outcome!!), "${say(by)} was ${record.outcome}, the trace says ${expected.outcome}")
@@ -434,10 +437,11 @@ class TimelineCheckTest {
         val named = room.named
         val namedMs = named?.let { room.ms(it, now) } ?: 0
         val earlier = truth.a?.let { truths[Tapped(by.phone, it)] }
-        // After a tap of its own that did nothing, what its face shows: that tap's base at its place while the room still names it (18.20 item 1), else this
-        // phone's own move the room names, at its target (18.19 items 1 and 6).
-        val stood = earlier?.takeIf { it.outcome?.let { outcome -> outcome.noOp && outcome != Outcome.DUPLICATE } == true && it.epoch == host }?.let { noOp ->
-            noOp.base?.takeIf { it == named?.start }?.let { it to noOp.baseMs } ?: own(by.phone, truth.seen)?.let { it.target!! to it.targetMs }
+        // After a tap of its own that did nothing, or one this host has no record of (a lost post, a hand-over), what its face shows: that tap's base at its
+        // place while the room still names it (18.20 item 1), else this phone's own move the room names, at its target (18.19 items 1 and 6, 18.20 item 4).
+        val missing = earlier?.outcome == null || earlier.epoch != host
+        val stood = earlier?.takeIf { missing || it.outcome!!.noOp && it.outcome != Outcome.DUPLICATE }?.let { noOp ->
+            noOp.base?.takeIf { !missing && it == named?.start }?.let { it to noOp.baseMs } ?: own(by.phone, truth.seen)?.let { it.target!! to it.targetMs }
         }
         // P2's solo player, a plain list player fed this phone's taps only: on from where its tap before left it while that one was unanswered (where its face shows
         // after one that did nothing, as a phone alone stays where it was), else from its face.
@@ -514,7 +518,8 @@ class TimelineCheckTest {
         // A tap made before its phone saw the one before it answered goes on from that one's fate (18.2, 18.16).
         val (base, baseMs) = when {
             truth.a == null -> truth.face?.start to if (truth.kind == Kind.SEEK) truth.x else truth.face?.positionMs ?: 0
-            earlier?.outcome == null || earlier.epoch != host || earlier.outcome.dropped -> return judgedAs(Outcome.CHAIN, null, 0)
+            earlier?.outcome == null || earlier.epoch != host -> stood ?: return judgedAs(Outcome.CHAIN, null, 0)
+            earlier.outcome.dropped -> return judgedAs(Outcome.CHAIN, null, 0)
             earlier.outcome == Outcome.HELD || earlier.outcome == Outcome.APPLIED || earlier.outcome == Outcome.DUPLICATE ->
                 if (earlier.target != null) earlier.target to earlier.targetMs else earlier.base to earlier.baseMs
             // One that did nothing: on from the start the room names, from its beginning, if a walk or another phone's same move took the room there from that tap's base (18.16),

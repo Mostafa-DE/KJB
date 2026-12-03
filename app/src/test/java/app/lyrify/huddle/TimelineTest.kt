@@ -884,6 +884,19 @@ class TimelineTest {
     }
 
     @Test
+    fun `a tap chained on one with no record goes on from its phone's own move the room names, else CHAIN, and the late tap is dropped with no new record (18_20 items 4 and 5, council r4 Opus)`() {
+        // Kit's Next onto Birch, not read yet, is held; its second Next is lost on the way, so its third, chained on that one, goes on from Birch to Cedar, the hold replaced.
+        val held = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000, KIT, c = Start(1, 1), o = 0)
+        val third = held.does(Command.Tap(Tapped(KIT, 3), 2, CampAction.NEXT, 0, Start(1, 1), 5_000), 5_200)
+        assertEquals(listOf(Outcome.REPLACED, Outcome.APPLIED), third.outcomes)
+        assertEquals(Place(3, 3, 0, 5_650), third.pending)
+        // The second comes in after the third: at or below Kit's `k` and never in the log, it is dropped and changes nothing.
+        assertSame(third, third.does(Command.Tap(Tapped(KIT, 2), 1, CampAction.NEXT, 0, Start(1, 1), 5_100), 5_300))
+        // With no move of Kit's named, the third is CHAIN.
+        assertEquals(listOf(Outcome.CHAIN), camp().does(Command.Tap(Tapped(KIT, 3), 2, CampAction.NEXT, 0, Start(1, 1), 5_000), 5_200).outcomes)
+    }
+
+    @Test
     fun `the duplicate check runs before any staleness check, and a chained tap is stale too once the room left its base, so it never pulls the room back (18_16 items 1 and 2, Grok review)`() {
         // Below the log's start yet covered by a move still in the log: DUPLICATE, never STALE.
         val log = camp().tap(CampAction.NEXT, 1_000, WREN, c = Start(1, 1), o = 0).tap(CampAction.SEEK, 1_500, positionMs = 2_000).tap(CampAction.SEEK, 1_600, positionMs = 3_000).sent()
