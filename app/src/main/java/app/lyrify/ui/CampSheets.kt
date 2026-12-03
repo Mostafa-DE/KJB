@@ -81,6 +81,7 @@ import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.KeepAnswer
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
@@ -1068,12 +1069,44 @@ internal fun CampAnswerSheets(view: CampView) {
  * ([SongFiles.keep]: into the kjb folder now, or as its download lands; the heart and More wait greyed meanwhile, fx5), and
  * once it is saved [then] acts on the saved song: the love, or More with Add to. One that fails, expires or finds no room
  * says why on the heart instead; Cancel leaves it temporary. The wait is on the activity's scope, so a love asked for lands
- * even once the player is closed.
+ * even once the player is closed. The same audio here already saves nothing and says so, [then] acting on this phone's
+ * copy; another version here asks first, as a friend's card does: Get it saves theirs, No thanks leaves it temporary (u6).
  */
 @Composable
 internal fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, then: (SongRef) -> Unit) {
     val context = LocalContext.current
+    val resources = LocalResources.current
+    val toasts = LocalToasts.current
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
+    var other by remember { mutableStateOf(false) }
+    // Save, or Get it once asked about another version here ([anyway]).
+    val save = { anyway: Boolean ->
+        val files = HuddleGraph.files(context)
+        val fileId = playing.path.substringAfter("://")
+        lifecycle.launch {
+            when (val answer = files.keep(fileId, anyway)) {
+                KeepAnswer.OTHER_COPY -> other = true
+                KeepAnswer.NOT_SAVED -> onDismiss()
+                KeepAnswer.SAVED, KeepAnswer.HAD -> {
+                    onDismiss()
+                    if (answer == KeepAnswer.HAD) launch { toasts.show(Toast(resources.getString(R.string.huddle_file_had), R.drawable.ic_check)) }
+                    files.incoming.mapNotNull { it[fileId] }.first { it.stage != FileStage.WAITING && it.stage != FileStage.RECEIVING }.saved?.let { then(SongRef(it)) }
+                }
+            }
+        }
+    }
+    if (other) {
+        ConfirmDialog(
+            title = stringResource(R.string.huddle_file_other_copy),
+            confirm = stringResource(R.string.huddle_get_it),
+            dismiss = stringResource(R.string.huddle_file_no_thanks),
+            icon = R.drawable.ic_download,
+            destructive = false,
+            onConfirm = { save(true) },
+            onDismiss = onDismiss,
+        )
+        return
+    }
     ConfirmDialog(
         title = stringResource(R.string.camp_save_ask),
         text = stringResource(R.string.camp_save_ask_text),
@@ -1081,14 +1114,7 @@ internal fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, then: (SongRef
         dismiss = stringResource(R.string.remove_cancel),
         icon = R.drawable.ic_download,
         destructive = false,
-        onConfirm = {
-            onDismiss()
-            val files = HuddleGraph.files(context)
-            val fileId = playing.path.substringAfter("://")
-            lifecycle.launch {
-                if (files.keep(fileId)) files.incoming.mapNotNull { it[fileId] }.first { it.stage != FileStage.WAITING && it.stage != FileStage.RECEIVING }.saved?.let { then(SongRef(it)) }
-            }
-        },
+        onConfirm = { save(false) },
         onDismiss = onDismiss,
     )
 }

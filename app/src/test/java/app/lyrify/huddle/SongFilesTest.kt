@@ -1148,7 +1148,7 @@ class SongFilesTest {
                 while (files.incoming.value[landed.fileId]?.stage != FileStage.SAVED) kotlinx.coroutines.delay(10)
             }
             val temporaryPath = files.incoming.value.getValue(landed.fileId).saved!!
-            assertTrue(files.keep(landed.fileId))
+            assertEquals(KeepAnswer.SAVED, files.keep(landed.fileId))
             val saved = files.incoming.value.getValue(landed.fileId)
             assertFalse(saved.temporary)
             assertEquals(listOf(saved.saved), receiver.phone.saves)
@@ -1160,15 +1160,55 @@ class SongFilesTest {
             withTimeout(5_000) {
                 while (files.incoming.value[coming.fileId] == null) kotlinx.coroutines.delay(10)
             }
-            assertTrue(files.keep(coming.fileId))
+            assertEquals(KeepAnswer.SAVED, files.keep(coming.fileId))
             assertFalse(files.incoming.value.getValue(coming.fileId).temporary)
             // Its download goes on (the job tries again) and lands as a kept song.
             server.getsLeft = Int.MAX_VALUE
             assertEquals(FileStep.DONE, files.receive(coming.fileId))
             assertEquals(2, receiver.phone.saves.size)
             assertEquals(SongRef(receiver.phone.saves.last()), files.playable(coming.hash))
-            assertFalse("nothing to save twice", files.keep(coming.fileId))
-            assertFalse("unknown", files.keep("x".repeat(22)))
+            assertEquals("nothing to save twice", KeepAnswer.NOT_SAVED, files.keep(coming.fileId))
+            assertEquals("unknown", KeepAnswer.NOT_SAVED, files.keep("x".repeat(22)))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `Save of a Camp song already here saves nothing and plays this phone's copy, and one here in another version asks first`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val (same, other) = campFiles(server, scope, 52, 53)
+            val receiver = Side("receiver", server, listOf(juniper))
+            // This phone's own copy of the first song, the same audio, and so another version of the second (u6).
+            val own = receiver.song(Random(52).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99), at = "Music/Rips/Paper Lantern.mp3")
+            receiver.phone.library += own
+            val files = receiver.files(scope, windowRecords = 8)
+            for (file in listOf(same, other)) {
+                files.received(juniper, Message.Share("m-${file.fileId}", 2_000, Card(CardKind.SONG, listOf(lantern), file = file)))
+                files.fetch(file, CampFetch.TEMPORARY)
+            }
+            withTimeout(5_000) {
+                while (listOf(same, other).any { files.incoming.value[it.fileId]?.stage != FileStage.SAVED }) kotlinx.coroutines.delay(10)
+            }
+            val temporaryPath = files.incoming.value.getValue(same.fileId).saved!!
+            assertEquals(KeepAnswer.HAD, files.keep(same.fileId))
+            val had = files.incoming.value.getValue(same.fileId)
+            assertEquals(own.path, had.saved)
+            assertTrue(had.had)
+            assertFalse(had.temporary)
+            assertTrue("nothing saved", receiver.phone.saves.isEmpty())
+            assertFalse("the temporary file goes", File(temporaryPath).exists())
+            assertEquals("the Camp plays this phone's copy", SongRef(own.path), files.playable(same.hash))
+
+            assertEquals(KeepAnswer.OTHER_COPY, files.keep(other.fileId))
+            assertTrue("still the temporary copy", files.incoming.value.getValue(other.fileId).temporary)
+            assertTrue(receiver.phone.saves.isEmpty())
+            // Get it: theirs is saved too.
+            assertEquals(KeepAnswer.SAVED, files.keep(other.fileId, other = true))
+            assertEquals(1, receiver.phone.saves.size)
+            assertFalse(files.incoming.value.getValue(other.fileId).temporary)
         } finally {
             scope.cancel()
         }
@@ -1283,7 +1323,7 @@ class SongFilesTest {
             // file and its .lrc gone.
             val temporary = ArrayList<Boolean?>()
             receiver.phone.onLyrics = { temporary += files.incoming.value[synced.fileId]?.temporary }
-            assertTrue(files.keep(synced.fileId))
+            assertEquals(KeepAnswer.SAVED, files.keep(synced.fileId))
             assertEquals(listOf<Boolean?>(true), temporary)
             val kept = files.incoming.value.getValue(synced.fileId)
             withTimeout(5_000) {
@@ -1534,7 +1574,7 @@ class SongFilesTest {
             assertTrue(File(landed.saved!!).isFile)
 
             receiver.full(true)
-            assertFalse(files.keep(file.fileId))
+            assertEquals(KeepAnswer.NOT_SAVED, files.keep(file.fileId))
             assertTrue("still the temporary copy", files.incoming.value.getValue(file.fileId).temporary)
             assertTrue("its file stays", File(landed.saved!!).isFile)
             receiver.full(false)

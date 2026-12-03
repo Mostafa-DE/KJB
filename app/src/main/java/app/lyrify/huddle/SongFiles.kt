@@ -307,6 +307,9 @@ data class Want(val friendId: String, val song: CardSong, val at: Long, val notH
 /** How a send went: sent (or under way), too big, the file not readable, or the server's no or none. */
 enum class SendAnswer { SENT, TOO_BIG, NOT_READ, REFUSED, NO_ANSWER }
 
+/** How a Camp's Save went (fx14, u6): saved, the same audio here already, another version here (asked first), or not saved. */
+enum class KeepAnswer { SAVED, HAD, OTHER_COPY, NOT_SAVED }
+
 /** How a background job's run went: done, to be tried again, or over for good. */
 enum class FileStep { DONE, RETRY, FAILED }
 
@@ -1449,20 +1452,30 @@ class SongFiles(
 
     /**
      * Save on the Camp song [fileId]'s temporary copy (fx14): kept as Keep would have, into the kjb folder, at once when it
-     * is here, else when its download lands ([finish]). False when it is no temporary copy, or could not be saved. One here
-     * takes its lyrics along as [finish] does (4.3); one without goes to the usual lookup off Save's wait, as it may take a while.
+     * is here, else when its download lands ([finish]). Not saved when it is no temporary copy, or could not be saved. One
+     * here takes its lyrics along as [finish] does (4.3); one without goes to the usual lookup off Save's wait, as it may take
+     * a while. With the same audio on this phone already nothing is saved, and the Camp plays this phone's copy; with another
+     * version of the song here Save asks first, and Get it ([other]) saves theirs too (u6).
      */
-    suspend fun keep(fileId: String): Boolean = landing.withLock {
-        val entry = book().incoming.firstOrNull { it.fileId == fileId && it.temporary } ?: return false
+    suspend fun keep(fileId: String, other: Boolean = false): KeepAnswer = landing.withLock {
+        val entry = book().incoming.firstOrNull { it.fileId == fileId && it.temporary } ?: return KeepAnswer.NOT_SAVED
+        val copy = alreadyHere(entry.song, entry.file)
+        if (copy != null && copy.path == null && !other) return KeepAnswer.OTHER_COPY
+        val here = entry.stage == FileStage.SAVED
+        // One still coming with the same audio here lands as kept, and [finish] finds that copy then.
         // A friend's lyrics before the book says it is kept, as [finish] does (Grok review).
-        val saved = if (entry.stage == FileStage.SAVED) phone.save(File(entry.saved ?: return false), entry.song, entry.file.ext) { true }?.also { if (entry.lyrics != null) phone.lyrics(it, entry.song, entry.lyrics) } ?: return false else entry.saved
-        // Not kept: still the temporary copy, its file too (Grok review).
-        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = saved, lyrics = it.lyrics.takeUnless { entry.stage == FileStage.SAVED }) else it }) } ?: return false
-        if (entry.stage == FileStage.SAVED) {
-            withContext(Dispatchers.IO) { entry.saved?.let { copy -> listOfNotNull(copy, LrcFormat.sidecarPath(copy)).forEach { File(it).delete() } } }
-            if (entry.lyrics == null) saved?.let { scope.launch { phone.lyrics(it, entry.song, null) } }
+        val saved = when {
+            !here -> entry.saved
+            copy?.path != null -> copy.path
+            else -> phone.save(File(entry.saved ?: return KeepAnswer.NOT_SAVED), entry.song, entry.file.ext) { true }?.also { if (entry.lyrics != null) phone.lyrics(it, entry.song, entry.lyrics) } ?: return KeepAnswer.NOT_SAVED
         }
-        true
+        // Not kept: still the temporary copy, its file too (Grok review).
+        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = saved, lyrics = it.lyrics.takeUnless { here }, had = here && copy?.path != null) else it }) } ?: return KeepAnswer.NOT_SAVED
+        if (here) {
+            withContext(Dispatchers.IO) { entry.saved?.let { temporary -> listOfNotNull(temporary, LrcFormat.sidecarPath(temporary)).forEach { File(it).delete() } } }
+            if (entry.lyrics == null && copy?.path == null) saved?.let { scope.launch { phone.lyrics(it, entry.song, null) } }
+        }
+        if (copy?.path != null) KeepAnswer.HAD else KeepAnswer.SAVED
     }
 
     /**
