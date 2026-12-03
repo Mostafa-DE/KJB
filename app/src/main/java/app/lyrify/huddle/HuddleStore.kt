@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -616,8 +617,14 @@ internal fun huddleStore(file: File, backupDir: File, scope: CoroutineScope, clo
 
 /** [HuddleStorage] on a DataStore; a failed write is retried a few times, then reported. */
 class HuddleFiles internal constructor(private val store: DataStore<HuddleState>, private val startedOver: StartedOver? = null, private val log: (String) -> Unit) : HuddleStorage {
-    override val state: Flow<HuddleState> = store.data.catch { e ->
+    /** False while `huddle.json` cannot be read (an empty Huddle stands in), so a backup leaves Huddle out, as [SettingsRepository.readable]. */
+    @Volatile
+    var readable: Boolean = false
+        private set
+
+    override val state: Flow<HuddleState> = store.data.onEach { readable = true }.catch { e ->
         if (e !is IOException) throw e
+        readable = false
         log("huddle unreadable: ${e.javaClass.simpleName}")
         emit(HuddleState())
     }

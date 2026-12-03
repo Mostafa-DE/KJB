@@ -165,6 +165,51 @@ class BackupSeamsTest {
         assertTrue(files.listFiles().orEmpty().any { it.name.startsWith("playlists-corrupt-") })
     }
 
+    // Settings, tones and Huddle read as their defaults while their file cannot be read at all (no note then, as the
+    // copy and the note could not be made): readable says so, and AppBackupStores reads them as none. No file is read.
+
+    @Test
+    fun `settings that cannot be read are not read for a backup, and a missing file is`() = runBlocking {
+        val noFolder = File(folder.root, "not-a-folder").apply { writeText("") }
+        val file = File(folder.root, "settings.json").apply { writeText("{ not settings") }
+        val store = SettingsRepository(settingsStore(file, noFolder, scope, clock = { 1 }) {}, StartedOver(noFolder, SettingsSerializer.NOTE)) {}
+        val fresh = SettingsRepository(settingsStore(File(folder.root, "fresh.json"), noFolder, scope, clock = { 1 }) {}, null) {}
+
+        assertEquals(Settings(), store.settings.first())
+        assertFalse(store.readable)
+        assertEquals(Settings(), fresh.settings.first())
+        assertTrue(fresh.readable)
+        assertEquals("{ not settings", file.readText())
+    }
+
+    @Test
+    fun `tones that cannot be read are not read for a backup, and a missing file is`() = runBlocking {
+        val noFolder = File(folder.root, "not-a-folder").apply { writeText("") }
+        val file = File(folder.root, "tones.json").apply { writeText("{ not tones") }
+        val store = ToneListStore(tonesStore(file, noFolder, scope, clock = { 1 }) {}, StartedOver(noFolder, TonesSerializer.NOTE)) {}
+        val fresh = ToneListStore(tonesStore(File(folder.root, "fresh.json"), noFolder, scope, clock = { 1 }) {}) {}
+
+        assertEquals(TonesState(), store.state.first())
+        assertFalse(store.readable)
+        assertEquals(TonesState(), fresh.state.first())
+        assertTrue(fresh.readable)
+        assertEquals("{ not tones", file.readText())
+    }
+
+    @Test
+    fun `huddle that cannot be read is not read for a backup, and a missing file is`() = runBlocking {
+        val noFolder = File(folder.root, "not-a-folder").apply { writeText("") }
+        val file = File(folder.root, "huddle.json").apply { writeText("{ not a huddle") }
+        val huddle = HuddleFiles(huddleStore(file, noFolder, scope, clock = { 1 }) {}, StartedOver(noFolder, HuddleSerializer.NOTE)) {}
+        val fresh = HuddleFiles(huddleStore(File(folder.root, "fresh.json"), noFolder, scope, clock = { 1 }) {}) {}
+
+        assertEquals(HuddleState(), huddle.state.first())
+        assertFalse(huddle.readable)
+        assertEquals(HuddleState(), fresh.state.first())
+        assertTrue(fresh.readable)
+        assertEquals("{ not a huddle", file.readText())
+    }
+
     // The other stores that start over keep the same note (StartedOver): made when the file is set aside, gone at the
     // store's first write; while it is there AppBackupStores reads the store as none.
 

@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.onEach
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -182,8 +183,14 @@ internal fun tonesStore(file: File, backupDir: File, scope: CoroutineScope, cloc
 
 /** [ToneList] on a DataStore; a failed write is retried a few times, then reported. */
 class ToneListStore internal constructor(private val store: DataStore<TonesState>, private val startedOver: StartedOver? = null, private val log: (String) -> Unit) : ToneList {
-    override val state: Flow<TonesState> = store.data.catch { e ->
+    /** False while `tones.json` cannot be read (an empty list stands in), so a backup leaves the tones out, as [SettingsRepository.readable]. */
+    @Volatile
+    var readable: Boolean = false
+        private set
+
+    override val state: Flow<TonesState> = store.data.onEach { readable = true }.catch { e ->
         if (e !is IOException) throw e
+        readable = false
         log("tones list unreadable: ${e.javaClass.simpleName}")
         emit(TonesState())
     }

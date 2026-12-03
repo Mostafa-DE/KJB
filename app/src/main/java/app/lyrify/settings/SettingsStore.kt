@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.onEach
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -88,13 +89,6 @@ internal fun settingsStore(file: File, backupDir: File, scope: CoroutineScope, c
         produceFile = { file },
     )
 
-/** The settings as [data] gives them, or the defaults when the file cannot be read (storage fails): the app keeps working. */
-internal fun readableSettings(data: Flow<Settings>, log: (String) -> Unit): Flow<Settings> = data.catch { e ->
-    if (e !is IOException) throw e
-    log("settings unreadable: ${e.javaClass.simpleName}, using the defaults")
-    emit(Settings())
-}
-
 /**
  * The app's settings: app-private `files/datastore/settings.json`, copies of an unreadable one in `files`; never backed
  * up by the phone (allowBackup is off; KJB's own backup holds them from 3.0). One store per process.
@@ -120,7 +114,21 @@ class SettingsRepository internal constructor(
 ) : SettingsStore {
     constructor(context: Context) : this(SettingsFile.store(context), StartedOver(context.applicationContext.filesDir, SettingsSerializer.NOTE), { Log.w(LOG_TAG, it) })
 
-    override val settings: Flow<Settings> = readableSettings(store.data, log)
+    /**
+     * False while `settings.json` cannot be read (the defaults stand in), so a backup leaves the settings out; true once
+     * it was read, or when there is none. As books' BookStore.readable.
+     */
+    @Volatile
+    var readable: Boolean = false
+        private set
+
+    /** The defaults when the file cannot be read (storage fails): the app keeps working. */
+    override val settings: Flow<Settings> = store.data.onEach { readable = true }.catch { e ->
+        if (e !is IOException) throw e
+        readable = false
+        log("settings unreadable: ${e.javaClass.simpleName}, using the defaults")
+        emit(Settings())
+    }
 
     /** A failed write is retried a few times, then reported. */
     override suspend fun update(change: (Settings) -> Settings): Boolean =

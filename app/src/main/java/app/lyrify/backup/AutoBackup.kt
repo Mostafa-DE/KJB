@@ -36,6 +36,7 @@ import app.lyrify.data.StartedOver
 import app.lyrify.downloads.Downloads
 import app.lyrify.downloads.DownloadsMemory
 import app.lyrify.dupes.duplicates
+import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleSerializer
 import app.lyrify.library.LibraryGraph
@@ -52,6 +53,7 @@ import app.lyrify.player.SongState
 import app.lyrify.player.SongStateSerializer
 import app.lyrify.settings.BackupSettings
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsRepository
 import app.lyrify.settings.SettingsSerializer
 import app.lyrify.stats.Interaction
 import app.lyrify.stats.LoggedPlay
@@ -226,8 +228,8 @@ class AppBackupStores(context: Context) : BackupStores {
 
     override suspend fun updateLedger(change: (LedgerState) -> LedgerState): Boolean = ledger.update(change)
 
-    /** None while the settings started over, as [ledger]. */
-    override suspend fun settings(): Settings? = Lyrify.settings(app).settings.first().takeUnless { startedOver(SettingsSerializer.NOTE) }
+    /** None while the settings cannot be read or started over, as [ledger]. */
+    override suspend fun settings(): Settings? = SettingsRepository(app).let { store -> store.settings.first().takeIf { store.readable && !startedOver(SettingsSerializer.NOTE) } }
 
     override suspend fun updateSettings(change: (Settings) -> Settings): Boolean = Lyrify.settings(app).update(change)
 
@@ -253,8 +255,8 @@ class AppBackupStores(context: Context) : BackupStores {
         return true
     }
 
-    /** None while the tones started over, as [ledger]. */
-    override suspend fun tones(): TonesState? = ToneListStore.of(app).state.first().takeUnless { startedOver(TonesSerializer.NOTE) }
+    /** None while the tones cannot be read or started over, as [ledger]. */
+    override suspend fun tones(): TonesState? = ToneListStore.of(app).let { store -> store.state.first().takeIf { store.readable && !startedOver(TonesSerializer.NOTE) } }
 
     override suspend fun addTones(tones: List<SavedTone>): Boolean = ToneListStore.of(app).putAll(tones)
 
@@ -339,8 +341,9 @@ object Backups {
     suspend fun make(context: Context, whole: Boolean = false): ByteArray? = withContext(Dispatchers.IO) {
         val app = context.applicationContext
         // Huddle always: sealed with the backup passphrase, plain without one (huddle/HuddleStore.kt, HuddleBackup); none
-        // while it started over from a file it could not read (StartedOver), as the other stores.
-        val huddle = if (StartedOver(app.filesDir, HuddleSerializer.NOTE).pending) null else HuddleGraph.huddle(app).backupSection()
+        // while its file cannot be read or it started over from one (StartedOver), as the other stores; the flag is checked
+        // after the section's own read.
+        val huddle = HuddleGraph.huddle(app).backupSection().takeIf { HuddleFiles.of(app).readable && !StartedOver(app.filesDir, HuddleSerializer.NOTE).pending }
         val snapshot = AppBackupStores(app).snapshot().copy(huddle = huddle)
         val songs = library(app)?.all
         val bytes = ByteArrayOutputStream().also { BackupBundle.write(snapshot, songs.orEmpty(), BuildConfig.VERSION_NAME, System.currentTimeMillis(), it) }.toByteArray()
