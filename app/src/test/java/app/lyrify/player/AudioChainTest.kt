@@ -114,11 +114,17 @@ class AudioChainTest {
     @Test
     fun `offload waits until the equalizer's profiles are read, and stays off while anything processes`() {
         val offloadOn = Settings(audio = AudioSettings(levelling = Levelling.OFF), advanced = AdvancedSettings(audioOffload = true))
-        assertFalse(offloadWanted(offloadOn, eq = null))
-        assertTrue(offloadWanted(offloadOn, EqSound()))
-        assertFalse(offloadWanted(offloadOn, EqSound(enabled = true)))
-        assertFalse(offloadWanted(offloadOn.copy(audio = AudioSettings(levelling = Levelling.AUTO)), EqSound()))
-        assertFalse(offloadWanted(Settings(audio = AudioSettings(levelling = Levelling.OFF)), EqSound()))
+        assertFalse(offloadWanted(offloadOn, eq = null, camp = false))
+        assertTrue(offloadWanted(offloadOn, EqSound(), camp = false))
+        assertFalse(offloadWanted(offloadOn, EqSound(enabled = true), camp = false))
+        assertFalse(offloadWanted(offloadOn.copy(audio = AudioSettings(levelling = Levelling.AUTO)), EqSound(), camp = false))
+        assertFalse(offloadWanted(Settings(audio = AudioSettings(levelling = Levelling.OFF)), EqSound(), camp = false))
+    }
+
+    @Test
+    fun `offload stays off while a Camp is live, its speed and place kept by the player (council round 6, Fable F3)`() {
+        val offloadOn = Settings(audio = AudioSettings(levelling = Levelling.OFF), advanced = AdvancedSettings(audioOffload = true))
+        assertFalse(offloadWanted(offloadOn, EqSound(), camp = true))
     }
 
     @Test

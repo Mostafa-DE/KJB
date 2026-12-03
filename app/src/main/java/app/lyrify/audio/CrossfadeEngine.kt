@@ -85,7 +85,7 @@ private const val MAY_HAVE_ENDED_MS: Long = 5_000
  * A song this close to its end (in time) may have its last samples read already, ExoPlayer on to the next song (its
  * audio track buffer, up to 750 ms, and the decoder's): pause-at-end set then flushes the player, a stutter.
  */
-private const val READS_AHEAD_MS: Long = 1_000
+internal const val READS_AHEAD_MS: Long = 1_000
 private const val MAX_CROSSFADE_SECONDS: Int = 12
 private const val MIN_SPEED: Float = 0.1f
 
@@ -185,14 +185,29 @@ interface FadeSlot : PlaybackEngine {
     /** The song going out of a fade pauses at its end instead of going on to the next song. */
     fun setPauseAtEndOfItems(pause: Boolean)
 
+    /**
+     * Why it last stopped playing when ready, as Media3 tells it ([Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST] and
+     * the others): asked to, its own pause at a song's end, another app's sound, headphones out.
+     */
+    val pausedFor: Int
+
     /** Whether it last paused itself at the end of its song ([setPauseAtEndOfItems]), not paused by the phone (headphones out). */
-    val pausedAtEnd: Boolean
+    val pausedAtEnd: Boolean get() = !playWhenReady && pausedFor == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+
+    /**
+     * It paused itself at its song's end ([Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM]) and has not moved since:
+     * no seek, load, Play or song start (cs1 item 17). Its place can read a moment short of the song's length there.
+     */
+    val atItemEnd: Boolean
 
     /** Whether this player asks for audio focus itself (alone, crossfade off) or leaves it to the engine (two). */
     fun setFocusHandled(handled: Boolean)
 
     /** Plays in audio session [id], shared by both players, so what the phone binds to the session follows the music. */
     fun setAudioSessionId(id: Int)
+
+    /** What it holds awake while it plays: the CPU ([C.WAKE_MODE_LOCAL]), or the Wi-Fi too ([C.WAKE_MODE_NETWORK]). */
+    fun setWakeMode(mode: Int)
 }
 
 /** What the engine asks the app before a fade. Main thread, quick, no I/O. */
@@ -378,7 +393,9 @@ class CrossfadeEngine(
                 offloadAtNextSong = false
                 active.setOffload(false)
                 held = Held(active.items, active.loaded)
-                wantPlay = active.playWhenReady
+                // A live Camp's start held (never with Crossfade on) plays as it asked.
+                wantPlay = active.playWhenReady || campHolding
+                campHolding = false
                 suppressed = false
                 active.setFocusHandled(false)
                 focus.setHandled(true)
@@ -411,7 +428,7 @@ class CrossfadeEngine(
     override val index: Int get() = held?.let { queue -> active.loaded.getOrNull(active.index)?.let(queue::placeOf) ?: -1 } ?: active.index
     override val positionMs: Long get() = active.positionMs
     override val items: List<MediaItem> get() = held?.items ?: active.items
-    override val playWhenReady: Boolean get() = if (on) wantPlay else active.playWhenReady
+    override val playWhenReady: Boolean get() = if (on) wantPlay else active.playWhenReady || campHolding
     override val playbackState: Int get() = active.playbackState
     override val isPlaying: Boolean get() = active.isPlaying
     override val isLoading: Boolean get() = active.isLoading
@@ -422,6 +439,80 @@ class CrossfadeEngine(
     override val bufferedMs: Long get() = active.bufferedMs
     override val durationMs: Long get() = active.durationMs
     override val playbackParameters: PlaybackParameters get() = active.playbackParameters
+
+    /**
+     * Why the player playing last stopped playing when ready ([FadeSlot.pausedFor]): a live Camp plays with Crossfade off,
+     * its one player asking for focus itself, so its pause for another app's sound is told apart from the user's (CampPart).
+     */
+    val pausedFor: Int get() = active.pausedFor
+
+    /** The player playing last paused itself at its song's end and has not moved since ([FadeSlot.atItemEnd]). */
+    val atItemEnd: Boolean get() = active.atItemEnd
+
+    /** Each song pauses at its end ([setPauseAtEndOfItems]). */
+    private var pauseAtEnd: Boolean = false
+
+    /** What the players hold awake while they play ([setWakeMode]). */
+    private var wakeMode: Int = C.WAKE_MODE_LOCAL
+
+    /**
+     * What the players hold awake while they play ([FadeSlot.setWakeMode]): the Wi-Fi too while a Camp is live, so its
+     * states and clock keep coming with the screen off (PlaybackService; cs1 item 9).
+     */
+    fun setWakeMode(mode: Int) {
+        if (mode == wakeMode) return
+        wakeMode = mode
+        listOfNotNull(active, standby, tail).forEach { it.setWakeMode(mode) }
+    }
+
+    /**
+     * Each song pauses at its end instead of going on to the next (a live Camp's follower puts each song on itself,
+     * player/CampPart.kt), the player playing and each one that comes in by hand.
+     */
+    fun setPauseAtEndOfItems(pause: Boolean) {
+        if (pause == pauseAtEnd) return
+        pauseAtEnd = pause
+        active.setPauseAtEndOfItems(pause)
+    }
+
+    /**
+     * A live Camp's start held (ss1, player/CampPart.kt): the player waits for it paused, silent, as its move is put on, yet
+     * reads as playing to the session, so no "Paused" flashes for the second it waits. A Pause ends the hold (a real one
+     * then); a Play while it holds changes nothing: it plays at its start, as [campHold] false says, its song alone at full
+     * gain from its first note, as on every member: a fade by hand from the move's tap, stood still while held, is over
+     * (council round 4, GPT P2 and Fable, fx6 item 3). Crossfade is off in a live Camp: with it on, nothing is held.
+     */
+    var campHolding: Boolean = false
+        private set
+
+    fun campHold(hold: Boolean) {
+        if (on || hold == campHolding) return
+        campHolding = hold
+        if (!hold && fading) finishFade()
+        active.setPlayWhenReady(!hold)
+    }
+
+    /**
+     * A live Camp's host takes each move of its own player to another song or place (ss1, player/CampPart.kt): asked with
+     * the song's uid and the place before the engine moves, true when it takes the move, which it makes itself at its
+     * start; false, the engine moves now.
+     */
+    var campMoves: ((uid: Long, positionMs: Long) -> Boolean)? = null
+
+    /**
+     * A live Camp's follower waits at a song's end for the timeline (player/CampPart.kt; cs1 item 19): while the player is
+     * still there ([atItemEnd]), a Play would start the next song before the timeline gets there, so it waits too, and a
+     * Pause is the user's own ([takeWaitPause]). Once anything moved it (a song of the user's own picked), Play plays.
+     */
+    var campWaits: Boolean = false
+
+    /** The reason of the playing player's last pause, as its last change told it ([SlotEvents.onChanged]). */
+    private var activePausedFor: Int = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
+
+    /** A Pause came while [campWaits] held the player (the user's own): true once, then false till another. */
+    fun takeWaitPause(): Boolean = waitPaused.also { waitPaused = false }
+
+    private var waitPaused = false
 
     /** A live Camp's own gain over both players (its dips, player/CampPart.kt), apart from the sleep timer's [volume]. */
     var campGain: Float = 1f
@@ -468,13 +559,17 @@ class CrossfadeEngine(
         }
 
     override fun load(items: List<Projected>, index: Int, positionMs: Long) {
+        // A live Camp's host taking another queue's song (fx3 item 4, GPT P2): a move the Camp takes ([campMoves]) is loaded
+        // now all the same (the queue's later changes go to it), held silent for its start, the song going out faded. A live
+        // Camp plays with Crossfade off: with it on, nothing is held.
+        val taken = index in items.indices && campMoves?.invoke(items[index].uid, positionMs) == true
         songs = if (index < 0) emptyList() else items
         if (!on && !fading) {
             // A live Camp, Crossfade off: another queue's song while the music plays comes in over a fade.
-            if (index >= 0 && active.isPlaying && fadesByHand) return swap(index, positionMs, handFade())
+            if (index >= 0 && active.isPlaying && fadesByHand) return swap(index, positionMs, handFade()).also { if (taken) campHold(true) }
             // A fade asked for goes with the change it was for, faded or not.
             onceMs = null
-            return active.load(items, index, positionMs)
+            return active.load(items, index, positionMs).also { if (taken) campHold(true) }
         }
         if (on) {
             // The engine holds the queue (none at -1). The song waiting is the queue before's: its player stays, for this
@@ -500,6 +595,7 @@ class CrossfadeEngine(
         }
         applyVolumes()
         look()
+        if (taken) campHold(true)
     }
 
     override fun apply(edit: Edit) = applyAll(listOf(edit))
@@ -564,6 +660,7 @@ class CrossfadeEngine(
     }
 
     override fun seek(index: Int, positionMs: Long) {
+        if (index in loaded.indices && campMoves?.invoke(loaded[index], positionMs) == true) return
         if (!on && !fading) {
             // A live Camp, Crossfade off: a Next, a Previous or a song picked while the music plays fades as with it on.
             if (index != this.index && index in loaded.indices && active.isPlaying && !settling && fadesByHand) return swap(index, positionMs, handFade())
@@ -591,8 +688,21 @@ class CrossfadeEngine(
         look()
     }
 
+    override fun pauseAtQueueEnd() {
+        setPlayWhenReady(false)
+        active.pauseAtQueueEnd()
+    }
+
     override fun setPlayWhenReady(play: Boolean) {
+        if (campWaits && atItemEnd) {
+            if (!play) waitPaused = true
+            return
+        }
         if (!on) {
+            if (campHolding) {
+                if (play) return
+                campHolding = false
+            }
             active.setPlayWhenReady(play)
             // Only right after crossfade was turned off in a fade: the song going out pauses too.
             tail?.setPlayWhenReady(play)
@@ -614,6 +724,7 @@ class CrossfadeEngine(
     }
 
     override fun stop() {
+        campHolding = false
         if (!on && !fading) return active.stop()
         letTailGo()
         dropStandby()
@@ -837,6 +948,7 @@ class CrossfadeEngine(
         tail = out
         tailRamp = Ramp(up = false, lengthMs = lengthMs)
         active = incoming
+        if (pauseAtEnd) incoming.setPauseAtEndOfItems(true)
         mayBePlaying.clear()
         lean = false
         activeRamp = Ramp(up = true, lengthMs = lengthMs)
@@ -883,6 +995,7 @@ class CrossfadeEngine(
         tail = out
         tailRamp = Ramp(up = false, lengthMs = lengthMs)
         active = incoming
+        if (pauseAtEnd) incoming.setPauseAtEndOfItems(true)
         mayBePlaying.clear()
         lean = false
         activeRamp = Ramp(up = true, lengthMs = lengthMs)
@@ -960,13 +1073,14 @@ class CrossfadeEngine(
         if (at >= 0) active.seek(at, positionMs) else loadAt(active, index, positionMs)
     }
 
-    /** A second player set up as the first: its audio session, the engine's focus, no offload, the same settings. */
+    /** A second player set up as the first: its audio session, the engine's focus, no offload, the same settings (what it holds awake too). */
     private fun makeSlot(parameters: PlaybackParameters): FadeSlot {
         val slot = newSlot()
         active.audioSessionId.takeIf { it != C.AUDIO_SESSION_ID_UNSET }?.let(slot::setAudioSessionId)
         slot.setFocusHandled(false)
         slot.setOffload(false)
         slot.setGapless(gapless)
+        slot.setWakeMode(wakeMode)
         slot.setRepeat(slotRepeat)
         slot.setPlaybackParameters(parameters)
         slot.volume = 0f
@@ -1074,6 +1188,15 @@ class CrossfadeEngine(
             if ((slot === active || slot === tail) && on && sounding && !slot.playWhenReady && !slot.pausedAtEnd) {
                 wantPlay = false
                 applyPlay()
+            }
+            // A live Camp's start held, and the phone pauses the player (headphones out, another app's music for good): no
+            // change of play, held paused as it is, so the hold ends as that pause, never playing at the start (council
+            // round 4, Opus P3, fx6 item 4). Only a new pause: the player keeps its last one's reason through a Play, and a
+            // hold made in one of its callbacks is told after that callback's change (Grok review, fx6).
+            if (slot === active) {
+                val reason = slot.pausedFor
+                if (campHolding && reason != activePausedFor && (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY || reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)) campHolding = false
+                activePausedFor = reason
             }
             if (slot === active) tell { it.onChanged() }
             if (slot === active || slot === tail || slot === standby) look()
@@ -1190,9 +1313,16 @@ class MediaFocus(context: Context, looper: Looper, control: AudioFocusManager.Pl
 
 /**
  * The rules from the queue playing ([core]), the extras (the part repeating, the sleep timer, speeds) and the settings; a
- * book's parts play at the book's speed ([bookSpeed], null while music plays).
+ * book's parts play at the book's speed ([bookSpeed], null while music plays), and a live Camp's songs at the Camp's
+ * ([campSpeed], player/CampPart.kt; null outside one), as ExtrasDriver plays them.
  */
-class QueueFadeRules(private val core: PlayerCore, private val extras: PlayerExtras, private val settings: () -> Settings, private val bookSpeed: () -> Speed? = { null }) : FadeRules {
+class QueueFadeRules(
+    private val core: PlayerCore,
+    private val extras: PlayerExtras,
+    private val settings: () -> Settings,
+    private val bookSpeed: () -> Speed? = { null },
+    private val campSpeed: () -> Speed? = { null },
+) : FadeRules {
     override fun mayFade(from: Long, to: Long): Boolean =
         mayCrossfade(core.book.value.current, from, to, settings().advanced.keepAlbumsGapless, extras.state.value.part, extras.sleep.value)
 
@@ -1201,7 +1331,7 @@ class QueueFadeRules(private val core: PlayerCore, private val extras: PlayerExt
 
     override fun parametersOf(uid: Long): PlaybackParameters? {
         val song = core.book.value.current?.items?.firstOrNull { it.uid == uid }?.song ?: return null
-        val speed = bookSpeed() ?: extras.state.value.speedOf(song.path)
+        val speed = campSpeed() ?: bookSpeed() ?: extras.state.value.speedOf(song.path)
         return PlaybackParameters(speed.speed, speed.pitch)
     }
 }

@@ -402,6 +402,18 @@ fun skipAfterError(engine: PlaybackEngine, next: Int, failedInARow: Int, followi
         }
     }
 
+/**
+ * The queue played to its end with Repeat off ([EngineListener.onEnded]) on [engine]: it waits at its first song, paused,
+ * a pause of the player's own, never the user's (a host's Camp goes on, cs1 item 12). While a live Camp's follower drives
+ * it ([following]), as it is: the end is the Camp's to go on from (the follower puts the Camp's next song on), and a pause
+ * made here would be taken for the member's own (camp-sync-audit.md 8).
+ */
+fun parkAtEnd(engine: PlaybackEngine, following: Boolean) {
+    if (following) return
+    engine.pauseAtQueueEnd()
+    engine.seek(0, 0)
+}
+
 /** How the user moved the player to another song, noted until that song starts ([PlayerCore.moved]). */
 enum class Move {
     /** Next: a button, a swipe, the notification, a headset or the car. */

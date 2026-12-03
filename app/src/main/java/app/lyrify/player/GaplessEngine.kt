@@ -107,6 +107,12 @@ interface PlaybackEngine : PlayerPort {
 
     fun setPlayWhenReady(play: Boolean)
 
+    /**
+     * Pauses as the player's own pause at an item's end does ([app.lyrify.audio.FadeSlot.pausedFor] END_OF_MEDIA_ITEM),
+     * not as the user's: the queue played to its end ([parkAtEnd], cs1 item 12).
+     */
+    fun pauseAtQueueEnd()
+
     fun prepare()
 
     fun stop()
@@ -159,6 +165,7 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                atItemEnd = false
                 val uid = mediaItem?.mediaId?.toLongOrNull() ?: return
                 val lap = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
                 val natural = lap || reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
@@ -175,9 +182,13 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
                 listeners.forEach { it.onPlayingChanged(isPlaying) }
             }
 
-            // Heard before onEvents, so the engine reads it with the pause.
+            // Heard before onEvents, so the engine reads it with the pause. The pause [pauseAtQueueEnd] made inside another
+            // of these callbacks is told only now, as a request: it is the queue's end all the same ([parking]).
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                pausedAtEnd = !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+                heardPlay = playWhenReady
+                if (!playWhenReady) pausedFor = if (parking) Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM else reason
+                parking = false
+                atItemEnd = !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -225,6 +236,7 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
             return
         }
         changeSongs { player.setMediaItems(items.map(itemOf), index, positionMs) }
+        atItemEnd = false
         player.prepare()
     }
 
@@ -255,6 +267,7 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
 
     override fun seek(index: Int, positionMs: Long) {
         if (index !in 0 until player.mediaItemCount) return
+        atItemEnd = false
         player.seekTo(index, positionMs)
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
     }
@@ -265,7 +278,16 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
 
     override fun setPlayWhenReady(play: Boolean) {
         if (play && player.playbackState == Player.STATE_IDLE) player.prepare()
+        if (play) atItemEnd = false
         player.playWhenReady = play
+    }
+
+    override fun pauseAtQueueEnd() {
+        player.playWhenReady = false
+        // Inside one of Media3's callbacks (the queue's end is told in one) the pause is not told yet: Media3 tells it
+        // once that callback returns, as a request (fx3 item 1, Opus P2-1).
+        parking = heardPlay
+        pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
     }
 
     override fun prepare() = player.prepare()
@@ -306,7 +328,14 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
         player.pauseAtEndOfMediaItems = pause
     }
 
-    override var pausedAtEnd: Boolean = false
+    override var pausedFor: Int = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
+        private set
+
+    /** Whether the listener was last told the player plays when ready, and the queue's end paused it untold ([pauseAtQueueEnd]). */
+    private var heardPlay = false
+    private var parking = false
+
+    override var atItemEnd: Boolean = false
         private set
 
     override fun setFocusHandled(handled: Boolean) = player.setAudioAttributes(player.audioAttributes, handled)
@@ -314,6 +343,8 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
     override fun setAudioSessionId(id: Int) {
         player.audioSessionId = id
     }
+
+    override fun setWakeMode(mode: Int) = player.setWakeMode(mode)
 
     override fun addListener(listener: EngineListener) {
         listeners += listener

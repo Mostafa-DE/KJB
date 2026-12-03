@@ -506,7 +506,7 @@ class ExtrasDriver(
      * A live Camp's speed, the drift loop's (player/CampPart.kt), null outside one: the Camp's songs play at it, never
      * loop a part, and neither keep nor resume a place of their own (spec 2.7).
      */
-    private val campSpeed: Flow<Speed?> = flowOf(null),
+    private val campSpeed: StateFlow<Speed?> = MutableStateFlow(null),
     private val mode: () -> RememberPlace,
 ) {
     private var current: Playing? = null
@@ -516,18 +516,18 @@ class ExtrasDriver(
     private val path = MutableStateFlow<String?>(null)
     private val playing = MutableStateFlow(false)
 
-    /** A Camp is live ([campSpeed]). */
-    private var inCamp = false
+    /** A Camp is live ([campSpeed]): read as it is now, as a Camp's song can start inside the change that set it. */
+    private val inCamp: Boolean get() = campSpeed.value != null
 
     /** Runs until cancelled. */
     suspend fun run() = coroutineScope {
-        launch { campSpeed.collect { inCamp = it != null } }
         launch { combine(path, extras.state, bookSpeed, campSpeed) { song, state, book, camp -> camp ?: book ?: state.speedOf(song) }.distinctUntilChanged().collect { port.setSpeed(it.speed, it.pitch) } }
-        // A part set or moved while its song plays takes the player into it; the loop runs while the song plays.
+        // A part set or moved while its song plays takes the player into it; the loop runs while the song plays. In a Camp
+        // neither moves the player: the Camp does (cs1 item 10).
         val part = combine(path, extras.state.map { it.part }.distinctUntilChanged()) { song, part -> part?.takeIf { it.path == song } }
         launch {
             extras.state.map { it.part }.distinctUntilChanged().collect { moved ->
-                if (moved != null && moved.path == path.value) intoPart(moved, port.positionMs)?.let { port.seek(port.index, it) }
+                if (moved != null && moved.path == path.value && !inCamp) intoPart(moved, port.positionMs)?.let { port.seek(port.index, it) }
             }
         }
         launch {
@@ -554,8 +554,9 @@ class ExtrasDriver(
         val looping = extras.state.value.part
         val parked = extras.parked == uid
         extras.parked = null
-        // A part repeating keeps its song: one that played to its end (past the loop) goes back to A, not on.
-        current?.takeIf { natural && looping?.path == it.path }?.let { left ->
+        // A part repeating keeps its song: one that played to its end (past the loop) goes back to A, not on; in a Camp the
+        // Camp moves the player (cs1 item 10).
+        current?.takeIf { natural && !inCamp && looping?.path == it.path }?.let { left ->
             val at = port.loaded.indexOf(left.uid)
             if (at >= 0) {
                 port.seek(at, looping!!.startMs)
@@ -595,10 +596,10 @@ class ExtrasDriver(
         if (!playing) current?.let { keep(it, lastMs) }
     }
 
-    /** A seek inside the song playing: past B of its part, it goes back to A at once (before A, it plays on into the part). */
+    /** A seek inside the song playing: past B of its part, it goes back to A at once (before A, it plays on into the part); not in a Camp. */
     fun seeked(toMs: Long) {
         lastMs = toMs
-        val part = extras.state.value.part?.takeIf { it.path == current?.path } ?: return
+        val part = extras.state.value.part?.takeIf { it.path == current?.path && !inCamp } ?: return
         loopTo(part, toMs)?.let {
             port.seek(port.index, it)
             lastMs = it
