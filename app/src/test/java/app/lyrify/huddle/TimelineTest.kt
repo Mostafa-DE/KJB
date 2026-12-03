@@ -976,6 +976,19 @@ class TimelineTest {
     }
 
     @Test
+    fun `a scrub applied on a start still to come rides it whatever stamped it, another phone's move or a walk, and a walk a remove calls off leaves it GONE, never LAST (18_25 item 3, council r8 Opus F2)`() {
+        // Kit's Next stamped Birch; Wren scrubs Birch; Rook removes Birch and Kit's move goes on to Cedar: so does Wren's scrub, from 0.
+        val moved = camp().tap(CampAction.NEXT, 5_000, KIT).tap(CampAction.SEEK, 5_100, WREN, c = Start(2, 2), positionMs = 5_000).remove(2, 5_200, c = Start(2, 2))
+        assertEquals(Start(3, 3) to 0L, moved.taps.first { it.by.phone == WREN }.let { it.target to it.targetMs })
+        // Birch read in Alder's last moments stamps a walk to it; Wren scrubs it; Kit removes it, and with Cedar unread the walk is called off.
+        val walk = camp(cold = setOf(2, 3)).does(Command.Hashed(2, "h-2"), 18_500).tap(CampAction.SEEK, 18_600, WREN, c = Start(2, 2), positionMs = 5_000)
+        assertEquals(listOf(Outcome.APPLIED), walk.outcomes)
+        val off = walk.does(Command.Remove(Tapped(KIT, 1), null, 2, Start(2, 2)), 18_700)
+        assertNull(off.pending)
+        assertEquals(Outcome.GONE, off.taps.first { it.by.phone == WREN }.outcome)
+    }
+
+    @Test
     fun `a scrub applied on its phone's held move rides that move, on through a retarget or a remove and dropped with a replace (18_23 item 1, council r7 Opus F1)`() {
         // Wren's Next onto cold Birch is held and Wren scrubs Birch to 8 s; Birch fails, or Rook removes it, and the move goes on to Cedar: Wren's Next chained on
         // the scrub goes on from Cedar to Driftwood, as one chained on the Next would.

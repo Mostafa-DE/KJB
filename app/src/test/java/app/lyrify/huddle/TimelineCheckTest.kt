@@ -693,8 +693,13 @@ class TimelineCheckTest {
             truth.epoch != host || truth.target != start -> truth
             truth.move && (truth.outcome == Outcome.HELD || truth.outcome == Outcome.APPLIED) -> truth.copy(outcome = outcome, target = to ?: start, targetMs = if (to != null) 0 else truth.targetMs, soloId = to?.entryId ?: truth.soloId, soloMs = if (to != null) 0 else truth.soloMs)
             truth.outcome == Outcome.DUPLICATE -> truth.copy(target = to ?: start, targetMs = if (to != null) 0 else truth.targetMs, soloId = to?.entryId ?: truth.soloId, soloMs = if (to != null) 0 else truth.soloMs)
-            // A scrub of it rides it too, and takes its outcome once it ends with nowhere to go (18.23 item 1).
-            truth.outcome == Outcome.APPLIED -> if (to != null) truth.copy(target = to, targetMs = 0, soloId = to.entryId, soloMs = 0) else truth.copy(outcome = outcome)
+            // A scrub of it rides it too, whatever stamped it, and takes its outcome once it ends with nowhere to go, GONE for a remove's LAST (P5; 18.23 item 1,
+            // 18.25 item 3).
+            truth.outcome == Outcome.APPLIED -> if (to != null) {
+                truth.copy(target = to, targetMs = 0, soloId = to.entryId, soloMs = 0)
+            } else {
+                truth.copy(outcome = if (outcome == Outcome.LAST) Outcome.GONE else outcome)
+            }
             else -> truth
         }
     }

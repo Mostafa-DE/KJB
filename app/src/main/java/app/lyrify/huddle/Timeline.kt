@@ -518,8 +518,9 @@ data class Timeline(
 
     /**
      * The log once the move to [start] came to [outcome] (and on to [to], a retarget, 18.9): its record, and the duplicates
-     * of it (they chain from its target, 18.2), follow; so does a tap applied on it, a scrub of it, which takes the move's
-     * outcome once it ends with nowhere to go (18.23 item 1).
+     * of it (they chain from its target, 18.2), follow; so does a tap applied on it, a scrub of it, whatever stamped it (a
+     * phone's move or a walk), which takes the move's outcome once it ends with nowhere to go, GONE for a remove's LAST: its
+     * song is gone, and LAST is a Next's (P5; 18.23 item 1, 18.25 item 3).
      */
     private fun answered(start: Start, outcome: Outcome, to: Start? = null): Timeline = copy(
         taps = taps.map {
@@ -527,7 +528,7 @@ data class Timeline(
                 it.target != start -> it
                 it.move && (it.outcome == Outcome.HELD || it.outcome == Outcome.APPLIED) -> it.copy(outcome = outcome, target = to ?: start, targetMs = if (to != null) 0 else it.targetMs)
                 it.outcome == Outcome.DUPLICATE -> it.copy(target = to ?: start, targetMs = if (to != null) 0 else it.targetMs)
-                it.outcome == Outcome.APPLIED -> if (to != null) it.copy(target = to, targetMs = 0) else it.copy(outcome = outcome)
+                it.outcome == Outcome.APPLIED -> if (to != null) it.copy(target = to, targetMs = 0) else it.copy(outcome = if (outcome == Outcome.LAST) Outcome.GONE else outcome)
                 else -> it
             }
         },
