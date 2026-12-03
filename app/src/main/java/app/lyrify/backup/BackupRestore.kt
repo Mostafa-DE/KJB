@@ -263,11 +263,12 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
             } else {
                 restored += section
                 counts[section] = count
-                // Its note goes only when it brought something back (a row, or a song of it found here), or names no
-                // song: one restored with its songs missing (the card out) keeps it, so the backups that hold them stay.
+                // Its note goes only when a song of it is found here (a tone's, the song it was cut from), or it names
+                // none: one restored with its songs missing (the card out) keeps it, so the backups that hold them stay.
                 // The plays' note is plays.db's, Huddle's history's too: it goes once that came back as well, or the
                 // backup holds no Huddle.
-                if ((count > 0 || paths(section).let { paths -> paths.isEmpty() || paths.any { it in found } }) && (section != Section.PLAYS || huddleBack || contents.huddle == null)) {
+                val songs = if (section == Section.TONES) contents.tones.orEmpty().map { it.songPath } else paths(section)
+                if ((songs.isEmpty() || songs.any { it in found }) && (section != Section.PLAYS || huddleBack || contents.huddle == null)) {
                     stores.restored(section)
                 }
             }

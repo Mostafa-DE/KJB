@@ -608,7 +608,8 @@ class BackupRestoreTest {
     @Test
     fun `a section that brings none of its songs back keeps its note, so the backups that hold them stay`() {
         val stores = MemoryStores()
-        val songs = setOf(Section.QUEUES, Section.PLAYS, Section.LYRICS, Section.BOOKS)
+        // Playlists kept with none of their songs, and tones whose songs are gone, bring nothing back either.
+        val songs = setOf(Section.PLAYLISTS, Section.QUEUES, Section.PLAYS, Section.LYRICS, Section.TONES, Section.BOOKS)
 
         // The card out, or the music not copied yet: none of the backup's songs is on this phone.
         val result = restore(stores, library = emptyList(), chosen = songs + Section.SETTINGS)
