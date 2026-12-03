@@ -59,7 +59,8 @@ class DuplicatesStoreTest {
         assertEquals(DuplicatesMemory(), store.load())
         assertTrue(store.save(memory))
 
-        assertEquals(listOf("duplicates-corrupt-$NOW.json", "duplicates.json"), folder.root.list()?.sorted())
+        // With the started-over note, which keeps the choices out of backups (backup/AutoBackup.kt).
+        assertEquals(listOf("duplicates-corrupt-$NOW.json", "duplicates-started-over", "duplicates.json"), folder.root.list()?.sorted())
         assertEquals("Lanterns, The Quiet Ferns", File(folder.root, "duplicates-corrupt-$NOW.json").readText())
         assertTrue(logs.toString(), logs.any { it.startsWith("duplicates: stored file unreadable") && "duplicates-corrupt-$NOW.json" in it })
         assertFalse(logs.toString(), logs.any { "Lanterns" in it })

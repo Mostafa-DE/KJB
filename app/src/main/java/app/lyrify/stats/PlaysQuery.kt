@@ -187,5 +187,5 @@ object StatsGraph {
 
     fun plays(context: Context): PlaysQuery = stats(context)
 
-    private const val BOOK_PLAYS: String = "book-plays.db"
+    const val BOOK_PLAYS: String = "book-plays.db"
 }

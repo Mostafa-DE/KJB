@@ -2,7 +2,10 @@ package app.lyrify.audio
 
 import android.content.Context
 import android.content.ContextWrapper
+import app.lyrify.data.StartedOver
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -224,6 +227,33 @@ class EqProfilesTest {
     }
 
     @Test
+    fun `a file that is not profiles leaves the equalizer's started-over note, and a save keeps it`() {
+        val file = File(folder.root, "eq-profiles.json").apply { writeText("Pebble Buds") }
+        val store = store(file)
+        val note = StartedOver(folder.root, EqProfilesStore.NOTE)
+
+        assertEquals(EqProfiles(), store.load())
+        assertTrue(note.pending)
+        assertTrue(store.readable)
+        assertTrue(store.save(profiles))
+        assertTrue(note.pending)
+    }
+
+    @Test
+    fun `a file that cannot be read is not readable for a backup, and no file is`() {
+        val store = store()
+        assertEquals(EqProfiles(), store.load())
+        assertTrue(store.readable)
+        val file = File(folder.root, "eq-profiles.json").apply { writeText("{}") }
+        file.setReadable(false)
+        assumeTrue(!file.canRead())
+
+        assertEquals(EqProfiles(), store.load())
+        assertFalse(store.readable)
+        assertEquals("{}", file.apply { setReadable(true) }.readText())
+    }
+
+    @Test
     fun `saves and loads from many threads at once never mix, fail or leave a file aside`() {
         val store = store()
         val versions = (1..8).map { n -> profiles.savePreset("Version $n", List(10) { n.toFloat() }) }
@@ -272,6 +302,9 @@ class EqProfilesTest {
         val other = context(folder.newFolder("other"))
         assertSame(EqProfilesStore.of(one), EqProfilesStore.of(other))
         assertSame(LiveEq.of(one), LiveEq.of(other))
+        // Its read on the IO threads ends before the folder goes: a read after it would log through Android's Log, which
+        // a JVM test lacks, and fail whichever test runs then.
+        runBlocking { LiveEq.of(one).profiles.first { it != null } }
         // Whichever context came first, the file is the app's: a save lands in files/eq-profiles.json.
         val store = EqProfilesStore.of(one)
         assertTrue(store.save(profiles))

@@ -1,5 +1,6 @@
 package app.lyrify.tags
 
+import app.lyrify.data.StartedOver
 import app.lyrify.library.Album
 import android.content.Context
 import android.util.Log
@@ -857,7 +858,15 @@ class KeptApart(private val file: File, private val log: (String) -> Unit = {}, 
         } catch (_: SerializationException) {
             null
         }
-        val items = (root?.get(APART_KEY) as? JsonArray) ?: return emptySet<NamePair>().also { log("same names: stored file unreadable, started over") }
+        val items = (root?.get(APART_KEY) as? JsonArray) ?: return emptySet<NamePair>().also {
+            // No copy is kept: the note tells a backup the pairs are lost, so the backups that hold them stay.
+            try {
+                StartedOver(file.absoluteFile.parentFile ?: throw IOException("no folder"), NOTE).mark()
+                log("same names: stored file unreadable, started over")
+            } catch (e: IOException) {
+                log("same names: stored file unreadable, started over, no note made (${e.javaClass.simpleName})")
+            }
+        }
         val pairs = items.mapNotNull { item ->
             try {
                 json.decodeFromJsonElement(NamePair.serializer(), item)
@@ -890,10 +899,12 @@ class KeptApart(private val file: File, private val log: (String) -> Unit = {}, 
         }
     }
 
-    private companion object {
-        const val VERSION = 1
-        const val VERSION_KEY = "version"
-        const val APART_KEY = "apart"
-        val json = Json { ignoreUnknownKeys = true }
+    companion object {
+        /** Its [StartedOver] note, beside the file: a backup leaves the pairs out while it is there. */
+        const val NOTE: String = "same-names"
+        private const val VERSION = 1
+        private const val VERSION_KEY = "version"
+        private const val APART_KEY = "apart"
+        private val json = Json { ignoreUnknownKeys = true }
     }
 }

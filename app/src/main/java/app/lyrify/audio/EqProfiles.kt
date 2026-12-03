@@ -3,6 +3,7 @@ package app.lyrify.audio
 import android.content.Context
 import android.util.Log
 import app.lyrify.LOG_TAG
+import app.lyrify.data.StartedOver
 import app.lyrify.logFailures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -224,6 +225,11 @@ class EqProfilesStore(private val file: File, private val clock: () -> Long, pri
     private val lock = Any()
     private val watchers = CopyOnWriteArrayList<(EqProfiles) -> Unit>()
 
+    /** False after a read that failed (every output Flat stands in), so a backup leaves the profiles out; true after any other. */
+    @Volatile
+    var readable: Boolean = true
+        private set
+
     fun load(): EqProfiles = synchronized(lock) { read() }
 
     /**
@@ -240,11 +246,13 @@ class EqProfilesStore(private val file: File, private val clock: () -> Long, pri
     }
 
     private fun read(): EqProfiles {
+        readable = true
         if (!file.isFile) return EqProfiles()
         val text = try {
             file.readText()
         } catch (e: IOException) {
             log("eq profiles: not readable (${e.javaClass.simpleName}), every output Flat")
+            readable = false
             return EqProfiles()
         }
         val profiles = EqProfilesJson.decode(text)
@@ -254,10 +262,12 @@ class EqProfilesStore(private val file: File, private val clock: () -> Long, pri
         }
         val copy = File(file.parentFile, "$CORRUPT_PREFIX${clock()}$CORRUPT_SUFFIX")
         try {
+            StartedOver(file.absoluteFile.parentFile ?: throw IOException("no folder"), NOTE).mark()
             Files.move(file.toPath(), copy.toPath(), StandardCopyOption.REPLACE_EXISTING)
             log("eq profiles unreadable: kept as ${copy.name} (${text.length} chars), every output Flat")
         } catch (e: IOException) {
             log("eq profiles unreadable (${text.length} chars), not kept (${e.javaClass.simpleName}), every output Flat")
+            readable = false
         }
         return EqProfiles()
     }
@@ -279,6 +289,8 @@ class EqProfilesStore(private val file: File, private val clock: () -> Long, pri
     }
 
     companion object {
+        /** Its [StartedOver] note's name. */
+        const val NOTE: String = "eq-profiles"
         private const val TMP: String = ".tmp"
         private const val CORRUPT_PREFIX: String = "eq-profiles-corrupt-"
         private const val CORRUPT_SUFFIX: String = ".json"

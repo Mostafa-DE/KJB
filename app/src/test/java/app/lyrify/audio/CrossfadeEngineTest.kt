@@ -704,8 +704,9 @@ class CrossfadeEngineTest {
     private class MemorySongState(var stored: SongState = SongState()) : SongStateStorage {
         override suspend fun load(): SongState = stored
 
-        override suspend fun save(state: SongState) {
+        override suspend fun save(state: SongState): Boolean {
             stored = state
+            return true
         }
     }
 

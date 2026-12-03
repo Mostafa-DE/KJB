@@ -252,7 +252,7 @@ class OpenedFilesTest {
         val storage = object : QueueStorage {
             override suspend fun load(): Pair<QueueBook, Repeat> = read.await().let { stored to Repeat.OFF }
 
-            override suspend fun saveBook(book: QueueBook) = Unit
+            override suspend fun saveBook(book: QueueBook): Boolean = true
 
             override suspend fun savePlace(place: PlaybackPlace) = Unit
         }
@@ -279,7 +279,7 @@ class OpenedFilesTest {
         val storage = object : QueueStorage {
             override suspend fun load(): Pair<QueueBook, Repeat> = throw IOException("read failed")
 
-            override suspend fun saveBook(book: QueueBook) = Unit
+            override suspend fun saveBook(book: QueueBook): Boolean = true
 
             override suspend fun savePlace(place: PlaybackPlace) = Unit
         }

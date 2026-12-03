@@ -21,6 +21,11 @@
     <string name="backup_unreadable">Couldn\'t read this backup</string>
     <string name="backup_folder_refused">Folder not usable</string>
     <string name="backup_auto_lost">Automatic backup is off: KJB can\'t reach its folder any more. Turn it on to pick a folder.</string>
+    <string name="backup_lost_title">Some of your data could not be read</string>
+    <string name="backup_lost_line">Older backups are being kept. Restore from a backup to get it back, or start fresh.</string>
+    <string name="backup_start_fresh">Start fresh</string>
+    <string name="backup_fresh_title">Start fresh?</string>
+    <string name="backup_fresh_line">Older backups will be cleaned up again as usual, so the data that could not be read may not come back.</string>
     <string name="restore_title">Restore</string>
     <string name="restore_made">Made on %1$s with KJB %2$s.</string>
     <string name="restore_section_playlists">Playlists</string>

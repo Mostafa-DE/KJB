@@ -12,7 +12,6 @@ import app.lyrify.books.Book
 import app.lyrify.books.BooksGraph
 import app.lyrify.books.bookSpeeds
 import app.lyrify.books.playsAsBook
-import app.lyrify.data.StartedOver
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
@@ -49,6 +48,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 // Speed and pitch with a speed of a song's own, Repeat a part (A-B), bookmarks and Remember my place (milestone P2): the
 // rules as pure functions over [SongState] (kept in `song-state.json`, SongStateStore.kt), [PlayerExtras] (what the
@@ -384,6 +385,9 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
      */
     var parked: Long? = null
 
+    /** One write at a time, each of the state as it is then: an older one never lands after a newer one. */
+    private val writing = Mutex()
+
     init {
         scope.launch {
             val read = try {
@@ -398,7 +402,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             read?.let { _state.value = it }
             readable = read != null
             // Listening before the changes that waited for the read come in.
-            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { _state.drop(1).collect { storage.save(it) } }
+            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { _state.drop(1).collect { writing.withLock { storage.save(_state.value) } } }
             _ready.value = true
         }
     }
@@ -414,6 +418,12 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             }
         }
     }
+
+    /**
+     * The state written now, not after the change as usual: a restore waits for it, and only once it is in the file does
+     * the store's started-over note go (backup/). False when it was not written.
+     */
+    suspend fun writeNow(): Boolean = writing.withLock { storage.save(_state.value) }
 
     /** [change] applied now, for a result the caller shows; null and nothing changed before the state is read, or when [change] says null. */
     fun <T> edit(change: (SongState) -> Pair<SongState, T>?): T? {
@@ -437,7 +447,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
             val store = songStateStore(app.dataStoreFile("song-state.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
-            PlayerExtras(SongStateFiles(store, Dispatchers.IO, StartedOver(app.filesDir, SongStateSerializer.NOTE), log), scope, log).also { created ->
+            PlayerExtras(SongStateFiles(store, Dispatchers.IO, log), scope, log).also { created ->
                 // Each library read: a moved song's state follows it, and songs gone leave (never on an empty read).
                 scope.launch {
                     created.ready.first { it }

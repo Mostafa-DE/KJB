@@ -282,8 +282,9 @@ interface PlaylistStore : FavouritesPort {
     suspend fun update(change: (PlaylistsState) -> PlaylistsState): Boolean
 
     /**
-     * A backup (backup/): the state as stored; null while the file cannot be read, or after the store started over from
-     * an unreadable one (a copy of it kept) until it writes its own state, so a backup leaves it out rather than save none.
+     * A backup (backup/): the state as stored; null while the file cannot be read. After a start over it is the empty
+     * state: the backup leaves it out while the store's started-over note is there (AppBackupStores.playlists), which its
+     * writes keep.
      */
     suspend fun stored(): PlaylistsState?
 }
@@ -360,14 +361,12 @@ internal fun playlistsStore(file: File, backupDir: File, scope: CoroutineScope, 
 /**
  * [PlaylistStore] and [FavouritesPort] on a DataStore: app-private `files/datastore/playlists.json`, never backed up by
  * the phone (allowBackup is off; KJB's own backup holds it from 3.0). A failed write is retried a few times, then
- * reported. Built once per process by [LibraryGraph]. [startedOver]: the note [PlaylistsSerializer] leaves when it starts
- * over, for [stored]; the next write takes it away.
+ * reported. Built once per process by [LibraryGraph].
  */
 class PlaylistsRepository internal constructor(
     private val store: DataStore<PlaylistsState>,
     private val clock: () -> Long,
     private val newId: () -> String,
-    private val startedOver: StartedOver? = null,
     private val log: (String) -> Unit,
 ) : PlaylistStore {
     override val state: Flow<PlaylistsState> = store.data.catch { e ->
@@ -411,14 +410,14 @@ class PlaylistsRepository internal constructor(
     override suspend fun update(change: (PlaylistsState) -> PlaylistsState): Boolean = write(change)
 
     override suspend fun stored(): PlaylistsState? = try {
-        store.data.first().takeUnless { startedOver?.pending == true }
+        store.data.first()
     } catch (e: IOException) {
         log("playlists unreadable: ${e.javaClass.simpleName}")
         null
     }
 
     private suspend fun write(change: (PlaylistsState) -> PlaylistsState): Boolean =
-        writeWithRetries(onFailure = { log("playlists not written: ${it.javaClass.simpleName}") }, startedOver) { store.updateData(change) }
+        writeWithRetries(onFailure = { log("playlists not written: ${it.javaClass.simpleName}") }) { store.updateData(change) }
 }
 
 /** The Songs tab's "This month" run of its Recently added order: the last 30 days, today one of them. */

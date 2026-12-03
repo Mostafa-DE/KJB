@@ -2,10 +2,12 @@ package app.lyrify.books
 
 import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -33,15 +35,81 @@ class BookStoreTest {
     private class MemoryBooks(var stored: BookState = BookState(), val fails: Boolean = false) : BookStorage {
         val saved = mutableListOf<BookState>()
 
+        /** False: every write fails, as on a full disk. */
+        var writes = true
+
+        /** A write under way waits for it, as one in its retry wait does. */
+        var hold: CompletableDeferred<Unit>? = null
+
         override suspend fun load(): BookState = if (fails) error("damaged") else stored
 
-        override suspend fun save(state: BookState) {
+        override suspend fun save(state: BookState): Boolean {
+            hold?.await()
+            if (!writes) return false
             saved += state
             stored = state
+            return true
         }
     }
 
     private fun TestScope.store(storage: BookStorage): BookStore = BookStore(storage, TestScope(StandardTestDispatcher(testScheduler)))
+
+    @Test
+    fun `a restore's change is written at once, and says when every write fails, so the books' note stays`() = runTest {
+        val storage = MemoryBooks().apply { writes = false }
+        val store = store(storage)
+        runCurrent()
+        store.change { it.markFolder("Music/Rips", emptyList(), on = true) }
+
+        assertFalse(store.writeNow())
+        assertEquals(BookState(), storage.stored)
+        storage.writes = true
+        assertTrue(store.writeNow())
+        assertEquals(store.state.value, storage.stored)
+    }
+
+    @Test
+    fun `a restore's write waits for a write already under way, so the older state never lands after it`() = runTest {
+        val storage = MemoryBooks()
+        val store = store(storage)
+        runCurrent()
+        val held = CompletableDeferred<Unit>()
+        storage.hold = held
+        store.change { it.markFolder("Music/Rips", emptyList(), on = true) }
+        runCurrent()
+        val before = store.state.value
+        storage.hold = null
+        store.change { it.markFolder("Music/Tapes", emptyList(), on = true) }
+        val written = async { store.writeNow() }
+        runCurrent()
+        held.complete(Unit)
+        runCurrent()
+
+        assertTrue(written.await())
+        assertEquals(listOf(before, store.state.value), storage.saved.take(2))
+    }
+
+    @Test
+    fun `books changed while their write waits for the lock are written as they are by then`() = runTest {
+        val storage = MemoryBooks()
+        val store = store(storage)
+        runCurrent()
+        val start = store.state.value
+        val held = CompletableDeferred<Unit>()
+        storage.hold = held
+        val written = async { store.writeNow() }
+        runCurrent()
+        store.change { it.markFolder("Music/Rips", emptyList(), on = true) }
+        runCurrent()
+        store.change { it.markFolder("Music/Tapes", emptyList(), on = true) }
+        storage.hold = null
+        held.complete(Unit)
+        runCurrent()
+
+        assertTrue(written.await())
+        // The first change's write takes the state as it is by then; the second change's writes it again.
+        assertEquals(listOf(start, store.state.value, store.state.value), storage.saved)
+    }
 
     @Test
     fun `a change asked for before the read waits for it, and is stored`() = runTest {

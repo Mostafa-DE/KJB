@@ -1,5 +1,6 @@
 package app.lyrify.dupes
 
+import app.lyrify.data.StartedOver
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -163,6 +164,14 @@ class DuplicatesStore(private val file: File, private val clock: () -> Long = Sy
             readable = true
             return memory
         }
+        // The note first: without it a backup would take the tab's fresh start for the user's choices.
+        try {
+            StartedOver(file.absoluteFile.parentFile ?: throw IOException("no folder"), NOTE).mark()
+        } catch (e: IOException) {
+            log("duplicates: stored file unreadable, no note made (${e.javaClass.simpleName}), kept as it is")
+            held = true
+            return DuplicatesMemory()
+        }
         held = !keep(bytes)
         return DuplicatesMemory()
     }
@@ -210,9 +219,11 @@ class DuplicatesStore(private val file: File, private val clock: () -> Long = Sy
         }
     }
 
-    private companion object {
-        const val TMP: String = ".tmp"
-        const val CORRUPT_PREFIX: String = "duplicates-corrupt-"
-        const val CORRUPT_SUFFIX: String = ".json"
+    companion object {
+        /** Its [StartedOver] note, beside the file: a backup leaves the choices out while it is there. */
+        const val NOTE: String = "duplicates"
+        private const val TMP: String = ".tmp"
+        private const val CORRUPT_PREFIX: String = "duplicates-corrupt-"
+        private const val CORRUPT_SUFFIX: String = ".json"
     }
 }

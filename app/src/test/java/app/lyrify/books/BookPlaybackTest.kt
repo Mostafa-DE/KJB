@@ -174,7 +174,7 @@ class BookPlaybackTest {
     private fun TestScope.driving(): Run {
         val store = BookStore(object : BookStorage {
             override suspend fun load(): BookState = BookState()
-            override suspend fun save(state: BookState) = Unit
+            override suspend fun save(state: BookState): Boolean = true
         }, TestScope(StandardTestDispatcher(testScheduler)))
         val port = FakeExtrasPort().apply { positionMs = 0 }
         lateinit var run: Run

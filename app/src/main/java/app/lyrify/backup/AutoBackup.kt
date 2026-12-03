@@ -35,13 +35,17 @@ import app.lyrify.data.SharedWrites
 import app.lyrify.data.StartedOver
 import app.lyrify.downloads.Downloads
 import app.lyrify.downloads.DownloadsMemory
+import app.lyrify.downloads.DownloadsStore
+import app.lyrify.dupes.DuplicatesStore
 import app.lyrify.dupes.duplicates
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleSerializer
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
+import app.lyrify.library.PlaylistsSerializer
 import app.lyrify.library.PlaylistsState
+import app.lyrify.library.search.RecentSearchesStore
 import app.lyrify.library.search.SearchGraph
 import app.lyrify.overnight.AiLyrics
 import app.lyrify.player.PlayerExtras
@@ -57,10 +61,13 @@ import app.lyrify.settings.SettingsRepository
 import app.lyrify.settings.SettingsSerializer
 import app.lyrify.stats.Interaction
 import app.lyrify.stats.LoggedPlay
+import app.lyrify.stats.PlaysSchema
 import app.lyrify.stats.StatsGraph
 import app.lyrify.tags.AlbumRecord
 import app.lyrify.tags.CoversTagsMemory
+import app.lyrify.tags.CoversTagsStore
 import app.lyrify.tags.FileMark
+import app.lyrify.tags.KeptApart
 import app.lyrify.tags.NamePair
 import app.lyrify.tags.TagsGraph
 import app.lyrify.tags.fileMark as markOf
@@ -139,14 +146,20 @@ object AutoBackups {
         .map { it.file }
 
     /**
-     * Whether an automatic backup of [snapshot], its zip [bytes], may be saved, and the oldest past [KEEP] deleted for
-     * it: only one that holds the library ([libraryRead]) and every store, and reads back as a restore reads it, within
-     * its [limits]. One made while the library or a store could not be read (audio access taken back, a file that fails)
-     * names no song or leaves a store out, and one past the limits (a play log of many years) restores nothing, so either
-     * would restore less than the backups it pushes out: it is not saved, and they stay.
+     * Whether older backups may be deleted for this one, [snapshot]: only when it read every store. A store left out (its
+     * file failed this run, or it started over and its StartedOver note waits for a restore or Start fresh) may have lost
+     * what the older backups still hold, so they all stay until every store is read again.
      */
-    fun keeps(snapshot: BackupSnapshot, libraryRead: Boolean, bytes: ByteArray, limits: ZipLimits = ZipLimits()): Boolean =
-        libraryRead && snapshot.stores.all { it != null } && BackupBundle.read(bytes.inputStream(), limits) is BackupRead.Read
+    fun rotates(snapshot: BackupSnapshot): Boolean = snapshot.stores.all { it != null }
+
+    /**
+     * Whether an automatic backup, its zip [bytes], may be saved: only one that holds the library ([libraryRead]) and
+     * reads back as a restore reads it, within its [limits]. One made while the library could not be read (audio access
+     * taken back) names no song, and one past the limits (a play log of many years) restores nothing: it is not saved. A
+     * store not read is left out of it, never saved empty, and no older backup goes for it ([rotates]).
+     */
+    fun keeps(libraryRead: Boolean, bytes: ByteArray, limits: ZipLimits = ZipLimits()): Boolean =
+        libraryRead && BackupBundle.read(bytes.inputStream(), limits) is BackupRead.Read
 
     private data class Dated(val file: FolderFile, val date: LocalDate, val copy: Int)
 
@@ -167,8 +180,8 @@ class AppBackupStores(context: Context) : BackupStores {
     private val app = context.applicationContext
     private val ledger = LedgerRepository(app)
 
-    /** None while `playlists.json` cannot be read: a backup leaves them out rather than save none. */
-    override suspend fun playlists(): PlaylistsState? = LibraryGraph.playlists(app).stored()
+    /** None while `playlists.json` cannot be read, or the playlists started over: a backup leaves them out rather than save none. */
+    override suspend fun playlists(): PlaylistsState? = LibraryGraph.playlists(app).stored()?.takeUnless { startedOver(PlaylistsSerializer.NOTE) }
 
     override suspend fun updatePlaylists(change: (PlaylistsState) -> PlaylistsState): Boolean = LibraryGraph.playlists(app).update(change)
 
@@ -183,16 +196,20 @@ class AppBackupStores(context: Context) : BackupStores {
         if (core.stored && !startedOver(QueuesSerializer.NOTE)) core.edit { it to it } ?: core.book.value else null
     }
 
-    /** False while `queues.json` could not be read: the change would live in memory only, and be lost. */
+    /**
+     * False while `queues.json` could not be read (the change would live in memory only, and be lost), or when it was not
+     * written: the restore waits for the file, so the queues' note goes only once they are in it.
+     */
     override suspend fun updateQueues(change: (QueueBook) -> QueueBook): Boolean = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
         core.ready.first { it }
-        core.stored && core.edit { change(it) to Unit } != null
+        core.stored && core.edit { change(it) to Unit } != null && core.writeNow()
     }
 
-    override suspend fun plays(): List<LoggedPlay>? = StatsGraph.log(app).all()
+    /** None while `plays.db` started over (its [StartedOver] note), as [ledger]; the interactions are kept with them. */
+    override suspend fun plays(): List<LoggedPlay>? = StatsGraph.log(app).all()?.takeUnless { startedOver(PlaysSchema.NAME) }
 
-    override suspend fun interactions(): List<Interaction>? = StatsGraph.log(app).interactions()
+    override suspend fun interactions(): List<Interaction>? = StatsGraph.log(app).interactions()?.takeUnless { startedOver(PlaysSchema.NAME) }
 
     override suspend fun addPlays(plays: List<LoggedPlay>, interactions: List<Interaction>): Boolean = StatsGraph.log(app).putAll(plays, interactions)
 
@@ -206,7 +223,8 @@ class AppBackupStores(context: Context) : BackupStores {
     /**
      * [change] worked out off the main thread (a restore's merge of up to a thousand bookmarks copies the song state's
      * maps over and over), then put in on it unless the state changed meanwhile, when it is worked out again; after
-     * [MERGE_TRIES] such changes, on the main thread. False while `song-state.json` could not be read: nothing is stored.
+     * [MERGE_TRIES] such changes, on the main thread. False while `song-state.json` could not be read (nothing is stored),
+     * or when it was not written: the restore waits for the file, as [updateQueues].
      */
     override suspend fun updateSongState(change: (SongState) -> SongState): Boolean {
         val extras = withContext(Dispatchers.Main) { PlayerExtras.of(app).also { extras -> extras.ready.first { it } } }
@@ -214,12 +232,15 @@ class AppBackupStores(context: Context) : BackupStores {
         for (attempt in 1..MERGE_TRIES) {
             val before = extras.state.value
             val after = withContext(Dispatchers.Default) { change(before) }
-            if (withContext(Dispatchers.Main) { extras.edit { now -> (after to Unit).takeIf { now === before } } } != null) return true
+            if (withContext(Dispatchers.Main) { extras.edit { now -> (after to Unit).takeIf { now === before } } } != null) return extras.writeNow()
         }
-        return withContext(Dispatchers.Main) { extras.edit { change(it) to Unit } != null }
+        return withContext(Dispatchers.Main) { extras.edit { change(it) to Unit } != null } && extras.writeNow()
     }
 
-    override suspend fun equalizer(): EqProfiles = withContext(Dispatchers.IO) { EqProfilesStore.of(app).load() }
+    /** None while `eq-profiles.json` cannot be read or started over, as [ledger]: never every output Flat in its place. */
+    override suspend fun equalizer(): EqProfiles? = withContext(Dispatchers.IO) {
+        EqProfilesStore.of(app).let { store -> store.load().takeIf { store.readable && !startedOver(EqProfilesStore.NOTE) } }
+    }
 
     override suspend fun replaceEqualizer(profiles: EqProfiles): Boolean = withContext(Dispatchers.IO) { EqProfilesStore.of(app).save(profiles) }
 
@@ -276,21 +297,21 @@ class AppBackupStores(context: Context) : BackupStores {
 
     /** Null while the stored choices cannot be read (a file there the tab started over from); so for the others below. */
     override suspend fun duplicates(): DuplicateChoices? = duplicates(app).let { dupes ->
-        dupes.state.first { it.loaded }.memory.takeIf { dupes.readable }?.let { DuplicateChoices(it.notDuplicates, it.reviewed) }
+        dupes.state.first { it.loaded }.memory.takeIf { dupes.readable && !startedOver(DuplicatesStore.NOTE) }?.let { DuplicateChoices(it.notDuplicates, it.reviewed) }
     }
 
     override suspend fun addDuplicates(choices: DuplicateChoices): Boolean = duplicates(app).restoreChoices(choices.notDuplicates, choices.reviewed)
 
-    override suspend fun coversTags(): CoversTagsMemory? = TagsGraph.coversTags(app).let { tags -> tags.state.first { it.loaded }.memory.takeIf { tags.readable } }
+    override suspend fun coversTags(): CoversTagsMemory? = TagsGraph.coversTags(app).let { tags -> tags.state.first { it.loaded }.memory.takeIf { tags.readable && !startedOver(CoversTagsStore.NOTE) } }
 
     override suspend fun addSettledAlbums(albums: List<AlbumRecord>, checkedOnce: Boolean, noted: Boolean): Boolean =
         TagsGraph.coversTags(app).restoreSettled(albums, checkedOnce, noted)
 
-    override suspend fun keptApart(): Set<NamePair>? = TagsGraph.keptApart(app).let { apart -> apart.load().takeIf { apart.readable } }
+    override suspend fun keptApart(): Set<NamePair>? = TagsGraph.keptApart(app).let { apart -> apart.load().takeIf { apart.readable && !startedOver(KeptApart.NOTE) } }
 
     override suspend fun addKeptApart(pairs: Set<NamePair>): Boolean = TagsGraph.keptApart(app).addAll(pairs)
 
-    override suspend fun searches(): List<String>? = SearchGraph.recent(app).let { recent -> recent.state.first { it != null }.takeIf { recent.readable } }
+    override suspend fun searches(): List<String>? = SearchGraph.recent(app).let { recent -> recent.state.first { it != null }.takeIf { recent.readable && !startedOver(RecentSearchesStore.NOTE) } }
 
     override suspend fun addSearches(searches: List<String>): Boolean = SearchGraph.recent(app).addAll(searches)
 
@@ -303,25 +324,48 @@ class AppBackupStores(context: Context) : BackupStores {
         store.state.value.takeIf { store.readable && !startedOver(BookStateSerializer.NOTE) }
     }
 
-    /** False when `books.json` could not be read: nothing is written over it. */
+    /** False when `books.json` could not be read (nothing is written over it), or when it was not written, as [updateQueues]. */
     override suspend fun updateBooks(change: (BookState) -> BookState): Boolean = withContext(Dispatchers.Main) {
         val store = BooksGraph.store(app)
         store.ready.first { it }
         if (store.readable) store.change(change)
-        store.readable
+        store.readable && store.writeNow()
     }
 
-    override suspend fun bookPlays(): List<LoggedPlay>? = StatsGraph.bookLog(app).all()
+    /** None while `book-plays.db` started over, as [plays]. */
+    override suspend fun bookPlays(): List<LoggedPlay>? = StatsGraph.bookLog(app).all()?.takeUnless { startedOver(StatsGraph.BOOK_PLAYS) }
 
     override suspend fun addBookPlays(plays: List<LoggedPlay>): Boolean = StatsGraph.bookLog(app).putAll(plays)
 
     /** Read once for the screens if they have not yet; null while `downloads.json` cannot be read (the screens start over). */
     override suspend fun downloads(): DownloadsMemory? {
         Downloads.load(app)
-        return Downloads.state.first { it.loaded }.takeIf { Downloads.readable }?.let { DownloadsMemory(it.settings, it.items, it.answers) }
+        return Downloads.state.first { it.loaded }.takeIf { Downloads.readable && !startedOver(DownloadsStore.NOTE) }?.let { DownloadsMemory(it.settings, it.items, it.answers) }
     }
 
     override suspend fun updateDownloads(change: (DownloadsMemory) -> DownloadsMemory): Boolean = Downloads.change(app, change)
+
+    /** The store [section] was restored into holds the user's data again: its [StartedOver] note goes. */
+    override fun restored(section: Section) {
+        val note = when (section) {
+            Section.PLAYLISTS -> PlaylistsSerializer.NOTE
+            Section.QUEUES -> QueuesSerializer.NOTE
+            Section.PLAYS -> PlaysSchema.NAME
+            Section.BOOKMARKS -> SongStateSerializer.NOTE
+            Section.EQUALIZER -> EqProfilesStore.NOTE
+            Section.LYRICS -> LedgerSerializer.NOTE
+            Section.SETTINGS -> SettingsSerializer.NOTE
+            Section.TONES -> TonesSerializer.NOTE
+            Section.BOOKS -> BookStateSerializer.NOTE
+            Section.BOOK_PLAYS -> StatsGraph.BOOK_PLAYS
+            Section.DUPLICATES -> DuplicatesStore.NOTE
+            Section.COVERS -> CoversTagsStore.NOTE
+            Section.NAMES -> KeptApart.NOTE
+            Section.SEARCHES -> RecentSearchesStore.NOTE
+            Section.DOWNLOADS -> DownloadsStore.NOTE
+        }
+        StartedOver(app.filesDir, note).clear()
+    }
 
     /** Whether the store whose [StartedOver] note is [note] started over from a file it could not read, and wrote none since. */
     private fun startedOver(note: String): Boolean = StartedOver(app.filesDir, note).pending
@@ -333,12 +377,14 @@ class AppBackupStores(context: Context) : BackupStores {
 
 /** Making a backup of the app and reading one back. The log gets counts and section names only. */
 object Backups {
+    /** A backup's zip [bytes], and whether it read every store, so older ones may go for it ([AutoBackups.rotates]). */
+    class Made(val bytes: ByteArray, val complete: Boolean)
+
     /**
-     * A backup of every store now, as the zip's bytes. For the automatic backup ([whole]), null unless it holds the
-     * library and every store and reads back ([AutoBackups.keeps]): one that holds less is not saved, and no older one
-     * goes for it.
+     * A backup of every store that can be read now, the others left out. For the automatic backup ([whole]), null unless
+     * it holds the library and reads back ([AutoBackups.keeps]): one that holds less is not saved.
      */
-    suspend fun make(context: Context, whole: Boolean = false): ByteArray? = withContext(Dispatchers.IO) {
+    suspend fun make(context: Context, whole: Boolean = false): Made? = withContext(Dispatchers.IO) {
         val app = context.applicationContext
         // Huddle always: sealed with the backup passphrase, plain without one (huddle/HuddleStore.kt, HuddleBackup); none
         // while its file cannot be read or it started over from one (StartedOver), as the other stores; the flag is checked
@@ -349,7 +395,7 @@ object Backups {
         val bytes = ByteArrayOutputStream().also { BackupBundle.write(snapshot, songs.orEmpty(), BuildConfig.VERSION_NAME, System.currentTimeMillis(), it) }.toByteArray()
         val read = snapshot.stores.count { it != null }
         Log.i(LOG_TAG, "backup: ${bytes.size} bytes, $read of ${snapshot.stores.size} stores read, ${songs?.size?.let { "$it songs listed" } ?: "library not read"}")
-        bytes.takeUnless { whole && !AutoBackups.keeps(snapshot, libraryRead = songs != null, bytes) }
+        Made(bytes, AutoBackups.rotates(snapshot)).takeUnless { whole && !AutoBackups.keeps(libraryRead = songs != null, bytes) }
     }
 
     /** The backup in [document], picked in the open dialog; unreadable when it cannot be opened at all. */
@@ -516,8 +562,9 @@ class BackupDocuments(private val resolver: ContentResolver, private val writes:
 
 /**
  * Automatic backup's run, looked at every [LOOK_EVERY_HOURS] hours while the battery and storage are not low: once a
- * week while the phone is plugged in ([AutoBackups.step]), a new backup in the folder when it holds the library and every
- * store ([AutoBackups.keeps]), then the oldest of this phone's own past [AutoBackups.KEEP] deleted ([BackupSettings.made]). "Plugged in" is the cable itself
+ * week while the phone is plugged in ([AutoBackups.step]), a new backup in the folder when it holds the library
+ * ([AutoBackups.keeps]), with every store it could read, then, only when it read them all ([AutoBackups.rotates]), the
+ * oldest of this phone's own past [AutoBackups.KEEP] deleted ([BackupSettings.made]). "Plugged in" is the cable itself
  * (`EXTRA_PLUGGED`), not WorkManager's charging, which Samsung's charge pause makes come and go (overnight/AiWorker.kt). A folder it cannot reach writes nothing; Settings turns the switch off.
  */
 class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -530,20 +577,21 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val step = AutoBackups.step(settings, pluggedIn(app), today, tree?.let(documents::list))
         Log.i(LOG_TAG, "auto backup: ${step.name.lowercase()}")
         if (step != AutoStep.BACK_UP || tree == null) return Result.success()
-        val bytes = Backups.make(app, whole = true)
-        if (bytes == null) {
-            Log.w(LOG_TAG, "auto backup: not saved, the library or a store could not be read, or it would not read back; the older ones stay")
+        val backup = Backups.make(app, whole = true)
+        if (backup == null) {
+            Log.w(LOG_TAG, "auto backup: not saved, the library could not be read, or it would not read back; the older ones stay")
             return Result.success()
         }
-        val made = documents.create(tree, BackupBundle.fileName(today), bytes) ?: return Result.success()
+        val made = documents.create(tree, BackupBundle.fileName(today), backup.bytes) ?: return Result.success()
         val own = settings.made + made
         val listed = documents.list(tree)
-        val old = AutoBackups.toDelete(listed.orEmpty(), today, own.toSet())
+        // A store left out (not read, or started over until a restore or Start fresh): every older backup stays.
+        val old = if (backup.complete) AutoBackups.toDelete(listed.orEmpty(), today, own.toSet()) else emptyList()
         val gone = old.filter { documents.delete(tree, it) }.mapTo(HashSet()) { it.id }
         // This phone's backups still there, for the next run's rotation; all of them when the folder could not be listed.
         val kept = listed?.map { it.id }?.filter { it in own && it !in gone } ?: own
         if (!Lyrify.settings(app).update { it.copy(backup = it.backup.copy(made = kept)) }) Log.w(LOG_TAG, "auto backup: its own backups not noted")
-        Log.i(LOG_TAG, "auto backup: saved, ${gone.size} of ${old.size} old ones deleted")
+        Log.i(LOG_TAG, if (backup.complete) "auto backup: saved, ${gone.size} of ${old.size} old ones deleted" else "auto backup: saved without a store, the older ones stay")
         return Result.success()
     }
 

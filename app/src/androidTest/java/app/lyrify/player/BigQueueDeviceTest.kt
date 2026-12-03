@@ -129,8 +129,9 @@ class BigQueueDeviceTest {
 
         override suspend fun load(): Pair<QueueBook, Repeat> = book to Repeat.OFF
 
-        override suspend fun saveBook(book: QueueBook) {
+        override suspend fun saveBook(book: QueueBook): Boolean {
             this.book = book
+            return true
         }
 
         override suspend fun savePlace(place: PlaybackPlace) = Unit

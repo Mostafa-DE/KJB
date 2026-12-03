@@ -1,5 +1,6 @@
 package app.lyrify.library.search
 
+import app.lyrify.data.StartedOver
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -90,7 +91,15 @@ class RecentSearchesStore(private val file: File, private val log: (String) -> U
             log("recent searches: not readable (${e.javaClass.simpleName}), starting over")
             return emptyList()
         }
-        val searches = RecentSearchesJson.decode(text) ?: return emptyList<String>().also { log("recent searches: stored file unreadable (${text.length} chars), starting over") }
+        val searches = RecentSearchesJson.decode(text) ?: return emptyList<String>().also {
+            // No copy is kept: the note tells a backup the searches are lost, so the backups that hold them stay.
+            try {
+                StartedOver(file.absoluteFile.parentFile ?: throw IOException("no folder"), NOTE).mark()
+                log("recent searches: stored file unreadable (${text.length} chars), starting over")
+            } catch (e: IOException) {
+                log("recent searches: stored file unreadable (${text.length} chars), starting over, no note made (${e.javaClass.simpleName})")
+            }
+        }
         readable = true
         return searches
     }
@@ -111,8 +120,10 @@ class RecentSearchesStore(private val file: File, private val log: (String) -> U
         }
     }
 
-    private companion object {
-        const val TMP: String = ".tmp"
+    companion object {
+        /** Its [StartedOver] note, beside the file: a backup leaves the searches out while it is there. */
+        const val NOTE: String = "search-history"
+        private const val TMP: String = ".tmp"
     }
 }
 

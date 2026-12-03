@@ -597,6 +597,8 @@ class BackupRestoreTest {
 
         assertEquals(Section.entries - Section.QUEUES - Section.PLAYS, result.restored)
         assertEquals(listOf(Section.QUEUES, Section.PLAYS), result.failed)
+        // Each section written, and only those, takes its store's started-over note away (AppBackupStores.restored).
+        assertEquals(result.restored, stores.restored)
         assertEquals(QueueBook(), stores.queues)
         assertEquals(emptyList<LoggedPlay>(), stores.log.plays)
         assertEquals(2, stores.playlists.playlists.size)
@@ -612,6 +614,22 @@ class BackupRestoreTest {
 
         assertEquals(Section.entries - Section.PLAYS - Section.EQUALIZER, result.restored)
         assertEquals(emptyList<LoggedPlay>(), stores.log.plays)
+    }
+
+    @Test
+    fun `a backup saved without a section restores what it has and leaves that store, and its note, on the phone as they are`() {
+        // An automatic backup made while the playlists and the equalizer were left out (not read, or started over).
+        val zip = BackupFixtures.zip(BackupFixtures.snapshot.copy(playlists = null, equalizer = null))
+        val contents = (BackupBundle.read(zip.inputStream()) as BackupRead.Read).contents
+        val stores = MemoryStores(playlists = BackupFixtures.playlists, equalizer = BackupFixtures.equalizer)
+
+        val result = runBlocking { plan(contents = contents).apply(all, stores, newId) }
+
+        assertEquals(contents.sections, result.restored)
+        assertEquals(emptyList<Section>(), result.failed)
+        assertEquals(BackupFixtures.playlists, stores.playlists)
+        assertEquals(BackupFixtures.equalizer, stores.equalizer)
+        assertEquals(contents.sections, stores.restored)
     }
 
     @Test

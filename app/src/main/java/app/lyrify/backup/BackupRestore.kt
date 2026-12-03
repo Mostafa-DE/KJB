@@ -142,6 +142,9 @@ interface BackupStores {
     suspend fun downloads(): DownloadsMemory?
 
     suspend fun updateDownloads(change: (DownloadsMemory) -> DownloadsMemory): Boolean
+
+    /** [section] was written by a restore, so its store holds what the backup had (its started-over note goes). */
+    fun restored(section: Section)
 }
 
 /** What every store holds now, for a backup; a store that cannot be read is left out. */
@@ -259,6 +262,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
             } else {
                 restored += section
                 counts[section] = count
+                stores.restored(section)
             }
         }
         val notFound = missing(chosen).size

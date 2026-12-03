@@ -181,21 +181,20 @@ object SongStateJson {
 interface SongStateStorage {
     suspend fun load(): SongState
 
-    suspend fun save(state: SongState)
+    /** False when it was not written. */
+    suspend fun save(state: SongState): Boolean
 }
 
 /** [SongStateStorage] on its DataStore, written on change. A file that cannot be read throws: [PlayerExtras] then writes nothing over it. */
 class SongStateFiles internal constructor(
     private val store: DataStore<SongState>,
     private val io: CoroutineDispatcher,
-    private val startedOver: StartedOver? = null,
     private val log: (String) -> Unit,
 ) : SongStateStorage {
     override suspend fun load(): SongState = withContext(io) { store.data.first() }
 
-    override suspend fun save(state: SongState) {
-        writeWithRetries(onFailure = { log("song state not written: ${it.javaClass.simpleName}") }, startedOver) { store.updateData { state } }
-    }
+    override suspend fun save(state: SongState): Boolean =
+        writeWithRetries(onFailure = { log("song state not written: ${it.javaClass.simpleName}") }) { store.updateData { state } }
 }
 
 internal class SongStateSerializer(private val backupDir: File, private val clock: () -> Long, private val log: (String) -> Unit) : Serializer<SongState> {

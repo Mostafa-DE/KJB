@@ -169,7 +169,7 @@ class BookChaptersTest {
         val scope = TestScope(StandardTestDispatcher(testScheduler))
         val store = BookStore(object : BookStorage {
             override suspend fun load(): BookState = BookState()
-            override suspend fun save(state: BookState) = Unit
+            override suspend fun save(state: BookState): Boolean = true
         }, scope)
         val chapters = BookChapters(store, reader, scope)
         chapters.ensure(single)
@@ -196,7 +196,7 @@ class BookChaptersTest {
         val scope = TestScope(StandardTestDispatcher(testScheduler))
         val store = BookStore(object : BookStorage {
             override suspend fun load(): BookState = BookState()
-            override suspend fun save(state: BookState) = Unit
+            override suspend fun save(state: BookState): Boolean = true
         }, scope)
         val chapters = BookChapters(store, { _, _ -> reads++; null }, scope)
         chapters.ensure(single)

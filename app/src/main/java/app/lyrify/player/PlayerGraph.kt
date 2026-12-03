@@ -7,7 +7,6 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.dataStoreFile
 import app.lyrify.LOG_TAG
 import app.lyrify.books.BooksGraph
-import app.lyrify.data.StartedOver
 import app.lyrify.data.writeWithRetries
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
@@ -29,6 +28,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -42,7 +43,8 @@ interface QueueStorage {
     /** The queues as stored, with the place of the one playing applied, and Repeat. */
     suspend fun load(): Pair<QueueBook, Repeat>
 
-    suspend fun saveBook(book: QueueBook)
+    /** False when it was not written. */
+    suspend fun saveBook(book: QueueBook): Boolean
 
     suspend fun savePlace(place: PlaybackPlace)
 }
@@ -52,7 +54,6 @@ class QueueFiles internal constructor(
     private val store: DataStore<QueueBook>,
     private val places: PlaceFile,
     private val io: CoroutineDispatcher,
-    private val startedOver: StartedOver? = null,
     private val log: (String) -> Unit,
 ) : QueueStorage {
     /** Throws when `queues.json` cannot be read (an IOException too): [PlayerCore] then writes nothing over it. */
@@ -62,9 +63,8 @@ class QueueFiles internal constructor(
         withPlace(book, place) to (place?.repeat ?: Repeat.OFF)
     }
 
-    override suspend fun saveBook(book: QueueBook) {
-        writeWithRetries(onFailure = { log("queues not written: ${it.javaClass.simpleName}") }, startedOver) { store.updateData { book } }
-    }
+    override suspend fun saveBook(book: QueueBook): Boolean =
+        writeWithRetries(onFailure = { log("queues not written: ${it.javaClass.simpleName}") }) { store.updateData { book } }
 
     override suspend fun savePlace(place: PlaybackPlace) {
         withContext(io) { places.save(place) }
@@ -112,6 +112,9 @@ class PlayerCore(
     /** Counts [flush]es: [keep] writes a change still waiting when it moves. */
     private val flushes = MutableStateFlow(0L)
 
+    /** One write of the queues at a time, each of them as they are then: older ones never land after newer ones. */
+    private val writing = Mutex()
+
     init {
         scope.launch {
             val read = try {
@@ -142,13 +145,20 @@ class PlayerCore(
     private suspend fun keep() {
         var written = _book.value
         while (true) {
-            val book = _book.first { it !== written }
+            _book.first { it !== written }
             val asked = flushes.value
-            storage.saveBook(book)
+            // The book as it is once the lock is held (a restore's write may have held it), and the calm counts from it.
+            val book = writing.withLock { _book.value.also { storage.saveBook(it) } }
             written = book
             withTimeoutOrNull(PLACES_EVERY_MS) { combine(_book, flushes) { now, flushed -> flushed != asked || !placesOnly(book, now) }.first { it } }
         }
     }
+
+    /**
+     * The queues written now, not after the change as [keep] does: a restore waits for it, and only once they are in the
+     * file does their started-over note go (backup/). False when they were not written.
+     */
+    suspend fun writeNow(): Boolean = writing.withLock { storage.saveBook(_book.value) }
 
     /** A change still waiting to be written ([keep]) is written now: the player pausing, the app going to the background, the service ending. */
     fun flush() {
@@ -304,7 +314,7 @@ object PlayerGraph {
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
         val io = Dispatchers.IO.limitedParallelism(1)
         val store = queuesStore(app.dataStoreFile("queues.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
-        PlayerCore(QueueFiles(store, PlaceFile(File(app.filesDir, "playback.json"), log), io, StartedOver(app.filesDir, QueuesSerializer.NOTE), log), scope, System::currentTimeMillis, log = log).also { created ->
+        PlayerCore(QueueFiles(store, PlaceFile(File(app.filesDir, "playback.json"), log), io, log), scope, System::currentTimeMillis, log = log).also { created ->
             // Each library read: moved songs take their new path, and songs gone leave the saved queues.
             scope.launch {
                 created.ready.first { it }

@@ -616,7 +616,7 @@ internal fun huddleStore(file: File, backupDir: File, scope: CoroutineScope, clo
     )
 
 /** [HuddleStorage] on a DataStore; a failed write is retried a few times, then reported. */
-class HuddleFiles internal constructor(private val store: DataStore<HuddleState>, private val startedOver: StartedOver? = null, private val log: (String) -> Unit) : HuddleStorage {
+class HuddleFiles internal constructor(private val store: DataStore<HuddleState>, private val log: (String) -> Unit) : HuddleStorage {
     /** False while `huddle.json` cannot be read (an empty Huddle stands in), so a backup leaves Huddle out, as [SettingsRepository.readable]. */
     @Volatile
     var readable: Boolean = false
@@ -630,7 +630,7 @@ class HuddleFiles internal constructor(private val store: DataStore<HuddleState>
     }
 
     override suspend fun change(change: (HuddleState) -> HuddleState): Boolean =
-        writeWithRetries(onFailure = { log("huddle not written: ${it.javaClass.simpleName}") }, startedOver) { store.updateData(change) }
+        writeWithRetries(onFailure = { log("huddle not written: ${it.javaClass.simpleName}") }) { store.updateData(change) }
 
     companion object {
         private var shared: HuddleFiles? = null
@@ -643,7 +643,7 @@ class HuddleFiles internal constructor(private val store: DataStore<HuddleState>
         fun of(context: Context): HuddleFiles = shared ?: run {
             val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
             val file = context.applicationContext.dataStoreFile("huddle.json")
-            HuddleFiles(huddleStore(file, context.applicationContext.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log), StartedOver(context.applicationContext.filesDir, HuddleSerializer.NOTE), log)
+            HuddleFiles(huddleStore(file, context.applicationContext.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log), log)
         }.also { shared = it }
     }
 }
