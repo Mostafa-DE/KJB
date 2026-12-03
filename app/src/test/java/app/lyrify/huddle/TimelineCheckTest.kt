@@ -710,6 +710,16 @@ class TimelineCheckTest {
         val shown = truths.mapValues { (_, truth) -> if (truth.epoch == host && truth.outcome != null && truth.outcome != Outcome.HELD && truth.shownAt == null) truth.copy(shownAt = seq + 1) else truth }
         val k = answers()
         if (sent.k != k) broken("18.18", "${host.cap()} sent k ${sent.k}, the oracle's records say $k")
+        // Its next songs: the read songs after the one it sends, up to CAMP_NEXT_MAX, none after an ended or removed one (P6, 18.23 item 7).
+        val sounding = room.at(now)
+        val spot = sounding.sent
+        val song = sounding.song(spot?.start?.entryId)
+        val window = if (spot == null || song == null || sounding.out || song.gone || song.ms in 1..sounding.ms(spot, now)) {
+            emptyList()
+        } else {
+            sounding.songs.dropWhile { it.id != song.id }.drop(1).filterNot { it.gone }.takeWhile { it.read }.take(Messages.CAMP_NEXT_MAX).map { it.id }
+        }
+        if (sent.ids != window) broken("P6", "${host.cap()} sent next songs ${sent.ids.map { title(it) }}, the oracle's room ${window.map { title(it) }}")
         val members = phones.filter { (name, phone) -> name != host && !phone.out }.keys
         return copy(timeline = tl, seq = seq + 1, sentRoom = room.at(now), truths = shown, down = down + members.associate { (host to it) to down[host to it].orEmpty() + sent }).took(host, host, sent)
     }

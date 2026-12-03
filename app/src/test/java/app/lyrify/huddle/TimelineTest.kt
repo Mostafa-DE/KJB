@@ -82,6 +82,11 @@ class TimelineTest {
     }
 
     @Test
+    fun `one send lists every read song to come, so a phone that takes no other walks it across four songs to Ember (18_23 item 7, council r7 Grok P2)`() {
+        assertEquals(Triple("h-5", 2_000L, 79_000L), read(camp().wire(1_000).state, 81_000))
+    }
+
+    @Test
     fun `a natural walk is a start, one more than the start it came from, which it names as where it was walked from`() {
         val walked = camp().rebased(SONG_MS + 500)
         assertEquals(Place(2, 2, 0, SONG_MS - 1_000, from = Start(1, 1)), walked.current)
