@@ -3,6 +3,7 @@ package app.lyrify.downloads
 import android.content.Intent
 import app.lyrify.books.inAudiobooksFolder
 import app.lyrify.data.SharedWrites
+import app.lyrify.data.StartedOver
 import app.lyrify.dl.api.AudioQuality
 import app.lyrify.dl.api.DlEnd
 import app.lyrify.dl.api.DlFailure
@@ -464,7 +465,15 @@ class DownloadsStore(private val file: File, private val log: (String) -> Unit =
             log("downloads: not readable (${e.javaClass.simpleName}), starting over")
             return DownloadsMemory()
         }
-        val memory = DownloadsJson.decode(text) ?: return DownloadsMemory().also { log("downloads: stored file unreadable (${text.length} chars), starting over") }
+        val memory = DownloadsJson.decode(text) ?: return DownloadsMemory().also {
+            // No copy is kept: the note tells a backup the downloads are lost, so the backups that hold them stay.
+            try {
+                StartedOver(file.absoluteFile.parentFile ?: throw IOException("no folder"), NOTE).mark()
+                log("downloads: stored file unreadable (${text.length} chars), starting over")
+            } catch (e: IOException) {
+                log("downloads: stored file unreadable (${text.length} chars), starting over, no note made (${e.javaClass.simpleName})")
+            }
+        }
         readable = true
         return memory
     }
@@ -483,5 +492,10 @@ class DownloadsStore(private val file: File, private val log: (String) -> Unit =
             log("downloads: not written (${e.javaClass.simpleName})")
             false
         }
+    }
+
+    companion object {
+        /** Its [StartedOver] note, beside the file: a backup leaves the downloads out while it is there. */
+        const val NOTE: String = "downloads"
     }
 }

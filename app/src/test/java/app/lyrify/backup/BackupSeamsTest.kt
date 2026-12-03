@@ -300,63 +300,80 @@ class BackupSeamsTest {
     }
 
     @Test
-    fun `duplicate choices from a corrupt file are not read for a backup, until the tab writes its own`() {
+    fun `duplicate choices from a corrupt file leave a note that the tab's own write keeps`() {
         val file = File(folder.root, "duplicates.json").apply { writeText("{ not a memory") }
+        val note = StartedOver(folder.root, DuplicatesStore.NOTE)
         val store = DuplicatesStore(file)
 
         assertEquals(DuplicatesMemory(), store.load())
         assertFalse(store.readable)
+        assertTrue(note.pending)
         // Another process: the file is still the corrupt one.
         assertFalse(DuplicatesStore(file).also { it.load() }.readable)
         assertTrue(store.save(DuplicatesMemory()))
         assertTrue(store.readable)
+        assertTrue(note.pending)
+        note.clear()
         assertTrue(DuplicatesStore(File(folder.root, "none.json")).also { it.load() }.readable)
+        assertFalse(note.pending)
     }
 
     @Test
-    fun `covers and tags from a corrupt file are not read for a backup, until they are written again`() {
+    fun `covers and tags from a corrupt file leave a note that a write keeps`() {
         val file = File(folder.root, "covers-tags.json").apply { writeText("{ not covers") }
+        val note = StartedOver(folder.root, CoversTagsStore.NOTE)
         val store = CoversTagsStore(file)
 
         assertEquals(CoversTagsMemory(), store.load())
         assertFalse(store.readable)
+        assertTrue(note.pending)
         // Another process: the corrupt file was set aside, none in its place.
         assertFalse(CoversTagsStore(file).also { it.load() }.readable)
         assertTrue(store.save(CoversTagsMemory()))
         assertTrue(CoversTagsStore(file).also { it.load() }.readable)
+        assertTrue(note.pending)
     }
 
     @Test
-    fun `names kept apart from a corrupt file are not read for a backup, until a pair is stored`() = runBlocking {
+    fun `names kept apart from a corrupt file leave a note that a stored pair keeps`() = runBlocking {
         val file = File(folder.root, "same-names.json").apply { writeText("{ not pairs") }
+        val note = StartedOver(folder.root, KeptApart.NOTE)
         val apart = KeptApart(file)
 
         assertEquals(emptySet<NamePair>(), apart.load())
         assertFalse(apart.readable)
+        assertTrue(note.pending)
         assertTrue(apart.add(NamePair.of(NameKind.ARTIST, "Kit Calloway", "Kit Caloway")))
         assertTrue(apart.readable)
+        assertTrue(note.pending)
     }
 
     @Test
-    fun `recent searches from a corrupt file are not read for a backup, until they are written again`() {
+    fun `recent searches from a corrupt file leave a note that a write keeps`() {
         val file = File(folder.root, "recent-searches.json").apply { writeText("not searches") }
+        val note = StartedOver(folder.root, RecentSearchesStore.NOTE)
         val store = RecentSearchesStore(file)
 
         assertEquals(emptyList<String>(), store.load())
         assertFalse(store.readable)
+        assertTrue(note.pending)
         assertTrue(store.save(listOf("tide")))
         assertTrue(store.readable)
+        assertTrue(note.pending)
     }
 
     @Test
-    fun `downloads from a corrupt file are not read for a backup, until they are written again`() {
+    fun `downloads from a corrupt file leave a note that a write keeps`() {
         val file = File(folder.root, "downloads.json").apply { writeText("not downloads") }
+        val note = StartedOver(folder.root, DownloadsStore.NOTE)
         val store = DownloadsStore(file)
 
         assertEquals(DownloadsMemory(), store.load())
         assertFalse(store.readable)
+        assertTrue(note.pending)
         assertTrue(store.save(DownloadsMemory()))
         assertTrue(store.readable)
+        assertTrue(note.pending)
     }
 
     @Test

@@ -345,8 +345,9 @@ suspend fun writeWithRetries(onFailure: (IOException) -> Unit, write: suspend ()
 }
 
 /**
- * The note a store's serializer leaves in [dir] ([mark]) with its copy of a file that is not that store at all, before
- * DataStore starts the store over empty. While it is there ([pending]) the store lacks what the user had, so a backup
+ * The note a store leaves in [dir] ([mark]) when a file that is not that store at all makes it start over empty: a
+ * DataStore serializer with its copy of the file, the play logs and the equalizer with theirs, and the stores that keep
+ * no copy (names kept apart, recent searches, downloads) as they find it. While it is there ([pending]) the store lacks what the user had, so a backup
  * leaves the store out and rotation keeps the backups that still have it (backup/AutoBackup.kt). The store's own writes
  * keep it: only a restore of its section ([clear], AppBackupStores.restored) or the user's Start fresh takes it away.
  */

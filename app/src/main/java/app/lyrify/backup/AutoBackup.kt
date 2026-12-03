@@ -35,6 +35,8 @@ import app.lyrify.data.SharedWrites
 import app.lyrify.data.StartedOver
 import app.lyrify.downloads.Downloads
 import app.lyrify.downloads.DownloadsMemory
+import app.lyrify.downloads.DownloadsStore
+import app.lyrify.dupes.DuplicatesStore
 import app.lyrify.dupes.duplicates
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
@@ -43,6 +45,7 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsSerializer
 import app.lyrify.library.PlaylistsState
+import app.lyrify.library.search.RecentSearchesStore
 import app.lyrify.library.search.SearchGraph
 import app.lyrify.overnight.AiLyrics
 import app.lyrify.player.PlayerExtras
@@ -62,7 +65,9 @@ import app.lyrify.stats.PlaysSchema
 import app.lyrify.stats.StatsGraph
 import app.lyrify.tags.AlbumRecord
 import app.lyrify.tags.CoversTagsMemory
+import app.lyrify.tags.CoversTagsStore
 import app.lyrify.tags.FileMark
+import app.lyrify.tags.KeptApart
 import app.lyrify.tags.NamePair
 import app.lyrify.tags.TagsGraph
 import app.lyrify.tags.fileMark as markOf
@@ -292,21 +297,21 @@ class AppBackupStores(context: Context) : BackupStores {
 
     /** Null while the stored choices cannot be read (a file there the tab started over from); so for the others below. */
     override suspend fun duplicates(): DuplicateChoices? = duplicates(app).let { dupes ->
-        dupes.state.first { it.loaded }.memory.takeIf { dupes.readable }?.let { DuplicateChoices(it.notDuplicates, it.reviewed) }
+        dupes.state.first { it.loaded }.memory.takeIf { dupes.readable && !startedOver(DuplicatesStore.NOTE) }?.let { DuplicateChoices(it.notDuplicates, it.reviewed) }
     }
 
     override suspend fun addDuplicates(choices: DuplicateChoices): Boolean = duplicates(app).restoreChoices(choices.notDuplicates, choices.reviewed)
 
-    override suspend fun coversTags(): CoversTagsMemory? = TagsGraph.coversTags(app).let { tags -> tags.state.first { it.loaded }.memory.takeIf { tags.readable } }
+    override suspend fun coversTags(): CoversTagsMemory? = TagsGraph.coversTags(app).let { tags -> tags.state.first { it.loaded }.memory.takeIf { tags.readable && !startedOver(CoversTagsStore.NOTE) } }
 
     override suspend fun addSettledAlbums(albums: List<AlbumRecord>, checkedOnce: Boolean, noted: Boolean): Boolean =
         TagsGraph.coversTags(app).restoreSettled(albums, checkedOnce, noted)
 
-    override suspend fun keptApart(): Set<NamePair>? = TagsGraph.keptApart(app).let { apart -> apart.load().takeIf { apart.readable } }
+    override suspend fun keptApart(): Set<NamePair>? = TagsGraph.keptApart(app).let { apart -> apart.load().takeIf { apart.readable && !startedOver(KeptApart.NOTE) } }
 
     override suspend fun addKeptApart(pairs: Set<NamePair>): Boolean = TagsGraph.keptApart(app).addAll(pairs)
 
-    override suspend fun searches(): List<String>? = SearchGraph.recent(app).let { recent -> recent.state.first { it != null }.takeIf { recent.readable } }
+    override suspend fun searches(): List<String>? = SearchGraph.recent(app).let { recent -> recent.state.first { it != null }.takeIf { recent.readable && !startedOver(RecentSearchesStore.NOTE) } }
 
     override suspend fun addSearches(searches: List<String>): Boolean = SearchGraph.recent(app).addAll(searches)
 
@@ -335,7 +340,7 @@ class AppBackupStores(context: Context) : BackupStores {
     /** Read once for the screens if they have not yet; null while `downloads.json` cannot be read (the screens start over). */
     override suspend fun downloads(): DownloadsMemory? {
         Downloads.load(app)
-        return Downloads.state.first { it.loaded }.takeIf { Downloads.readable }?.let { DownloadsMemory(it.settings, it.items, it.answers) }
+        return Downloads.state.first { it.loaded }.takeIf { Downloads.readable && !startedOver(DownloadsStore.NOTE) }?.let { DownloadsMemory(it.settings, it.items, it.answers) }
     }
 
     override suspend fun updateDownloads(change: (DownloadsMemory) -> DownloadsMemory): Boolean = Downloads.change(app, change)
@@ -353,7 +358,11 @@ class AppBackupStores(context: Context) : BackupStores {
             Section.TONES -> TonesSerializer.NOTE
             Section.BOOKS -> BookStateSerializer.NOTE
             Section.BOOK_PLAYS -> StatsGraph.BOOK_PLAYS
-            else -> return
+            Section.DUPLICATES -> DuplicatesStore.NOTE
+            Section.COVERS -> CoversTagsStore.NOTE
+            Section.NAMES -> KeptApart.NOTE
+            Section.SEARCHES -> RecentSearchesStore.NOTE
+            Section.DOWNLOADS -> DownloadsStore.NOTE
         }
         StartedOver(app.filesDir, note).clear()
     }

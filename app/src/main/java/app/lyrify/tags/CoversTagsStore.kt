@@ -1,5 +1,6 @@
 package app.lyrify.tags
 
+import app.lyrify.data.StartedOver
 import app.lyrify.tags.lookup.Doubt
 import app.lyrify.tags.lookup.MbRelease
 import kotlinx.serialization.KSerializer
@@ -123,6 +124,13 @@ class CoversTagsStore(private val file: File, private val log: (String) -> Unit 
             null
         }
         if (root == null) {
+            // The note first: without it a backup would take the fresh start for the user's covers and tags.
+            try {
+                StartedOver(file.absoluteFile.parentFile ?: throw IOException("no folder"), NOTE).mark()
+            } catch (e: IOException) {
+                log("tags: covers-tags.json unreadable (${text.length} chars), no note made (${e.javaClass.simpleName}), kept as it is")
+                return CoversTagsMemory()
+            }
             file.renameTo(File(file.path + UndoStore.ASIDE))
             log("tags: covers-tags.json unreadable (${text.length} chars), kept aside")
             return CoversTagsMemory()
@@ -233,27 +241,29 @@ class CoversTagsStore(private val file: File, private val log: (String) -> Unit 
 
     private fun flag(root: JsonObject, key: String): Boolean = (root[key] as? JsonPrimitive)?.booleanOrNull ?: false
 
-    private companion object {
-        const val VERSION = 1
-        const val VERSION_KEY = "version"
-        const val ALBUMS = "albums"
-        const val CHECKED = "checkedOnce"
-        const val NOTED = "noted"
-        const val CHECKED_ALL = "checkedAll"
-        const val UNFINISHED = "unfinished"
-        const val HISTORY_SEEN = "historySeen"
-        const val TMP = ".tmp"
-        const val CHECKS = "covers-tags-checks"
-        const val JSON = ".json"
-        val ALBUM_ID = Regex("^[0-9a-f]{1,64}$")
+    companion object {
+        /** Its [StartedOver] note, beside the file: a backup leaves covers and tags out while it is there. */
+        const val NOTE: String = "covers-tags"
+        private const val VERSION = 1
+        private const val VERSION_KEY = "version"
+        private const val ALBUMS = "albums"
+        private const val CHECKED = "checkedOnce"
+        private const val NOTED = "noted"
+        private const val CHECKED_ALL = "checkedAll"
+        private const val UNFINISHED = "unfinished"
+        private const val HISTORY_SEEN = "historySeen"
+        private const val TMP = ".tmp"
+        private const val CHECKS = "covers-tags-checks"
+        private const val JSON = ".json"
+        private val ALBUM_ID = Regex("^[0-9a-f]{1,64}$")
 
-        val json = Json {
+        private val json = Json {
             ignoreUnknownKeys = true
             encodeDefaults = true
         }
 
         /** Kept checks, small: values left at their defaults, and nulls, are not written. */
-        val checksJson = Json {
+        private val checksJson = Json {
             ignoreUnknownKeys = true
             explicitNulls = false
         }
