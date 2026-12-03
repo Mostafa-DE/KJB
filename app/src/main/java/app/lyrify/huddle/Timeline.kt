@@ -113,8 +113,8 @@ data class Timeline(
 
         /**
          * A Next, Previous or SEEK ([action]) from [c] at [positionMs] (a SEEK's, where it was dragged) of the state [o] its
-         * phone saw; [allowed] whether the host's gate ([campControls]) lets its phone in at the fold (18.11). A PAUSE, an
-         * older KJB member's PAUSE CONTROL, is never let in (18.14).
+         * phone saw; [allowed] whether the host's gate ([campControls]) lets its phone in at the fold (18.11). A PAUSE or
+         * PLAY, an older KJB member's CONTROL, is never let in (18.14).
          */
         data class Tap(override val by: Tapped, override val a: Long?, val action: CampAction, val o: Long, val c: Start?, val positionMs: Long, val allowed: Boolean = true) : Tapping
 
@@ -137,7 +137,7 @@ data class Timeline(
 
         data object Unshuffle : Command
 
-        /** The host's Play, or a member's CONTROL PLAY: run out, the last song again (section 3); else nothing, a phone's Play only rejoins (18.14). */
+        /** The host's Play: run out, the last song again (section 3); else nothing, a phone's Play only rejoins (18.14). */
         data object Play : Command
 
         data object End : Command
@@ -301,9 +301,8 @@ data class Timeline(
                 tapped(Command.Tap(command.by, null, CampAction.NEXT, seq, command.asked, msOf(playing, serverNow)), serverNow, stamp)
             }
             is Command.Tap -> {
-                if (command.action == CampAction.PLAY) return this
-                // The host's gate at the fold (18.11): a tap it does not let in changes nothing, and no pause is for everyone (18.14).
-                if (!command.allowed || command.action == CampAction.PAUSE) return logged(Outcome.NOT_ALLOWED, command.c, command.positionMs)
+                // The host's gate at the fold (18.11): a tap it does not let in changes nothing, and no pause or play is for everyone (18.14).
+                if (!command.allowed || command.action == CampAction.PAUSE || command.action == CampAction.PLAY) return logged(Outcome.NOT_ALLOWED, command.c, command.positionMs)
                 // A tap made before its phone's tap [Command.Tapping.a] was answered goes on from that tap's record (18.2),
                 // or from its own face when that tap was not let in (18.11).
                 val record = command.a?.let { a -> taps.lastOrNull { it.by == Tapped(command.by.phone, a) } }

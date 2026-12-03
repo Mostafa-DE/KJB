@@ -21,7 +21,7 @@ import kotlin.random.Random
  * long one past the 3 s rule and any start, into a song's boundary window, and over a natural boundary. The host may turn
  * Wren's control on and off and switch between Everyone and Host only (18.11); a member may ask to skip, which its host
  * answers with a Skip when the ask arrives. Any phone may pause and play again on its own (18.14): that moves nothing for
- * any phone, and a member's PAUSE CONTROL (an older KJB's) is a no-op, NOT_ALLOWED.
+ * any phone, and a member's PAUSE or PLAY CONTROL (an older KJB's) is a no-op, NOT_ALLOWED.
  *
  * Every tap the host folds is judged from the trace itself (C1): what its phone showed and had seen when it tapped, which of
  * its taps was still unanswered, which moves of other phones it could not have seen yet, whether its song is still there,
@@ -40,10 +40,10 @@ import kotlin.random.Random
 class TimelineCheckTest {
     /**
      * What a phone taps; a member's SKIP is its ask to skip, no tap, that its host answers with a Skip of its own (18.11). A
-     * PAUSE pauses that phone and later plays it again at the live place; the host's never leaves its phone, a member's
-     * sends a PAUSE CONTROL as an older KJB does (18.14).
+     * PAUSE pauses that phone only and a PLAY plays it again at the live place, both [own] (18.14): the host's never leave
+     * its phone, a member's send a PAUSE or PLAY CONTROL as an older KJB does.
      */
-    private enum class Kind { NEXT, PREVIOUS, SEEK, PICK, REMOVE, PLAY_NOW, SKIP, PAUSE }
+    private enum class Kind(val own: Boolean = false) { NEXT, PREVIOUS, SEEK, PICK, REMOVE, PLAY_NOW, SKIP, PAUSE(own = true), PLAY(own = true) }
 
     /** What a host does, or what happens to the room, apart from a member's tap and the network; HOST_ONLY and LET_WREN flip the host's gate (18.11). */
     private enum class Doing { PLAY_NOW, PLAY_NEXT, MOVE_NEXT, REMOVE_HELD, END_NOW, HASH_READY, HASH_FAILS, HOST_ONLY, LET_WREN, SEND, HAND_OVER, SHORT, LONG, NEAR_END, BOUNDARY }
@@ -133,9 +133,9 @@ class TimelineCheckTest {
 
     private fun World.step(event: Event): World = when (event) {
         is Event.Tap -> tapped(event.phone, event.kind, target(event.phone, event.kind)).also { after ->
-            // A pause, played again later, moves nothing for any phone (18.14); a member's PAUSE CONTROL is judged where it is folded.
-            if (event.kind == Kind.PAUSE && (!timeline.sameAs(after.timeline, now) || phones.any { (name, phone) -> phone.face(now) != after.phones.getValue(name).face(now) })) {
-                broken("18.14", "${event.phone.cap()}'s pause moved the room")
+            // A pause or a play on one phone moves nothing for any phone (18.14); a member's CONTROL is judged where it is folded.
+            if (event.kind.own && (!timeline.sameAs(after.timeline, now) || phones.any { (name, phone) -> phone.face(now) != after.phones.getValue(name).face(now) })) {
+                broken("18.14", "${event.phone.cap()}'s ${event.kind.name.lowercase()} moved the room")
             }
         }
         is Event.Deliver -> if (event.lost) copy(down = down + ((event.from to event.to) to down.getValue(event.from to event.to).drop(1))) else delivered(event.from, event.to)
@@ -166,15 +166,15 @@ class TimelineCheckTest {
      * goes to its host. A member's ask to skip goes the same way but is no tap: nothing waits on it (18.11).
      */
     private fun World.tapped(name: String, kind: Kind, id: Long?, face: Face? = phones.getValue(name).face(now)): World {
-        // The host's pause never leaves its phone: no tap, nothing to fold (18.14).
-        if (kind == Kind.PAUSE && name == host) return this
+        // The host's pause or play never leaves its phone: no tap, nothing to fold (18.14).
+        if (kind.own && name == host) return this
         val phone = phones.getValue(name)
         val t = phone.count + 1
         val by = Tapped(name, t)
         val seen = phone.got?.state?.seq ?: 0
         val x = when (kind) {
             Kind.SEEK -> if ((face?.positionMs ?: 0) > 3_000) 1_000L else 5_000L
-            Kind.NEXT, Kind.PREVIOUS, Kind.SKIP, Kind.PAUSE -> 0L
+            Kind.NEXT, Kind.PREVIOUS, Kind.SKIP, Kind.PAUSE, Kind.PLAY -> 0L
             else -> id!!
         }
         val command = when (kind) {
@@ -186,6 +186,7 @@ class TimelineCheckTest {
             Kind.PLAY_NOW -> Command.PlayNow(by, phone.waiting, listOf(Entry(0, FERN)))
             Kind.SKIP -> Command.Skip(by, null, face!!.start)
             Kind.PAUSE -> Command.Tap(by, phone.waiting, CampAction.PAUSE, seen, face?.start, face?.positionMs ?: 0)
+            Kind.PLAY -> Command.Tap(by, phone.waiting, CampAction.PLAY, seen, face?.start, face?.positionMs ?: 0)
         }
         val asks = kind == Kind.SKIP && name != host
         val made = copy(phones = phones + (name to phone.copy(count = t, waiting = if (asks) phone.waiting else t)), truths = truths + (by to Truth(kind, face, seen, phone.waiting.takeUnless { kind == Kind.SKIP }, x)))
@@ -251,9 +252,9 @@ class TimelineCheckTest {
     private fun World.expect(truth: Truth, by: Tapped): Truth {
         val tl = timeline.rebased(now)
         val named = tl.named
-        // A PAUSE CONTROL is never let in, there is no pause for everyone (18.14); a control or pick the host's gate does not let in now
+        // A PAUSE or PLAY CONTROL is never let in, there is no pause for everyone (18.14); a control or pick the host's gate does not let in now
         // changes nothing, whatever its phone showed (18.11).
-        if (truth.kind == Kind.PAUSE || truth.kind != Kind.REMOVE && truth.kind != Kind.PLAY_NOW && !lets(by.phone)) return truth.copy(outcome = Outcome.NOT_ALLOWED)
+        if (truth.kind.own || truth.kind != Kind.REMOVE && truth.kind != Kind.PLAY_NOW && !lets(by.phone)) return truth.copy(outcome = Outcome.NOT_ALLOWED)
         if (truth.kind == Kind.SKIP) {
             // The host's Skip: STALE once the start asked about no longer plays, else the host's own Next from it, at its own seq (18.11).
             val playing = tl.current
@@ -431,7 +432,7 @@ class TimelineCheckTest {
         for (name in profile.tappers) {
             val phone = phones.getValue(name)
             if (phone.out || phone.count >= TAPS_MAX || name == ROOK && host != ROOK) continue
-            for (kind in profile.kinds) if (target(name, kind) != null || kind in setOf(Kind.NEXT, Kind.PREVIOUS, Kind.SEEK, Kind.PAUSE)) events += Event.Tap(name, kind)
+            for (kind in profile.kinds) if (target(name, kind) != null || kind in setOf(Kind.NEXT, Kind.PREVIOUS, Kind.SEEK, Kind.PAUSE, Kind.PLAY)) events += Event.Tap(name, kind)
         }
         if (profile.network) {
             for ((key, queue) in down) if (queue.isNotEmpty()) {
@@ -516,8 +517,8 @@ class TimelineCheckTest {
      */
     private fun World.footprint(event: Event): Pair<Set<String>, Set<String>> = when (event) {
         is Event.Tap -> when {
-            // The host's pause never leaves its phone and changes nothing (18.14).
-            event.kind == Kind.PAUSE && event.phone == host -> emptySet<String>() to emptySet()
+            // The host's pause or play never leaves its phone and changes nothing (18.14).
+            event.kind.own && event.phone == host -> emptySet<String>() to emptySet()
             event.phone == host -> setOf("now", "host", "phone ${event.phone}") to setOf("host", "phone ${event.phone}")
             else -> setOf("now", "phone ${event.phone}") to setOf("phone ${event.phone}")
         }
@@ -639,7 +640,8 @@ class TimelineCheckTest {
                 Kind.PICK, Kind.REMOVE -> "${event.kind.name.lowercase()}s ${title(target(event.phone, event.kind))}"
                 Kind.PLAY_NOW -> "plays Fern now for everyone"
                 Kind.SKIP -> "asks to skip"
-                Kind.PAUSE -> if (event.phone == host) "pauses and plays again on its own phone" else "pauses and plays again, its older KJB sending a PAUSE CONTROL"
+                Kind.PAUSE -> if (event.phone == host) "pauses on its own phone" else "pauses, its older KJB sending a PAUSE CONTROL"
+                Kind.PLAY -> if (event.phone == host) "plays again on its own phone, at the live place" else "plays again, its older KJB sending a PLAY CONTROL"
                 else -> "taps ${event.kind.name.lowercase()}"
             }
             "${event.phone.cap()} $what, showing $face (state ${phone.got?.state?.seq}${phone.waiting?.let { ", tap $it unanswered" } ?: ""})"
@@ -700,7 +702,7 @@ class TimelineCheckTest {
     fun `the host and a member tapping, a resend, break no promise`() = exhaustive(Profile("host and member", setOf(3L), setOf(ROOK, WREN), setOf(Kind.NEXT, Kind.PREVIOUS, Kind.SEEK), setOf(Doing.SEND, Doing.SHORT, Doing.LONG, Doing.BOUNDARY), resends = true))
 
     @Test
-    fun `taps and pauses onto a song still being read break no promise`() = exhaustive(Profile("cold", setOf(2L), setOf(ROOK, WREN), setOf(Kind.NEXT, Kind.PREVIOUS, Kind.SEEK, Kind.PAUSE), setOf(Doing.SEND, Doing.HASH_READY, Doing.HASH_FAILS, Doing.REMOVE_HELD, Doing.BOUNDARY)))
+    fun `taps and pauses onto a song still being read break no promise`() = exhaustive(Profile("cold", setOf(2L), setOf(ROOK, WREN), setOf(Kind.NEXT, Kind.PREVIOUS, Kind.SEEK, Kind.PAUSE, Kind.PLAY), setOf(Doing.SEND, Doing.HASH_READY, Doing.HASH_FAILS, Doing.REMOVE_HELD, Doing.BOUNDARY)))
 
     @Test
     fun `picks, removes and a playNow racing taps break no promise`() = exhaustive(Profile("picks", setOf(3L), setOf(WREN, KIT), setOf(Kind.PICK, Kind.REMOVE), setOf(Doing.SEND, Doing.PLAY_NOW, Doing.HASH_READY, Doing.NEAR_END, Doing.BOUNDARY)))

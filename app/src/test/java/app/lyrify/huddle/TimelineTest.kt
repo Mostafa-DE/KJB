@@ -760,18 +760,20 @@ class TimelineTest {
     }
 
     @Test
-    fun `a member's PAUSE CONTROL from an older KJB is NOT_ALLOWED even let in, answered, changes the wire at no time, and is no P1 winner and no chain base (18_14)`() {
-        val paused = camp().tap(CampAction.PAUSE, 5_000, WREN, c = Start(1, 1), o = 0)
-        assertEquals(listOf(Outcome.NOT_ALLOWED), paused.outcomes)
-        // Its answer goes out, so its guess snaps back and the Camp keeps going.
-        assertEquals(Timeline.Answer(1, Outcome.NOT_ALLOWED), paused.wire(5_000).k[WREN])
-        for (t in listOf(5_000L, 5_450L, 25_000L, 60_000L)) assertEquals(camp().wire(t), paused.wire(t).copy(k = emptyMap()))
-        val other = paused.tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0)
-        assertEquals(listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), other.outcomes)
-        assertEquals(Place(2, 2, 0, 5_550), other.pending)
-        val chained = paused.rebased(20_000).tap(CampAction.NEXT, 20_000, WREN, c = Start(2, 2), o = 0, a = 1)
-        assertEquals(listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), chained.outcomes)
-        assertEquals(Place(3, 3, 0, 20_450), chained.pending)
+    fun `a member's PAUSE or PLAY CONTROL from an older KJB is NOT_ALLOWED even let in, answered, changes the wire at no time, and is no P1 winner and no chain base (18_14)`() {
+        for (action in listOf(CampAction.PAUSE, CampAction.PLAY)) {
+            val paused = camp().tap(action, 5_000, WREN, c = Start(1, 1), o = 0)
+            assertEquals("$action", listOf(Outcome.NOT_ALLOWED), paused.outcomes)
+            // Its answer goes out, so its guess snaps back and the Camp keeps going.
+            assertEquals("$action", Timeline.Answer(1, Outcome.NOT_ALLOWED), paused.wire(5_000).k[WREN])
+            for (t in listOf(5_000L, 5_450L, 25_000L, 60_000L)) assertEquals("$action at $t", camp().wire(t), paused.wire(t).copy(k = emptyMap()))
+            val other = paused.tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0)
+            assertEquals("$action", listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), other.outcomes)
+            assertEquals("$action", Place(2, 2, 0, 5_550), other.pending)
+            val chained = paused.rebased(20_000).tap(CampAction.NEXT, 20_000, WREN, c = Start(2, 2), o = 0, a = 1)
+            assertEquals("$action", listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), chained.outcomes)
+            assertEquals("$action", Place(3, 3, 0, 20_450), chained.pending)
+        }
     }
 
     @Test
