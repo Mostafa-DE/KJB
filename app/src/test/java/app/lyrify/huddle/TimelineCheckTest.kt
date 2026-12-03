@@ -343,7 +343,7 @@ class TimelineCheckTest {
             Kind.NEXT -> Command.Tap(by, phone.waiting, CampAction.NEXT, seen, face?.start, face?.positionMs ?: 0)
             Kind.PREVIOUS -> Command.Tap(by, phone.waiting, CampAction.PREVIOUS, seen, face?.start, face?.positionMs ?: 0)
             Kind.SEEK -> Command.Tap(by, phone.waiting, CampAction.SEEK, seen, face?.start, x)
-            Kind.PICK -> Command.Pick(by, phone.waiting, x)
+            Kind.PICK -> Command.Pick(by, phone.waiting, x, PICK_MS)
             Kind.REMOVE -> Command.Remove(by, phone.waiting, x)
             Kind.PLAY_NOW -> Command.PlayNow(by, phone.waiting, listOf(Entry(0, FERN)))
             Kind.SKIP -> Command.Skip(by, phone.waiting.takeIf { name == host }, face!!.start)
@@ -452,7 +452,8 @@ class TimelineCheckTest {
             Kind.SKIP -> room.live(truth.face?.start?.entryId)?.let { solo(room.songs, true, it, 0) }?.id to 0L
             // Dragged on the song's bar, which ends 1 ms before the song does (section 3).
             Kind.SEEK -> soloSong?.id to truth.x.coerceIn(0, (soloSong?.ms ?: 1) - 1)
-            Kind.PICK, Kind.PLAY_NOW -> truth.x to 0L
+            Kind.PICK -> truth.x to PICK_MS
+            Kind.PLAY_NOW -> truth.x to 0L
             Kind.REMOVE, Kind.PAUSE, Kind.PLAY -> null to 0L
         }
 
@@ -490,7 +491,7 @@ class TimelineCheckTest {
             Kind.PICK -> {
                 val song = room.live(truth.x) ?: return judgedAs(Outcome.GONE, named?.start, namedMs)
                 val target = Start(song.id, room.starts + 1)
-                return movedTo(song.id, 0).judgedAs(if (song.read) Outcome.APPLIED else Outcome.HELD, named?.start, namedMs, target, move = true)
+                return movedTo(song.id, PICK_MS).judgedAs(if (song.read) Outcome.APPLIED else Outcome.HELD, named?.start, namedMs, target, PICK_MS, move = true)
             }
             Kind.PLAY_NOW -> {
                 val target = Start(truth.x, room.starts + 1)
@@ -1144,6 +1145,9 @@ class TimelineCheckTest {
 
         /** A start's lead (ss1), as one phone's would be. */
         const val LEAD: Long = 300
+
+        /** Where a pick starts its song (pk1): past the 3 s rule, so a duplicate of a pick, or a tap chained on it, carries a place a Previous restarts from. */
+        const val PICK_MS: Long = 7_000
 
         /** A deliberate hand-over's seq gap (5.2, SEQ_HANDOVER_GAP; tl2a puts it in Camp). */
         const val HAND_OVER_GAP: Long = 100

@@ -770,6 +770,21 @@ class TimelineTest {
     }
 
     @Test
+    fun `a DUPLICATE of a pick carries the pick's place, so a Previous chained on it restarts the picked song, and a retarget sends both on from 0 (18_2, 18_9, council r4 Opus F2)`() {
+        // Rook picks Driftwood at 15 s; Wren's Next from Alder is its duplicate, at Driftwood's 15 s, and Wren's Previous from there restarts Driftwood.
+        val picked = camp().pick(4, 5_000, positionMs = 15_000).tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE), picked.outcomes)
+        assertEquals(Start(4, 2) to 15_000L, picked.taps.last().let { it.target to it.targetMs })
+        val back = picked.tap(CampAction.PREVIOUS, 5_200, WREN, c = Start(1, 1), o = 0, a = 1)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE, Outcome.APPLIED), back.outcomes)
+        assertEquals(Place(4, 3, 0, 5_650), back.pending)
+        // Birch picked at 15 s, not read yet, then unreadable: the pick goes on to Cedar from 0, and its duplicate with it.
+        val sent = camp(cold = setOf(2)).pick(2, 5_000, positionMs = 15_000).tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0)
+        assertEquals(Start(2, 2) to 15_000L, sent.taps.last().let { it.target to it.targetMs })
+        assertEquals(listOf(Start(3, 3) to 0L, Start(3, 3) to 0L), sent.does(Command.Unreadable(2), 5_200).taps.map { it.target to it.targetMs })
+    }
+
+    @Test
     fun `a member's held Next then the host's Next skip once, the host's own second Next while its hold is unshown skips two (16_5)`() {
         val member = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).tap(CampAction.NEXT, 5_100, c = Start(1, 1))
         assertEquals(listOf(Outcome.HELD, Outcome.DUPLICATE), member.outcomes)
