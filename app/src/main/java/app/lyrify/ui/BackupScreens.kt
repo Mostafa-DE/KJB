@@ -176,7 +176,7 @@ fun rememberBackupActions(setAutomatic: (Boolean) -> Unit): BackupActions {
     }
     val backUp = { write: suspend (ByteArray) -> Boolean ->
         scope.launch {
-            val saved = withContext(Dispatchers.IO + NonCancellable) { Backups.make(app)?.let { write(it) } == true }
+            val saved = withContext(Dispatchers.IO + NonCancellable) { Backups.make(app)?.let { write(it.bytes) } == true }
             Log.i(LOG_TAG, "backup: ${if (saved) "saved" else "not saved"}")
             say(if (saved) R.string.backup_saved else R.string.backup_not_saved, !saved)
         }

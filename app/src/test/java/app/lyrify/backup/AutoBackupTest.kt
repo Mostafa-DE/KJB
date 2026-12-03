@@ -96,23 +96,40 @@ class AutoBackupTest {
     }
 
     @Test
-    fun `an automatic backup is kept only when it holds the library and every store, so it never pushes out one that holds more`() {
+    fun `an automatic backup is kept only when it holds the library`() {
         val bytes = BackupFixtures.zip(whole)
 
-        assertTrue(AutoBackups.keeps(whole, libraryRead = true, bytes))
+        assertTrue(AutoBackups.keeps(libraryRead = true, bytes))
         // Audio access taken back: the library cannot be read, and the backup would name no song.
-        assertFalse(AutoBackups.keeps(whole, libraryRead = false, bytes))
-        // A store whose file fails is left out of a backup: not one to keep in place of an older one.
-        assertFalse(AutoBackups.keeps(whole.copy(playlists = null), libraryRead = true, bytes))
-        assertFalse(AutoBackups.keeps(whole.copy(ledger = null), libraryRead = true, bytes))
-        assertFalse(AutoBackups.keeps(whole.copy(huddle = null), libraryRead = true, bytes))
+        assertFalse(AutoBackups.keeps(libraryRead = false, bytes))
+    }
+
+    @Test
+    fun `an automatic backup with a store not read is still kept, with every section it read and without that one`() {
+        val partial = whole.copy(playlists = null, huddle = null)
+        val bytes = BackupFixtures.zip(partial)
+
+        assertTrue(AutoBackups.keeps(libraryRead = true, bytes))
+        val contents = (BackupBundle.read(bytes.inputStream()) as BackupRead.Read).contents
+        assertNull(contents.playlists)
+        assertNull(contents.huddle)
+        assertEquals(Section.entries - Section.PLAYLISTS, contents.sections)
+    }
+
+    @Test
+    fun `older backups are deleted only for one that read every store, so none goes while a store's data is lost`() {
+        assertTrue(AutoBackups.rotates(whole))
+        // A store not read this run, or one that started over (its note makes it none until a restore or Start fresh).
+        assertFalse(AutoBackups.rotates(whole.copy(plays = null)))
+        assertFalse(AutoBackups.rotates(whole.copy(equalizer = null)))
+        assertFalse(AutoBackups.rotates(whole.copy(huddle = null)))
     }
 
     @Test
     fun `an automatic backup a restore could not read, past the reader's limits, is not kept`() {
         val bytes = BackupFixtures.zip(whole)
 
-        assertFalse(AutoBackups.keeps(whole, libraryRead = true, bytes, ZipLimits(entryBytes = 100)))
-        assertFalse(AutoBackups.keeps(whole, libraryRead = true, bytes.copyOf(bytes.size / 2)))
+        assertFalse(AutoBackups.keeps(libraryRead = true, bytes, ZipLimits(entryBytes = 100)))
+        assertFalse(AutoBackups.keeps(libraryRead = true, bytes.copyOf(bytes.size / 2)))
     }
 }
