@@ -13,11 +13,14 @@ import app.lyrify.settings.Settings
 import app.lyrify.ui.PanelLyrics
 import app.lyrify.ui.readLrc
 import app.lyrify.ui.songLyrics
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -1770,6 +1773,60 @@ class SongFilesTest {
         assertEquals(FileStage.SAVED, again.incoming.value.getValue(other).stage)
     }
 
+    @Test
+    fun `two sends of one song at once make one file on the server, the second granted it`() = runBlocking {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren, juniper))
+        val song = sender.song(Random(41).nextBytes(300_000))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val files = sender.files(scope)
+        val creating = CompletableDeferred<Unit>()
+        val go = CompletableDeferred<Unit>()
+        server.beforeCreate = { if (creating.complete(Unit)) go.await() }
+        val first = scope.async { files.send(song, listOf(wren.id)) }
+        creating.await()
+        val second = scope.async { files.send(song, listOf(juniper.id)) }
+        // Time for the second to reach files/create, or to wait for the first.
+        delay(500)
+        go.complete(Unit)
+
+        assertEquals(SendAnswer.SENT, first.await())
+        assertEquals(SendAnswer.SENT, second.await())
+        assertEquals(listOf("create", "grant"), server.calls)
+        assertEquals(1, server.files.size)
+        scope.cancel()
+    }
+
+    @Test
+    fun `Send again tapped twice, or the notification's Send with it, sends the friend's ask once`() = runBlocking {
+        val server = FakeFiles { 1_000L }
+        val owner = Side("owner", server, listOf(wren))
+        owner.phone.askFirst = true
+        owner.phone.library += owner.song(Random(42).nextBytes(110_000))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val files = owner.files(scope)
+        files.received(wren, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern))
+        val ask = files.asks.value.single()
+        val creating = CompletableDeferred<Unit>()
+        val go = CompletableDeferred<Unit>()
+        server.beforeCreate = { if (creating.complete(Unit)) go.await() }
+        val answered = java.util.Collections.synchronizedList(ArrayList<Boolean>())
+        val tap = scope.async { files.sendAgain(ask) }
+        creating.await()
+        val again = scope.async { files.sendAgain(ask) }
+        val notification = files.reply(wren.id, lantern, send = true, done = answered::add)
+        delay(500)
+        go.complete(Unit)
+
+        assertTrue(tap.await())
+        assertTrue("the second tap: sent already", again.await())
+        notification.join()
+        assertEquals(listOf("create"), server.calls)
+        assertEquals(listOf(true), answered)
+        assertTrue(files.asks.value.isEmpty())
+        scope.cancel()
+    }
+
     // Helpers
 
     /** A song file sent and uploaded by a sender: its id and the card a friend gets. */
@@ -1955,6 +2012,7 @@ class SongFilesTest {
         var grantsLeft = Int.MAX_VALUE
         var tamper: (String, ByteArray) -> ByteArray = { _, part -> part }
         var afterPut: () -> Unit = {}
+        var beforeCreate: suspend () -> Unit = {}
 
         fun expire() {
             synchronized(this) {
@@ -1966,6 +2024,7 @@ class SongFilesTest {
         private fun links(file: String, parts: List<Int>, how: String) = parts.map { "https://songs-1a2b.storage.test/f/$file/${"%04d".format(it)}?X-Amz-$how" }
 
         override suspend fun createFile(owner: String, size: Long, recipients: List<FileRecipient>): FileMade {
+            beforeCreate()
             synchronized(this) {
                 calls += "create"
                 // Random on the real server: never the same id twice, here across servers too.

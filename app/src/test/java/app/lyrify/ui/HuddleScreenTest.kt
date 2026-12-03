@@ -294,6 +294,18 @@ class HuddleScreenTest {
     }
 
     @Test
+    fun `Send again and Get a friend's copy ignore a second tap while the first goes`() {
+        val screen = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText()
+        val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
+        val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
+        // u6: each tap is let through only while none goes, so a double tap is one send or one ask (the notification's Send: SongFilesTest).
+        assertTrue(screen.substringAfter("R.string.huddle_file_send_again").substringBefore("files.sendAgain(").contains("if (!sending)"))
+        assertTrue(sheets.substringAfter("getIt = if (copy?.offered == true)").substringBefore("files.getCopy(").contains("if (!getting)"))
+        assertTrue(sheets.substringAfter("val get: () -> Unit =").substringBefore("files.getCopy(").contains("if (!getting)"))
+        assertTrue(history.substringAfter("Match.Missing -> if (copy?.offered == true").substringBefore("files.getCopy(").contains("!getting"))
+    }
+
+    @Test
     fun `a card says you have it all, some of it, maybe, or none, an album by its songs and not by its first`() {
         val mine = song("Music/Kit Calloway/Paper Lantern.mp3", title = "Paper Lantern", artist = "Kit Calloway")
         assertEquals(Have.ALL, haveOf(Match.Found(mine), null))

@@ -300,6 +300,8 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
     val matcher = rememberCardMatcher()
     val found = remember(matcher, kept?.card) { kept?.card?.let { card -> matcher?.let { card.songs.map(it::match) } } }
     var asking by rememberSaveable { mutableStateOf<Int?>(null) }
+    // One Get it at a time: a second tap while it asks is not a second ask (u6).
+    var getting by remember { mutableStateOf(false) }
     LaunchedEffect(id) { if (!mine) huddle.opened(id) }
     if (kept == null || (friend == null && past == null)) {
         // Gone meanwhile: Delete history let it go with the rest of theirs.
@@ -461,7 +463,15 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                     status = copy?.takeIf { it != CopyState.Offer }?.let { copyWords(it, from, wifiOnly) },
                     onAsk = { asking = at },
                     getIt = if (copy?.offered == true) {
-                        { scope.launch { if (files.getCopy(kept.friend, song)) toasts.show(resources.getString(R.string.huddle_copy_asked, from)) else toasts.say(resources, R.string.huddle_no_answer) } }
+                        {
+                            if (!getting) {
+                                getting = true
+                                scope.launch {
+                                    if (files.getCopy(kept.friend, song)) toasts.show(resources.getString(R.string.huddle_copy_asked, from)) else toasts.say(resources, R.string.huddle_no_answer)
+                                    getting = false
+                                }
+                            }
+                        }
                     } else {
                         null
                     },
@@ -755,8 +765,17 @@ internal fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, 
         is PeekOffer.Play, PeekOffer.Missing -> Unit
     }
     // Their phone sends its copy (item 140): at first, and again after one that failed or found no room.
-    // Asked for, it is done even if the sheet closes meanwhile, as Remove is.
-    val get: () -> Unit = { scope.launch { withContext(NonCancellable) { if (!files.getCopy(friend.id, song)) toasts.say(resources, R.string.huddle_no_answer) } } }
+    // Asked for, it is done even if the sheet closes meanwhile, as Remove is; a second tap while it asks is not a second ask (u6).
+    var getting by remember { mutableStateOf(false) }
+    val get: () -> Unit = {
+        if (!getting) {
+            getting = true
+            scope.launch {
+                withContext(NonCancellable) { if (!files.getCopy(friend.id, song)) toasts.say(resources, R.string.huddle_no_answer) }
+                getting = false
+            }
+        }
+    }
     // What it says, and what a tap does: nothing while it waits on them, or on the file.
     val (words, act) = when {
         offer is PeekOffer.Play -> stringResource(R.string.huddle_play) to { onPlay(offer.song) }

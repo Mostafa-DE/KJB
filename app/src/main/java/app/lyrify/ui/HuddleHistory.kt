@@ -297,6 +297,8 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
     val wifiOnly = rememberSettings().huddle.wifiOnly
     // "Is this the song?" for a loose match: the play and the song it may be; not kept across a turn of the phone.
     var asking by remember { mutableStateOf<Pair<FriendPlay, Song>?>(null) }
+    // One ask for a friend's copy at a time: a second tap while it goes is not a second ask (u6).
+    var getting by remember { mutableStateOf(false) }
     val player = { nav.show(FullScreen.Player) }
     val friend = state?.friends?.firstOrNull { it.id == friendId }
     val past = state?.past?.firstOrNull { it.id == friendId }
@@ -376,8 +378,12 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                                     is Match.Maybe -> asking = play to match.song
                                     // Their phone's copy while it can be asked for; asked for, on its way, or not to be had:
                                     // its line says so.
-                                    Match.Missing -> if (copy?.offered == true) {
-                                        scope.launch { if (files.getCopy(friendId, play.song)) toasts.show(resources.getString(R.string.huddle_copy_asked, name)) else toasts.say(resources, R.string.huddle_no_answer) }
+                                    Match.Missing -> if (copy?.offered == true && !getting) {
+                                        getting = true
+                                        scope.launch {
+                                            if (files.getCopy(friendId, play.song)) toasts.show(resources.getString(R.string.huddle_copy_asked, name)) else toasts.say(resources, R.string.huddle_no_answer)
+                                            getting = false
+                                        }
                                     }
                                     // Not matched yet (the library is being read): nothing to play or ask for.
                                     null -> Unit
