@@ -160,6 +160,29 @@ class PlayerCore(
      */
     suspend fun writeNow(): Boolean = writing.withLock { storage.saveBook(_book.value) }
 
+    /**
+     * [change] for a restore or an import, worked out on [work] (off the main thread: a merge walks every saved queue)
+     * from the book as it is, and put in unless the book changed meanwhile, when it is worked out again; after [tries]
+     * such changes, here. Written at once ([writeNow]). False while `queues.json` could not be read (the change would live
+     * in memory only, and be lost), or when it was not written.
+     */
+    suspend fun changeNow(tries: Int, work: CoroutineDispatcher = Dispatchers.Default, change: (QueueBook) -> QueueBook): Boolean {
+        _ready.first { it }
+        if (!stored) return false
+        repeat(tries) {
+            // The live place folded in first, so the merge keeps the queue playing where it is.
+            val before = folded().also { _book.value = it }
+            val after = withContext(work) { change(before) }
+            // A place said meanwhile is left to be folded in at the next change.
+            if (_book.value === before) {
+                _book.value = after
+                return writeNow()
+            }
+        }
+        _book.value = change(folded())
+        return writeNow()
+    }
+
     /** A change still waiting to be written ([keep]) is written now: the player pausing, the app going to the background, the service ending. */
     fun flush() {
         flushes.value++

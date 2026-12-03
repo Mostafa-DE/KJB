@@ -362,6 +362,9 @@ class QueueStoreTest {
         var book = QueueBook()
         var place: PlaybackPlace? = null
 
+        /** False: `queues.json` cannot be read, as a damaged file. */
+        var reads = true
+
         /** False: every write of the queues fails, as on a full disk. */
         var writes = true
         var written = 0
@@ -370,7 +373,10 @@ class QueueStoreTest {
         /** A write under way waits for it, as one in its retry wait does. */
         var hold: CompletableDeferred<Unit>? = null
 
-        override suspend fun load(): Pair<QueueBook, Repeat> = withPlace(book, place) to (place?.repeat ?: Repeat.OFF)
+        override suspend fun load(): Pair<QueueBook, Repeat> {
+            if (!reads) throw IOException("damaged")
+            return withPlace(book, place) to (place?.repeat ?: Repeat.OFF)
+        }
 
         override suspend fun saveBook(book: QueueBook): Boolean {
             hold?.await()
@@ -449,6 +455,57 @@ class QueueStoreTest {
 
         assertTrue(written.await())
         assertEquals(listOf(start, core.book.value), files.landed)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a restore's or an import's queues are refused while queues json could not be read, and change nothing`() = runTest {
+        val files = Files().apply { reads = false }
+        val core = PlayerCore(files, backgroundScope, wall = { currentTime })
+        runCurrent()
+
+        assertFalse(core.changeNow(3, StandardTestDispatcher(testScheduler)) { it.copy(recent = listOf("q-1")) })
+        assertEquals(QueueBook(), core.book.value)
+        assertEquals(0, files.written)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a restore's or an import's queues count only once they are in the file`() = runTest {
+        val files = Files()
+        val core = PlayerCore(files, backgroundScope, wall = { currentTime })
+        runCurrent()
+        val held = CompletableDeferred<Unit>()
+        files.hold = held
+
+        val changed = async { core.changeNow(3, StandardTestDispatcher(testScheduler)) { it.copy(recent = listOf("q-1")) } }
+        runCurrent()
+        assertFalse(changed.isCompleted)
+        files.hold = null
+        held.complete(Unit)
+        runCurrent()
+
+        assertTrue(changed.await())
+        assertEquals(listOf("q-1"), files.book.recent)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a restore's merge is worked out off the main thread, and again when the queues changed meanwhile`() = runTest {
+        val files = Files()
+        val core = PlayerCore(files, backgroundScope, wall = { currentTime })
+        runCurrent()
+        var merges = 0
+
+        val changed = core.changeNow(3, StandardTestDispatcher(testScheduler)) { book ->
+            // The user saves a queue while the first merge is worked out.
+            if (++merges == 1) core.edit { it.copy(saved = listOf("q-9")) to Unit }
+            book.copy(recent = listOf("q-1"))
+        }
+
+        assertTrue(changed)
+        assertEquals(2, merges)
+        assertEquals(listOf("q-9") to listOf("q-1"), core.book.value.saved to core.book.value.recent)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

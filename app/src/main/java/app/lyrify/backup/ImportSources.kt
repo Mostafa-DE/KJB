@@ -13,7 +13,6 @@ import app.lyrify.LOG_TAG
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
-import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueBook
 import app.lyrify.stats.LoggedPlay
 import app.lyrify.stats.StatsGraph
@@ -269,12 +268,11 @@ class AppImportStores(context: Context) : ImportStores {
 
     override suspend fun updatePlaylists(change: (PlaylistsState) -> PlaylistsState): Boolean = LibraryGraph.playlists(app).update(change)
 
-    /** The queues on the main thread, as the player keeps them (AppBackupStores' way). */
-    override suspend fun updateQueues(change: (QueueBook) -> QueueBook): Boolean = withContext(Dispatchers.Main) {
-        val core = PlayerGraph.core(app)
-        core.ready.first { it }
-        core.edit { change(it) to Unit } != null
-    }
+    /**
+     * As a restore's ([AppBackupStores.updateQueues]): false while `queues.json` could not be read, and only once the
+     * queues are in the file, so the journal never holds an import that was not stored.
+     */
+    override suspend fun updateQueues(change: (QueueBook) -> QueueBook): Boolean = AppBackupStores(app).updateQueues(change)
 
     override suspend fun plays(): List<LoggedPlay>? = StatsGraph.log(app).all()
 
