@@ -386,6 +386,27 @@ class TimelineTest {
     }
 
     @Test
+    fun `removing the song playing while a seek of it is stamped drops the seek and is the remover's move on, so its chained Next goes on from it (council F7)`() {
+        val seeked = camp().tap(CampAction.SEEK, 5_000, positionMs = 8_000)
+        val removed = seeked.does(Command.Remove(Tapped(WREN, 1), null, 1), 5_100)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), removed.outcomes)
+        assertEquals(Start(2, 2), removed.taps.last().target)
+        assertEquals(Place(2, 2, 0, 5_550), removed.pending)
+        // The remover's Next made before it saw the answer goes on from Birch; another phone's Next from Alder finds it removed, GONE checked first (17.3, 18.16 item 2).
+        val chained = removed.tap(CampAction.NEXT, 5_200, WREN, c = Start(1, 1), o = 0, a = 1)
+        assertEquals(Outcome.APPLIED, chained.outcomes.last())
+        assertEquals(Place(3, 3, 0, 5_650), chained.pending)
+        val other = removed.tap(CampAction.NEXT, 5_200, KIT, c = Start(1, 1), o = 0)
+        assertEquals(Outcome.GONE, other.outcomes.last())
+        assertEquals(Place(2, 2, 0, 5_550), other.pending)
+        // The song after it unread: the move on is held, the seek still dropped.
+        val cold = camp(cold = setOf(2)).tap(CampAction.SEEK, 5_000, positionMs = 8_000).remove(1, 5_100)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.HELD), cold.outcomes)
+        assertEquals(Place(2, 2, 0, 5_100), cold.held)
+        assertNull(cold.pending)
+    }
+
+    @Test
     fun `removing any other song drops it in every mode`() {
         for (camp in listOf(camp(), camp().tap(CampAction.NEXT, 5_000))) assertEquals(listOf(1L, 2L, 3L, 5L), camp.remove(4, 6_000).ids)
         assertEquals(listOf(1L, 2L, 3L, 5L), ranOut.remove(4, 10 * SONG_MS).ids)

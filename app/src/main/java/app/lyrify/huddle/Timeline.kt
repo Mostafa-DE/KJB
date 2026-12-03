@@ -284,14 +284,15 @@ data class Timeline(
             }
             is Command.Remove -> {
                 val entry = live(command.id) ?: return logged(Outcome.GONE)
-                val waited = held?.takeIf { it.entryId == entry.id } ?: pending?.takeIf { it.entryId == entry.id }
-                if (waited != null) return retargeted(waited, Outcome.LAST, serverNow, stamp).without(entry.id).logged(Outcome.APPLIED)
                 val current = current
-                if (current?.entryId != entry.id || pending != null || held != null || mode == Mode.RAN_OUT) return without(entry.id).logged(Outcome.APPLIED)
-                // The song playing removed: the room moves on to the song after it, a move from the start named (section 3, 17.3).
-                val next = after(entry.id) ?: return without(entry.id).copy(mode = Mode.RAN_OUT, current = current.copy(positionMs = entry.card.durationMs, atMs = serverNow)).logged(Outcome.APPLIED, move = true)
+                // A move waiting on the song (held, or a start stamped to it, never a seek of the song playing) goes on to the song after it (18.9).
+                val waited = held?.takeIf { it.entryId == entry.id } ?: pending?.takeIf { it.entryId == entry.id && it.start != current?.start }
+                if (waited != null) return retargeted(waited, Outcome.LAST, serverNow, stamp).without(entry.id).logged(Outcome.APPLIED)
+                if (current?.entryId != entry.id || held != null || pending?.let { it.start != current.start } == true || mode == Mode.RAN_OUT) return without(entry.id).logged(Outcome.APPLIED)
+                // The song playing removed, a seek of it stamped dropped: the room moves on to the song after it, a move from the start named (section 3, 17.3).
+                val next = after(entry.id) ?: return without(entry.id).copy(mode = Mode.RAN_OUT, pending = null, current = current.copy(positionMs = entry.card.durationMs, atMs = serverNow)).logged(Outcome.APPLIED, move = true)
                 val start = Place(next.id, starts + 1, 0, serverNow)
-                val cut = without(entry.id).copy(starts = start.n)
+                val cut = without(entry.id).copy(starts = start.n, pending = null)
                 (if (next.hash == null) cut.copy(held = start) else cut.began(start, stamp)).logged(next.outcome, target = start.start, move = true)
             }
             // Ask to skip is no tap; the host's Skip is its own Next from the start asked about, from its beginning, while the
@@ -418,18 +419,17 @@ data class Timeline(
     /**
      * The move waiting on [place] (held, or a stamped start) once its song is removed or cannot be read (section 3, 4, 13.1,
      * 18.9): on to the song after it from 0, a stamped start keeping its time, the move's record going with it; with none
-     * after it the move ends, its record [why]. A start no tap made (a seek of the song playing, a move on after
-     * one ended) only goes on to a song already read; else it is called off and [settled] finds the wait.
+     * after it the move ends, its record [why]. A start no tap made (a move on after one ended) only goes on to a song
+     * already read; else it is called off and [settled] finds the wait.
      */
     private fun retargeted(place: Place, why: Outcome, serverNow: Long, stamp: Long): Timeline {
         val next = after(place.entryId)
-        val moving = place.start != current?.start
         val slot = held?.takeIf { it === place }
         val cleared = copy(held = held?.takeUnless { it === slot }, pending = pending?.takeUnless { it === place })
-        val tapped = slot != null || moving && taps.any { it.move && it.target == place.start }
-        if (next == null || next.hash == null && !tapped) return if (moving) cleared.answered(place.start, why) else cleared
+        val tapped = slot != null || taps.any { it.move && it.target == place.start }
+        if (next == null || next.hash == null && !tapped) return cleared.answered(place.start, why)
         val to = Place(next.id, starts + 1, 0, if (place === pending) place.atMs else serverNow)
-        val numbered = cleared.copy(starts = to.n).let { if (moving) it.answered(place.start, next.outcome, to.start) else it }
+        val numbered = cleared.copy(starts = to.n).answered(place.start, next.outcome, to.start)
         return when {
             next.hash == null -> numbered.copy(held = to)
             place === pending -> numbered.copy(pending = to)
