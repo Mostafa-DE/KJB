@@ -123,6 +123,9 @@ class TimelineCheckTest {
 
         fun live(id: Long?): Song? = song(id)?.takeUnless { it.gone }
 
+        /** Where a phone hears the room at [t]: the start sent, never past its song's end (a boundary wait), a removed song no move runs behind at its end (14.3, 15.3). */
+        fun heard(t: Long): Face? = sent?.let { spot -> song(spot.start.entryId)!!.let { song -> Face(spot.start, if (song.gone && held == null) song.ms else ms(spot, t).coerceAtMost(song.ms)) } }
+
         /** The move waiting on song [id]: held, or a start stamped to it, never a seek of the song sounding. */
         fun waitingOn(id: Long): Spot? = held?.takeIf { it.start.entryId == id } ?: waiting?.takeIf { it.start.entryId == id && it.start != on?.start }
 
@@ -350,7 +353,9 @@ class TimelineCheckTest {
         // A member's ask is no tap and waits on nothing; the host's Skip is a host tap with its `t` and `a` (18.11, 18.19 item 2).
         val asks = kind == Kind.SKIP && name != host
         val made = copy(phones = phones + (name to phone.copy(count = t, waiting = if (asks) phone.waiting else t)), truths = truths + (by to Truth(kind, face, seen, phone.waiting.takeUnless { asks }, x)))
-        return if (name == host) made.folded(command, by) else made.copy(up = up + (name to up[name].orEmpty() + Post(phone.host, command, by)))
+        if (name != host) return made.copy(up = up + (name to up[name].orEmpty() + Post(phone.host, command, by)))
+        // The host's `a` follows its own `k` right after each of its folds, kept only while that `k` is HELD (18.19 item 2, 18.20 item 7).
+        return made.folded(command, by).let { it.copy(phones = it.phones + (name to it.phones.getValue(name).copy(waiting = if (it.answers()[name]?.outcome == Outcome.HELD) t else null))) }
     }
 
     /** [name]'s first tap on its way reaches its host; one it sent to a host that left is lost, or [forwarded] to the new host. */
@@ -637,14 +642,18 @@ class TimelineCheckTest {
         if (!sent.state.playing) broken("18.14", "${host.cap()} sent state ${tl.seq} paused")
         if (sent.state.seq != seq + 1) broken("18.16", "${host.cap()} sent state ${sent.state.seq}, its ${seq + 1}th")
         val shown = truths.mapValues { (_, truth) -> if (truth.epoch == host && truth.outcome != null && truth.outcome != Outcome.HELD && truth.shownAt == null) truth.copy(shownAt = seq + 1) else truth }
-        // Each phone's `k` is what the oracle's own records say of its latest folded tap, HELD while a move of that phone is in the oracle room's held slot (18.18 items 1-2), never taken on trust.
-        val holding = room.at(now).held?.start
-        val k = shown.entries.filter { (_, truth) -> truth.epoch == host && truth.outcome != null }.groupBy { it.key.phone }.mapValues { (_, folded) ->
-            Timeline.Answer(folded.maxOf { it.key.t }, if (folded.any { it.value.move && it.value.outcome == Outcome.HELD && it.value.target == holding }) Outcome.HELD else folded.maxBy { it.key.t }.value.outcome!!)
-        }
+        val k = answers()
         if (sent.k != k) broken("18.18", "${host.cap()} sent k ${sent.k}, the oracle's records say $k")
         val members = phones.filter { (name, phone) -> name != host && !phone.out }.keys
         return copy(timeline = tl, seq = seq + 1, sentRoom = room.at(now), truths = shown, down = down + members.associate { (host to it) to down[host to it].orEmpty() + sent }).took(host, host, sent)
+    }
+
+    /** Each phone's `k` by the oracle's own records: its latest folded tap, HELD while a move of that phone is in the oracle room's held slot (18.18 items 1-2), never taken on trust. */
+    private fun World.answers(): Map<String, Timeline.Answer> {
+        val holding = room.at(now).held?.start
+        return truths.entries.filter { (_, truth) -> truth.epoch == host && truth.outcome != null }.groupBy { it.key.phone }.mapValues { (_, folded) ->
+            Timeline.Answer(folded.maxOf { it.key.t }, if (folded.any { it.value.move && it.value.outcome == Outcome.HELD && it.value.target == holding }) Outcome.HELD else folded.maxBy { it.key.t }.value.outcome!!)
+        }
     }
 
     private fun World.delivered(from: String, to: String): World {
@@ -720,8 +729,7 @@ class TimelineCheckTest {
         if (sentRoom?.at(now) == room) {
             phones.forEach { (name, phone) ->
                 val face = phone.face(now)
-                // Where the room sounds as a phone hears it: never past the song's end (a boundary wait), a removed song no move runs behind at its end (14.3, 15.3).
-                val sounds = room.sent?.let { spot -> room.song(spot.start.entryId)!!.let { song -> Face(spot.start, if (song.gone && room.held == null) song.ms else room.ms(spot, now).coerceAtMost(song.ms)) } }
+                val sounds = room.heard(now)
                 if (!phone.out && phone.host == host && phone.got?.state?.seq == seq && face != sounds) {
                     broken("P6", "${name.cap()} shows ${title(face?.start?.entryId)}#${face?.start?.n} at ${face?.positionMs} ms from the last send, the room sounds ${title(sounds?.start?.entryId)}#${sounds?.start?.n} at ${sounds?.positionMs} ms")
                 }
@@ -824,10 +832,14 @@ class TimelineCheckTest {
         spot.atMs + room.song(spot.start.entryId)!!.ms - spot.positionMs
     }
 
-    /** What [name]'s screen shows as it taps: the last send run forward; the host's own move not shown yet instead, its guess ("Skipping...", 18.5, 18.18 item 3). */
+    /**
+     * What [name]'s screen shows as it taps: a member's, the last send run forward; the host's, its own move not shown yet, its guess ("Skipping...", 18.5, 18.18
+     * item 3), else the room as it would send it now (17.3, 18.20 item 7).
+     */
     private fun World.shows(name: String): Face? =
         truths.entries.filter { (by, truth) -> name == host && by.phone == host && truth.epoch == host && truth.shownAt == null && truth.target != null && (truth.outcome == Outcome.HELD || truth.outcome == Outcome.APPLIED) }
-            .maxByOrNull { it.key.t }?.value?.let { Face(it.target!!, it.targetMs) } ?: phones.getValue(name).face(now)
+            .maxByOrNull { it.key.t }?.value?.let { Face(it.target!!, it.targetMs) }
+            ?: if (name == host) room.at(now).heard(now) else phones.getValue(name).face(now)
 
     private fun Phone.face(now: Long): Face? {
         val sent = got ?: return null
