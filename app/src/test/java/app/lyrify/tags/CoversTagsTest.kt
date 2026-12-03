@@ -951,6 +951,23 @@ class CoversTagsTest {
         assertEquals(1, third.state.value.done.size)
     }
 
+    @Test
+    fun `a restore's albums that could not be stored are taken back, so a later save never stores them unreported`() = runTest {
+        val flow = flow()
+        advanceUntilIdle()
+        // A folder with a file in it where the save writes first: every save fails until it goes.
+        val blocked = File(storeFile.path + ".tmp").apply { mkdirs() }
+        File(blocked, "held").writeText("")
+        val record = AlbumRecord("night-ferry", Settled.SKIPPED, "Night Ferry", "Mira Solen", emptyList(), at = BASE)
+
+        assertFalse(flow.restoreSettled(listOf(record), checkedOnce = true, noted = false))
+        assertEquals(emptyList<AlbumRecord>(), flow.state.value.memory.albums)
+        blocked.deleteRecursively()
+        flow.noted()
+        assertEquals(emptyList<AlbumRecord>(), CoversTagsStore(storeFile).load().albums)
+        assertFalse(CoversTagsStore(storeFile).load().checkedOnce)
+    }
+
     /** A second Covers & tags History entry for the album of [first], newer by [later] ms, with the same songs. */
     private fun again(first: HistoryEntry, later: Long): HistoryEntry {
         val entry = EntryInfo(first.id + later, first.kind, first.label, first.at + later)

@@ -20,6 +20,7 @@ import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.RememberPlace
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +51,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 // Speed and pitch with a speed of a song's own, Repeat a part (A-B), bookmarks and Remember my place (milestone P2): the
 // rules as pure functions over [SongState] (kept in `song-state.json`, SongStateStore.kt), [PlayerExtras] (what the
@@ -424,6 +426,28 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
      * the store's started-over note go (backup/). False when it was not written.
      */
     suspend fun writeNow(): Boolean = writing.withLock { storage.save(_state.value) }
+
+    /**
+     * [change] for a restore, worked out on [work] (off the main thread: a merge of up to a thousand bookmarks copies the
+     * maps over and over) from the state as it is, and put in unless the state changed meanwhile, when it is worked out
+     * again; after [tries] such changes, here. Written at once ([writeNow]). False when `song-state.json` could not be read
+     * (nothing is written over it), or when it was not written: then it is taken back, so a later write never stores what
+     * the restore reported not restored.
+     */
+    suspend fun changeNow(tries: Int, work: CoroutineDispatcher = Dispatchers.Default, change: (SongState) -> SongState): Boolean {
+        _ready.first { it }
+        if (!readable) return false
+        var attempt = 0
+        while (true) {
+            val before = _state.value
+            val after = if (++attempt > tries) change(before) else withContext(work) { change(before) }
+            if (_state.value !== before) continue
+            _state.value = after
+            if (writeNow()) return true
+            if (_state.value === after) _state.value = before
+            return false
+        }
+    }
 
     /** [change] applied now, for a result the caller shows; null and nothing changed before the state is read, or when [change] says null. */
     fun <T> edit(change: (SongState) -> Pair<SongState, T>?): T? {
