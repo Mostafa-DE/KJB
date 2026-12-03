@@ -306,7 +306,7 @@ class TimelineCheckTest {
             changed(Command.Unreadable(id)) {
                 // A move waiting on a song that cannot be read moves on to the song after it (18.9); the song sounding ends now as a remove of it does (section 4, 18.20 item 6); the song leaves.
                 room.waitingOn(id)?.let { waited -> retargeted(waited, Outcome.READ_FAILED).let { it.copy(room = it.room.without(id)) } }
-                    ?: cutOff(room.song(id)!!) ?: copy(room = room.without(id))
+                    ?: cutOff(room.song(id)!!) ?: copy(room = room.copy(waiting = room.waiting?.takeUnless { it.start.entryId == id }).without(id))
             }
         }
         Doing.HOST_ONLY -> copy(control = if (control == CampControl.EVERYONE) CampControl.HOST else CampControl.EVERYONE)

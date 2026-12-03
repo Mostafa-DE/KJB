@@ -588,6 +588,13 @@ class TimelineTest {
         val restart = camp().tap(CampAction.PREVIOUS, 1_000).does(Command.Unreadable(1), 1_100)
         assertEquals(Place(2, 3, 0, 1_450), restart.pending)
         assertEquals(listOf(Outcome.APPLIED), restart.outcomes)
+        // Sounding behind another phone's held move, it plays on till that move starts, but a seek of it waiting is dropped as a remove drops it (Grok r7).
+        val behind = camp(cold = setOf(2)).tap(CampAction.SEEK, 5_000, positionMs = 12_000).tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0)
+        assertEquals(Place(1, 1, 12_000, 5_450), behind.pending)
+        val failed = behind.does(Command.Unreadable(1), 5_200)
+        assertNull(failed.pending)
+        assertEquals(Place(2, 2, 0, 5_100), failed.held)
+        assertEquals(behind.remove(1, 5_200).let { listOf(it.pending, it.held, it.entries) }, listOf(failed.pending, failed.held, failed.entries))
     }
 
     @Test

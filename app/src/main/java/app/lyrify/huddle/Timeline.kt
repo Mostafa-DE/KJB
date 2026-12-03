@@ -459,9 +459,10 @@ data class Timeline(
     /** [id] cannot be read (section 4, 18.9): the held move on it moves on to the song after it; the song playing ends now; any other leaves. */
     private fun unreadable(id: Long, serverNow: Long, stamp: Long): Timeline {
         val entry = live(id) ?: return this
-        // A move waiting on it goes on to the song after it (18.9); the song playing ends now as a remove of it does (section 4, 18.20 item 6).
+        // A move waiting on it goes on to the song after it (18.9); the song playing ends now as a remove of it does, or behind a move plays on with a seek of it
+        // waiting dropped (section 4, 18.20 item 6).
         waitingOn(id)?.let { return retargeted(it, Outcome.READ_FAILED, serverNow, stamp).without(id) }
-        return cutOff(entry, serverNow, stamp) ?: without(id)
+        return cutOff(entry, serverNow, stamp) ?: without(id).copy(pending = pending?.takeUnless { it.entryId == id })
     }
 
     /** The move waiting on entry [id]: held, or a start stamped to it, never a seek of the song playing. */
