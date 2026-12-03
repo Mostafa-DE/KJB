@@ -228,7 +228,7 @@ class LibraryListsTest {
         // Huddle's friends row and a card a friend sent (the tab Library opens on), then Built for you (For you's card in
         // v4; its tiles of For you, the Weekly mix and On Repeat in 4.2, rp1; cards with Favourites last since fx7, so no
         // Favourites row of its own), at the top of Library.
-        assertTrue(songsTab.indexOf("huddleFriends(LibraryTab.SONGS)") in 0 until songsTab.indexOf("item(key = \"built for you\""))
+        assertTrue(songsTab.indexOf("huddleFriends(LibraryTab.SONGS, head)") in 0 until songsTab.indexOf("item(key = \"built for you\""))
         assertEquals(listOf("built for you", "header"), items.take(2))
         assertFalse("CoversTagsEntry" in screen)
         assertFalse("CoversTagsEntry" in File("src/main/java/app/lyrify/ui/CoversTagsScreen.kt").readText())

@@ -22,6 +22,11 @@ import app.lyrify.R
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
+import app.lyrify.huddle.Friend
+import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddleStorage
+import app.lyrify.huddle.Messages
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
@@ -41,12 +46,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -164,6 +172,34 @@ class LibrarySmoothnessTest {
         compose.waitForIdle()
         compose.waitUntil(5_000) { rows().isNotEmpty() }
         assertEquals("Kit made-up song 41", rows().first())
+    }
+
+    @Test
+    fun withAFriendTheFriendsRowIsInTheFirstFrameLibrarysSongsShowIn() {
+        // Nothing moves in above the first song after it shows (area council u4): the friends row, read before the
+        // songs show, is in the same frame as them, never a frame later pushing them down.
+        val activity = compose.activity
+        val storage = Huddle::class.java.getDeclaredField("storage").apply { isAccessible = true }.get(HuddleGraph.huddle(activity)) as HuddleStorage
+        val before = runBlocking { storage.state.first() }
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.LYRICS_LEVEL)
+        runBlocking { assertTrue(storage.change { it.copy(friends = listOf(kit)) }) }
+        useLibrary(songs)
+        val invite = activity.getString(R.string.huddle_invite)
+        try {
+            compose.mainClock.autoAdvance = false
+            compose.setContent { Shell(mutableStateOf(LedgerState())) { LibraryPage() } }
+            repeat(500) {
+                compose.mainClock.advanceTimeByFrame()
+                if (rows().isNotEmpty()) {
+                    assertEquals("the friends row", 1, compose.onAllNodesWithContentDescription(invite).fetchSemanticsNodes().size)
+                    return
+                }
+                Thread.sleep(10)
+            }
+            fail("the songs never showed")
+        } finally {
+            runBlocking { storage.change { before } }
+        }
     }
 
     /** The song rows shown, top first, by their titles. */
