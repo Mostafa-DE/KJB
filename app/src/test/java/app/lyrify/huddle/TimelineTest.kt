@@ -835,6 +835,23 @@ class TimelineTest {
     }
 
     @Test
+    fun `a tap chained on a stale Skip goes on from the start the room names when a walk or another phone's same move took it there from the asked start, else CHAIN (18_16 items 1 and 3, checker seed 416)`() {
+        fun Timeline.skip(asked: Start, serverNow: Long) = does(Command.Skip(by(), null, asked), serverNow)
+        // The room walked on from Alder before the ask came: the Skip is STALE, the host's seek made meanwhile lands on Birch.
+        val walked = camp().skip(Start(1, 1), 22_500).tap(CampAction.SEEK, 22_500, c = Start(2, 2), positionMs = 3_500, o = 0, a = 1)
+        assertEquals(listOf(Outcome.STALE, Outcome.APPLIED), walked.outcomes)
+        assertEquals(Place(2, 2, 3_500, 22_950, from = Start(1, 1)), walked.pending)
+        // Another phone's Next took the room from Alder to Birch: the host's chained Next goes on to Cedar.
+        val moved = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).sent().skip(Start(1, 1), 6_000).tap(CampAction.NEXT, 6_000, c = Start(1, 1), o = 0, a = 1)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.STALE, Outcome.APPLIED), moved.outcomes)
+        assertEquals(Place(3, 3, 0, 6_450), moved.pending)
+        // A pick took the room elsewhere: CHAIN, the picked song plays.
+        val picked = camp().pick(4, 5_000).sent().skip(Start(1, 1), 6_000).tap(CampAction.NEXT, 6_000, c = Start(1, 1), o = 0, a = 2)
+        assertEquals(listOf(Outcome.APPLIED, Outcome.STALE, Outcome.CHAIN), picked.outcomes)
+        assertEquals(Start(4, 2), picked.current?.start)
+    }
+
+    @Test
     fun `a member's PAUSE or PLAY CONTROL from an older KJB is NOT_ALLOWED even let in, answered, changes the wire at no time, is no P1 winner, and a tap chained on it is CHAIN (18_14, 18_16)`() {
         for (action in listOf(CampAction.PAUSE, CampAction.PLAY)) {
             val paused = camp().tap(action, 5_000, WREN, c = Start(1, 1), o = 0)
