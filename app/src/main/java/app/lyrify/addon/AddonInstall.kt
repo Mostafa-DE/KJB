@@ -350,11 +350,18 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
         const val CONFIRM_TIMEOUT_MS: Long = 10 * 60_000
     }
 
-    /** Starts getting the add-on, unless that is under way. */
+    /**
+     * Starts getting the add-on, unless that is under way. A try just cancelled may still be ending (a blocking read or
+     * check): this one starts once it has, so the two never write the same part, and its last Idle never hides this one.
+     */
     @Synchronized
     fun start() {
         if (work?.isActive == true) return
-        work = scope.launch { run() }
+        val before = work
+        work = scope.launch {
+            before?.join()
+            run()
+        }
     }
 
     /** The user is on the way to the phone's install switch from this install ([toSwitch]), and not back yet. */
@@ -379,7 +386,6 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
     fun cancel() {
         atSwitch = false
         work?.cancel()
-        work = null
         _state.value = InstallState.Idle
     }
 

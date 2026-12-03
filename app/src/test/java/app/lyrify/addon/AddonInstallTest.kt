@@ -4,12 +4,14 @@ import android.content.pm.PackageInstaller
 import app.lyrify.models.Download
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,6 +35,9 @@ class AddonInstallTest {
         var allowed = false
         var outcome = CompletableDeferred<InstallOutcome>()
         var downloadWaits: CompletableDeferred<Unit>? = null
+
+        /** The next download's network read, blocking: it does not notice Cancel until it returns. */
+        var blockingRead: CompletableDeferred<Unit>? = null
         var onDisk = false
 
         /** What happens while the file is checked (a blocking hash that does not notice cancelling): the user's Cancel, say. */
@@ -41,6 +46,10 @@ class AddonInstallTest {
         override suspend fun download(progress: suspend (Long, Long) -> Unit): Download {
             calls += "download"
             this.progress.forEach { progress(it, 69) }
+            blockingRead?.let { read ->
+                blockingRead = null
+                withContext(NonCancellable) { read.await() }
+            }
             downloadWaits?.await()
             if (downloaded == Download.Done) onDisk = true
             return downloaded
@@ -249,6 +258,24 @@ class AddonInstallTest {
 
         assertEquals(InstallState.Idle, installer.state.value)
         assertEquals(0, failures)
+    }
+
+    @Test
+    fun `Cancel then Get again waits for the old try to end, and the old one's end never hides the new one`() = runTest {
+        val read = CompletableDeferred<Unit>()
+        phone.blockingRead = read
+        val installer = installer()
+        installer.start()
+        runCurrent()
+
+        installer.cancel()
+        installer.start()
+        runCurrent()
+        assertEquals("one download at a time on the part", listOf("download"), phone.calls)
+
+        read.complete(Unit)
+        runCurrent()
+        assertEquals(InstallState.NeedsPermission, installer.state.value)
     }
 
     @Test
