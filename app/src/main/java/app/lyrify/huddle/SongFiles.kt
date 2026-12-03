@@ -1243,6 +1243,8 @@ class SongFiles(
         }
         if (links.size != file.size || links.parts != file.parts || links.urls.size != file.parts) return Pulled.BROKEN
         var refused = 0
+        // A kept song's parts not uploaded yet are waited for only so long with none coming (c5): then its job's backoff.
+        var stalled = 0L
         // A window goes on till the Camp lets it go ([played]): a seek back fetches the records it let go again.
         while (!arrival.keep || !arrival.complete) {
             if (arrival.failed) return Pulled.BROKEN
@@ -1276,6 +1278,7 @@ class SongFiles(
                     if (part != (last + 1) / FileSeal.PART_RECORDS || last + 1 == arrival.records) arrival.keepMap()
                     got(arrival.count)
                     refused = 0
+                    stalled = 0
                 }
                 else -> {
                     if (answer.status == NOT_FOUND) {
@@ -1284,7 +1287,9 @@ class SongFiles(
                             log("song file: a part is missing from a finished upload")
                             return Pulled.BROKEN
                         }
+                        if (arrival.keep && stalled >= STALLED_MS) return Pulled.RETRY.also { arrival.keepMap() }
                         delay(MISSING_PART_MS)
+                        stalled += MISSING_PART_MS
                     } else {
                         log("song file: a part's download answered ${answer.status}")
                         if (++refused > REFUSALS) return Pulled.RETRY
@@ -1665,6 +1670,9 @@ class SongFiles(
 
         /** A part not uploaded yet is asked for again after this (spec 3.2). */
         private const val MISSING_PART_MS: Long = 2_000
+
+        /** A kept song waits this long for parts not uploaded yet, none coming (c5): then its job tries again later. */
+        private const val STALLED_MS: Long = 2 * 60_000
 
         /** How long a song file's entry stays after it ended: Ask again still finds the song. */
         const val KEEP_MS: Long = 30L * 24 * 60 * 60_000

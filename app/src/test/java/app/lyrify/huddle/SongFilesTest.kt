@@ -1911,6 +1911,26 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a kept Camp song whose upload stalls stops asking after a while, so its job backs off and its notification ends`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val song = sender.song(Random(56).nextBytes(200_000))
+        sender.phone.library += song
+        assertTrue(sender.files(backgroundScope).send(song.ref, listOf(wren.id), "k".repeat(22)))
+        // Never uploaded: the host's phone stopped.
+        val file = sender.friends.cards.single().second.file!!
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.putIncoming(listOf(IncomingFile(file.fileId, null, CardSong("Paper Lantern", "Kit Calloway", null, 201_000), file, at = 1_000)))
+
+        // The server answers 1,000 times at most here: asked till then, the job never ended.
+        server.getsLeft = 1_000
+        assertEquals(FileStep.RETRY, files.receive(file.fileId))
+        assertTrue("it stopped by itself, not at the server's last answer", server.gets.size < 1_000)
+        assertEquals(FileStage.RECEIVING, files.incoming.value.getValue(file.fileId).stage)
+    }
+
+    @Test
     fun `two sends of one song at once make one file on the server, the second granted it`() = runBlocking {
         val server = FakeFiles { 1_000L }
         val sender = Side("sender", server, listOf(wren, juniper))
