@@ -252,8 +252,10 @@ class LibraryListsTest {
         // sort kept and sorts nothing, and leaves the list as it was unless its songs changed (area council u4).
         listOf(
             "snapshotFlow { Kept(if (settings.songFilter != LyricsFilter.ALL) ui.ledger else null) }.collectLatest { kept ->",
-            "val all = inOrder.value?.takeIf { it.first == order }?.second ?: sortSongs(library.songs, settings.songSort, settings, settings.songReversed, known)",
-            "if (songs == before?.first && sameDay) return@withContext all to before",
+            // Sorted once, before any write is read, kept by what the order reads only (council round 2, Opus P2-A).
+            "val all = inOrder.value?.takeIf { (by, _) -> by[0] === library && by[1] == sorting && by[2] === known }?.second",
+            "?: withContext(Dispatchers.Default) { sortSongs(library.songs, settings.songSort, settings, settings.songReversed, known) }",
+            "if (songs == before?.first && sameDay) return@withContext before",
         ).forEach { assertTrue(it, songsTab.contains(it)) }
         // Only the open sort sheet reads it, for its counts.
         assertFalse(songsTab.substringBefore("if (sorting) {").contains("val ledger = ui.ledger"))
