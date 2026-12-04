@@ -2221,6 +2221,27 @@ class SongFilesTest {
     }
 
     @Test
+    fun `No thanks lets their song go from this phone at once, and a month-old part all here goes at that start (council)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(100).nextBytes(300_000), backgroundScope)
+        val (oldId, oldCard) = sent(server, Random(102).nextBytes(300_000), backgroundScope)
+        var now = 2_000L
+        val receiver = Side("receiver", server, listOf(juniper), clock = { now })
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        files.received(juniper, Message.Share("m2", 2_000, oldCard))
+        receiver.phone.library += receiver.song(Random(101).nextBytes(290_000), at = "Music/Rips/Paper Lantern.mp3")
+        assertEquals(FileStep.FAILED, files.receive(fileId))
+        assertEquals(FileStep.FAILED, files.receive(oldId))
+
+        assertTrue(files.decline(fileId))
+        assertEquals("only the one still asked about", listOf(oldId), receiver.dir.list().orEmpty().map { it.substringBefore('.') }.distinct())
+        now = 2_000L + SongFiles.KEEP_MS + 1
+        receiver.files(backgroundScope).start()
+        assertEquals(emptyList<String>(), receiver.dir.list().orEmpty().toList())
+    }
+
+    @Test
     fun `Get it on a song all here saves it on any network with Wi-Fi only on, as KJB comes to the front or the switch moves (council)`() = runTest {
         val server = FakeFiles { 1_000L }
         val (fileId, card) = sent(server, Random(91).nextBytes(300_000), backgroundScope)

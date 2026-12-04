@@ -765,8 +765,8 @@ class SongFiles(
     suspend fun start() {
         val now = clock()
         // All here, its save not gone yet or asked about first (c5): never expired nor deleted, as it needs nothing of the
-        // server but its ack.
-        val here = withContext(Dispatchers.IO) { book().incoming.filter { (it.stage in UNDER_WAY || it.stage == FileStage.OTHER_COPY) && !it.temporary && arrival(it).complete }.mapTo(HashSet()) { it.fileId } }
+        // server but its ack; unless its entry goes now, a month on (council).
+        val here = withContext(Dispatchers.IO) { book().incoming.filter { now - it.at < KEEP_MS && (it.stage in UNDER_WAY || it.stage == FileStage.OTHER_COPY) && !it.temporary && arrival(it).complete }.mapTo(HashSet()) { it.fileId } }
         // A book not read or not written stops here: its parts stay, and what is under way goes on at the next start (fx17).
         val book = change { book ->
             book.copy(
@@ -1540,7 +1540,11 @@ class SongFiles(
         if (token != null && !server.ackFile(fileId, token)) return@withLock false
         // No thanks to a card on request (u6): its sender hears this phone has the song, so it never goes up for it.
         if (entry.file.onRequest) entry.friendId?.let { tell(it, entry.song, fileId, have = true) }
-        change { book -> book.copy(incoming = book.incoming.filterNot { it.fileId == fileId && it.stage == FileStage.OTHER_COPY }) } != null
+        change { book -> book.copy(incoming = book.incoming.filterNot { it.fileId == fileId && it.stage == FileStage.OTHER_COPY }) } ?: return@withLock false
+        // Its part goes now, never left till the next start (council).
+        arrival(entry).delete()
+        arrivals.remove(fileId)
+        true
     }
 
     /** Settings' Wi-Fi only switched to [on]: the downloads still to come wait for it, or not, from now on. */

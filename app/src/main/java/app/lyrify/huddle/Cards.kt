@@ -1139,6 +1139,7 @@ fun cardMatchers(
 ): Flow<CardMatcher> = combine(
     libraries.mapNotNull { (it as? LibraryState.Ready)?.library?.songs }.distinctUntilChanged { old, new -> old === new },
     downloads.map { ui -> ui.items.filter { it.card != null && it.state is DownloadState.Done } to ui.answers }.distinctUntilChanged(),
-    received.map { files -> files.filter { it.saved != null } }.distinctUntilChanged { old, new -> old.map { it.song to it.saved } == new.map { it.song to it.saved } },
+    // Saved only: a name written down as it lands (c5) is no song yet (council).
+    received.map { files -> files.filter { it.saved != null && it.stage == FileStage.SAVED } }.distinctUntilChanged { old, new -> old.map { it.song to it.saved } == new.map { it.song to it.saved } },
 ) { songs, links, saved -> Triple(songs, links, saved) }
     .mapLatest { (songs, links, saved) -> withContext(compute) { build(songs, links.first, links.second, saved) } }

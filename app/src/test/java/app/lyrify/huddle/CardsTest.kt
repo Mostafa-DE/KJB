@@ -1284,6 +1284,8 @@ class CardsTest {
         // A friend's song file on its way changes nothing a matcher uses; saved, it does (fx8).
         files.value = listOf(received(lantern, null, FileStage.RECEIVING))
         files.value = listOf(received(lantern, null, FileStage.RECEIVING).copy(got = 1))
+        // Its name written down as it lands (c5) is no song saved yet either (council).
+        files.value = listOf(received(lantern, "/storage/emulated/0/Music/Made up/Tide.mp3", FileStage.RECEIVING))
         assertEquals(2, builds)
         files.value = listOf(received(lantern, "/storage/emulated/0/Music/Made up/Tide.mp3"))
         assertEquals(3, builds)
