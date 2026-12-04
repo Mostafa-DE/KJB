@@ -222,14 +222,6 @@ fun SongListFrame(
                 if (loaded) content(list)
             }
         }
-        // Still read after Library's wait for what leads it: the "Looking up" glyph, no words (council round 2, P3-E).
-        if (!loaded) {
-            val late by produceState(false) {
-                delay(HEAD_WAIT_MS)
-                value = true
-            }
-            if (late) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { BrandGlyph(width = 28.dp, sweeping = true) }
-        }
     }
 }
 
@@ -257,7 +249,23 @@ fun SongPageFrame(
     LocalTabPage.current?.OwnTopBar(if (selection.active) { under, backdrop -> SelectionTopBar(selection, songs, under, backdrop) { selection = it } } else null)
     PageFrame(
         topBar = { under, backdrop -> if (selection.active) SelectionTopBar(selection, songs, under, backdrop) { selection = it } else topBar(under, backdrop) },
-    ) { padding -> body(list, padding) }
+    ) { padding ->
+        body(list, padding)
+        // Still read after Library's wait for what leads it: the "Looking up" glyph, no words (council round 2, P3-E; on
+        // Favourites too, council round 3). Only while the page shows: kept behind another dock destination, beside the
+        // tab shown or under the player, it would sweep every frame unseen (council round 3, Opus P3-1).
+        if (!loaded && LocalLayerHeaded.current && LocalTabCurrent.current) {
+            val nav = LocalNavigator.current
+            val uncovered by remember(nav) { derivedStateOf { nav.state.views.isEmpty() } }
+            if (uncovered) {
+                val late by produceState(false) {
+                    delay(HEAD_WAIT_MS)
+                    value = true
+                }
+                if (late) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { BrandGlyph(width = 28.dp, sweeping = true) }
+            }
+        }
+    }
     SongSheetsHost(sheets, ui) { selection = SongSelection() }
     sheet(list)
 }
@@ -747,7 +755,8 @@ fun LyricsIcon(modifier: Modifier = Modifier) {
 /**
  * A row that opens something (a folder, an artist, a playlist, a queue): its tile, title, line and a chevron. One
  * TalkBack stop. With [favourite] a second tap soon after the one that opened it makes that a favourite
- * ([doubleTapFavourite]). A song's row (a friend's play) ends its line with the song's length, [lengthMs].
+ * ([doubleTapFavourite]). A song's row (a friend's play) ends its line with the song's length, [lengthMs]. An empty
+ * [sub] keeps the line's room and says nothing (a count still read).
  */
 @Composable
 fun NavRow(
@@ -762,7 +771,7 @@ fun NavRow(
     trailing: (@Composable () -> Unit)? = { Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
     onClick: () -> Unit,
 ) {
-    val words = description ?: listOfNotNull(title, sub, lengthWords(lengthMs).ifEmpty { null }).joinToString(", ")
+    val words = description ?: listOfNotNull(title, sub?.ifEmpty { null }, lengthWords(lengthMs).ifEmpty { null }).joinToString(", ")
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),

@@ -457,13 +457,15 @@ internal fun NewMark() {
  * Whether a friend's song is here: in your library (teal, as suggestions'), maybe, or not (coral). [some]: "3 of 12" for a
  * list. [file]: the song's own file and its words ([copyWords]), said instead of Not in your library: on its way or saved
  * (as maybe), or not to be had (coral). [had]: its audio was on this phone already (u6), In your library as any song you
- * have, the library listing that copy or not yet (the owner's pick A).
+ * have (the owner's pick A) while the library lists that copy.
  */
 @Composable
 internal fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<Int, Int>? = null, file: Pair<FileStage, String>? = null, had: Boolean = false) {
     val brand = LocalBrandColors.current
     val colors = MaterialTheme.colorScheme
-    val have = if (had) Have.ALL else haveOf(match, some, file?.first)
+    // Its copy here: In your library while the library lists it ([match], or till it is read), else as any card, deleted
+    // since (council, Grok review).
+    val have = if (had && match == null) Have.ALL else haveOf(match, some, file?.first.takeUnless { had })
     val (ground, ink, icon) = when (have) {
         Have.ALL -> Triple(brand.suggestionContainer, brand.suggestion, R.drawable.ic_check)
         Have.SOME, Have.MAYBE -> Triple(colors.surfaceContainerHighest, colors.onSurface, R.drawable.ic_help)

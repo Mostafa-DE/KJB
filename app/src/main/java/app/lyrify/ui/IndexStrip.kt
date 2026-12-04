@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -53,7 +54,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -414,6 +417,13 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
     val alpha = animateFloatAsState(if (shows) 1f else 0f, motion(tween(if (shows) Motion.SHORT_MS else if (atRows) Motion.ARRIVE_MS else Motion.QUICK_MS), reduced), label = "strip")
     // It takes touches and keeps Back off for as long as it is drawn, through its fade too.
     val drawn by remember(shows) { derivedStateOf { shows || alpha.value > 0f } }
+    // Meanwhile Library's tab pages leave a finger landing on it to it, even one leaning sideways (council round 3).
+    val rows = LocalSidewaysRows.current
+    val bounds = remember { Kept(Rect.Zero) }
+    DisposableEffect(rows, strip, drawn) {
+        if (drawn) rows?.set(strip, bounds.value)
+        onDispose { rows?.remove(strip) }
+    }
     fun jump(stop: Int) {
         latest.stops[stop].item?.let { jumps.trySend(jumpItem(strip.total(), after, latest.size, it)) }
     }
@@ -427,6 +437,10 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
                 .align(Alignment.CenterEnd)
                 .width(STRIP_WIDTH)
                 .fillMaxHeight()
+                .onGloballyPositioned {
+                    bounds.value = it.boundsInWindow()
+                    if (drawn) rows?.set(strip, bounds.value)
+                }
                 .graphicsLayer { this.alpha = alpha.value }
                 .background(colors.surfaceContainerHigh, RoundedCornerShape(topStart = STRIP_WIDTH / 2, bottomStart = STRIP_WIDTH / 2))
                 .then(
@@ -594,6 +608,12 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: B
     val jumps = remember(strip) { Channel<Int>(Channel.CONFLATED) }
     LaunchedEffect(jumps) { for (item in jumps) strip.scrollTo(item) }
     val thumbAt = remember { Kept<LayoutCoordinates?>(null) }
+    // As the strip's: Library's tab pages leave a finger landing on it to it while it shows (Grok's review of round 3).
+    val rows = LocalSidewaysRows.current
+    DisposableEffect(rows, strip, drawn) {
+        if (drawn) thumbAt.value?.takeIf { it.isAttached }?.let { rows?.set(strip, it.boundsInWindow()) }
+        onDispose { rows?.remove(strip) }
+    }
     BoxWithConstraints(modifier) {
         val travel = (maxHeight - HANDLE_TOUCH_HEIGHT).coerceAtLeast(0.dp)
         val travelPx = with(LocalDensity.current) { travel.toPx() }
@@ -604,7 +624,10 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: B
                 .offset { IntOffset(0, (travelPx * fraction).roundToInt()) }
                 .size(HANDLE_TOUCH_WIDTH, HANDLE_TOUCH_HEIGHT)
                 .graphicsLayer { this.alpha = alpha.value }
-                .onGloballyPositioned { thumbAt.value = it }
+                .onGloballyPositioned {
+                    thumbAt.value = it
+                    if (drawn) rows?.set(strip, it.boundsInWindow())
+                }
                 .then(
                     if (!drawn) {
                         Modifier

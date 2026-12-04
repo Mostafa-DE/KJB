@@ -15,6 +15,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.SecureRandom
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * KJB 4.2's wake-ups and notifications (spec 4, lane A5) between made-up phones on one fake server: what shows only while
@@ -511,7 +512,7 @@ class HuddlePushTest {
     }
 
     @Test
-    fun `a friend's Get your copy kept for you to choose shows on the songs channel, one sent at once or not here shows nothing`() = runTest {
+    fun `a friend's Get your copy kept for you to choose shows on the songs channel, one sent at once or not here shows nothing`() = runTest(timeout = 30.seconds) {
         // 4.2 integration (gc1's Ask me before sending, a5's notices): SongFiles has kept the ask, or not, before this part hears it.
         val kept = ArrayList<ResendAsk>()
         val wren = phone("Wren") { kept }
@@ -530,6 +531,10 @@ class HuddlePushTest {
         // An ask to send a song file again is not one for your copy, even of the same song.
         kept += ResendAsk(juniperOnWren.id, bell, hash = "audio-mp3:" + "a1".repeat(32), fileId = "Zm9vYmFyYmF6cXV4MTIzNA", at = now)
         juniper.huddle.post(wrenOnJuniper.id, wake = true) { id, at -> Message.CampSignal(id, at, null, CampSignalType.WANT, song = bell) }
+        wren.huddle.sync()
+        assertEquals(1, wren.shown.notices.size)
+        // A need it to a card on request (u6) answers that card, never the ask kept for that song (council).
+        juniper.huddle.post(wrenOnJuniper.id, wake = true) { id, at -> Message.CampSignal(id, at, null, CampSignalType.WANT, song = lantern, fileId = "Zm9vYmFyYmF6cXV4MTIzNA") }
         wren.huddle.sync()
         assertEquals(1, wren.shown.notices.size)
 

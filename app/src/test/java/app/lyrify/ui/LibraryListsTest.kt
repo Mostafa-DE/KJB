@@ -454,7 +454,8 @@ class LibraryListsTest {
         val nav = parts.substringAfter("fun NavRow(").substringBefore("\n}\n")
         assertTrue(nav.contains("lengthMs: Long = 0,"))
         assertTrue(nav.contains("SongLength(lengthMs, Modifier.padding(start = 8.dp))"))
-        assertTrue(nav.contains("description ?: listOfNotNull(title, sub, lengthWords(lengthMs).ifEmpty { null }).joinToString(\", \")"))
+        // Changed on purpose (council round 3): an empty line (a count still read) is not said.
+        assertTrue(nav.contains("description ?: listOfNotNull(title, sub?.ifEmpty { null }, lengthWords(lengthMs).ifEmpty { null }).joinToString(\", \")"))
     }
 
     @Test
