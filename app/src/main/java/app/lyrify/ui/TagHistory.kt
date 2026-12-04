@@ -74,9 +74,12 @@ fun TagHistoryPage() {
     val resources = LocalResources.current
     val toasts = LocalToasts.current
     val access = rememberNotificationAccess()
-    var version by remember { mutableIntStateOf(0) }
     var undoing by remember { mutableStateOf<Long?>(null) }
-    val rows by produceState<List<HistoryRow>?>(null, version) { value = withContext(Dispatchers.IO) { historyRows(TagsGraph.undo(context).memory()) } }
+    // Read again after each write and Undo; an Undo's button stays off until the list read after it is in.
+    val rows by produceState<List<HistoryRow>?>(null, finished) {
+        value = withContext(Dispatchers.IO) { historyRows(TagsGraph.undo(context).memory()) }
+        undoing = null
+    }
     PageFrame(topBar = { under, backdrop -> BackTopBar(stringResource(R.string.edit_history), under, backdrop) { nav.back() } }) { padding ->
         FadeThrough(rows, Modifier.fillMaxSize(), kind = { it == null }) { read ->
             val shown = read ?: return@FadeThrough
@@ -95,8 +98,7 @@ fun TagHistoryPage() {
                             val app = context.applicationContext
                             edits.launch {
                                 val result = undoEdit(app, row.id)
-                                undoing = null
-                                version++
+                                finished++
                                 toasts.show(undoneToast(resources, result))
                             }
                         }
@@ -155,6 +157,9 @@ private val EditKind.icon: Int
 /** Tag edits run here: a write runs to its end, and says how it went, even when the screen that started it closes. */
 private val edits = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
 
+/** How many writes and Undos [edits] has finished: History reads its list again at each. */
+private var finished by mutableIntStateOf(0)
+
 /** Shows [toast] from [edits], so it stays up after the screen that asked for it closes. */
 internal fun ToastState.later(toast: Toast) {
     edits.launch { show(toast) }
@@ -178,11 +183,12 @@ internal fun startWrite(
     val app = context.applicationContext
     edits.launch {
         val result = writeEdit(app, plans, kind, label)
+        finished++
         edits.launch {
             val entry = (result as? BatchResult.Done)?.entryId
             val toast = writtenToast(resources, result, saved, plans.count { it.job != null })
             if (toasts().show(toast.copy(action = entry?.let { resources.getString(R.string.lib_undo) })) && entry != null) {
-                toasts().show(undoneToast(resources, undoEdit(app, entry)))
+                toasts().show(undoneToast(resources, undoEdit(app, entry).also { finished++ }))
             }
         }
         after(result)

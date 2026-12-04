@@ -329,6 +329,21 @@ class EditTagsUiTest {
         compose.onNodeWithText(compose.activity.getString(R.string.edit_leave_title)).assertExists()
     }
 
+    // History
+
+    /** Council u7 (2026-12-02): Undo was on again before the list showed it done, and History missed a Save still running. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `History reads its list again after every write and Undo, and an Undo stays off until that list is in`() {
+        val history = File("src/main/java/app/lyrify/ui/TagHistory.kt").readText()
+        val page = history.substringAfter("fun TagHistoryPage(").substringBefore("\n}\n")
+        val write = history.substringAfter("internal fun startWrite(").substringBefore("\n}\n")
+
+        assertTrue(Regex("""produceState<List<HistoryRow>\?>\(null, finished\) \{\s+value = withContext\(Dispatchers\.IO\) \{[^\n]*\}\s+undoing = null""").containsMatchIn(page))
+        assertTrue(Regex("""undoEdit\(app, row\.id\)\s+finished\+\+""").containsMatchIn(page))
+        assertTrue(Regex("""val result = writeEdit\(app, plans, kind, label\)\s+finished\+\+""").containsMatchIn(write))
+        assertTrue(Regex("""undoEdit\(app, entry\)\.also \{ finished\+\+ \}""").containsMatchIn(write))
+    }
+
     // The keyboard's action
 
     @Test(timeout = TIMEOUT_MS)
