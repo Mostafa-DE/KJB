@@ -83,7 +83,7 @@ class DuplicatesTest {
         scope = this,
         io = StandardTestDispatcher(testScheduler),
         clock = { BASE + testScheduler.currentTime },
-        hasher = ContentHasher(sliceBytes = 4, fullLimit = 32, open = ::open),
+        hasher = ContentHasher(sliceBytes = 4, open = ::open),
         ownWrite = kjbTagWrites { history },
         log = { logs += it },
     )
