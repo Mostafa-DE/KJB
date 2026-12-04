@@ -2,6 +2,7 @@ package app.lyrify.addon
 
 import android.content.pm.PackageInstaller
 import app.lyrify.models.Download
+import app.lyrify.models.fullDisk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.ExperimentalCoroutinesApi

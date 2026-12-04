@@ -24,6 +24,7 @@ import app.lyrify.models.Download
 import app.lyrify.models.ModelDownloader
 import app.lyrify.models.ModelHosts
 import app.lyrify.models.ModelStore
+import app.lyrify.models.fullDisk
 import app.lyrify.overnight.AiLyrics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -368,10 +369,6 @@ internal fun roomFor(context: Context, folder: File, copy: Long): Long = runCatc
 
 /** The install session's copy of [bytes] does not fit on [folder]'s volume ([roomFor]). False when Android cannot tell. */
 internal fun noRoomFor(context: Context, folder: File, bytes: Long): Boolean = roomFor(context, folder, bytes) < bytes
-
-/** A full disk, by what Android's write says (ENOSPC), as the Downloads add-on reads it (dl-addon DlRuns.noRoom). */
-internal fun fullDisk(e: Throwable): Boolean =
-    generateSequence(e) { it.cause }.any { cause -> cause.message?.let { "ENOSPC" in it || "No space left" in it } == true }
 
 private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 

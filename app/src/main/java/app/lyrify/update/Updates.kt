@@ -22,7 +22,6 @@ import app.lyrify.addon.KjbAddon
 import app.lyrify.addon.KjbAddons
 import app.lyrify.addon.archiveSigning
 import app.lyrify.addon.copyVerified
-import app.lyrify.addon.fullDisk
 import app.lyrify.addon.noRoomFor
 import app.lyrify.addon.roomFor
 import app.lyrify.addon.signed
@@ -34,6 +33,7 @@ import app.lyrify.models.Download
 import app.lyrify.models.ModelDownloader
 import app.lyrify.models.ModelSpec
 import app.lyrify.models.ModelStore
+import app.lyrify.models.fullDisk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
