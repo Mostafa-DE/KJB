@@ -171,6 +171,27 @@ class DuplicatesStoreTest {
     }
 
     @Test
+    fun `identical groups the old 64 MB rule could have got wrong are dropped, and everything else stays`() {
+        val big = 64L * 1024 * 1024
+        fun wav(id: Long, size: Long) = file(id, size).copy(path = "/storage/emulated/0/Music/$id Lanterns.wav", displayName = "$id Lanterns.wav", mimeType = "audio/x-wav")
+        fun flac(id: Long, size: Long) = file(id, size).copy(path = "/storage/emulated/0/Music/$id Lanterns.flac", displayName = "$id Lanterns.flac", mimeType = "audio/flac")
+        val suspect = DuplicateGroup(Confidence.IDENTICAL, listOf(wav(1, big), wav(2, big)))
+        val kept = listOf(
+            DuplicateGroup(Confidence.IDENTICAL, listOf(wav(3, big - 1), wav(4, big - 1))),
+            DuplicateGroup(Confidence.IDENTICAL, listOf(flac(5, big * 2), flac(6, big * 2))),
+            DuplicateGroup(Confidence.SAME_SONG, listOf(wav(7, big), wav(8, big + 9))),
+        )
+        val stored = memory.copy(results = memory.results?.copy(groups = listOf(suspect) + kept), pendingTrash = listOf(wav(2, big)))
+
+        val loaded = DuplicatesJson.decode(DuplicatesJson.encode(stored))
+        assertEquals(kept, loaded?.results?.groups)
+        assertEquals(listOf(2L), loaded?.pendingTrash?.map { it.id })
+        assertEquals(memory.notDuplicates, loaded?.notDuplicates)
+        assertEquals(memory.trashed, loaded?.trashed)
+        assertEquals(2, DuplicatesJson.VERSION)
+    }
+
+    @Test
     fun `results without a scan time are no results, and the decisions still load`() {
         val loaded = DuplicatesJson.decode("""{"version":2,"results":{"groups":[]},"notDuplicates":["1,2"]}""")
         assertNull(loaded?.results)

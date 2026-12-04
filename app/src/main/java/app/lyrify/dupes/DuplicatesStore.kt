@@ -1,6 +1,7 @@
 package app.lyrify.dupes
 
 import app.lyrify.data.StartedOver
+import app.lyrify.tags.AudioFormat
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -96,11 +97,21 @@ object DuplicatesJson {
         )
     }
 
-    /** The results, with the groups this version reads (and that still are groups); null without a scan time. */
+    /**
+     * The results, with the groups this version reads (and that still are groups); null without a scan time. Earlier
+     * builds called files of [OLD_FULL_LIMIT] or more in a format with no audio-only hash Identical on their first and
+     * last bytes alone, so those Identical groups are dropped; the next scan finds them again if they are.
+     */
     private fun results(stored: JsonObject): ScanResults? {
         val scannedAt = (stored[SCANNED_AT_KEY] as? JsonPrimitive)?.longOrNull ?: return null
         val scanned = (stored[SCANNED_KEY] as? JsonPrimitive)?.intOrNull ?: 0
-        return ScanResults(scannedAt, scanned, items(stored[GROUPS_KEY], DuplicateGroup.serializer()).filter { it.files.size > 1 })
+        val groups = items(stored[GROUPS_KEY], DuplicateGroup.serializer()).filter { group ->
+            group.files.size > 1 && !(
+                group.confidence == Confidence.IDENTICAL &&
+                    group.files.any { it.size >= OLD_FULL_LIMIT && it.path.substringAfterLast('.', "").lowercase() !in AudioFormat.EXTENSIONS }
+                )
+        }
+        return ScanResults(scannedAt, scanned, groups)
     }
 
     private fun <T> items(element: JsonElement?, serializer: KSerializer<T>): List<T> =
@@ -128,6 +139,7 @@ object DuplicatesJson {
     private const val SCANNED_AT_KEY: String = "scannedAt"
     private const val SCANNED_KEY: String = "scanned"
     private const val GROUPS_KEY: String = "groups"
+    private const val OLD_FULL_LIMIT: Long = 64L * 1024 * 1024
 }
 
 /**

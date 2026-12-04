@@ -14,12 +14,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
 import java.io.File
 
 /** The per-path lock the lyrics pipeline, the tag writer and the journal recovery share. Made-up names only. */
 class PathLocksTest {
     @get:Rule
     val folder = TemporaryFolder()
+
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(60)
 
     private val song = "/storage/emulated/0/Music/KJB test/Paper Lantern.mp3"
     private val other = "/storage/emulated/0/Music/KJB test/Tin Roof.mp3"
@@ -75,6 +79,22 @@ class PathLocksTest {
         held.join()
         assertTrue(song in locks)
         assertFalse(locks.tryHold(song))
+    }
+
+    @Test
+    fun `a wait for writers waits for tryHold and hold, not for a lyrics lookup`() = runTest {
+        val locks = PathLocks()
+        locks.exclusive(song) {
+            locks.awaitWriters(song)
+        }
+        for (take in listOf<suspend () -> Unit>({ assertTrue(locks.tryHold(song)) }, { locks.hold(song) })) {
+            take()
+            val waiting = launch { locks.awaitWriters(song) }
+            runCurrent()
+            assertFalse(waiting.isCompleted)
+            locks.release(song)
+            waiting.join()
+        }
     }
 
     @Test
