@@ -199,12 +199,13 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
     val open = seen?.let { it >= month } != true
     // Read again when a song is left out of Insights or let back in: a month whose plays all left has no recap.
     // Read off the main thread; never null again once read or skipped, so a card coming due while the app runs leaves
-    // the tabs showing while it is read.
-    val months by produceState<List<YearMonth>?>(null, month, settings.library.leftOutOfInsights, open) {
-        value = if (open) withContext(Dispatchers.Default) { StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) } else value.orEmpty()
+    // the tabs showing while it is read. Each with the month it was read in: on the 1st, last month's list decides only
+    // last month's card, kept until this month's read is done, never the new month's (council round 3).
+    val months by produceState<Pair<YearMonth, List<YearMonth>>?>(null, month, settings.library.leftOutOfInsights, open) {
+        value = if (open) month to withContext(Dispatchers.Default) { StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) } else value ?: (month to emptyList())
         // Kept only from this read: on the 1st the months read last month are still shown until it is done.
         if (open) {
-            val due = recapDue(month, value.orEmpty(), seen)
+            val due = recapDue(month, value?.second.orEmpty(), seen)
             Lyrify.settings(context).update { if (it.nav.recapRead == month && it.nav.recapDue == due) it else it.copy(nav = it.nav.copy(recapRead = month, recapDue = due)) }
         }
     }
@@ -218,7 +219,7 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
     return remember(opensOn, month, seen, open, kept) {
         derivedStateOf(structuralEqualityPolicy()) {
             if (!waited && (state.value == null || inbox.value == null || (open && months == null && kept == null))) return@derivedStateOf null
-            val recap = if (open) month.takeIf { (months?.let { read -> recapDue(month, read, seen) } ?: kept) == true } else null
+            val recap = if (open) months.let { read -> if (read != null) read.first.takeIf { recapDue(it, read.second, seen) } else month.takeIf { kept == true } } else null
             LibraryHead(opensOn, recap, state.value?.friends.orEmpty().isNotEmpty(), state, inbox)
         }
     }.value
