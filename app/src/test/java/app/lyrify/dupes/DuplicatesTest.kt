@@ -391,6 +391,41 @@ class DuplicatesTest {
     }
 
     @Test
+    fun `a copy left unchecked that went since the scan is not a kept copy, so the last one is never moved`() = runTest {
+        val keep = song(1, "same bytes")
+        val copy = song(2, "same bytes", folderName = "b")
+        val third = song(3, "same bytes", folderName = "c")
+        library(keep, copy, third)
+        val engine = engine()
+        val group = scanned(engine).groups.single()
+        assertEquals(TrashAsk.ASKED, engine.askTrash(group, setOf(1L)))
+        // While KJB's dialog is up, another app deletes copy 2 and moves copy 3: no unchecked copy is left as listed.
+        rows = { ids -> listOf(keep, third.copy(path = third.path + ".moved")).filter { it.id in ids }.associateBy { it.id } }
+
+        assertEquals(Confirmation.Changed, engine.confirmShown())
+        assertEquals(TrashStep.None, engine.state.value.trash)
+        assertEquals(setOf(group.key), engine.state.value.stale)
+        assertTrue(DuplicatesStore(storeFile).load().pendingTrash.isEmpty())
+        assertTrue(cleaned.isEmpty())
+
+        // One unchecked copy still as listed is enough.
+        scanned(engine)
+        assertEquals(TrashAsk.ASKED, engine.askTrash(group, setOf(1L)))
+        rows = { ids -> listOf(keep, third).filter { it.id in ids }.associateBy { it.id } }
+        assertEquals(Confirmation.Ask(listOf(1L)), engine.confirmShown())
+    }
+
+    @Test
+    fun `a song sheet's Move has no copies to keep and asks as before`() = runTest {
+        val song = song(1, "only copy")
+        library(song)
+        val engine = engine()
+        engine.refreshTrashed()
+        assertTrue(engine.trash.ask(listOf(song)))
+        assertEquals(Confirmation.Ask(listOf(1L)), engine.trash.confirm(listOf(song)))
+    }
+
+    @Test
     fun `a group with copies left stays, still reviewed`() = runTest {
         library(song(1, "same bytes"), song(2, "same bytes", folderName = "b"), song(3, "same bytes", folderName = "c"))
         val engine = engine()

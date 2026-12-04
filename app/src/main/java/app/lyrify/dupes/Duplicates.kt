@@ -229,7 +229,9 @@ class Duplicates(
      * "Move to trash" in [group]'s sheet with the files [ids] checked: KJB's own dialog asks first ([TrashStep.Confirm]).
      * Any files of the group, the suggested keep too (it is only a hint), but never every copy left, so one always stays.
      * What an earlier request left waiting is settled first ([SongTrash.settleLeftover]): a copy the phone did move is
-     * gone, and the checked ones are weighed against the copies really left. The answer says what happened.
+     * gone, and the checked ones are weighed against the copies really left. The scan's copies left unchecked are
+     * checked against MediaStore before the phone is asked ([TrashStep.Confirm.keep]): one deleted by another app since
+     * keeps nothing. The answer says what happened.
      */
     suspend fun askTrash(group: DuplicateGroup, ids: Set<Long>): TrashAsk {
         if (ids.isEmpty()) return TrashAsk.NONE_CHECKED
@@ -244,7 +246,7 @@ class Duplicates(
         return when {
             files.size != ids.size || shown.key in now.stale -> TrashAsk.CHANGED
             files.size >= shown.files.size -> TrashAsk.KEEP_ONE
-            trash.ask(files) -> TrashAsk.ASKED
+            trash.ask(files, keep = shown.files.filter { it.id !in ids }) -> TrashAsk.ASKED
             else -> TrashAsk.NONE_CHECKED
         }
     }

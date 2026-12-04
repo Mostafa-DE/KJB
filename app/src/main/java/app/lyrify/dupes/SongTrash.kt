@@ -36,8 +36,11 @@ import java.util.concurrent.TimeUnit
 sealed interface TrashStep {
     data object None : TrashStep
 
-    /** KJB's own dialog asks: "Move 2 songs to trash?" */
-    data class Confirm(val files: List<AudioFile>) : TrashStep
+    /**
+     * KJB's own dialog asks: "Move 2 songs to trash?" At least one of [keep], the copies left unchecked in Duplicates,
+     * must still be as listed when it is answered ([SongTrash.confirm]).
+     */
+    data class Confirm(val files: List<AudioFile>, val keep: List<AudioFile> = emptyList()) : TrashStep
 
     /** The phone's dialog is open for [files] ([MediaStoreTrash]); its answer goes to [SongTrash.answered]. */
     data class System(val files: List<AudioFile>) : TrashStep
@@ -236,9 +239,9 @@ class SongTrash(
      * means none of them is up, and the answer that step waited for is not coming (its screen went, or the app died with
      * the dialog open). The files such a step left waiting are settled before the phone is asked again ([confirm]).
      */
-    fun ask(files: List<AudioFile>): Boolean {
+    fun ask(files: List<AudioFile>, keep: List<AudioFile> = emptyList()): Boolean {
         if (files.isEmpty()) return false
-        host.step { TrashStep.Confirm(files) }
+        host.step { TrashStep.Confirm(files, keep) }
         return true
     }
 
@@ -251,21 +254,23 @@ class SongTrash(
      * "Move to trash" in KJB's dialog, which shows [shown]: what an earlier request left waiting is settled first, then
      * the files are remembered (so an answer the app does not live to hear is still settled), and their MediaStore ids
      * are returned for the phone's own dialog ([MediaStoreTrash.request]). Nothing is asked unless that dialog is open on
-     * [shown], and a file that changed since it was listed blocks the request ([changed]). Cancelled before it returns
+     * [shown], and a file that changed since it was listed blocks the request ([changed]), as do copies to keep of which
+     * none is left as listed ([TrashStep.Confirm.keep]). Cancelled before it returns
      * (the page went), the phone's dialog never opens, so nothing is left waiting for its answer and a later trash can
      * ask.
      */
     suspend fun confirm(shown: List<AudioFile>): Confirmation {
-        if (host.step != TrashStep.Confirm(shown)) return Confirmation.NotAsked
+        val asked = host.step as? TrashStep.Confirm
+        if (asked?.files != shown) return Confirmation.NotAsked
         try {
             host.loaded()
-            return settling.withLock { confirmSettled(shown) }
+            return settling.withLock { confirmSettled(asked) }
         } catch (e: CancellationException) {
             withContext(NonCancellable) {
                 // Only what this confirm remembered goes (its step is the phone's dialog on [shown]): files an earlier
                 // request left waiting, the same ones or not, stay for the next settling.
                 val remembered = host.step == TrashStep.System(shown)
-                host.step { if (it == TrashStep.Confirm(shown) || it == TrashStep.System(shown)) TrashStep.None else it }
+                host.step { if (it == asked || it == TrashStep.System(shown)) TrashStep.None else it }
                 if (remembered) settling.withLock { host.commit(emptySet()) { if (it.pending == shown) it.copy(pending = emptyList()) else it } }
             }
             throw e
@@ -277,19 +282,21 @@ class SongTrash(
      * or MediaStore could not say), so remembering [shown] in its place forgets none of it. The step changes to the
      * phone's dialog with the memory, before any other settling can take [shown] for files whose answer was lost.
      */
-    private suspend fun confirmSettled(shown: List<AudioFile>): Confirmation {
+    private suspend fun confirmSettled(asked: TrashStep.Confirm): Confirmation {
+        val shown = asked.files
         val settled = withContext(NonCancellable + io) { settleWaiting() }
-        val now = if (settled) withContext(io) { rows(shown.map { it.id }) } else null
+        val now = if (settled) withContext(io) { rows((shown + asked.keep).map { it.id }) } else null
         if (now == null) {
-            close(shown)
+            close(asked)
             return Confirmation.Unavailable
         }
-        if (withContext(io) { shown.any { changed(it, now[it.id]) } }) {
-            close(shown)
-            host.changed(shown.map { it.id }.toSet())
+        val gone = withContext(io) { shown.any { changed(it, now[it.id]) } || asked.keep.isNotEmpty() && asked.keep.all { changed(it, now[it.id]) } }
+        if (gone) {
+            close(asked)
+            host.changed((shown + asked.keep).map { it.id }.toSet())
             return Confirmation.Changed
         }
-        if (host.step != TrashStep.Confirm(shown)) return Confirmation.NotAsked
+        if (host.step != asked) return Confirmation.NotAsked
         // The memory and the step change together, whatever happens to the caller meanwhile.
         withContext(NonCancellable) {
             host.commit(emptySet()) { it.copy(pending = shown) }
@@ -306,8 +313,8 @@ class SongTrash(
     private fun changed(file: AudioFile, row: AudioFile?): Boolean =
         row == null || row.path != file.path || row.displayName != file.displayName || row.size != file.size && !ownWrite(file, row)
 
-    /** KJB's dialog on [shown] closes, unless a newer step took its place. */
-    private fun close(shown: List<AudioFile>) = host.step { if (it == TrashStep.Confirm(shown)) TrashStep.None else it }
+    /** KJB's dialog [asked] closes, unless a newer step took its place. */
+    private fun close(asked: TrashStep.Confirm) = host.step { if (it == asked) TrashStep.None else it }
 
     /**
      * The phone's dialog answered. [approved] (RESULT_OK): for each file MediaStore confirms is trashed, the lyrics KJB
