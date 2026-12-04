@@ -355,8 +355,7 @@ fun EditAlbumView(view: FullScreen.EditAlbum) {
                     return@startWrite
                 }
                 run.done = true
-                // The album's page follows it to its new name, once a song has it and this editor has closed, on the
-                // screen shown then.
+                // The album's page follows it to its new name, once a song has it, on the screen shown then.
                 if (moved != null && result?.wroteAny() == true && awaitLibrary(context) { it.album(moved) != null }) {
                     awaitNavigator()?.rename(Page.Album(view.key), Page.Album(moved))
                 }

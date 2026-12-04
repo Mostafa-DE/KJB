@@ -76,6 +76,7 @@ import app.lyrify.tags.WriterRig
 import app.lyrify.tags.report
 import app.lyrify.tags.undoEdit
 import app.lyrify.tags.writeEdit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -105,6 +106,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Edit tags: its fields with the keyboard up (the trace of 4.2's "the keyboard pushes the content up and down"), Reset
@@ -873,6 +875,44 @@ class EditTagsUiTest {
         waitForToast(compose.activity.getString(R.string.edit_undone))
     }
 
+    /** Grok review of round 4: the first of two Undos to end turned History's Undo buttons on while the other ran. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `with History's Undo and the message's Undo both running, the buttons stay off until both end`() {
+        val lamp = written("Lamp Oil", 74)
+        val ash = written("Ash Line", 75)
+        historyFromRig()
+        open(listOf(lamp), library = listOf(lamp, ash, porch))
+        val first = undoInHistory()
+        compose.runOnUiThread {
+            toastsNow.current!!.dismiss()
+            navNow.show(FullScreen.EditTags(listOf(ash.ref)))
+        }
+        waitForFields()
+        field(TITLE).performTextReplacement("Ash Line (Live)")
+        save()
+        change()
+        waitForToast(compose.activity.getString(R.string.edit_saved))
+        waitFor { navNow.state.views.isEmpty() }
+        val second = compose.activity.getString(R.string.edit_undo_named, compose.activity.getString(R.string.edit_label_song, "Ash Line (Live)"))
+        waitFor { compose.onAllNodesWithContentDescription(second).fetchSemanticsNodes().isNotEmpty() }
+        val gates = listOf(CompletableDeferred<Unit>(), CompletableDeferred<Unit>())
+        val calls = AtomicInteger()
+        // Each Undo waits for the writer twice: its first wait is held.
+        rig.ready = { gates.getOrNull(calls.getAndIncrement())?.await() }
+
+        // History's Undo for the first edit, then the message's for the second, each held.
+        compose.onNodeWithContentDescription(first).performClick()
+        waitFor { calls.get() == 1 }
+        compose.runOnUiThread { toastsNow.current!!.dismiss(acted = true) }
+        waitFor { calls.get() == 2 }
+        gates[0].complete(Unit)
+        waitForToast(compose.activity.getString(R.string.edit_undone))
+
+        compose.onNodeWithContentDescription(second).assertIsNotEnabled()
+        gates[1].complete(Unit)
+        waitFor { true }
+    }
+
     /** Saves "Lamp Oil (Live)" in the open editor and opens History: the Undo button's name for that edit. */
     private fun undoInHistory(): String {
         field(TITLE).performTextReplacement("Lamp Oil (Live)")
@@ -938,16 +978,16 @@ class EditTagsUiTest {
         val write = history.substringAfter("internal fun startWrite(").substringBefore("\n}\n")
 
         // The Undo running is the process's, as the writes are, so a new page after a turn of the phone sees it.
-        assertTrue(Regex("""\nprivate var undoing by mutableStateOf<Long\?>\(null\)""").containsMatchIn(history))
+        assertTrue(Regex("""\nprivate var undoing by mutableIntStateOf\(0\)""").containsMatchIn(history))
         assertTrue(Regex("""\nprivate var undoneAt by mutableIntStateOf\(0\)""").containsMatchIn(history))
         // Only a list read from the Undo's own end on turns its button on again: never a write that ended meanwhile.
         assertTrue(Regex("""produceState<List<HistoryRow>\?>\(null, finished\) \{\s+val from = finished\s+value = withContext\(Dispatchers\.IO\) \{[^\n]*\}\s+readFrom = from""").containsMatchIn(page))
-        assertTrue(page.contains("enabled = access && undoing == null && readFrom >= undoneAt"))
+        assertTrue(page.contains("enabled = access && undoing == 0 && readFrom >= undoneAt"))
         // Set before the Undo, and cleared however it ends.
-        assertTrue(Regex("""undoing = row\.id\s+val app = context\.applicationContext\s+edits\.launch \{\s+val result = try \{\s+undoOrNull\(app, row\.id\)\s+\} finally \{\s+undoneAt = \+\+finished\s+undoing = null""").containsMatchIn(page))
+        assertTrue(Regex("""undoing\+\+\s+val app = context\.applicationContext\s+edits\.launch \{\s+val result = try \{\s+undoOrNull\(app, row\.id\)\s+\} finally \{\s+undoneAt = \+\+finished\s+undoing--""").containsMatchIn(page))
         assertTrue(Regex("""writeEdit\(app, plans, kind, label\)""").containsMatchIn(write))
         // The message's Undo, too.
-        assertTrue(Regex("""undoing = entry\s+val undone = try \{\s+undoOrNull\(app, entry\)\s+\} finally \{\s+undoneAt = \+\+finished\s+undoing = null""").containsMatchIn(write))
+        assertTrue(Regex("""undoing\+\+\s+val undone = try \{\s+undoOrNull\(app, entry\)\s+\} finally \{\s+undoneAt = \+\+finished\s+undoing--""").containsMatchIn(write))
     }
 
     // The keyboard's action
