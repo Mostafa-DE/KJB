@@ -187,6 +187,7 @@ class CarBrowse(
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.w(LOG_TAG, "car search failed: ${e.javaClass.simpleName}")
+                session.sendError(browser, SessionError(SessionError.ERROR_UNKNOWN, context.getString(R.string.auto_search_failed)))
                 0
             }
             session.notifySearchResultChanged(browser, query, songs, params)
