@@ -103,7 +103,6 @@ import app.lyrify.huddle.Received
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.withContext
 import java.text.Collator
 import java.time.ZoneId
@@ -204,18 +203,15 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
     // the tabs showing while it is read.
     val months by produceState<List<YearMonth>?>(null, month, settings.library.leftOutOfInsights, open) {
         value = if (open) withContext(Dispatchers.Default) { StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) } else value.orEmpty()
+        // Kept only from this read: on the 1st the months read last month are still shown until it is done.
+        if (open) {
+            val due = recapDue(month, value.orEmpty(), seen)
+            Lyrify.settings(context).update { if (it.nav.recapRead == month && it.nav.recapDue == due) it else it.copy(nav = it.nav.copy(recapRead = month, recapDue = due)) }
+        }
     }
     // What the month's first read found, kept in settings: a later cold start that month waits for no read of the play
     // log (council round 2). The read still runs, and what it finds is shown and kept.
     val kept = settings.nav.recapDue.takeIf { settings.nav.recapRead == month }
-    LaunchedEffect(month, open, seen) {
-        if (open) {
-            snapshotFlow { months }.filterNotNull().collect { read ->
-                val due = recapDue(month, read, seen)
-                Lyrify.settings(context).update { if (it.nav.recapRead == month && it.nav.recapDue == due) it else it.copy(nav = it.nav.copy(recapRead = month, recapDue = due)) }
-            }
-        }
-    }
     val waited by produceState(false) {
         delay(HEAD_WAIT_MS)
         value = true
