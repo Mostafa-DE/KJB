@@ -628,7 +628,15 @@ internal fun PlaylistPage(ui: LibraryUi, library: Library, id: String) {
         }
         if (sorted != null && songs.isEmpty()) {
             item(key = "empty", contentType = "empty") {
-                AboveChrome { EmptyState(EmptyArt.Glyph, stringResource(R.string.songs_empty_title), rowMotion(reduced), text = stringResource(R.string.lib_playlist_empty)) }
+                AboveChrome {
+                    // Entries all hidden or gone from the phone, else none yet.
+                    val count = playlist.songs.size
+                    if (count > 0) {
+                        EmptyState(EmptyArt.Glyph, stringResource(R.string.lib_playlist_none_shown_title), rowMotion(reduced), text = pluralStringResource(R.plurals.lib_playlist_none_shown, count, count))
+                    } else {
+                        EmptyState(EmptyArt.Glyph, stringResource(R.string.songs_empty_title), rowMotion(reduced), text = stringResource(R.string.lib_playlist_empty))
+                    }
+                }
             }
         }
         // Remove from playlist acts on the song's place now; a song already gone has none, and no Remove.

@@ -1,6 +1,8 @@
 package app.lyrify.ui
 
+import android.app.Application
 import android.content.Context
+import android.os.Looper
 import android.provider.Settings as SystemSettings
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.settings.NavSettings
@@ -8,10 +10,13 @@ import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 class AccessTest {
@@ -23,6 +28,33 @@ class AccessTest {
         assertEquals(SystemSettings.ACTION_APPLICATION_DETAILS_SETTINGS, allFilesAccessIntents(context).last().action)
         assertEquals(SystemSettings.ACTION_APPLICATION_DETAILS_SETTINGS, notificationAccessIntents(context).last().action)
         assertEquals(SystemSettings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, allFilesAccessIntents(context).first().action)
+    }
+
+    @Test(timeout = 60_000)
+    fun `when no Settings screen opens for a permission, a message says where to turn it on by hand`() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val opened = ToastState()
+        context.startFirst(appInfoIntents(context), opened)
+        assertNull(opened.current)
+
+        // A phone with no screen for any of them.
+        shadowOf(context).checkActivities(true)
+        val none = ToastState()
+        context.startFirst(notificationAccessIntents(context), none)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("Open Settings > Apps > KJB on your phone to turn this on.", none.current?.toast?.text)
+    }
+
+    @Test
+    fun `every Settings screen KJB opens for its own permission passes the messages, so a phone without one says so`() {
+        val calls = File("src/main/java/app/lyrify/ui").walk().filter { it.extension == "kt" }
+            .flatMap { file -> Regex("""startFirst\(([^\n]*)""").findAll(file.readText()).map { "${file.name}: ${it.value}" } }
+            .filter { call -> listOf("notificationAccessIntents", "allFilesAccessIntents", "appInfoIntents", "notificationSettingsIntents", "installSettings", "ACCESS_PERMISSION", "OVERLAY_PERMISSION").any { it in call } }
+            .toList()
+
+        assertTrue(calls.size >= 15)
+        assertEquals(emptyList<String>(), calls.filterNot { ", toasts)" in it })
     }
 
     @Test

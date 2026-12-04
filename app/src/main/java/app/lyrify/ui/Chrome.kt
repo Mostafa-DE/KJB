@@ -851,7 +851,7 @@ class ToastState private constructor(private val live: Boolean, private val a11y
         private set
 
     suspend fun show(toast: Toast): Boolean {
-        if (!live) return false
+        if (!live || ended) return false
         val shown = Shown(toast, toastMillis(toast, a11y))
         // The message on screen goes at once, its action with it; a late tap or timer on it changes nothing.
         current?.result?.complete(End.REPLACED)
@@ -871,6 +871,16 @@ class ToastState private constructor(private val live: Boolean, private val a11y
 
     suspend fun show(text: String): Boolean = show(Toast(text))
 
+    /** Whether the screen that showed these messages has gone ([end]): a turn of the phone makes a new one. */
+    var ended = false
+        private set
+
+    /** The screen has gone: the message on screen ends as dismissed, and any message after drops at once. */
+    internal fun end() {
+        ended = true
+        current?.dismiss()
+    }
+
     internal fun register(slot: Any) {
         slots += slot
     }
@@ -886,6 +896,14 @@ class ToastState private constructor(private val live: Boolean, private val a11y
         /** Stands in for the app's state where none was provided (release builds only): drops every message at once. */
         val Detached = ToastState(live = false, a11y = null)
     }
+}
+
+/** An activity's [ToastState], ended with it ([ToastState.end]) so no message's caller waits on it for ever. */
+@Composable
+fun rememberToastState(a11y: AccessibilityManager?): ToastState {
+    val toasts = remember { ToastState(a11y) }
+    DisposableEffect(toasts) { onDispose(toasts::end) }
+    return toasts
 }
 
 /** Shows the string [message] with the icon and tone that fit it ([messageToast]). */

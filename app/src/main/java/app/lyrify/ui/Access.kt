@@ -105,8 +105,11 @@ fun appInfoIntents(context: Context): List<Intent> = listOf(
 
 private fun packageUri(context: Context): Uri = Uri.fromParts("package", context.packageName, null)
 
-/** Opens the first of [intents] that this device can handle: Settings screens differ between builds. */
-fun Context.startFirst(intents: List<Intent>) {
+/**
+ * Opens the first of [intents] that this device can handle: Settings screens differ between builds. When none opens,
+ * [toasts] (given for a KJB permission) says where to turn it on by hand.
+ */
+fun Context.startFirst(intents: List<Intent>, toasts: ToastState? = null) {
     for (intent in intents) {
         try {
             startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -115,6 +118,7 @@ fun Context.startFirst(intents: List<Intent>) {
             Log.d(LOG_TAG, "no screen for ${intent.action}: ${e.javaClass.simpleName}")
         }
     }
+    toasts?.later(Toast(getString(R.string.access_no_settings), R.drawable.ic_settings, Tone.ERROR))
 }
 
 // Asked in context: what the AI needs once it is switched on

@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import android.content.ComponentName
 import android.graphics.Insets
+import android.os.Looper
 import android.provider.Settings.Secure
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -9,15 +10,19 @@ import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.SaverScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.text.input.ImeAction
@@ -36,12 +41,16 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import app.lyrify.R
+import app.lyrify.Lyrify
 import app.lyrify.data.LedgerState
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
+import app.lyrify.library.LibraryState
 import app.lyrify.library.LibrarySource
 import app.lyrify.library.Song
 import app.lyrify.library.SongsRead
+import app.lyrify.library.SongRef
+import app.lyrify.library.albumKey
 import app.lyrify.library.song
 import app.lyrify.media.NowPlayingListener
 import app.lyrify.settings.DockTab
@@ -50,21 +59,28 @@ import app.lyrify.tags.CoverEdit
 import app.lyrify.tags.FRONT_COVER
 import app.lyrify.tags.TagPicture
 import app.lyrify.tags.TagsGraph
+import app.lyrify.tags.WriterRig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Edit tags: its fields with the keyboard up (the trace of 4.2's "the keyboard pushes the content up and down"), Reset
@@ -86,9 +102,13 @@ class EditTagsUiTest {
     private val reed = song("Music/Porch Wire/02 Reed Gate.mp3", artist = "Kit Calloway", album = "Porch Wire", genre = "Folk", id = 44)
     private val moth = song("Music/Porch Wire/03 Moth Signal.mp3", artist = "kit calloway", album = "Porch Wire", genre = "Folk", id = 45)
 
+    @get:Rule
+    val folder = TemporaryFolder()
+
     @After
     fun putBack() {
         libraryBack()
+        writerBack()
         scope.cancel()
     }
 
@@ -329,19 +349,182 @@ class EditTagsUiTest {
         compose.onNodeWithText(compose.activity.getString(R.string.edit_leave_title)).assertExists()
     }
 
+    // The end of a write
+
+    /** Council u7 r2 (Grok P2, Opus P3-B): a write's end closed any editor of the same songs, by value, with what was typed. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `a write that ends after its editor closed leaves a new editor of the same songs as it is`() {
+        val lamp = written("Lamp Oil", 51)
+        open(listOf(lamp), library = listOf(lamp, porch))
+        field(TITLE).performTextReplacement("Lamp Oil (Live)")
+        save()
+        synchronized(TagsGraph) {
+            change()
+            // Close while it says Saving: no question, and the write goes on.
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.edit_close)).performClick()
+            compose.waitForIdle()
+            assertEquals(0, fields())
+            compose.runOnUiThread { navNow.show(FullScreen.EditTags(listOf(lamp.ref))) }
+            waitForFields()
+            field(ARTIST).performTextReplacement("Kit Callaway")
+            compose.waitForIdle()
+        }
+        waitForToast(compose.activity.getString(R.string.edit_saved))
+        compose.waitForIdle()
+
+        assertEquals("Kit Callaway", text(field(ARTIST)))
+        assertEquals(listOf(FullScreen.EditTags(listOf(lamp.ref))), navNow.state.views)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `the album editor keeps what was typed when an earlier write renames its album under it`() {
+        open(emptyList(), library = listOf(lantern, tide, porch), view = FullScreen.EditAlbum(albumKey(lantern)!!))
+        // Album, Album artist, Year, Genre.
+        field(2).performTextReplacement("2020")
+        compose.waitForIdle()
+
+        shelf = listOf(lantern.copy(album = "Harbour Glass (Live)"), tide.copy(album = "Harbour Glass (Live)"), porch)
+        repository.refresh()
+        compose.waitUntil(10_000) { (repository.state.value as? LibraryState.Ready)?.library?.album(albumKey(lantern)!!) == null }
+        compose.waitForIdle()
+
+        assertEquals("2020", text(field(2)))
+    }
+
+    /** Council u7 r2 (Opus P3-A): the end went to the Navigator and messages captured before a turn of the phone. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `a write that ends after a turn of the phone closes the editor on the new screen`() {
+        val restoration = StateRestorationTester(compose)
+        val lamp = written("Lamp Oil", 52)
+        open(listOf(lamp), library = listOf(lamp, porch), restoration)
+        field(TITLE).performTextReplacement("Lamp Oil (Live)")
+        save()
+        synchronized(TagsGraph) {
+            change()
+            restoration.emulateSavedInstanceStateRestore()
+        }
+        waitForToast(compose.activity.getString(R.string.edit_saved))
+        waitFor { navNow.state.views.isEmpty() }
+
+        // The end is state each editor reads, closing with the Navigator it has then: never one a callback captured.
+        val screen = File("src/main/java/app/lyrify/ui/EditTagsScreen.kt").readText()
+        assertEquals(0, Regex("""run\.nav\.close\(""").findAll(screen).count())
+        assertEquals(2, Regex("""LaunchedEffect\(run\.done\) \{""").findAll(screen).count())
+    }
+
+    /** Council u7 r2 (Grok P3): a turn while a write's message showed parked it for good, on a ToastState no screen had. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `a write's message cut short by a turn of the phone shows again on the new screen`() {
+        val restoration = StateRestorationTester(compose)
+        val lamp = written("Lamp Oil", 53)
+        rig.busy.inUse += lamp.path
+        open(listOf(lamp), library = listOf(lamp, porch), restoration)
+        field(TITLE).performTextReplacement("Lamp Oil (Live)")
+        save()
+        change()
+        val inUse = compose.activity.resources.getQuantityString(R.plurals.edit_in_use, 1, 1)
+        waitForToast(inUse)
+        val before = toastsNow
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        assertTrue(before.ended)
+        assertTrue(toastsNow !== before)
+        waitForToast(inUse)
+    }
+
+    /** Council u7 r2 (Opus P3-E): a turn while Also change was looked up dropped the tap. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `Also change still asks when the phone turns while the other songs are looked up`() {
+        val restoration = StateRestorationTester(compose)
+        open(listOf(lantern), library = listOf(lantern, porch, reed, moth), restoration)
+        field(ARTIST).performTextReplacement("Kit Callaway")
+        compose.waitForIdle()
+        // The lookup's busy check waits for the app's lyrics pipeline while the phone turns.
+        synchronized(Lyrify) {
+            compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
+            compose.waitForIdle()
+            restoration.emulateSavedInstanceStateRestore()
+        }
+
+        val question = compose.activity.resources.getQuantityString(R.plurals.edit_others_title, 2, 2, "Kit Calloway", "Kit Callaway")
+        waitFor { compose.onAllNodesWithText(question).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    // Owner-approved words (2026-12-04)
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a write that fails unexpectedly says nothing new was written, and Save is on again`() {
+        val lamp = written("Lamp Oil", 54)
+        rig.ready = { throw IllegalStateException("made-up failure") }
+        open(listOf(lamp), library = listOf(lamp, porch))
+        field(TITLE).performTextReplacement("Lamp Oil (Live)")
+        save()
+
+        change()
+
+        waitForToast("Couldn't save. Nothing new was written. Try again.")
+        compose.waitForIdle()
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).assertIsEnabled()
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `Save says Reading, and stays off, while the Opus songs' headers are read`() {
+        // A pipe: reading its header waits until the test lets it end.
+        val pipe = File(folder.root, "Signal Fire.opus")
+        assertEquals(0, ProcessBuilder("mkfifo", pipe.path).start().waitFor())
+        val fire = song("Music/Porch Wire/Signal Fire.opus", album = "Porch Wire", id = 46).copy(ref = SongRef(pipe.path, 46))
+        try {
+            open(listOf(fire), library = listOf(fire, porch))
+
+            compose.onNodeWithText("Reading").assertIsNotEnabled()
+            compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).assertDoesNotExist()
+        } finally {
+            FileOutputStream(pipe).close()
+        }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(compose.activity.getString(R.string.edit_save)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Reading").assertDoesNotExist()
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a picked cover lost with the process says so under the cover, and the cover the songs have shows`() {
+        val picture = TagPicture(ByteArray(200 * 1024) { 5 }, "", FRONT_COVER, "image/jpeg")
+        val saved = with(coverSaver("editor-lost", drafts)) { saverScope.save(CoverEdit.Replace(picture)) }!!
+        // A new process: nothing in memory, and no draft on disk.
+        coverDrafts.clear()
+        drafts.deleteRecursively()
+
+        assertEquals(CoverEdit.Keep, coverSaver("editor-lost", drafts).restore(saved))
+        compose.setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+                CoverEditor(listOf(lantern), emptyMap(), CoverEdit.Keep, {}, "Harbour Glass", "Kit Calloway", token = "editor-lost", drafts = drafts)
+            }
+        }
+
+        compose.onNodeWithText("The cover you picked was lost. Pick it again.").assertExists()
+    }
+
     // History
 
-    /** Council u7 (2026-12-02): Undo was on again before the list showed it done, and History missed a Save still running. */
+    /**
+     * Council u7 (2026-12-02): Undo was on again before the list showed it done, and History missed a Save still running.
+     * Round 2 (both): a turn during an Undo turned every Undo on again, and one that threw left them all off.
+     */
     @Test(timeout = TIMEOUT_MS)
-    fun `History reads its list again after every write and Undo, and an Undo stays off until that list is in`() {
+    fun `History reads its list again after every write and Undo, and an Undo running anywhere keeps every Undo off until that list is in`() {
         val history = File("src/main/java/app/lyrify/ui/TagHistory.kt").readText()
         val page = history.substringAfter("fun TagHistoryPage(").substringBefore("\n}\n")
         val write = history.substringAfter("internal fun startWrite(").substringBefore("\n}\n")
 
+        // The Undo running is the process's, as the writes are, so a new page after a turn of the phone sees it.
+        assertTrue(Regex("""\nprivate var undoing by mutableStateOf<Long\?>\(null\)""").containsMatchIn(history))
+        assertTrue(Regex("""\nprivate var undoneAt by mutableIntStateOf\(0\)""").containsMatchIn(history))
         // Only a list read from the Undo's own end on turns its button on again: never a write that ended meanwhile.
-        assertTrue(Regex("""produceState<List<HistoryRow>\?>\(null, finished\) \{\s+val from = finished\s+value = withContext\(Dispatchers\.IO\) \{[^\n]*\}\s+if \(undone\?\.let \{ from >= it \} == true\) \{\s+undoing = null\s+undone = null""").containsMatchIn(page))
-        assertTrue(Regex("""undoEdit\(app, row\.id\)\s+undone = \+\+finished""").containsMatchIn(page))
-        assertTrue(Regex("""val result = writeEdit\(app, plans, kind, label\)\s+finished\+\+""").containsMatchIn(write))
+        assertTrue(Regex("""produceState<List<HistoryRow>\?>\(null, finished\) \{\s+val from = finished\s+value = withContext\(Dispatchers\.IO\) \{[^\n]*\}\s+readFrom = from""").containsMatchIn(page))
+        assertTrue(page.contains("enabled = access && undoing == null && readFrom >= undoneAt"))
+        // Set before the Undo, and cleared however it ends.
+        assertTrue(Regex("""undoing = row\.id\s+val app = context\.applicationContext\s+edits\.launch \{\s+val result = try \{\s+undoEdit\(app, row\.id\)\s+\} finally \{\s+undoneAt = \+\+finished\s+undoing = null""").containsMatchIn(page))
+        assertTrue(Regex("""writeEdit\(app, plans, kind, label\)""").containsMatchIn(write))
         assertTrue(Regex("""undoEdit\(app, entry\)\.also \{ finished\+\+ \}""").containsMatchIn(write))
     }
 
@@ -393,16 +576,34 @@ class EditTagsUiTest {
     @Test(timeout = TIMEOUT_MS)
     fun `a chosen cover comes back after the process ended, from the editor's own file, and only the last few files are kept`() {
         val picture = TagPicture(ByteArray(200 * 1024) { 5 }, "", FRONT_COVER, "image/jpeg")
+        runBlocking { keepDraft(drafts, "editor-3", picture) }
         val saved = with(coverSaver("editor-3", drafts)) { saverScope.save(CoverEdit.Replace(picture)) }!!
 
         // A new process: nothing in memory.
         coverDrafts.clear()
 
         assertEquals(CoverEdit.Replace(picture), coverSaver("editor-3", drafts).restore(saved))
-        (4..9).forEach { with(coverSaver("editor-$it", drafts)) { saverScope.save(CoverEdit.Replace(picture.copy(data = ByteArray(10) { _ -> it.toByte() }))) } }
+        (4..9).forEach { runBlocking { keepDraft(drafts, "editor-$it", picture.copy(data = ByteArray(10) { _ -> it.toByte() })) } }
         assertEquals(4, drafts.listFiles()!!.size)
         coverDrafts.clear()
         assertEquals(CoverEdit.Keep, coverSaver("editor-3", drafts).restore(saved))
+    }
+
+    /** Council u7 r2 (both): the Saver wrote the draft on the main thread, and the file stayed after the editor left. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `the saved state writes no file, the picked cover's draft is written off the main thread, and it goes when its editor ends`() {
+        val picture = TagPicture(ByteArray(100 * 1024) { 3 }, "", FRONT_COVER, "image/jpeg")
+        val draft = File(drafts, "editor-10")
+
+        with(coverSaver("editor-10", drafts)) { saverScope.save(CoverEdit.Replace(picture)) }
+        assertFalse(draft.exists())
+
+        runBlocking { keepDraft(drafts, "editor-10", picture) }
+        assertTrue(draft.isFile)
+
+        dropDraft(drafts, "editor-10")
+        waitFor { !draft.exists() }
+        assertNull(coverDrafts["editor-10"])
     }
 
     // The editor on a made-up library
@@ -411,27 +612,99 @@ class EditTagsUiTest {
 
     private fun use(name: String) = compose.activity.getString(R.string.edit_suggestion_use, name)
 
-    /** Edit tags for [edited], over [library], with notification access on and the window edge to edge as KJB's is. */
-    private fun open(edited: List<Song>, library: List<Song>, restoration: StateRestorationTester? = null) {
+    // The library a test reads, and changes under an open editor.
+    private var shelf = emptyList<Song>()
+    private lateinit var repository: LibraryRepository
+
+    // The navigator and messages on screen now: made again on a turn of the phone, as the app's are.
+    private lateinit var navNow: Navigator
+    private lateinit var toastsNow: ToastState
+
+    /**
+     * Edit tags for [edited] (or [view]), over [library], with notification access on and the window edge to edge as
+     * KJB's is; the view drawn from the navigator, as the app draws it.
+     */
+    private fun open(edited: List<Song>, library: List<Song>, restoration: StateRestorationTester? = null, view: FullScreen = FullScreen.EditTags(edited.map { it.ref })) {
+        shelf = library
         val source = object : LibrarySource {
-            override fun read() = SongsRead.Songs(library)
-            override fun stamp(): String? = "1"
+            override fun read() = SongsRead.Songs(shelf)
+            override fun stamp(): String? = shelf.hashCode().toString()
             override val changes = emptyFlow<Unit>()
         }
-        val before = LibraryGraph.putRepository(LibraryRepository(source, flowOf(Settings()), scope))
+        repository = LibraryRepository(source, flowOf(Settings()), scope)
+        val before = LibraryGraph.putRepository(repository)
         libraryBack = { LibraryGraph.putRepository(before) }
         Secure.putString(compose.activity.contentResolver, "enabled_notification_listeners", ComponentName(compose.activity, NowPlayingListener::class.java).flattenToString())
         compose.runOnUiThread { compose.activity.enableEdgeToEdge() }
         val content: @Composable () -> Unit = {
-            // Made again on a turn of the phone, as the app's are.
-            val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
-            val toasts = remember { ToastState() }
+            val nav = rememberSaveable(saver = NavState.saver(DockTab.LIBRARY)) { Navigator(NavState.start(DockTab.LIBRARY).show(view)) }
+            val toasts = rememberToastState(null)
+            navNow = nav
+            toastsNow = toasts
             CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts) {
-                EditTagsView(FullScreen.EditTags(edited.map { it.ref }))
+                nav.state.views.forEach { shown ->
+                    key(shown) {
+                        when (shown) {
+                            is FullScreen.EditTags -> EditTagsView(shown)
+                            is FullScreen.EditAlbum -> EditAlbumView(shown)
+                            else -> Unit
+                        }
+                    }
+                }
+                // A slot of the test's own, newer than the editor's: a message stays on screen until a test reads it,
+                // never timed out while the test clock runs ahead.
+                DisposableEffect(toasts, nav.state.views) {
+                    val holder = Any()
+                    toasts.register(holder)
+                    onDispose { toasts.unregister(holder) }
+                }
             }
         }
         if (restoration != null) restoration.setContent(content) else compose.setContent(content)
+        waitForFields()
+    }
+
+    private fun waitForFields() {
         compose.waitUntil(30_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun fields(): Int = compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size
+
+    /** The confirm question's Change, not the cover's. */
+    private fun change() {
+        compose.onAllNodesWithText(compose.activity.getString(R.string.edit_change)).onLast().performClick()
+        compose.waitForIdle()
+    }
+
+    /** Until the message on screen now says [text]. */
+    private fun waitForToast(text: String) {
+        waitFor { toastsNow.current?.toast?.text == text }
+    }
+
+    /**
+     * Until [done], running what the app's own Main dispatcher has queued meanwhile (a write's and a lookup's ends), and
+     * the screen's frames after it: the test's clock runs only the screen's.
+     */
+    private fun waitFor(done: () -> Boolean) {
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.waitForIdle()
+            done()
+        }
+    }
+
+    // A tag writer over made-up files in a temporary folder, put in place of the app's for one test.
+    private val rig by lazy { WriterRig(folder.root) }
+    private var writerBack: () -> Unit = {}
+
+    /** [title] as a made-up file the [rig] writes, and as the library lists it; the app's writer is the rig's from now. */
+    private fun written(title: String, id: Long): Song {
+        val target = rig.song(title, id, mapOf("TITLE" to listOf(title), "ARTIST" to listOf("Kit Calloway"), "ALBUM" to listOf("Harbour Glass")))
+        val field = TagsGraph::class.java.getDeclaredField("writer").apply { isAccessible = true }
+        val before = field.get(TagsGraph)
+        field.set(TagsGraph, rig.writer)
+        writerBack = { field.set(TagsGraph, before) }
+        return song("Music/KJB test/Harbour Glass/$title.mp3", title = title, artist = "Kit Calloway", album = "Harbour Glass", id = id).copy(ref = SongRef(target.path, id))
     }
 
     /** The [index]th text field, in the editor's order. */
