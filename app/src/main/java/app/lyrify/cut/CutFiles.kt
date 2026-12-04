@@ -34,6 +34,11 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import java.io.File
 import java.io.FileDescriptor
 import java.io.IOException
@@ -97,7 +102,7 @@ enum class CutFailure {
  * one rename, so no other file is ever written over and no half-made cut ever shows under a song's name. A cancelled or
  * failed save removes the part file and whatever is in [work]; what a killed save left in [work] goes at the next one,
  * and its part file, and the cut's name while still empty, at the next [sweep] ([claim]). One save runs at a time per
- * process ([saves]). While a save reads the song, the song is [held], so the tag writer leaves it be, and a tag write
+ * process ([saves]). Until a save has read the song, the song is [held], so the tag writer leaves it be, and a tag write
  * already under way ([locks]) ends first.
  *
  * The folder is the song's when KJB may write there ([canWrite], and [writes] for the cut's path), else [music] (the
@@ -121,7 +126,7 @@ class CutFiles(
     private val locks: PathLocks,
     private val saves: Mutex = SAVES,
 ) {
-    /** The files in a folder the save running made or is about to make, one path a line ([claim]). */
+    /** The files in a folder the save running made or is about to make, as a JSON array of paths ([claim]). */
     private val claims = File(work, CLAIMS_NAME)
 
     /** Where a cut of the song at [songPath] would be saved now. Blocking (it asks the disk). */
@@ -159,9 +164,12 @@ class CutFiles(
                 if (stale(part, before) && writes.allows(SharedWrite.CUT_DELETE, part.path) && part.delete()) removed++
             }
         }
+        // A note that is not a JSON array (none or unreadable) names nothing, so nothing is removed on its word.
         val claimed = try {
-            claims.readLines().filter { it.isNotBlank() }.map(::File)
+            (Json.parseToJsonElement(claims.readText()) as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.let(::File) }
         } catch (_: IOException) {
+            emptyList()
+        } catch (_: SerializationException) {
             emptyList()
         }
         claimed.forEach { file ->
@@ -191,13 +199,13 @@ class CutFiles(
         val base = CutNames.base(song.name)
         val out = File(work, OUT_NAME)
         var part: File? = null
+        var holding = true
         saves.lock()
         held.hold(request.songPath)
         try {
             swept(request.songPath)
             clearWork()
-            locks.hold(request.songPath)
-            locks.release(request.songPath)
+            locks.awaitWriters(request.songPath)
             if (locks.pinned(request.songPath)) {
                 log("cut not saved: the song waits for its tag write to be settled")
                 return@withContext CutResult.Failed(CutFailure.SONG_UNREADABLE)
@@ -212,6 +220,8 @@ class CutFiles(
                 return@withContext CutResult.Failed(CutFailure.SONG_UNREADABLE)
             }
             source.use { encode(it, request, out, onProgress) }
+            held.release(request.songPath)
+            holding = false
             val tagged = tag(out, request, original)
             currentCoroutineContext().ensureActive()
             val (place, hidden) = partIn(folder, base) ?: return@withContext CutResult.Failed(CutFailure.NOT_SAVED)
@@ -245,7 +255,7 @@ class CutFiles(
                 out.delete()
                 claims.delete()
             }
-            held.release(request.songPath)
+            if (holding) held.release(request.songPath)
             saves.unlock()
         }
     }
@@ -382,7 +392,7 @@ class CutFiles(
     /** Notes [files] as this save's, so the next [sweep] removes them should the app die before the save is done with them. */
     private fun claim(vararg files: File) {
         try {
-            claims.writeText(files.joinToString("\n") { it.path })
+            claims.writeText(JsonArray(files.map { JsonPrimitive(it.path) }).toString())
         } catch (e: IOException) {
             log("cut: its new files not noted (${e.javaClass.simpleName})")
         }

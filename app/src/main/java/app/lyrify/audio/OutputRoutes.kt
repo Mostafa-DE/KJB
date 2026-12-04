@@ -122,17 +122,52 @@ fun musicOutput(routed: List<OutputDevice>, connected: () -> List<OutputDevice>)
     routed.firstNotNullOfOrNull(::outputKey) ?: currentOutput(connected())
 
 /**
- * [musicOutput] as the phone reports it now: on Android 13 and later where it routes music (getAudioDevicesForAttributes);
- * on 12 where the media playing plays ([mediaOutputs]), only while KJB is [playing]: the phone lists paused players too.
+ * What the output is read for: the watch starting ([followOutputs]), a device came or went, any app's playback changed
+ * (a song moved in the phone's output switcher, started, paused), KJB's player started playing, the equalizer screen
+ * opened.
  */
-fun readOutput(audio: AudioManager, playing: Boolean): OutputKey {
+enum class OutputCause { START, DEVICES, PLAYBACK, PLAY, SCREEN }
+
+/**
+ * What the phone says, read only when [chooseOutput] needs it: [routed], where it routes music (Android 13 and later);
+ * [media], the device of each media playback, any app's, paused ones too (Android 12 and later); [connected], every
+ * output connected.
+ */
+class OutputReads(val routed: () -> List<OutputDevice>, val media: () -> List<OutputDevice>, val connected: () -> List<OutputDevice>)
+
+/**
+ * The output music plays on after [cause], or null to keep the one playing: the table in the c9 lane report ("Round 3").
+ * Android 13 and later, where the phone routes music; below 12, the first connected by kind. On 12 the phone does not
+ * say whose each playback is, and KJB's paused, held or buffering track still names the device it last played on, so
+ * the media's device counts only while KJB is [playing] ([mediaOutputs]). A Play keeps the output until the track's own
+ * start; while the watch is [following], the equalizer screen keeps its output; not playing, a playback change keeps it,
+ * and anything else ranks the connected outputs.
+ */
+fun chooseOutput(sdk: Int, cause: OutputCause, playing: Boolean, following: Boolean, phone: OutputReads): OutputKey? = when {
+    sdk >= Build.VERSION_CODES.TIRAMISU -> musicOutput(phone.routed(), phone.connected)
+    sdk < Build.VERSION_CODES.S -> currentOutput(phone.connected())
+    cause == OutputCause.PLAY -> null
+    cause == OutputCause.SCREEN && following -> null
+    playing -> musicOutput(mediaOutputs(phone.media()), phone.connected)
+    cause == OutputCause.PLAYBACK -> null
+    else -> currentOutput(phone.connected())
+}
+
+/** [chooseOutput] as this phone reports it now. */
+fun readOutput(audio: AudioManager, cause: OutputCause, playing: Boolean, following: Boolean): OutputKey? {
     val music = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
-    val routed = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> audio.getAudioDevicesForAttributes(music).map { it.toOutputDevice() }
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && playing -> mediaOutputs(audio.activePlaybackConfigurations.filter { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA }.mapNotNull { it.audioDeviceInfo?.toOutputDevice() })
-        else -> emptyList()
-    }
-    return musicOutput(routed) { audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.toOutputDevice() } }
+    val phone = OutputReads(
+        routed = { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) audio.getAudioDevicesForAttributes(music).map { it.toOutputDevice() } else emptyList() },
+        media = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                audio.activePlaybackConfigurations.filter { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA }.mapNotNull { it.audioDeviceInfo?.toOutputDevice() }
+            } else {
+                emptyList()
+            }
+        },
+        connected = { audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.toOutputDevice() } },
+    )
+    return chooseOutput(Build.VERSION.SDK_INT, cause, playing, following, phone)
 }
 
 /**
@@ -158,29 +193,34 @@ fun outputLabel(output: OutputKey, text: (Int) -> String): String = output.name 
 const val OUTPUT_SETTLE_MS: Long = 700
 
 /**
- * Follows the output music plays on ([read]): at once at the start; at once after each of [routes] (the song playing
- * moved, or started); and after each of [events] (a device came or went) once the devices have stayed as they are for
- * [OUTPUT_SETTLE_MS]. Each switch plays that output's profile, which the chain glides to mid-song. [announce] hears each
- * switch after the first, when the equalizer is on for the output left or the one now playing; between two outputs that
- * both play unchanged it says nothing.
+ * Follows the output music plays on ([read], null to keep it): at once at the start; at once after each of [routes] (a
+ * playback change, or KJB starting to play); and after each of [events] (a device came or went) once the devices have
+ * stayed as they are for [OUTPUT_SETTLE_MS]. Each switch plays that output's profile, which the chain glides to mid-song.
+ * [announce] hears each switch after the first, when the equalizer is on for the output left or the one now playing;
+ * between two outputs that both play unchanged it says nothing. [LiveEq.following] while it runs.
  */
-suspend fun followOutputs(events: Flow<Unit>, routes: Flow<Unit>, read: () -> OutputKey, live: LiveEq, announce: (OutputKey) -> Unit): Unit = coroutineScope {
-    fun follow() {
+suspend fun followOutputs(events: Flow<Unit>, routes: Flow<OutputCause>, read: (OutputCause) -> OutputKey?, live: LiveEq, announce: (OutputKey) -> Unit): Unit = coroutineScope {
+    fun follow(cause: OutputCause) {
         val left = live.output.value
-        val now = read()
+        val now = read(cause) ?: return
         if (!live.switchTo(now)) return
         val profiles = live.profiles.value ?: return
         if (profiles.profile(left).sound.enabled || profiles.profile(now).sound.enabled) announce(now)
     }
-    live.switchTo(read())
-    // A route change never cuts a device event's settling short: other apps' playback changes come often.
-    launch {
-        events.collectLatest {
-            delay(OUTPUT_SETTLE_MS)
-            follow()
+    live.following = true
+    try {
+        read(OutputCause.START)?.let(live::switchTo)
+        // A route change never cuts a device event's settling short: other apps' playback changes come often.
+        launch {
+            events.collectLatest {
+                delay(OUTPUT_SETTLE_MS)
+                follow(OutputCause.DEVICES)
+            }
         }
+        routes.collect(::follow)
+    } finally {
+        live.following = false
     }
-    routes.collect { follow() }
 }
 
 /**
@@ -198,7 +238,7 @@ class OutputRoutesPart : ServicePart {
         val audio = context.getSystemService(AudioManager::class.java)
         val live = LiveEq.of(context)
         val events = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-        val routes = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+        val routes = MutableSharedFlow<OutputCause>(extraBufferCapacity = 2, onBufferOverflow = BufferOverflow.DROP_OLDEST)
         val devices = object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
                 events.tryEmit(Unit)
@@ -210,17 +250,17 @@ class OutputRoutesPart : ServicePart {
         }
         val moved = object : AudioManager.AudioPlaybackCallback() {
             override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>?) {
-                routes.tryEmit(Unit)
+                routes.tryEmit(OutputCause.PLAYBACK)
             }
         }
         val playing = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) routes.tryEmit(Unit)
+                if (isPlaying) routes.tryEmit(OutputCause.PLAY)
             }
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
         scope.launch {
-            followOutputs(events, routes, { readOutput(audio, service.playbackEngine.isPlaying) }, live) { output ->
+            followOutputs(events, routes, { cause -> readOutput(audio, cause, service.playbackEngine.isPlaying, following = true) }, live) { output ->
                 Toast.makeText(context, context.getString(R.string.eq_switched, outputLabel(output) { context.getString(it) }), Toast.LENGTH_SHORT).show()
             }
         }
