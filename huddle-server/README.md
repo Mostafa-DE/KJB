@@ -68,6 +68,9 @@ Redeploy the running build without uploading: `railway redeploy --service huddle
 `railway restart --service huddle`. Logs: `railway logs --service huddle --deployment --lines 100`, and
 `--http` for Railway's request log.
 
+On SIGTERM (a deploy, redeploy or restart) the sockets close, srvx stops taking requests and waits up to 5 s for the
+ones running, and then the database pool closes. The server now exits about 1 s after SIGTERM instead of about 10 s.
+
 Roll back: in the Railway dashboard, open the `huddle` service, Deployments, and choose Rollback on the earlier
 deployment. From the command line, check out the earlier commit and `railway up --service huddle --ci` again.
 `railway deployment list --service huddle` lists the deployments. A rollback never undoes a migration.
