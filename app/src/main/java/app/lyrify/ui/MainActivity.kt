@@ -454,8 +454,8 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         val front = Updates.checker(context).checkWhileInFront()
         onStopOrDispose {
             front.cancel()
-            // Not the screen going off: Android's dialog on top of KJB stays there for when it comes on.
-            if (context.getSystemService(PowerManager::class.java).isInteractive) InstallReceiver.left()
+            // Not the screen going off, nor KJB made again (a turn, a fold): Android's dialog on top of KJB stays there.
+            if (context.getSystemService(PowerManager::class.java).isInteractive && activity?.isChangingConfigurations != true) InstallReceiver.left()
         }
     }
     AiAskSheets(
