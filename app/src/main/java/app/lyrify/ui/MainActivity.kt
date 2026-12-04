@@ -61,6 +61,7 @@ import app.lyrify.addon.AddonExemptions
 import app.lyrify.addon.AddonInstalls
 import app.lyrify.addon.AddonState
 import app.lyrify.addon.HandoverState
+import app.lyrify.addon.InstallReceiver
 import app.lyrify.addon.KjbAddons
 import app.lyrify.addon.ModelHandover
 import app.lyrify.downloads.Downloads
@@ -231,6 +232,8 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         scope.launch(Dispatchers.IO) { AiLyrics.appOpened(context) }
         // Back from the phone's "Install unknown apps" switch: the add-on's install goes on.
         AddonInstalls.installer(context).resume()
+        // Android's install dialog that KJB left, or that could not show, comes back.
+        InstallReceiver.back(context)
         // Downloads Android paused (its daily limit for long work) or KJB's process left go on.
         Downloads.resume(context)
         // Friends' song files too: one whose save waited for All files access goes on now (fx8), off the main thread,
@@ -448,6 +451,7 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
     UpdateHost()
     LifecycleStartEffect(context) {
         val front = Updates.checker(context).checkWhileInFront()
+        InstallReceiver.returned()
         onStopOrDispose { front.cancel() }
     }
     AiAskSheets(

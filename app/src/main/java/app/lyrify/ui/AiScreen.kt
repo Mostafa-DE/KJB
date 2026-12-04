@@ -329,12 +329,12 @@ private fun installGlance(install: InstallState): AiGlance? = when (install) {
         GlanceText(R.string.ai_addon_allow_detail),
         GlanceAction(AiActionKind.OPEN_INSTALL_SETTINGS, GlanceText(R.string.ai_addon_open_settings)),
     )
-    InstallState.Installing -> AiGlance(
+    is InstallState.Installing -> AiGlance(
         Ring(1f, RingColor.HIGHLIGHT),
         Centre.Icon(R.drawable.ic_system_update),
         GlanceText(R.string.ai_addon_confirm),
         GlanceText(R.string.ai_addon_confirm_detail),
-        null,
+        GlanceAction(AiActionKind.GET_ADDON, GlanceText(R.string.ai_try_again)).takeIf { install.unanswered },
     )
     is InstallState.Failed -> AiGlance(
         Ring(1f, RingColor.ERROR),
