@@ -463,11 +463,15 @@ fun SyncEditorView(view: FullScreen.SyncEditor) {
                                     if (!stamps) return@awaitEachGesture
                                     edit = edit?.stamp(player.positionMs)
                                     pressing.value = true
-                                    // Until the lift's click, if any, is done.
-                                    do {
-                                        val event = awaitPointerEvent(PointerEventPass.Final)
-                                    } while (event.changes.any { it.pressed })
-                                    pressing.value = false
+                                    // Until the lift's click, if any, is done; or the last line's stamp, which ends the
+                                    // gesture as All stamped turns it off, so TalkBack can stamp again after an Undo.
+                                    try {
+                                        do {
+                                            val event = awaitPointerEvent(PointerEventPass.Final)
+                                        } while (event.changes.any { it.pressed })
+                                    } finally {
+                                        pressing.value = false
+                                    }
                                 }
                             },
                         icon = R.drawable.ic_touch_app,

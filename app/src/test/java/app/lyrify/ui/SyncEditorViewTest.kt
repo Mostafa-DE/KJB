@@ -142,7 +142,7 @@ class SyncEditorViewTest {
     /** Whether a line shows a time from [fromMs] up to a second later. */
     private fun stampedFrom(fromMs: Long): Boolean = (fromMs until fromMs + 1_000 step 100).any { compose.onAllNodesWithText(stampText(it)).fetchSemanticsNodes().isNotEmpty() }
 
-    @Test
+    @Test(timeout = TIMEOUT_MS)
     fun stampTakesTheTimeAsTheFingerLandsNotAsItLiftsAndATapStampsOneLine() {
         open()
         // The song plays from 0:30.
@@ -162,7 +162,29 @@ class SyncEditorViewTest {
         compose.onAllNodesWithText(words(R.string.sync_no_time)).assertCountEquals(lines.size - 2)
     }
 
-    @Test
+    @Test(timeout = TIMEOUT_MS)
+    fun afterAFingerStampsTheLastLineAndUndoTalkBacksDoubleTapStillStamps() {
+        open()
+        seek(0.15f)
+        val stamp = compose.onNodeWithText(words(R.string.sync_stamp))
+        repeat(lines.size - 1) {
+            stamp.performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitForIdle()
+        }
+        // The last line by a finger: Stamp turns to All stamped as it lands, before the lift (Grok review).
+        stamp.performTouchInput { down(center) }
+        compose.waitForIdle()
+        compose.onNodeWithText(words(R.string.sync_all_stamped)).performTouchInput { up() }
+        compose.waitForIdle()
+        compose.onNodeWithText(words(R.string.sync_undo)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onAllNodesWithText(words(R.string.sync_no_time)).assertCountEquals(1)
+        compose.onNodeWithText(words(R.string.sync_stamp)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onAllNodesWithText(words(R.string.sync_no_time)).assertCountEquals(0)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun atTextTwiceTheSizeTheTimeStaysOnOneLineTheLineToolsWrapAndALongLineIsNeverCut() {
         open(fontScale = 2f)
         seek(0.15f)
@@ -185,7 +207,7 @@ class SyncEditorViewTest {
         assertTrue("the long line ends at ${long.right}, past its row's ${row.right}", long.right <= row.right)
     }
 
-    @Test
+    @Test(timeout = TIMEOUT_MS)
     fun theEditorsPlayheadSurvivesATurnOfThePhoneAndTheAppsDeath() {
         val restoration = StateRestorationTester(compose)
         open(restoration = restoration)
@@ -199,7 +221,7 @@ class SyncEditorViewTest {
         assertEquals("1:00 / 3:20", position)
     }
 
-    @Test
+    @Test(timeout = TIMEOUT_MS)
     fun theFixTextDialogAndTheWordsTypedInItSurviveATurnOfThePhone() {
         val restoration = StateRestorationTester(compose)
         open(restoration = restoration)
@@ -211,5 +233,10 @@ class SyncEditorViewTest {
         ready()
         compose.onNodeWithText(words(R.string.sync_fix_title)).assertExists()
         compose.onNodeWithText("Paper lanterns rising").assertExists()
+    }
+
+    private companion object {
+        /** Each test ends within this or fails, never holding the build. */
+        const val TIMEOUT_MS = 60_000L
     }
 }
