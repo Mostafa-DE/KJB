@@ -593,6 +593,14 @@ class NavTest {
         assertTrue("BackTopBar(title, under, backdrop) { nav.back() }" in library)
     }
 
+    /** Council u7 (2026-12-02): Back during a playlist's delete, then the delete's own Back, left a second page. */
+    @Test
+    fun `a deleted playlist goes back only from its own page on top`() {
+        val collections = java.io.File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
+        val delete = collections.substringAfter("val deleted = actions.delete(playlist)").substringBefore("toasts.say(resources, deleted)")
+        assertTrue(delete.contains("nav.state.views.isEmpty() && nav.state.pages.lastOrNull() == Page.Playlist(id)"))
+    }
+
     // Reselect
 
     @Test

@@ -356,6 +356,9 @@ fun SettingsScreen(
                 ActionRow(SettingItem.LICENCES) { onOpen(Page.Licences) }
             }
             item(key = "advanced", contentType = "advanced") {
+                // Spoken as a section's title is: Expanded or Collapsed, with Expand or Collapse.
+                val state = stringResource(if (advanced) R.string.set_section_expanded else R.string.set_section_collapsed)
+                val action = stringResource(if (advanced) R.string.set_section_collapse else R.string.set_section_expand)
                 // No motion of its own: it follows a section above as that opens or closes.
                 GroupedRows(Modifier.padding(top = 16.dp)) {
                     GroupedRow(
@@ -364,7 +367,10 @@ fun SettingsScreen(
                         tile = MaterialTheme.colorScheme.surfaceContainerHighest,
                         onTile = MaterialTheme.colorScheme.onSurfaceVariant,
                         first = true,
-                        modifier = Modifier.toggleable(advanced, role = Role.DropdownList) { advanced = it },
+                        modifier = Modifier.clickable(onClickLabel = action, role = Role.Button) { advanced = !advanced }.semantics {
+                            stateDescription = state
+                            if (advanced) collapse(action) { advanced = false; true } else expand(action) { advanced = true; true }
+                        },
                         trailing = { Icon(painterResource(if (advanced) R.drawable.ic_expand_less else R.drawable.ic_expand_more), contentDescription = null, modifier = Modifier.size(20.dp)) },
                     )
                     if (advanced) CompositionLocalProvider(LocalFoundSetting provides found) {

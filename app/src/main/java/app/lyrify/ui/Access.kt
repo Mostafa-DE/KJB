@@ -83,20 +83,20 @@ fun isUnrestricted(context: Context): Boolean =
 fun hasNotificationAccess(context: Context): Boolean =
     context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context)
 
-/** KJB's own switch in notification access, else the list of all listeners. */
+/** KJB's own switch in notification access, else the list of all listeners, else App info (a phone with neither). */
 fun notificationAccessIntents(context: Context): List<Intent> = listOf(
     Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
         Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
         ComponentName(context, NowPlayingListener::class.java).flattenToString(),
     ),
     Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
-)
+) + appInfoIntents(context)
 
-/** KJB's own All files access switch, else the list of apps with that access. */
+/** KJB's own All files access switch, else the list of apps with that access, else App info (a phone with neither). */
 fun allFilesAccessIntents(context: Context): List<Intent> = listOf(
     Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, packageUri(context)),
     Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
-)
+) + appInfoIntents(context)
 
 /** App info: the ⋮ menu there has "Allow restricted settings"; Battery has "Never sleeping apps" on Samsung. */
 fun appInfoIntents(context: Context): List<Intent> = listOf(

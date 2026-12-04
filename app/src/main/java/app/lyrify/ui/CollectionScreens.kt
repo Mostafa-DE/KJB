@@ -653,7 +653,12 @@ internal fun PlaylistPage(ui: LibraryUi, library: Library, id: String) {
                 leaving = playlist
                 lifecycle.launch {
                     val deleted = actions.delete(playlist) { nav.open(Page.Playlist(id)) }
-                    if (deleted.said == Said.PlaylistDeleted) nav.back() else leaving = null
+                    // Back from this playlist only: the user may have left it meanwhile.
+                    if (deleted.said != Said.PlaylistDeleted) {
+                        leaving = null
+                    } else if (nav.state.views.isEmpty() && nav.state.pages.lastOrNull() == Page.Playlist(id)) {
+                        nav.back()
+                    }
                     toasts.say(resources, deleted)
                 }
             },

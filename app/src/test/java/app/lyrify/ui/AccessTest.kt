@@ -1,5 +1,8 @@
 package app.lyrify.ui
 
+import android.content.Context
+import android.provider.Settings as SystemSettings
+import androidx.test.core.app.ApplicationProvider
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
@@ -7,8 +10,21 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class AccessTest {
+    /** Council u7 (2026-12-02): on a phone with neither Settings screen, Open settings did nothing at all. */
+    @Test
+    fun `All files access and notification access end with App info, so their button always opens a screen`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        assertEquals(SystemSettings.ACTION_APPLICATION_DETAILS_SETTINGS, allFilesAccessIntents(context).last().action)
+        assertEquals(SystemSettings.ACTION_APPLICATION_DETAILS_SETTINGS, notificationAccessIntents(context).last().action)
+        assertEquals(SystemSettings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, allFilesAccessIntents(context).first().action)
+    }
+
     @Test
     fun `setup is complete with All files access alone`() {
         assertTrue(Access(notifications = false, allFiles = true).complete)
