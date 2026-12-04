@@ -179,8 +179,10 @@ class IndexStripTest {
     fun `TalkBack hears where the handle is, the same words its bubble shows, as it hears the strip's stop`() {
         val strip = File("src/main/java/app/lyrify/ui/IndexStrip.kt").readText()
         val handle = strip.substring(strip.indexOf("private fun ListHandle("), strip.indexOf("private fun StripBubble("))
-        assertTrue(handle.contains("stateDescription = where"))
-        assertTrue(handle.contains("StripBubble(where, null"))
+        // Changed on purpose (council round 2): worked out where each reads them, never as the thumb is drawn.
+        assertTrue(handle.contains("stateDescription = where()"))
+        assertTrue(handle.contains("val words = where()"))
+        assertTrue(handle.contains("StripBubble(words, null"))
     }
 
     @Test

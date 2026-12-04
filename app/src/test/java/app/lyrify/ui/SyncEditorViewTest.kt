@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.lifecycle.Lifecycle
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.library.LibraryGraph
@@ -60,9 +61,10 @@ import java.io.File
 import java.time.Duration
 
 /**
- * The sync editor on screen (u5fix): Stamp takes the time as the finger lands, the lines fit at text twice the size, and
- * the playhead and Fix text survive a turn of the phone. A made-up song of 3:20 whose `.lrc` holds
- * plain lines, played by Robolectric's MediaPlayer, in a made-up library. Made-up names and lines only.
+ * The sync editor on screen (u5fix): Stamp takes the time as the finger lands, the lines fit at text twice the size,
+ * the playhead and Fix text survive a turn of the phone, and the song pauses as KJB leaves the screen. A made-up song of
+ * 3:20 whose `.lrc` holds plain lines, played by Robolectric's MediaPlayer, in a made-up library. Made-up names and
+ * lines only.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
@@ -233,6 +235,17 @@ class SyncEditorViewTest {
         ready()
         compose.onNodeWithText(words(R.string.sync_fix_title)).assertExists()
         compose.onNodeWithText("Paper lanterns rising").assertExists()
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theEditorsSongPausesAsKjbLeavesTheScreenForHomeOrThePowerButton() {
+        // Grok, council u5 round 2: it played on with no controls anywhere.
+        open()
+        compose.onNodeWithContentDescription(words(R.string.player_pause)).assertExists()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(words(R.string.player_play)).assertExists()
     }
 
     private companion object {

@@ -804,12 +804,16 @@ internal fun FavouritesPage(ui: LibraryUi, library: Library, root: Boolean) {
     var sorting by rememberSaveable { mutableStateOf(false) }
     // Each song with its entry's key, carried wherever the sort puts it: the rows and their keys are one list ([listedEntries]).
     val placed = remember(favourites, entryKeys) { listedEntries(favourites.songPlaces.zip(favourites.songs), entryKeys) }
-    val sorted = rememberInOrder(placed, order, ui.settings.library) { it.song }.orEmpty()
+    // Null while a key's order is worked out: the list has no items until then, so a place restored after a turn of the
+    // phone is not lost on the head alone (council round 2), as the other song pages wait ([SongListFrame]).
+    val inOrder = rememberInOrder(placed, order, ui.settings.library) { it.song }
+    val sorted = inOrder.orEmpty()
     var words by rememberSaveable { mutableStateOf("") }
     // The rows Search in this list leaves, found off the main thread as on the period lists (the rows before shown
     // meanwhile; none before the first, as a search kept over a turn of the phone is worked out again). While nothing is
     // typed all of them at once, so a drag in the custom order moves the rows as it goes.
-    val found by produceState<List<ListedEntry>?>(null, sorted, words, ui.settings.library) {
+    val found by produceState<List<ListedEntry>?>(null, inOrder, words, ui.settings.library) {
+        if (inOrder == null) return@produceState
         value = if (words.isBlank()) sorted else withContext(Dispatchers.Default) {
             val kept = findInList(sorted.map { it.song }, words, ui.settings.library).mapTo(HashSet()) { it.path }
             sorted.filter { it.song.path in kept }
@@ -846,12 +850,13 @@ internal fun FavouritesPage(ui: LibraryUi, library: Library, root: Boolean) {
             ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, onAddAll = list::addAll, sort = if (sorted.isEmpty()) null else sortChip(order, R.string.lib_sort_custom), onSort = { sorting = true }, gutter = 0.dp)
         }
     }
-    SongPageFrame(ui, songs, QueueSource(SourceKind.FAVOURITES, "favourites", ""), topBar = { under, backdrop -> CollectionTopBar(title, under || heroUnder, backdrop, ui, root = root) }, loaded = words.isBlank() || found != null) { list, padding ->
+    SongPageFrame(ui, songs, QueueSource(SourceKind.FAVOURITES, "favourites", ""), topBar = { under, backdrop -> CollectionTopBar(title, under || heroUnder, backdrop, ui, root = root) }, loaded = inOrder != null && (words.isBlank() || found != null)) { list, padding ->
         // A long list of songs has the strip or the handle, as every page of songs does (item 146).
         val index = rememberSongIndex(songs, order.key, ui.settings.library)
         if (tabs.isEmpty()) {
             IndexedList(index.takeIf { shown == FavouritesTab.SONGS }, rows, padding) {
                 LazyColumn(Modifier.fillMaxSize().imePadding(), state = rows, contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
+                    if (inOrder == null) return@LazyColumn
                     item(key = "hero", contentType = "hero") { Column(rowMotion(reduced)) { hero(list) } }
                     if (shown != null && shown != FavouritesTab.SONGS) {
                         item(key = "heading", contentType = "heading") { Box(rowMotion(reduced)) { ListHeading(stringResource(shown.words), favourites.count(shown)) } }
@@ -882,6 +887,7 @@ internal fun FavouritesPage(ui: LibraryUi, library: Library, root: Boolean) {
                         LazyColumn(Modifier.fillMaxSize().imePadding(), state = state, contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 16.dp)) {
                             when (tab) {
                                 FavouritesTab.SONGS -> {
+                                    if (inOrder == null) return@LazyColumn
                                     item(key = "find", contentType = "find") { FindInListField(words, { words = it }, rowMotion(reduced)) }
                                     if (words.isNotBlank() && found?.isEmpty() == true) {
                                         item(key = "no match", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_search_off), stringResource(R.string.songs_no_match), rowMotion(reduced), action = stringResource(R.string.search_clear), onAction = { words = "" }) }

@@ -73,6 +73,8 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.LOG_TAG
 import app.lyrify.R
@@ -109,9 +111,12 @@ import java.io.IOException
 @Serializable
 data class EditLine(val text: String, val timeMs: Long? = null)
 
-/** A stamp or a nudge Undo can take back: line [index] had the time [before] (null: none) until it was stamped or nudged. */
+/**
+ * A stamp, a nudge or a fix of the words Undo can take back: line [index] had the time [before] (null: none), and the
+ * words [text] for a fix, until then.
+ */
 @Serializable
-data class Stamp(val index: Int, val before: Long?)
+data class Stamp(val index: Int, val before: Long?, val text: String? = null)
 
 /** Make synced (plain lyrics, no times yet) or Edit timing (synced lyrics, their times to change). */
 enum class SyncMode { MAKE, EDIT }
@@ -168,10 +173,10 @@ data class SyncEdit(
         return copy(lines = at(cursor) { it.copy(timeMs = time) }, cursor = cursor + 1, stamps = stamps + Stamp(cursor, lines[cursor].timeMs), changed = true)
     }
 
-    /** The last stamp or nudge taken back: its line gets its time before, and is up again. */
+    /** The last stamp, nudge or fix taken back: its line gets its time and words before, and is up again. */
     fun undo(): SyncEdit {
         val last = stamps.lastOrNull() ?: return this
-        return copy(lines = at(last.index) { it.copy(timeMs = last.before) }, cursor = last.index, stamps = stamps.dropLast(1))
+        return copy(lines = at(last.index) { it.copy(text = last.text ?: it.text, timeMs = last.before) }, cursor = last.index, stamps = stamps.dropLast(1))
     }
 
     /** Line [index] [deltaMs] later (earlier when negative), never before the start; a line without a time stays. Undo takes it back. */
@@ -180,10 +185,12 @@ data class SyncEdit(
         return copy(lines = at(index) { it.copy(timeMs = (time + deltaMs).coerceAtLeast(0)) }, stamps = stamps + Stamp(index, time), changed = true)
     }
 
-    /** Line [index] reads [text]: one line, without control characters. */
+    /** Line [index] reads [text]: one line, without control characters. Undo takes it back; the same words change nothing. */
     fun fix(index: Int, text: String): SyncEdit {
-        if (index !in lines.indices) return this
-        return copy(lines = at(index) { it.copy(text = text.replace(UNPRINTABLE, "").trim()) }, changed = true)
+        val line = lines.getOrNull(index) ?: return this
+        val fixed = text.replace(UNPRINTABLE, "").trim()
+        if (fixed == line.text) return this
+        return copy(lines = at(index) { it.copy(text = fixed) }, stamps = stamps + Stamp(index, line.timeMs, line.text), changed = true)
     }
 
     /** Stamp goes on from line [index]. */
@@ -352,6 +359,8 @@ fun SyncEditorView(view: FullScreen.SyncEditor) {
         if (lrc != null && withContext(Dispatchers.IO) { edits.isOnDisk(path, lrc) }) close() else saving = false
     }
     DisposableEffect(player) { onDispose { player.release() } }
+    // Home or the power button: no controls for it anywhere else (Grok, council u5).
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { player.pause() }
     LaunchedEffect(player.playing) {
         // Never before the song is open: the 0 of a player not open yet took the place of a playhead brought back after a
         // turn of the phone or the app's death (Grok, u5fix).
