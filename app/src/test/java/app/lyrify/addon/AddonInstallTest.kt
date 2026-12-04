@@ -2,6 +2,7 @@ package app.lyrify.addon
 
 import android.content.pm.PackageInstaller
 import app.lyrify.models.Download
+import app.lyrify.models.fullDisk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -480,6 +481,27 @@ class AddonInstallTest {
     }
 
     @Test
+    fun `Try again gives Android's dialog the whole wait again, so a late tap is not abandoned under it`() = runTest {
+        // Opus's council round 4: the wait ran from the first dialog, so Try again near its end abandoned the install.
+        phone.allowed = true
+        val installer = installer()
+        installer.start()
+        runCurrent()
+        advanceTimeBy(AddonInstaller.CONFIRM_TIMEOUT_MS - 60_000)
+        phone.unanswered = true
+        installer.resume()
+        installer.start()
+        runCurrent()
+
+        advanceTimeBy(AddonInstaller.CONFIRM_TIMEOUT_MS - 1)
+        runCurrent()
+        assertEquals(InstallState.Installing(), installer.state.value)
+        advanceTimeBy(2)
+        runCurrent()
+        assertEquals("the whole wait after Try again", InstallState.Failed(InstallFailure.INSTALL), installer.state.value)
+    }
+
+    @Test
     fun `each failed try is reported once, the user's no in Android's dialog and Cancel are not`() = runTest {
         val installer = installer()
         phone.allowed = true
@@ -798,7 +820,7 @@ class AddonInstallTest {
     }
 
     @Test
-    fun `KJB back in front leaves each shown dialog unanswered for Try again, never starting one by itself`() {
+    fun `KJB leaving the front leaves each shown dialog unanswered for Try again on return, never starting one by itself`() {
         // Lead's call, round 3: a full-screen confirm also stops KJB, so a return never starts a dialog by itself.
         sessions.expect(1, update)
         sessions.expect(2, ai)
@@ -808,7 +830,7 @@ class AddonInstallTest {
         sessions.asked(updateDialog, shown = true)
         sessions.asked(aiDialog, shown = true)
 
-        sessions.returned()
+        sessions.left()
         sessions.end(2, InstallOutcome.Aborted)
 
         assertEquals(emptyList<InstallVerdict.Confirm>(), sessions.lost())
@@ -824,7 +846,7 @@ class AddonInstallTest {
         sessions.expect(1, update)
         sessions.asked(InstallVerdict.Confirm("com.android.packageinstaller", 1), shown = false)
 
-        sessions.returned()
+        sessions.left()
 
         assertEquals(1, sessions.lost().size)
         assertEquals(false, sessions.unanswered(update))

@@ -456,8 +456,8 @@ internal fun NewMark() {
 /**
  * Whether a friend's song is here: in your library (teal, as suggestions'), maybe, or not (coral). [some]: "3 of 12" for a
  * list. [file]: the song's own file and its words ([copyWords]), said instead of Not in your library: on its way or saved
- * (as maybe), or not to be had (coral). [had]: its audio was on this phone already, Already in your library with the check
- * (u6).
+ * (as maybe), or not to be had (coral). [had]: its audio was on this phone already (u6), In your library as any song you
+ * have, the library listing that copy or not yet (the owner's pick A).
  */
 @Composable
 internal fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<Int, Int>? = null, file: Pair<FileStage, String>? = null, had: Boolean = false) {
@@ -471,7 +471,7 @@ internal fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<I
         Have.NONE, Have.LOST -> Triple(brand.highlightContainer, brand.onHighlightContainer, R.drawable.ic_close)
     }
     @StringRes val words = when (have) {
-        Have.ALL -> if (had) R.string.huddle_file_had else R.string.huddle_found
+        Have.ALL -> R.string.huddle_found
         Have.SOME, Have.COMING, Have.LOST -> null
         Have.MAYBE -> R.string.huddle_maybe
         Have.NONE -> R.string.huddle_not_found
@@ -554,6 +554,7 @@ internal fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, n
  * its length, [lengthMs], on a song's card), whether you have it ([have], or [some] of a list; a card you sent that
  * never got there, [undelivered], says so there instead) and a play button. Tilted a little, [tilt] degrees. A tap
  * opens the card; the play button plays it (or opens it, when it is not here). [id]: whose face, for its photo ([FriendFace]).
+ * [had]: its file's audio was here already, as [HaveChip].
  */
 @Composable
 internal fun Postcard(
@@ -573,6 +574,7 @@ internal fun Postcard(
     lengthMs: Long = 0,
     file: Pair<FileStage, String>? = null,
     id: String? = null,
+    had: Boolean = false,
 ) {
     val paper = if (LocalDarkTheme.current) DarkPaper else LightPaper
     val colors = MaterialTheme.colorScheme
@@ -637,7 +639,7 @@ internal fun Postcard(
                         Text(stringResource(R.string.huddle_not_delivered), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = colors.error, maxLines = 1)
                     }
                 } else {
-                    HaveChip(have, Modifier.padding(top = 2.dp), some, file)
+                    HaveChip(have, Modifier.padding(top = 2.dp), some, file, had)
                 }
             }
             val playLabel = stringResource(R.string.huddle_play_card, title)
@@ -686,6 +688,7 @@ internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: C
         lengthMs = if (card.kind == CardKind.SONG) card.songs.first().durationMs else 0,
         file = (kept as? Received)?.card?.file?.let { incoming[it.fileId] }?.let { it.stage to copyWords(CopyState.File(it), name, wifiOnly) },
         id = if (kept is Sent) HuddlePhotos.OWN else kept.friend,
+        had = (kept as? Received)?.card?.file?.let { incoming[it.fileId] }?.had == true,
     )
 }
 

@@ -58,6 +58,8 @@ data class Card(val kind: CardKind, val songs: List<CardSong>, val name: String?
  * base64url), kept on KJB's storage at [host] as [fileId] in [parts] until [expiresAt], [size] bytes before sealing, its
  * audio's [hash] (ContentHasher.full, dupes/DuplicateScan.kt) and extension [ext]. [token] is this friend's own right to
  * read and acknowledge it; [campId] the Camp it was sent for. A backup keeps the card without [key] and [token] (spec 6).
+ * [onRequest] (u6, to a friend on 4.4): it goes up once this friend's phone answers it needs it, or after a while
+ * ([CampSignalType.HAVE], [CampSignalType.WANT]); a KJB before reads past it and gets the file as ever.
  */
 @Serializable
 data class SongFile(
@@ -71,6 +73,7 @@ data class SongFile(
     val key: String? = null,
     val token: String? = null,
     val campId: String? = null,
+    val onRequest: Boolean = false,
 )
 
 /**
@@ -120,12 +123,13 @@ data class CampReaction(val id: String, val emoji: String, val at: Long, val sel
  * What a Camp's signal says (spec 2.3): each type with its own extras ([Message.CampSignal]). [HAND_OVER]: the host who
  * leaves hands the Camp to the member it goes to (spec Amendment 1). Of no Camp: [RESEND]; [WANT], "Get <name>'s copy"
  * (item 140), a friend asks this phone for its copy of a song, [NOT_HERE], the answer when it has none, and [NOT_NOW], the
- * owner's Not now to it (fx13). [HERE] (4.3, cm1): a member tells its host it is still in the Camp, with the [hash] of the
- * song it is getting, if any; only to a host at [Messages.LYRICS_LEVEL], as a KJB before 4.3 cannot open it and would
- * hold back what comes after it. [NOT_IN] (4.3, cm1): the host's Not now to a friend asking to join, at the same level.
+ * owner's Not now to it (fx13). To a card whose file comes on request ([SongFile.onRequest], u6): [HAVE], this phone has
+ * the song, and a WANT with the file, it needs it; only ever to the 4.4 phone that sent the card. [HERE] (4.3, cm1): a
+ * member tells its host it is still in the Camp, with the [hash] of the song it is getting, if any; only to a host at
+ * [Messages.LYRICS_LEVEL], as a KJB before 4.3 cannot open it and would hold back what comes after it. [NOT_IN] (4.3, cm1): the host's Not now to a friend asking to join, at the same level.
  * [PICK] (4.3, pk1): a member who controls taps a song of the Camp queue, to play now for everyone, at the same level.
  */
-enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE, NOT_NOW, HERE, NOT_IN, PICK }
+enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE, NOT_NOW, HERE, NOT_IN, PICK, HAVE }
 
 /** What a member's control asks the host's player to do, while everyone controls ([CampSignalType.CONTROL]). */
 enum class CampAction { PLAY, PAUSE, SEEK, NEXT, PREVIOUS }
@@ -239,12 +243,13 @@ sealed interface Message {
 
     /**
      * A Camp's signal (spec 2.3, server kind `signal`, kept until acknowledged): its [type] in the Camp [campId] (none for
-     * a [CampSignalType.RESEND], a WANT, a NOT_HERE or a NOT_NOW), with the extras its type takes: an INVITE's [song] and
-     * [startedAt]; an ASK_SKIP's [seq]; an ADD's [song] and [hash], and whether it is a [favourite] of the member who adds
+     * a [CampSignalType.RESEND], a WANT, a NOT_HERE, a NOT_NOW or a HAVE), with the extras its type takes: an INVITE's
+     * [song] and [startedAt]; an ASK_SKIP's [seq]; an ADD's [song] and [hash], and whether it is a [favourite] of the member who adds
      * it (4.3), or instead several [songs] at once in their order, each with its hash and favourite, up to
      * [Messages.CAMP_ADD_MAX] (4.3, ma1: only to a host at [Messages.LYRICS_LEVEL], as a KJB before reads one song an ADD);
      * a NEED's [hash]; a CONTROL's [action] and [positionMs];
-     * a RESEND's [fileId], [song] and [hash]; a WANT's, a NOT_HERE's and a NOT_NOW's [song]; a HERE's [hash], the song
+     * a RESEND's [fileId], [song] and [hash]; a WANT's, a NOT_HERE's and a NOT_NOW's [song], and a WANT's [fileId] when it
+     * answers a card on request (u6); a HAVE's [fileId] alone; a HERE's [hash], the song
      * the member is getting, if any, and its [leadMs] (4.4, ss1): how long a move of the host's takes to reach the member
      * and start on its phone (its states' delivery and its player's put-on time), for how far ahead the host starts its
      * moves; an INVITE's [join], who can join its Camp (4.3, cm1: one of [CampJoin.ASK] or
@@ -304,7 +309,7 @@ class NowCover(val jpeg: ByteArray) {
  * add's favourite (4.3), "n" how many of a pick's song come after it (4.3, pk1), "x" a state's or a member's reactions ("i" id, "e" emoji, "r" time, "w" who; 4.3, kind "react"
  * for a member's), "l" a HERE's lead (4.4, ss1), "st" when a state's move starts on every phone (4.4, ss1; "r" stays when it went).
  * A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e" expiry, "k" key, "w"
- * token, "c" the Camp; its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not
+ * token, "c" the Camp, "r" on request (u6); its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not
  * know is passed over.
  */
 object Messages {
@@ -559,8 +564,8 @@ object Messages {
                 val signal = root[CAMP_KEY] as? JsonObject ?: return null
                 // A type a newer KJB tells: not this version's.
                 val type = CampSignalType.entries.firstOrNull { it.name.lowercase() == signal.text(TYPE_KEY) } ?: return null
-                // Every signal but a RESEND, a WANT, a NOT_HERE and a NOT_NOW is of a Camp.
-                val campId = if (type == CampSignalType.RESEND || type == CampSignalType.WANT || type == CampSignalType.NOT_HERE || type == CampSignalType.NOT_NOW) null else signal.text(CAMP_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null
+                // Every signal but a RESEND, a WANT, a NOT_HERE, a NOT_NOW and a HAVE is of a Camp.
+                val campId = if (type == CampSignalType.RESEND || type == CampSignalType.WANT || type == CampSignalType.NOT_HERE || type == CampSignalType.NOT_NOW || type == CampSignalType.HAVE) null else signal.text(CAMP_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null
                 val song = (signal[SONG_KEY] as? JsonObject)?.let(::songOf)
                 val hash = signal.text(HASH_KEY)?.takeIf(HASH::matches)
                 // Only the extras its type takes, each one it takes there.
@@ -590,8 +595,10 @@ object Messages {
                         id, at, null, type, song = song ?: return null, hash = hash ?: return null,
                         fileId = signal.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null,
                     )
-                    CampSignalType.WANT, CampSignalType.NOT_HERE, CampSignalType.NOT_NOW -> Message.CampSignal(id, at, null, type, song = song ?: return null)
+                    CampSignalType.WANT -> Message.CampSignal(id, at, null, type, song = song ?: return null, fileId = signal.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches))
+                    CampSignalType.NOT_HERE, CampSignalType.NOT_NOW -> Message.CampSignal(id, at, null, type, song = song ?: return null)
                     CampSignalType.HERE -> Message.CampSignal(id, at, campId, type, hash = hash, leadMs = signal.long(LEAD_KEY)?.takeIf { it >= 0 })
+                    CampSignalType.HAVE -> Message.CampSignal(id, at, null, type, fileId = signal.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null)
                     CampSignalType.PICK -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null, nth = signal.long(NTH_KEY)?.takeIf { it in 0 until CAMP_NEXT_MAX }?.toInt() ?: return null)
                 }
             }
@@ -621,6 +628,7 @@ object Messages {
                             file.key?.let { put(SECRET_KEY, JsonPrimitive(it)) }
                             file.token?.let { put(TOKEN_KEY, JsonPrimitive(it)) }
                             file.campId?.let { put(CAMP_ID_KEY, JsonPrimitive(it)) }
+                            if (file.onRequest) put(REQUEST_KEY, JsonPrimitive(true))
                         },
                     ),
                 )
@@ -651,6 +659,7 @@ object Messages {
                 key = file.text(SECRET_KEY)?.takeIf(SECRET::matches),
                 token = file.text(TOKEN_KEY)?.takeIf(SECRET::matches),
                 campId = file.text(CAMP_ID_KEY)?.takeIf(RANDOM_ID::matches),
+                onRequest = file.flag(REQUEST_KEY) == true,
             )
         }
         // Clipped as KJB sends them (c5), whatever came.
@@ -941,6 +950,7 @@ object Messages {
     private const val EXPIRES_KEY = "e"
     private const val SECRET_KEY = "k"
     private const val TOKEN_KEY = "w"
+    private const val REQUEST_KEY = "r"
     private const val LYRICS_KEY = "l"
     private const val LRC_KEY = "t"
     private const val MADE_BY_KEY = "y"
@@ -1129,6 +1139,7 @@ fun cardMatchers(
 ): Flow<CardMatcher> = combine(
     libraries.mapNotNull { (it as? LibraryState.Ready)?.library?.songs }.distinctUntilChanged { old, new -> old === new },
     downloads.map { ui -> ui.items.filter { it.card != null && it.state is DownloadState.Done } to ui.answers }.distinctUntilChanged(),
-    received.map { files -> files.filter { it.saved != null } }.distinctUntilChanged { old, new -> old.map { it.song to it.saved } == new.map { it.song to it.saved } },
+    // Saved only: a name written down as it lands (c5) is no song yet (council).
+    received.map { files -> files.filter { it.saved != null && it.stage == FileStage.SAVED } }.distinctUntilChanged { old, new -> old.map { it.song to it.saved } == new.map { it.song to it.saved } },
 ) { songs, links, saved -> Triple(songs, links, saved) }
     .mapLatest { (songs, links, saved) -> withContext(compute) { build(songs, links.first, links.second, saved) } }

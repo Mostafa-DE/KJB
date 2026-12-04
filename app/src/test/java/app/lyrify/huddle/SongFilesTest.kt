@@ -17,12 +17,16 @@ import app.lyrify.ui.songLyrics
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -30,6 +34,9 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,6 +53,7 @@ import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.random.Random
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Sending and receiving song files (spec 3, lane A2): the sealed records, the upload in parts, the download by record
@@ -330,7 +338,8 @@ class SongFilesTest {
         receiver.phone.wifiOnly = true
 
         files.resume()
-        assertEquals(listOf(fileId to true), receiver.phone.receives)
+        // Changed on purpose (council): all here, it is only saved, so it never waits for Wi-Fi.
+        assertEquals(listOf(fileId to false), receiver.phone.receives)
         // Saved: nothing left to queue.
         receiver.phone.saveFails = false
         assertEquals(FileStep.DONE, files.receive(fileId))
@@ -464,6 +473,36 @@ class SongFilesTest {
         assertEquals(fileId, card.file!!.fileId)
         assertEquals("c".repeat(22), card.file.campId)
         assertTrue(card.file.token != sender.friends.cards.first().second.file?.token)
+    }
+
+    @Test
+    fun `a second Camp member granted the file while it still uploads gets its card at once, as the first did (council)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren, juniper))
+        val song = sender.song(Random(97).nextBytes(500_000))
+        sender.phone.library += song
+        val files = sender.files(backgroundScope)
+        assertTrue(files.send(song.ref, listOf(wren.id), "c".repeat(22)))
+        assertTrue(files.send(song.ref, listOf(juniper.id), "c".repeat(22)))
+        assertEquals(1, server.files.size)
+        assertEquals("both streaming while the host uploads", listOf(wren.id, juniper.id), sender.friends.cards.map { it.first })
+        // The upload sends neither again.
+        assertEquals(FileStep.DONE, files.upload(server.files.keys.single()))
+        assertEquals(listOf(wren.id, juniper.id), sender.friends.cards.map { it.first })
+    }
+
+    @Test
+    fun `a member granted a file already uploaded whose card could not go gets a file of their own, never none (Grok review)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren, juniper))
+        val song = sender.song(Random(104).nextBytes(500_000))
+        sender.phone.library += song
+        val files = sender.files(backgroundScope)
+        assertTrue(files.send(song.ref, listOf(wren.id), "c".repeat(22)))
+        assertEquals(FileStep.DONE, files.upload(server.files.keys.single()))
+        sender.friends.delivers = false
+        assertTrue(files.send(song.ref, listOf(juniper.id), "c".repeat(22)))
+        assertEquals("theirs, its card waiting with its upload", 2, server.files.size)
     }
 
 
@@ -1328,8 +1367,9 @@ class SongFilesTest {
             val server = FakeFiles { 1_000L }
             val (same, other) = campFiles(server, scope, 52, 53)
             val receiver = Side("receiver", server, listOf(juniper))
-            // This phone's own copy of the first song, the same audio, and so another version of the second (u6).
-            val own = receiver.song(Random(52).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99), at = "Music/Rips/Paper Lantern.mp3")
+            // This phone's own copy of the first song, the same audio under its own tags, and so another version of the second (u6).
+            val theirs = Random(52).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99)
+            val own = receiver.song("TAG|Track 07|".toByteArray() + theirs, at = "Music/Rips/Paper Lantern.mp3")
             receiver.phone.library += own
             val files = receiver.files(scope, windowRecords = 8)
             for (file in listOf(same, other)) {
@@ -1346,8 +1386,12 @@ class SongFilesTest {
             assertTrue(had.had)
             assertFalse(had.temporary)
             assertTrue("nothing saved", receiver.phone.saves.isEmpty())
-            assertFalse("the temporary file goes", File(temporaryPath).exists())
-            assertEquals("the Camp plays this phone's copy", SongRef(own.path), files.playable(same.hash))
+            // Changed on purpose (council P1): theirs stays till the Camp ends, as it may still read it at kjbfile://.
+            assertTrue("their file stays for the Camp", File(temporaryPath).exists())
+            assertEquals("a Save acts on this phone's copy", SongRef(own.path), files.playable(same.hash))
+            val first = ByteArray(1_000)
+            assertEquals(first.size, files.source(same.fileId)!!.read(0, first, 0, first.size))
+            assertArrayEquals("the Camp reads theirs, never this phone's file", theirs.copyOf(first.size), first)
 
             assertEquals(KeepAnswer.OTHER_COPY, files.keep(other.fileId))
             assertTrue("still the temporary copy", files.incoming.value.getValue(other.fileId).temporary)
@@ -1356,6 +1400,79 @@ class SongFilesTest {
             assertEquals(KeepAnswer.SAVED, files.keep(other.fileId, other = true))
             assertEquals(1, receiver.phone.saves.size)
             assertFalse(files.incoming.value.getValue(other.fileId).temporary)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a Camp song kept whose audio is here under other tags plays theirs to its end and after a seek, till the Camp ends (council P1)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (file) = campFiles(server, scope, 90)
+                val theirs = Random(90).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99)
+                val receiver = Side("receiver", server, listOf(juniper))
+                // The same audio under this phone's own tags: a file of another length.
+                val own = receiver.song("TAG|Track 07|".toByteArray() + theirs, at = "Music/Rips/Track 07.mp3")
+                receiver.phone.library += own
+                val files = receiver.files(scope, windowRecords = 8)
+                files.received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = file)))
+                files.fetch(file, CampFetch.KEEP)
+                while (files.incoming.value[file.fileId]?.stage != FileStage.SAVED) delay(10)
+                assertTrue("nothing saved", receiver.phone.saves.isEmpty())
+                assertEquals(own.path, files.incoming.value.getValue(file.fileId).saved)
+
+                // The Camp plays on at kjbfile://, opened again for each seek: theirs to its end, and from the middle.
+                val source = files.source(file.fileId)!!
+                assertEquals(file.size, source.size)
+                val read = ByteArray(theirs.size)
+                var at = 0
+                while (at < read.size) at += source.read(at.toLong(), read, at, minOf(10_000, read.size - at)).also { assertTrue(it > 0) }
+                assertArrayEquals(theirs, read)
+                val middle = ByteArray(1_000)
+                val from = Messages.FILE_PART_BYTES.toInt() + 7
+                val got = files.source(file.fileId)!!.read(from.toLong(), middle, 0, middle.size)
+                assertArrayEquals(theirs.copyOfRange(from, from + got), middle.copyOf(got))
+
+                files.ended()
+                while (File(receiver.root, "camp").list().orEmpty().isNotEmpty()) delay(10)
+                assertEquals("this phone's copy once the Camp is over", FileStage.SAVED, files.incoming.value.getValue(file.fileId).stage)
+                assertEquals(own.path, files.incoming.value.getValue(file.fileId).saved)
+                assertNull("theirs gone with the Camp: this phone's file never read at their offsets (Grok review)", files.source(file.fileId))
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a Camp song kept whose audio is here waits while theirs cannot be kept for the Camp, never reading this phone's file (Grok review)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (file) = campFiles(server, scope, 103)
+                val theirs = Random(103).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99)
+                val receiver = Side("receiver", server, listOf(juniper))
+                receiver.phone.library += receiver.song("TAG|Track 07|".toByteArray() + theirs, at = "Music/Rips/Track 07.mp3")
+                // No camp folder can be made: a file stands at its name.
+                val blocker = File(receiver.root, "camp").apply { writeText("x") }
+                val files = receiver.files(scope, windowRecords = 8)
+                files.received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = file)))
+                files.fetch(file, CampFetch.KEEP)
+                withTimeoutOrNull(3_000) {
+                    while (files.incoming.value[file.fileId]?.stage != FileStage.SAVED) delay(10)
+                }
+                assertEquals(FileStage.RECEIVING, files.incoming.value[file.fileId]?.stage)
+
+                blocker.delete()
+                assertEquals(FileStep.DONE, files.receive(file.fileId))
+                val first = ByteArray(1_000)
+                assertEquals(first.size, files.source(file.fileId)!!.read(0, first, 0, first.size))
+                assertArrayEquals(theirs.copyOf(first.size), first)
+            }
         } finally {
             scope.cancel()
         }
@@ -1466,16 +1583,16 @@ class SongFilesTest {
             assertEquals(PanelLyrics.None, songLyrics("kjbfile://${bare.fileId}", null, false, lrc = { readLrc(it) }, plain = { null }, looked = false))
             assertTrue("a temporary copy is no song of the library", receiver.phone.pipeline.isEmpty())
 
-            // Save: the song kept, its lyrics handed on with it before the book says it is kept (Grok review); the temporary
-            // file and its .lrc gone.
-            val temporary = ArrayList<Boolean?>()
+            // Save: the song kept, its lyrics handed on once the book says it is kept (changed on purpose, council: none beside
+            // a copy that went); the temporary file and its .lrc gone.
+            val temporary = java.util.Collections.synchronizedList(ArrayList<Boolean?>())
             receiver.phone.onLyrics = { temporary += files.incoming.value[synced.fileId]?.temporary }
             assertEquals(KeepAnswer.SAVED, files.keep(synced.fileId))
-            assertEquals(listOf<Boolean?>(true), temporary)
             val kept = files.incoming.value.getValue(synced.fileId)
             withTimeout(5_000) {
                 while (receiver.phone.pipeline.isEmpty()) kotlinx.coroutines.delay(10)
             }
+            assertEquals(listOf<Boolean?>(false), temporary.toList())
             assertEquals(listOf(Triple(kept.saved!!, lantern, lyrics)), receiver.phone.pipeline.toList())
             assertNull(kept.lyrics)
             assertFalse(File(copy).exists())
@@ -2015,6 +2132,86 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a kept Camp song whose upload brings none of it for half an hour ends, its part gone, however often it was tried (council, Grok review)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val song = sender.song(Random(95).nextBytes(200_000))
+        sender.phone.library += song
+        assertTrue(sender.files(backgroundScope).send(song.ref, listOf(wren.id), "k".repeat(22)))
+        val file = sender.friends.cards.single().second.file!!
+        var now = 1_000L
+        val receiver = Side("receiver", server, listOf(juniper), clock = { now })
+        val files = receiver.files(backgroundScope)
+        files.putIncoming(listOf(IncomingFile(file.fileId, null, lantern, file, at = 1_000)))
+        server.getsLeft = 10_000
+
+        // Its job, the Camp's fetch and the player's reads, one after the other: none ends it early.
+        repeat(5) { assertEquals(FileStep.RETRY, files.receive(file.fileId)) }
+        now += 29 * 60_000
+        assertEquals(FileStep.RETRY, files.receive(file.fileId))
+        now += 2 * 60_000
+        assertEquals(FileStep.FAILED, files.receive(file.fileId))
+        assertEquals(FileStage.FAILED, files.incoming.value.getValue(file.fileId).stage)
+        assertEquals(emptyList<String>(), receiver.dir.list().orEmpty().toList())
+    }
+
+    @Test
+    fun `a kept Camp song whose upload stalled, then brought some in a run cut short, gets its half hour again (Grok review)`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val song = sender.song(Random(97).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99))
+        sender.phone.library += song
+        assertTrue(sender.files(backgroundScope).send(song.ref, listOf(wren.id), "k".repeat(22)))
+        val file = sender.friends.cards.single().second.file!!
+        var now = 1_000L
+        val receiver = Side("receiver", server, listOf(juniper), clock = { now })
+        val files = receiver.files(backgroundScope)
+        files.putIncoming(listOf(IncomingFile(file.fileId, null, lantern, file, at = 1_000)))
+        assertEquals(FileStep.RETRY, files.receive(file.fileId))
+
+        // Twenty minutes on its first part is up, and the run that brings it is cut short: its links come once.
+        now += 20 * 60_000
+        server.putsLeft = 1
+        sender.files(backgroundScope).upload(file.fileId)
+        server.downloadsLeft = 1
+        server.gets.clear()
+        assertEquals(FileStep.RETRY, files.receive(file.fileId))
+        assertTrue("some of it came", server.gets.any { it.part == server.puts.single() })
+
+        server.downloadsLeft = Int.MAX_VALUE
+        now += 15 * 60_000
+        assertEquals("a quarter of an hour since some came", FileStep.RETRY, files.receive(file.fileId))
+        now += 31 * 60_000
+        assertEquals(FileStep.FAILED, files.receive(file.fileId))
+    }
+
+    @Test
+    fun `a kept Camp song whose run stopped goes on as the Camp reads it, not at its job's backoff (council)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (file) = campFiles(server, scope, 96)
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                server.getsLeft = 0
+                files.fetch(file, CampFetch.KEEP)
+                while (files.incoming.value[file.fileId]?.stage != FileStage.RECEIVING) delay(10)
+                delay(300)
+                server.getsLeft = Int.MAX_VALUE
+
+                assertNotNull(files.source(file.fileId))
+                withTimeoutOrNull(5_000) {
+                    while (files.incoming.value.getValue(file.fileId).stage != FileStage.SAVED) delay(10)
+                }
+                assertEquals(FileStage.SAVED, files.incoming.value.getValue(file.fileId).stage)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `a song already here whose ack got no answer is acknowledged by a job that never waits for Wi-Fi`() = runTest {
         val bytes = Random(57).nextBytes(200_000)
         val server = FakeFiles { 1_000L }
@@ -2105,6 +2302,67 @@ class SongFilesTest {
     }
 
     @Test
+    fun `No thanks lets their song go from this phone at once, and a month-old part all here goes at that start (council)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(100).nextBytes(300_000), backgroundScope)
+        val (oldId, oldCard) = sent(server, Random(102).nextBytes(300_000), backgroundScope)
+        var now = 2_000L
+        val receiver = Side("receiver", server, listOf(juniper), clock = { now })
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        files.received(juniper, Message.Share("m2", 2_000, oldCard))
+        receiver.phone.library += receiver.song(Random(101).nextBytes(290_000), at = "Music/Rips/Paper Lantern.mp3")
+        assertEquals(FileStep.FAILED, files.receive(fileId))
+        assertEquals(FileStep.FAILED, files.receive(oldId))
+
+        assertTrue(files.decline(fileId))
+        assertEquals("only the one still asked about", listOf(oldId), receiver.dir.list().orEmpty().map { it.substringBefore('.') }.distinct())
+        now = 2_000L + SongFiles.KEEP_MS + 1
+        receiver.files(backgroundScope).start()
+        assertEquals(emptyList<String>(), receiver.dir.list().orEmpty().toList())
+    }
+
+    @Test
+    fun `No thanks to a card on request not written down tells its sender nothing yet (Grok review)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(105).nextBytes(300_000), backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card.copy(file = card.file!!.copy(onRequest = true))))
+        receiver.phone.library += receiver.song(Random(106).nextBytes(290_000), at = "Music/Rips/Paper Lantern.mp3")
+        assertEquals(FileStep.FAILED, files.receive(fileId))
+        val have = { receiver.friends.posts.count { (it.third as? Message.CampSignal)?.type == CampSignalType.HAVE } }
+
+        receiver.full(true)
+        assertFalse(files.decline(fileId))
+        assertEquals("still asked: no have it", 0, have())
+        receiver.full(false)
+        assertTrue(files.decline(fileId))
+        assertEquals(1, have())
+    }
+
+    @Test
+    fun `Get it on a song all here saves it on any network with Wi-Fi only on, as KJB comes to the front or the switch moves (council)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(91).nextBytes(300_000), backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        receiver.phone.library += receiver.song(Random(92).nextBytes(290_000), at = "Music/Rips/Paper Lantern.mp3")
+        assertEquals(FileStep.FAILED, files.receive(fileId))
+        assertEquals(FileStage.OTHER_COPY, files.incoming.value.getValue(fileId).stage)
+        receiver.phone.wifiOnly = true
+
+        files.download(fileId)
+        assertEquals("nothing to fetch, so no wait for Wi-Fi", fileId to false, receiver.phone.receives.last())
+        files.resume()
+        assertEquals(fileId to false, receiver.phone.receives.last())
+        files.wifiOnlyChanged(true)
+        assertEquals(fileId to false, receiver.phone.receives.last())
+        assertEquals(FileStep.DONE, files.receive(fileId))
+    }
+
+    @Test
     fun `a Camp song kept on its own with another version here lands as its temporary copy, and Save asks first`() = runBlocking {
         // c5, rule B (lead): the Camp keeps playing it, nothing goes into the kjb folder without a yes.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -2160,6 +2418,33 @@ class SongFilesTest {
     }
 
     @Test
+    fun `Save on a Camp song while the library cannot be read saves nothing yet, and asks once it can be (council)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (file) = campFiles(server, scope, 98)
+                val receiver = Side("receiver", server, listOf(juniper))
+                receiver.phone.library += receiver.song(Random(99).nextBytes(290_000), at = "Music/Rips/Paper Lantern.mp3")
+                val files = receiver.files(scope, windowRecords = 8)
+                files.received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = file)))
+                server.getsLeft = 0
+                files.fetch(file, CampFetch.TEMPORARY)
+                while (files.incoming.value[file.fileId] == null) delay(10)
+                delay(300)
+
+                receiver.phone.unreadable = true
+                assertEquals(KeepAnswer.NOT_SAVED, files.keep(file.fileId))
+                assertTrue("still the temporary copy", files.incoming.value.getValue(file.fileId).temporary)
+                receiver.phone.unreadable = false
+                assertEquals(KeepAnswer.OTHER_COPY, files.keep(file.fileId))
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `a Camp Save whose last book write fails once the song is kept still says saved (Grok review)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
@@ -2180,6 +2465,43 @@ class SongFilesTest {
             receiver.full(false)
             assertFalse(files.incoming.value.getValue(file.fileId).temporary)
             assertEquals(receiver.phone.saves.single(), files.incoming.value.getValue(file.fileId).saved)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a Camp Save stopped as its lyrics are written leaves no second copy, and one not written down leaves no lyrics (council)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (first, second) = campFiles(server, scope, 93, 94)
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                for (file in listOf(first, second)) {
+                    files.received(juniper, Message.Share("m-${file.fileId}", 2_000, Card(CardKind.SONG, listOf(lantern), file = file), lyrics))
+                    files.fetch(file, CampFetch.TEMPORARY)
+                }
+                while (listOf(first, second).any { files.incoming.value[it.fileId]?.stage != FileStage.SAVED }) delay(10)
+                // The phone turns as the friend's lyrics are written: the activity's Save is stopped there.
+                val save = scope.async(start = CoroutineStart.LAZY) { files.keep(first.fileId) }
+                receiver.phone.onLyrics = { save.cancel() }
+                save.start()
+                save.join()
+                receiver.phone.onLyrics = {}
+                assertEquals("kept already: Save again saves nothing", KeepAnswer.NOT_SAVED, files.keep(first.fileId))
+                assertEquals(1, File(receiver.root, "saved").list().orEmpty().size)
+                while (receiver.phone.pipeline.isEmpty()) delay(10)
+
+                // Not written down: no copy, and none of their lyrics.
+                val handedOn = receiver.phone.pipeline.size
+                receiver.full(true)
+                assertEquals(KeepAnswer.NOT_SAVED, files.keep(second.fileId))
+                receiver.full(false)
+                assertEquals(handedOn, receiver.phone.pipeline.size)
+                assertTrue(files.incoming.value.getValue(second.fileId).temporary)
+            }
         } finally {
             scope.cancel()
         }
@@ -2385,6 +2707,180 @@ class SongFilesTest {
     // Helpers
 
     /** A song file sent and uploaded by a sender: its id and the card a friend gets. */
+    // A song's file on request (u6 round 3): never uploaded to a friend who has the song. Made-up names only.
+
+    @Test
+    fun `a song to a friend on 4_4 goes as its card at once, its file up once they need it, never once they have it, else after a while`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
+                val sender = Side("sender", server, listOf(kit, wren))
+                val files = sender.files(scope, askMs = 60_000)
+
+                // Have it: the card went at once, its file on request; nothing goes up, and the file goes from the server.
+                assertEquals(SendAnswer.SENT, files.send(sender.song(Random(60).nextBytes(200_000)), listOf(kit.id)))
+                assertEquals("the card went at once", listOf(kit.id), sender.friends.cards.map { it.first })
+                val card = sender.friends.cards.single().second
+                assertTrue(card.file!!.onRequest)
+                val had = card.file!!.fileId
+                files.received(kit, Message.CampSignal("a1", 2_000, null, CampSignalType.HAVE, fileId = had))
+                assertEquals(FileStep.DONE, files.upload(had))
+                assertTrue(server.puts.isEmpty())
+                assertTrue("the server lets it go", had !in server.files)
+
+                // Need it: the upload waiting for the answer goes at once, and no second card follows it.
+                assertEquals(SendAnswer.SENT, files.send(sender.song(Random(61).nextBytes(200_000), at = "Ember Gate.mp3"), listOf(kit.id)))
+                val needed = sender.friends.cards.last().second.file!!.fileId
+                val up = async(Dispatchers.Default) { files.upload(needed) }
+                assertNull("it waits for the answer", withTimeoutOrNull(300) { up.await() })
+                assertTrue(server.puts.isEmpty())
+                files.received(kit, Message.CampSignal("a2", 3_000, null, CampSignalType.WANT, song = lantern, fileId = needed))
+                assertEquals(FileStep.DONE, up.await())
+                assertTrue(server.files.getValue(needed).complete)
+                assertEquals("one card a send", 2, sender.friends.cards.size)
+                assertTrue("a want naming the file asks nothing of the owner", files.asks.value.isEmpty())
+
+                // With a friend before 4.4 too: no wait, theirs after the upload as ever, Kit's at once on request.
+                assertEquals(SendAnswer.SENT, files.send(sender.song(Random(62).nextBytes(200_000), at = "Harbour Bell.mp3"), listOf(kit.id, wren.id)))
+                val both = sender.friends.cards.last().second.file!!
+                assertEquals(kit.id, sender.friends.cards.last().first)
+                assertTrue(both.onRequest)
+                assertEquals(FileStep.DONE, files.upload(both.fileId))
+                assertEquals(wren.id, sender.friends.cards.last().first)
+                assertFalse(sender.friends.cards.last().second.file!!.onRequest)
+                assertEquals(4, sender.friends.cards.size)
+
+                // A Camp's card is never on request: the member streams while the host uploads.
+                assertEquals(SendAnswer.SENT, files.send(sender.song(Random(63).nextBytes(200_000), at = "Glass Rooms.mp3"), listOf(kit.id), campId = "Y2FtcC1vbmUtMTIzNDU2Nw"))
+                assertFalse(sender.friends.cards.last().second.file!!.onRequest)
+
+                // No answer: after a while it goes up as today, its card already there.
+                val later = sender.files(scope, askMs = 200)
+                assertEquals(SendAnswer.SENT, later.send(sender.song(Random(64).nextBytes(200_000), at = "Quiet Pier.mp3"), listOf(kit.id)))
+                val quiet = sender.friends.cards.last().second.file!!
+                assertTrue(quiet.onRequest)
+                assertEquals(FileStep.DONE, later.upload(quiet.fileId))
+                assertTrue(server.files.getValue(quiet.fileId).complete)
+                assertEquals(6, sender.friends.cards.size)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a file every asked friend has goes from the server, also after a restart, and a friend sent it meanwhile still gets theirs (Grok review)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
+                val sender = Side("sender", server, listOf(kit, wren))
+                val song = sender.song(Random(74).nextBytes(200_000))
+                assertEquals(SendAnswer.SENT, sender.files(scope).send(song, listOf(kit.id)))
+                val fileId = sender.friends.cards.single().second.file!!.fileId
+                // KJB started again: its upload waits for the answer once more.
+                val files = sender.files(scope, askMs = 60_000)
+                val up = async(Dispatchers.Default) { files.upload(fileId) }
+                assertNull("it waits for the answer", withTimeoutOrNull(300) { up.await() })
+                // Wren is sent the song just as the file goes: granted it only if it stays, else a file of their own.
+                val meanwhile = AtomicReference<Deferred<SendAnswer>>()
+                server.beforeDelete = {
+                    meanwhile.set(scope.async { files.send(song, listOf(wren.id)) })
+                    delay(300)
+                }
+                files.received(kit, Message.CampSignal("a1", 2_000, null, CampSignalType.HAVE, fileId = fileId))
+                assertEquals(FileStep.DONE, up.await())
+                assertEquals(SendAnswer.SENT, meanwhile.get().await())
+                assertTrue(server.puts.isEmpty())
+                assertEquals("Wren's own file", 1, server.files.size)
+                val theirs = server.files.keys.single()
+                assertEquals(FileStep.DONE, files.upload(theirs))
+                assertEquals(wren.id to theirs, sender.friends.cards.last().let { (to, card) -> to to card.file!!.fileId })
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a card whose file comes on request is answered for that file alone, have it, need it at once, or as Get it or No thanks is tapped`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val receiver = Side("receiver", server, listOf(juniper))
+        val own = Random(65).nextBytes(200_000)
+        receiver.phone.library += receiver.song(own, at = "Music/Rips/Track 07.mp3").copy(title = "Track 07", artist = null, album = null)
+        val files = receiver.files(backgroundScope)
+        fun Card.onRequest() = copy(file = file!!.copy(onRequest = true))
+        fun answers() = receiver.friends.posts.map { (to, wake, message) -> Triple(to, wake, (message as Message.CampSignal).type to message.fileId) }
+
+        // A card of before (no "r"): nothing to answer.
+        val (old, oldCard) = sent(server, Random(70).nextBytes(120_000), backgroundScope)
+        files.received(juniper, Message.Share("m0", 1_500, oldCard))
+        assertEquals(FileStage.WAITING, files.incoming.value.getValue(old).stage)
+        assertTrue(receiver.friends.posts.isEmpty())
+
+        // Have it, the same audio under other tags: their card on this phone's own copy, no download, their phone told.
+        val (had, card) = sent(server, own, backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card.onRequest()))
+        assertEquals(FileStage.SAVED, files.incoming.value.getValue(had).stage)
+        assertTrue(files.incoming.value.getValue(had).had)
+        assertEquals(listOf(old to false), receiver.phone.receives)
+        assertEquals(listOf(Triple(juniper.id, true, CampSignalType.HAVE to had)), answers())
+
+        // None here: need it at once, and theirs comes as today.
+        val (needed, other) = sent(server, Random(66).nextBytes(150_000), backgroundScope)
+        files.received(juniper, Message.Share("m2", 3_000, other.onRequest()))
+        assertEquals(FileStage.WAITING, files.incoming.value.getValue(needed).stage)
+        assertEquals(needed to false, receiver.phone.receives.last())
+        assertEquals(Triple(juniper.id, true, CampSignalType.WANT to needed), answers().last())
+        assertEquals(other.songs.single(), (receiver.friends.posts.last().third as Message.CampSignal).song)
+
+        // Another version here: asked first, nothing told; Get it is need it, No thanks is have it (their own copy plays).
+        receiver.phone.library += receiver.song(Random(67).nextBytes(180_000), at = "Music/Rips/Paper Lantern.mp3")
+        val (wanted, theirs) = sent(server, Random(68).nextBytes(190_000), backgroundScope)
+        files.received(juniper, Message.Share("m3", 4_000, theirs.onRequest()))
+        assertEquals(FileStage.OTHER_COPY, files.incoming.value.getValue(wanted).stage)
+        assertEquals(2, receiver.friends.posts.size)
+        files.download(wanted)
+        assertEquals(Triple(juniper.id, true, CampSignalType.WANT to wanted), answers().last())
+        val (declined, rather) = sent(server, Random(69).nextBytes(170_000), backgroundScope)
+        files.received(juniper, Message.Share("m4", 5_000, rather.onRequest()))
+        assertTrue(files.decline(declined))
+        assertEquals(Triple(juniper.id, true, CampSignalType.HAVE to declined), answers().last())
+        assertEquals(4, receiver.friends.posts.size)
+    }
+
+    @Test
+    fun `an answer to a card on request names that file alone, to that friend, never another song, path or hash of this phone`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val receiver = Side("receiver", server, listOf(juniper, robbet))
+        val own = Random(71).nextBytes(200_000)
+        val rip = receiver.song(own, at = "Music/Rips/Track 07.mp3").copy(title = "Track 07", artist = "Wren Hollow", album = "Night Ferry")
+        val others = listOf(receiver.song(Random(72).nextBytes(90_000), at = "Music/Other/Ember Gate.mp3").copy(title = "Ember Gate", artist = "Rook Vale", album = "Cinder"))
+        receiver.phone.library += listOf(rip) + others
+        val files = receiver.files(backgroundScope)
+        val (had, card) = sent(server, own, backgroundScope)
+        val (needed, other) = sent(server, Random(73).nextBytes(150_000), backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card.copy(file = card.file!!.copy(onRequest = true))))
+        files.received(juniper, Message.Share("m2", 3_000, other.copy(file = other.file!!.copy(onRequest = true))))
+
+        assertEquals(listOf(juniper.id, juniper.id), receiver.friends.posts.map { it.first })
+        val (have, need) = receiver.friends.posts.map { (_, _, message) ->
+            val box = Messages.encode(message)
+            val text = box.decodeToString(0, box.indexOf(0x80.toByte()))
+            for (secret in listOf(rip.path, rip.title, rip.artist!!, rip.album!!, receiver.phone.hashOf(own), card.file!!.hash, other.file!!.hash) + others.flatMap { listOf(it.path, it.title, it.artist!!, it.album!!) }) {
+                assertFalse("$secret in $text", text.contains(secret))
+            }
+            Json.parseToJsonElement(text).jsonObject.getValue("q").jsonObject
+        }
+        assertEquals(mapOf("y" to JsonPrimitive("have"), "g" to JsonPrimitive(had)), have)
+        assertEquals(setOf("y", "s", "g"), need.keys)
+        assertEquals(JsonPrimitive(needed), need["g"])
+        assertEquals(other.songs.single(), (receiver.friends.posts.last().third as Message.CampSignal).song)
+    }
+
     private suspend fun sent(server: FakeFiles, bytes: ByteArray, scope: CoroutineScope): Pair<String, Card> {
         val sender = Side("sender-${server.files.size}", server, listOf(wren))
         val files = sender.files(scope)
@@ -2406,7 +2902,7 @@ class SongFilesTest {
         val dir = File(root, "received")
         val friends = FakeFriends(friends)
 
-        fun files(scope: CoroutineScope, windowRecords: Int = 64, io: CoroutineDispatcher = Dispatchers.IO) = SongFiles(
+        fun files(scope: CoroutineScope, windowRecords: Int = 64, io: CoroutineDispatcher = Dispatchers.IO, askMs: Long = 60_000) = SongFiles(
             this.friends,
             server,
             server,
@@ -2422,6 +2918,7 @@ class SongFilesTest {
             waitMs = 2_000,
             windowRecords = windowRecords,
             io = io,
+            askMs = askMs,
         )
 
         /** A full disk for the book ([on]): its next copy cannot be written beside it. */
@@ -2511,7 +3008,10 @@ class SongFilesTest {
 
         fun hashOf(bytes: ByteArray): String = "test:" + MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-        override suspend fun hash(path: String, size: Long): String? = if (hashFails) null else if (wrongHash) "test:other" else File(path).takeIf { it.length() == size }?.readBytes()?.let(::hashOf)
+        /** [bytes]' audio: a made-up tag block ("TAG|...|") before it left out, as KJB's hash leaves out tags. */
+        private fun audioOf(bytes: ByteArray): ByteArray = if (bytes.size > 4 && String(bytes, 0, 4) == "TAG|") bytes.copyOfRange((4 until bytes.size).first { bytes[it] == '|'.code.toByte() } + 1, bytes.size) else bytes
+
+        override suspend fun hash(path: String, size: Long): String? = if (hashFails) null else if (wrongHash) "test:other" else File(path).takeIf { it.length() == size }?.readBytes()?.let { hashOf(audioOf(it)) }
 
         override suspend fun save(part: File, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? {
             if (saveFails || !access) return null
@@ -2552,7 +3052,7 @@ class SongFilesTest {
 
         override suspend fun sameAudio(paths: List<String>, hash: String): String? = paths.firstOrNull { path ->
             hashed += path
-            File(path).takeIf { it.isFile }?.readBytes()?.let(::hashOf) == hash
+            File(path).takeIf { it.isFile }?.readBytes()?.let { hashOf(audioOf(it)) } == hash
         }
 
         override suspend fun song(ref: SongRef): Song? = library.firstOrNull { it.ref == ref }
@@ -2564,6 +3064,8 @@ class SongFilesTest {
 
         override suspend fun lyrics(path: String, song: CardSong, lyrics: CardLyrics?) {
             onLyrics()
+            // Writing the .lrc suspends as PhoneFiles' does: a cancel lands here.
+            currentCoroutineContext().ensureActive()
             pipeline += Triple(path, song, lyrics)
         }
     }
@@ -2597,6 +3099,7 @@ class SongFilesTest {
         var afterPut: () -> Unit = {}
         var beforeCreate: suspend () -> Unit = {}
         var beforeAck: suspend () -> Unit = {}
+        var beforeDelete: suspend () -> Unit = {}
 
         fun expire() {
             synchronized(this) {
@@ -2662,6 +3165,7 @@ class SongFilesTest {
         }
 
         override suspend fun deleteFile(owner: String, file: String): Boolean {
+            beforeDelete()
             synchronized(this) {
                 calls += "delete"
                 if (files[file]?.owner == owner) expireOne(file)

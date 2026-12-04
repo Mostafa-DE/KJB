@@ -281,7 +281,8 @@ enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM, HELD
  * with it (4.3), till they go to the lyrics pipeline with the song saved; a temporary copy keeps them for Save. [had]: the
  * same audio was on this phone already (u6), [saved] names that copy, and nothing was fetched or saved for it. [tries]: the
  * runs whose save did not go, All files access given (c5). [yes]: another version of the song here, theirs was wanted all
- * the same (Get <name>'s copy, or Get it to "Get theirs too?", c5): nothing else saves another version.
+ * the same (Get <name>'s copy, or Get it to "Get theirs too?", c5): nothing else saves another version. [stalledAt]: since
+ * when a kept Camp song's upload brought none of it (council, Grok review).
  */
 @Serializable
 data class IncomingFile(
@@ -298,6 +299,7 @@ data class IncomingFile(
     val had: Boolean = false,
     val tries: Int = 0,
     val yes: Boolean = false,
+    val stalledAt: Long = 0,
 )
 
 /**
@@ -597,6 +599,8 @@ const val READY_AHEAD_MS: Long = 10_000
  * once it [expiresAt]), each friend's [tokens], and the [waiting] cards that go once the upload is [done]. Kept
  * [SongFiles.KEEP_MS] after it ended, so a friend's Ask again finds the song. While it uploads, the SHA-256 of each part's
  * plain bytes as first [sealed] (fx17): a part's records always take the same nonces, so it only ever goes from those bytes.
+ * The friends on 4.4 whose card went at once with the file on request ([SongFile.onRequest], u6), till they answer
+ * ([asked]): it goes up once one needs it, or at [askedUntil]; a friend who has the song gives back their token.
  */
 @Serializable
 data class SentFile(
@@ -615,6 +619,8 @@ data class SentFile(
     val waiting: List<WaitingCard> = emptyList(),
     val done: Boolean = false,
     val sealed: Map<Int, String> = emptyMap(),
+    val asked: List<String> = emptyList(),
+    val askedUntil: Long = 0,
 )
 
 /**
@@ -642,7 +648,8 @@ private data class FileBook(
  *   song's card alone. A file sent before with the same hash is granted, not uploaded again (a Camp's NEED, a RESEND).
  *   Its [upload] runs as a background job: 3 parts at once, retried after 2, 10 and 30 s, then `files/done`, whose list of
  *   missing parts also resumes a run stopped half way. The cards go then; a Camp's at once, so members stream while the
- *   host uploads.
+ *   host uploads. A friend on 4.4 gets theirs at once, its file on request (u6): the upload waits for their phone's answer
+ *   ([ASK_MS] at most) and never goes when every one of them has the song.
  * - A card with a file ([received]) is fetched in the background ([receive]): records by Range into a sparse file, each
  *   checked on arrival, resumed from the records on disk; the whole song's hash checked, saved into the KJB folder, and
  *   acknowledged, so the server lets it go once every friend has it. Saved into the kjb folder (item 139). A card past its end, or the server's gone, says the
@@ -684,6 +691,8 @@ class SongFiles(
     private val windowRecords: Int = Arrival.WINDOW_RECORDS,
     /** Where a stream the Camp moved past is let go ([played]). */
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** How long a file on request waits for its friends' answers before it goes up all the same (u6). */
+    private val askMs: Long = ASK_MS,
 ) : HuddleFeatures, CampFiles {
     private val lock = Mutex()
 
@@ -704,6 +713,9 @@ class SongFiles(
 
     /** "Get <name>'s copy" asked of friends, not answered by a song's file yet. */
     val wants: StateFlow<List<Want>> = _wants.asStateFlow()
+
+    /** Song files sent, as the book has them: an upload waiting for answers hears each one (u6). */
+    private val sentFiles = MutableStateFlow<List<SentFile>>(emptyList())
 
     /** Songs arriving that a queue plays, by their `kjbfile://` path ([playable]): their tags, for the player. */
     private val _arriving = MutableStateFlow<Map<String, Song>>(emptyMap())
@@ -754,8 +766,8 @@ class SongFiles(
     suspend fun start() {
         val now = clock()
         // All here, its save not gone yet or asked about first (c5): never expired nor deleted, as it needs nothing of the
-        // server but its ack.
-        val here = withContext(Dispatchers.IO) { book().incoming.filter { (it.stage in UNDER_WAY || it.stage == FileStage.OTHER_COPY) && !it.temporary && arrival(it).complete }.mapTo(HashSet()) { it.fileId } }
+        // server but its ack; unless its entry goes now, a month on (council).
+        val here = withContext(Dispatchers.IO) { book().incoming.filter { now - it.at < KEEP_MS && (it.stage in UNDER_WAY || it.stage == FileStage.OTHER_COPY) && !it.temporary && arrival(it).complete }.mapTo(HashSet()) { it.fileId } }
         // A book not read or not written stops here: its parts stay, and what is under way goes on at the next start (fx17).
         val book = change { book ->
             book.copy(
@@ -782,21 +794,23 @@ class SongFiles(
     suspend fun resume() {
         val wifiOnly = phone.wifiOnly()
         // Off the main thread, which calls this as KJB comes to the front: WorkManager's look-up waits for its database (fx17).
-        withContext(Dispatchers.IO) { book().incoming.filter { it.stage in UNDER_WAY && it.friendId != null }.forEach { phone.receiveLater(it.fileId, wifiOnly) } }
+        // One all here already is only saved, on any network (council).
+        withContext(Dispatchers.IO) { book().incoming.filter { it.stage in UNDER_WAY && it.friendId != null }.forEach { phone.receiveLater(it.fileId, wifiOnly && !arrival(it).complete) } }
     }
 
     /**
      * Sends [song]'s file to [friendIds] with [note] (for the Camp [campId], or none): the friends below level 2 get the
-     * song's card alone at once; the others theirs once the upload is done, or at once for a Camp.
+     * song's card alone at once; the others theirs once the upload is done, or at once for a Camp; a friend on 4.4 at once,
+     * its file on request (u6).
      */
     suspend fun send(song: Song, friendIds: List<String>, note: String? = null, campId: String? = null): SendAnswer =
-        if (song.sizeBytes > Messages.FILE_MAX_BYTES) SendAnswer.TOO_BIG else send(song.path, Messages.song(song), friends.friends().filter { it.id in friendIds }, note, campId)
+        if (song.sizeBytes > Messages.FILE_MAX_BYTES) SendAnswer.TOO_BIG else send(song.path, Messages.song(song), friends.friends().filter { it.id in friendIds }, note, campId, onRequest = campId == null)
 
     /** A Camp's send ([Camp]'s files): [song] of the library to [friendIds]; false when it did not go. */
     override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean =
         phone.song(song)?.let { send(it, friendIds, campId = campId) } == SendAnswer.SENT
 
-    private suspend fun send(path: String, song: CardSong, all: List<Friend>, note: String?, campId: String?): SendAnswer {
+    private suspend fun send(path: String, song: CardSong, all: List<Friend>, note: String?, campId: String?, onRequest: Boolean = false): SendAnswer {
         val card = Card(CardKind.SONG, listOf(song), note = clip(note, Messages.NOTE_MAX))
         // An older KJB reads no file, nor any KJB one of a format it cannot play (its card drops it, c5): the song's card alone.
         all.filter { it.level < Messages.FILE_LEVEL || !CutFormats.reads(path) }.forEach { friends.send(it.id, card) }
@@ -826,16 +840,27 @@ class SongFiles(
                 }
                 is FileMade.Made -> {
                     val mine = cards.filter { it.friendId in tokens }
-                    val sent = SentFile(made.file, owner, HuddleCrypto.encode(key), hash, path, ext, size, modifiedAt, made.parts, made.expiresAt, song, tokens, waiting = mine.filter { it.campId == null })
+                    // Friends on 4.4 asked first (u6): their cards wait with the upload too, till they went.
+                    val asked = if (onRequest) left.filter { it.level >= Messages.CAMP_LEVEL }.map { it.id } else emptyList()
+                    val sent = SentFile(
+                        made.file, owner, HuddleCrypto.encode(key), hash, path, ext, size, modifiedAt, made.parts, made.expiresAt, song, tokens,
+                        waiting = mine.filter { it.campId == null }, asked = asked, askedUntil = if (asked.isEmpty()) 0 else clock() + askMs,
+                    )
                     // Not in the book, nothing would upload it: it goes from the server too, and the send did not go (fx17).
                     if (change { it.copy(sent = it.sent + sent) } == null) {
                         server.deleteFile(owner, made.file)
                         return SendAnswer.NO_ANSWER
                     }
                     links[made.file] = made.urls
-                    // A Camp's card goes now: the member streams while the host uploads. One that could not go waits with the upload (c5).
-                    val unsent = mine.filter { it.campId != null && !friends.send(it.friendId, cardOf(sent, it), it.lyrics) }
-                    val kept = unsent.isEmpty() || change { book -> book.copy(sent = book.sent.map { if (it.fileId == made.file) it.copy(waiting = it.waiting + unsent) else it }) } != null
+                    // A Camp's card goes now: the member streams while the host uploads; an asked friend's too (u6). One that could
+                    // not go waits with the upload (c5), and its friend is not waited for.
+                    val now = mine.filter { it.campId != null || it.friendId in asked }
+                    val unsent = now.filter { !friends.send(it.friendId, cardOf(sent, it), it.lyrics) }
+                    val went = now.filter { it.campId == null && it !in unsent }
+                    // Cards that went but stay with the upload (the book not written) go again after it: never none.
+                    val kept = (unsent.isEmpty() && went.isEmpty()) || change { book ->
+                        book.copy(sent = book.sent.map { if (it.fileId == made.file) it.copy(waiting = it.waiting - went.toSet() + unsent.filter { card -> card.campId != null }, asked = it.asked - unsent.map { card -> card.friendId }.toSet()) else it })
+                    } != null || unsent.isEmpty()
                     phone.sendLater(made.file)
                     // Neither gone nor kept for the upload (Grok review): no send, so the Camp sends it again.
                     if (kept) SendAnswer.SENT else SendAnswer.NO_ANSWER
@@ -852,9 +877,16 @@ class SongFiles(
             when (server.grantFile(sent.owner ?: return takers, sent.fileId, FileRecipient(friend.outBox, token))) {
                 FileGrant.GRANTED -> {
                     val card = cards.first { it.friendId == friend.id }
-                    val now = change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(tokens = it.tokens + (friend.id to token), waiting = if (it.done) it.waiting else it.waiting + card) else it }) }
+                    // A Camp's card goes now, as [send]'s: the member streams while the host uploads (council).
+                    val now = change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(tokens = it.tokens + (friend.id to token), waiting = if (it.done || card.campId != null) it.waiting else it.waiting + card) else it }) }
                     // Not kept in the book: a new file for them, as for a friend the server could not grant (fx17).
-                    if (now == null) left += friend else now.sent.first { it.fileId == sent.fileId }.takeIf { it.done }?.let { friends.send(friend.id, cardOf(it, card), card.lyrics) }
+                    if (now == null) left += friend else now.sent.first { it.fileId == sent.fileId }.takeIf { it.done || card.campId != null }?.let { file ->
+                        // One that could not go: a Camp's waits with the upload (c5); once it is uploaded, or not kept for it
+                        // either, a new file for them (Grok review).
+                        if (!friends.send(friend.id, cardOf(file, card), card.lyrics)) {
+                            if (file.done) left.add(friend) else change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(waiting = it.waiting + card) else it }) } ?: left.add(friend)
+                        }
+                    }
                 }
                 // Ended on the server: a new file for all of them, the ones granted a moment ago too.
                 FileGrant.GONE -> {
@@ -871,7 +903,7 @@ class SongFiles(
         CardKind.SONG,
         listOf(card.song ?: sent.song),
         note = card.note,
-        file = SongFile(sent.hash, sent.ext, sent.fileId, host, sent.size, sent.parts, sent.expiresAt, sent.key, sent.tokens[card.friendId], card.campId),
+        file = SongFile(sent.hash, sent.ext, sent.fileId, host, sent.size, sent.parts, sent.expiresAt, sent.key, sent.tokens[card.friendId], card.campId, onRequest = card.friendId in sent.asked),
     )
 
     /**
@@ -884,6 +916,16 @@ class SongFiles(
         val owner = sent.owner ?: return FileStep.FAILED
         val key = sent.key?.let(HuddleCrypto::decode) ?: return FileStep.FAILED
         if (sent.done) return cards(fileId)
+        // Its cards went on request (u6): it goes up once a friend needs it, or after a while; when none does, never.
+        withTimeoutOrNull(sent.askedUntil - clock()) { sentFiles.first { all -> all.none { it.fileId == fileId && it.tokens.isNotEmpty() && it.tokens.keys.all(it.asked::contains) } } }
+        // Under the send lock: a send of this song now is granted the file only while it stays.
+        sending.getOrPut(sent.hash) { Mutex() }.withLock {
+            if (book().sent.firstOrNull { it.fileId == fileId }?.tokens?.isEmpty() == true) {
+                if (!server.deleteFile(owner, fileId)) return FileStep.RETRY
+                drop(fileId)
+                return FileStep.DONE
+            }
+        }
         var urls: Map<Int, String> = links.remove(fileId)?.withIndex()?.associate { it.index to it.value }.orEmpty()
         repeat(DONE_ROUNDS) {
             if (urls.isEmpty()) {
@@ -1040,6 +1082,8 @@ class SongFiles(
                     }
                     book.copy(incoming = book.incoming.filterNot { it.fileId == file.fileId } + IncomingFile(file.fileId, friend.id, song, file, next, saved = copy?.path, at = clock(), lyrics = message.lyrics.takeIf { copy?.path == null }, had = copy?.path != null, yes = wanted), wants = wants)
                 } ?: return // Not kept: nothing to fetch (Grok review).
+                // A card on request (u6): have it or need it, told at once; another version waits for Get it or No thanks.
+                if (added && file.onRequest && next in setOf(FileStage.SAVED, FileStage.WAITING, FileStage.HELD)) tell(friend.id, song, file.fileId, have = next == FileStage.SAVED)
                 if (added && next == FileStage.WAITING) phone.receiveLater(file.fileId, phone.wifiOnly())
                 // The same audio here: acknowledged now, so the server lets it go (c5); a job, on any network, only when that got no answer.
                 if (added && next == FileStage.SAVED && (!server.ackFile(file.fileId, file.token) || change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == file.fileId) it.copy(file = it.file.copy(token = null)) else it }) } == null)) {
@@ -1049,6 +1093,11 @@ class SongFiles(
             is Message.CampSignal -> {
                 // A Camp's signals are the Camp's.
                 if (message.campId != null) return
+                // An answer to a card on request (u6): its friend no longer waited for; one who has the song gives back their token.
+                if (message.type == CampSignalType.HAVE || (message.type == CampSignalType.WANT && message.fileId != null)) {
+                    change { book -> book.copy(sent = book.sent.map { if (it.fileId == message.fileId && friend.id in it.asked) it.copy(asked = it.asked - friend.id, tokens = if (message.type == CampSignalType.HAVE) it.tokens - friend.id else it.tokens) else it }) }
+                    return
+                }
                 val song = message.song ?: return
                 when (message.type) {
                     CampSignalType.RESEND -> keep(ResendAsk(friend.id, song, message.hash ?: return, message.fileId ?: return, clock()))
@@ -1124,6 +1173,16 @@ class SongFiles(
     }
 
     /**
+     * This phone's answer to [friendId]'s card on request (u6): it [have]s the song, or needs its file [fileId]. It names
+     * that file alone (and [song], as their card named it, in a need it): nothing else of this phone's library goes.
+     */
+    private suspend fun tell(friendId: String, song: CardSong, fileId: String, have: Boolean) {
+        friends.post(friendId, wake = true) { id, at ->
+            if (have) Message.CampSignal(id, at, campId = null, type = CampSignalType.HAVE, fileId = fileId) else Message.CampSignal(id, at, campId = null, type = CampSignalType.WANT, song = song, fileId = fileId)
+        }
+    }
+
+    /**
      * [friend] as their ask (a WANT or a RESEND) tells: only KJB 4.2 or later asks, so their song file goes even while
      * their profile with that level has not come yet.
      */
@@ -1162,9 +1221,27 @@ class SongFiles(
                 return@withLock FileStep.FAILED
             }
             stage(fileId, FileStage.RECEIVING)
+            val before = arrival.count
             when (val end = pull(entry.file, arrival) { got -> progress(got, arrival.records); _incoming.update { all -> all[fileId]?.let { all + (fileId to it.copy(got = got)) } ?: all } }) {
                 Pulled.DONE -> finish(entry, arrival)
-                Pulled.RETRY -> FileStep.RETRY
+                Pulled.RETRY -> FileStep.RETRY.also {
+                    if (arrival.count > before && now.stalledAt != 0L) change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(stalledAt = 0) else it }) }
+                }
+                // A kept Camp song's upload stalled (c5): tried again till none of it came for a while, however many runs tried
+                // meanwhile, then it ends (council, Grok review).
+                Pulled.STALLED -> {
+                    val since = if (arrival.count > before || now.stalledAt == 0L) clock() else now.stalledAt
+                    if (clock() - since < STALL_END_MS) {
+                        if (since != now.stalledAt) change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(stalledAt = since) else it }) }
+                        FileStep.RETRY
+                    } else {
+                        log("song file: its upload stalled, given up")
+                        arrival.failed = true
+                        arrivals.remove(fileId)?.delete()
+                        stage(fileId, FileStage.FAILED)
+                        FileStep.FAILED
+                    }
+                }
                 Pulled.GONE, Pulled.BROKEN -> {
                     arrival.failed = true
                     arrivals.remove(fileId)?.delete()
@@ -1230,6 +1307,21 @@ class SongFiles(
                     }
                 }
             } else {
+                // A Camp's with the same audio here (council P1): it may still read theirs at kjbfile://, so theirs stays as its
+                // temporary copy, read there ([source]) till the Camp ends, never this phone's file at their offsets; tried
+                // again while it cannot be kept so (Grok review).
+                if (had != null && now.file.campId != null) {
+                    val beside = withContext(Dispatchers.IO) {
+                        try {
+                            Files.move(part.toPath(), File(temporaryDir.apply { mkdirs() }, part.name).toPath(), StandardCopyOption.REPLACE_EXISTING)
+                            true
+                        } catch (e: IOException) {
+                            log("song file: theirs not kept for the Camp (${e.javaClass.simpleName})")
+                            false
+                        }
+                    }
+                    if (!beside) return FileStep.RETRY
+                }
                 // The same audio landed meanwhile (a friend's copy of it saved first, u6): nothing saved, as [received] does.
                 // A friend's lyrics before the book says the song is here: the Camp then plays it, and the queue's lookup
                 // must not write LRCLIB's first (Grok review).
@@ -1248,10 +1340,10 @@ class SongFiles(
             // The token stays till its ack went: the next run sends it again.
             val acked = entry.file.token?.let { server.ackFile(entry.fileId, it) } ?: true
             // Not written: the book stays as the disk has it, under way with its token, and the part stays for the next run (fx17);
-            // a temporary copy goes back to it (Grok review).
+            // a temporary copy goes back to it (Grok review), as theirs kept for the Camp does.
             // The lyrics go to the pipeline with the song saved; a temporary copy keeps them for Save.
             change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(stage = FileStage.SAVED, saved = saved, got = arrival.records, file = it.file.copy(key = null, token = it.file.token.takeUnless { acked }), lyrics = it.lyrics.takeIf { temporary }, had = had != null, temporary = temporary) else it }) }
-                ?: return FileStep.RETRY.also { if (temporary) withContext(Dispatchers.IO) { File(saved).renameTo(part) } }
+                ?: return FileStep.RETRY.also { if (temporary || had != null) withContext(Dispatchers.IO) { File(temporaryDir, part.name).renameTo(part) } }
             acked to saved.takeUnless { temporary || now.lyrics != null || had != null }
         }
         // A reader still open keeps the part till it lets go; any new one reads the saved song.
@@ -1261,7 +1353,7 @@ class SongFiles(
         return if (acked) FileStep.DONE else FileStep.RETRY
     }
 
-    private enum class Pulled { DONE, RETRY, GONE, BROKEN }
+    private enum class Pulled { DONE, RETRY, STALLED, GONE, BROKEN }
 
     /** This phone's copy of a friend's song (u6): the same audio at [path], or (null) another version of the song. */
     private class Copy(val path: String?)
@@ -1327,7 +1419,7 @@ class SongFiles(
                             log("song file: a part is missing from a finished upload")
                             return Pulled.BROKEN
                         }
-                        if (arrival.keep && stalled >= STALLED_MS) return Pulled.RETRY.also { arrival.keepMap() }
+                        if (arrival.keep && stalled >= STALLED_MS) return Pulled.STALLED.also { arrival.keepMap() }
                         delay(MISSING_PART_MS)
                         stalled += MISSING_PART_MS
                     } else {
@@ -1413,9 +1505,15 @@ class SongFiles(
     suspend fun download(fileId: String) {
         // One at a time with No thanks ([decline], c5): the one tapped first is the answer.
         pulling.getOrPut(fileId) { Mutex() }.withLock {
+            val other = book().incoming.firstOrNull { it.fileId == fileId && it.stage == FileStage.OTHER_COPY }
             change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && (it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY)) it.copy(stage = FileStage.WAITING, yes = it.yes || it.stage == FileStage.OTHER_COPY) else it }) }
-            // Off the main thread, which Download calls this on: WorkManager's look-up waits for its database (fx17).
-            if (book().incoming.any { it.fileId == fileId && it.stage == FileStage.WAITING }) withContext(Dispatchers.IO) { phone.receiveLater(fileId, phone.wifiOnly()) }
+            if (book().incoming.any { it.fileId == fileId && it.stage == FileStage.WAITING }) {
+                // Off the main thread, which Download calls this on: WorkManager's look-up waits for its database (fx17). One all
+                // here already (rule B) is only saved, on any network (council).
+                withContext(Dispatchers.IO) { phone.receiveLater(fileId, phone.wifiOnly() && other?.let { arrival(it).complete } != true) }
+                // Get it to a card on request (u6): its sender hears this phone needs it.
+                other?.takeIf { it.file.onRequest }?.friendId?.let { tell(it, other.song, fileId, have = false) }
+            }
         }
     }
 
@@ -1453,13 +1551,20 @@ class SongFiles(
         val entry = book().incoming.firstOrNull { it.fileId == fileId && it.stage == FileStage.OTHER_COPY } ?: return@withLock true
         val token = entry.file.token?.takeIf { entry.file.expiresAt > clock() }
         if (token != null && !server.ackFile(fileId, token)) return@withLock false
-        change { book -> book.copy(incoming = book.incoming.filterNot { it.fileId == fileId && it.stage == FileStage.OTHER_COPY }) } != null
+        change { book -> book.copy(incoming = book.incoming.filterNot { it.fileId == fileId && it.stage == FileStage.OTHER_COPY }) } ?: return@withLock false
+        // No thanks to a card on request (u6): its sender hears this phone has the song, so it never goes up for it; once
+        // written down, never while still asked (Grok review).
+        if (entry.file.onRequest) entry.friendId?.let { tell(it, entry.song, fileId, have = true) }
+        // Its part goes now, never left till the next start (council).
+        arrival(entry).delete()
+        arrivals.remove(fileId)
+        true
     }
 
     /** Settings' Wi-Fi only switched to [on]: the downloads still to come wait for it, or not, from now on. */
     suspend fun wifiOnlyChanged(on: Boolean) {
         val waiting = book().incoming.filter { it.stage in UNDER_WAY && it.friendId != null }
-        withContext(Dispatchers.IO) { waiting.forEach { phone.receiveLater(it.fileId, on) } }
+        withContext(Dispatchers.IO) { waiting.forEach { phone.receiveLater(it.fileId, on && !arrival(it).complete) } }
     }
 
     /** Whether a Camp song of [size] bytes can be saved: false on a full disk. */
@@ -1548,24 +1653,29 @@ class SongFiles(
     /**
      * Save on the Camp song [fileId]'s temporary copy (fx14): kept as Keep would have, into the kjb folder, at once when it
      * is here, else when its download lands ([finish]). Not saved when it is no temporary copy, or could not be saved. One
-     * here takes its lyrics along as [finish] does (4.3); one without goes to the usual lookup off Save's wait, as it may take
-     * a while. With the same audio on this phone already nothing is saved, and the Camp plays this phone's copy; with another
+     * here hands its lyrics on (4.3), or goes to the usual lookup, once kept and off Save's wait, as it may take a while. With the same audio on this phone already nothing is saved: Save acts on this phone's copy, while the Camp
+     * reads theirs on till it ends ([source], council P1); with another
      * version of the song here Save asks first, and Get it ([other]) saves theirs too (u6).
      */
     suspend fun keep(fileId: String, other: Boolean = false): KeepAnswer = landing.withLock {
         val entry = book().incoming.firstOrNull { it.fileId == fileId && it.temporary } ?: return KeepAnswer.NOT_SAVED
+        // A library not read says nothing of a copy here, as in [finish] (council): not saved now, so no check undoes it later.
+        if (phone.songs() == null) return KeepAnswer.NOT_SAVED
         val copy = alreadyHere(entry.song, entry.file)
         if (copy != null && copy.path == null && !other) return KeepAnswer.OTHER_COPY
         val here = entry.stage == FileStage.SAVED
         // One still coming with the same audio here lands as kept, and [finish] finds that copy then.
-        // A friend's lyrics before the book says it is kept, as [finish] does (Grok review).
         val saved = when {
             !here -> entry.saved
             copy?.path != null -> copy.path
-            // Written down whole as it lands (Grok review, u6, c5): not written, it goes, and Save again is one copy.
-            else -> phone.save(File(entry.saved ?: return KeepAnswer.NOT_SAVED), entry.song, entry.file.ext) { path ->
-                if (entry.lyrics != null) phone.lyrics(path, entry.song, entry.lyrics)
-                change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = path, lyrics = null, had = false) else it }) } != null
+            // Written down whole as it lands (Grok review, u6, c5): not written, it goes, and Save again is one copy. Never
+            // stopped half way by the activity's scope going (council): the lyrics are handed on after it, below.
+            else -> entry.saved?.let { temporary ->
+                withContext(NonCancellable) {
+                    phone.save(File(temporary), entry.song, entry.file.ext) { path ->
+                        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = path, lyrics = null, had = false) else it }) } != null
+                    }
+                }
             } ?: return KeepAnswer.NOT_SAVED
         }
         // Not kept: still the temporary copy, its file too (Grok review). One still coming keeps the yes to theirs, so it
@@ -1573,9 +1683,11 @@ class SongFiles(
         if (!here || copy?.path != null) {
             change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = saved, lyrics = it.lyrics.takeUnless { here }, had = here, yes = it.yes || other) else it }) } ?: return KeepAnswer.NOT_SAVED
         }
-        if (here) {
-            withContext(Dispatchers.IO) { entry.saved?.let { temporary -> listOfNotNull(temporary, LrcFormat.sidecarPath(temporary)).forEach { File(it).delete() } } }
-            if (entry.lyrics == null && copy?.path == null) saved?.let { scope.launch { phone.lyrics(it, entry.song, null) } }
+        // The same audio here: the temporary copy stays till the Camp ends, as it may still read it ([source], council P1).
+        if (here && copy?.path == null) {
+            // Their lyrics, else the usual lookup, once it is written down kept (council): none beside a copy that went.
+            saved?.let { scope.launch { phone.lyrics(it, entry.song, entry.lyrics) } }
+            withContext(NonCancellable + Dispatchers.IO) { entry.saved?.let { temporary -> listOfNotNull(temporary, LrcFormat.sidecarPath(temporary)).forEach { File(it).delete() } } }
         }
         if (copy?.path != null) KeepAnswer.HAD else KeepAnswer.SAVED
     }
@@ -1606,10 +1718,16 @@ class SongFiles(
     /** The song file [fileId] as the player reads it: arriving, or saved; null for none. */
     fun source(fileId: String): RecordSource? {
         streams[fileId]?.let { return it.second }
-        arrivals[fileId]?.let { return it }
+        arrivals[fileId]?.let { arrival ->
+            // One whose run stopped (a stalled upload, c5) goes on as the Camp reads it, not at its job's backoff (council).
+            if (!arrival.complete && pulling[fileId]?.isLocked != true) scope.launch { receive(fileId) }
+            return arrival
+        }
         val entry = _incoming.value[fileId] ?: return null
         return when (entry.stage) {
-            FileStage.SAVED -> entry.saved?.let { Arrival(File(it), entry.file.size, keep = true, waitMs = waitMs, whole = true) }
+            // Theirs kept for the Camp beside this phone's copy of it (council P1): read at their offsets, never this phone's file,
+            // also once the Camp is over (Grok review).
+            FileStage.SAVED -> (File(temporaryDir, "$fileId.${entry.file.ext}").takeIf { it.isFile } ?: entry.saved?.takeUnless { entry.had }?.let(::File))?.let { Arrival(it, entry.file.size, keep = true, waitMs = waitMs, whole = true) }
             FileStage.WAITING, FileStage.RECEIVING -> arrival(entry).also { scope.launch { receive(fileId) } }
             else -> null
         }
@@ -1693,6 +1811,7 @@ class SongFiles(
         _incoming.value = book.incoming.associateBy { it.fileId }
         _asks.value = book.asks
         _wants.value = book.wants
+        sentFiles.value = book.sent
     }
 
     private fun newId(): String = HuddleCrypto.encode(ByteArray(KEY_BYTES).also(random::nextBytes))
@@ -1727,8 +1846,14 @@ class SongFiles(
         /** A kept song waits this long for parts not uploaded yet, none coming (c5): then its job tries again later. */
         private const val STALLED_MS: Long = 2 * 60_000
 
+        /** A kept song whose upload brought none of it for this long ends, however many runs tried (council, Grok review). */
+        private const val STALL_END_MS: Long = 30 * 60_000
+
         /** How long a song file's entry stays after it ended: Ask again still finds the song. */
         const val KEEP_MS: Long = 30L * 24 * 60 * 60_000
+
+        /** A file on request goes up after this with no answer (u6): its card is there, the friend may be offline. */
+        private const val ASK_MS: Long = 3 * 60_000
 
         /** A file sent is granted again only with this much of it left; else a new one. */
         private const val REUSE_MS: Long = 60 * 60_000
