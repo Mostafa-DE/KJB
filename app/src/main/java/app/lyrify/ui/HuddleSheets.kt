@@ -96,7 +96,9 @@ import app.lyrify.library.Song
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
+import java.io.File
 import java.util.Date
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -816,8 +818,9 @@ internal fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, 
             when (file.stage) {
                 FileStage.WAITING -> stringResource(if (wifiOnly) R.string.huddle_file_wifi else R.string.huddle_get_getting) to null
                 FileStage.RECEIVING -> stringResource(R.string.huddle_get_percent, file.got * 100 / FileSeal.records(file.file.size).coerceAtLeast(1)) to null
-                // Its audio here once (u6), that copy gone since: their copy, asked for anew (council).
-                FileStage.SAVED -> if (file.had) stringResource(R.string.huddle_get_copy, name) to get else stringResource(R.string.huddle_file_saved) to null
+                // Its audio here once (u6), or saved and its file deleted since: their copy, asked for anew (council). A file still
+                // on the disk the library has not listed yet is being added.
+                FileStage.SAVED -> if (file.had || produceState(false, file.saved) { value = withContext(Dispatchers.IO) { file.saved?.let { !File(it).isFile } == true } }.value) stringResource(R.string.huddle_get_copy, name) to get else stringResource(R.string.huddle_file_saved) to null
                 FileStage.HELD -> stringResource(R.string.huddle_download) to { scope.launch { withContext(NonCancellable) { files.download(file.fileId) } } }
                 // Another version here (u6): theirs too, as Download fetches one left on the server.
                 FileStage.OTHER_COPY -> stringResource(R.string.huddle_get_it) to { scope.launch { withContext(NonCancellable) { files.download(file.fileId) } } }

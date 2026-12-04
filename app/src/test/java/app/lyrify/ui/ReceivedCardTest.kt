@@ -31,6 +31,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 
 /**
  * A friend's card opened (fx8, the owner's r5: a friend's card said Not in your library while its file came): the chip says
@@ -118,6 +119,21 @@ class ReceivedCardTest {
         assertEquals(1, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_not_found))).fetchSemanticsNodes().size)
         assertEquals(0, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_file_had))).fetchSemanticsNodes().size)
         // Its copy gone (the library no longer lists it): Get Wren's copy, never a Play that does nothing (council).
+        compose.onNodeWithText("Get Wren's copy").assertIsEnabled()
+    }
+
+    @Test
+    fun aSongSavedAndDeletedSinceOffersGetTheirCopyAndOneStillOnDiskSaysSaved() {
+        val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = 2)
+        val here = File.createTempFile("lantern", ".mp3").apply { deleteOnExit() }
+        var saved by mutableStateOf(IncomingFile(file.fileId, "f-wren", lantern, file, FileStage.SAVED, saved = here.path))
+        compose.setContent { Shell { FriendSongButton(wren, lantern, PeekOffer.Missing, CopyState.File(saved), onPlay = {}) } }
+        compose.waitForIdle()
+        // Saved, the library not listing it yet: as before.
+        compose.onNodeWithText("Saved, adding to your library").assertIsNotEnabled()
+        // Deleted since (council): their copy again, as for a song you had.
+        saved = saved.copy(saved = here.path + ".gone")
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Get Wren's copy")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Get Wren's copy").assertIsEnabled()
     }
 

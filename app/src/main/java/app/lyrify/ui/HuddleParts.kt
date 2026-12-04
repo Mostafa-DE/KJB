@@ -689,9 +689,10 @@ internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: C
         onPlay = onPlay,
         undelivered = (kept as? Sent)?.delivered == false,
         lengthMs = if (card.kind == CardKind.SONG) card.songs.first().durationMs else 0,
-        file = (kept as? Received)?.card?.file?.let { incoming[it.fileId] }?.let { it.stage to copyWords(CopyState.File(it), name, wifiOnly) },
+        // The newest file of their song, as its card opened follows (council): a copy asked for again too.
+        file = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.let { it.stage to copyWords(CopyState.File(it), name, wifiOnly) },
         id = if (kept is Sent) HuddlePhotos.OWN else kept.friend,
-        had = (kept as? Received)?.card?.file?.let { incoming[it.fileId] }?.had == true,
+        had = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.had == true,
     )
 }
 

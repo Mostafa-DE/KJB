@@ -3023,14 +3023,15 @@ class SongFilesTest {
                 val sender = Side("sender", server, listOf(kit))
                 val files = sender.files(scope, askMs = 60_000)
 
-                // Their phone acknowledged the first card (they had it): the file ends, and the upload hears Gone.
+                // The server lets the file go, every token acknowledged: the upload hears Gone. Changed on purpose (council): the
+                // second card's token is a new one, as their phone may have acknowledged the first.
                 val song = sender.song(Random(80).nextBytes(200_000))
                 assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id)))
                 val first = sender.friends.cards.single().second.file!!
                 sender.friends.delivers = false
                 assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id), note = "The live one, track two"))
                 sender.friends.delivers = true
-                assertTrue(server.ackFile(first.fileId, first.token!!))
+                server.files.getValue(first.fileId).tokens.toList().forEach { assertTrue(server.ackFile(first.fileId, it)) }
                 assertEquals(FileStep.FAILED, files.upload(first.fileId))
                 assertEquals("The live one, track two", sender.friends.cards.last().second.note)
                 assertEquals(2, sender.friends.cards.size)
@@ -3085,8 +3086,60 @@ class SongFilesTest {
     }
 
     @Test
-    fun `a had song asked for again while its late ack is under way keeps the new grant's token and is fetched in that same job (Grok review)`() = runTest(timeout = 30.seconds) {
-        val bytes = Random(83).nextBytes(200_000)
+    fun `a had song asked for again while its late ack is under way keeps the grant's token, the same one too, and is fetched by the Wi-Fi only job, not that one (Grok review, council)`() = runTest(timeout = 30.seconds) {
+        for ((same, wifiOnly) in listOf(false to true, true to true, false to false)) {
+            val bytes = Random(if (same) 84 else if (wifiOnly) 83 else 82).nextBytes(200_000)
+            val server = FakeFiles { 1_000L }
+            val (fileId, card) = sent(server, bytes, backgroundScope)
+            // Their phone gave the same token again (an older KJB, or their have it never came), or a new one.
+            val token = if (same) card.file!!.token!! else "t-wren2"
+            server.files.getValue(fileId).tokens += setOf("t-rook", token)
+            var now = 1_000L
+            val receiver = Side("receiver-$same-$wifiOnly", server, listOf(juniper), clock = { now })
+            receiver.phone.wifiOnly = wifiOnly
+            val own = receiver.song(bytes, at = "Music/Rips/Paper Lantern.mp3")
+            receiver.phone.library += own
+            val files = receiver.files(backgroundScope)
+            // Its ack got no answer: a job, on any network, acks it later.
+            server.acksLeft = 0
+            files.received(juniper, Message.Share("m1", 2_000, card))
+            assertTrue(files.incoming.value.getValue(fileId).had)
+            server.acksLeft = Int.MAX_VALUE
+
+            now += 60_000
+            receiver.phone.library.clear()
+            assertTrue(File(own.path).delete())
+            assertTrue(files.getCopy(juniper.id, card.songs.single()))
+            var regranted = false
+            server.beforeAck = {
+                if (!regranted) {
+                    regranted = true
+                    files.received(juniper, Message.Share("m2", 3_000, card.copy(file = card.file!!.copy(token = token))))
+                }
+            }
+            assertEquals("same token $same", FileStep.DONE, files.receive(fileId))
+            assertTrue(regranted)
+            if (wifiOnly) {
+                // Changed on purpose (council): the ack's job, on any network, fetches nothing; the one asked for on Wi-Fi only does.
+                val waiting = files.incoming.value.getValue(fileId)
+                assertEquals("same token $same", FileStage.WAITING, waiting.stage)
+                assertEquals("same token $same", token, waiting.file.token)
+                assertEquals(fileId to true, receiver.phone.receives.last())
+                server.beforeAck = {}
+                assertEquals(FileStep.DONE, files.receive(fileId))
+            }
+            val entry = files.incoming.value.getValue(fileId)
+            assertEquals(FileStage.SAVED, entry.stage)
+            assertFalse(entry.had)
+            assertTrue(File(entry.saved!!).isFile)
+        }
+        // In the app that Wi-Fi only job is queued after the ack's job while it runs, never dropped (council).
+        assertTrue(File("src/main/java/app/lyrify/huddle/SongFiles.kt").readText().substringAfter("fun receive(context: Context").substringBefore("fun send(").contains("ExistingWorkPolicy.APPEND_OR_REPLACE"))
+    }
+
+    @Test
+    fun `a had song whose copy moved plays from its new place on Get their copy, the new grant acknowledged, never asked again and again (council)`() = runTest(timeout = 30.seconds) {
+        val bytes = Random(85).nextBytes(200_000)
         val server = FakeFiles { 1_000L }
         val (fileId, card) = sent(server, bytes, backgroundScope)
         server.files.getValue(fileId).tokens += setOf("t-rook", "t-wren2")
@@ -3095,30 +3148,107 @@ class SongFilesTest {
         val own = receiver.song(bytes, at = "Music/Rips/Paper Lantern.mp3")
         receiver.phone.library += own
         val files = receiver.files(backgroundScope)
-        // Its ack got no answer: a job acks it later.
-        server.acksLeft = 0
         files.received(juniper, Message.Share("m1", 2_000, card))
         assertTrue(files.incoming.value.getValue(fileId).had)
-        server.acksLeft = Int.MAX_VALUE
 
         now += 60_000
-        receiver.phone.library.clear()
+        // Moved to another folder: the same audio at another place.
+        val moved = receiver.song(bytes, at = "Music/Kept/Paper Lantern.mp3")
         assertTrue(File(own.path).delete())
+        receiver.phone.library.clear()
+        receiver.phone.library += moved
         assertTrue(files.getCopy(juniper.id, card.songs.single()))
-        // Their phone grants the same file again, a new token, while that job's ack goes; the job keeps running (KEEP).
-        var regranted = false
-        server.beforeAck = {
-            if (!regranted) {
-                regranted = true
-                files.received(juniper, Message.Share("m2", 3_000, card.copy(file = card.file!!.copy(token = "t-wren2"))))
-            }
-        }
-        assertEquals(FileStep.DONE, files.receive(fileId))
-        assertTrue(regranted)
+        files.received(juniper, Message.Share("m2", 3_000, card.copy(file = card.file!!.copy(token = "t-wren2"))))
         val entry = files.incoming.value.getValue(fileId)
         assertEquals(FileStage.SAVED, entry.stage)
-        assertFalse(entry.had)
-        assertTrue(File(entry.saved!!).isFile)
+        assertTrue(entry.had)
+        assertEquals(moved.path, entry.saved)
+        assertTrue("t-wren2" in server.files.getValue(fileId).acked)
+        assertTrue(files.wants.value.isEmpty())
+    }
+
+    @Test
+    fun `a song received, saved and deleted since is fetched again on Get their copy (council)`() = runTest(timeout = 30.seconds) {
+        val bytes = Random(89).nextBytes(200_000)
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, bytes, backgroundScope)
+        server.files.getValue(fileId).tokens += setOf("t-rook", "t-wren2")
+        var now = 1_000L
+        val receiver = Side("receiver", server, listOf(juniper), clock = { now })
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        val saved = files.incoming.value.getValue(fileId)
+        assertEquals(FileStage.SAVED, saved.stage)
+        assertFalse(saved.had)
+
+        now += 60_000
+        assertTrue(File(saved.saved!!).delete())
+        assertTrue(files.getCopy(juniper.id, card.songs.single()))
+        files.received(juniper, Message.Share("m2", 3_000, card.copy(file = card.file!!.copy(token = "t-wren2"))))
+        assertEquals(FileStage.WAITING, files.incoming.value.getValue(fileId).stage)
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        val again = files.incoming.value.getValue(fileId)
+        assertEquals(FileStage.SAVED, again.stage)
+        assertTrue(File(again.saved!!).isFile)
+    }
+
+    @Test
+    fun `the same song sent again to a friend whose card went grants a new token, and to one whose card still waits the same (council)`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val files = sender.files(backgroundScope)
+        val song = sender.song(Random(86).nextBytes(200_000))
+        // Their card still waits for the upload: their phone has no token yet, so it stays theirs.
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(wren.id)))
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(wren.id), note = "Again"))
+        val fileId = server.files.keys.single()
+        assertEquals(FileStep.DONE, files.upload(fileId))
+        val (first, second) = sender.friends.cards.map { it.second.file!!.token }
+        assertEquals(first, second)
+        // Their card went, and their phone may have acknowledged its token: a new one, which it has not.
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(wren.id), note = "Once more"))
+        val third = sender.friends.cards.last().second.file!!
+        assertEquals(fileId, third.fileId)
+        assertFalse(third.token == first)
+        assertTrue(third.token in server.files.getValue(fileId).tokens)
+    }
+
+    @Test
+    fun `a card for a file already here with another token is acknowledged and set aside, the same card again never (council)`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(87).nextBytes(200_000), backgroundScope)
+        server.files.getValue(fileId).tokens += "t-wren2"
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        assertEquals(FileStage.WAITING, files.incoming.value.getValue(fileId).stage)
+        // The same card twice: its token is still the one to fetch with.
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        assertTrue(server.files.getValue(fileId).acked.isEmpty())
+        // Sent again with a new token: not fetched twice, and that token goes, so the server can let the file go.
+        files.received(juniper, Message.Share("m2", 3_000, card.copy(file = card.file!!.copy(token = "t-wren2"))))
+        assertEquals(setOf("t-wren2"), server.files.getValue(fileId).acked)
+        assertEquals(card.file!!.token, files.incoming.value.getValue(fileId).file.token)
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        assertEquals(FileStage.SAVED, files.incoming.value.getValue(fileId).stage)
+    }
+
+    @Test
+    fun `a send that finds the file ended hands on the cards still waiting with their notes before it forgets the file (council)`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren, juniper))
+        val files = sender.files(backgroundScope)
+        val song = sender.song(Random(88).nextBytes(200_000))
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(wren.id), note = "This one too"))
+        assertTrue(sender.friends.cards.isEmpty())
+        val ended = server.files.keys.single()
+        // The server ends it before its upload: the next send hears Gone.
+        server.grantsLeft = 0
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(juniper.id)))
+        val handed = sender.friends.cards.filter { it.first == wren.id }
+        assertEquals(listOf("This one too"), handed.map { it.second.note })
+        assertEquals(ended, handed.single().second.file!!.fileId)
     }
 
     @Test
