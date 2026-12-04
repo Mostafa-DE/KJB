@@ -10,12 +10,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -422,6 +424,9 @@ data class NavState(
 
     private fun visit(tab: DockTab): NavState = if (tab == this.tab) this else copy(tab = tab, history = history - tab + this.tab)
 
+    /** [old] as [new] wherever it is on the stacks, where it was: a renamed album or artist. */
+    fun rename(old: Page, new: Page): NavState = copy(stacks = stacks.mapValues { (_, stack) -> stack.map { if (it.page == old) it.copy(page = new) else it } })
+
     /**
      * The state once only [reachable] tabs can be reached (the bar's items, and Search and Tools, whose buttons Library's
      * top bar shows when the bar leaves them off): a tab out of reach leaves the history, with its pages; shown, Library
@@ -656,6 +661,10 @@ class Navigator(initial: NavState) {
         state = state.close(view)
     }
 
+    fun rename(old: Page, new: Page) {
+        state = state.rename(old, new)
+    }
+
     /**
      * A page's selection bar while it selects songs (milestone L1): the shell shows it in place of the Now bar and the
      * dock. The page sets it when selection starts and clears it when selection ends or the page leaves.
@@ -681,6 +690,21 @@ class Navigator(initial: NavState) {
 
 /** The shell's [Navigator]; the activity's shell provides it. */
 val LocalNavigator = staticCompositionLocalOf<Navigator> { error("No Navigator: AppShell provides it") }
+
+/** The shell's [Navigator] from [start], kept across a turn of the phone; the newest activity's is [newestNavigator]. */
+@Composable
+fun rememberNavigator(lastTab: DockTab, start: () -> NavState): Navigator {
+    val nav = rememberSaveable(saver = NavState.saver(lastTab)) { Navigator(start()) }
+    DisposableEffect(nav) {
+        newestNavigator = nav
+        onDispose { if (newestNavigator === nav) newestNavigator = null }
+    }
+    return nav
+}
+
+/** The [Navigator] of the activity made last, while it lives: where a write that outlived its screen moves a page. */
+internal var newestNavigator by mutableStateOf<Navigator?>(null)
+    private set
 
 /** What the shell lends a page under its Now bar and dock: the room they take at the bottom. */
 @Immutable

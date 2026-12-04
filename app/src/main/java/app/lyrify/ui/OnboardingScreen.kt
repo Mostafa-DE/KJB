@@ -187,6 +187,8 @@ fun OnboardingScreen(
                         SetupScreen.READY -> Ready(title)
                     }
                 }
+                // Where a message shows during setup: Settings that would not open.
+                ToastSlot(Modifier.padding(horizontal = 16.dp))
                 SetupBottom(setupBar(screen, access), edge = scroll.canScrollForward, onPrimary = { go(setupPrimary(screens, screen, access)) }) {
                     setupSecondary(screens, screen)?.let(go)
                 }

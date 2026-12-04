@@ -442,6 +442,9 @@ class WriterRig(root: File, var writes: app.lyrify.data.SharedWrites = app.lyrif
     var free: Long = 10L shl 30
     var now: Long = 1_800_000_000_000L
 
+    /** The writer's clock; a test makes it fail at a step. */
+    var clock: () -> Long = { now }
+
     /** How the writer copies a song to its private files; a test makes it fail or die. */
     var copy: (File, File) -> Unit = { from, to -> durableCopy(from, to, folders::sync) }
 
@@ -471,7 +474,7 @@ class WriterRig(root: File, var writes: app.lyrify.data.SharedWrites = app.lyrif
             journal = journal,
             undo = undo,
             freeBytes = { free },
-            clock = { now },
+            clock = { this.clock() },
             log = logs::add,
             copy = { from, to ->
                 events += if (to.parentFile == dirs.backups) "copy backup" else "copy work"

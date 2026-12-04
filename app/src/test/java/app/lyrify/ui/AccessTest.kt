@@ -4,7 +4,12 @@ import android.app.Application
 import android.content.Context
 import android.os.Looper
 import android.provider.Settings as SystemSettings
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.core.app.ApplicationProvider
+import app.lyrify.R
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
@@ -12,6 +17,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -20,6 +26,9 @@ import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 class AccessTest {
+    @get:Rule
+    val compose = createComposeRule()
+
     /** Council u7 (2026-12-02): on a phone with neither Settings screen, Open settings did nothing at all. */
     @Test
     fun `All files access and notification access end with App info, so their button always opens a screen`() {
@@ -70,6 +79,28 @@ class AccessTest {
     }
 
     // The first-run screen
+
+    /** Council u7 r3 (Opus P3-2): during setup the message had no place to show, and showed later in the app. */
+    @Test(timeout = 60_000)
+    fun `during setup the message that no Settings screen opened shows on the setup screen`() {
+        val toasts = ToastState()
+        val text = "Open Settings > Apps > KJB on your phone to turn this on."
+        compose.setContent {
+            CompositionLocalProvider(LocalToasts provides toasts) {
+                OnboardingScreen(Access(notifications = false, allFiles = false), setupDone = false, {}, {}, {}, {})
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+
+        compose.runOnUiThread {
+            toasts.later(Toast(text, R.drawable.ic_settings, Tone.ERROR))
+            Snapshot.sendApplyNotifications()
+        }
+        compose.mainClock.advanceTimeByFrame()
+
+        assertEquals(1, compose.onAllNodesWithText(text).fetchSemanticsNodes().size)
+    }
 
     @Test
     fun `a new install keeps the setup screen after All files access until Continue, even with both grants`() {

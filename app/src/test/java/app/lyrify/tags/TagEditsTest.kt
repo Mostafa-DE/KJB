@@ -998,6 +998,20 @@ class TagEditsTest {
         assertEquals(4, bumped.size)
     }
 
+    /** Council u7 r3 (Opus P3-3): History's old copies dropped after the songs are written must not undo what the write says. */
+    @Test(timeout = 60_000)
+    fun `a failure dropping History's old copies after the songs are written is logged, and the write still says what it wrote`() {
+        val one = rig.song("Lamp Oil", 82)
+        val lamp = libraryOf(one, "Lamp Oil", "Kit Calloway", "Harbour Glass", null)
+        val plans = TagEdits.songs(listOf(lamp), TagForm.of(listOf(lamp)).with(TagField.TITLE, "Lamp Oil II"), CoverEdit.Keep)
+        rig.clock = { if ("tags write" in rig.events && Throwable().stackTrace.any { it.methodName == "prune" }) throw IllegalStateException("made-up failure") else rig.now }
+
+        val result = runBlocking { rig.writer.write(plans.mapNotNull { it.job }, EditKind.SONG, "Lamp Oil") }
+
+        assertNotNull((result as BatchResult.Done).entryId)
+        assertEquals(listOf("Lamp Oil II"), rig.fields(one)["TITLE"])
+    }
+
     @Test
     fun `an Undo tapped while the start-up recovery saves its edit's last song gives that song's cover a new version too`() {
         val front = TagPicture(byteArrayOf(1, 2, 3), "", FRONT_COVER, "image/jpeg")

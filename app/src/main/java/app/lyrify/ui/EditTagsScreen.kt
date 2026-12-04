@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -102,6 +103,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
@@ -133,7 +136,7 @@ fun EditTagsView(view: FullScreen.EditTags) {
     var form by rememberSaveable(stateSaver = FORM_SAVER) { mutableStateOf(TagForm.of(songs)) }
     val token = rememberSaveable { UUID.randomUUID().toString() }
     val drafts = remember(context) { File(context.cacheDir, COVER_DRAFTS) }
-    var cover by rememberSaveable(stateSaver = coverSaver(token, drafts)) { mutableStateOf<CoverEdit>(CoverEdit.Keep) }
+    var cover by rememberSaveable(stateSaver = coverSaver(token)) { mutableStateOf<CoverEdit>(CoverEdit.Keep) }
     val run = rememberEditorRun(token)
     val opus = rememberOpusHeaders(songs)
     var problems by remember { mutableStateOf(emptyMap<TagField, FieldProblem>()) }
@@ -172,6 +175,7 @@ fun EditTagsView(view: FullScreen.EditTags) {
         ready = opus != null,
         saving = run.saving,
         onClose = ::close,
+        onHistory = { dropDraft(drafts, token) },
         onSave = {
             problems = form.problems(needed)
             if (problems.isEmpty() && !run.looking) {
@@ -282,7 +286,7 @@ fun EditAlbumView(view: FullScreen.EditAlbum) {
     var form by rememberSaveable(stateSaver = FORM_SAVER) { mutableStateOf(TagForm.of(songs, TagEdits.ALBUM_FIELDS)) }
     var numberInOrder by rememberSaveable { mutableStateOf(false) }
     val drafts = remember(context) { File(context.cacheDir, COVER_DRAFTS) }
-    var cover by rememberSaveable(stateSaver = coverSaver(token, drafts)) { mutableStateOf<CoverEdit>(CoverEdit.Keep) }
+    var cover by rememberSaveable(stateSaver = coverSaver(token)) { mutableStateOf<CoverEdit>(CoverEdit.Keep) }
     val opus = rememberOpusHeaders(songs)
     var problems by remember { mutableStateOf(emptyMap<TagField, FieldProblem>()) }
     val plans = remember(songs, form, cover, numberInOrder, opus) { opus?.let { TagEdits.album(songs.filter(TagEdits::changeable), form, cover, numberInOrder, it) }.orEmpty() }
@@ -302,6 +306,7 @@ fun EditAlbumView(view: FullScreen.EditAlbum) {
         ready = opus != null,
         saving = run.saving,
         onClose = ::close,
+        onHistory = { dropDraft(drafts, token) },
         onSave = {
             problems = form.problems(setOf(TagField.ALBUM))
             if (problems.isEmpty()) {
@@ -349,10 +354,11 @@ fun EditAlbumView(view: FullScreen.EditAlbum) {
                     return@startWrite
                 }
                 run.done = true
-                // The album's page follows it to its new name, once a song has it and this editor has closed.
+                // The album's page follows it to its new name, once a song has it and this editor has closed, on the
+                // screen shown then.
                 if (moved != null && result?.wroteAny() == true && awaitLibrary(context) { it.album(moved) != null }) {
-                    withTimeoutOrNull(CLOSE_WAIT_MS) { snapshotFlow { run.nav?.state?.views.orEmpty() }.first { view !in it } }
-                    run.nav?.replaceTop(Page.Album(view.key), Page.Album(moved))
+                    withTimeoutOrNull(TURN_WAIT_MS) { snapshotFlow { newestNavigator?.takeIf { view !in it.state.views } }.first { it != null } }
+                        ?.rename(Page.Album(view.key), Page.Album(moved))
                 }
             }
         }
@@ -365,8 +371,9 @@ fun EditAlbumView(view: FullScreen.EditAlbum) {
  * An editor over [songs], over everything: Close, the title, History and Save in the top bar, the notification access
  * line when it is off (no tag is written without it), the songs KJB can't change (their kind of file) and, after a
  * Save, the songs it [left] as they were, each with why; then the scrolling [content], the footer sentence and the
- * message slot. Leaving with something typed ([edited]), for History too, asks first; Save waits until the editor is
- * [ready] and while [saving], and stays off when none of the songs can be changed.
+ * message slot. Leaving with something typed ([edited]), for History too, asks first; History opens over the editor, so
+ * Back comes back to it, and [onHistory] only lets the editor's cover draft go. Save waits until the editor is [ready]
+ * and while [saving], and stays off when none of the songs can be changed.
  */
 @Composable
 private fun EditorFrame(
@@ -377,6 +384,7 @@ private fun EditorFrame(
     ready: Boolean,
     saving: Boolean,
     onClose: () -> Unit,
+    onHistory: () -> Unit,
     onSave: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -385,8 +393,12 @@ private fun EditorFrame(
     // Where Leave without saving goes once asked, kept across a turn of the phone: History (true) or out (false).
     var leaving by rememberSaveable { mutableStateOf<Boolean?>(null) }
     fun go(toHistory: Boolean) {
-        onClose()
-        if (toHistory) nav.open(Page.TagHistory)
+        if (toHistory) {
+            onHistory()
+            nav.open(Page.TagHistory)
+        } else {
+            onClose()
+        }
     }
     fun leave(toHistory: Boolean) {
         if (edited && !saving) leaving = toHistory else go(toHistory)
@@ -501,11 +513,11 @@ internal fun AccessLine(modifier: Modifier = Modifier) {
  */
 @Composable
 private fun rememberOpusHeaders(songs: List<Song>): Map<String, Int>? {
-    val headers by produceState<Map<String, Int>?>(null, songs) {
+    val ogg = remember(songs) { songs.filter { it.path.substringAfterLast('.').lowercase() in OGG_EXTENSIONS } }
+    // With none to read, read from the first frame.
+    val headers by produceState<Map<String, Int>?>(if (ogg.isEmpty()) emptyMap() else null, ogg) {
         value = withContext(Dispatchers.IO) {
-            songs.filter { it.path.substringAfterLast('.').lowercase() in OGG_EXTENSIONS }
-                .mapNotNull { song -> OpusHeader.otherBytes(File(song.path))?.let { song.path to it } }
-                .toMap()
+            ogg.mapNotNull { song -> OpusHeader.otherBytes(File(song.path))?.let { song.path to it } }.toMap()
         }
     }
     return headers
@@ -675,8 +687,25 @@ internal fun CoverEditor(songs: List<Song>, opus: Map<String, Int>, cover: Cover
 
     // A cover chosen: shown at once, and kept for a turn of the phone and the process's end.
     suspend fun use(picture: TagPicture) {
+        unreadDrafts -= token
         onCover(CoverEdit.Replace(picture))
         keepDraft(drafts, token, picture)
+    }
+    // After the process ended, the cover chosen comes back from its draft, read off the main thread; one gone or no
+    // picture any more is lost, and the editor says so.
+    LaunchedEffect(token) {
+        if (token !in unreadDrafts) return@LaunchedEffect
+        val data = withContext(Dispatchers.IO) { readDraft(File(drafts, token))?.takeIf { AndroidImageCodec.size(it) != null } }
+        // A cover chosen or removed meanwhile wins.
+        if (!unreadDrafts.remove(token)) return@LaunchedEffect
+        if (data == null) {
+            lostCovers += token
+        } else {
+            TagPicture(data, "", FRONT_COVER, "image/jpeg").let {
+                coverDrafts[token] = it
+                onCover(CoverEdit.Replace(it))
+            }
+        }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -707,7 +736,10 @@ internal fun CoverEditor(songs: List<Song>, opus: Map<String, Int>, cover: Cover
             LyrifyButton(stringResource(R.string.edit_cover_library), onClick = { browsing = true }, kind = ButtonKind.GHOST, icon = R.drawable.ic_library_music, enabled = changeable, compact = true)
             LyrifyButton(
                 stringResource(R.string.edit_cover_remove),
-                onClick = { onCover(CoverEdit.Remove) },
+                onClick = {
+                    unreadDrafts -= token
+                    onCover(CoverEdit.Remove)
+                },
                 kind = ButtonKind.GHOST,
                 icon = R.drawable.ic_hide_image,
                 compact = true,
@@ -944,10 +976,9 @@ internal val coverDrafts = object : LinkedHashMap<String, TagPicture>() {
 
 /**
  * An editor's cover choice across a turn of the phone, and across the process's end: a picture comes back from memory,
- * else from the editor's draft in [dir] ([keepDraft]). One whose draft is gone comes back as Keep, and the editor says
- * so ([lostCovers]).
+ * else as Keep until [CoverEditor] has read the editor's draft ([keepDraft], [unreadDrafts]).
  */
-internal fun coverSaver(token: String, dir: File): Saver<CoverEdit, String> = Saver(
+internal fun coverSaver(token: String): Saver<CoverEdit, String> = Saver(
     save = { cover ->
         when (cover) {
             CoverEdit.Keep -> KEEP
@@ -960,29 +991,37 @@ internal fun coverSaver(token: String, dir: File): Saver<CoverEdit, String> = Sa
     restore = { saved ->
         when (saved) {
             REMOVE -> CoverEdit.Remove
-            // Made by pickedCover, as every chosen cover is.
-            REPLACE -> (coverDrafts[token] ?: readDraft(File(dir, token))?.let { TagPicture(it, "", FRONT_COVER, "image/jpeg") }?.also { coverDrafts[token] = it })
-                ?.let(CoverEdit::Replace) ?: CoverEdit.Keep.also { lostCovers += token }
+            REPLACE -> coverDrafts[token]?.let(CoverEdit::Replace) ?: CoverEdit.Keep.also { unreadDrafts += token }
             else -> CoverEdit.Keep
         }
     },
 )
 
-/** The editors whose chosen cover was lost with the process (its draft gone), by token: they say so. Main thread only. */
-internal val lostCovers = mutableSetOf<String>()
+/** The editors whose chosen cover came back after the process ended, its draft still to read, by token. Main thread only. */
+internal val unreadDrafts = mutableSetOf<String>()
+
+/** The editors whose chosen cover was lost with the process (its draft gone or broken), by token: they say so. Main thread only. */
+internal val lostCovers = mutableStateSetOf<String>()
 
 /** Keeps [picture], editor [token]'s cover, in memory and in [dir], written off the main thread; the last few editors' only. */
 internal suspend fun keepDraft(dir: File, token: String, picture: TagPicture) {
     coverDrafts[token] = picture
     lostCovers -= token
     val kept = coverDrafts.keys.toSet()
-    withContext(NonCancellable + Dispatchers.IO) {
-        try {
-            dir.mkdirs()
-            File(dir, token).writeBytes(picture.data)
-            dir.listFiles()?.filter { it.name !in kept }?.forEach(File::delete)
-        } catch (_: IOException) {
-            // safe: it still comes back across a turn of the phone, from memory
+    withContext(NonCancellable) {
+        draftFiles.withLock {
+            withContext(Dispatchers.IO) {
+                try {
+                    dir.mkdirs()
+                    // Whole under another name first: a write the process's end cuts short is never read as the draft.
+                    val part = File(dir, token + PART)
+                    part.writeBytes(picture.data)
+                    if (!part.renameTo(File(dir, token))) part.delete()
+                    dir.listFiles()?.filter { it.name.removeSuffix(PART) !in kept }?.forEach(File::delete)
+                } catch (_: IOException) {
+                    // safe: it still comes back across a turn of the phone, from memory
+                }
+            }
         }
     }
 }
@@ -990,12 +1029,16 @@ internal suspend fun keepDraft(dir: File, token: String, picture: TagPicture) {
 /** Forgets editor [token]'s cover: the editor has ended (saved, closed or left). */
 internal fun dropDraft(dir: File, token: String) {
     coverDrafts.remove(token)
+    unreadDrafts -= token
     lostCovers -= token
-    edits.launch(Dispatchers.IO) { File(dir, token).delete() }
+    edits.launch { draftFiles.withLock { withContext(Dispatchers.IO) { File(dir, token).delete() } } }
 }
 
+/** The drafts' writes and deletes, one at a time in the order the editors asked (taken on the main thread). */
+private val draftFiles = Mutex()
+
 private fun readDraft(file: File): ByteArray? = try {
-    file.takeIf(File::isFile)?.readBytes()
+    file.takeIf(File::exists)?.readBytes()
 } catch (_: IOException) {
     null
 }
@@ -1022,7 +1065,6 @@ internal class EditorRun {
 
     /** Edit album's album as it last read it: an earlier write may rename it under its key. */
     var album: Album? = null
-    var nav by mutableStateOf<Navigator?>(null)
     var toasts by mutableStateOf(ToastState.Detached)
 }
 
@@ -1033,13 +1075,9 @@ private val editorRuns = object : LinkedHashMap<String, EditorRun>() {
 /** The editor [token]'s [EditorRun], told of the screen it is on now. */
 @Composable
 private fun rememberEditorRun(token: String): EditorRun {
-    val nav = LocalNavigator.current
     val toasts = LocalToasts.current
     val run = remember(token) { editorRuns.getOrPut(token, ::EditorRun) }
-    SideEffect {
-        run.nav = nav
-        run.toasts = toasts
-    }
+    SideEffect { run.toasts = toasts }
     return run
 }
 
@@ -1048,7 +1086,7 @@ private const val REMOVE = "remove"
 private const val REPLACE = "replace"
 private const val MAX_DRAFTS = 4
 private const val COVER_DRAFTS = "cover-drafts"
-private const val CLOSE_WAIT_MS = 1_000L
+private const val PART = ".part"
 private val OGG_EXTENSIONS = setOf("ogg", "opus")
 
 private val FORM_JSON = Json { ignoreUnknownKeys = true }
