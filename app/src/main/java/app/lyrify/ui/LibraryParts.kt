@@ -222,14 +222,6 @@ fun SongListFrame(
                 if (loaded) content(list)
             }
         }
-        // Still read after Library's wait for what leads it: the "Looking up" glyph, no words (council round 2, P3-E).
-        if (!loaded) {
-            val late by produceState(false) {
-                delay(HEAD_WAIT_MS)
-                value = true
-            }
-            if (late) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { BrandGlyph(width = 28.dp, sweeping = true) }
-        }
     }
 }
 
@@ -257,7 +249,18 @@ fun SongPageFrame(
     LocalTabPage.current?.OwnTopBar(if (selection.active) { under, backdrop -> SelectionTopBar(selection, songs, under, backdrop) { selection = it } } else null)
     PageFrame(
         topBar = { under, backdrop -> if (selection.active) SelectionTopBar(selection, songs, under, backdrop) { selection = it } else topBar(under, backdrop) },
-    ) { padding -> body(list, padding) }
+    ) { padding ->
+        body(list, padding)
+        // Still read after Library's wait for what leads it: the "Looking up" glyph, no words (council round 2, P3-E; on
+        // Favourites too, council round 3).
+        if (!loaded) {
+            val late by produceState(false) {
+                delay(HEAD_WAIT_MS)
+                value = true
+            }
+            if (late) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { BrandGlyph(width = 28.dp, sweeping = true) }
+        }
+    }
     SongSheetsHost(sheets, ui) { selection = SongSelection() }
     sheet(list)
 }

@@ -647,6 +647,30 @@ class LibrarySmoothnessTest {
     }
 
     @Test
+    fun favouritesStillSortedAfterLibrarysWaitShowTheLookingUpGlyph() {
+        // Council round 3 (Grok P3): Favourites' frame showed no glyph while a key's order was worked out, as the other
+        // song pages do after the same wait.
+        val glyph = "app.lyrify.ui.BrandGlyph"
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        compose.mainClock.autoAdvance = false
+        try {
+            val early = composed(glyph) {
+                compose.setContent {
+                    Shell(remember { mutableStateOf(LedgerState()) }) {
+                        SongPageFrame(ui, emptyList(), QueueSource(SourceKind.FAVOURITES, "favourites", ""), topBar = { _, _ -> }, loaded = false) { _, _ -> }
+                    }
+                }
+                compose.mainClock.advanceTimeBy(200)
+            }
+            assertEquals(mapOf(glyph to 0), early)
+            val late = composed(glyph) { compose.mainClock.advanceTimeBy(100) }
+            assertTrue("$late", late.getValue(glyph) > 0)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
     fun anAlbumCardsCoverFillsItsWidthWithoutASubcompositionPerCard() {
         // Council round 2 (Grok P3): each card measured its width in a subcomposition of its own (BoxWithConstraints),
         // once per cell on an Albums fling.
