@@ -61,7 +61,7 @@ beforeAll(async () => {
 afterAll(async () => {
   if (!server) return
   // Wait for the graceful stop, so the server never sees the test database go away under it. Nothing may hold the
-  // process after it: on Railway a server still up after SIGTERM is killed mid-shutdown.
+  // process after it: it exits about 1 s after SIGTERM.
   const exited = new Promise((resolve) => server.once("exit", resolve))
   const stopping = Date.now()
   server.kill()
