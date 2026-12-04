@@ -1274,6 +1274,37 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a saved song whose file was deleted is not here for a Camp, and the Camp's fetch fetches it again (Opus)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val (kept, temporary) = campFiles(server, scope, 47, 48)
+            // Another member still to fetch them: the files stay on the server.
+            listOf(kept, temporary).forEach { server.files.getValue(it.fileId).tokens += "t-other" }
+            val receiver = Side("receiver", server, listOf(juniper))
+            val files = receiver.files(scope, windowRecords = 8)
+            for ((file, how) in listOf(kept to CampFetch.KEEP, temporary to CampFetch.TEMPORARY)) {
+                files.fetch(file, how)
+                withTimeout(5_000) {
+                    while (files.incoming.value[file.fileId]?.stage != FileStage.SAVED) kotlinx.coroutines.delay(10)
+                }
+                assertNotNull(files.playable(file.hash))
+                assertTrue(File(files.incoming.value.getValue(file.fileId).saved!!).delete())
+                assertNull("$how: deleted, not here", files.playable(file.hash))
+                files.fetch(file, how)
+                withTimeout(5_000) {
+                    while (files.incoming.value[file.fileId]?.let { it.stage == FileStage.SAVED && File(it.saved!!).isFile } != true) kotlinx.coroutines.delay(10)
+                }
+                val entry = files.incoming.value.getValue(file.fileId)
+                assertEquals("$how", how == CampFetch.TEMPORARY, entry.temporary)
+                assertEquals("$how", if (entry.temporary) SongRef("kjbfile://${file.fileId}") else SongRef(entry.saved!!), files.playable(file.hash))
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `temporary copies go when the Camp ends or this phone leaves, one under way too, and with the next start`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
@@ -3226,6 +3257,30 @@ class SongFilesTest {
         assertFalse(asked.token == first.getValue(kit.id))
         assertTrue(asked.token in server.files.getValue(fileId).tokens)
         assertEquals(1, server.calls.count { it == "create" })
+    }
+
+    @Test
+    fun `a song sent from the library to a friend whose ask for it waits gives them a new token, as Send on their ask (Grok review)`() = runTest(timeout = 30.seconds) {
+        val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(kit, robbet))
+        val files = sender.files(backgroundScope)
+        val song = sender.song(Random(89).nextBytes(200_000))
+        sender.phone.library += song
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id, robbet.id)))
+        val fileId = server.files.keys.single()
+        assertEquals(FileStep.DONE, files.upload(fileId))
+        fun last(friend: Friend) = sender.friends.cards.last { it.first == friend.id }.second.file!!
+        val first = listOf(kit, robbet).associate { it.id to last(it).token }
+        // Their Get <name>'s copy waits on the Huddle page; the owner sends the song from the library instead.
+        sender.phone.askFirst = true
+        files.received(kit, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern))
+        assertEquals(listOf(kit.id), files.asks.value.map { it.friendId })
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id, robbet.id), note = "Here"))
+        assertEquals(fileId, last(kit).fileId)
+        assertFalse(last(kit).token == first.getValue(kit.id))
+        assertTrue(last(kit).token in server.files.getValue(fileId).tokens)
+        assertEquals(first.getValue(robbet.id), last(robbet).token)
     }
 
     @Test
