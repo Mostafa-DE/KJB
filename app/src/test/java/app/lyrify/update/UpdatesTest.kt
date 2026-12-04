@@ -29,6 +29,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
@@ -43,6 +44,10 @@ import java.time.ZoneOffset
 class UpdatesTest {
     @get:Rule
     val temp = TemporaryFolder()
+
+    /** Each test ends within this or fails: a check that waits for good would hang the run. */
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(30)
 
     private val sha = "AB".repeat(32)
 
@@ -359,6 +364,12 @@ class UpdatesTest {
         }
 
         override fun addonInstalled(addon: KjbAddon): String? = addons[addon]
+
+        var deletes = 0
+
+        override suspend fun deleteDownloads() {
+            deletes++
+        }
     }
 
     private var now = 100 * DAY
@@ -777,6 +788,23 @@ class UpdatesTest {
         port.answer = Fetched.Answer(noFile)
         checker(port).checkNow()
         assertNull(port.found)
+    }
+
+    @Test
+    fun `a check that finds nothing newer than this KJB deletes the update APKs, a newer KJB or no answer keeps them`() = runTest {
+        // Opus's council round 4: the update's APK stayed in KJB's files, as the install ended KJB before it deleted it.
+        val port = FakePort(Fetched.Answer(newer))
+        checker(port).checkNow()
+        port.answer = Fetched.NoAnswer
+        checker(port).checkNow()
+        assertEquals(0, port.deletes)
+
+        port.answer = Fetched.Answer(newer)
+        checker(port, installed = "3.0.1").checkNow()
+        assertEquals("updated to it", 1, port.deletes)
+        port.answer = Fetched.Answer(older)
+        checker(port).checkNow()
+        assertEquals(2, port.deletes)
     }
 
     @Test
