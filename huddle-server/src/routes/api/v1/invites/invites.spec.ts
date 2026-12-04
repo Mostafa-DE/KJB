@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { db, storageKey } from "@/db"
 import { invites } from "@/db/schema"
+import { enforceRate } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 import { advanceClock, call, randomId, randomIp, sealed } from "@/tests/api"
 import { handleAcceptInvite } from "./accept"
@@ -161,6 +162,37 @@ describe("POST /api/v1/invites/accept", () => {
     const refused = await call(handleAcceptInvite, { invite: randomId(), data: sealed(10) }, { ip })
 
     expect(refused).toMatchObject({ status: 429, body: { error: "rate_limited" } })
+  })
+
+  it("counts no data an accept refused with 404 or 409 in the address's hour and day, only the try itself", async () => {
+    const ip = randomIp()
+    const taken = await createdInvite()
+    expect((await call(handleAcceptInvite, { invite: taken.invite, data: sealed(10) })).status).toBe(200)
+    // All but one answer's worth of the address's hour and day spent already.
+    enforceRate(`bytes:${ip}`, LIMITS.rate.ipBytes, LIMITS.rate.ipBytes.limit - LIMITS.acceptBytes)
+    enforceRate(`bytes-day:${ip}`, LIMITS.rate.ipBytesDay, LIMITS.rate.ipBytesDay.limit - LIMITS.acceptBytes)
+
+    const unknown = await call(handleAcceptInvite, { invite: randomId(), data: sealed(LIMITS.acceptBytes) }, { ip })
+    const used = await call(handleAcceptInvite, { invite: taken.invite, data: sealed(LIMITS.acceptBytes) }, { ip })
+    const fresh = await createdInvite()
+    const accepted = await call(handleAcceptInvite, { invite: fresh.invite, data: sealed(LIMITS.acceptBytes) }, { ip })
+
+    expect(unknown.status).toBe(404)
+    expect(used.status).toBe(409)
+    expect(accepted.status).toBe(200)
+  })
+
+  it("counts each answer it keeps, at least 1 KiB, in the address's day of cards, which a week's keep fits under", async () => {
+    const ip = randomIp()
+    enforceRate(`card-bytes:${ip}`, LIMITS.rate.ipCardBytes, LIMITS.rate.ipCardBytes.limit - LIMITS.storedMinBytes)
+    const first = await createdInvite()
+    const second = await createdInvite()
+
+    const kept = await call(handleAcceptInvite, { invite: first.invite, data: "aa" }, { ip })
+    const over = await call(handleAcceptInvite, { invite: second.invite, data: "aa" }, { ip })
+
+    expect(kept.status).toBe(200)
+    expect(over).toMatchObject({ status: 429, body: { error: "rate_limited" } })
   })
 
   it("refuses an invite that waited more than 7 days", async () => {
