@@ -11,6 +11,7 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import app.lyrify.books.inBook
+import app.lyrify.huddle.CampAction
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 
@@ -171,6 +172,8 @@ class LyrifyPlayer(
     private val sync: () -> Unit,
     /** Before a controller moves the player (Next, Previous, a seek): the play counter hears where it was. */
     private val beforeSeek: () -> Unit = {},
+    /** A controller's move as its Camp's tap ([campIntents], 5.3): true when the Camp took it, the engine left as it is. */
+    private val campTap: (CampAction, Long?) -> Boolean = { _, _ -> false },
     /** The host's own move waiting for its start in a live Camp ([CampPart.waiting]). */
     private val campWaiting: () -> HostMove? = { null },
 ) : SimpleBasePlayer(looper) {
@@ -292,6 +295,15 @@ class LyrifyPlayer(
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
         val current = shownIndex
+        // The Camp's tap, from its Timeline's cursor, not this player's queue: a song picked after the one playing is its
+        // Next, before it its Previous, the one playing a seek in it (5.3).
+        val move = moveOf(seekCommand)
+        val action = when {
+            move == Move.NEXT || move == Move.PICK && mediaItemIndex > current -> CampAction.NEXT
+            move == Move.BACK || move == Move.PICK && mediaItemIndex in 0 until current -> CampAction.PREVIOUS
+            else -> CampAction.SEEK
+        }
+        if (campTap(action, if (action == CampAction.SEEK) positionMs.takeIf { it != C.TIME_UNSET } ?: 0 else null)) return Futures.immediateVoidFuture()
         val seek = sessionSeek(mediaItemIndex, seekCommand, current)
         // Next from the last song (to the first, or the same song again in a queue of one): a jump Media3 did not plan.
         if (seek.tell) discontinuity = Player.DISCONTINUITY_REASON_SEEK

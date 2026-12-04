@@ -79,6 +79,7 @@ import app.lyrify.ui.EXTRA_DESTINATION
 import app.lyrify.ui.LockLyricsActivity
 import app.lyrify.ui.LockLyricsPart
 import app.lyrify.ui.MainActivity
+import app.lyrify.ui.campSeek
 import app.lyrify.widget.WidgetPart
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -210,7 +211,14 @@ class PlaybackService : MediaLibraryService() {
             engine.setPlayWhenReady(false)
             parts.forEach(ServicePart::queueStopped)
         }
-        player = LyrifyPlayer(mainLooper, engine, core, skips = ::skips, sync = ::sync, beforeSeek = ::heardSoFar) { CampPart.waiting.value }
+        player = LyrifyPlayer(mainLooper, engine, core, skips = ::skips, sync = ::sync, beforeSeek = ::heardSoFar, campTap = { action, toMs ->
+            val camp = HuddleGraph.camp(this)
+            val fromMs = engine.positionMs
+            campIntents(camp.view.value).also { taken ->
+                // A seek from the Camp's place, as the player's bar makes it ([campSeek]).
+                if (taken) scope.launch { camp.control(action, toMs?.let { campSeek(camp.view.value.state ?: return@launch, camp.serverNow() ?: return@launch, fromMs, it) ?: return@launch }) }
+            }
+        }) { CampPart.waiting.value }
         engine.addListener(Follower())
         core.follow { engine.loaded.getOrNull(engine.index)?.let { PlayerAt(it, engine.positionMs) } }
         thumbnails = ThumbnailLoader(this)

@@ -80,15 +80,23 @@ import kotlin.coroutines.resume
 /**
  * Who paused a following phone's player, by Media3's [reason] for it ([PlaybackEngine.playWhenReady] gone false,
  * [app.lyrify.audio.CrossfadeEngine.pausedFor]): the player itself at its song's end (it pauses there while it follows) is
- * the Camp's, which goes on; another app's sound ([PausedBy.PHONE]: music of its own, a call held too long) holds it in the
- * Camp, paused, till Play; anything else is the user's own Pause (a tap, a headset, a controller, the sleep timer,
- * headphones out), which steps them out ([app.lyrify.huddle.Camp.paused]).
+ * the Camp's, which goes on; another app's sound ([PausedBy.PHONE]: music of its own, a call held too long) holds a member
+ * in the Camp, paused, till Play, and steps a host out as its Pause does (5.3, 14.10); anything else is the user's own
+ * Pause (a tap, a headset, a controller, the sleep timer, headphones out), which steps them out
+ * ([app.lyrify.huddle.Camp.paused]).
  */
 fun pausedBy(reason: Int): PausedBy = when (reason) {
     Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM -> PausedBy.CAMP
     Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS, Player.PLAY_WHEN_READY_CHANGE_REASON_SUPPRESSED_TOO_LONG -> PausedBy.PHONE
     else -> PausedBy.USER
 }
+
+/**
+ * Whether a controller's moves on this phone (the notification, a headset, the car) are its Camp's taps (5.3): a host that
+ * follows its Timeline, paused just for itself too (18.14); never its own music, nor a host on its own queue, whose player
+ * leads.
+ */
+fun campIntents(view: CampView): Boolean = view.phase == CampPhase.HOSTING && !view.ownQueue && view.away != StepOut.OWN
 
 /**
  * Whether a following player is asked to play or to pause for [step] now, as [playWhenReady] is: a Play goes once the
@@ -508,9 +516,10 @@ class CampTurns(
         // one for another app's sound holds the player till Play. A Pause while the player waited at a song's end, paused
         // already (a headset's), is the user's own (cs1 item 19).
         val by = if (now.waitPause) PausedBy.USER else if (wants != wanted && !wants && !held) pausedBy(now.pausedFor) else null
-        // Another app's sound pausing a player off the timeline (a host's own queue) is its Pause too: away, the Camp plays
-        // on, and its Play brings it back at the Camp's place, never at the old one (cs1 item 15).
-        val ownPause = by == PausedBy.USER || by == PausedBy.PHONE && !view.follows
+        // Another app's sound pausing a host's player (its own queue, or its Timeline's: another app's music, a call held too
+        // long) is its Pause too: away, the Camp plays on, and its Play brings it back at the Camp's place, never at the old
+        // one (cs1 item 15; 5.3, 14.10).
+        val ownPause = by == PausedBy.USER || by == PausedBy.PHONE && (!view.follows || view.phase == CampPhase.HOSTING)
         val calls = mutableListOf<CampCall>()
         if (wants != wanted || now.waitPause) {
             // A queue played to its end off the Camp's timeline (a host's own): stopped, no Pause (cs1 item 12). Not its song's

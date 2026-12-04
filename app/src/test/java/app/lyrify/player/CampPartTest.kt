@@ -29,6 +29,7 @@ import app.lyrify.audio.FakeSlot
 import app.lyrify.audio.MainFront
 import app.lyrify.audio.PLAYLIST
 import app.lyrify.audio.tones
+import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampFetch
 import app.lyrify.huddle.CampFiles
 import app.lyrify.huddle.CampFollower
@@ -962,6 +963,17 @@ class CampPartTest {
     }
 
     @Test
+    fun `another app's music pausing a host that follows its Timeline steps it out paused, never held as a member is (5_3, 14_10)`() = runTest {
+        val loop = Loop(this)
+        val state = loop.state(positionMs = 10_000)
+        val view = loop.view(state).copy(phase = CampPhase.HOSTING)
+        loop.follow(view, 20_000)
+        loop.slot.focusLost()
+        loop.follow(view, 1_000)
+        assertEquals("away, as for its own Pause", listOf("paused"), loop.asked)
+    }
+
+    @Test
     fun `a call holds a member silent, and after it the music comes back only at the live place (cs1 item 14)`() = runTest {
         val loop = Loop(this)
         val state = loop.state(positionMs = 10_000)
@@ -1394,6 +1406,42 @@ class CampPartTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals("Previous from the song to come", uids[1], loop.turns.hostMove?.uid)
         player.release()
+    }
+
+    @Test
+    fun `a controller's Next, Previous, pick and seek on a host that follows its Timeline are its Camp's taps, the player left where it is (5_3)`() = runTest {
+        val loop = Loop(this)
+        loop.core.switch { it.play(loop.songs.map { song -> song.ref }, 0, PLAYLIST, loop.clock()) }
+        loop.engine.setPlayWhenReady(true)
+        loop.run(5_000)
+        val taps = mutableListOf<Pair<CampAction, Long?>>()
+        var taking = true
+        val player = LyrifyPlayer(Looper.getMainLooper(), loop.engine, loop.core, { SkipAmounts(10_000, 10_000) }, {}, campTap = { action, at -> taking.also { if (it) taps += action to at } })
+        player.seekToNext()
+        player.seekToPrevious()
+        player.seekTo(1, 0)
+        player.seekTo(0, 0)
+        player.seekTo(30_000)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(CampAction.NEXT to null, CampAction.PREVIOUS to null, CampAction.NEXT to null, CampAction.SEEK to 0L, CampAction.SEEK to 30_000L), taps)
+        assertEquals("the player stays on its song", 0, loop.song)
+        assertTrue("and its place: ${loop.positionMs}", loop.positionMs in 4_000..6_000)
+        // Not the Camp's (its own music, a host on its own queue): the player moves as ever.
+        taking = false
+        player.seekToNext()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, loop.song)
+        player.release()
+    }
+
+    @Test
+    fun `a controller's moves are the Camp's taps only on a host that follows its Timeline, paused just for itself too, never on its own music or its own queue (5_3, 18_14)`() {
+        val timeline = CampView(phase = CampPhase.HOSTING, campId = "c")
+        assertTrue(campIntents(timeline))
+        assertTrue(campIntents(timeline.copy(away = StepOut.PAUSED)))
+        assertFalse(campIntents(timeline.copy(away = StepOut.OWN)))
+        assertFalse(campIntents(timeline.copy(ownQueue = true)))
+        assertFalse(campIntents(timeline.copy(phase = CampPhase.LISTENING)))
     }
 
     @Test
