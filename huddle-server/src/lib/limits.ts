@@ -45,8 +45,8 @@ export const LIMITS = {
     inviteAccept: { limit: 60, windowMs: HOUR_MS },
     ipBytes: { limit: 64 * MIB, windowMs: HOUR_MS },
     ipBytesDay: { limit: 640 * MIB, windowMs: DAY_MS },
-    // Cards and profiles from one address, into any mailboxes: they stay 30 days unless read, so this is what one
-    // address can hold of the store. 10 phones behind it, each sharing 30 cards a day with all 9 friends (most of one
+    // Cards and profiles from one address, into any mailboxes, and its invite answers (kept 7 days): they stay 30 days
+    // unless read, so this is what one address can hold of the store. 10 phones behind it, each sharing 30 cards a day with all 9 friends (most of one
     // song, 1,053 bytes sealed, some of a few or a long list) and a 3-hour Camp's song-file cards, send about 6 MiB; 50
     // a day each about 9.7 MiB. Kept 30 days and stored as base64url (4/3), two addresses at this cap every day hold
     // at most 2 x 31 x 10 x 4/3 = 827 MiB, under the 1 GiB store guard with room for everyone else's.
@@ -93,6 +93,8 @@ export const LIMITS = {
   storeCheckMs: 5 * MINUTE_MS,
   // Expired rows and ended song files; often enough that a file is gone from the bucket minutes after its end.
   cleanupEveryMs: 10 * MINUTE_MS,
+  // A cleanup still going after this (a database that stopped answering) is let go, so the next one can start.
+  cleanupWaitMs: HOUR_MS,
   // Song files (API.md, "Song files"): a song of 150 MiB at most, sealed on the phone in records of 64 KiB (each 16
   // bytes longer sealed), 16 records to a part, so a part holds 1 MiB of the song. Sent to 9 friends at most, kept 3
   // days at most, each link the server signs works an hour. The bucket guard (`HUDDLE_MAX_BUCKET_MB`) counts songs'

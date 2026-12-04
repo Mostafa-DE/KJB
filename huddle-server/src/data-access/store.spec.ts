@@ -238,6 +238,23 @@ describe("deleteExpiredRows for song files", () => {
       LIMITS.bucketWaitMs = wait
     }
   })
+
+  it("lets a cleanup go that the database never answers, so the next one runs", async () => {
+    const wait = LIMITS.cleanupWaitMs
+    LIMITS.cleanupWaitMs = 200
+    const stuck = vi.spyOn(db, "delete").mockReturnValueOnce({ where: () => new Promise(() => {}) } as never)
+    try {
+      const hung = await Promise.race([deleteExpiredRows(new Date()).catch(() => "let go"), sleep(5_000).then(() => "still waiting")])
+      stuck.mockRestore()
+      const next = await Promise.race([deleteExpiredRows(new Date()), sleep(5_000).then(() => "still waiting")])
+
+      expect(hung).toBe("let go")
+      expect(next).toMatchObject({ messages: 0, invites: 0, files: 0 })
+    } finally {
+      stuck.mockRestore()
+      LIMITS.cleanupWaitMs = wait
+    }
+  })
 })
 
 describe("the storage guard", () => {

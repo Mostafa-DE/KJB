@@ -9,15 +9,23 @@ let cleaning: Promise<{ messages: number; invites: number; files: number }> | un
 /**
  * Deletes every message and invite whose time is up (reads already skip them), and ended song files from the bucket;
  * keeps song files still uploading in the bucket guard; answers how many rows went. A call while one runs (a slow
- * bucket can hold one past the 10 minutes) gets that one's answer.
+ * bucket can hold one past the 10 minutes) gets that one's answer; one still going after an hour is let go.
  */
 export function deleteExpiredRows(now: Date) {
-  cleaning ??= (async () => {
-    const deletedMessages = await db.delete(messages).where(lte(messages.expiresAt, now))
-    const deletedInvites = await db.delete(invites).where(lte(invites.expiresAt, now))
-    await keepCountingUploads(now)
-    return { messages: deletedMessages.rowCount ?? 0, invites: deletedInvites.rowCount ?? 0, files: await deleteEndedFiles(now) }
-  })().finally(() => {
+  if (cleaning) return cleaning
+  let timer: ReturnType<typeof setTimeout> | undefined
+  cleaning = Promise.race([
+    (async () => {
+      const deletedMessages = await db.delete(messages).where(lte(messages.expiresAt, now))
+      const deletedInvites = await db.delete(invites).where(lte(invites.expiresAt, now))
+      await keepCountingUploads(now)
+      return { messages: deletedMessages.rowCount ?? 0, invites: deletedInvites.rowCount ?? 0, files: await deleteEndedFiles(now) }
+    })(),
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("cleanup_timeout")), LIMITS.cleanupWaitMs)
+    }),
+  ]).finally(() => {
+    clearTimeout(timer)
     cleaning = undefined
   })
   return cleaning

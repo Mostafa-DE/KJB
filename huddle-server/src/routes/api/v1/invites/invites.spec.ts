@@ -182,6 +182,19 @@ describe("POST /api/v1/invites/accept", () => {
     expect(accepted.status).toBe(200)
   })
 
+  it("counts each answer it keeps, at least 1 KiB, in the address's day of cards, which a week's keep fits under", async () => {
+    const ip = randomIp()
+    enforceRate(`card-bytes:${ip}`, LIMITS.rate.ipCardBytes, LIMITS.rate.ipCardBytes.limit - LIMITS.storedMinBytes)
+    const first = await createdInvite()
+    const second = await createdInvite()
+
+    const kept = await call(handleAcceptInvite, { invite: first.invite, data: "aa" }, { ip })
+    const over = await call(handleAcceptInvite, { invite: second.invite, data: "aa" }, { ip })
+
+    expect(kept.status).toBe(200)
+    expect(over).toMatchObject({ status: 429, body: { error: "rate_limited" } })
+  })
+
   it("refuses an invite that waited more than 7 days", async () => {
     const ids = await createdInvite()
 

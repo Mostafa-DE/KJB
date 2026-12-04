@@ -11,10 +11,12 @@ export const handleAcceptInvite = apiRoute(
     enforceRate(`invite-accept:${ip}`, LIMITS.rate.inviteAccept)
     const size = dataSize(data)
     if (size > LIMITS.acceptBytes) throw new ApiError(413, "too_large")
-    // Both or neither, and given back when nothing is stored; the try itself stays counted above.
+    // All or none, and given back when nothing is stored; the try itself stays counted above. An answer is kept 7 days
+    // at most, so it counts in the address's day of cards (kept 30), whose bound in the store guard then holds for both.
     const giveBack = enforceRates([
       { key: `bytes:${ip}`, rule: LIMITS.rate.ipBytes, cost: size },
       { key: `bytes-day:${ip}`, rule: LIMITS.rate.ipBytesDay, cost: size },
+      { key: `card-bytes:${ip}`, rule: LIMITS.rate.ipCardBytes, cost: Math.max(size, LIMITS.storedMinBytes) },
     ])
     try {
       if (await storeIsFull()) throw new ApiError(503, "storage_full")
