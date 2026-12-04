@@ -136,7 +136,7 @@ class Duplicates(
 
             override suspend fun loaded() = loading.join()
 
-            override suspend fun commit(moved: Set<Long>, change: (TrashMemory) -> TrashMemory) = commit { memory ->
+            override suspend fun commit(moved: Set<Long>, change: (TrashMemory) -> TrashMemory): Boolean = commit { memory ->
                 val kept = change(TrashMemory(memory.pendingTrash, memory.trashed))
                 without(memory, moved).copy(pendingTrash = kept.pending, trashed = kept.trashed)
             }
@@ -310,10 +310,10 @@ class Duplicates(
         }
     }
 
-    /** Changes the memory now and stores it before returning. */
-    private suspend fun commit(change: (DuplicatesMemory) -> DuplicatesMemory) {
+    /** Changes the memory now and stores it before returning; false when it could not be stored. */
+    private suspend fun commit(change: (DuplicatesMemory) -> DuplicatesMemory): Boolean {
         _state.update { it.copy(memory = change(it.memory)) }
-        persist()
+        return persist()
     }
 
     /** Changes the memory now and stores it in the background. */
@@ -322,9 +322,7 @@ class Duplicates(
         scope.launch(io) { persist() }
     }
 
-    private suspend fun persist() {
-        withContext(io) { saving.withLock { store.save(state.value.memory) } }
-    }
+    private suspend fun persist(): Boolean = withContext(io) { saving.withLock { store.save(state.value.memory) } }
 
     /** [memory] without the files with the MediaStore ids [moved]; a group opened before is still reviewed with fewer files. */
     private fun without(memory: DuplicatesMemory, moved: Set<Long>): DuplicatesMemory {

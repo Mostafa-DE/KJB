@@ -416,6 +416,26 @@ class DuplicatesTest {
     }
 
     @Test
+    fun `files that could not be remembered open no phone dialog, so none is trashed unknown to KJB, even after a kill`() = runTest {
+        library(song(1, "same bytes"), song(2, "same bytes", folderName = "b"))
+        val engine = engine()
+        trashReady(engine)
+        // The store's file cannot be written now (its new copy's name is taken by a folder).
+        val blocked = File(storeFile.path + ".tmp").apply { mkdirs() }
+
+        assertEquals(Confirmation.Unavailable, engine.confirmShown())
+        assertEquals(TrashStep.None, engine.state.value.trash)
+        assertTrue(engine.state.value.memory.pendingTrash.isEmpty())
+        assertTrue(DuplicatesStore(storeFile).load().pendingTrash.isEmpty())
+
+        // Once it can be written again, the same Move asks.
+        blocked.delete()
+        assertEquals(TrashAsk.ASKED, engine.askTrash(engine.state.value.results!!.groups.single(), setOf(2L)))
+        assertEquals(Confirmation.Ask(listOf(2L)), engine.confirmShown())
+        assertEquals(listOf(2L), DuplicatesStore(storeFile).load().pendingTrash.map { it.id })
+    }
+
+    @Test
     fun `a song sheet's Move has no copies to keep and asks as before`() = runTest {
         val song = song(1, "only copy")
         library(song)

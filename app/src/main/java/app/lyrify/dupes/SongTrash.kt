@@ -178,8 +178,11 @@ interface TrashHost {
     /** Returns once the stored memory is read. */
     suspend fun loaded()
 
-    /** Changes the memory and stores it before returning; the files with the MediaStore ids [moved] are in the phone's trash now. */
-    suspend fun commit(moved: Set<Long>, change: (TrashMemory) -> TrashMemory)
+    /**
+     * Changes the memory and stores it before returning; the files with the MediaStore ids [moved] are in the phone's
+     * trash now. False when it could not be stored (the change stays in memory).
+     */
+    suspend fun commit(moved: Set<Long>, change: (TrashMemory) -> TrashMemory): Boolean
 
     /** The files with [ids] changed since they were listed, so nothing went to the trash. */
     fun changed(ids: Set<Long>)
@@ -297,10 +300,16 @@ class SongTrash(
             return Confirmation.Changed
         }
         if (host.step != asked) return Confirmation.NotAsked
-        // The memory and the step change together, whatever happens to the caller meanwhile.
-        withContext(NonCancellable) {
-            host.commit(emptySet()) { it.copy(pending = shown) }
-            host.step { TrashStep.System(shown) }
+        // The memory and the step change together, whatever happens to the caller meanwhile. Files not stored as waiting
+        // are not asked for: the app could die with the phone's dialog open and never settle them.
+        val stored = withContext(NonCancellable) {
+            host.commit(emptySet()) { it.copy(pending = shown) }.also { stored ->
+                if (stored) host.step { TrashStep.System(shown) } else host.commit(emptySet()) { if (it.pending == shown) it.copy(pending = emptyList()) else it }
+            }
+        }
+        if (!stored) {
+            close(asked)
+            return Confirmation.Unavailable
         }
         currentCoroutineContext().ensureActive()
         return Confirmation.Ask(shown.map { it.id })
