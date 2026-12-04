@@ -657,8 +657,9 @@ class CampTurns(
             // next song before the timeline (cs1 item 19). A start's hold takes none either, by the engine's hold.
             waits = !step.playing && !step.held && step.wakeMs != null,
             following = true,
-            // A handed-over host's timeline names its song as long as this player decoded it (cs2 item 1).
-            decoded = follower.onSong?.takeIf { view.phase == CampPhase.HOSTING && at.durationMs > 0 }?.let { it to at.durationMs },
+            // A handed-over host's timeline names its song as long as this player decoded it (cs2 item 1), or where it ended
+            // it; a member's too, from a complete copy (section 7, 14.8).
+            decoded = follower.onSong?.takeIf { (view.phase == CampPhase.HOSTING || at.path?.startsWith(CampFollower.ARRIVING) == false) && at.durationMs > 0 }?.let { it to if (at.ended) at.positionMs else at.durationMs },
             prepares = prepares,
             fadeOutMs = step.fadeOutMs,
             cancelFade = step.fadeOutMs == null,

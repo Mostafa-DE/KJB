@@ -879,7 +879,8 @@ class CampPartTest {
         // Each turn also tells the Camp this phone's time from a move to its sound, and lets a start's fade go (ss1).
         val prepares = CampFollower { 0 }.let { it.leadMs(CampSeek.PREPARE) + it.leadMs(CampSeek.START) }
         val inStep = turns.turn(view, Loop.SERVER, 0, playing)
-        assertEquals(CampMoves(pauseAtEnd = true, speed = Speed(), step = CampStep(), source = QueueSource(SourceKind.CAMP, Loop.CAMP, "Wren"), following = true, prepares = prepares, cancelFade = true), inStep)
+        // A member names its song's length to its host too (14.8).
+        assertEquals(CampMoves(pauseAtEnd = true, speed = Speed(), step = CampStep(), source = QueueSource(SourceKind.CAMP, Loop.CAMP, "Wren"), following = true, decoded = songs[0].path to 60_000L, prepares = prepares, cancelFade = true), inStep)
         turns.applied(true)
         val paused = turns.turn(view, Loop.SERVER + 500, 0, playing.copy(playWhenReady = false, playing = false, positionMs = 30_500))
         assertEquals(CampMoves(calls = listOf(CampCall.PAUSED), speed = Speed(), cancelDip = true, gain = 0f, prepares = prepares, cancelFade = true, hold = false), paused)

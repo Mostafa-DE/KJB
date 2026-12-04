@@ -6153,6 +6153,67 @@ class CampTest {
     }
 
     @Test
+    fun `a member names its song's length to a Timeline host once, and an end more than EARLY_END_MS early starts the next song for everyone (14_8, tl2a)`() = runTest {
+        val net = camped(v43 = setOf("kit", "auk"))
+        net["wren"].camp.leave(handTo = "f-kit")
+        wait(1_000)
+        val auk = net["auk"]
+        assertFalse(net["kit"].view.ownQueue)
+        fun told() = net.signals(CampSignalType.HERE, to = "kit").mapNotNull { (it.message as Message.CampSignal).length }
+        auk.camp.decoded("h-lantern", 205_000)
+        wait(1_000)
+        auk.camp.decoded("h-lantern", 205_000)
+        wait(1_000)
+        val lanternId = net.states("auk").last().c!!
+        assertEquals("once", listOf(Timeline.Command.Length(lanternId, 205_000)), told())
+        assertEquals(205_000L, net.states("auk").last().song!!.durationMs)
+        // Its player ended the song a minute before the Timeline's end (a VBR file with no header): all go on together.
+        val endedMs = campPlace(auk.view.state!!, auk.camp.serverNow()!!)!!.positionMs - 100
+        val before = net.states("auk").size
+        auk.camp.decoded("h-lantern", endedMs)
+        wait(2_000)
+        assertEquals(Timeline.Command.Length(lanternId, endedMs), told().last())
+        assertTrue("a start stamped", net.states("auk").drop(before).any { it.hash == "h-bell" && it.startMs != null })
+        val place = campPlace(net.states("auk").last(), auk.camp.serverNow()!!)!!
+        assertEquals("h-bell", place.hash)
+        assertTrue("from its start: ${place.positionMs}", place.positionMs < 1_500)
+    }
+
+    @Test
+    fun `a member's player that ended its song EARLY_END_MS or less before a Timeline host's end only drifts, with no start stamped (14_8, tl2a)`() = runTest {
+        val net = camped(v43 = setOf("kit", "auk"))
+        net["wren"].camp.leave(handTo = "f-kit")
+        wait(1_000)
+        val kit = net["kit"]
+        val left = lantern.durationMs - campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.positionMs
+        wait(left - 100)
+        val before = net.states("auk").size
+        net["auk"].camp.decoded("h-lantern", lantern.durationMs - Camp.EARLY_END_MS)
+        wait(1_000)
+        assertTrue(net.signals(CampSignalType.HERE, to = "kit").none { (it.message as Message.CampSignal).length != null })
+        assertTrue("no start", net.states("auk").drop(before).none { it.startMs != null })
+        val place = campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!
+        assertEquals("h-bell", place.hash)
+        assertTrue("walked on at the end: ${place.positionMs}", place.positionMs in 500..1_500)
+    }
+
+    @Test
+    fun `a host on its own queue keeps its song's length whatever a member's HERE names (14_8, tl2a)`() = runTest {
+        val net = camped(v43 = setOf("kit", "auk"))
+        val wren = net["wren"]
+        assertTrue(wren.view.ownQueue)
+        // Its states name no entries, so its members name no lengths to it.
+        net["auk"].camp.decoded("h-lantern", 30_000)
+        wait(1_000)
+        assertTrue(net.signals(CampSignalType.HERE, to = "wren").none { (it.message as Message.CampSignal).length != null })
+        wren.camp.received(wren.state.friends.first { it.id == "f-auk" }, Message.CampSignal("dl-1", 0, camp(net), CampSignalType.HERE, length = Timeline.Command.Length(1, 30_000)))
+        wait(1_000)
+        val state = net.states("auk").last()
+        assertEquals("h-lantern", state.hash)
+        assertEquals(lantern.durationMs, state.song!!.durationMs)
+    }
+
+    @Test
     fun `an Ask to join Camp taken over after its host went quiet asks the new host, and an Invite only one invites no one new (cf2)`() = runTest {
         val net = camped(listOf("kit", "auk"), settings = CampSettings(join = CampJoin.FREE))
         net["wren"].camp.changeRules(CampSettings(join = CampJoin.ASK))

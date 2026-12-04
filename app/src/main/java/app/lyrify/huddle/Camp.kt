@@ -785,7 +785,7 @@ class CampFollower(private val ticks: () -> Long) {
         const val ROUTE_SETTLE_MS: Long = 2_000
 
         /** A song still arriving plays from this address ([SongFiles.SCHEME]). */
-        private const val ARRIVING = "${SongFiles.SCHEME}://"
+        internal const val ARRIVING = "${SongFiles.SCHEME}://"
 
         /** How near a song's end the player and the timeline may be on either side of it. */
         internal const val BOUNDARY_MS: Long = 1_500
@@ -1349,6 +1349,10 @@ class Camp(
 
     /** The lead ("l") this member's last HERE told its host (ss1), null before one told it. */
     private var toldLeadMs: Long? = null
+
+    /** The length this member's player last named for its song ([decoded]), and the last its HERE told: each told once (14.8). */
+    private var heardLength: Timeline.Command.Length? = null
+    private var toldLength: Timeline.Command.Length? = null
 
     /**
      * This member's lead for its HERE ("l", ss1): its states' delivery and its time from a move to its sound; with no
@@ -2077,16 +2081,22 @@ class Camp(
     }
 
     /**
-     * A handed-over host's player, on its timeline's song of [hash], decoded it [durationMs] long: the timeline names it so
-     * from now, not as a library said, and each next song as it comes on, so every phone, 4.2's too, moves on where this
-     * host's player does (cs2 item 1; a host on its own queue names it in its [CampNow.song], cs1 item 4).
+     * A handed-over host's player, or a member's ([CampPhase.LISTENING], its HERE's "dl"), on its timeline's song of [hash],
+     * decoded it [durationMs] long or ended it there: the timeline names it so from now, not as a library said, and each next
+     * song as it comes on, so every phone, 4.2's too, moves on where this player does (cs2 item 1, section 7, 14.8; a host on
+     * its own queue names it in its [CampNow.song], cs1 item 4, and its states name no entry for a member's).
      */
     suspend fun decoded(hash: String, durationMs: Long) {
         val v = _view.value
-        val place = v.state?.takeIf { v.phase == CampPhase.HOSTING && !v.ownQueue }?.let { state -> serverNow()?.let { campPlace(state, it) } }
+        val state = v.state ?: return
+        val now = serverNow() ?: return
+        val place = campPlace(state, now)
         if (place == null || place.hash != hash || place.song.durationMs == durationMs) return
+        // An end this near the Timeline's only drifts, which the follower corrects (14.8).
+        if (durationMs <= place.positionMs && place.song.durationMs > 0 && place.song.durationMs - durationMs <= EARLY_END_MS) return
         // A length on its Timeline (section 7, 14.8): one at or below the live place ends the song now.
-        fold { _, now -> _view.value.state?.face(now)?.let { Timeline.Command.Length(it.entryId, durationMs) } }
+        if (v.phase == CampPhase.HOSTING && !v.ownQueue) fold { _, at -> _view.value.state?.face(at)?.let { Timeline.Command.Length(it.entryId, durationMs) } }
+        if (v.phase == CampPhase.LISTENING) state.face(now)?.let { lock.withLock { heardLength = Timeline.Command.Length(it.entryId, durationMs) } }
     }
 
     /**
@@ -2470,6 +2480,8 @@ class Camp(
             CampSignalType.PICK -> if (!_view.value.ownQueue || campControls(_view.value.state, friend.self)) {
                 picked(signal.hash ?: return, signal.nth ?: return) { line, _ -> Timeline.Command.Pick(line.tapOf(friend.id, signal.t), signal.a, signal.entry ?: 0, allowed = campControls(_view.value.state, friend.self)) }
             }
+            // A member's player named its song's length (14.8); a host on its own queue keeps its own.
+            CampSignalType.HERE -> signal.length?.let { length -> fold { _, _ -> length } }
             CampSignalType.REMOVE -> fold { line, _ -> Timeline.Command.Remove(line.tapOf(friend.id, signal.t), signal.a, signal.entry ?: return@fold null, signal.face, campControls(_view.value.state, friend.self)) }
             else -> Unit
         }
@@ -3012,7 +3024,9 @@ class Camp(
         toldAt = nowMs()
         toldGetting = getting
         toldLeadMs = leadMs
-        return Message.CampSignal("", 0, v.campId, CampSignalType.HERE, hash = getting, leadMs = toldLeadMs)
+        val length = heardLength.takeIf { it != toldLength }
+        toldLength = heardLength
+        return Message.CampSignal("", 0, v.campId, CampSignalType.HERE, hash = getting, leadMs = toldLeadMs, length = length)
     }
 
     /** One clock sample, true when kept; once the clock is [CampClock.settled] with a state here, a join is a listener. */
@@ -3099,7 +3113,7 @@ class Camp(
                         // Its lead up by more than a coalescing since its last HERE (a slow phone's first put-on timed, a slower
                         // delivery): told at once, so its host's next start leaves it the time (finding fx6-F4).
                         val slower = leadMs?.let { it > (toldLeadMs ?: 0) + COALESCE_MS } == true
-                        if (now - toldAt >= maxOf(HERE_MS, gap) || getting != toldGetting && now - toldAt >= gap || slower) {
+                        if (now - toldAt >= maxOf(HERE_MS, gap) || getting != toldGetting && now - toldAt >= gap || slower || heardLength != toldLength) {
                             hostId = v.hostId
                             here = told(v, getting)
                         }
@@ -3250,6 +3264,8 @@ class Camp(
         toldAt = Long.MIN_VALUE / 2
         toldGetting = null
         toldLeadMs = null
+        heardLength = null
+        toldLength = null
         rejoinedAt = Long.MIN_VALUE / 2
         deliveries.clear()
         waits.clear()
@@ -3287,6 +3303,9 @@ class Camp(
 
         /** A new host's seq goes on this far past the highest it took on a deliberate hand-over (5.2, 13.6), so a member a later old host's state reached takes its first. */
         internal const val SEQ_HANDOVER_GAP: Long = 100
+
+        /** A player that ended its song this much or less before the Timeline's end only drifts (14.8): no length for it. */
+        internal const val EARLY_END_MS: Long = 300
 
         /** The start of a guess standing at its place ([shown]): a held move's, to come once it is read. */
         private const val STANDS = Long.MAX_VALUE
