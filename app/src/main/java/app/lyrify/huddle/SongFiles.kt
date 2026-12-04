@@ -908,10 +908,13 @@ class SongFiles(
         if (sent.done) return cards(fileId)
         // Its cards went on request (u6): it goes up once a friend needs it, or after a while; when none does, never.
         withTimeoutOrNull(sent.askedUntil - clock()) { sentFiles.first { all -> all.none { it.fileId == fileId && it.tokens.isNotEmpty() && it.tokens.keys.all(it.asked::contains) } } }
-        if (book().sent.firstOrNull { it.fileId == fileId }?.tokens?.isEmpty() == true) {
-            server.deleteFile(owner, fileId)
-            drop(fileId)
-            return FileStep.DONE
+        // Under the send lock: a send of this song now is granted the file only while it stays.
+        sending.getOrPut(sent.hash) { Mutex() }.withLock {
+            if (book().sent.firstOrNull { it.fileId == fileId }?.tokens?.isEmpty() == true) {
+                if (!server.deleteFile(owner, fileId)) return FileStep.RETRY
+                drop(fileId)
+                return FileStep.DONE
+            }
         }
         var urls: Map<Int, String> = links.remove(fileId)?.withIndex()?.associate { it.index to it.value }.orEmpty()
         repeat(DONE_ROUNDS) {

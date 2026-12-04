@@ -17,6 +17,7 @@ import app.lyrify.ui.songLyrics
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -2453,6 +2454,41 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a file every asked friend has goes from the server, also after a restart, and a friend sent it meanwhile still gets theirs (Grok review)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
+                val sender = Side("sender", server, listOf(kit, wren))
+                val song = sender.song(Random(74).nextBytes(200_000))
+                assertEquals(SendAnswer.SENT, sender.files(scope).send(song, listOf(kit.id)))
+                val fileId = sender.friends.cards.single().second.file!!.fileId
+                // KJB started again: its upload waits for the answer once more.
+                val files = sender.files(scope, askMs = 60_000)
+                val up = async(Dispatchers.Default) { files.upload(fileId) }
+                assertNull("it waits for the answer", withTimeoutOrNull(300) { up.await() })
+                // Wren is sent the song just as the file goes: granted it only if it stays, else a file of their own.
+                val meanwhile = AtomicReference<Deferred<SendAnswer>>()
+                server.beforeDelete = {
+                    meanwhile.set(scope.async { files.send(song, listOf(wren.id)) })
+                    delay(300)
+                }
+                files.received(kit, Message.CampSignal("a1", 2_000, null, CampSignalType.HAVE, fileId = fileId))
+                assertEquals(FileStep.DONE, up.await())
+                assertEquals(SendAnswer.SENT, meanwhile.get().await())
+                assertTrue(server.puts.isEmpty())
+                assertEquals("Wren's own file", 1, server.files.size)
+                val theirs = server.files.keys.single()
+                assertEquals(FileStep.DONE, files.upload(theirs))
+                assertEquals(wren.id to theirs, sender.friends.cards.last().let { (to, card) -> to to card.file!!.fileId })
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `a card whose file comes on request is answered for that file alone, have it, need it at once, or as Get it or No thanks is tapped`() = runTest(timeout = 30.seconds) {
         val server = FakeFiles { 1_000L }
         val receiver = Side("receiver", server, listOf(juniper))
@@ -2741,6 +2777,7 @@ class SongFilesTest {
         var afterPut: () -> Unit = {}
         var beforeCreate: suspend () -> Unit = {}
         var beforeAck: suspend () -> Unit = {}
+        var beforeDelete: suspend () -> Unit = {}
 
         fun expire() {
             synchronized(this) {
@@ -2806,6 +2843,7 @@ class SongFilesTest {
         }
 
         override suspend fun deleteFile(owner: String, file: String): Boolean {
+            beforeDelete()
             synchronized(this) {
                 calls += "delete"
                 if (files[file]?.owner == owner) expireOne(file)
